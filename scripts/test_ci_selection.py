@@ -28,6 +28,13 @@ TEST_FILES = [
 
 
 class SelectionTests(unittest.TestCase):
+    def test_courtside_paths_select_only_its_own_suite(self):
+        for path in ["courtside/backend/nbastats/clean.py", "courtside/tests/test_nbastats.py", "courtside/requirements.txt"]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside"])
+        self.assertEqual([j for j in ci.JOBS if ci.select(["courtside/README.md"], TEST_FILES)[j]], [])
+
     def test_apps_runtime_paths_select_the_docker_suite(self):
         for path in ["infra/apps/runtime/commons.py", "infra/apps/hosted/compose.yaml", "scripts/apps-dev.sh"]:
             with self.subTest(path=path):

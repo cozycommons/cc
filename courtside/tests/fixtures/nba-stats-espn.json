@@ -1,0 +1,527 @@
+{
+ "_source": "Trimmed public ESPN payloads captured 2026-11-03 (event 401909907 final; 401909922 pregame).",
+ "summary": {
+  "header": {
+   "competitions": [
+    {
+     "status": {
+      "type": {
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "state": "post",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "shortDetail": "Final"
+      }
+     }
+    }
+   ]
+  },
+  "pickcenter": [
+   {
+    "provider": {
+     "id": "100",
+     "name": "DraftKings",
+     "priority": 1
+    },
+    "details": "CLE -4.5",
+    "overUnder": 229.5,
+    "spread": -4.5,
+    "overOdds": -110.0,
+    "underOdds": -110.0,
+    "awayTeamOdds": {
+     "favorite": false,
+     "underdog": true,
+     "moneyLine": 146,
+     "spreadOdds": -115.0,
+     "teamId": "25",
+     "favoriteAtOpen": false
+    },
+    "homeTeamOdds": {
+     "favorite": true,
+     "underdog": false,
+     "moneyLine": -173,
+     "spreadOdds": -105.0,
+     "teamId": "5",
+     "favoriteAtOpen": true
+    },
+    "moneyline": {
+     "displayName": "Moneyline",
+     "shortDisplayName": "ML",
+     "home": {
+      "close": {
+       "odds": "-173"
+      },
+      "open": {
+       "odds": "-185"
+      }
+     },
+     "away": {
+      "close": {
+       "odds": "+146"
+      },
+      "open": {
+       "odds": "+154"
+      }
+     }
+    },
+    "pointSpread": {
+     "displayName": "Spread",
+     "shortDisplayName": "Spread",
+     "home": {
+      "close": {
+       "line": "-4.5",
+       "odds": "-105"
+      },
+      "open": {
+       "line": "-4.5",
+       "odds": "-115"
+      }
+     },
+     "away": {
+      "close": {
+       "line": "+4.5",
+       "odds": "-115"
+      },
+      "open": {
+       "line": "+4.5",
+       "odds": "-105"
+      }
+     }
+    },
+    "total": {
+     "displayName": "Total",
+     "shortDisplayName": "Total",
+     "over": {
+      "close": {
+       "line": "o229.5",
+       "odds": "-110"
+      },
+      "open": {
+       "line": "o226.5",
+       "odds": "-110"
+      }
+     },
+     "under": {
+      "close": {
+       "line": "u229.5",
+       "odds": "-110"
+      },
+      "open": {
+       "line": "u226.5",
+       "odds": "-110"
+      }
+     }
+    }
+   }
+  ],
+  "plays": [
+   {
+    "id": "4019099074",
+    "sequenceNumber": "4",
+    "type": {
+     "id": "615",
+     "text": "Jumpball"
+    },
+    "text": "Isaiah Hartenstein vs. Jarrett Allen (Meleek Thomas gains possession)",
+    "awayScore": 0,
+    "homeScore": 0,
+    "period": {
+     "number": 1,
+     "displayValue": "1st Quarter"
+    },
+    "clock": {
+     "displayValue": "12:00"
+    },
+    "scoringPlay": false,
+    "scoreValue": 0,
+    "team": {
+     "id": "5"
+    },
+    "participants": [
+     {
+      "athlete": {
+       "id": "4066328"
+      }
+     },
+     {
+      "athlete": {
+       "id": "4222252"
+      }
+     },
+     {
+      "athlete": {
+       "id": "5041951"
+      }
+     }
+    ],
+    "wallclock": "2026-11-03T00:11:00Z",
+    "shootingPlay": false,
+    "coordinate": {
+     "x": -214748340,
+     "y": -214748365
+    },
+    "pointsAttempted": 0,
+    "shortDescription": "Jump Ball"
+   },
+   {
+    "id": "4019099077",
+    "sequenceNumber": "7",
+    "type": {
+     "id": "110",
+     "text": "Driving Layup Shot"
+    },
+    "text": "Evan Mobley makes driving layup (James Harden assists)",
+    "awayScore": 0,
+    "homeScore": 2,
+    "period": {
+     "number": 1,
+     "displayValue": "1st Quarter"
+    },
+    "clock": {
+     "displayValue": "11:43"
+    },
+    "scoringPlay": true,
+    "scoreValue": 2,
+    "team": {
+     "id": "5"
+    },
+    "participants": [
+     {
+      "athlete": {
+       "id": "4432158"
+      }
+     },
+     {
+      "athlete": {
+       "id": "3992"
+      }
+     }
+    ],
+    "wallclock": "2026-11-03T00:11:16Z",
+    "shootingPlay": true,
+    "coordinate": {
+     "x": 26,
+     "y": 1
+    },
+    "pointsAttempted": 2,
+    "shortDescription": "+2 Points"
+   },
+   {
+    "id": "40190990736",
+    "sequenceNumber": "36",
+    "type": {
+     "id": "144",
+     "text": "Driving Floating Jump Shot"
+    },
+    "text": "Ajay Mitchell blocks Meleek Thomas 's 2-foot driving floating jump shot",
+    "awayScore": 5,
+    "homeScore": 5,
+    "period": {
+     "number": 1,
+     "displayValue": "1st Quarter"
+    },
+    "clock": {
+     "displayValue": "9:31"
+    },
+    "scoringPlay": false,
+    "scoreValue": 0,
+    "team": {
+     "id": "5"
+    },
+    "participants": [
+     {
+      "athlete": {
+       "id": "5041951"
+      }
+     },
+     {
+      "athlete": {
+       "id": "4900671"
+      }
+     }
+    ],
+    "wallclock": "2026-11-03T00:14:31Z",
+    "shootingPlay": true,
+    "coordinate": {
+     "x": 23,
+     "y": 1
+    },
+    "pointsAttempted": 2,
+    "shortDescription": "Missed FG"
+   },
+   {
+    "id": "40190990713",
+    "sequenceNumber": "13",
+    "type": {
+     "id": "98",
+     "text": "Free Throw - 1 of 2"
+    },
+    "text": "Isaiah Hartenstein misses free throw 1 of 2",
+    "awayScore": 0,
+    "homeScore": 2,
+    "period": {
+     "number": 1,
+     "displayValue": "1st Quarter"
+    },
+    "clock": {
+     "displayValue": "11:23"
+    },
+    "scoringPlay": false,
+    "scoreValue": 0,
+    "team": {
+     "id": "25"
+    },
+    "participants": [
+     {
+      "athlete": {
+       "id": "4222252"
+      }
+     }
+    ],
+    "wallclock": "2026-11-03T00:11:36Z",
+    "shootingPlay": true,
+    "coordinate": {
+     "x": -214748340,
+     "y": -214748365
+    },
+    "pointsAttempted": 1,
+    "shortDescription": "Missed FT"
+   },
+   {
+    "id": "40190990721",
+    "sequenceNumber": "21",
+    "type": {
+     "id": "92",
+     "text": "Jump Shot"
+    },
+    "text": "Evan Mobley misses 26-foot three point jumper",
+    "awayScore": 3,
+    "homeScore": 2,
+    "period": {
+     "number": 1,
+     "displayValue": "1st Quarter"
+    },
+    "clock": {
+     "displayValue": "10:46"
+    },
+    "scoringPlay": false,
+    "scoreValue": 0,
+    "team": {
+     "id": "5"
+    },
+    "participants": [
+     {
+      "athlete": {
+       "id": "4432158"
+      }
+     }
+    ],
+    "wallclock": "2026-11-03T00:13:02Z",
+    "shootingPlay": true,
+    "coordinate": {
+     "x": 5,
+     "y": 16
+    },
+    "pointsAttempted": 3,
+    "shortDescription": "Missed 3PT"
+   }
+  ]
+ },
+ "final_event": {
+  "id": "401909907",
+  "date": "2026-11-03T00:00Z",
+  "status": {
+   "clock": 0.0,
+   "displayClock": "0.0",
+   "period": 4,
+   "type": {
+    "id": "3",
+    "name": "STATUS_FINAL",
+    "state": "post",
+    "completed": true,
+    "description": "Final",
+    "detail": "Final",
+    "shortDetail": "Final"
+   }
+  },
+  "season": {
+   "year": 2027,
+   "type": 2,
+   "slug": "regular-season"
+  },
+  "competitions": [
+   {
+    "competitors": [
+     {
+      "id": "5",
+      "homeAway": "home",
+      "score": "112",
+      "team": {
+       "abbreviation": "CLE"
+      }
+     },
+     {
+      "id": "25",
+      "homeAway": "away",
+      "score": "117",
+      "team": {
+       "abbreviation": "OKC"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "pregame_event": {
+  "id": "401909922",
+  "date": "2026-11-05T00:00Z",
+  "status": {
+   "clock": 0.0,
+   "displayClock": "0.0",
+   "period": 0,
+   "type": {
+    "id": "1",
+    "name": "STATUS_SCHEDULED",
+    "state": "pre",
+    "completed": false,
+    "description": "Scheduled",
+    "detail": "Wed, November 4th at 7:00 PM EST",
+    "shortDetail": "11/4 - 7:00 PM EST"
+   }
+  },
+  "season": {
+   "year": 2027,
+   "type": 2,
+   "slug": "regular-season"
+  },
+  "competitions": [
+   {
+    "competitors": [
+     {
+      "id": "8",
+      "homeAway": "home",
+      "score": "0",
+      "team": {
+       "abbreviation": "DET"
+      }
+     },
+     {
+      "id": "20",
+      "homeAway": "away",
+      "score": "0",
+      "team": {
+       "abbreviation": "PHI"
+      }
+     }
+    ],
+    "odds": [
+     {
+      "provider": {
+       "id": "100",
+       "name": "DraftKings",
+       "priority": 1,
+       "displayName": "DraftKings"
+      },
+      "details": "DET -2.5",
+      "overUnder": 217.5,
+      "spread": -2.5,
+      "awayTeamOdds": {
+       "favorite": false,
+       "underdog": true,
+       "team": {
+        "id": "20",
+        "uid": "s:40~l:46~t:20",
+        "abbreviation": "PHI",
+        "name": "76ers",
+        "displayName": "Philadelphia 76ers"
+       },
+       "favoriteAtOpen": false
+      },
+      "homeTeamOdds": {
+       "favorite": true,
+       "underdog": false,
+       "team": {
+        "id": "8",
+        "uid": "s:40~l:46~t:8",
+        "abbreviation": "DET",
+        "name": "Pistons",
+        "displayName": "Detroit Pistons"
+       },
+       "favoriteAtOpen": true
+      },
+      "moneyline": {
+       "displayName": "Moneyline",
+       "shortDisplayName": "ML",
+       "home": {
+        "close": {
+         "odds": "-125"
+        },
+        "open": {
+         "odds": "-119"
+        }
+       },
+       "away": {
+        "close": {
+         "odds": "+105"
+        },
+        "open": {
+         "odds": "+101"
+        }
+       }
+      },
+      "pointSpread": {
+       "displayName": "Spread",
+       "shortDisplayName": "Spread",
+       "home": {
+        "close": {
+         "line": "-2.5",
+         "odds": "-110"
+        },
+        "open": {
+         "line": "-1.5",
+         "odds": "-110"
+        }
+       },
+       "away": {
+        "close": {
+         "line": "+2.5",
+         "odds": "-110"
+        },
+        "open": {
+         "line": "+1.5",
+         "odds": "-110"
+        }
+       }
+      },
+      "total": {
+       "displayName": "Total",
+       "shortDisplayName": "Total",
+       "over": {
+        "close": {
+         "line": "o217.5",
+         "odds": "-110"
+        },
+        "open": {
+         "line": "o219.5",
+         "odds": "-110"
+        }
+       },
+       "under": {
+        "close": {
+         "line": "u217.5",
+         "odds": "-110"
+        },
+        "open": {
+         "line": "u219.5",
+         "odds": "-110"
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

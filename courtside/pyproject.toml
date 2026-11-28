@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "courtside-local"
+version = "0.1.0"
+description = "Private, local-first fantasy basketball lab"
+requires-python = ">=3.14"
+# cryptography: Fernet only, unchanged across majors; 46 is the first release with Python 3.14 wheels.
+# Pillow: 13.0 is the first release clear of the OSV advisories against 12.x; <14 is the next major API.
+dependencies = ["cryptography>=46", "Pillow>=13.0,<14"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.3,<10"]
+# Offline studies only (scripts/*_study.py); no app, job or forecast module may import them.
+# Lower bounds: the first releases with Python 3.14 wheels; upper bounds: the next major APIs.
+research = ["numpy>=2.3,<3", "scipy>=1.16,<2"]
+
+[project.scripts]
+courtside = "courtside.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["tests"]
+markers = ["owner_rules: keep observed-v1 and stream-worth-v1 at their production defaults"]
+
+[tool.setuptools.package-data]
+courtside = ["games_missed_history.json", "trade_return_model.json"]

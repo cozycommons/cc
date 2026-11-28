@@ -1,0 +1,1583 @@
+{
+  "assumptions": [
+    "Uncalibrated scenarios; current rosters and ESPN season projection per game are held fixed.",
+    "OUT/IR players are excluded only in the current matchup and assumed available afterwards; all current players compete for legal starts.",
+    "Matchup 1 ends the first Sunday; later weeks are Monday\u2013Sunday. All-Star merged weeks may invalidate this calendar.",
+    "Current live points and remaining projections reuse saved same-matchup simulation league entries when available; otherwise remaining-date projections minus today's actuals approximate unplayed production.",
+    "Form uses saved pregame weekly baselines when available, otherwise retrospective current-roster season-average expectations (see form_evidence).",
+    "One season strength draw per team; weekly noise is 11% of expected points. Fixed live points are never resimulated.",
+    "Regular ties count as half a win; seeds use win percentage then points-for. Exact playoff ties advance the higher seed; completed playoff rounds use actual scores.",
+    "Roster transactions, future injuries and opponent effects are not modeled; healthy IR activation assumes roster capacity can be resolved."
+  ],
+  "calendar": [
+    {
+      "end": "2026-10-25",
+      "start": "2026-10-20",
+      "week": 1
+    },
+    {
+      "end": "2026-11-01",
+      "start": "2026-10-26",
+      "week": 2
+    },
+    {
+      "end": "2026-11-08",
+      "start": "2026-11-02",
+      "week": 3
+    },
+    {
+      "end": "2026-11-15",
+      "start": "2026-11-09",
+      "week": 4
+    },
+    {
+      "end": "2026-11-22",
+      "start": "2026-11-16",
+      "week": 5
+    },
+    {
+      "end": "2026-11-29",
+      "start": "2026-11-23",
+      "week": 6
+    },
+    {
+      "end": "2026-12-06",
+      "start": "2026-11-30",
+      "week": 7
+    },
+    {
+      "end": "2026-12-13",
+      "start": "2026-12-07",
+      "week": 8
+    },
+    {
+      "end": "2026-12-20",
+      "start": "2026-12-14",
+      "week": 9
+    },
+    {
+      "end": "2026-12-27",
+      "start": "2026-12-21",
+      "week": 10
+    },
+    {
+      "end": "2027-01-03",
+      "start": "2026-12-28",
+      "week": 11
+    },
+    {
+      "end": "2027-01-10",
+      "start": "2027-01-04",
+      "week": 12
+    },
+    {
+      "end": "2027-01-17",
+      "start": "2027-01-11",
+      "week": 13
+    },
+    {
+      "end": "2027-01-24",
+      "start": "2027-01-18",
+      "week": 14
+    },
+    {
+      "end": "2027-01-31",
+      "start": "2027-01-25",
+      "week": 15
+    },
+    {
+      "end": "2027-02-07",
+      "start": "2027-02-01",
+      "week": 16
+    },
+    {
+      "end": "2027-02-14",
+      "start": "2027-02-08",
+      "week": 17
+    },
+    {
+      "end": "2027-02-21",
+      "start": "2027-02-15",
+      "week": 18
+    },
+    {
+      "end": "2027-02-28",
+      "start": "2027-02-22",
+      "week": 19
+    },
+    {
+      "end": "2027-03-07",
+      "start": "2027-03-01",
+      "week": 20
+    },
+    {
+      "end": "2027-03-14",
+      "start": "2027-03-08",
+      "week": 21
+    },
+    {
+      "end": "2027-03-21",
+      "start": "2027-03-15",
+      "week": 22
+    },
+    {
+      "end": "2027-03-28",
+      "start": "2027-03-22",
+      "week": 23
+    }
+  ],
+  "captured_at": "2026-10-23T12:00:00+00:00",
+  "default_mode": "balanced",
+  "estimated": [],
+  "form_evidence": {
+    "1": [],
+    "10": [],
+    "11": [],
+    "12": [],
+    "2": [],
+    "3": [],
+    "4": [],
+    "5": [],
+    "6": [],
+    "7": [],
+    "8": [],
+    "9": []
+  },
+  "headline": "Team 6 leads title odds (11.5%); Team 1 has 37.0% playoff odds.",
+  "matchup_id": 1,
+  "modes": {
+    "balanced": {
+      "headline": "Team 6 leads title odds (11.5%); Team 1 has 37.0% playoff odds.",
+      "teams": [
+        {
+          "abbrev": "T1",
+          "expected_wins": 9.9,
+          "id": 1,
+          "name": "Team 1",
+          "place_pct": [
+            8.5,
+            9.0,
+            10.0,
+            9.5,
+            9.0,
+            7.5,
+            6.5,
+            7.5,
+            11.0,
+            5.5,
+            9.5,
+            6.5
+          ],
+          "playoff_pct": 37.0,
+          "points_for_now": 1,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            8.5,
+            10.5,
+            9.0,
+            9.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.5
+        },
+        {
+          "abbrev": "T2",
+          "expected_wins": 9.1,
+          "id": 2,
+          "name": "Team 2",
+          "place_pct": [
+            9.5,
+            5.5,
+            8.0,
+            8.0,
+            8.0,
+            7.5,
+            7.0,
+            8.0,
+            11.0,
+            9.5,
+            8.0,
+            10.0
+          ],
+          "playoff_pct": 31.0,
+          "points_for_now": 2,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.0,
+            8.0,
+            6.0,
+            10.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 9.5
+        },
+        {
+          "abbrev": "T3",
+          "expected_wins": 9.6,
+          "id": 3,
+          "name": "Team 3",
+          "place_pct": [
+            8.0,
+            8.5,
+            9.0,
+            9.0,
+            10.0,
+            5.0,
+            8.0,
+            8.0,
+            7.5,
+            11.0,
+            6.5,
+            9.5
+          ],
+          "playoff_pct": 34.5,
+          "points_for_now": 3,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.0,
+            10.0,
+            8.5,
+            9.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.0
+        },
+        {
+          "abbrev": "T4",
+          "expected_wins": 9.4,
+          "id": 4,
+          "name": "Team 4",
+          "place_pct": [
+            7.5,
+            10.5,
+            11.0,
+            7.0,
+            8.0,
+            6.5,
+            6.0,
+            10.0,
+            7.0,
+            9.5,
+            9.5,
+            7.5
+          ],
+          "playoff_pct": 36.0,
+          "points_for_now": 4,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            8.5,
+            9.5,
+            7.5,
+            10.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 7.5
+        },
+        {
+          "abbrev": "T5",
+          "expected_wins": 9.1,
+          "id": 5,
+          "name": "Team 5",
+          "place_pct": [
+            7.0,
+            7.5,
+            6.5,
+            6.5,
+            10.5,
+            7.0,
+            9.0,
+            10.5,
+            13.5,
+            8.0,
+            7.0,
+            7.0
+          ],
+          "playoff_pct": 27.5,
+          "points_for_now": 5,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            3.0,
+            9.0,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 7.0
+        },
+        {
+          "abbrev": "T6",
+          "expected_wins": 9.9,
+          "id": 6,
+          "name": "Team 6",
+          "place_pct": [
+            11.5,
+            8.0,
+            7.5,
+            7.5,
+            10.5,
+            10.0,
+            5.5,
+            12.0,
+            8.0,
+            8.0,
+            5.0,
+            6.5
+          ],
+          "playoff_pct": 34.5,
+          "points_for_now": 6,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            8.0,
+            7.5,
+            11.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 11.5
+        },
+        {
+          "abbrev": "T7",
+          "expected_wins": 10.0,
+          "id": 7,
+          "name": "Team 7",
+          "place_pct": [
+            10.0,
+            11.0,
+            7.0,
+            11.0,
+            5.5,
+            13.0,
+            6.0,
+            10.0,
+            6.0,
+            4.5,
+            6.0,
+            10.0
+          ],
+          "playoff_pct": 39.0,
+          "points_for_now": 7,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            13.5,
+            9.0,
+            8.5,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 10.0
+        },
+        {
+          "abbrev": "T8",
+          "expected_wins": 9.0,
+          "id": 8,
+          "name": "Team 8",
+          "place_pct": [
+            6.0,
+            7.0,
+            6.5,
+            6.5,
+            9.0,
+            7.5,
+            9.5,
+            10.0,
+            8.0,
+            9.0,
+            10.0,
+            11.0
+          ],
+          "playoff_pct": 26.0,
+          "points_for_now": 8,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            6.5,
+            7.0,
+            5.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 6.0
+        },
+        {
+          "abbrev": "T9",
+          "expected_wins": 8.7,
+          "id": 9,
+          "name": "Team 9",
+          "place_pct": [
+            5.0,
+            6.0,
+            10.0,
+            7.5,
+            7.0,
+            6.0,
+            12.0,
+            7.0,
+            7.5,
+            12.0,
+            12.0,
+            8.0
+          ],
+          "playoff_pct": 28.5,
+          "points_for_now": 9,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            5.5,
+            6.5,
+            10.5,
+            6.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 5.0
+        },
+        {
+          "abbrev": "T10",
+          "expected_wins": 10.3,
+          "id": 10,
+          "name": "Team 10",
+          "place_pct": [
+            9.0,
+            11.0,
+            11.5,
+            8.5,
+            9.5,
+            9.0,
+            7.5,
+            5.0,
+            5.5,
+            10.5,
+            8.0,
+            5.0
+          ],
+          "playoff_pct": 40.0,
+          "points_for_now": 10,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            14.0,
+            10.0,
+            8.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 9.0
+        },
+        {
+          "abbrev": "T11",
+          "expected_wins": 9.6,
+          "id": 11,
+          "name": "Team 11",
+          "place_pct": [
+            10.0,
+            9.0,
+            4.0,
+            11.0,
+            6.5,
+            9.5,
+            12.5,
+            5.5,
+            7.0,
+            7.5,
+            8.0,
+            9.5
+          ],
+          "playoff_pct": 34.0,
+          "points_for_now": 11,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            10.0,
+            7.5,
+            8.5,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 10.0
+        },
+        {
+          "abbrev": "T12",
+          "expected_wins": 9.4,
+          "id": 12,
+          "name": "Team 12",
+          "place_pct": [
+            8.0,
+            7.0,
+            9.0,
+            8.0,
+            6.5,
+            11.5,
+            10.5,
+            6.5,
+            8.0,
+            5.0,
+            10.5,
+            9.5
+          ],
+          "playoff_pct": 32.0,
+          "points_for_now": 12,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            10.0,
+            7.5,
+            8.0,
+            6.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.0
+        }
+      ]
+    },
+    "hot": {
+      "headline": "Team 6 leads title odds (11.5%); Team 1 has 37.0% playoff odds.",
+      "teams": [
+        {
+          "abbrev": "T1",
+          "expected_wins": 9.9,
+          "id": 1,
+          "name": "Team 1",
+          "place_pct": [
+            8.5,
+            9.0,
+            10.0,
+            9.5,
+            9.0,
+            7.5,
+            6.5,
+            7.5,
+            11.0,
+            5.5,
+            9.5,
+            6.5
+          ],
+          "playoff_pct": 37.0,
+          "points_for_now": 1,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            8.5,
+            10.5,
+            9.0,
+            9.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.5
+        },
+        {
+          "abbrev": "T2",
+          "expected_wins": 9.1,
+          "id": 2,
+          "name": "Team 2",
+          "place_pct": [
+            9.5,
+            5.5,
+            8.0,
+            8.0,
+            8.0,
+            7.5,
+            7.0,
+            8.0,
+            11.0,
+            9.5,
+            8.0,
+            10.0
+          ],
+          "playoff_pct": 31.0,
+          "points_for_now": 2,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.0,
+            8.0,
+            6.0,
+            10.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 9.5
+        },
+        {
+          "abbrev": "T3",
+          "expected_wins": 9.6,
+          "id": 3,
+          "name": "Team 3",
+          "place_pct": [
+            8.0,
+            8.5,
+            9.0,
+            9.0,
+            10.0,
+            5.0,
+            8.0,
+            8.0,
+            7.5,
+            11.0,
+            6.5,
+            9.5
+          ],
+          "playoff_pct": 34.5,
+          "points_for_now": 3,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.0,
+            10.0,
+            8.5,
+            9.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.0
+        },
+        {
+          "abbrev": "T4",
+          "expected_wins": 9.4,
+          "id": 4,
+          "name": "Team 4",
+          "place_pct": [
+            7.5,
+            10.5,
+            11.0,
+            7.0,
+            8.0,
+            6.5,
+            6.0,
+            10.0,
+            7.0,
+            9.5,
+            9.5,
+            7.5
+          ],
+          "playoff_pct": 36.0,
+          "points_for_now": 4,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            8.5,
+            9.5,
+            7.5,
+            10.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 7.5
+        },
+        {
+          "abbrev": "T5",
+          "expected_wins": 9.1,
+          "id": 5,
+          "name": "Team 5",
+          "place_pct": [
+            7.0,
+            7.5,
+            6.5,
+            6.5,
+            10.5,
+            7.0,
+            9.0,
+            10.5,
+            13.5,
+            8.0,
+            7.0,
+            7.0
+          ],
+          "playoff_pct": 27.5,
+          "points_for_now": 5,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            3.0,
+            9.0,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 7.0
+        },
+        {
+          "abbrev": "T6",
+          "expected_wins": 9.9,
+          "id": 6,
+          "name": "Team 6",
+          "place_pct": [
+            11.5,
+            8.0,
+            7.5,
+            7.5,
+            10.5,
+            10.0,
+            5.5,
+            12.0,
+            8.0,
+            8.0,
+            5.0,
+            6.5
+          ],
+          "playoff_pct": 34.5,
+          "points_for_now": 6,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            8.0,
+            7.5,
+            11.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 11.5
+        },
+        {
+          "abbrev": "T7",
+          "expected_wins": 10.0,
+          "id": 7,
+          "name": "Team 7",
+          "place_pct": [
+            10.0,
+            11.0,
+            7.0,
+            11.0,
+            5.5,
+            13.0,
+            6.0,
+            10.0,
+            6.0,
+            4.5,
+            6.0,
+            10.0
+          ],
+          "playoff_pct": 39.0,
+          "points_for_now": 7,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            13.5,
+            9.0,
+            8.5,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 10.0
+        },
+        {
+          "abbrev": "T8",
+          "expected_wins": 9.0,
+          "id": 8,
+          "name": "Team 8",
+          "place_pct": [
+            6.0,
+            7.0,
+            6.5,
+            6.5,
+            9.0,
+            7.5,
+            9.5,
+            10.0,
+            8.0,
+            9.0,
+            10.0,
+            11.0
+          ],
+          "playoff_pct": 26.0,
+          "points_for_now": 8,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            6.5,
+            7.0,
+            5.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 6.0
+        },
+        {
+          "abbrev": "T9",
+          "expected_wins": 8.7,
+          "id": 9,
+          "name": "Team 9",
+          "place_pct": [
+            5.0,
+            6.0,
+            10.0,
+            7.5,
+            7.0,
+            6.0,
+            12.0,
+            7.0,
+            7.5,
+            12.0,
+            12.0,
+            8.0
+          ],
+          "playoff_pct": 28.5,
+          "points_for_now": 9,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            5.5,
+            6.5,
+            10.5,
+            6.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 5.0
+        },
+        {
+          "abbrev": "T10",
+          "expected_wins": 10.3,
+          "id": 10,
+          "name": "Team 10",
+          "place_pct": [
+            9.0,
+            11.0,
+            11.5,
+            8.5,
+            9.5,
+            9.0,
+            7.5,
+            5.0,
+            5.5,
+            10.5,
+            8.0,
+            5.0
+          ],
+          "playoff_pct": 40.0,
+          "points_for_now": 10,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            14.0,
+            10.0,
+            8.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 9.0
+        },
+        {
+          "abbrev": "T11",
+          "expected_wins": 9.6,
+          "id": 11,
+          "name": "Team 11",
+          "place_pct": [
+            10.0,
+            9.0,
+            4.0,
+            11.0,
+            6.5,
+            9.5,
+            12.5,
+            5.5,
+            7.0,
+            7.5,
+            8.0,
+            9.5
+          ],
+          "playoff_pct": 34.0,
+          "points_for_now": 11,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            10.0,
+            7.5,
+            8.5,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 10.0
+        },
+        {
+          "abbrev": "T12",
+          "expected_wins": 9.4,
+          "id": 12,
+          "name": "Team 12",
+          "place_pct": [
+            8.0,
+            7.0,
+            9.0,
+            8.0,
+            6.5,
+            11.5,
+            10.5,
+            6.5,
+            8.0,
+            5.0,
+            10.5,
+            9.5
+          ],
+          "playoff_pct": 32.0,
+          "points_for_now": 12,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            10.0,
+            7.5,
+            8.0,
+            6.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.0
+        }
+      ]
+    },
+    "projections": {
+      "headline": "Team 6 leads title odds (11.5%); Team 1 has 37.0% playoff odds.",
+      "teams": [
+        {
+          "abbrev": "T1",
+          "expected_wins": 9.9,
+          "id": 1,
+          "name": "Team 1",
+          "place_pct": [
+            8.5,
+            9.0,
+            10.0,
+            9.5,
+            9.0,
+            7.5,
+            6.5,
+            7.5,
+            11.0,
+            5.5,
+            9.5,
+            6.5
+          ],
+          "playoff_pct": 37.0,
+          "points_for_now": 1,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            8.5,
+            10.5,
+            9.0,
+            9.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.5
+        },
+        {
+          "abbrev": "T2",
+          "expected_wins": 9.1,
+          "id": 2,
+          "name": "Team 2",
+          "place_pct": [
+            9.5,
+            5.5,
+            8.0,
+            8.0,
+            8.0,
+            7.5,
+            7.0,
+            8.0,
+            11.0,
+            9.5,
+            8.0,
+            10.0
+          ],
+          "playoff_pct": 31.0,
+          "points_for_now": 2,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.0,
+            8.0,
+            6.0,
+            10.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 9.5
+        },
+        {
+          "abbrev": "T3",
+          "expected_wins": 9.6,
+          "id": 3,
+          "name": "Team 3",
+          "place_pct": [
+            8.0,
+            8.5,
+            9.0,
+            9.0,
+            10.0,
+            5.0,
+            8.0,
+            8.0,
+            7.5,
+            11.0,
+            6.5,
+            9.5
+          ],
+          "playoff_pct": 34.5,
+          "points_for_now": 3,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.0,
+            10.0,
+            8.5,
+            9.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.0
+        },
+        {
+          "abbrev": "T4",
+          "expected_wins": 9.4,
+          "id": 4,
+          "name": "Team 4",
+          "place_pct": [
+            7.5,
+            10.5,
+            11.0,
+            7.0,
+            8.0,
+            6.5,
+            6.0,
+            10.0,
+            7.0,
+            9.5,
+            9.5,
+            7.5
+          ],
+          "playoff_pct": 36.0,
+          "points_for_now": 4,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            8.5,
+            9.5,
+            7.5,
+            10.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 7.5
+        },
+        {
+          "abbrev": "T5",
+          "expected_wins": 9.1,
+          "id": 5,
+          "name": "Team 5",
+          "place_pct": [
+            7.0,
+            7.5,
+            6.5,
+            6.5,
+            10.5,
+            7.0,
+            9.0,
+            10.5,
+            13.5,
+            8.0,
+            7.0,
+            7.0
+          ],
+          "playoff_pct": 27.5,
+          "points_for_now": 5,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            3.0,
+            9.0,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 7.0
+        },
+        {
+          "abbrev": "T6",
+          "expected_wins": 9.9,
+          "id": 6,
+          "name": "Team 6",
+          "place_pct": [
+            11.5,
+            8.0,
+            7.5,
+            7.5,
+            10.5,
+            10.0,
+            5.5,
+            12.0,
+            8.0,
+            8.0,
+            5.0,
+            6.5
+          ],
+          "playoff_pct": 34.5,
+          "points_for_now": 6,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            8.0,
+            7.5,
+            11.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 11.5
+        },
+        {
+          "abbrev": "T7",
+          "expected_wins": 10.0,
+          "id": 7,
+          "name": "Team 7",
+          "place_pct": [
+            10.0,
+            11.0,
+            7.0,
+            11.0,
+            5.5,
+            13.0,
+            6.0,
+            10.0,
+            6.0,
+            4.5,
+            6.0,
+            10.0
+          ],
+          "playoff_pct": 39.0,
+          "points_for_now": 7,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            13.5,
+            9.0,
+            8.5,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 10.0
+        },
+        {
+          "abbrev": "T8",
+          "expected_wins": 9.0,
+          "id": 8,
+          "name": "Team 8",
+          "place_pct": [
+            6.0,
+            7.0,
+            6.5,
+            6.5,
+            9.0,
+            7.5,
+            9.5,
+            10.0,
+            8.0,
+            9.0,
+            10.0,
+            11.0
+          ],
+          "playoff_pct": 26.0,
+          "points_for_now": 8,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            6.5,
+            7.0,
+            5.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 6.0
+        },
+        {
+          "abbrev": "T9",
+          "expected_wins": 8.7,
+          "id": 9,
+          "name": "Team 9",
+          "place_pct": [
+            5.0,
+            6.0,
+            10.0,
+            7.5,
+            7.0,
+            6.0,
+            12.0,
+            7.0,
+            7.5,
+            12.0,
+            12.0,
+            8.0
+          ],
+          "playoff_pct": 28.5,
+          "points_for_now": 9,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            5.5,
+            6.5,
+            10.5,
+            6.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 5.0
+        },
+        {
+          "abbrev": "T10",
+          "expected_wins": 10.3,
+          "id": 10,
+          "name": "Team 10",
+          "place_pct": [
+            9.0,
+            11.0,
+            11.5,
+            8.5,
+            9.5,
+            9.0,
+            7.5,
+            5.0,
+            5.5,
+            10.5,
+            8.0,
+            5.0
+          ],
+          "playoff_pct": 40.0,
+          "points_for_now": 10,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            7.5,
+            14.0,
+            10.0,
+            8.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 9.0
+        },
+        {
+          "abbrev": "T11",
+          "expected_wins": 9.6,
+          "id": 11,
+          "name": "Team 11",
+          "place_pct": [
+            10.0,
+            9.0,
+            4.0,
+            11.0,
+            6.5,
+            9.5,
+            12.5,
+            5.5,
+            7.0,
+            7.5,
+            8.0,
+            9.5
+          ],
+          "playoff_pct": 34.0,
+          "points_for_now": 11,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            10.0,
+            7.5,
+            8.5,
+            8.0
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 10.0
+        },
+        {
+          "abbrev": "T12",
+          "expected_wins": 9.4,
+          "id": 12,
+          "name": "Team 12",
+          "place_pct": [
+            8.0,
+            7.0,
+            9.0,
+            8.0,
+            6.5,
+            11.5,
+            10.5,
+            6.5,
+            8.0,
+            5.0,
+            10.5,
+            9.5
+          ],
+          "playoff_pct": 32.0,
+          "points_for_now": 12,
+          "record_now": [
+            0,
+            0,
+            0
+          ],
+          "seed_pct": [
+            10.0,
+            7.5,
+            8.0,
+            6.5
+          ],
+          "strength": {
+            "mean": 1.0,
+            "sd": 0.08,
+            "weeks": 0
+          },
+          "title_pct": 8.0
+        }
+      ]
+    }
+  },
+  "our_team_id": 1,
+  "playoff_weeks": 4,
+  "roster_version": "370e9bc89befe7dd012a82c120ec216c3beb59c340af443c567c4fe67e65ef73",
+  "schedule": {
+    "captured_at": "2026-10-23T12:00:00+00:00",
+    "source": "fake full season",
+    "through": "2027-04-30"
+  },
+  "scoring_date": "2026-10-23",
+  "season": 2027,
+  "seed": 71,
+  "trials": 200,
+  "version": "season-v1",
+  "weeks_remaining": 19
+}

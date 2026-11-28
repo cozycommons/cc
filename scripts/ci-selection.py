@@ -12,7 +12,7 @@ import subprocess
 FRONTEND_PROJECTS = ("bikes", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide", "vital")
 BACKEND_PROJECTS = ("beli", "bikes", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips", "vital")
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
-JOBS = ("frontend-tests", "backend-tests", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps")
+JOBS = ("frontend-tests", "backend-tests", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "courtside")
 SHARED_BACKEND_INPUTS = {
     "package.json", "package-lock.json", "scripts/bootstrap-dice-test-db.sh",
     "scripts/reset-local-dice-db.sh", "scripts/supabase-test-scaffold.sql",
@@ -33,11 +33,15 @@ def select(paths, test_files):
     compute = False
     bikes = False
     apps = False
+    courtside = False
 
     for path in paths:
         if path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
             continue
-        if path.startswith("backend/compute/") or path in {"backend/requirements-compute.in", "backend/requirements-compute.txt"}:
+        if path.startswith("courtside/"):
+            # A self-contained app with its own tests and lockfile; nothing else imports it.
+            courtside = True
+        elif path.startswith("backend/compute/") or path in {"backend/requirements-compute.in", "backend/requirements-compute.txt"}:
             compute = True
             if not path.startswith("backend/compute/tests/"):
                 crowdset = True
@@ -101,12 +105,12 @@ def select(paths, test_files):
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
-                compute = bikes = apps = True
+                compute = bikes = apps = courtside = True
         else:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
-            compute = bikes = apps = True
+            compute = bikes = apps = courtside = True
 
     frontend_tests = sorted(
         path.removeprefix("frontend/") for path in test_files
@@ -133,6 +137,7 @@ def select(paths, test_files):
         "compute": compute,
         "bikes": bikes,
         "apps": apps,
+        "courtside": courtside,
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,
