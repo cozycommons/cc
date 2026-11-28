@@ -550,6 +550,22 @@ def test_post_roster_transaction_wire_shape(monkeypatch):
     assert body["type"] == "WAIVER"
     assert body["bidAmount"] == 0
 
+    # A lone drop is sent the way ESPN's web app sends it.
+    requests.clear()
+    client.post_roster_transaction(
+        member_id=SWID,
+        team_id=7,
+        scoring_period_id=11,
+        moves=[{"action": "DROP", "playerId": DROP_ID}],
+    )
+    body = json.loads(requests[0].data.decode("utf-8"))
+    assert body["type"] == "ROSTER"
+    assert body["executionType"] == "EXECUTE"
+    assert "bidAmount" not in body
+    assert body["items"] == [
+        {"playerId": DROP_ID, "type": "DROP", "fromTeamId": 7},
+    ]
+
     with pytest.raises(EspnError, match="unsupported roster move"):
         client.post_roster_transaction(
             member_id=SWID,

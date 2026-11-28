@@ -215,6 +215,21 @@ def test_roster_partial_swap_and_failed_read_stay_uncertain():
     assert len(client.posts) == 1
 
 
+def test_ambiguous_drop_only_reconciles_from_its_roster_transaction():
+    db, client = Database(), RosterClient()
+    client.post_response = {}
+    client.apply_posts = False
+    edit = edits_fixture._propose(db, client, drop_player_id=DROP)
+    assert approve_edit(db, client, edit)["status"] == "unknown"
+    # ESPN records an executed lone drop as ROSTER, the pool as team 0.
+    client.payload["transactions"] = [{
+        "id": "new-drop", "type": "ROSTER", "status": "EXECUTED", "teamId": edit["team_id"],
+        "items": [{"playerId": DROP, "type": "DROP", "fromTeamId": edit["team_id"], "toTeamId": 0}],
+    }]
+    assert approve_edit(db, client, edit)["status"] == "executed"
+    assert len(client.posts) == 1
+
+
 @pytest.mark.parametrize("mode", ["empty", "network"])
 def test_ambiguous_trade_rereads_offers_and_blocks_replacement(mode):
     db, client = Database(), TradeClient()

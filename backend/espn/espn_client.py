@@ -36,7 +36,8 @@ Endpoints:
     ``DROP`` moves. Items carry ``fromTeamId`` / ``toTeamId`` with
     team id 0 meaning the free-agent pool, the same shape the
     ``mTransactions2`` read payload reports for executed league
-    transactions.
+    transactions. A drop with no add is a ``ROSTER`` transaction whose
+    ``DROP`` items name only ``fromTeamId``, as ESPN's web app sends it.
   - Trade proposals (approval-gated): the same transactions endpoint
     with a ``TRADE`` transaction whose items are one ``TRADE`` move
     per player, each carrying that player's own ``fromTeamId`` /
@@ -704,7 +705,8 @@ class EspnClient:
         edit and ``WAIVER`` (with ``bidAmount`` 0; FAAB bidding is not
         supported) when the add target is on waivers, mirroring the
         transaction types the ``mTransactions2`` read payload reports
-        for these moves. This method only ever runs behind the
+        for these moves. A drop with no add is ``ROSTER``, which is also
+        how ``mTransactions2`` reports it once executed. This method only ever runs behind the
         propose -> approve gate in espn/roster_edits.py.
 
         Returns ESPN's transaction response. Raises EspnAuthError when
@@ -738,6 +740,7 @@ class EspnClient:
                 )
         if not items:
             raise EspnError("roster transaction has no moves")
+        drop_only = all(item["type"] == "DROP" for item in items)
         body = {
             "isLeagueManager": False,
             "memberId": member_id,
@@ -746,7 +749,15 @@ class EspnClient:
             "type": "WAIVER" if on_waivers else "FREEAGENT",
             "items": items,
         }
-        if on_waivers:
+        if drop_only:
+            # ESPN rejects a FREEAGENT transaction with no ADD. Its web
+            # app's dropPlayers sends ROSTER / EXECUTE, and its DROP items
+            # name only the dropping team.
+            body["type"] = "ROSTER"
+            body["executionType"] = "EXECUTE"
+            for item in items:
+                del item["toTeamId"]
+        elif on_waivers:
             body["bidAmount"] = 0
         data = self._post(
             self.transactions_url(), body, what="ESPN roster transaction"
