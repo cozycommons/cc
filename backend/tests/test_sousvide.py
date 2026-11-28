@@ -247,6 +247,39 @@ def test_self_host_serves_the_page_marked_as_bridged_and_takes_readings(tmp_path
     assert all('/probe' not in r.path for r in routes.router.routes)
 
 
+def test_cooks_with_one_reading_each_tune_alpha_once_they_agree(client):
+    from dataclasses import replace
+    from sousvide.calibrate import CookLog, core_curve, fit_cooks
+    slow = model.Physics(diffusivity=1.0e-7)  # the kitchen: 17% slower than the default 1.2
+    steaks = [model.sized(model.Steak(mm, 'slab', 5, None, None, model.Physics(), 'none', model.BONE_MM), g)
+              for mm, g in ((38, 450), (45, 550), (51, 700), (32, 400), (41, 500))]
+    # The center read when the bag came out of a 136°F bath at 40 to 60 minutes, still climbing.
+    def cook(steak, minute):
+        read = core_curve(replace(steak, physics=slow), 57.5, [minute])[0]
+        return CookLog(steak, 57.5, [(minute, round(read, 1))])
+    cooks = [cook(s, m) for s, m in zip(steaks, (40, 50, 60, 35, 45))]
+
+    # A reading while the center still climbs is worth a lot: one cook nearly finds it.
+    assert fit_cooks(cooks[:1])['alpha'] == pytest.approx(1.0e-7, rel=0.05)
+    # Readings 1°C off either way, as an instant-read might be, still agree within a few percent.
+    noisy = [CookLog(c.steak, c.bath_c, [(m, r + e)]) for c, ((m, r),), e in
+             zip(cooks, (c.readings for c in cooks), (1, -1, 0.5, -0.5, 1))]
+    five = fit_cooks(noisy)
+    assert five['alpha'] == pytest.approx(1.0e-7, rel=0.05)
+    assert five['rms_c'] < five['default_rms_c'] and len(five['misses_c']) == 5
+
+    # A classic cook read at its end barely moves anything: the center sits at the bath.
+    near_bath = CookLog(steaks[2], 54.5, [(240, 54.4)])
+    assert fit_cooks([near_bath])['alpha'] == pytest.approx(1.2e-7, rel=0.05)
+
+    body = client.post('/sousvide/tune', json={'cooks': [
+        {'thickness_mm': 38, 'start_c': 5, 'weight_g': 450, 'bath_c': 57.5, 'readings': [[40, cooks[0].readings[0][1]]]},
+        {'thickness_mm': 51, 'start_c': 5, 'bath_c': 57.5, 'drop': [30, 54.5], 'readings': [[70, 54.0]]},
+    ]}).json()
+    assert body['cooks'] == 2 and 0.6 <= body['alpha'] <= 2.5
+    assert client.post('/sousvide/tune', json={'cooks': []}).status_code == 422
+
+
 def test_alarm_rings_before_and_at_each_moment_a_cook_must_act(client):
     res = client.get('/sousvide/alarm.ics', params={'start': 1_795_800_000, 'at': [76.5], 'what': ['Out at 123°F, sear; now']})
     assert res.headers['content-type'].startswith('text/calendar')

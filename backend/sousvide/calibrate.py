@@ -17,11 +17,17 @@ otherwise the fit keeps the given h and says so.
 The fitted alpha is an effective value. It absorbs whatever the model gets
 wrong about this steak's shape, bone and probe position, which is what makes
 the next plan for a similar steak land.
+
+fit_cooks does the same across many cooks with as little as one reading each: the
+center when the bag is opened to sear, for a cook who will not pierce the bag.
+One reading near the end says little (a classic cook's center sits near the bath
+whatever alpha is), so the fit leans on a weak prior at the starting alpha, worth
+about one reading, and moves away from it only as the cooks agree.
 """
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from .model import BATH_STEP_S, Body, Steak
 
@@ -45,14 +51,18 @@ something else, usually the probe's position."""
 Readings = list[tuple[float, float]]  # (minutes since the steak went in, core C)
 
 
-def core_curve(steak: Steak, bath_c: float, minutes: list[float]) -> list[float]:
-    """The model's core temperature at each of the minutes, which must be ascending."""
+def core_curve(steak: Steak, bath_c: float, minutes: list[float],
+               drop: tuple[float, float] | None = None) -> list[float]:
+    """The model's core temperature at each of the minutes, which must be ascending.
+
+    drop is (minute, bath C after): a hot-then-cool cook, the bath cut at once (iced)."""
     body, h = Body(steak), steak.physics.h_bath
     out, t, before = [], 0.0, body.core
     for minute in minutes:
         while t < minute * 60:
             before = body.core
-            body.step(bath_c, h, BATH_STEP_S)
+            water = drop[1] if drop and t >= drop[0] * 60 else bath_c
+            body.step(water, h, BATH_STEP_S)
             t += BATH_STEP_S
         over = (t - minute * 60) / BATH_STEP_S  # fraction of the last step past the reading
         out.append(body.core - over * (body.core - before))
@@ -153,3 +163,63 @@ def fit(steak: Steak, bath_c: float, readings: Readings, fit_h: bool = False) ->
         'rms_c': round(rms(r), 2), 'default_rms_c': round(default_rms, 2), 'readings': len(readings),
         'curve': [{'min': m, 'core': round(c, 2)} for m, c in zip(minutes, core_curve(fitted, bath_c, minutes))],
     }
+
+
+PRIOR_SPREAD = 0.3
+"""How far, as a fraction, the cooks must agree to move alpha before the prior gives way."""
+
+PRIOR_WEIGHT_C = 0.5
+"""The prior counts as one reading this far off (an instant-read's error) per PRIOR_SPREAD."""
+
+
+@dataclass(frozen=True)
+class CookLog:
+    """One finished cook: the steak as measured, its bath and what the center read."""
+    steak: Steak
+    bath_c: float
+    readings: Readings
+    drop: tuple[float, float] | None = None
+
+
+def fit_cooks(cooks: list[CookLog]) -> dict:
+    """Alpha from every saved cook at once, held near the starting alpha until they agree.
+
+    h stays fixed: end-of-cook readings cannot separate it from alpha. Each cook's
+    steak carries the starting constants (the planner's defaults).
+    """
+    base = cooks[0].steak.physics
+    start = math.log(base.diffusivity)
+    logs = [(c, sorted(c.readings)) for c in cooks]
+
+    def misses(log_alpha: float) -> list[list[float]]:
+        alpha = math.exp(log_alpha)
+        out = []
+        for cook, readings in logs:
+            steak = replace(cook.steak, physics=replace(cook.steak.physics, diffusivity=alpha))
+            curve = core_curve(steak, cook.bath_c, [m for m, _ in readings], cook.drop)
+            out.append([model - c for model, (_, c) in zip(curve, readings)])
+        return out
+
+    def residuals(params: list[float]) -> list[float]:
+        prior = PRIOR_WEIGHT_C * (params[0] - start) / PRIOR_SPREAD
+        return [v for cook in misses(params[0]) for v in cook] + [prior]
+
+    bounds = [(math.log(ALPHA_RANGE[0]), math.log(ALPHA_RANGE[1]))]
+    params, r, normal = _least_squares(residuals, [start], bounds)
+    n = len(r) - 1
+    default = [v for cook in misses(start) for v in cook]
+    fitted = misses(params[0])
+    variance = max(sum(v * v for v in r) / max(1, len(r) - 1), PRIOR_WEIGHT_C ** 2)
+    return {
+        'alpha': math.exp(params[0]),
+        'alpha_se_pct': round(100 * math.sqrt(variance / normal[0][0]), 1),
+        'alpha_on_bound': any(abs(params[0] - edge) < 1e-6 for edge in bounds[0]),
+        'rms_c': round(_rms([v for cook in fitted for v in cook]), 2), 'default_rms_c': round(_rms(default), 2),
+        'cooks': len(cooks), 'readings': n,
+        # Each cook's mean miss after the fit, model minus measured, C: positive ran ahead of the steak.
+        'misses_c': [round(sum(m) / len(m), 2) for m in fitted],
+    }
+
+
+def _rms(values: list[float]) -> float:
+    return math.sqrt(sum(v * v for v in values) / len(values))

@@ -429,6 +429,34 @@ remainder, and its slider follows the same timeline, so a 45 s sear is not
 lost in a two-hour cook. It runs at about 12 frames a second only while playing
 and on screen, and never autoplays.
 
+## Tuning from finished cooks
+
+Most cooks never pierce the bag, so the page does not need a thermometer during
+the cook. **Thermometer in the bag?** on Your cook defaults to **No**: the plan
+then recommends classic, which cannot overshoot because the bath is the target,
+and the cooking screen drops the periodic Log. **End cook** asks what the
+center reads when the bag comes out to sear (an instant-read, starting from
+what the plan expects), then saves the cook to `sousvide.cooks` in the browser:
+the steak as started, its bath (and the drop for hot then cool), and its
+readings in °C. The last 20 are kept.
+
+Each save refits the planner from every saved cook with `POST /sousvide/tune`
+(`calibrate.fit_cooks`), and the result becomes the plan's `alpha`. Learn lists
+the cooks, says how the tuned steak heats against the default, and lets a cook
+be forgotten, which refits the rest. h stays at 400: end readings cannot tell it
+apart from alpha.
+
+How much one reading teaches depends on when it is taken. A center still
+climbing (hot then pull at its pull) is worth a lot: on synthetic cooks one
+reading nearly recovers a 17% slower alpha, and readings 1 °C off move it about
+4%. A classic cook read at its end says almost nothing, because the center sits
+at the bath whatever alpha is. The fit therefore carries a weak prior at the
+default alpha, worth one reading 0.5 °C off per 30%, so it moves only as the
+cooks agree.
+
+The ISV-200W and other circulators only heat: a lower setpoint lets the water
+cool by itself, a few °F an hour, so hot then cool still needs ice.
+
 ## Thermometer
 
 A connected thermometer replaces the stepper and Log on the cooking screen: it
@@ -522,6 +550,12 @@ perfringens can still grow there.
 and `what` in pairs (1 to 4, labels up to 120 characters, within a day of the
 start) and returns an iCalendar file: one event per pair, each with a display
 alarm 10 minutes before and at it.
+
+`POST /sousvide/tune` takes `cooks` (1 to 20), each the same steak fields plus
+`bath_c`, an optional `drop` (minute, bath °C after) and `readings` (1 to 60
+pairs of minutes and core °C). It returns `alpha` (1e-7 m²/s), its standard
+error, the RMS miss before and after, and each cook's mean miss
+(`misses_c`, model minus measured).
 
 `POST /sousvide/calibrate` takes the same steak fields plus `bath_c`,
 `readings` (3 to 600 pairs of minutes and core °C, within 10 hours) and
