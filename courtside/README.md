@@ -3,17 +3,24 @@
 A self-hosted fantasy basketball lab for ESPN points leagues: it forecasts matchups, sets lineups, streams free
 agents under guards, and keeps a ledger of every strategy it tried, including the ones that lost.
 
-It arrives here in parts. Each part is self-contained and passes its own tests:
+It arrives here in parts, each self-contained and passing its own tests: first the data and the backtest
+harness, then where naive models broke and the measured fix, then the outputs and decisions built on them.
 
-1. **Backtest data** (this part): NBA box scores from 1993-94 and play-by-play from 1996-97, pinned by SHA-256 and rebuilt
-   from public files in two commands.
-2. ESPN client: lineups, roster moves and waiver claims that refuse unsafe writes.
-3. Forecasts: matchup and season odds, scored against plain baselines.
-4. Experiment lab: preregistered backtests and the full results ledger.
-5. Player reads: one value and one verdict per player.
-6. Autopilot: unattended add/drops behind owner-set guards.
-7. The app: server, CLI and web UI.
-8. Self-hosting: scheduled jobs, auto-deploy and a watchdog on one Mac.
+1. **Backtest data**: NBA box scores from 1993-94 and play-by-play from 1996-97, pinned by SHA-256.
+2. **Backtest harness** (this part): purged walk-forward folds, cluster-bootstrap intervals, multiple-testing
+   control and an append-only trial ledger.
+3. Per-played-game scoring hides missed games.
+4. Monte Carlo matchup odds against a normal baseline.
+5. Calibrating an overconfident player spread.
+6. A realized-mean shrink on ESPN projections.
+7. Return rates for OUT players with no return date.
+8. A stopping rule for absent players.
+9. Every experiment, including the failures.
+10. Season Monte Carlo.
+11. Player values and verdicts.
+12. League simulation and a guarded autopilot.
+13. The ESPN client.
+14. The app and self-hosting.
 
 ## Rebuild the backtest data
 

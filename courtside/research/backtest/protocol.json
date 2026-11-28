@@ -1,0 +1,18 @@
+{
+  "id": "box-form-2026-11-12-v1",
+  "registered_before_scoring": true,
+  "seed": 1126,
+  "data": "28 player_box seasons 1999-2026; regular season NBA team ids 1-30; played rows with complete scoring fields; deduplicate player/game",
+  "scoring_verified": "read-only espn-league-latest snapshot: PTS+REB+2AST+4STL+4BLK-2TO+2FGM-FGA+FTM-FTA+3PM",
+  "anchors": "first played game per ISO week, after close; >=13 prior played games; features include anchor game; targets strictly later; tiers by as-of season mean among >=13-game players",
+  "horizons": ["next5 played within 45 days, exactly 5", "next14 calendar days, at least one played game, season end censoring"],
+  "limits": "Conditional played-game means, not availability, ESPN projections, partner perception, fantasy roster starts or injury causal effects",
+  "era_cuts": [[1999,2004],[2005,2012],[2013,2019],[2020,2026]],
+  "validation": "1999-2001 warmup; annual test folds 2002-2026; labels finish before test season start minus 7 days; expanding and preceding 5 seasons fits; final 2026 season holdout scored once after algorithms fixed",
+  "A": {"baseline":"season-to-date mean", "N":[3,5,10], "rules":["heat: baseline+w*(recent-baseline), w=min(.5,n/(n+5))", "fallback: (n*recent+75)/(n+5)", "fit: baseline+min(.8,n/(n+k))*(recent-baseline), k selected from [2,5,10,20,50] by training MSE"], "recent_window":"last N played within 15 days", "bar":"paired MAE reduction >=0.5 FPTS/game, CI lower>0, Holm p<.05 in pooled and recent era"},
+  "B": {"rules":["season","heat N=5"],"bar":"absolute bias >=0.5 FPTS/game, CI excludes0, Holm p<.05 pooled and recent; prediction-minus-outcome bias; MAE descriptive"},
+  "C": {"trigger":"last3 minutes >=prior10 minutes+6; first event per player at least28 days apart", "horizons_days":[7,14], "baseline":"prior10 mean minutes", "cause_proxy":"teammate with >=3 played in preceding30 days and mean>=24 minutes, no played row in last7 days, team played>=2 games in last7; proxy only, not injury cause", "bar":"future-minus-prior mean >=3 minutes, CI lower>0, Holm p<.05 pooled and recent era; compare with last3 continuation descriptively"},
+  "inference":"499 player and 28-day date-block bootstrap replicates separately; sum variances (conservative intersection double count), normal CI and two-sided p; Holm across ALL reported inferential contrasts A/B/C, eras/tiers/horizons/fits included; no trial uncounted",
+  "report":"all eras and pooled; both fit windows; all candidates; n players date blocks; adjusted p, effects CI MDE; no automatic promotion",
+  "prospective_gate":"owner chooses rule then freeze daily against unchanged baseline; evaluate credited starts separately before any runtime promotion"
+}
