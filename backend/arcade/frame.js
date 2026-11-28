@@ -12,9 +12,30 @@ let finished = false;
 // Extra keys and gamepad buttons press the key the game already uses for that
 // action. The launch carries the resolved bindings (backend/arcade/controls.py).
 // Registered before Ruffle loads so the capture listener runs first.
-const bindInput = ({targets, keys, buttons}) => {
+//
+// Every key is also held down for at least minHoldMs. Movies that read held
+// keys once per frame never see a tap that goes down and up between two frames,
+// and analog boards with Rapid Trigger send taps that short (9 ms hard drops
+// measured on an EC board, under one 16.7 ms frame at 60 fps). Holding back the
+// keyup until a frame has certainly passed makes such a tap count once.
+const bindInput = ({targets, keys, buttons}, minHoldMs) => {
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
   const held = {}; // action -> number of extra inputs holding it
+  const downAt = {}; // code -> timeStamp of its last keydown
+  const lateUps = {}; // code -> {timer, up} for a keyup held back
+  const flush = code => {
+    const late = lateUps[code];
+    if (!late) return;
+    clearTimeout(late.timer); delete lateUps[code]; late.up();
+  };
+  // A game key's own keyup, sent late to where the original was headed.
+  const replayUp = (original, target) => {
+    const event = new KeyboardEvent('keyup', {code: original.code, key: original.key, location: original.location,
+      shiftKey: original.shiftKey, ctrlKey: original.ctrlKey, altKey: original.altKey, metaKey: original.metaKey,
+      bubbles: true, cancelable: true, composed: true});
+    for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => original.keyCode});
+    target.dispatchEvent(event);
+  };
   const deepestFocus = () => {
     let element = document.activeElement;
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
@@ -39,6 +60,19 @@ const bindInput = ({targets, keys, buttons}) => {
       if (!event.isTrusted) return;
       gameTarget = event.composedPath()[0];
       const action = keys[event.code];
+      if (type === 'keydown') {
+        flush(event.code); // a held-back keyup goes first, so a quick second tap still counts
+        if (!event.repeat) downAt[event.code] = event.timeStamp;
+      } else {
+        const wait = minHoldMs - (event.timeStamp - (downAt[event.code] ?? -Infinity));
+        if (wait > 0) {
+          event.preventDefault(); event.stopImmediatePropagation();
+          const target = gameTarget;
+          const up = action ? () => press('keyup', action) : () => replayUp(event, target);
+          lateUps[event.code] = {up, timer: setTimeout(() => flush(event.code), wait)};
+          return;
+        }
+      }
       if (!action) return;
       event.preventDefault(); event.stopImmediatePropagation();
       press(type, action, event.repeat);
@@ -72,7 +106,9 @@ addEventListener('message', async event => {
   started = true; commons = event.origin;
   const {launch, settings} = event.data;
   try {
-    bindInput(launch.input);
+    // One movie frame plus half a frame for timer jitter; 0 means the movie's own
+    // rate, which is unknown here, so assume Flash's slowest common rate, 24 fps.
+    bindInput(launch.input, 1.5 * 1000 / (launch.frame_rate || 24));
     const player = window.RufflePlayer.newest().createPlayer();
     const base = new URL('.', location.href).href.replace(/\/$/, '');
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
