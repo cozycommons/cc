@@ -1,0 +1,2953 @@
+{
+ "version": "scenario-v1",
+ "season": 2027,
+ "matchup_id": 1,
+ "period": 4,
+ "calendar_source": "saved_matchup_boundary",
+ "lineup_basis": "ESPN starters today; optimized legal non-IR slots on future dates. OUT players excluded; day-to-day players use full projections. No injury-return model.",
+ "captured_at": "2026-10-23T16:16:12.189423+00:00",
+ "date": "2026-10-23",
+ "through": "2026-10-25",
+ "teams": [
+  "Team 3",
+  "Team 10"
+ ],
+ "scores": [
+  372.0,
+  384.0
+ ],
+ "days": [
+  {
+   "date": "2026-10-23",
+   "players": [
+    [
+     {
+      "id": 3202,
+      "name": "Kevin Durant",
+      "mean": 42.9
+     },
+     {
+      "id": 6606,
+      "name": "Damian Lillard",
+      "mean": 38.62
+     },
+     {
+      "id": 3907497,
+      "name": "Dejounte Murray",
+      "mean": 39.04
+     },
+     {
+      "id": 3934719,
+      "name": "OG Anunoby",
+      "mean": 33.09
+     },
+     {
+      "id": 4066261,
+      "name": "Bam Adebayo",
+      "mean": 39.63
+     },
+     {
+      "id": 4278049,
+      "name": "Daniel Gafford",
+      "mean": 29.32
+     },
+     {
+      "id": 4395628,
+      "name": "Zion Williamson",
+      "mean": 39.97
+     },
+     {
+      "id": 4594327,
+      "name": "Keegan Murray",
+      "mean": 29.28
+     },
+     {
+      "id": 4701230,
+      "name": "Jalen Johnson",
+      "mean": 49.99
+     },
+     {
+      "id": 5041955,
+      "name": "Darryn Peterson",
+      "mean": 29.07
+     }
+    ],
+    [
+     {
+      "id": 3995,
+      "name": "Jrue Holiday",
+      "mean": 28.07
+     },
+     {
+      "id": 4277905,
+      "name": "Trae Young",
+      "mean": 44.35
+     },
+     {
+      "id": 4395725,
+      "name": "Tyler Herro",
+      "mean": 38.81
+     },
+     {
+      "id": 4594268,
+      "name": "Anthony Edwards",
+      "mean": 47.25
+     },
+     {
+      "id": 5095151,
+      "name": "Caleb Wilson",
+      "mean": 34.9
+     },
+     {
+      "id": 5142620,
+      "name": "Darius Acuff Jr.",
+      "mean": 30.4
+     }
+    ]
+   ],
+   "expected": [
+    370.9,
+    223.8
+   ],
+   "pregame": true,
+   "actual": [
+    0.0,
+    0.0
+   ],
+   "state": "projected",
+   "chance": 94.0,
+   "low": 89.1,
+   "high": 99.2,
+   "ours": 743,
+   "theirs": 608
+  },
+  {
+   "date": "2026-10-24",
+   "players": [
+    [
+     {
+      "id": 3202,
+      "name": "Kevin Durant",
+      "mean": 42.9
+     },
+     {
+      "id": 3907497,
+      "name": "Dejounte Murray",
+      "mean": 39.04
+     },
+     {
+      "id": 4066261,
+      "name": "Bam Adebayo",
+      "mean": 39.63
+     },
+     {
+      "id": 4278049,
+      "name": "Daniel Gafford",
+      "mean": 29.32
+     },
+     {
+      "id": 4395628,
+      "name": "Zion Williamson",
+      "mean": 39.97
+     },
+     {
+      "id": 4432194,
+      "name": "Day'Ron Sharpe",
+      "mean": 27.03
+     },
+     {
+      "id": 4701230,
+      "name": "Jalen Johnson",
+      "mean": 49.99
+     },
+     {
+      "id": 5175643,
+      "name": "Egor Demin",
+      "mean": 30.04
+     }
+    ],
+    [
+     {
+      "id": 1966,
+      "name": "LeBron James",
+      "mean": 42.48
+     },
+     {
+      "id": 3978,
+      "name": "DeMar DeRozan",
+      "mean": 29.83
+     },
+     {
+      "id": 3917376,
+      "name": "Jaylen Brown",
+      "mean": 38.61
+     },
+     {
+      "id": 4066328,
+      "name": "Jarrett Allen",
+      "mean": 36.86
+     },
+     {
+      "id": 4277905,
+      "name": "Trae Young",
+      "mean": 44.35
+     },
+     {
+      "id": 4395725,
+      "name": "Tyler Herro",
+      "mean": 38.81
+     },
+     {
+      "id": 5095151,
+      "name": "Caleb Wilson",
+      "mean": 34.9
+     }
+    ]
+   ],
+   "expected": [
+    297.9,
+    265.8
+   ],
+   "pregame": true,
+   "actual": [
+    null,
+    null
+   ],
+   "state": "projected",
+   "chance": 89.1,
+   "low": 84.5,
+   "high": 98.8,
+   "ours": 1041,
+   "theirs": 874
+  },
+  {
+   "date": "2026-10-25",
+   "players": [
+    [
+     {
+      "id": 3934719,
+      "name": "OG Anunoby",
+      "mean": 33.09
+     },
+     {
+      "id": 4432194,
+      "name": "Day'Ron Sharpe",
+      "mean": 27.03
+     },
+     {
+      "id": 4594327,
+      "name": "Keegan Murray",
+      "mean": 29.28
+     },
+     {
+      "id": 4683778,
+      "name": "Jared McCain",
+      "mean": 20.19
+     },
+     {
+      "id": 5041955,
+      "name": "Darryn Peterson",
+      "mean": 29.07
+     },
+     {
+      "id": 5175643,
+      "name": "Egor Demin",
+      "mean": 30.04
+     }
+    ],
+    [
+     {
+      "id": 1966,
+      "name": "LeBron James",
+      "mean": 42.48
+     },
+     {
+      "id": 3917376,
+      "name": "Jaylen Brown",
+      "mean": 38.61
+     },
+     {
+      "id": 4277811,
+      "name": "Collin Sexton",
+      "mean": 28.76
+     },
+     {
+      "id": 4594268,
+      "name": "Anthony Edwards",
+      "mean": 47.25
+     },
+     {
+      "id": 5142620,
+      "name": "Darius Acuff Jr.",
+      "mean": 30.4
+     }
+    ]
+   ],
+   "expected": [
+    168.7,
+    187.5
+   ],
+   "pregame": true,
+   "actual": [
+    null,
+    null
+   ],
+   "state": "projected",
+   "chance": 82.2,
+   "low": 77.3,
+   "high": 95.7,
+   "ours": 1210,
+   "theirs": 1061
+  }
+ ],
+ "performance": [
+  {
+   "date": "2026-10-20",
+   "actual": [
+    51.0,
+    82.0
+   ],
+   "average": [
+    53.3,
+    81.1
+   ],
+   "state": "final",
+   "games": [
+    2,
+    2
+   ],
+   "players": [
+    [
+     {
+      "id": 3934719,
+      "name": "OG Anunoby",
+      "expected": 33.088235294117645,
+      "actual": 14.0,
+      "box": {
+       "min": 32.0,
+       "pts": 10.0,
+       "reb": 5.0,
+       "ast": 0.0,
+       "stl": 1.0,
+       "blk": 1.0,
+       "to": 2.0,
+       "fgm": 3.0,
+       "fga": 12.0,
+       "tpm": 1.0,
+       "tpa": 9.0,
+       "ftm": 3.0,
+       "fta": 3.0
+      },
+      "game": {
+       "event_id": "401909089",
+       "start": "2026-10-20T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "PHI"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4683778,
+      "name": "Jared McCain",
+      "expected": 20.18840579710145,
+      "actual": 37.0,
+      "box": {
+       "min": 22.0,
+       "pts": 20.0,
+       "reb": 2.0,
+       "ast": 2.0,
+       "stl": 1.0,
+       "blk": 0.0,
+       "to": 2.0,
+       "fgm": 7.0,
+       "fga": 9.0,
+       "tpm": 6.0,
+       "tpa": 8.0,
+       "ftm": 0.0,
+       "fta": 0.0
+      },
+      "game": {
+       "event_id": "401909090",
+       "start": "2026-10-21T01:50Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "SA"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": null,
+      "lab_captured_at": null
+     }
+    ],
+    [
+     {
+      "id": 3917376,
+      "name": "Jaylen Brown",
+      "expected": 38.605633802816904,
+      "actual": 44.0,
+      "box": {
+       "min": 35.0,
+       "pts": 19.0,
+       "reb": 8.0,
+       "ast": 6.0,
+       "stl": 1.0,
+       "blk": 1.0,
+       "to": 2.0,
+       "fgm": 7.0,
+       "fga": 14.0,
+       "tpm": 2.0,
+       "tpa": 4.0,
+       "ftm": 3.0,
+       "fta": 4.0
+      },
+      "game": {
+       "event_id": "401909089",
+       "start": "2026-10-20T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "NY"
+      },
+      "slot": 2,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 1966,
+      "name": "LeBron James",
+      "expected": 42.484375,
+      "actual": 38.0,
+      "box": {
+       "min": 34.0,
+       "pts": 14.0,
+       "reb": 9.0,
+       "ast": 7.0,
+       "stl": 1.0,
+       "blk": 1.0,
+       "to": 1.0,
+       "fgm": 5.0,
+       "fga": 13.0,
+       "tpm": 0.0,
+       "tpa": 3.0,
+       "ftm": 4.0,
+       "fta": 6.0
+      },
+      "game": {
+       "event_id": "401909089",
+       "start": "2026-10-20T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "NY"
+      },
+      "slot": 3,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": null,
+      "lab_captured_at": null
+     }
+    ]
+   ],
+   "baseline": null,
+   "delta": null,
+   "baseline_captured_at": null,
+   "lab_coverage": [
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     2
+    ]
+   ],
+   "lineup": [
+    {
+     "started": 2,
+     "left_out": []
+    },
+    {
+     "started": 2,
+     "left_out": []
+    }
+   ]
+  },
+  {
+   "date": "2026-10-21",
+   "actual": [
+    325.0,
+    199.0
+   ],
+   "average": [
+    364.8,
+    223.8
+   ],
+   "state": "final",
+   "games": [
+    10,
+    6
+   ],
+   "players": [
+    [
+     {
+      "id": 4701230,
+      "name": "Jalen Johnson",
+      "expected": 49.986111111111114,
+      "actual": 36.0,
+      "box": {
+       "min": 28.0,
+       "pts": 20.0,
+       "reb": 14.0,
+       "ast": 6.0,
+       "stl": 0.0,
+       "blk": 0.0,
+       "to": 2.0,
+       "fgm": 7.0,
+       "fga": 19.0,
+       "tpm": 0.0,
+       "tpa": 4.0,
+       "ftm": 6.0,
+       "fta": 7.0
+      },
+      "game": {
+       "event_id": "401909834",
+       "start": "2026-10-21T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "ORL"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 49.99,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 3202,
+      "name": "Kevin Durant",
+      "expected": 42.90277777777778,
+      "actual": 45.0,
+      "box": {
+       "min": 37.0,
+       "pts": 30.0,
+       "reb": 6.0,
+       "ast": 3.0,
+       "stl": 1.0,
+       "blk": 1.0,
+       "to": 4.0,
+       "fgm": 10.0,
+       "fga": 16.0,
+       "tpm": 2.0,
+       "tpa": 4.0,
+       "ftm": 8.0,
+       "fta": 11.0
+      },
+      "game": {
+       "event_id": "401909840",
+       "start": "2026-10-22T00:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "DAL"
+      },
+      "slot": 2,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 42.9,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 4066261,
+      "name": "Bam Adebayo",
+      "expected": 39.63013698630137,
+      "actual": 38.0,
+      "box": {
+       "min": 31.0,
+       "pts": 15.0,
+       "reb": 7.0,
+       "ast": 4.0,
+       "stl": 3.0,
+       "blk": 0.0,
+       "to": 2.0,
+       "fgm": 6.0,
+       "fga": 12.0,
+       "tpm": 1.0,
+       "tpa": 5.0,
+       "ftm": 2.0,
+       "fta": 3.0
+      },
+      "game": {
+       "event_id": "401909091",
+       "start": "2026-10-21T23:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "MIN"
+      },
+      "slot": 3,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 39.63,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 4395628,
+      "name": "Zion Williamson",
+      "expected": 39.96875,
+      "actual": 37.0,
+      "box": {
+       "min": 32.0,
+       "pts": 22.0,
+       "reb": 3.0,
+       "ast": 3.0,
+       "stl": 3.0,
+       "blk": 0.0,
+       "to": 3.0,
+       "fgm": 7.0,
+       "fga": 16.0,
+       "tpm": 2.0,
+       "tpa": 4.0,
+       "ftm": 6.0,
+       "fta": 6.0
+      },
+      "game": {
+       "event_id": "401909839",
+       "start": "2026-10-22T00:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "IND"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 39.97,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 3907497,
+      "name": "Dejounte Murray",
+      "expected": 39.044117647058826,
+      "actual": 54.0,
+      "box": {
+       "min": 34.0,
+       "pts": 23.0,
+       "reb": 3.0,
+       "ast": 7.0,
+       "stl": 2.0,
+       "blk": 3.0,
+       "to": 4.0,
+       "fgm": 9.0,
+       "fga": 18.0,
+       "tpm": 2.0,
+       "tpa": 5.0,
+       "ftm": 3.0,
+       "fta": 3.0
+      },
+      "game": {
+       "event_id": "401909839",
+       "start": "2026-10-22T00:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "IND"
+      },
+      "slot": 1,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 39.04,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 6606,
+      "name": "Damian Lillard",
+      "expected": 38.61538461538461,
+      "actual": 50.0,
+      "box": {
+       "min": 24.0,
+       "pts": 25.0,
+       "reb": 3.0,
+       "ast": 6.0,
+       "stl": 1.0,
+       "blk": 0.0,
+       "to": 1.0,
+       "fgm": 7.0,
+       "fga": 12.0,
+       "tpm": 6.0,
+       "tpa": 10.0,
+       "ftm": 5.0,
+       "fta": 5.0
+      },
+      "game": {
+       "event_id": "401909841",
+       "start": "2026-10-22T02:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "PHX"
+      },
+      "slot": 5,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 38.62,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 4594327,
+      "name": "Keegan Murray",
+      "expected": 29.281690140845072,
+      "actual": 4.0,
+      "box": {
+       "min": 28.0,
+       "pts": 2.0,
+       "reb": 4.0,
+       "ast": 0.0,
+       "stl": 1.0,
+       "blk": 0.0,
+       "to": 0.0,
+       "fgm": 1.0,
+       "fga": 8.0,
+       "tpm": 0.0,
+       "tpa": 4.0,
+       "ftm": 0.0,
+       "fta": 0.0
+      },
+      "game": {
+       "event_id": "401909842",
+       "start": "2026-10-22T02:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "LAC"
+      },
+      "slot": 6,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 29.28,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 4432194,
+      "name": "Day'Ron Sharpe",
+      "expected": 27.028985507246375,
+      "actual": 32.0,
+      "box": {
+       "min": 30.0,
+       "pts": 8.0,
+       "reb": 8.0,
+       "ast": 3.0,
+       "stl": 0.0,
+       "blk": 3.0,
+       "to": 2.0,
+       "fgm": 4.0,
+       "fga": 5.0,
+       "tpm": 0.0,
+       "tpa": 0.0,
+       "ftm": 0.0,
+       "fta": 1.0
+      },
+      "game": {
+       "event_id": "401909836",
+       "start": "2026-10-21T23:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "CHA"
+      },
+      "slot": 4,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 27.03,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 5041955,
+      "name": "Darryn Peterson",
+      "expected": 29.068493150684933,
+      "actual": 15.0,
+      "box": {
+       "min": 31.0,
+       "pts": 9.0,
+       "reb": 4.0,
+       "ast": 3.0,
+       "stl": 0.0,
+       "blk": 0.0,
+       "to": 1.0,
+       "fgm": 3.0,
+       "fga": 7.0,
+       "tpm": 0.0,
+       "tpa": 1.0,
+       "ftm": 3.0,
+       "fta": 4.0
+      },
+      "game": {
+       "event_id": "401909838",
+       "start": "2026-10-22T00:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "MEM"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 29.07,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     },
+     {
+      "id": 4278049,
+      "name": "Daniel Gafford",
+      "expected": 29.323529411764707,
+      "actual": 14.0,
+      "box": {
+       "min": 22.0,
+       "pts": 2.0,
+       "reb": 3.0,
+       "ast": 1.0,
+       "stl": 1.0,
+       "blk": 2.0,
+       "to": 1.0,
+       "fgm": 0.0,
+       "fga": 1.0,
+       "tpm": 0.0,
+       "tpa": 0.0,
+       "ftm": 2.0,
+       "fta": 4.0
+      },
+      "game": {
+       "event_id": "401909840",
+       "start": "2026-10-22T00:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "HOU"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 29.32,
+      "lab_captured_at": "2026-10-21T09:35:38.439598+00:00"
+     }
+    ],
+    [
+     {
+      "id": 4594268,
+      "name": "Anthony Edwards",
+      "expected": 47.25,
+      "actual": 76.0,
+      "box": {
+       "min": 33.0,
+       "pts": 45.0,
+       "reb": 10.0,
+       "ast": 3.0,
+       "stl": 2.0,
+       "blk": 1.0,
+       "to": 4.0,
+       "fgm": 16.0,
+       "fga": 29.0,
+       "tpm": 9.0,
+       "tpa": 17.0,
+       "ftm": 4.0,
+       "fta": 5.0
+      },
+      "game": {
+       "event_id": "401909091",
+       "start": "2026-10-21T23:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "MIA"
+      },
+      "slot": 1,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 47.25,
+      "lab_captured_at": "2026-10-21T09:38:09.206789+00:00"
+     },
+     {
+      "id": 4277905,
+      "name": "Trae Young",
+      "expected": 44.352112676056336,
+      "actual": 43.0,
+      "box": {
+       "min": 38.0,
+       "pts": 20.0,
+       "reb": 0.0,
+       "ast": 13.0,
+       "stl": 2.0,
+       "blk": 0.0,
+       "to": 1.0,
+       "fgm": 4.0,
+       "fga": 13.0,
+       "tpm": 0.0,
+       "tpa": 6.0,
+       "ftm": 12.0,
+       "fta": 16.0
+      },
+      "game": {
+       "event_id": "401909835",
+       "start": "2026-10-21T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "MIL"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 44.35,
+      "lab_captured_at": "2026-10-21T09:38:09.206789+00:00"
+     },
+     {
+      "id": 4395725,
+      "name": "Tyler Herro",
+      "expected": 38.80597014925373,
+      "actual": 41.0,
+      "box": {
+       "min": 32.0,
+       "pts": 24.0,
+       "reb": 2.0,
+       "ast": 9.0,
+       "stl": 1.0,
+       "blk": 0.0,
+       "to": 4.0,
+       "fgm": 9.0,
+       "fga": 21.0,
+       "tpm": 4.0,
+       "tpa": 11.0,
+       "ftm": 2.0,
+       "fta": 2.0
+      },
+      "game": {
+       "event_id": "401909835",
+       "start": "2026-10-21T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "WSH"
+      },
+      "slot": 5,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 38.81,
+      "lab_captured_at": "2026-10-21T09:38:09.206789+00:00"
+     },
+     {
+      "id": 5095151,
+      "name": "Caleb Wilson",
+      "expected": 34.901408450704224,
+      "actual": 11.0,
+      "box": {
+       "min": 32.0,
+       "pts": 16.0,
+       "reb": 4.0,
+       "ast": 0.0,
+       "stl": 3.0,
+       "blk": 1.0,
+       "to": 9.0,
+       "fgm": 7.0,
+       "fga": 21.0,
+       "tpm": 1.0,
+       "tpa": 8.0,
+       "ftm": 1.0,
+       "fta": 2.0
+      },
+      "game": {
+       "event_id": "401909837",
+       "start": "2026-10-21T23:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "TOR"
+      },
+      "slot": 6,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 34.9,
+      "lab_captured_at": "2026-10-21T09:38:09.206789+00:00"
+     },
+     {
+      "id": 3995,
+      "name": "Jrue Holiday",
+      "expected": 28.073529411764707,
+      "actual": 20.0,
+      "box": {
+       "min": 21.0,
+       "pts": 8.0,
+       "reb": 4.0,
+       "ast": 1.0,
+       "stl": 2.0,
+       "blk": 0.0,
+       "to": 0.0,
+       "fgm": 2.0,
+       "fga": 6.0,
+       "tpm": 0.0,
+       "tpa": 3.0,
+       "ftm": 4.0,
+       "fta": 4.0
+      },
+      "game": {
+       "event_id": "401909841",
+       "start": "2026-10-22T02:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "PHX"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 28.07,
+      "lab_captured_at": "2026-10-21T09:38:09.206789+00:00"
+     },
+     {
+      "id": 5142620,
+      "name": "Darius Acuff Jr.",
+      "expected": 30.397260273972602,
+      "actual": 8.0,
+      "box": {
+       "min": 35.0,
+       "pts": 12.0,
+       "reb": 3.0,
+       "ast": 3.0,
+       "stl": 3.0,
+       "blk": 0.0,
+       "to": 4.0,
+       "fgm": 5.0,
+       "fga": 24.0,
+       "tpm": 0.0,
+       "tpa": 7.0,
+       "ftm": 2.0,
+       "fta": 5.0
+      },
+      "game": {
+       "event_id": "401909842",
+       "start": "2026-10-22T02:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "LAC"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 30.4,
+      "lab_captured_at": "2026-10-21T09:38:09.206789+00:00"
+     }
+    ]
+   ],
+   "baseline": null,
+   "delta": null,
+   "baseline_captured_at": null,
+   "lab_coverage": [
+    [
+     10,
+     10
+    ],
+    [
+     6,
+     6
+    ]
+   ],
+   "lineup": [
+    {
+     "started": 10,
+     "left_out": [
+      {
+       "id": 4683778,
+       "name": "Jared McCain",
+       "reason": "bench",
+       "expected": 20.19,
+       "actual": 14.0,
+       "game": null
+      }
+     ]
+    },
+    {
+     "started": 6,
+     "left_out": []
+    }
+   ]
+  },
+  {
+   "date": "2026-10-22",
+   "actual": [
+    -4.0,
+    103.0
+   ],
+   "average": [
+    43.6,
+    147.8
+   ],
+   "state": "final",
+   "games": [
+    2,
+    4
+   ],
+   "players": [
+    [
+     {
+      "id": 4683778,
+      "name": "Jared McCain",
+      "expected": 20.18840579710145,
+      "actual": -2.0,
+      "box": {
+       "min": 18.0,
+       "pts": 4.0,
+       "reb": 0.0,
+       "ast": 1.0,
+       "stl": 0.0,
+       "blk": 0.0,
+       "to": 2.0,
+       "fgm": 1.0,
+       "fga": 6.0,
+       "tpm": 0.0,
+       "tpa": 3.0,
+       "ftm": 2.0,
+       "fta": 2.0
+      },
+      "game": {
+       "event_id": "401909094",
+       "start": "2026-10-23T01:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "DEN"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 19.64,
+      "lab_captured_at": "2026-10-22T01:31:07.961850+00:00"
+     },
+     {
+      "id": 4351851,
+      "name": "Anfernee Simons",
+      "expected": 23.393939393939394,
+      "actual": -2.0,
+      "box": {
+       "min": 17.0,
+       "pts": 2.0,
+       "reb": 3.0,
+       "ast": 0.0,
+       "stl": 0.0,
+       "blk": 0.0,
+       "to": 1.0,
+       "fgm": 0.0,
+       "fga": 4.0,
+       "tpm": 0.0,
+       "tpa": 4.0,
+       "ftm": 2.0,
+       "fta": 3.0
+      },
+      "game": {
+       "event_id": "401909093",
+       "start": "2026-10-22T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "CLE"
+      },
+      "slot": 1,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 23.37,
+      "lab_captured_at": "2026-10-22T05:53:38.079816+00:00"
+     }
+    ],
+    [
+     {
+      "id": 3917376,
+      "name": "Jaylen Brown",
+      "expected": 38.605633802816904,
+      "actual": 34.0,
+      "box": {
+       "min": 38.0,
+       "pts": 21.0,
+       "reb": 8.0,
+       "ast": 4.0,
+       "stl": 1.0,
+       "blk": 0.0,
+       "to": 4.0,
+       "fgm": 10.0,
+       "fga": 20.0,
+       "tpm": 1.0,
+       "tpa": 3.0,
+       "ftm": 0.0,
+       "fta": 0.0
+      },
+      "game": {
+       "event_id": "401909093",
+       "start": "2026-10-22T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "CLE"
+      },
+      "slot": 2,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 39.38,
+      "lab_captured_at": "2026-10-22T07:04:01.863209+00:00"
+     },
+     {
+      "id": 1966,
+      "name": "LeBron James",
+      "expected": 42.484375,
+      "actual": 39.0,
+      "box": {
+       "min": 33.0,
+       "pts": 17.0,
+       "reb": 10.0,
+       "ast": 5.0,
+       "stl": 3.0,
+       "blk": 1.0,
+       "to": 5.0,
+       "fgm": 5.0,
+       "fga": 14.0,
+       "tpm": 1.0,
+       "tpa": 4.0,
+       "ftm": 6.0,
+       "fta": 7.0
+      },
+      "game": {
+       "event_id": "401909093",
+       "start": "2026-10-22T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "CLE"
+      },
+      "slot": 3,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 43.63,
+      "lab_captured_at": "2026-10-22T07:04:01.863209+00:00"
+     },
+     {
+      "id": 4066328,
+      "name": "Jarrett Allen",
+      "expected": 36.859154929577464,
+      "actual": 27.0,
+      "box": {
+       "min": 28.0,
+       "pts": 14.0,
+       "reb": 7.0,
+       "ast": 0.0,
+       "stl": 0.0,
+       "blk": 2.0,
+       "to": 1.0,
+       "fgm": 6.0,
+       "fga": 10.0,
+       "tpm": 0.0,
+       "tpa": 0.0,
+       "ftm": 2.0,
+       "fta": 4.0
+      },
+      "game": {
+       "event_id": "401909093",
+       "start": "2026-10-22T23:00Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "PHI"
+      },
+      "slot": 4,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 36.86,
+      "lab_captured_at": "2026-10-22T07:04:01.863209+00:00"
+     },
+     {
+      "id": 3978,
+      "name": "DeMar DeRozan",
+      "expected": 29.83116883116883,
+      "actual": 3.0,
+      "box": {
+       "min": 28.0,
+       "pts": 13.0,
+       "reb": 2.0,
+       "ast": 0.0,
+       "stl": 0.0,
+       "blk": 0.0,
+       "to": 5.0,
+       "fgm": 5.0,
+       "fga": 9.0,
+       "tpm": 0.0,
+       "tpa": 1.0,
+       "ftm": 3.0,
+       "fta": 6.0
+      },
+      "game": {
+       "event_id": "401909094",
+       "start": "2026-10-23T01:30Z",
+       "state": "post",
+       "detail": "Final",
+       "opponent": "OKC"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": null,
+      "lab_expected": 29.83,
+      "lab_captured_at": "2026-10-22T07:04:01.863209+00:00"
+     }
+    ]
+   ],
+   "baseline": null,
+   "delta": null,
+   "baseline_captured_at": null,
+   "lab_coverage": [
+    [
+     2,
+     2
+    ],
+    [
+     4,
+     4
+    ]
+   ],
+   "lineup": [
+    {
+     "started": 2,
+     "left_out": []
+    },
+    {
+     "started": 4,
+     "left_out": []
+    }
+   ]
+  },
+  {
+   "date": "2026-10-23",
+   "actual": [
+    0.0,
+    0.0
+   ],
+   "average": [
+    370.9,
+    223.8
+   ],
+   "state": "projected",
+   "games": [
+    10,
+    6
+   ],
+   "players": [
+    [
+     {
+      "id": 4701230,
+      "name": "Jalen Johnson",
+      "expected": 49.986111111111114,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909843",
+       "start": "2026-10-23T23:00Z",
+       "state": "pre",
+       "detail": "10/23 - 7:00 PM EDT",
+       "opponent": "CHA"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 49.986111111111114,
+      "lab_expected": 47.02,
+      "lab_captured_at": "2026-10-22T23:04:39.842141+00:00"
+     },
+     {
+      "id": 3202,
+      "name": "Kevin Durant",
+      "expected": 42.90277777777778,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909096",
+       "start": "2026-10-24T01:30Z",
+       "state": "pre",
+       "detail": "10/23 - 9:30 PM EDT",
+       "opponent": "SA"
+      },
+      "slot": 3,
+      "injury": "ACTIVE",
+      "pregame_expected": 42.90277777777778,
+      "lab_expected": 43.65,
+      "lab_captured_at": "2026-10-23T01:30:30.184987+00:00"
+     },
+     {
+      "id": 4066261,
+      "name": "Bam Adebayo",
+      "expected": 39.63013698630137,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909847",
+       "start": "2026-10-24T00:00Z",
+       "state": "pre",
+       "detail": "10/23 - 8:00 PM EDT",
+       "opponent": "DET"
+      },
+      "slot": 6,
+      "injury": "ACTIVE",
+      "pregame_expected": 39.63013698630137,
+      "lab_expected": 39.2,
+      "lab_captured_at": "2026-10-23T00:05:00.530811+00:00"
+     },
+     {
+      "id": 4395628,
+      "name": "Zion Williamson",
+      "expected": 39.96875,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909849",
+       "start": "2026-10-24T01:30Z",
+       "state": "pre",
+       "detail": "10/23 - 9:30 PM EDT",
+       "opponent": "UTAH"
+      },
+      "slot": 4,
+      "injury": "ACTIVE",
+      "pregame_expected": 39.96875,
+      "lab_expected": 40.32,
+      "lab_captured_at": "2026-10-23T01:30:30.184987+00:00"
+     },
+     {
+      "id": 3907497,
+      "name": "Dejounte Murray",
+      "expected": 39.044117647058826,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909849",
+       "start": "2026-10-24T01:30Z",
+       "state": "pre",
+       "detail": "10/23 - 9:30 PM EDT",
+       "opponent": "UTAH"
+      },
+      "slot": 1,
+      "injury": "ACTIVE",
+      "pregame_expected": 39.044117647058826,
+      "lab_expected": 39.53,
+      "lab_captured_at": "2026-10-23T01:30:30.184987+00:00"
+     },
+     {
+      "id": 6606,
+      "name": "Damian Lillard",
+      "expected": 38.61538461538461,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909852",
+       "start": "2026-10-24T02:00Z",
+       "state": "pre",
+       "detail": "10/23 - 10:00 PM EDT",
+       "opponent": "SAC"
+      },
+      "slot": 5,
+      "injury": "ACTIVE",
+      "pregame_expected": 38.61538461538461,
+      "lab_expected": 36.34,
+      "lab_captured_at": "2026-10-23T02:01:03.747617+00:00"
+     },
+     {
+      "id": 3934719,
+      "name": "OG Anunoby",
+      "expected": 33.088235294117645,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909095",
+       "start": "2026-10-23T23:00Z",
+       "state": "pre",
+       "detail": "10/23 - 7:00 PM EDT",
+       "opponent": "BOS"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 33.088235294117645,
+      "lab_expected": 32.65,
+      "lab_captured_at": "2026-10-22T23:04:39.842141+00:00"
+     },
+     {
+      "id": 4594327,
+      "name": "Keegan Murray",
+      "expected": 29.281690140845072,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909852",
+       "start": "2026-10-24T02:00Z",
+       "state": "pre",
+       "detail": "10/23 - 10:00 PM EDT",
+       "opponent": "POR"
+      },
+      "slot": 2,
+      "injury": "ACTIVE",
+      "pregame_expected": 29.281690140845072,
+      "lab_expected": 27.97,
+      "lab_captured_at": "2026-10-23T02:01:03.747617+00:00"
+     },
+     {
+      "id": 5041955,
+      "name": "Darryn Peterson",
+      "expected": 29.068493150684933,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909849",
+       "start": "2026-10-24T01:30Z",
+       "state": "pre",
+       "detail": "10/23 - 9:30 PM EDT",
+       "opponent": "NO"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": 29.068493150684933,
+      "lab_expected": 29.39,
+      "lab_captured_at": "2026-10-23T01:30:30.184987+00:00"
+     },
+     {
+      "id": 4278049,
+      "name": "Daniel Gafford",
+      "expected": 29.323529411764707,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909844",
+       "start": "2026-10-23T23:00Z",
+       "state": "pre",
+       "detail": "10/23 - 7:00 PM EDT",
+       "opponent": "IND"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 29.323529411764707,
+      "lab_expected": 29.16,
+      "lab_captured_at": "2026-10-22T23:04:39.842141+00:00"
+     }
+    ],
+    [
+     {
+      "id": 4594268,
+      "name": "Anthony Edwards",
+      "expected": 47.25,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909845",
+       "start": "2026-10-23T23:00Z",
+       "state": "pre",
+       "detail": "10/23 - 7:00 PM EDT",
+       "opponent": "ORL"
+      },
+      "slot": 1,
+      "injury": "ACTIVE",
+      "pregame_expected": 47.25,
+      "lab_expected": 46.33,
+      "lab_captured_at": "2026-10-23T07:02:30.992542+00:00"
+     },
+     {
+      "id": 4277905,
+      "name": "Trae Young",
+      "expected": 44.352112676056336,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909846",
+       "start": "2026-10-23T23:00Z",
+       "state": "pre",
+       "detail": "10/23 - 7:00 PM EDT",
+       "opponent": "TOR"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": 44.352112676056336,
+      "lab_expected": 45.48,
+      "lab_captured_at": "2026-10-23T07:02:30.992542+00:00"
+     },
+     {
+      "id": 4395725,
+      "name": "Tyler Herro",
+      "expected": 38.80597014925373,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909848",
+       "start": "2026-10-23T20:00Z",
+       "state": "pre",
+       "detail": "10/23 - 4:00 PM EDT",
+       "opponent": "CHI"
+      },
+      "slot": 5,
+      "injury": "ACTIVE",
+      "pregame_expected": 38.80597014925373,
+      "lab_expected": 38.24,
+      "lab_captured_at": "2026-10-23T07:02:30.992542+00:00"
+     },
+     {
+      "id": 5095151,
+      "name": "Caleb Wilson",
+      "expected": 34.901408450704224,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909848",
+       "start": "2026-10-23T20:00Z",
+       "state": "pre",
+       "detail": "10/23 - 4:00 PM EDT",
+       "opponent": "MIL"
+      },
+      "slot": 6,
+      "injury": "ACTIVE",
+      "pregame_expected": 34.901408450704224,
+      "lab_expected": 34.87,
+      "lab_captured_at": "2026-10-23T07:02:30.992542+00:00"
+     },
+     {
+      "id": 3995,
+      "name": "Jrue Holiday",
+      "expected": 28.073529411764707,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909852",
+       "start": "2026-10-24T02:00Z",
+       "state": "pre",
+       "detail": "10/23 - 10:00 PM EDT",
+       "opponent": "SAC"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 28.073529411764707,
+      "lab_expected": 26.28,
+      "lab_captured_at": "2026-10-23T07:02:30.992542+00:00"
+     },
+     {
+      "id": 5142620,
+      "name": "Darius Acuff Jr.",
+      "expected": 30.397260273972602,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909852",
+       "start": "2026-10-24T02:00Z",
+       "state": "pre",
+       "detail": "10/23 - 10:00 PM EDT",
+       "opponent": "POR"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 30.397260273972602,
+      "lab_expected": 31.49,
+      "lab_captured_at": "2026-10-23T07:02:30.992542+00:00"
+     }
+    ]
+   ],
+   "baseline": [
+    370.9,
+    223.8
+   ],
+   "delta": [
+    -370.9,
+    -223.8
+   ],
+   "baseline_captured_at": "2026-10-23T16:16:12.189423+00:00",
+   "lab_coverage": [
+    [
+     10,
+     10
+    ],
+    [
+     6,
+     6
+    ]
+   ],
+   "lineup": [
+    {
+     "started": 10,
+     "left_out": [
+      {
+       "id": 4709138,
+       "name": "Brandin Podziemski",
+       "reason": "ir",
+       "expected": 30.84,
+       "actual": null,
+       "game": null
+      }
+     ]
+    },
+    {
+     "started": 6,
+     "left_out": []
+    }
+   ]
+  },
+  {
+   "date": "2026-10-24",
+   "actual": [
+    null,
+    null
+   ],
+   "average": [
+    297.9,
+    265.8
+   ],
+   "state": "projected",
+   "games": [
+    8,
+    7
+   ],
+   "players": [
+    [
+     {
+      "id": 4701230,
+      "name": "Jalen Johnson",
+      "expected": 49.986111111111114,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909856",
+       "start": "2026-10-25T00:30Z",
+       "state": "pre",
+       "detail": "10/24 - 8:30 PM EDT",
+       "opponent": "HOU"
+      },
+      "slot": 3,
+      "injury": "ACTIVE",
+      "pregame_expected": 49.986111111111114,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 3202,
+      "name": "Kevin Durant",
+      "expected": 42.90277777777778,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909856",
+       "start": "2026-10-25T00:30Z",
+       "state": "pre",
+       "detail": "10/24 - 8:30 PM EDT",
+       "opponent": "ATL"
+      },
+      "slot": 2,
+      "injury": "ACTIVE",
+      "pregame_expected": 42.90277777777778,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4066261,
+      "name": "Bam Adebayo",
+      "expected": 39.63013698630137,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909853",
+       "start": "2026-10-24T22:00Z",
+       "state": "pre",
+       "detail": "10/24 - 6:00 PM EDT",
+       "opponent": "CHA"
+      },
+      "slot": 6,
+      "injury": "ACTIVE",
+      "pregame_expected": 39.63013698630137,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4395628,
+      "name": "Zion Williamson",
+      "expected": 39.96875,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909859",
+       "start": "2026-10-25T01:00Z",
+       "state": "pre",
+       "detail": "10/24 - 9:00 PM EDT",
+       "opponent": "DEN"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 39.96875,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 3907497,
+      "name": "Dejounte Murray",
+      "expected": 39.044117647058826,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909859",
+       "start": "2026-10-25T01:00Z",
+       "state": "pre",
+       "detail": "10/24 - 9:00 PM EDT",
+       "opponent": "DEN"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": 39.044117647058826,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4432194,
+      "name": "Day'Ron Sharpe",
+      "expected": 27.028985507246375,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909854",
+       "start": "2026-10-24T23:30Z",
+       "state": "pre",
+       "detail": "10/24 - 7:30 PM EDT",
+       "opponent": "CLE"
+      },
+      "slot": 4,
+      "injury": "ACTIVE",
+      "pregame_expected": 27.028985507246375,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4278049,
+      "name": "Daniel Gafford",
+      "expected": 29.323529411764707,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909858",
+       "start": "2026-10-25T00:00Z",
+       "state": "pre",
+       "detail": "10/24 - 8:00 PM EDT",
+       "opponent": "SA"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 29.323529411764707,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 5175643,
+      "name": "Egor Demin",
+      "expected": 30.04225352112676,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909854",
+       "start": "2026-10-24T23:30Z",
+       "state": "pre",
+       "detail": "10/24 - 7:30 PM EDT",
+       "opponent": "CLE"
+      },
+      "slot": 5,
+      "injury": "ACTIVE",
+      "pregame_expected": 30.04225352112676,
+      "lab_expected": null,
+      "lab_captured_at": null
+     }
+    ],
+    [
+     {
+      "id": 4277905,
+      "name": "Trae Young",
+      "expected": 44.352112676056336,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909857",
+       "start": "2026-10-25T00:00Z",
+       "state": "pre",
+       "detail": "10/24 - 8:00 PM EDT",
+       "opponent": "CHI"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": 44.352112676056336,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 3917376,
+      "name": "Jaylen Brown",
+      "expected": 38.605633802816904,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909855",
+       "start": "2026-10-24T23:30Z",
+       "state": "pre",
+       "detail": "10/24 - 7:30 PM EDT",
+       "opponent": "MIL"
+      },
+      "slot": 2,
+      "injury": "ACTIVE",
+      "pregame_expected": 38.605633802816904,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 1966,
+      "name": "LeBron James",
+      "expected": 42.484375,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909855",
+       "start": "2026-10-24T23:30Z",
+       "state": "pre",
+       "detail": "10/24 - 7:30 PM EDT",
+       "opponent": "MIL"
+      },
+      "slot": 3,
+      "injury": "ACTIVE",
+      "pregame_expected": 42.484375,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4066328,
+      "name": "Jarrett Allen",
+      "expected": 36.859154929577464,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909854",
+       "start": "2026-10-24T23:30Z",
+       "state": "pre",
+       "detail": "10/24 - 7:30 PM EDT",
+       "opponent": "BKN"
+      },
+      "slot": 4,
+      "injury": "ACTIVE",
+      "pregame_expected": 36.859154929577464,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4395725,
+      "name": "Tyler Herro",
+      "expected": 38.80597014925373,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909855",
+       "start": "2026-10-24T23:30Z",
+       "state": "pre",
+       "detail": "10/24 - 7:30 PM EDT",
+       "opponent": "PHI"
+      },
+      "slot": 5,
+      "injury": "ACTIVE",
+      "pregame_expected": 38.80597014925373,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 5095151,
+      "name": "Caleb Wilson",
+      "expected": 34.901408450704224,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909857",
+       "start": "2026-10-25T00:00Z",
+       "state": "pre",
+       "detail": "10/24 - 8:00 PM EDT",
+       "opponent": "WSH"
+      },
+      "slot": 6,
+      "injury": "ACTIVE",
+      "pregame_expected": 34.901408450704224,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 3978,
+      "name": "DeMar DeRozan",
+      "expected": 29.83116883116883,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909859",
+       "start": "2026-10-25T01:00Z",
+       "state": "pre",
+       "detail": "10/24 - 9:00 PM EDT",
+       "opponent": "NO"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 29.83116883116883,
+      "lab_expected": null,
+      "lab_captured_at": null
+     }
+    ]
+   ],
+   "baseline": [
+    297.9,
+    265.8
+   ],
+   "delta": [
+    null,
+    null
+   ],
+   "baseline_captured_at": "2026-10-23T16:16:12.189423+00:00",
+   "lab_coverage": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     7
+    ]
+   ],
+   "lineup": [
+    {
+     "started": 8,
+     "left_out": [
+      {
+       "id": 6606,
+       "name": "Damian Lillard",
+       "reason": "bench",
+       "expected": 38.62,
+       "actual": null,
+       "game": null
+      }
+     ]
+    },
+    {
+     "started": 7,
+     "left_out": [
+      {
+       "id": 1,
+       "name": "Opponent Bench Example",
+       "reason": "out",
+       "expected": 22.0,
+       "actual": null,
+       "game": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "date": "2026-10-25",
+   "actual": [
+    null,
+    null
+   ],
+   "average": [
+    168.7,
+    187.5
+   ],
+   "state": "projected",
+   "games": [
+    6,
+    5
+   ],
+   "players": [
+    [
+     {
+      "id": 3934719,
+      "name": "OG Anunoby",
+      "expected": 33.088235294117645,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909863",
+       "start": "2026-10-25T23:00Z",
+       "state": "pre",
+       "detail": "10/25 - 7:00 PM EDT",
+       "opponent": "ORL"
+      },
+      "slot": 3,
+      "injury": "ACTIVE",
+      "pregame_expected": 33.088235294117645,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4594327,
+      "name": "Keegan Murray",
+      "expected": 29.281690140845072,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909867",
+       "start": "2026-10-26T01:00Z",
+       "state": "pre",
+       "detail": "10/25 - 9:00 PM EDT",
+       "opponent": "MEM"
+      },
+      "slot": 2,
+      "injury": "ACTIVE",
+      "pregame_expected": 29.281690140845072,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4432194,
+      "name": "Day'Ron Sharpe",
+      "expected": 27.028985507246375,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909862",
+       "start": "2026-10-25T22:00Z",
+       "state": "pre",
+       "detail": "10/25 - 6:00 PM EDT",
+       "opponent": "IND"
+      },
+      "slot": 4,
+      "injury": "ACTIVE",
+      "pregame_expected": 27.028985507246375,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 5041955,
+      "name": "Darryn Peterson",
+      "expected": 29.068493150684933,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909861",
+       "start": "2026-10-25T21:00Z",
+       "state": "pre",
+       "detail": "10/25 - 5:00 PM EDT",
+       "opponent": "LAL"
+      },
+      "slot": 1,
+      "injury": "ACTIVE",
+      "pregame_expected": 29.068493150684933,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4683778,
+      "name": "Jared McCain",
+      "expected": 20.18840579710145,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909865",
+       "start": "2026-10-25T23:00Z",
+       "state": "pre",
+       "detail": "10/25 - 7:00 PM EDT",
+       "opponent": "LAC"
+      },
+      "slot": 0,
+      "injury": "ACTIVE",
+      "pregame_expected": 20.18840579710145,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 5175643,
+      "name": "Egor Demin",
+      "expected": 30.04225352112676,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909862",
+       "start": "2026-10-25T22:00Z",
+       "state": "pre",
+       "detail": "10/25 - 6:00 PM EDT",
+       "opponent": "IND"
+      },
+      "slot": 5,
+      "injury": "ACTIVE",
+      "pregame_expected": 30.04225352112676,
+      "lab_expected": null,
+      "lab_captured_at": null
+     }
+    ],
+    [
+     {
+      "id": 4594268,
+      "name": "Anthony Edwards",
+      "expected": 47.25,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909864",
+       "start": "2026-10-25T23:00Z",
+       "state": "pre",
+       "detail": "10/25 - 7:00 PM EDT",
+       "opponent": "TOR"
+      },
+      "slot": 1,
+      "injury": "ACTIVE",
+      "pregame_expected": 47.25,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 3917376,
+      "name": "Jaylen Brown",
+      "expected": 38.605633802816904,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909866",
+       "start": "2026-10-25T23:30Z",
+       "state": "pre",
+       "detail": "10/25 - 7:30 PM EDT",
+       "opponent": "DET"
+      },
+      "slot": 2,
+      "injury": "ACTIVE",
+      "pregame_expected": 38.605633802816904,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 1966,
+      "name": "LeBron James",
+      "expected": 42.484375,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909866",
+       "start": "2026-10-25T23:30Z",
+       "state": "pre",
+       "detail": "10/25 - 7:30 PM EDT",
+       "opponent": "DET"
+      },
+      "slot": 3,
+      "injury": "ACTIVE",
+      "pregame_expected": 42.484375,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 5142620,
+      "name": "Darius Acuff Jr.",
+      "expected": 30.397260273972602,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909867",
+       "start": "2026-10-26T01:00Z",
+       "state": "pre",
+       "detail": "10/25 - 9:00 PM EDT",
+       "opponent": "MEM"
+      },
+      "slot": 11,
+      "injury": "ACTIVE",
+      "pregame_expected": 30.397260273972602,
+      "lab_expected": null,
+      "lab_captured_at": null
+     },
+     {
+      "id": 4277811,
+      "name": "Collin Sexton",
+      "expected": 28.757142857142856,
+      "actual": null,
+      "box": {
+       "min": null,
+       "pts": null,
+       "reb": null,
+       "ast": null,
+       "stl": null,
+       "blk": null,
+       "to": null,
+       "fgm": null,
+       "fga": null,
+       "tpm": null,
+       "tpa": null,
+       "ftm": null,
+       "fta": null
+      },
+      "game": {
+       "event_id": "401909861",
+       "start": "2026-10-25T21:00Z",
+       "state": "pre",
+       "detail": "10/25 - 5:00 PM EDT",
+       "opponent": "UTAH"
+      },
+      "slot": 12,
+      "injury": "ACTIVE",
+      "pregame_expected": 28.757142857142856,
+      "lab_expected": null,
+      "lab_captured_at": null
+     }
+    ]
+   ],
+   "baseline": [
+    168.7,
+    187.5
+   ],
+   "delta": [
+    null,
+    null
+   ],
+   "baseline_captured_at": "2026-10-23T16:16:12.189423+00:00",
+   "lab_coverage": [
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     5
+    ]
+   ],
+   "lineup": [
+    {
+     "started": 6,
+     "left_out": []
+    },
+    {
+     "started": 5,
+     "left_out": []
+    }
+   ]
+  }
+ ],
+ "margin_80": [
+  -56,
+  356
+ ],
+ "trials": 20000,
+ "cv": 0.5,
+ "bias": 0.1,
+ "history": [
+  {
+   "date": "2026-10-22",
+   "captured_at": "2026-10-23T04:50:24.600332+00:00",
+   "chance": 68.6,
+   "version": "scenario-v1",
+   "projected_totals": [
+    1196,
+    1117
+   ]
+  },
+  {
+   "date": "2026-10-23",
+   "captured_at": "2026-10-23T16:16:12.189423+00:00",
+   "chance": 82.2,
+   "version": "scenario-v1",
+   "projected_totals": [
+    1210,
+    1061
+   ]
+  }
+ ],
+ "_fixture_note": "Reference example for docs/dashboard-contract.md. Base fields come from a real Oct 23 capture; lineup.left_out and most captures are illustrative.",
+ "captures": [
+  {
+   "captured_at": "2026-10-23T04:50:24Z",
+   "scoring_date": "2026-10-22",
+   "chance": 68.6,
+   "low": 63.0,
+   "high": 73.9,
+   "projected_totals": [
+    1196,
+    1117
+   ],
+   "scores": [
+    372,
+    384
+   ],
+   "version": "scenario-v1"
+  },
+  {
+   "captured_at": "2026-10-23T15:29:11Z",
+   "scoring_date": "2026-10-23",
+   "chance": 80.9,
+   "low": 76.2,
+   "high": 85.0,
+   "projected_totals": [
+    1207,
+    1066
+   ],
+   "scores": [
+    372,
+    384
+   ],
+   "version": "scenario-v1"
+  },
+  {
+   "captured_at": "2026-10-23T16:16:12Z",
+   "scoring_date": "2026-10-23",
+   "chance": 82.2,
+   "low": 78.0,
+   "high": 86.1,
+   "projected_totals": [
+    1210,
+    1061
+   ],
+   "scores": [
+    372,
+    384
+   ],
+   "version": "scenario-v1"
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+# Direct dependencies of Courtside (courtside/), the self-hosted fantasy basketball lab. courtside/requirements.txt is
+# the hash-locked install set CI uses; regenerate it with
+# scripts/lock-backend-requirements.sh courtside/requirements.in courtside/requirements.txt
+# Cooldown: cutoff must be >=7 days before HEAD; security exceptions: docs/supply-chain.md.
+# uv-version: 0.13.7
+# uv-exclude-newer: 2026-11-04T00:00:00Z
+# requires-python: >=3.14
+# environments: python_version >= '3.14'
+# cryptography: Fernet only; 46 is the first release with Python 3.14 wheels.
+cryptography>=46
+Pillow>=11.0,<13
+pytest>=8.3,<10

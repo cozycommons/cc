@@ -1,0 +1,36 @@
+{
+  "observed_at": "2026-10-29T09:14:26.042701+00:00",
+  "our_team_id": 3,
+  "offer": {
+    "teamId": 1,
+    "type": "TRADE_PROPOSAL",
+    "status": "PENDING",
+    "proposedDate": 1793101163287,
+    "expirationDate": 1793273963310,
+    "items": [
+      {
+        "acquisitionBudget": 0,
+        "fromLineupSlotId": 5,
+        "fromTeamId": 1,
+        "isKeeper": false,
+        "overallPickNumber": 0,
+        "playerId": 3155526,
+        "toLineupSlotId": -1,
+        "toTeamId": 3,
+        "type": "TRADE"
+      },
+      {
+        "acquisitionBudget": 0,
+        "fromLineupSlotId": 1,
+        "fromTeamId": 3,
+        "isKeeper": false,
+        "overallPickNumber": 0,
+        "playerId": 4683778,
+        "toLineupSlotId": -1,
+        "toTeamId": 1,
+        "type": "TRADE"
+      }
+    ],
+    "id": "mccain-brooks-oct27"
+  }
+}
