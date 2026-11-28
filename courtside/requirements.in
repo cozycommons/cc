@@ -8,5 +8,6 @@
 # environments: python_version >= '3.14'
 # cryptography: Fernet only; 46 is the first release with Python 3.14 wheels.
 cryptography>=46
-Pillow>=11.0,<13
+# Pillow: 13.0 is the first release clear of the OSV advisories against 12.x.
+Pillow>=13.0,<14
 pytest>=8.3,<10
