@@ -7,9 +7,9 @@ It arrives here in parts, each self-contained and passing its own tests: first t
 harness, then where naive models broke and the measured fix, then the outputs and decisions built on them.
 
 1. **Backtest data**: NBA box scores from 1993-94 and play-by-play from 1996-97, pinned by SHA-256.
-2. **Backtest harness** (this part): purged walk-forward folds, cluster-bootstrap intervals, multiple-testing
+2. **Backtest harness**: purged walk-forward folds, cluster-bootstrap intervals, multiple-testing
    control and an append-only trial ledger.
-3. Per-played-game scoring hides missed games.
+3. **Box-score form** (this part): per-played-game scoring hides missed games.
 4. Monte Carlo matchup odds against a normal baseline.
 5. Calibrating an overconfident player spread.
 6. A realized-mean shrink on ESPN projections.
