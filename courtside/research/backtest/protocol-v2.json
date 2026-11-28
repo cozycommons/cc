@@ -1,0 +1,49 @@
+{
+  "id": "box-form-2026-11-12-v2",
+  "new_experiment": "Replaces box-form-2026-11-12-v1 targets, baseline and gate after the owner's audit. v1 results stay on record; this is a new experiment, not a rescoring.",
+  "registered_before_scoring": "2026-11-12; committed before the runner opens outcomes; the runner refuses a dirty or uncommitted protocol",
+  "seed": 1126,
+  "bootstrap_draws": 499,
+  "alpha": 0.05,
+  "data": "dataverse player_box parquet, newest snapshot per file label by parsed date; played (minutes>0) regular-season rows, NBA team ids 1-30, complete scoring fields; exact duplicates across files removed, conflicting player/game duplicates are an error; season by game date (Aug+ is next season, Aug-Oct 2020 is 2020) and must equal the source season column; seasons 1999-2026",
+  "scoring_verified": "PTS+REB+2AST+4STL+4BLK-2TO+2FGM-FGA+FTM-FTA+3PM",
+  "as_of": "research/backtest/asof.py: features read only game rows dated strictly before the decision date; outcomes come from a separate Outcomes object",
+  "anchors": "every Monday D of a regular season; decision as of D 00:00 (rows dated < D). Eligible: >=13 played games this season before D and >=1 played game in [D-14, D). No future play is required. Anchor team = team of the last played game before D",
+  "features": {
+    "base": "season-to-date mean FPTS per played game",
+    "recent_N": "mean of the last N played games dated in [D-15, D); n = count found (0..N); N in 3,5,10",
+    "play_rate": "(g + 4) / (G + 5): g = player's games with the anchor team this season before D, G = anchor team's games from the player's first game with that team to D-1. Fixed constants, not fitted",
+    "minutes_bucket": "season-to-date minutes per played game: <15, 15-20, 20-25, 25-30, 30-35, 35+",
+    "tier": "as-of rank by base among eligible players at D: top50, 51-150, rest (descriptive)"
+  },
+  "horizons": {
+    "team7": "PRIMARY. Sum of FPTS in [D, D+6] (the Monday-Sunday matchup week) divided by the anchor team's games in that window; missed games count as zero. Needs the team to play at least one game and D+6 <= season's last game date",
+    "team14": "Consistency horizon. Same over [D, D+13]",
+    "pg14": "Descriptive, closest to v1 days14: mean FPTS per played game in [D, D+13]; needs >=1 played game (conditions on future play, kept only for comparison)"
+  },
+  "team_game_forecast": "every rule's per-played-game value times play_rate; pg14 uses the per-game value",
+  "rules": {
+    "season": "base (raw season-to-date mean)",
+    "shrunk": "BASELINE. (g*base + ks*prior_b)/(g + ks); prior_b = training-row mean of base in the minutes bucket (overall training mean if a bucket is empty); ks in [0,5,10,20,40,80] chosen by training squared error on that horizon",
+    "heatN": "base + min(.5, n/(n+5))*(recent - base); n=0 gives base",
+    "fallbackN": "(n*recent + 75)/(n + 5); n=0 gives 15",
+    "fittedN": "base + min(.8, n/(n+k))*(recent - base); k in [2,5,10,20,50] by training squared error",
+    "fittedSN": "shrunk + min(.8, n/(n+k))*(recent - shrunk); k in [2,5,10,20,50] by training squared error given the fold's ks"
+  },
+  "candidates": ["heat3","heat5","heat10","fallback3","fallback5","fallback10","fitted3","fitted5","fitted10","fittedS3","fittedS5","fittedS10"],
+  "validation": "season folds 2002-2026, 1999-2001 warmup. Training rows end before the test season's first game minus 7 days; recent5 fit (labels starting within 5*366 days of that date) is primary, expanding is descriptive. Parameters free of fitting are reported once (fit 'none'). 2026 is the sealed holdout: scored in this single pass and never again under this protocol hash (ledger-enforced). 2026 was viewed under v1's targets, so it is exposed, not pristine",
+  "loss": "squared error for every fit and every promoted accuracy test (a mean forecast of points that add up); MAE descriptive",
+  "eras": [[1999,2004],[2005,2012],[2013,2019],[2020,2026]],
+  "recent_era": "2020-2026",
+  "experiments": {
+    "A": {"question": "Does recent form forecast points per team game better than the shrunk baseline?", "metric": "paired squared-error gain on team7, recent5 fit", "bar": "RMSE reduction >= 0.5: gain >= rmse_b^2 - (rmse_b - 0.5)^2 with rmse_b the baseline RMSE on the same rows", "family": "12 candidates vs shrunk, plus shrunk vs season", "consistency": "team14 point gain >= its bar in pooled and recent era", "descriptive": "vs raw season mean, pg14, expanding fit, eras, tiers, MAE, Romano-Wolf p across the 12 correlated candidates"},
+    "B": {"question": "Is there a systematic bias of at least 0.5 FPTS per team game by as-of tier?", "metric": "prediction minus outcome on team7", "bar": "|bias| >= 0.5, two-sided: H0 |bias| <= 0.5, p = 2*min of the two one-sided p values", "family": "season, shrunk, heat5 x top50, 51-150, rest (tier is B's own question, declared here)", "consistency": "team14 bias on the same side with |bias| >= 0.5 in pooled and recent", "descriptive": "season_unscaled (play rate 1, the audit's reversal), pg14, eras"},
+    "C": {"question": "Do minutes jumps persist per team game?", "trigger": "mean minutes of the last 3 played games >= mean of the 10 before them + 6; >=28 days between a player's events; Monday anchors and eligibility as above", "metric": "minutes per team game in [D, D+6] (zeros for missed) minus prior10 mean", "bar": ">= 3 minutes", "family": "one row, all causes", "consistency": "14-day version >= 3 in pooled and recent", "descriptive": "absence proxy split (teammate with >=3 games and >=24 mpg in the 30 days before D, none in the 7 days before D, team >=2 games in those 7 days), per-played-game minutes, eras"},
+    "D": {"question": "Does ranking a proxy free-agent pool by recent form pick better streams than the shrunk baseline?", "pool": "eligible players at D ranked by the shrunk per-played-game value (recent5 team7 fit), ranks 151-300 inclusive; members need a team7 label; ties by player id", "pick": "each rule ranks the pool by its team7 forecast; top 1 and top 3", "metric": "realized team7 points per team game of the rule's top 3 minus the baseline's top 3, per pick, one row per week", "random": "pool mean realized (expected value of a uniform pick), descriptive", "bar": ">= 0.5 FPTS per team game per pick", "family": "12 candidates plus season, vs shrunk", "consistency": "top-1 point edge >= 0.5 in pooled and recent", "inference": "one-way bootstrap of 28-day date blocks of weeks", "budget": "descriptive: one stream slot, K adds in {1,3,7} on days floor(7i/K); K=1 picks Monday from the whole pool and holds; K>1 picks among pool members whose team plays that day, not the held player or anyone held earlier that week, features re-read as of that day; each add holds at least its own scoring day; points while held; edge in points per week vs baseline and vs a 20-draw random policy", "cannot_see": "real league pools and who is rostered, position slots, league-mates claiming first, ESPN projections, injury news, waivers, the games-count edge (targets are per team game)"}
+  },
+  "gate": "Promotion family = the 36 rows above (A 13, B 9, C 1, D 13). Each row is an intersection-union test: pooled (2002-2026) AND recent era must reject H0 (effect <= bar, or |bias| <= bar for B); row p = max of the two. Holm across the 36 row p values at .05. Labels: supported (Holm p < .05 and consistency holds), not supported (knife-edge) (Holm p < .05, consistency fails), ruled out (pooled or recent 95% upper bound below the bar; for B the whole interval inside (-0.5, 0.5)), underpowered (otherwise). Era, tier, horizon and fit rows are descriptive with unadjusted intervals",
+  "romano_wolf": "one-sided stepdown on studentized (effect - bar), joint bootstrap of the candidate panel (sum of independent player and date-block centered draws for A; date blocks for D), reported beside Holm for A's 12 and D's 13 correlated candidates",
+  "inference": "player and nonoverlapping 28-day date-block bootstraps, variances summed (conservative), normal intervals; D uses date blocks only",
+  "report": "every candidate including losers; old verdict beside new verdict; ledger cumulative candidate count; no runtime change",
+  "prospective_gate": "owner decides; freeze daily against the unchanged baseline before any promotion"
+}

@@ -11,3 +11,7 @@ cryptography>=46
 # Pillow: 13.0 is the first release clear of the OSV advisories against 12.x.
 Pillow>=13.0,<14
 pytest>=8.3,<10
+# numpy, scipy: the research harness and studies (pyproject extra "research"); first releases with Python 3.14
+# wheels, below the next major APIs.
+numpy>=2.3,<3
+scipy>=1.16,<2
