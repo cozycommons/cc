@@ -15,8 +15,8 @@ harness, then where naive models broke and the measured fix, then the outputs an
 6. **Realized mean**: shrinking ESPN projections toward games actually played.
 7. **OUT with no return date**: play rates by games already missed.
 8. **Absent players**: a stopping rule for holding a player away from his team.
-9. **Experiment ledger** (this part): every study, preregistered, including the failures.
-10. Season Monte Carlo.
+9. **Experiment ledger**: every study, preregistered, including the failures.
+10. **Season Monte Carlo** (this part): playoff and title odds, checked on sealed held-out leagues.
 11. Player values and verdicts.
 12. League simulation and a guarded autopilot.
 13. The ESPN client.
