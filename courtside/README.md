@@ -18,8 +18,9 @@ harness, then where naive models broke and the measured fix, then the outputs an
 9. **Experiment ledger**: every study, preregistered, including the failures.
 10. **Season Monte Carlo**: playoff and title odds, checked on sealed held-out leagues.
 11. **Player reads**: one value and one verdict per player, with durability and borrowed-minutes reads.
-12. **League sim and autopilot** (this part): unattended add/drops behind guards, settings chosen in simulation.
-13. The ESPN client.
+12. **League sim and autopilot**: unattended add/drops behind guards, settings chosen in simulation.
+13. **The ESPN client** (this part): a shared read gateway with per-host budgets, a lineup planner that
+    replans around locked players, and owner-only add, drop and waiver-claim paths.
 14. The app and self-hosting.
 
 ## Rebuild the backtest data

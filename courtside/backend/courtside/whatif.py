@@ -608,7 +608,8 @@ def _sanity(store, saved, live, add, drop, effective, ctx):
     from . import sanity
     if getattr(store, 'db', None) is None:
         return None  # A caller without a store (offline replays) has no saved evidence to check.
-    return sanity.pair(sanity.Context(store, saved, None, live), add, drop, start=effective, through=ctx['through'])
+    return sanity.pair(sanity.Context(store, saved, None, live, notes=True), add, drop, start=effective,
+                       through=ctx['through'])
 
 
 def stacked(ctx, saved, add, drop, live, *, effective):
