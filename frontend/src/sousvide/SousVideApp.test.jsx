@@ -34,6 +34,8 @@ const PLAN = {
 };
 const planned = (fetch) => fetch.mock.calls.filter(([url]) => url.includes('/plan?')).at(-1)[0];
 const tap = (name) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+// A cook who keeps a thermometer in the bag (foam tape), not the default.
+const withProbe = () => localStorage.setItem('sousvide.steak', JSON.stringify({ probe: true }));
 const heading = () => screen.getByRole('heading', { level: 1 }).textContent;
 // Steak, then cook, then the plan, the way a cook walks the flow.
 async function toPlan() {
@@ -82,6 +84,7 @@ describe('Sous vide', () => {
   it('leads with the recommended method as steps, and switches methods', async () => {
     const fetch = vi.fn(async () => ({ ok: true, json: async () => PLAN }));
     vi.stubGlobal('fetch', fetch);
+    withProbe();
     // The plan suspends; React 19 wants that render awaited inside act.
     await act(async () => { render(<SousVideApp />); });
     const answer = await toPlan();
@@ -178,6 +181,7 @@ describe('Sous vide', () => {
     vi.stubGlobal('fetch', fetch);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 10, 27, 18, 0));
+    withProbe();
     await act(async () => { render(<SousVideApp />); });
     await toPlan();
     let when = screen.getByRole('region', { name: 'When' });
@@ -232,11 +236,49 @@ describe('Sous vide', () => {
 
     await back();
     expect(heading()).toBe('Cooking');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'End cook' })); });
+    await tap('End cook');
+    await tap('End, keep 1 reading');
     expect([heading(), window.location.hash]).toEqual(['The plan', '#plan']);
     expect(screen.getByRole('radiogroup', { name: 'Method' })).toBeTruthy();
     expect(localStorage.getItem('sousvide.cook')).toBeNull();
     expect(JSON.parse(localStorage.getItem('sousvide.log'))).toEqual({ bathF: 135.5, readings: [[19, 124]] });
+  });
+
+  it('without a thermometer in the bag, plans classic, asks the center at the end and tunes from saved cooks', async () => {
+    const tuned = { alpha: 1.1, alpha_se_pct: 4, alpha_on_bound: false, rms_c: 0.2, default_rms_c: 0.9, cooks: 1, readings: 1, misses_c: [-0.5] };
+    const fetch = vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/tune') ? tuned : PLAN) }));
+    vi.stubGlobal('fetch', fetch);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 27, 18, 0));
+    await act(async () => { render(<SousVideApp />); });
+    await tap('Next');
+    expect(screen.getByRole('radio', { name: 'No, check at the end' }).checked).toBe(true);
+    await tap('See the plan');
+    const answer = screen.getByRole('region', { name: 'What to do' });
+    expect(within(answer).getByRole('radio', { name: /^Classic, / }).checked).toBe(true);
+    await tap('Start cook');
+    expect(screen.queryByRole('button', { name: 'Log' })).toBeNull();
+    expect(screen.getByText(/No thermometer in the bag/)).toBeTruthy();
+
+    // The bag comes out at 6:57: End cook asks for the center, starting from what the plan expects.
+    act(() => { vi.setSystemTime(new Date(2026, 10, 27, 18, 57)); document.dispatchEvent(new Event('visibilitychange')); });
+    await tap('End cook');
+    const center = () => screen.getByRole('group', { name: 'The center reads, °F' }).querySelector('output').textContent;
+    expect(center()).toBe('122°F'); // classic's trace at 57 min: 49.9°C
+    await tap('The center reads, °F −1');
+    await tap('Save and end cook');
+    expect(heading()).toBe('The plan');
+    const call = fetch.mock.calls.find(([url]) => url.endsWith('/tune'));
+    expect(JSON.parse(call[1].body)).toEqual({ cooks: [{
+      thickness_mm: 51, shape: 'slab', start_c: 5, weight_g: 1334, bone: 'middle', bath_c: 54.44, readings: [[57, 49.44]],
+    }] });
+    await vi.waitFor(() => expect(planned(fetch)).toContain('alpha=1.1'));
+    expect(JSON.parse(localStorage.getItem('sousvide.cooks'))).toHaveLength(1);
+
+    await tap('Learn more: the chart, the cut and a replay');
+    const saved = screen.getByRole('region', { name: 'Saved cooks' });
+    expect(saved.textContent).toContain('Tuned from 1 cook: steak here heats 8% slower than the default.');
+    expect(saved.textContent).toContain('2″ bone-in ribeye, 2.94 lb · 130°F read 121°F at 57 min · plan ran behind by 1°F');
   });
 
   it('logs a Bluetooth thermometer once a minute and rings once at the pull', async () => {
@@ -259,6 +301,7 @@ describe('Sous vide', () => {
       live.dispatchEvent(new Event('characteristicvaluechanged'));
     });
 
+    withProbe();
     await act(async () => { render(<SousVideApp />); });
     await toPlan();
     await tap('Start cook');
@@ -288,7 +331,8 @@ describe('Sous vide', () => {
     const meta = Object.assign(document.createElement('meta'), { name: 'sousvide-bridge', content: '1' });
     document.head.append(meta);
     try {
-      await act(async () => { render(<SousVideApp />); });
+      withProbe();
+    await act(async () => { render(<SousVideApp />); });
       await toPlan();
       await tap('Start cook');
       await tap('Use the home thermometer');
@@ -299,6 +343,7 @@ describe('Sous vide', () => {
       act(() => streams[0].onerror());
       expect(document.querySelector('.sv-probe').textContent).toContain('Lost the home bridge');
       await tap('End cook');
+      await tap('End, keep 1 reading');
       expect(streams[0].closed).toBe(true);
     } finally {
       meta.remove();
