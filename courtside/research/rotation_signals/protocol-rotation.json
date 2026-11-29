@@ -1,0 +1,7 @@
+{
+  "id": "rotation-rotation-v1",
+  "registered": "2026-11-23",
+  "question": "Does an unborrowed opportunity persist?",
+  "method": "Clean regular-season boxes, dev 2020\u201325 (one mean per season, t5 95% interval), separate exposed 2026 sign check. As-of anchor close. Same-team preceding 10 team games, player appeared in at least 5. Regular teammate averaged >=22 minutes/team game in those 10. A new start means starter with <=2 starts in those 10. A jump means minutes >= prior played-game average +6. First 1, 2 or 3 consecutive qualifying team games against the same pre-run baseline, including run prefixes. Future points/minutes per original team game, absences zero; full calendar horizon must fit in season. Changes vs pre-run per team game. Regulars determined before run, no allocation of minutes to individual teammates. Classify all regulars present on every run night vs a missing regular. Steady controls are anchor games within 2 minutes of prior mean with no change in start status (majority prior); standardize both comparison groups to all-present prior played-minute 5-minute bins within season on common support. Primary 14d. Earliest run length with 95% lower bounds above +3 min and +2 FP vs steady and above zero vs absences on both metrics, same holdout directions. 28d descriptive. No action inference from unmatched cells.",
+  "budget": "One scoring pass, 45 minutes maximum. Reused outcomes; owner alone promotes."
+}

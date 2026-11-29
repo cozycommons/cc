@@ -1,0 +1,20 @@
+{
+  "id": "pundit-inputs-decay-v1",
+  "fixed_before_scoring": "2026-11-22",
+  "owner": "the owner, 2026-11-22: \"remember that pundit takes rapidly decreaes in relevance as time passes. A week can be a long time in the world of basketball\".",
+  "question": "How fast does a take's minutes edge fade with age? The live pundit term (docs/pundits.md#read-api-for-autopilot) keeps a take at full weight until its horizon, up to 14 days.",
+  "authority": "Research only. A decay curve is evidence for the owner; it changes no TTL, weight, hold or autopilot term by itself.",
+  "seen_before_fixing": "pundit-inputs-v1's history result (7-day pooled window: teammate +1.65, usage +1.46, role +0.73 minutes; up calls right, sell/drop wrong). No per-age outcome was computed.",
+  "rule": "pundit-inputs-v1's calls, groups, direction, pre features (L5, jump, cells) and controls (research/pundit_inputs/run.py at this commit), with the 7-day window replaced by age bins measured from publication: (0, 2], (2, 4], (4, 7], (7, 14] days by tip time. Per bin: mean minutes of played games in the bin (at least 1), change from L5, minus the same-bin change of controls in the same cell (at least 5 controls, else the L5 bucket, else dropped), signed by stance.",
+  "calls": "Primary: up calls (add, buy, stream) in any of the three groups, counted once per call. Each bin uses calls settled for that bin (publication + bin end + 1 day <= data cutoff). Sensitivity: the fixed set of calls settled for all four bins.",
+  "statistic": "Per bin: player-clustered bootstrap mean and 95% interval (10,000 resamples, seed 20261122). Descriptive curve; no pass bar. Reported beside it: per group and down calls, same bins.",
+  "reading": "The owner's claim predicts the (7, 14] bin sits well under the (0, 2] bin. A flat curve says the 14-day horizon is not the problem.",
+  "splits": {
+    "history": "pundit-inputs:2027-history, look 2 (reused: weaker evidence).",
+    "prospective": "Same rule on pundit-inputs:2027-prospective, read with pundit-inputs-v1's verdict on or after 2027-01-15."
+  },
+  "budget": "One history read now and one prospective read. Different bins are a new variant.",
+  "amendments": [
+    "2026-11-22, after the history read (look 2), registered before look 3 as variant rebased: the first curve measures persistence against the player's last 5 at publication, but a stale take is only useful if it adds to what box lines show since. Rebased grades each bin from its own start: L5, jump, cell and controls are taken from lines observed by publication + bin start, outcome is played minutes in the rest of the bin. The (0, 2] bin is unchanged. Same calls, settling, bootstrap and reading; history look 3 (reused)."
+  ]
+}

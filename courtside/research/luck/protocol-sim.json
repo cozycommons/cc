@@ -1,0 +1,28 @@
+{
+  "id": "luck-neutral-sim-v1",
+  "registered": "2026-11-26",
+  "registered_before_scoring": true,
+  "question": "In autopilot's shipped shape, does pricing add/drop decisions on luck-neutral observed-v1.1 values win regular-season points over observed-v1.1 on raw FPTS?",
+  "reason": "luck-neutral-v1 (protocol-forecast.json, scored first) found a small, consistent forecast gain (RMSE 0.19 [0.17, 0.21], under its 0.25 bar) with large signed errors where the engine acts: observed-v1.1 ran 1.9 FPTS per game high on players whose last five carried +2 or more of shooting luck and 1.8 low on the unlucky. A forecast average hides selection: a stream pick is the top of a pool, where luck concentrates. This asks the decision question the forecast test cannot.",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "Reused league-sim:2026; the runner appends the actual look number before scoring.",
+  "replications_per_season": 100,
+  "baseline": "shipped11: the Nov 22 hill-climb's 'shipped' arm (3 rotating spots, +5 gain, 2 a day, 80% pool check, 14-day re-add block with the hold-bar exception, healthy-stream check, calibrated rival pickups) with focal prices from observed-v1.1 on FPTS: the halfway blend plus cold-slump-v1's quarter-persistence rule (research.luck.sim 'v11').",
+  "candidates": {
+    "neutral11": "The one preregistered candidate: the same arm with focal prices from the identical rule on luck-neutral FPTS (research.luck.core, constants as registered in protocol-forecast.json: swings 4/6/2, K 100/300/30, two earlier seasons)."
+  },
+  "reference_rows": {
+    "shipped": "observed-v1 without the cold rule, as in observed-blend-v1. Not a registered comparison. It must reproduce observed-blend-v1's saved 'shipped' rows exactly (same seed and replications): a fidelity check on this runner."
+  },
+  "fidelity": {
+    "simulation": "Prices feed the focal team's add/drop week rankings, its bottom-3 drop ranking and the re-add hold bar, using only games before the decision day. Rivals and every lineup keep the simulator's default prices in both arms. Where observed-v1 falls back (under 3 played games in 15 days) both arms use the same shrunk simulator price.",
+    "limits": "The greedy daily model stands in for add-path's matchup search. The live engine also applies fraud watch, whose shooting_luck flag already discounts some lucky adds; the sim has no fraud watch, so the candidate's gain here is an upper bound on what it adds beside that flag. The sim's prior replaces ESPN projections and their corrections."
+  },
+  "primary_metric": "Candidate minus baseline regular-season points, paired within each season and replication.",
+  "secondary_metrics": ["weekly win rate", "playoff rate", "title rate", "playoff-period points", "adds", "drops rivals took"],
+  "bar": "Better requires a positive difference in all six dev seasons, a two-sided 95% t interval (df 5) excluding zero, a dev mean of at least +100 points a season (about +1 pp weekly wins at this family's exchange rate), and a positive 2026 difference. Worse is the mirror image without the size condition. Anything else is unclear.",
+  "budget": "One dev run and one reused holdout run, single worker. No post-score changes to constants or candidates.",
+  "decision_use": "Evidence for the owner only. No decision-path or configuration change."
+}

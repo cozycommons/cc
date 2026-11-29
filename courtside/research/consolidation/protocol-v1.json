@@ -1,0 +1,22 @@
+{
+  "version": "consolidation-v1",
+  "registered": "2026-11-21",
+  "status": "unproven, private, display only",
+  "counterfactual": {
+    "arms": "No trade, exact 2-for-1 or 2-for-2 including any forced cut, and exact 1-for-1 board control.",
+    "same_budget": "Each team's before and after rosters independently get the option to use at most one hypothetical acquisition of the same saved ACTIVE free agent, starting tomorrow and lasting at most seven dates, only in a vacant active roster spot and within position limits. Assume one add is available for each team, no future pool, no cuts to make room for the streamer, and no repeat adds. Teams' access to this player is priced independently; simultaneous acquisition is not assumed executable.",
+    "scoring": "Count marginal legal starts after displacement, score the first 28 dates unweighted on Courtside, ESPN and perceived values, and continue the legal lineup comparison through the final March playoff date. Use paired season draws and apply scenario differences in weekly expected points to those draws, preserving banked results and draw dispersion. Report playoff and title probabilities for both teams as sensitivities."
+  },
+  "offline": {
+    "validation_looks": 0,
+    "reason": "The league has zero completed trades and no observed counterfactual outcomes. A single saved-board implementation replay can check legality, accounting and runtime only."
+  },
+  "prospective": {
+    "judge_on": "2027-03-28",
+    "freeze": "Before any owner contact in each ISO week through the trade deadline, retain the top eligible non-long-shot consolidation and the top 1-for-1 already ranked on the same capture under both arms' matched budget and legal lineup rules. Freeze package, cuts, roster and pool, odds, and owner eligibility. Retain empty weeks and record actual responses separately.",
+    "metric": "Paired difference in our realized four-week replayed legal-start gain above no trade. Replay settled box lines on frozen rosters with the frozen streamer window and cuts; missing coverage makes the pair unresolved. Separately count exact executable offers before the deadline, with responses and partner effects reported descriptively.",
+    "sample_floor": "At least 8 resolved pairs with non-overlapping 28-day windows, distinct opportunity clusters, and at least one explicitly executable consolidation. If the season cannot meet the floor, report insufficient evidence and carry the same protocol into the next season.",
+    "bar": "Consolidation beats the 1-for-1 board if paired mean gain is at least +20 FPTS per four weeks with a partner-cluster 95% lower bound above zero, and at least one independently legal consolidation with non-negative partner ESPN gain and at least +1 title percentage point is explicitly executable.",
+    "limits": "Counterfactual box replay does not measure realized management behavior or calibrate acceptance or title probabilities. Promotion requires the owner."
+  }
+}

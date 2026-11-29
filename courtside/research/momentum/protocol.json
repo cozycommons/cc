@@ -1,0 +1,44 @@
+{
+  "id": "momentum-v1",
+  "fixed_before_scoring": "2026-11-15",
+  "owner": "the owner, 2026-11-15: \"Kick off another high agent that is solely focused on capturing momentum. And role and growth or shrinking. We have some prior art and even back testing but I just am not convinced since we were looking at Jordan Poole and some other shrinking players for example I just want more here.\"",
+  "authority": "Research only. momentum-v1 ships as an unproven, display-only line whatever this finds. No forecast, lineup, autopilot, planner, gate, trade or publish path reads it; only the owner promotes (docs/strategy.md, docs/experiments.md).",
+  "seen_before_fixing": "role-growth-v1's published results on the same NBA outcomes (growing +2.1 vs season, -2.3 vs last 5; shrinking -2.1 vs season, +2.0 vs last 5; rotation growth +0.6), box-form v2's (form picks better streams, not better forecasts; minutes jumps keep about a fifth per team game), slump-tails-v1's (5-game slumps regress, down-minutes slumps persist more). Feature distributions were not computed before this file. The live 2026-27 box lines of six case players (Poole, Green, Huerter, Hunter, C. Johnson, Poeltl) were read for the audit, including Poole's three coach's-decision DNPs and the final margins of Poole's and Green's recent games; that is why coach's DNPs and blowout share are features. No historical outcome under any feature here has been looked at.",
+  "data": {
+    "source": "SportsDataverse player_box parquet under ~/.local/share/courtside/nba-stats/dataverse, newest snapshot per label (research/backtest/asof.source_files), regular season, read-only through the DuckDB CLI. Never the application SQLite.",
+    "seasons": "Features 2013-2026 (end-year labels; ESPN DNP reasons start in 2013), 2012 only as the prior season. Played rows: minutes > 0 and every scoring stat present. DNP rows: did_not_play true; coach's decision when reason contains COACH.",
+    "scoring": "League FPTS (research/backtest/harness.SCORING).",
+    "anchors": "Every Monday of each season. Features use games dated strictly before the anchor."
+  },
+  "rule": {
+    "code": "backend/courtside/momentum.py features() and teammates(): the same functions the live CLI runs, imported by the runner. K = 8 prior pseudo-games, fixed.",
+    "lines": "The player's games for his current team (team of his last played game) this season, one line per team game date from his first played game with the team: played rows, DNP rows (cd from the reason), and team game dates with no row for him (absent, not cd).",
+    "prior": "Last season's FPTS and minutes per played game when he played 10+ games then; otherwise last season's mean FPTS and minutes per played game of players in his current minutes bucket (edges 15, 20, 25, 30, 35).",
+    "eligible": "At least 3 played games with the current team this season; last played game within 14 days of the anchor.",
+    "teammates": "Every other player with a played game for the team this season whose last played game for it is within 30 days before the anchor: last-5 mean minutes and the set of dates he played for the team.",
+    "baseline": "base = play rate (p+4)/(G+5) x (p x season FPTS per played game + K x prior FPTS)/(p + K). Every model predicts base plus a fitted residual term, so the baseline is shared."
+  },
+  "outcome": {
+    "label": "Realized FPTS per team game over the 7, 14 and 21 days from the anchor (team7, team14, team21), zeros for team games he missed; censored at season end (box-form v2's label()).",
+    "fitted_target": "team14 - base. team7 and team21 use the team14 fit (descriptive)."
+  },
+  "models": {
+    "fit": "Ridge on standardized features (train mean and SD), lambda 100, intercept unpenalized. Walk-forward by season: test season s is fit on every anchor of seasons 2013 to s-1 (labels end before s starts).",
+    "L1_form": "Controls only: form_gap, out_now, prior_gap, thin, form_x_thin (momentum.CONTROLS). The best blend of season, last season, last 5 and availability with a sample-size term.",
+    "L2_role": "L1 plus role-v1 (backend/courtside/role.py classify and cause at this commit, run on the same lines; teammate out = teammates().out > 0): indicators growing-rotation, growing-teammate-out, growing-return, shrinking, thin (fewer than 10 played), and each indicator x form_gap.",
+    "L3_momentum": "Every momentum.FEATURES term (controls included). This is the shipped model.",
+    "heat5": "box-form v2's heat5 rule for the replay: rate x (season mean + min(.5, n5/(n5+5)) x (last-5 mean - season mean)), n5 = played games among the last 5 within 15 days."
+  },
+  "family": {
+    "rule": "Four gated rows. Gate slice: walk-forward test seasons 2020-2025 pooled. One-sided p against the bar from the clustered bootstrap (harness.joint: complete players and nonoverlapping 28-day date blocks, 499 draws, seed 1126; date blocks only for the replay). Holm across the four at alpha .05. A row passes when its Holm p < .05 AND the 2026 holdout point estimate has the same sign.",
+    "H1": "Momentum beyond form: mean of (L1 error^2 - L3 error^2), team14, > 0.",
+    "H2": "Momentum beyond role-v1: mean of (L2 error^2 - L3 error^2), team14, > 0.",
+    "H3": "The Poole question: among role-v1 shrinking rows, split into terciles of L3's predicted residual (prediction - base) within each test season; realized (team14 - base) of the top tercile minus the bottom tercile >= +1.0 FPTS per team game.",
+    "H4": "Streams: each Monday, eligible players ranked 151-300 by base form a proxy free-agent pool; top-3 picks by L3's team14 prediction minus top-3 by heat5, realized team7 per team game per pick, > 0."
+  },
+  "useful": "Reported beside the verdicts, not gated: an RMSE gain of at least 0.25 FPTS per team game for H1/H2, and +1.0 per pick for H4, count as useful size.",
+  "descriptive": "Not gated, reported in full: every comparison for team7, team14, team21; test seasons 2016-2019; L3+role vs L3; momentum labels (growing/steady/shrinking at +/-1.5) and role-v1 trends against realized team14 - base, with the share of shrinking rows that realized below base; each feature's coefficient per fold; shrinking rows by coach's DNPs, blowout share and teammate back; minutes kept.",
+  "walk_forward": "Coefficients are fitted only on earlier seasons. Thresholds, windows, K, tau, lambda and the feature list are fixed above; none may be tuned after this pass. The shipped momentum_model.json is the fold that predicted 2026 (trained 2013-2025), written by this pass.",
+  "looks": "Recorded in research/looks.jsonl before outcomes: box-history:2013-2025 (reused; role-growth-v1 and box-form looked at these outcomes) and box-form:2026 (reused, look 5). Results are weaker evidence, never a clean pass. The clean test is the prospective momentum_runs scorecard (judge 2027-01-31).",
+  "budget": "One scoring pass. A crash after the looks are recorded still spends it. A retry needs a variant not listed here, in a new protocol."
+}

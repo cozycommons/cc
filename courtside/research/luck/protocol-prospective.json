@@ -1,0 +1,19 @@
+{
+  "id": "luck-ledger-v1",
+  "registered": "2026-11-26",
+  "registered_before_scoring": true,
+  "question": "On this season's live box lines, is the luck-neutral value closer than observed-v1.1 to what tagged players score over the next 14 days?",
+  "reason": "luck-neutral-v1 gained 0.19 RMSE on history (below its 0.25 bar) and luck-neutral-sim-v1 was unclear (+115 +/- 170 points a season). The largest historical errors sat in the tails the ledger tags: descriptively, observed-v1.1 ran 1.9 FPTS a game high on lucky players and 1.8 low on unlucky ones. Those subsets were seen, so they cannot be rescored on history as a test. This registers the tag-level claim on games not yet played.",
+  "component": "backend/courtside/luck.py (luck-neutral-v1), CLI `courtside luck [--score]`. Display only.",
+  "rule": "Frozen in luck.py at VERSION luck-neutral-v1: swings from the league's saved scoring, K 100/300/30 pseudo-attempts at last season's league rate, skill history from the packaged luck_prior.json (2024-25 and 2025-26) plus this season's lines known at the origin. A change to any constant or to the prior file's seasons is a new version and restarts the scorecard.",
+  "origins": "Every Monday 17:00 UTC. Prospective origins: 2026-11-30 through 2027-01-04 (six). The rule is replayed as of each origin from box lines whose observed_at is at or before it; no freeze table is needed because the rule and the prior file are in git.",
+  "rows": "Players with a season mean of at least 10 FPTS per played game at the origin, observed-v1's window (3+ played games in the 15 days before it) and at least 3 played games in the 14 days after it.",
+  "tag": "shift = luck-neutral value minus observed-v1.1 value. Lucky: shift <= -1.5. Unlucky: shift >= +1.5. A row where the cold-slump test applies on one basis and not the other (a flip) is never tagged: its shift is the rule's threshold, not luck. Flips stay in the all-rows gain and are counted.",
+  "metric": "On tagged rows: gain = RMSE(observed-v1.1) - RMSE(luck-neutral) against actual FPTS per played game over the 14 days, player-cluster bootstrap 95% interval (999 draws, seed 1126). Reported beside it: the same gain on all rows, and the signed error of observed-v1.1 on each tag.",
+  "bar": "Pass if the tagged gain is at least 0.25 and its lower bound is above 0, with at least 150 tagged rows from at least 60 players. Judged once on or after 2027-01-25; earlier reads are progress, not verdicts.",
+  "retrospective_read": "One implementation read of the same scorecard on the origins before registration (2026-10-26 to 2026-11-09, the only ones with settled windows). It checks that the live pipeline agrees with history. Look 1 on this season's lines for this rule; those lines were seen by many earlier studies; it is not the verdict and moves no constant.",
+  "authority": "Display only. Autopilot, forecasts, lineup, trade gates and publish never read luck.py. A pass is evidence for the owner; only the owner promotes (docs/strategy.md).",
+  "amendments": [
+    "2026-11-26, before any scorecard run: flips excluded from the tags. Reason: the first live board (values only, no outcomes) showed threshold flips at the top of the shift ranking (a cold-shooting star read as lucky because the cold-slump rule priced his raw line and the halfway blend his luck-neutral line). luck-neutral-v1's historical cold-domain subset gained nothing (+0.05 [-0.11, 0.21]), consistent with the cold rule already being a crude luck correction there."
+  ]
+}

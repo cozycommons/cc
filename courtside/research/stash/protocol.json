@@ -1,0 +1,24 @@
+{
+ "id": "stash-board-v1",
+ "registered": "2026-11-14",
+ "owner": "the owner, 2026-11-14: \"use this to tackle and see if any injured players or people who want to be traded are worth picking up, if they're on a roster and people may want to drop them but our statistics say they're good\"",
+ "registered_before": "the first board freeze and any graded outcome. Nothing about any board row's future points has been seen.",
+ "question": "Do the board's stash-now picks (injured or away players we could add today) score more fantasy points after acquisition than the replacement we would have used in that roster spot?",
+ "universe": "every player listed OUT, out indefinitely or away from his team (ESPN injury status OUT / INJURY_RESERVE / SUSPENSION on the saved rosters and free-agent pool, news-watch class away_from_team, suspended, out_extended, indefinite or season_ending where one exists, absence-v1 records, official-report Personal Reasons or Not With Team listings matched by name), on rival rosters, free agency or waivers. Our own players are excluded.",
+ "freeze": "one board per Pacific day from the out-starter job (`stash_board_freezes`, append-only): every row with lane, value after return, P(back) checkpoints, expected keep points, our cost read and market read",
+ "grade": {
+  "when": "30 and 60 days after each freeze",
+  "unit": "one row per (player, lane) at his first appearance in a freeze, so a player who sits on the board for weeks counts once",
+  "player_points": "the player's fantasy points (league scoring, saved box lines) from the day after the freeze through the window: points after acquisition only",
+  "replacement_points": "the replacement level we would have used (autopilot's saved hold-list replacement level, FPTS per game, as of the freeze) times his NBA team's games in the window, times 0.97 (horizon-v1's ACTIVE availability for a healthy streamer)",
+  "edge": "player_points - replacement_points"
+ },
+ "bar": {
+  "lane": "stash_now (free agents and waivers) only; drop_watch and buy_low are graded descriptively",
+  "primary": "60-day edge of the stash-now lane's top 5 per freeze day, first appearances only: mean edge > 0 and the 95% player-bootstrap lower bound > 0 (2,000 draws, seed 1114)",
+  "minimum_n": "judged once at least 20 distinct players have a 60-day grade; before that the scorecard says 'too few' and nothing is claimed",
+  "secondary": "the same at 30 days, descriptive"
+ },
+ "historical_replay": "not run: no historical fantasy ownership exists for 2024-26 (this league's free-agent snapshots start 2026-11-01; ESPN ownership history is not archived). A replay on box scores alone would have to invent who was dropped, so none is reported.",
+ "evidence": "prospective only. Display only and unproven: no forecast, lineup, autopilot, gate, trade or publish path reads it; nothing promotes without the owner"
+}

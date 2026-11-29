@@ -1,0 +1,7 @@
+{
+  "id": "rotation-flags-v1",
+  "registered": "2026-11-23",
+  "question": "Do actual fraud flags predict incremental fade?",
+  "method": "All available fraud_watch_freezes as of Nov 23 2026, exact next three played box scores, exclude immature anchors (<14 days of follow-up) and incomplete triplets. Within same freeze date and 5-FP/5-minute recent form cells compare flagged and unflagged change from frozen recent FPTS, weighted to matched flags. Also test composite >=.6 and report fraction maintaining recent FP. Player-cluster bootstrap 95%, seed 1112, 1000 draws. Descriptive on this season; require >=20 distinct matched flagged players and upper limit below -2 for each flag separately. Selection on playing and overlapping dates limit interpretation.",
+  "budget": "One scoring pass, 45 minutes maximum. Reused outcomes; owner alone promotes."
+}

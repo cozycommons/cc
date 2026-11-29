@@ -1,0 +1,7 @@
+{
+  "id": "rotation-waivers-v1",
+  "registered": "2026-11-23",
+  "question": "Do claims buy better subsequent production?",
+  "method": "League activity through Nov 23 2026. First add within 7d of a visible drop, claimed vs cleared and added as FA, form tiers <15, 15\u2013<25, >=25 scored played FP in 14d before drop. Sum actual player FP in 14 days after acquisition incl zero for missed games, regardless of subsequent ownership, require full follow-up and known box coverage. Report both samples and mean by tier, claim-minus-FA normalized to matched claims' tier weights. Player bootstrap 95% 1000 reps seed 1112. Pass if lower bound >10 points per fortnight and >=20 distinct players each side. Descriptive selection into acquisition; no inference about undropped FAs.",
+  "budget": "One scoring pass, 45 minutes maximum. Reused outcomes; owner alone promotes."
+}
