@@ -1,3 +1,4 @@
 tests/test_add_path.py
-tests/test_season.py
-tests/test_season_v2.py
+tests/test_lead_guard.py
+tests/test_season_backtest.py
+tests/test_whatif.py

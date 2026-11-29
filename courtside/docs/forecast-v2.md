@@ -267,8 +267,7 @@ once across freezes. Managers shrink to the league by empirical Bayes (beta-bino
 between-manager variance, 2–200 open starts); the league shrinks to .5 over 10 open starts. Teams out of
 adds at the freeze are left out (the budget handles them). Fit on 2026-11-14 (13 freeze days, 331 pairs,
 553 weighted open starts): league .090, k 16.4, 0.98 credited starts per add; by days ahead .04 (1d),
-.11 (2d), .09 (3d), .21 (4d+). Per manager, from .023 (Team 8) to .195 (us): table in the
-[results](../research/matchup_moments/results-v22-2026-11-14.md#streaming-propensity-live-fit-2026-11-14); each capture saves its pair's in `stream_fit`. Matchup closeness was not fit: 96 saved league
+.11 (2d), .09 (3d), .21 (4d+). Each capture saves its pair's in `stream_fit`. Matchup closeness was not fit: 96 saved league
 pairings are too few to split by. The robot league in league-sim fills ~21% of open starts; there the fit
 runs inside each simulated league as of each day, so the replay tests the mechanism, not our rates.
 

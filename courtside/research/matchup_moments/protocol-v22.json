@@ -1,0 +1,39 @@
+{
+  "id": "matchup-moments-v22",
+  "registered_before_scoring": true,
+  "registered": "2026-11-14",
+  "owner_request": "the owner, 2026-11-14: 'Fix all and then also remember that the likelihood to stream is an important aspect so make sure we are properly accounting but otherwise I agree let's fix forward.'",
+  "question": "Does matchup v2.2 (v2 + recent-missed-v1 availability + streaming-credit-v1 + a fitted pregame spread) fix v2's early-week overconfidence without making any later moment worse, on the same league-sim moments as matchup-moments-v1?",
+  "decision": "Fix forward (owner-authorized): promote v2.2 into the live matchup headline only if every dev and holdout condition below passes; otherwise ship it as a shadow and report. Either way v2 is saved beside it for the prospective tripwire.",
+  "looks_before_registration": "One mechanics check: league-sim 2024 replication 0 at 300 trials printed one 7d row (v2 .847, v2.2 .850) and the league's fitted fill rates. No bucket metric was computed. recent-missed-v1's recovery rate .753 was fit on dev 2020-2025 box histories (2 replications, availability only, no forecast scored). matchup-moments-v1 dev and holdout results (slope, z SD, error split) were read before this candidate was designed.",
+  "data": "Same as matchup-moments-v1: league-sim-v1 seasons, as-of contract, 'market' x 'stream' league, regular-season weeks, day boundaries before each day's points.",
+  "seed": 1114,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_split": "matchup-moments:2026, look 2 (reused: weaker evidence). Look 1 was matchup-moments-v1; the same NBA nights were seen by league-sim:2026 and box-form:2026.",
+  "candidate": {
+    "recent_missed": "forecast_model.availability(missed=, game_index=): ACTIVE players with straight team games missed before day i play the next game at RECENT_MISSED_NEXT (missed 1 .566, 2+ .415, live durability-v1 panel) and close the gap to the ACTIVE curve by .75 per later team game. Box-absence OUT keeps the default OUT rule.",
+    "streaming": "streaming_credit.fit on freeze pairs inside each simulated league, as of day i; side(): open starts on later days (selected players below p_play .5), propensity q per team (empirical-Bayes shrunk), budget = adds left x fills per add, replacement = mean of the 5 best free agents with a game that day x focal shrink at ACTIVE next-game play. Fills drawn per trial (simulation._trial_totals streams=). Today is never streamed.",
+    "spread": "player CV x s pregame (fades with remaining fraction live; no in-game moments here)."
+  },
+  "spread_fit": {
+    "data": "dev seasons, replications 8 and 9 (never scored below), 1000 trials",
+    "grid": [0.80, 0.85, 0.90, 0.95, 1.00],
+    "rule": "s where v2.2's pooled pregame margin z SD (first forecast per matchup and bucket) equals 1, by linear interpolation between grid points; nearest grid point if no crossing. Rounded to 0.01 and frozen in forecast_model.MATCHUP_V22_SPREAD before the dev scoring run."
+  },
+  "scoring": "dev replications 0-7 (the matchup-moments-v1 draws), 2000 trials; holdout 8 replications. v2 and v2.2 on identical events, first forecast per matchup and bucket. 95% percentile cluster bootstrap by season-week, 2000 draws, seed 71.",
+  "gate": {
+    "D1": "dev 7d calibration slope of v2.2 within [0.90, 1.10]",
+    "D2": "dev 7d Brier(v2.2) - Brier(v2) 95% upper bound < 0",
+    "D3": "dev 6d..1d: every bucket's Brier(v2.2) - Brier(v2) 95% upper bound < +0.002",
+    "D4": "dev 7d: every favorite band with n >= 200 has |observed - forecast| <= 0.05 for v2.2",
+    "H1": "holdout: every bucket's Brier(v2.2) - Brier(v2) 95% upper bound < +0.002",
+    "H2": "holdout: pooled pregame Brier(v2.2) - Brier(v2) point estimate <= 0",
+    "promote": "D1-D4 and H1-H2 all pass"
+  },
+  "spread_is_in_sample": "s is fit on dev outcomes (other replications of the same NBA seasons), so D1-D4 are partly in-sample for one parameter; H1-H2 are the out-of-sample check, on a reused split.",
+  "live": "courtside backtest --moments: v2 and v2.2 (rebuilt from each saved capture's inputs as of its timestamp) on the same finished matchups, descriptive only (12 finished matchups at registration).",
+  "tripwire": "After promotion, every capture saves v2 beside v2.2. When at least 60 finished matchups (ours and league pairings, first per bucket) exist, if pooled pregame Brier(v2.2) - Brier(v2) has a 95% cluster lower bound > 0, roll back (COURTSIDE_MATCHUP_FORECAST=v2) and tell the owner.",
+  "candidates_counted": 1,
+  "budget": "spread fit plus one dev and one holdout pass, about 40 minutes of compute"
+}
