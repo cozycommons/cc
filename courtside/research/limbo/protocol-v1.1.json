@@ -1,0 +1,48 @@
+{
+ "id": "limbo-v1.1",
+ "registered": "2026-11-14",
+ "owner": "the owner, 2026-11-14: \"Ok great update it\"; then \"more examples if there are any to harden the data\"; then \"what about if there are injuries and ask for out\"",
+ "registered_before": "any weighted curve, any weighted P(back) or pivot for Dejounte Murray or any case, and any v1.1 walk-forward number was computed. Already seen: limbo-v1's pooled sitting curve, its Murray numbers (docs/limbo.md) and its curated walk-forward (all on the 16 v1 cases). The public outcomes of every curated case are common knowledge, so the case set is evidence, never a holdout. Case features (initiator, age, salary tier, team motivation, injury at request) are coded from sources and the box archive before the kernel is applied.",
+ "question": "Does weighting curated limbo cases by similarity to the live player (who started it, age, salary, team motivation, injury at the request) change P(back) and the hold/pivot verdict, and by how much given ~6-15 similar cases?",
+ "cases": {
+  "inclusion": "A case is a player who stopped playing for his team (sitting) or kept playing (playing) during an in-season dispute about leaving: a trade request or holdout, a mutual agreement to stay away while a trade is sought, or a team decision to sit or send away a player it wants to move. Offseason-only requests resolved before opening night (Lillard 2023, George 2019, Kyrie 2017, Durant 2022) are out: no in-season games. League or team discipline with no move in view (Morant suspensions, Arenas 2010) is out. Every case needs at least one fetched source for the dispute and box-verified dates (ESPN archive 2002+).",
+  "curves": "Only sitting cases with every date field confirmed enter a curve. A case with an unconfirmed onset, return or move date is shown with its flag and kept out of the curves.",
+  "sitting_onset": "first team game missed after the last game played for the old team (box), as in limbo-v1"
+ },
+ "features": {
+  "initiator": "player: the player asked out (request, holdout, refusal to report, public demand) and the team held out for value; team: the team chose to sit, send home or trade-and-park him (aging vet, buyout or waiver path). Mutual agreements are coded by who moved first in the sources; the reason is written in the case.",
+  "age": "age in whole years at onset from the ESPN player-core archive date_of_birth. Bands: under 26, 26-31, 32+",
+  "salary_tier": "that season's salary as a share of that season's salary cap, from a fetched source: low < 10%, mid 10% to < 25%, high >= 25%",
+  "team_motivation": "from the old team's box record at onset: its win share in the current season when it has played >= 10 games, else the previous season. contender >= .600, rebuilding <= .400, else neutral. Mechanical, no narrative judgement",
+  "injured_at_request": "none; real (a confirmed injury with games missed for it at the time of the request or onset); listed (an injury designation reported as cover for the dispute). Sourced, or unconfirmed"
+ },
+ "kernel": {
+  "weight": "w = I x A x S x M x J x E, each factor 1 when the case matches the live player",
+  "I_initiator": "same 1.0, different 0.1",
+  "A_age_band": "same 1.0, adjacent band 0.7, two bands apart 0.5",
+  "S_salary_tier": "same 1.0, adjacent 0.8, two apart 0.6",
+  "M_team_motivation": "same 1.0, different 0.8",
+  "J_injured_at_request": "real vs real 1.0; none or listed vs none or listed 1.0 (a cover listing is treated as no injury); real vs none/listed 0.8. Secondary to initiator by construction",
+  "E_era": "case season (end year) before 2019 x 0.75: older CBA and buyout norms, and the owner's archive line. Decided before looking",
+  "initiator_dominant": "the smallest same-initiator weight is 0.5 x 0.6 x 0.8 x 0.8 x 0.75 = 0.144 > 0.1, the largest different-initiator weight, so any same-initiator case outweighs any other-initiator case",
+  "unconfirmed_feature": "a case feature marked unconfirmed takes the factor halfway between match and its worst mismatch for that feature (A 0.75, S 0.8, M 0.9, J 0.9); initiator is never unconfirmed for a case in a curve"
+ },
+ "curves": {
+  "pooled": "limbo-v1's frozen sitting curve (16 cases), shown unchanged",
+  "weighted": "weighted Kaplan-Meier over the expanded curve cases: at day x, at-risk and events are sums of weights; same MIN_AT_RISK rule on the count of cases at risk (5) and the same tail-hazard rule (weighted events / weighted exposure on days 14+). m = 1 as in v1",
+  "effective_n": "Kish: (sum w)^2 / sum w^2; pooled effective n = its case count",
+  "band": "bootstrap over cases: 2,000 draws of the curve cases with replacement, seed 1114, each curve refit per draw (weights fixed per case). Report the 2.5th and 97.5th percentiles of P(back) at 14, 30, 60 days from today and by the NBA deadline, and of the bench pivot day",
+  "conservative_pivot": "the bench pivot computed on the pointwise 2.5th-percentile P(back) envelope (the band's low edge), stated beside the point pivot"
+ },
+ "verdicts": {
+  "ir": "hold (C = 0 makes H >= C for every curve and draw, so no band can overturn it); the panel states that if the injury listing clears, he is IR-ineligible and the bench verdict applies",
+  "bench": "pivot date from the similarity curve for the live player's category, with its 2.5-97.5 range and the conservative date; the pooled curve's date always shown",
+  "disagree": "the curves disagree when their bench verdicts differ in kind (pivot now / pivot on a date / hold) or their pivot dates are more than 7 days apart; the verdict text says so",
+  "injury_assumption": "the live player is scored under the injury status we assume and, beside it, under the other of {listed, real}; both verdicts are shown"
+ },
+ "evidence": {
+  "walk_forward": "descriptive, no bar: each sitting curve case (onset order, >= 3 earlier cases) scored on (a) the pooled curve of earlier cases and (b) the weighted curve of earlier cases with weights relative to that case's own features; bench case; realized points per limbo-v1's rule. Reported per case and as totals, on the expanded set and on the 16 v1 cases. Look 1 of the curated walk-forward under v1.1, reused data (the v1 cases' walk-forward was looked at on 11-14)",
+  "injury_questions": "descriptive with n: (1) days out, and days from move to first game for the new team, for real vs none/listed; (2) listed vs none on the same measures; (3) post/pre FPTS by real vs not when n allows, else 'n too small'",
+  "official_report": "limbo-v1's official-report walk-forward and its bar are untouched and not rerun"
+ }
+}

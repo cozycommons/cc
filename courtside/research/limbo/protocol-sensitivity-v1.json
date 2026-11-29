@@ -1,0 +1,27 @@
+{
+ "id": "limbo-sensitivity-v1",
+ "registered": "2026-11-14",
+ "owner": "the owner, 2026-11-14: approved a descriptive sensitivity sweep of limbo-v1.1's hand-set kernel; do not optimize the weights, show whether the verdict depends on them",
+ "registered_before": "any verdict, P(back), pivot or effective n was computed under a kernel other than protocol-v1.1's. Already seen: limbo-v1.1's numbers for Dejounte Murray under its own kernel (docs/limbo.md). The curated cases are public knowledge: this is a description of reused cases, not a look at any held-out split.",
+ "question": "Does limbo-v1.1's verdict for the live player (IR and bench, with the bench pivot date) depend on the hand-set kernel factors, and which factor moves it most?",
+ "grid": {
+  "design": "full grid, 3^6 = 729 settings (cheap: no bootstrap per setting)",
+  "initiator": {"mismatch": [0.1, 0.3, 1.0]},
+  "age": {"off": [1.0, 1.0], "as-is": [0.7, 0.5], "strict": [0.5, 0.25], "note": "[adjacent band, two bands apart]"},
+  "salary": {"off": [1.0, 1.0], "as-is": [0.8, 0.6], "strict": [0.6, 0.36], "note": "[adjacent tier, two tiers apart]; strict follows age's rule: adjacent takes as-is two-apart, two-apart its square"},
+  "team_motivation": {"mismatch": [1.0, 0.8, 0.5]},
+  "injury": {"mismatch": [1.0, 0.8, 0.5]},
+  "era_pre_2019": {"factor": [1.0, 0.75, 0.5]},
+  "unconfirmed": "a case or live feature with no confirmed value takes the factor halfway between match and that setting's worst mismatch, as protocol-v1.1 does (the as-is setting reproduces 0.75 / 0.8 / 0.9 / 0.9 exactly)",
+  "fixed": "the 27 curve cases, the weighted Kaplan-Meier, MIN_AT_RISK, the tail rule, PIVOT_SLACK, g, m = 1, value and replacement level: all as limbo-v1.1"
+ },
+ "per_setting": "P(back) from today at 14, 30 and 60 days and by the NBA deadline; Kish effective n; the IR verdict (H against C = 0); the bench verdict with its pivot date",
+ "summary": {
+  "shares": "share of settings giving each bench verdict kind (pivot now / pivot on a date / hold) and each IR verdict; agreement with the as-is setting uses protocol-v1.1's disagree rule (different kind, or pivot dates more than 7 days apart)",
+  "influence": "for each factor, over the 243 slices that hold the other five fixed, the range of the bench pivot day across its three levels (hold counts as the day after season end), averaged; ties broken by the same range of P(back by 30 days). One-at-a-time sweeps from the as-is setting are reported beside it",
+  "ir": "list every setting whose IR verdict is not hold"
+ },
+ "comparison": "the live player against every model case, trait by trait (initiator, age, salary tier, team motivation, injury at request, era): a match, or the case value and the as-is factor; the final weight and the outcome. Curve cases sorted by weight; cases outside the curve and candidates never admitted listed with their reasons",
+ "inputs": "the study output is for Dejounte Murray as of 2026-11-14 (onset 2026-11-13, IR slot, value 29.49/g, replacement 21.81/g, injury assumed listed), from the frozen limbo_model.json; the live panel recomputes the same sweep on the day's inputs",
+ "evidence": "descriptive only; promotes nothing and changes no weight. No new look on any held-out split"
+}
