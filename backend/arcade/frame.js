@@ -102,6 +102,13 @@ const bindInput = ({targets, keys, buttons}, minHoldMs) => {
   requestAnimationFrame(poll);
 };
 const finish = () => {if (!finished) {finished = true; send('arcade-result');}};
+// The player runtime belongs to the package version, so it loads only once the
+// launch names that version, never from whatever version is active.
+const loadPlayer = src => window.RufflePlayer?.newest ? Promise.resolve() : new Promise((resolve, reject) => {
+  const script = document.createElement('script');
+  script.src = src; script.onload = resolve; script.onerror = reject;
+  document.head.append(script);
+});
 addEventListener('message', async event => {
   if (event.source !== parent || event.origin === 'null' || started || event.data?.type !== 'arcade-launch') return;
   if (!parents.includes(event.origin)) return;
@@ -112,8 +119,10 @@ addEventListener('message', async event => {
     // 2 ms covers timer jitter. 0 means the movie's own rate, unknown here, so
     // assume Flash's slowest common rate, 24 fps (Sprint's own is 30).
     bindInput(launch.input, 20 + 1000 / (launch.frame_rate || 24) + 2);
+    // The launch names the pinned package version; its runtime, assets and game API live under it.
+    const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
+    await loadPlayer(base + '/player/ruffle.js');
     const player = window.RufflePlayer.newest().createPlayer();
-    const base = new URL('.', location.href).href.replace(/\/$/, '');
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
     // Observe the successful record acknowledgement without reading protocol bodies.
     const fetch = window.fetch.bind(window);
@@ -126,7 +135,7 @@ addEventListener('message', async event => {
       new RegExp('^https?://' + origin.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '/'),
       base + '/assets/' + alias + '/'
     ]);
-    for (const origin of Object.keys(launch.origins)) {
+    for (const origin of [...Object.keys(launch.origins), ...(launch.api_hosts || [])]) {
       rules.unshift([new RegExp('^https?://' + origin.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '/api(?:[?].*)?$'), base + '/compat/api']);
     }
     // Untrusted movies get no ExternalInterface (Ruffle installs it only with script
@@ -147,10 +156,12 @@ addEventListener('message', async event => {
     }
     document.querySelector('#game').append(player);
     await player.ruffle().load({url: base + '/assets/' + launch.entry,
-      parameters: {sessionId: encodeURIComponent(launch.session), sessionToken: '', loginId: '1',
+      // Ruffle hands an object's values to the movie as they are. The original page
+      // URL-encoded them for Flash's own decoding; doing that here garbles them.
+      parameters: {sessionId: launch.session, sessionToken: '', loginId: '1',
         startParam: 'play', isForceLogin: 'true', isDemo: '', ip: '', externalId: launch.session,
         channelId: '0', timestamp: '0', numGamesToPlayAd: '0', isPrerollEnabled: 'false',
-        isAnalyticsEnabled: 'false', apiUrl: encodeURIComponent(base + '/compat/api'), showChallenge: '0',
+        isAnalyticsEnabled: 'false', apiUrl: base + '/compat/api', showChallenge: '0',
         prerollId: '-1', foeUserIds: '', blockedToByUserIds: '', theGamePath: ''}});
     status.textContent = '';
     player.focus();

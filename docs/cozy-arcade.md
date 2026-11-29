@@ -1,15 +1,53 @@
 # Cozy Arcade
 
-Arcade at `/arcade` is a Commons page around an imported browser game. The
-first supported mode is Sprint. The page, settings APIs, session ownership and
-run history belong to Commons. The original movie remains the gameplay runtime.
+Arcade at `/arcade` is a Commons page around imported browser games. The
+installed package lists Sprint, Marathon and Battle (against the movie's
+built-in AI); the page picks one. The page, settings APIs, session ownership and
+run history belong to Commons. The original movies remain the gameplay runtime.
+
+## Catalog and package versions
+
+A package's `manifest.json` (version 3) lists its games under `games`, each with
+a `title`, an `entry` movie, the `frame_rates` it supports and its page
+`callbacks`; all games share one content-addressed `assets` table and one
+vendored player. A version 2 manifest (one top-level `entry`) still loads, as
+Sprint alone. `GET /arcade/package` returns the active version's digest and its
+games.
+
+Every published archive is an immutable version named by its SHA-256 digest
+(`arcade_package_versions`, migration 0097). Publishing validates the whole
+archive, stores it in the private bucket under its digest, records the version,
+then activates it. A failure before activation leaves the previous version
+playing; publishing the same bytes again records nothing new and only
+reactivates them.
+
+`POST /arcade/sessions` takes `{"game": id}` (default `sprint`) and pins the
+session to that game and the active version. The launch names
+`root: /arcade/v/{digest}`; the frame loads the player runtime, every asset and
+the game API from under that root, so a game already running keeps its version
+when another is activated, and a URL naming one digest never serves another
+version's bytes. A game call on another version's root is refused (409). The
+unversioned `/arcade/player`, `/arcade/assets` and `/arcade/compat/api` routes
+remain for frames launched before versioning and serve the active version.
+Superseded versions stay in Storage; the server keeps the three most recently
+used unpacked and fetches older ones again on demand. No cache headers are set
+yet: grants and private caching for versioned assets are bead arcade-1nv.20.
+
+Runs record their game. `GET /arcade/runs?game=` and
+`GET /arcade/controls?game=` are per game, and history reads a generated
+`has_record` column instead of the replay XML. Each game's start reply carries
+its standing from that player's recorded runs: Sprint's best 40-line time,
+Marathon's best score and level, and Battle's rank and stars from the latest
+Battle record (Battle promotes and demotes itself and reports the result).
 
 ## Runtime boundary
 
 - Shared React frontend, shared FastAPI backend. No separate service.
 - `backend/arcade/wire.py` translates the private movie protocol. Original wire
   field names stay in this adapter and the private replay record. JSON run
-  summaries use neutral keys such as `elapsed_ms`, `lines`, and `pieces`.
+  summaries use neutral keys such as `elapsed_ms`, `lines`, `pieces`, `score`,
+  `level`, `won`, `kos` and `rank`. A session answers only its own game's start
+  and record calls.
 - The installed Ruffle runtime rewrites package origin URLs to local asset and
   API routes. The serving code has no upstream downloader or hostname override.
 - The original website HTML, scripts, navigation, advertising and guest header
@@ -23,7 +61,8 @@ run history belong to Commons. The original movie remains the gameplay runtime.
 
 ## Controls
 
-Profiles store bindings per game id in `settings.controls`:
+Profiles store bindings per game id in `settings.controls` (Sprint, Marathon
+and Battle share the same seven actions):
 `{"sprint": {"keys": {action: code}, "pad": {action: button}}}`. Keys are DOM
 `code` values; buttons are indexes in the standard gamepad layout. A game with
 no saved binding uses J/L move and K soft drop plus a d-pad/face-button pad map.
@@ -182,8 +221,21 @@ classic client's accounts and recordings are untouched.
 ## Installing a private package
 
 The importer reads an existing archive and never contacts the original service.
-It skips website HTML/scripts and opponent recordings. The fixed compatibility
-key is supplied from a local file, not embedded in the public repository.
+It adds every game page it finds (Sprint, Marathon, Battle) and skips website
+HTML/scripts and opponent recordings. The fixed compatibility key is supplied
+from a local file, not embedded in the public repository.
+
+Some movies send game calls to an API host built into the movie rather than to
+the `apiUrl` they are given (Marathon does). The importer records the hosts
+whose `/api` the package's movies name as `api_hosts` in the private manifest;
+the frame rewrites exactly those URLs to the pinned game API. Every other URL on
+those hosts stays blocked by the frame's `connect-src 'self'`. Battle's opponent
+recordings are not packaged: its recording fetch is blocked the same way and the
+movie falls back to its built-in AI.
+
+The frame passes flashvars to Ruffle as plain values. The original page
+URL-encoded them for Flash, which decoded them again; Ruffle does not, and an
+encoded `sessionId` broke Marathon's own decryption of it.
 
 ```sh
 python3 scripts/import-arcade-package.py /path/to/archive /path/to/arcade-package \
@@ -209,7 +261,18 @@ release migrations. Migration `0096_dice_arcade_package.sql` creates the private
 `arcade-packages` Storage bucket and the active-package metadata table. Browser
 roles cannot directly access either.
 
-A verified Commons admin can use **Install game package** on `/arcade` to import
+Agents and scripts publish without a browser through the same service:
+
+```sh
+ARCADE_TOKEN=<Commons admin access token> \
+  scripts/arcade-publish.py /path/to/arcade-package --api https://api.cozycommons.dev
+```
+
+It archives a package directory reproducibly (sorted names, fixed metadata), so
+the same files always produce the same digest, and prints the version, its
+games and whether it was new. `--dry-run` prints only the archive size.
+
+A verified Commons admin can also use **Install game package** on `/arcade` to import
 the prepared `.tar.gz`. The server checks archive paths, expanded size, entry
 movie, player files and asset hashes before uploading it to private Storage.
 Only then does it activate the new package. Failed validation leaves the
@@ -369,7 +432,24 @@ The focused frontend build passes. A full local application build is blocked
 by the reused environment's missing `three` dependency. A clean dependency
 install encountered existing lockfile hash mismatches, which were not bypassed.
 
-The prepared private package was imported through a real Commons admin account on 2026-11-28. Hosted Sprint playback was observed in Chrome. Hosted run saving remains unverified. Battle and opponent-level selection remain unimplemented.
+The prepared private package was imported through a real Commons admin account on 2026-11-28. Hosted Sprint playback was observed in Chrome. Hosted run saving remains unverified.
+
+Catalog proof (2026-11-29, local): a disposable Postgres 17 and PostgREST with
+all migrations, the real Arcade routes behind the player-origin guard (page on
+`127.0.0.1:8877`, player on `localhost:8877`), a directory standing in for the
+Storage bucket and a synthetic signed-in admin. A package built from the private
+archive held all three games in 1,536 files (29.1 MB compressed, 53 MB
+expanded), within the existing limits. `arcade-publish.py` published it in about
+3.4 s; publishing it again reported `created: false` and left one version row;
+a damaged archive got 400 and the active version stayed. Headless Chromium then
+played each game to top-out: Sprint, Marathon and Battle (against the built-in
+AI) each logged in, started and saved a complete run with its neutral metrics,
+and every movie, asset, player and game API request went to the pinned
+`/arcade/v/{digest}/` root on the player origin, none elsewhere. A second Battle
+opened with the rank and stars the first had saved. With a Sprint game running
+on version B, version A was published and activated; the game kept loading from
+and calling B and saved its run. Opponent-level selection remains
+unimplemented; live Battle between players is bead arcade-1nv.9.
 
 Rooms and relay tests (`backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement and resume replay are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`.
 

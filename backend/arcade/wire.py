@@ -11,8 +11,21 @@ from cryptography.hazmat.primitives.padding import PKCS7
 DAS = [280, 200, 150, 133, 120]
 ARR = [50, 35, 17, 7, 0]
 PRIVATE_FIELDS = {"SessionId", "SessionToken", "GameToken", "Ip", "Timestamp", "LoginId"}
-CALLS = {"LoginOpenWebRQ", "GameInitSprintRQ", "GameStartRQ", "UpdateUserOpenWebSettingsRQ",
-         "CreateSprintGameRecordRQ", "GameCompletedRQ"}
+# The record request each game sends when a run ends, by game id.
+RECORDS = {"sprint": "CreateSprintGameRecordRQ", "marathon": "CreateMarathonGameRecordRQ",
+           "battle": "CreateBattleBucketGameRecordRQ"}
+INITS = {"sprint": "GameInitSprintRQ", "marathon": "GameInitMarathonRQ", "battle": "GameInitBattleRQ"}
+CALLS = {"LoginOpenWebRQ", "GameStartRQ", "UpdateUserOpenWebSettingsRQ", "GameCompletedRQ",
+         *RECORDS.values(), *INITS.values()}
+# Neutral run-summary names for the movie's record fields.
+METRICS = {"Score": "score", "TimeInMS": "elapsed_ms", "LinesCleared": "lines",
+           "Tetriminos": "pieces", "Notris": "four_line_clears", "Combos": "combos",
+           "MaxCombos": "max_combo", "Singles": "singles", "Doubles": "doubles", "Triples": "triples",
+           "Level": "level", "KOs": "kos", "GarbageLinesSent": "garbage_sent",
+           "CurrentRank": "rank", "CurrentHalfStar": "half_stars"}
+OUTCOMES = {"WonGame": "won", "WonByKO": "won_by_ko", "TiedGame": "tied"}
+# Battle's standing for a player with no saved Battle: rank 1, two stars.
+FIRST_BATTLE = {"rank": 1, "half_stars": 4}
 
 def encrypt(text: str, key: bytes) -> str:
     padder = PKCS7(64).padder()
@@ -63,16 +76,36 @@ def metrics_and_record(root: ET.Element) -> tuple[dict, str]:
         for child in list(parent):
             if child.tag in PRIVATE_FIELDS:
                 parent.remove(child)
-    names = {"Score": "score", "TimeInMS": "elapsed_ms", "LinesCleared": "lines",
-             "Tetriminos": "pieces", "Notris": "four_line_clears", "Combos": "combos",
-             "MaxCombos": "max_combo", "Singles": "singles", "Doubles": "doubles", "Triples": "triples"}
-    metrics = {names[child.tag]: int(child.text) for child in root.iter()
-               if child.tag in names and child.text and child.text.isdigit() and len(child.text) <= 16}
+    metrics = {METRICS[child.tag]: int(child.text) for child in root.iter()
+               if child.tag in METRICS and child.text and child.text.isdigit() and len(child.text) <= 16}
+    for child in root:
+        if child.tag in OUTCOMES and child.text in {"true", "false"}:
+            metrics[OUTCOMES[child.tag]] = child.text == "true"
     return metrics, ET.tostring(root, encoding="unicode")
+
+
+def standing(game: str, runs: list[dict]) -> str:
+    """The movie's account state for one game, from that player's saved runs (newest first).
+
+    Battle promotes and demotes itself and reports the result in each record, so
+    the latest Battle record is the standing. Sprint and Marathon show bests.
+    """
+    if game == "battle":
+        latest = next((run for run in runs if "rank" in run and "half_stars" in run), FIRST_BATTLE)
+        return f"<HalfStars>{latest['half_stars']}</HalfStars><Rank>{latest['rank']}</Rank>"
+    if game == "marathon":
+        best = max(runs, key=lambda run: run.get("score", 0), default={})
+        return f"<BestScore>{best.get('score', 0)}</BestScore><BestLevel>{best.get('level', 0)}</BestLevel>"
+    times = [run["elapsed_ms"] for run in runs if run.get("lines", 0) >= 40 and "elapsed_ms" in run]
+    return (f"<HalfStars>4</HalfStars><Rank>1</Rank><BestTime>{min(times, default=0)}</BestTime>")
 
 def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str = "PLAYER") -> str:
     command = root.tag
     user_id = session["user_id"]
+    # Sessions launched before the catalog existed are Sprint sessions.
+    game = session.get("game") or "sprint"
+    if game not in INITS:
+        raise ValueError("This game has no protocol adapter")
     profile = store.profile(user_id)
     settings = set_handling(profile["legacy_settings"], profile["settings"])
     if command == "LoginOpenWebRQ":
@@ -80,11 +113,14 @@ def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str
         body = (f'<SessionKey>{escape(root.findtext("SessionId", ""))}</SessionKey>'
                 f'<UserOpenWebId>1</UserOpenWebId><UserName>{escape(display_name)}</UserName>'
                 f'<AvatarURL>0.gif</AvatarURL><Settings>{settings}</Settings>')
-    elif command == "GameInitSprintRQ":
+    elif command in INITS.values():
+        if command != INITS[game]:
+            raise ValueError("Game mode does not match its launch")
         items = "".join(f"<UserAccessory><Accessory><Id>{i}</Id><IsNew>false</IsNew>"
                         "<Name>Handling</Name><PriceInPoints>0</PriceInPoints><Type>9</Type>"
                         "</Accessory></UserAccessory>" for i in range(9000, 9012))
-        body = f"<HalfStars>4</HalfStars><Rank>1</Rank><HasPlayedToday>false</HasPlayedToday><BestScoreToday>false</BestScoreToday><UserAccessories>{items}</UserAccessories>"
+        body = (standing(game, store.run_metrics(user_id, game)) + "<HasPlayedToday>false</HasPlayedToday>"
+                f"<BestScoreToday>false</BestScoreToday><UserAccessories>{items}</UserAccessories>")
     elif command == "GameStartRQ":
         run_id = store.start_run(session)
         body = f"<GameToken>{run_id}</GameToken><Points>0</Points><Rubies>0</Rubies>"
@@ -101,7 +137,9 @@ def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str
         values["arr_ms"] = ARR[arr_id - 9006]
         store.save_profile(user_id, values, ET.tostring(saved, encoding="unicode"))
         body = ""
-    elif command == "CreateSprintGameRecordRQ":
+    elif command in RECORDS.values():
+        if command != RECORDS[game]:
+            raise ValueError("Game mode does not match its launch")
         metrics, record = metrics_and_record(root)
         store.save_run(session, metrics, record)
         body = ""

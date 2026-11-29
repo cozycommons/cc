@@ -40,20 +40,27 @@ def test_importer_copies_overrides_and_records_timing_support(tmp_path, use_over
         command.extend(["--overrides", str(overrides)])
     subprocess.run(command, check=True, capture_output=True, timeout=20)
     manifest = json.loads((destination / "manifest.json").read_text())
-    assert manifest["frame_rates"] == ([0, 60, 100, 144, 240] if use_override else [0])
+    sprint = manifest["games"]["sprint"]
+    assert sprint["frame_rates"] == ([0, 60, 100, 144, 240] if use_override else [0])
     assert len(manifest["assets"]) == 1
-    stored = manifest["assets"][manifest["entry"]]["file"]
+    stored = manifest["assets"][sprint["entry"]]["file"]
     assert (destination / "files" / stored).read_bytes() == (
         b"timing corrected movie" if use_override else b"original movie")
 
-def package_bytes(*, bad_path=False):
+def package_bytes(*, bad_path=False, movie=b"game", games=None, api_hosts=None, version=3):
+    """A synthetic package. With `games`, a version 3 manifest listing those game ids."""
     import io
     import tarfile
-    movie = b"game"
     digest = hashlib.sha256(movie).hexdigest()
-    manifest = {"entry":"main/movie.swf", "wire_key":"test-package-key", "origins":{},
-                "callbacks":{}, "frame_rates":[0,60],
+    manifest = {"wire_key":"test-package-key", "origins":{},
                 "assets":{"main/movie.swf":{"file":digest,"content_type":"application/x-shockwave-flash"}}}
+    if api_hosts is not None:
+        manifest["api_hosts"] = api_hosts
+    if games is None:
+        manifest.update({"entry":"main/movie.swf", "callbacks":{}, "frame_rates":[0,60]})
+    else:
+        manifest.update({"version": version, "games": {game: {"title": game.title(), "entry": "main/movie.swf",
+                                                         "frame_rates": [0, 60], "callbacks": {}} for game in games}})
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
         for name, content in [("manifest.json", json.dumps(manifest).encode()),
@@ -77,3 +84,76 @@ def test_package_validation_checks_movie_before_install(tmp_path):
     destination = tmp_path / "cache"
     bundle = unpack(package_bytes(), destination)
     assert bundle.file("main/movie.swf")[0].read_bytes() == b"game"
+
+
+def test_importer_lists_every_archived_game_with_its_own_entry_and_rates(tmp_path):
+    archive = tmp_path / "archive"
+    (archive / "files").mkdir(parents=True)
+    player = tmp_path / "player"
+    player.mkdir()
+    (player / "ruffle.js").write_text("player")
+    key = tmp_path / "wire-key"
+    key.write_text("test-package-key")
+    rows = []
+    def add(name, body, kind):
+        digest = hashlib.sha256(body).hexdigest()
+        (archive / "files" / digest).write_bytes(body)
+        rows.append({"key": name, "status": 200, "file": digest, "contentType": kind})
+    for page, movie in [("sprint", "Sprint/s.swf"), ("marathon", "Marathon/m.swf"), ("battle2p", "Battle2P/b.swf")]:
+        add(f"private.test/games/{page}", (f'embedSWF("https://private.test/data/{movie}?version=0", "game");'
+                                           f'function js_ShowResults{page}() {{}}').encode(), "text/html")
+        add(f"private.test/data/{movie}", b"FWS\x0a\0\0\0\0" + b"https://calls.test/api?x " + movie.encode(),
+            "application/x-shockwave-flash")
+    add("opponents.test/battle/0.xml", b"unused opponent", "text/xml")
+    (archive / "index.jsonl").write_text("\n".join(json.dumps(row) for row in rows))
+    overrides = tmp_path / "overrides"
+    corrected = overrides / "private.test/data/Marathon/m.swf"
+    corrected.parent.mkdir(parents=True)
+    corrected.write_bytes(b"timing corrected marathon")
+    destination = tmp_path / "package"
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parents[2] / "scripts/import-arcade-package.py"),
+                    str(archive), str(destination), "--wire-key-file", str(key), "--ruffle", str(player),
+                    "--overrides", str(overrides)], check=True, capture_output=True, timeout=20)
+    manifest = json.loads((destination / "manifest.json").read_text())
+    assert manifest["version"] == 3
+    assert list(manifest["games"]) == ["sprint", "marathon", "battle"]
+    games = manifest["games"]
+    assert games["battle"]["entry"] == "main/data/Battle2P/b.swf"
+    assert games["marathon"]["frame_rates"] == [0, 60, 100, 144, 240]
+    assert games["sprint"]["frame_rates"] == [0]
+    assert games["battle"]["callbacks"] == {"js_ShowResultsbattle2p": "result"}
+    # Opponent recordings stay out of the package.
+    assert len(manifest["assets"]) == 3
+    # Movies that call a built-in API host get that host routed to the game API.
+    assert manifest["api_hosts"] == ["calls.test"]
+    from arcade.package import Package
+    assert Package(destination).game("marathon")["title"] == "Marathon"
+
+
+def test_version_two_manifest_reads_as_sprint_and_bad_game_entries_are_rejected(tmp_path):
+    from arcade.package_store import unpack
+    legacy = unpack(package_bytes(), tmp_path / "legacy")
+    assert list(legacy.games) == ["sprint"]
+    assert legacy.game("sprint")["frame_rates"] == [0, 60]
+    many = unpack(package_bytes(games=["sprint", "marathon", "battle"]), tmp_path / "many")
+    assert [game for game in many.games] == ["sprint", "marathon", "battle"]
+    with pytest.raises(ValueError, match="Invalid game entry"):
+        unpack(package_bytes(games=["Bad Id"]), tmp_path / "bad")
+    with pytest.raises(ValueError, match="Invalid package manifest"):
+        unpack(package_bytes(games=["sprint"], version="3.0"), tmp_path / "version")
+    with pytest.raises(ValueError, match="API hosts"):
+        unpack(package_bytes(games=["sprint"], api_hosts=["https://calls.test/api"]), tmp_path / "hosts")
+
+
+def test_publish_cli_archives_a_directory_reproducibly(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("arcade_publish", Path(__file__).resolve().parents[2] / "scripts/arcade-publish.py")
+    publish = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(publish)
+    from arcade.package_store import unpack
+    directory = tmp_path / "package"
+    unpack(package_bytes(games=["sprint", "marathon"]), directory)
+    first = publish.archive(directory)
+    (directory / "manifest.json").touch()  # a newer mtime must not change the bytes
+    assert publish.archive(directory) == first
+    assert list(unpack(first, tmp_path / "again").games) == ["sprint", "marathon"]

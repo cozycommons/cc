@@ -1,17 +1,43 @@
-"""Read an offline asset package. No upstream fetch path exists."""
+"""Read an offline asset package. No upstream fetch path exists.
+
+Manifest version 3 lists several games that share one asset table:
+``{"games": {"sprint": {"title", "entry", "frame_rates", "callbacks"}, ...}}``.
+A version 2 manifest has one top-level ``entry`` and is read as Sprint alone.
+"""
+import hashlib
 import json
 from pathlib import Path
+from urllib.parse import quote
+
+LEGACY_GAME = "sprint"
+
 
 class Package:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, digest: str | None = None):
         self.root = root.resolve()
-        self.manifest = json.loads((self.root / "manifest.json").read_text())
+        raw = (self.root / "manifest.json").read_bytes()
+        self.manifest = json.loads(raw)
+        # A stored package is named by its archive digest; a local directory by its manifest.
+        self.digest = digest or hashlib.sha256(raw).hexdigest()
         # Only admin-installed and local packages exist, so they are trusted unless
         # their manifest opts out. Owner uploads must be constructed untrusted.
         self.trusted = self.manifest.get("trusted", True) is not False
 
+    @property
+    def games(self) -> dict[str, dict]:
+        games = self.manifest.get("games")
+        if isinstance(games, dict):
+            return games
+        return {LEGACY_GAME: {"title": "Sprint", "entry": self.manifest.get("entry"),
+                              "frame_rates": self.manifest.get("frame_rates", [0]),
+                              "callbacks": self.manifest.get("callbacks", {})}}
+
+    def game(self, game_id: str) -> dict | None:
+        return self.games.get(game_id)
+
     def file(self, key: str) -> tuple[Path, str] | None:
-        entry = self.manifest["assets"].get(key)
+        # Keys keep the archive's URL form (a space is %20); routes receive decoded paths.
+        entry = self.manifest["assets"].get(key) or self.manifest["assets"].get(quote(key, safe="/"))
         if not entry:
             return None
         path = (self.root / "files" / entry["file"]).resolve()

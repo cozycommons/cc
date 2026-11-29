@@ -13,8 +13,8 @@ beforeEach(()=>{
  shared.bundle={installed:true,can_install:false};
  shared.session={user:{id:'alice'},access_token:'test-access'};
  vi.stubGlobal('fetch',vi.fn(async(url,options={})=>({ok:true,json:async()=>{
-  if(url.endsWith('/runs'))return [];
-  if(url.endsWith('/controls'))return shared.controls;
+  if(url.split('?')[0].endsWith('/runs'))return [];
+  if(url.split('?')[0].endsWith('/controls'))return shared.controls;
   if(url.endsWith('/package')) {if(options.method==='POST')shared.bundle={installed:true,can_install:true};return shared.bundle;}
   if(url.endsWith('/sessions'))return {id:'launch-1'};
   if(options.method==='PUT')return JSON.parse(options.body);
@@ -73,8 +73,8 @@ function result(source, origin='http://localhost:8000') {
 it('offers a focused replay action after the current game ends and replaces its frame',async()=>{
  let launches=0;
  fetch.mockImplementation(async(url,options={})=>({ok:true,json:async()=>{
-  if(url.endsWith('/runs'))return [];
-  if(url.endsWith('/controls'))return shared.controls;
+  if(url.split('?')[0].endsWith('/runs'))return [];
+  if(url.split('?')[0].endsWith('/controls'))return shared.controls;
   if(url.endsWith('/package'))return shared.bundle;
   if(url.endsWith('/sessions'))return {id:'launch-'+(++launches)};
   if(options.method==='PUT')return JSON.parse(options.body);
@@ -133,4 +133,22 @@ it('embeds the separate player origin the server names and trusts only its messa
  expect(screen.queryByRole('button',{name:'Play again'})).not.toBeInTheDocument();
  result(frame.contentWindow,'https://play.example.test');
  expect(await screen.findByRole('button',{name:'Play again'})).toBeInTheDocument();
+});
+
+it('picks a game from the catalog and launches that game with its own controls and history',async()=>{
+ shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[
+  {id:'sprint',title:'Sprint',frame_rates:[0,60]},{id:'marathon',title:'Marathon',frame_rates:[0,60]},{id:'battle',title:'Battle',frame_rates:[0,60]}]};
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.split('?')[0].endsWith('/runs')
+  ?{ok:true,json:async()=>url.endsWith('game=battle')?[{id:'r1',game:'battle',started_at:1,complete:true,metrics:{won:true,kos:3,rank:2}}]:[]}
+  :url.endsWith('/sessions')?{ok:true,json:async()=>({id:'launch-b',game:'battle',title:'Battle'})}:base(url,options));
+ render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Battle'}));
+ expect(screen.getByRole('button',{name:'Battle'})).toHaveAttribute('aria-pressed','true');
+ await screen.findByText(/Won · 3 KOs · rank 2/);
+ expect(fetch.mock.calls.some(([url])=>url.endsWith('/controls?game=battle'))).toBe(true);
+ fireEvent.click(screen.getByRole('button',{name:'Play'}));
+ await waitFor(()=>expect(screen.getByTitle('Battle game')).toBeInTheDocument());
+ const launch=fetch.mock.calls.find(([url])=>url.endsWith('/sessions'));
+ expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
 });

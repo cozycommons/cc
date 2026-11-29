@@ -15,7 +15,7 @@ from commons_account.routes import current_user
 from commons_roles import user_role
 from .package import Package
 from .store import Store
-from .package_store import PackageStore, MAX_UPLOAD
+from .package_store import PackageStore, MAX_UPLOAD, summary
 from .origin import player_origin
 from . import controls, wire
 from .rooms import router as rooms_router
@@ -32,9 +32,9 @@ def package_store(request: Request) -> PackageStore:
 
 def package(request: Request) -> Package:
     # A local package is still supported for offline development.
-    path = os.environ.get("ARCADE_PACKAGE_PATH")
-    if path and (Path(path) / "manifest.json").is_file():
-        return load_package(path)
+    local = local_package()
+    if local:
+        return local
     bundle = package_store(request).current()
     if bundle is None:
         raise HTTPException(503, "A Commons admin needs to install the game package")
@@ -43,6 +43,26 @@ def package(request: Request) -> Package:
 @lru_cache(maxsize=4)
 def load_package(path: str) -> Package:
     return Package(Path(path))
+
+def local_package() -> Package | None:
+    path = os.environ.get("ARCADE_PACKAGE_PATH")
+    return load_package(path) if path and (Path(path) / "manifest.json").is_file() else None
+
+def pinned(digest: str, request: Request) -> Package:
+    """The exact package version named in a versioned URL, active or not.
+
+    Assets and game calls under /arcade/v/{digest}/ come only from that version,
+    so a session launched on A keeps playing A after B is activated.
+    """
+    local = local_package()
+    bundle = local if local and local.digest == digest else package_store(request).version(digest)
+    if bundle is None:
+        raise HTTPException(404, "Unknown game package version")
+    return bundle
+
+class LaunchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game: str = Field(default=controls.SPRINT, pattern=controls.GAME_ID.pattern)
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -67,14 +87,18 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
     return payload
 
 @router.get("/controls")
-def get_controls(user=Depends(current_user), state=Depends(store)):
+def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=Depends(store)):
+    if not controls.GAME_ID.match(game):
+        raise HTTPException(400, "Invalid game")
     profile = state.profile(str(user.id))
-    return controls.describe(controls_for(profile["legacy_settings"]),
-                             controls.binding_for(profile["settings"], controls.SPRINT))
+    return controls.describe(game, controls_for(profile["legacy_settings"]),
+                             controls.binding_for(profile["settings"], game))
 
 @router.get("/runs")
-def get_runs(user=Depends(current_user), state=Depends(store)):
-    return state.runs(str(user.id))
+def get_runs(game: str | None = None, user=Depends(current_user), state=Depends(store)):
+    if game is not None and not controls.GAME_ID.match(game):
+        raise HTTPException(400, "Invalid game")
+    return state.runs(str(user.id), game)
 
 def controls_for(xml: str) -> dict[str, int]:
     root = wire.parse_xml(xml)
@@ -87,24 +111,44 @@ def controls_for(xml: str) -> dict[str, int]:
     return dict(zip(actions, defaults))
 
 @router.post("/sessions")
-def launch(user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
+def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
+    game_id = (choice or LaunchRequest()).game
+    game = bundle.game(game_id)
+    if game is None:
+        raise HTTPException(404, "That game is not in the installed package")
     profile = state.profile(str(user.id))
     settings = profile["settings"]
     frame_rate = settings["frame_rate"]
-    if frame_rate not in bundle.manifest.get("frame_rates", [0]):
+    if frame_rate not in game.get("frame_rates", [0]):
         raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
     trusted = getattr(bundle, "trusted", False)
     origin = player_origin()
     if not trusted and not origin:
         raise HTTPException(503, "Untrusted games need the separate player origin")
-    session = state.launch(str(user.id))
-    return {"id": session["id"], "frame_rate": frame_rate, "trusted": trusted,
+    session = state.launch(str(user.id), game_id, bundle.digest)
+    return {"id": session["id"], "game": game_id, "title": game["title"], "version": bundle.digest,
+            # Everything the movie loads or calls comes from this pinned version.
+            "root": "/arcade/v/" + bundle.digest, "frame_rate": frame_rate, "trusted": trusted,
             **({"frame": origin + "/arcade/frame"} if origin else {}), "session": wire.encrypt(session["token"], bundle.manifest["wire_key"].encode()),
-            "entry": bundle.manifest["entry"], "origins": bundle.manifest["origins"],
-            "callbacks": bundle.manifest["callbacks"],
+            "entry": game["entry"], "origins": bundle.manifest["origins"],
+            "api_hosts": bundle.manifest.get("api_hosts", []),
+            "callbacks": game["callbacks"],
             "input": controls.resolve(controls_for(profile["legacy_settings"]),
-                                      controls.binding_for(settings, controls.SPRINT))}
+                                      controls.binding_for(settings, game_id))}
 
+@router.get("/v/{digest}/player/{name}")
+def pinned_player_file(name: str, bundle=Depends(pinned)):
+    return player_file(name, bundle)
+
+@router.get("/v/{digest}/assets/{key:path}")
+def pinned_asset(key: str, bundle=Depends(pinned)):
+    return asset(key, bundle)
+
+@router.post("/v/{digest}/compat/api")
+async def pinned_game_api(request: Request, state=Depends(store), bundle=Depends(pinned)):
+    return await game_api(request, state, bundle)
+
+# Unversioned routes serve the active version for frames launched before versioning.
 @router.get("/player/{name}")
 def player_file(name: str, bundle=Depends(package)):
     path = (bundle.root / "player" / name).resolve()
@@ -142,11 +186,13 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
         session = state.session(token)
         if not session:
             raise HTTPException(401, "Game session expired")
+        if session.get("package_digest") and session["package_digest"] != getattr(bundle, "digest", None):
+            raise HTTPException(409, "Game session belongs to another package version")
         reply = wire.handle(root, session, state, key)
     except (ValueError, UnicodeError, IndexError, wire.ET.ParseError):
         raise HTTPException(400, "Invalid game request") from None
     headers = {"Cache-Control": "no-store"}
-    if root.tag == "CreateSprintGameRecordRQ":
+    if root.tag in wire.RECORDS.values():
         headers["X-Arcade-Run"] = "finished"
     return Response(reply, media_type="text/xml", headers=headers)
 
@@ -185,9 +231,12 @@ def require_package_admin(request: Request, user=Depends(current_user)):
 
 @router.get("/package")
 def package_status(request: Request, user=Depends(current_user)):
-    local = os.environ.get("ARCADE_PACKAGE_PATH")
-    return {"installed": bool(local and (Path(local) / "manifest.json").is_file()) or package_store(request).installed(),
-            "can_install": user_role(request.app.state.mcp_supabase, user.id) == "admin"}
+    """The catalog: the games of the active package version."""
+    can_install = user_role(request.app.state.mcp_supabase, user.id) == "admin"
+    bundle = local_package() or package_store(request).current()
+    if bundle is None:
+        return {"installed": False, "can_install": can_install, "version": None, "games": []}
+    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": summary(bundle)}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):
@@ -197,7 +246,9 @@ async def install_package(request: Request, user=Depends(require_package_admin))
         if len(content) > MAX_UPLOAD:
             raise HTTPException(413, "Game package exceeds 40 MB")
     try:
-        await run_in_threadpool(package_store(request).install, bytes(content), str(user.id))
-    except (ValueError, tarfile.TarError, KeyError, TypeError):
-        raise HTTPException(400, "Invalid or damaged game package") from None
-    return {"installed": True}
+        published = await run_in_threadpool(package_store(request).publish, bytes(content), str(user.id))
+    except (ValueError, tarfile.TarError, KeyError, TypeError) as error:
+        # Validation messages name the problem, never package contents.
+        detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
+        raise HTTPException(400, detail) from None
+    return {"installed": True, **published}
