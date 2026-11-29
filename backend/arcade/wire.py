@@ -104,6 +104,8 @@ def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str
     user_id = session["user_id"]
     # Sessions launched before the catalog existed are Sprint sessions.
     game = session.get("game") or "sprint"
+    if game not in INITS:
+        raise ValueError("This game has no protocol adapter")
     profile = store.profile(user_id)
     settings = set_handling(profile["legacy_settings"], profile["settings"])
     if command == "LoginOpenWebRQ":

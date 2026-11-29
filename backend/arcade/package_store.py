@@ -48,7 +48,7 @@ def check_games(bundle: Package) -> None:
             raise ValueError("Invalid game frame rates")
         callbacks = game.get("callbacks")
         if not isinstance(callbacks, dict) or any(
-                not isinstance(name, str) or not re.fullmatch(r"js_[A-Za-z0-9_]{1,60}", name)
+                not isinstance(name, str) or not re.fullmatch(r"js_[A-Za-z0-9_]{1,120}", name)
                 or kind not in {"result", "error", "ignore"} for name, kind in callbacks.items()):
             raise ValueError("Invalid game callbacks")
 
@@ -81,7 +81,7 @@ def unpack(content: bytes, destination: Path) -> Package:
         raise ValueError("Missing package manifest")
     bundle = Package(destination, hashlib.sha256(content).hexdigest())
     manifest = bundle.manifest
-    if not isinstance(manifest, dict):
+    if not isinstance(manifest, dict) or manifest.get("version", 2) not in (2, 3):
         raise ValueError("Invalid package manifest")
     if not isinstance(manifest.get("origins"), dict):
         raise ValueError("Missing compatibility configuration")
@@ -122,6 +122,10 @@ class PackageStore:
         self.active = None
         self.checked_at = 0.0
         self.loaded: OrderedDict[str, Package] = OrderedDict()
+        # Evicted directories wait one more eviction before deletion, so a request
+        # still streaming from one finishes instead of failing mid-game.
+        self.retired: list[Path] = []
+        self.loading: dict[str, threading.Lock] = {}
 
     def installed(self) -> bool:
         return self.active_digest() is not None
@@ -146,6 +150,12 @@ class PackageStore:
             if digest in self.loaded:
                 self.loaded.move_to_end(digest)
                 return self.loaded[digest]
+            # One download per digest; other versions and cached reads do not wait for it.
+            loading = self.loading.setdefault(digest, threading.Lock())
+        with loading:
+            with self.lock:
+                if digest in self.loaded:
+                    return self.loaded[digest]
             known = digest == self.active or self.client.table("arcade_package_versions").select("digest") \
                 .eq("digest", digest).limit(1).execute().data
             if not known:
@@ -153,15 +163,19 @@ class PackageStore:
             content = self.client.storage.from_(BUCKET).download(digest + ".tar.gz")
             if hashlib.sha256(content).hexdigest() != digest:
                 raise ValueError("Stored game package is damaged")
-            return self.keep(self.prepare(content))
+            bundle = self.prepare(content)
+            with self.lock:
+                self.loading.pop(digest, None)
+                return self.keep(bundle)
 
     def keep(self, bundle: Package) -> Package:
         self.loaded[bundle.digest] = bundle
         self.loaded.move_to_end(bundle.digest)
         while len(self.loaded) > CACHED_VERSIONS:
             _, old = self.loaded.popitem(last=False)
-            # A request still reading the old directory gets a 404 and the page retries.
-            shutil.rmtree(old.root, ignore_errors=True)
+            self.retired.append(old.root)
+            while len(self.retired) > CACHED_VERSIONS:
+                shutil.rmtree(self.retired.pop(0), ignore_errors=True)
         return bundle
 
     def prepare(self, content: bytes) -> Package:

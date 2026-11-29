@@ -297,6 +297,17 @@ def test_battle_record_is_summarised_and_signals_the_finished_run():
     assert token not in saved["record"]
 
 
+def test_a_game_without_a_protocol_adapter_gets_a_client_error():
+    from arcade.routes import game_reply
+    from fastapi import HTTPException
+    bundle = SimpleNamespace(manifest={"wire_key": "test-package-key"}, digest="a" * 64)
+    state = Profiles()
+    token = state.launch("alice", "puzzle", "a" * 64)["token"]
+    with pytest.raises(HTTPException) as error:
+        call(game_reply, state, bundle, f"<LoginOpenWebRQ><SessionId>{token}</SessionId></LoginOpenWebRQ>")
+    assert error.value.status_code == 400
+
+
 def test_a_session_only_plays_the_package_version_it_launched_with():
     from arcade.routes import game_reply
     from fastapi import HTTPException

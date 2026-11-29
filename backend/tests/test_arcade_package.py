@@ -47,7 +47,7 @@ def test_importer_copies_overrides_and_records_timing_support(tmp_path, use_over
     assert (destination / "files" / stored).read_bytes() == (
         b"timing corrected movie" if use_override else b"original movie")
 
-def package_bytes(*, bad_path=False, movie=b"game", games=None, api_hosts=None):
+def package_bytes(*, bad_path=False, movie=b"game", games=None, api_hosts=None, version=3):
     """A synthetic package. With `games`, a version 3 manifest listing those game ids."""
     import io
     import tarfile
@@ -59,7 +59,7 @@ def package_bytes(*, bad_path=False, movie=b"game", games=None, api_hosts=None):
     if games is None:
         manifest.update({"entry":"main/movie.swf", "callbacks":{}, "frame_rates":[0,60]})
     else:
-        manifest.update({"version": 3, "games": {game: {"title": game.title(), "entry": "main/movie.swf",
+        manifest.update({"version": version, "games": {game: {"title": game.title(), "entry": "main/movie.swf",
                                                          "frame_rates": [0, 60], "callbacks": {}} for game in games}})
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
@@ -139,6 +139,8 @@ def test_version_two_manifest_reads_as_sprint_and_bad_game_entries_are_rejected(
     assert [game for game in many.games] == ["sprint", "marathon", "battle"]
     with pytest.raises(ValueError, match="Invalid game entry"):
         unpack(package_bytes(games=["Bad Id"]), tmp_path / "bad")
+    with pytest.raises(ValueError, match="Invalid package manifest"):
+        unpack(package_bytes(games=["sprint"], version="3.0"), tmp_path / "version")
     with pytest.raises(ValueError, match="API hosts"):
         unpack(package_bytes(games=["sprint"], api_hosts=["https://calls.test/api"]), tmp_path / "hosts")
 
