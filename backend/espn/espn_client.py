@@ -36,7 +36,8 @@ Endpoints:
     ``DROP`` moves. Items carry ``fromTeamId`` / ``toTeamId`` with
     team id 0 meaning the free-agent pool, the same shape the
     ``mTransactions2`` read payload reports for executed league
-    transactions.
+    transactions. A drop with no add is a ``ROSTER`` transaction whose
+    ``DROP`` items name only ``fromTeamId``, as ESPN's web app sends it.
   - Trade proposals (approval-gated): the same transactions endpoint
     with a ``TRADE`` transaction whose items are one ``TRADE`` move
     per player, each carrying that player's own ``fromTeamId`` /
@@ -527,6 +528,47 @@ class EspnClient:
             raise EspnError("ESPN players: unexpected response (expected list)")
         return data
 
+    def get_waiver_transactions(self, scoring_period_id: int, *, max_age: float = 0) -> list:
+        """Every waiver claim ESPN keeps for one scoring period, other teams' once processed:
+        EXECUTED for the winner, FAILED_* for losing bids, PENDING only for the caller's own
+        unprocessed claims. A claim can appear in more than one period; callers dedupe by id."""
+        filters = {"transactions": {"filterType": {"value": ["WAIVER", "WAIVER_ERROR"]}}}
+        data = self._get(self.league_url() + f"?view=mTransactions2&scoringPeriodId={int(scoring_period_id)}",
+                         headers={"X-Fantasy-Filter": json.dumps(filters)},
+                         what="ESPN waiver transactions", max_age=max_age)
+        if not isinstance(data, dict):
+            raise EspnError("ESPN waiver transactions: unexpected response (expected object)")
+        return [t for t in data.get("transactions") or [] if isinstance(t, dict)]
+
+    def get_activity(self, offset: int = 0, limit: int = 100, *, max_age: float = 0) -> list:
+        """One page of the league's recent-activity feed (adds, drops, trades), newest first."""
+        filters = {"topics": {"filterType": {"value": ["ACTIVITY_TRANSACTIONS"]},
+                   "limit": limit, "offset": offset, "limitPerMessageSet": {"value": 25},
+                   "sortMessageDate": {"sortPriority": 1, "sortAsc": False},
+                   "sortFor": {"sortPriority": 2, "sortAsc": False},
+                   "filterIncludeMessageTypeIds": {"value": [178, 180, 179, 181, 188, 239, 244]}}}
+        data = self._get(self.league_url() + "/communication/?view=kona_league_communication",
+                         headers={"X-Fantasy-Filter": json.dumps(filters)}, what="ESPN activity", max_age=max_age)
+        if not isinstance(data, dict) or not isinstance(data.get("topics"), list):
+            raise EspnError("ESPN activity: missing topics")
+        return data["topics"]
+
+    def get_available_players(self, limit: int = 100, offset: int = 0, ids=None, *,
+                              max_age: float = 0) -> list:
+        """One page of the league's free agents and waiver players, most owned first;
+        ``ids`` narrows it to those players."""
+        filters = {"players": {"filterStatus": {"value": ["FREEAGENT", "WAIVERS"]},
+                   "limit": limit, "offset": offset,
+                   "sortPercOwned": {"sortPriority": 1, "sortAsc": False}}}
+        if ids:
+            filters["players"]["filterIds"] = {"value": list(ids)}
+        data = self._get(self.league_url() + "?view=kona_player_info",
+                         headers={"X-Fantasy-Filter": json.dumps(filters)},
+                         what="ESPN available players", max_age=max_age)
+        if not isinstance(data, dict) or not isinstance(data.get("players"), list):
+            raise EspnError("ESPN available players: missing players")
+        return data["players"]
+
     def get_players(self, limit: int = 300, *, max_age: float = 0) -> list:
         """Player entries for the season, sorted by percent owned (desc).
 
@@ -704,7 +746,8 @@ class EspnClient:
         edit and ``WAIVER`` (with ``bidAmount`` 0; FAAB bidding is not
         supported) when the add target is on waivers, mirroring the
         transaction types the ``mTransactions2`` read payload reports
-        for these moves. This method only ever runs behind the
+        for these moves. A drop with no add is ``ROSTER``, which is also
+        how ``mTransactions2`` reports it once executed. This method only ever runs behind the
         propose -> approve gate in espn/roster_edits.py.
 
         Returns ESPN's transaction response. Raises EspnAuthError when
@@ -738,6 +781,7 @@ class EspnClient:
                 )
         if not items:
             raise EspnError("roster transaction has no moves")
+        drop_only = all(item["type"] == "DROP" for item in items)
         body = {
             "isLeagueManager": False,
             "memberId": member_id,
@@ -746,7 +790,15 @@ class EspnClient:
             "type": "WAIVER" if on_waivers else "FREEAGENT",
             "items": items,
         }
-        if on_waivers:
+        if drop_only:
+            # ESPN rejects a FREEAGENT transaction with no ADD. Its web
+            # app's dropPlayers sends ROSTER / EXECUTE, and its DROP items
+            # name only the dropping team.
+            body["type"] = "ROSTER"
+            body["executionType"] = "EXECUTE"
+            for item in items:
+                del item["toTeamId"]
+        elif on_waivers:
             body["bidAmount"] = 0
         data = self._post(
             self.transactions_url(), body, what="ESPN roster transaction"

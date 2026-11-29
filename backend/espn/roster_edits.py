@@ -716,7 +716,7 @@ def _reconcile(supabase, account, client, edit, now=None):
                 expected.append((edit["add_player_id"], "ADD", 0, edit["team_id"]))
             if edit.get("drop_player_id") is not None:
                 expected.append((edit["drop_player_id"], "DROP", edit["team_id"], 0))
-            txn = write_safety.matching_transaction(payload, edit, {"FREEAGENT", "WAIVER"}, expected)
+            txn = write_safety.matching_transaction(payload, edit, {"FREEAGENT", "WAIVER", "ROSTER"}, expected)
             if txn:
                 candidate, detail = _classify_outcome(txn, edit.get("add_player"))
                 if candidate not in write_safety.UNRESOLVED:
