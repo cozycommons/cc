@@ -1,0 +1,8 @@
+#!/bin/sh
+# Everything a change must pass before it is pushed to main.
+set -e
+cd "$(dirname "$0")/.."
+PY="${COURTSIDE_PYTHON:-$HOME/repos/courtside/.venv/bin/python}"
+"$PY" scripts/lint.py
+PYTHONPATH=backend "$PY" -m pytest -q -p no:cacheprovider
+node --test tests/*.test.mjs
