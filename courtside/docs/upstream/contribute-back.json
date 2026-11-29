@@ -1,0 +1,84 @@
+[
+  {
+    "name": "espn-durable-read-gateway",
+    "title": "Add a durable, policy-free ESPN GET gateway",
+    "description": "Add a standalone stdlib gateway and offline tests: SQLite cache, process/thread coalescing, pacing, caller-configured budgets, credential latches, breakers, body caps and invalidation epochs. Existing CC callers are not switched; durable storage and caller policy require a separate adoption decision.",
+    "destination": "cozycommons/cc:main, proposed branch contribute/espn-read-gateway",
+    "diff": "/Users/you/worktrees/cozy-commons/espn-durable-read-gateway/.local-review/upstream.diff",
+    "proposal": "/Users/you/worktrees/cozy-commons/espn-durable-read-gateway/.local-review/proposal.md",
+    "sha256": "1a7981350e425730bfde4f3d5a59146940416a1e8f07df9116ed5eda1087938c",
+    "validation": "16 gateway tests passed"
+  },
+  {
+    "name": "espn-preserve-locked-starts",
+    "title": "Keep incumbents starting when a locked replacement cannot move",
+    "description": "Extend lock reconciliation to preserve outgoing incumbents when an excluded replacement would lose a start. Follow cascades, retain unrelated starts and keep existing overfill guards.",
+    "destination": "cozycommons/cc:main, proposed branch contribute/espn-lock-starts",
+    "diff": "/Users/you/worktrees/cozy-commons/espn-preserve-locked-starts/.local-review/upstream.diff",
+    "proposal": "/Users/you/worktrees/cozy-commons/espn-preserve-locked-starts/.local-review/proposal.md",
+    "sha256": "1070abe9ee3984db10bc534aef25b24623e898a20b7fc3613966f7a9d46ccc60",
+    "validation": "48 lock/lineup tests passed",
+    "upstream_pr": "https://github.com/cozycommons/cc/pull/234",
+    "published_head": "18ea7bc042167d6409f703c8365c61db40adf9dc",
+    "publication_status": "open"
+  },
+  {
+    "name": "espn-failure-scrubbing",
+    "title": "Scrub provider failures before ESPN errors reach logs or callers",
+    "description": "Copy generic failure scrubbing from Courtside #118 into fantasy and scoreboard error boundaries. Bound error-body reads; remove URLs, headers and credential values while preserving HTTP status and uncertain-write classification. Suppress raw transport exception chains.",
+    "destination": "cozycommons/cc:main, proposed branch contribute/espn-failure-scrubbing",
+    "diff": "/Users/you/worktrees/cozy-commons/espn-failure-scrubbing/.local-review/upstream.diff",
+    "proposal": "/Users/you/worktrees/cozy-commons/espn-failure-scrubbing/.local-review/proposal.md",
+    "sha256": "1340b31b28df56ce27f76f01fecf63ff5ae393914dea9760444713be5c9bd5f9",
+    "validation": "80 client/scoreboard/scrubbing tests passed",
+    "upstream_pr": "https://github.com/cozycommons/cc/pull/235",
+    "published_head": "66f15740289e5e1f7ce73b69bfbfd0ed98f40e00",
+    "publication_status": "open"
+  },
+  {
+    "name": "espn-full-settings",
+    "title": "Preserve full league settings when roster views truncate them",
+    "description": "Refetch mSettings alone if a combined roster/settings response omits acquisition or roster rules. Preserve dynamic team fields and the caller cache/fresh policy. Complete settings need no second request.",
+    "destination": "cozycommons/cc:main, proposed branch contribute/espn-full-settings",
+    "diff": "/Users/you/worktrees/cozy-commons/espn-full-settings/.local-review/upstream.diff",
+    "proposal": "/Users/you/worktrees/cozy-commons/espn-full-settings/.local-review/proposal.md",
+    "sha256": "aacbd39184845aa8ba3256d98ebaf6526fe84a2adfb07cdca7a84e7bed70e54f",
+    "validation": "3 settings tests passed",
+    "upstream_pr": "https://github.com/cozycommons/cc/pull/232",
+    "published_head": "bcd2371dbf9dbf1f6a14d7f64af54f6d3b18ddd5",
+    "publication_status": "open"
+  },
+  {
+    "name": "espn-acquisition-counter",
+    "title": "Normalize ESPN acquisition counters with evidence for omitted zero",
+    "description": "Add standalone counter/calendar helpers. An absent current matchup key is zero only when season totals reconcile; per-day allowances need a verified inclusive span. No policy defaults or execution integration.",
+    "destination": "cozycommons/cc:main, proposed branch contribute/espn-acquisition-counter",
+    "diff": "/Users/you/worktrees/cozy-commons/espn-acquisition-counter/.local-review/upstream.diff",
+    "proposal": "/Users/you/worktrees/cozy-commons/espn-acquisition-counter/.local-review/proposal.md",
+    "sha256": "fb1aa1bb1206c151796c7b84c00eea2244f56f7aff1255b0eaab31e684144311",
+    "validation": "2 counter/calendar tests passed"
+  },
+  {
+    "name": "espn-pool-activity-reads",
+    "title": "Expose paginated read-only ESPN activity and available-player feeds",
+    "description": "Add read-only communication and available-player getters with pagination, ID filters and optional existing caching. Omit the unsupported league-pool limit filter and limit returned entries locally. No recommendation or write capability.",
+    "destination": "cozycommons/cc:main, proposed branch contribute/espn-pool-activity-reads",
+    "diff": "/Users/you/worktrees/cozy-commons/espn-pool-activity-reads/.local-review/upstream.diff",
+    "proposal": "/Users/you/worktrees/cozy-commons/espn-pool-activity-reads/.local-review/proposal.md",
+    "sha256": "bc28848347706467a861fda70c2f6135b513594f751da47dd31f6b6bfa872ff9",
+    "validation": "2 read-filter tests passed"
+  },
+  {
+    "name": "espn-bounded-league-snapshot",
+    "title": "Read trend snapshots from bounded league-kona responses",
+    "description": "Use league players in build_snapshot, replacing the season route that ignores filters and returns roughly 27 MB. Omit the league route unsupported limit filter, limit entries locally and cap read bytes before decoding. Preserve existing ranking and cache policy.",
+    "destination": "cozycommons/cc:main, proposed branch contribute/espn-bounded-league-snapshot",
+    "diff": "/Users/you/worktrees/cozy-commons/espn-bounded-league-snapshot/.local-review/upstream.diff",
+    "proposal": "/Users/you/worktrees/cozy-commons/espn-bounded-league-snapshot/.local-review/proposal.md",
+    "sha256": "b74e49502e7324963ab49eae0e247bb91a8726d62b5597c5952dd4a2df9f5a39",
+    "validation": "71 snapshot/logic/client tests passed",
+    "upstream_pr": "https://github.com/cozycommons/cc/pull/233",
+    "published_head": "a3d48c418b9dae16822685c3be28d5b0563eea76",
+    "publication_status": "open"
+  }
+]
