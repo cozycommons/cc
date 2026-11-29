@@ -1,6 +1,6 @@
 """Automatic daily lineup setting for ESPN Fantasy (v2).
 
-The rule (Warner's spec, standing instructions — no per-day approval):
+The rule (a rival's spec, standing instructions — no per-day approval):
 every rostered player who is *scheduled* that day starts. "Scheduled"
 means the player's pro team has a game in that scoring period AND the
 player is not ruled OUT (questionable / game-time-decision players
