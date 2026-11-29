@@ -1,0 +1,33 @@
+{
+  "id": "swing-policies-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-16",
+  "owner_ask": "Owner 2026-11-16: \"how we figure out how to play better ... what we can even do and still have fun? Bigger swings!\"",
+  "question": "In league-sim-v1's replayed league, does choosing higher-variance players (streams and starters ranked by ceiling) win more weeks and titles than the mean-based stream policy, either always or only when behind in the current matchup?",
+  "theory": "A matchup is won when our total beats theirs. With expected margin m and spread s, P(win) = Phi(m / s): more spread helps only when m < 0 (behind), hurts when ahead. Blind swings should lose; swings when behind should win a little. Upside is not forecastable per player, but a player's game-to-game SD is (prior two seasons).",
+  "prior_evidence": "league-sim-v1: stars_scrubs (convex) drafting ties the other rule drafts (+2423 vs +2359 best_total, title 34.7% vs 34.8%); no in-season ceiling policy was tested. Our matchup v2.2 math on 2026-11-16: about +0.2 pp per expected point, and +20% spread is -2 pp at 61% and +1.6 pp at 40%.",
+  "base": "league-sim-2026-11-12-v1 unchanged: rules, projections, opponents (market draft + stream), seed 1112, common random numbers per (season, replication); focal draft market",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "league-sim:2026 already opened (look 1 league-sim-v1, look 2 andre-policies-v1 if scored first): reused, weaker evidence",
+  "replications_per_season": 100,
+  "constants": {
+    "CEILING_Z": 1.0,
+    "LATE_DAY": 3,
+    "sd_source": "Preseason.sd: game-to-game SD over the prior two seasons (0.45 x ppg when under 10 games), as league-sim-v1 already computes"
+  },
+  "behind_rule": "Before day i's moves, in the current matchup (regular week from the round-robin schedule; playoff rounds from seeds known when the round starts): our points so far this period minus the opponent's, plus the sum over each roster of ppg x team games left in the period from today (out players 0), for us minus them. Behind when this is below 0. A coarse, declared heuristic: bench players count on both sides.",
+  "candidates": {
+    "stream": "baseline: mean values (Z = 0), the opponents' policy",
+    "ceiling_stream": "always Z = CEILING_Z: stream candidates, the drop comparison and the daily lineup rank by (ppg + Z x sd) instead of ppg",
+    "swing_when_behind": "Z = CEILING_Z on days the behind rule says we trail this matchup, else Z = 0",
+    "swing_late_behind": "Z = CEILING_Z only on days at or after LATE_DAY (0-based) of the period when behind, else Z = 0"
+  },
+  "primary_metric": "weekly win rate (regular season), paired by replication against stream",
+  "secondary_metrics": ["title rate", "playoff rate", "regular-season points", "adds per season", "comebacks: regular weeks won after the behind rule said we trailed at day LATE_DAY"],
+  "fun_note": "Fun is not scored. Comebacks and adds are reported so the owner can see how often a swing policy turns a trailing week around and how busy it is.",
+  "bar": "a candidate passes dev if weekly win rate differs from stream with the same sign in all 6 dev seasons and the across-season 95% t interval (df 5) excludes 0. 3 candidates: chance one is stable by luck about 9%. Title rate is reported with intervals but has no bar (about 9% base, 100 replications: underpowered). Holdout reported beside dev; same sign needed; reused split, weaker evidence.",
+  "decision_use": "None automatic. A pass is evidence for the owner to add a late-week ceiling mode to the lineup or streams; a fail says swings cost points even when chosen well, as modeled. Robot opponents, no injury news, prior-season SD only.",
+  "budget": "one run per split, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}

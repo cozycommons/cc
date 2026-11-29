@@ -1,0 +1,26 @@
+{
+  "id": "autopilot-knobs-v2",
+  "registered_before_scoring": true,
+  "registered": "2026-11-17",
+  "owner_ask": "Owner 2026-11-17: \"Keep going and testing\".",
+  "question": "Do autopilot-knobs-v1's single wins stack: 3 or 4 rotating spots with a +5 minimum gain, with and without a second swap a day, against autopilot's live 2 spots, +15 and one swap a day?",
+  "new_reason": "autopilot-knobs-v1 changed one knob at a time (auto3 +173, auto4 +260, gain5 +155 points a season, all better); combinations and the daily cap were not tested. A new variant set, not a retry.",
+  "base": "autopilot-knobs-v1 unchanged: league-sim-2026-11-12-v1, seed 1112, common random numbers, focal draft market, drop-scope-punish-v1's calibrated rival pickups on every focal drop, autopilot shape (N lowest spots by rest-of-season value, non-starters, gain over the drop's week value, 80% pool check)",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "league-sim:2026 already opened seven times: a reused look, weaker evidence",
+  "replications_per_season": 100,
+  "candidates": {
+    "auto2": "baseline: N = 2, MIN_GAIN = 15, one swap a day (live config)",
+    "auto3_gain5": "N = 3, MIN_GAIN = 5, one a day",
+    "auto4_gain5": "N = 4, MIN_GAIN = 5, one a day",
+    "auto3_gain5_cap2": "N = 3, MIN_GAIN = 5, up to two a day",
+    "auto4_gain5_cap2": "N = 4, MIN_GAIN = 5, up to two a day"
+  },
+  "primary_metric": "focal regular-season points minus auto2's, paired by replication",
+  "secondary_metrics": ["weekly win rate", "title rate", "playoff rate", "adds per season", "focal drops taken by rivals per season"],
+  "bar": "a candidate is better (worse) if its primary metric has one sign in all 6 dev seasons and the 95% t interval (df 5) excludes 0. 4 candidates: chance one is stable by luck about 12%. Holdout reported beside dev; same sign needed; reused split.",
+  "decision_use": "None automatic. Evidence for the owner's `courtside autopilot --rotating-spots N`, min_gain and daily_cap choices; each is the owner's promotion and restarts readiness-v2's count.",
+  "budget": "one run per split, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}

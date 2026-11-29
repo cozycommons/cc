@@ -1,0 +1,1487 @@
+{
+ "version": "march-tiers-v1",
+ "seasons": [
+  2022,
+  2023,
+  2024,
+  2025,
+  2026
+ ],
+ "basis": "Tier: count share of team-seasons in each conference class on Feb 19 (1-4 top, 5-6 mid, 7-10 bubble, 11-15 lottery), by conference rank on the checkpoint date (win share, ties by team id), ranks pooled \u00b11. Ratios: playoff-path-study-v1 player-seasons (Feb 19 class, study role), FPTS per team game in Mar 1-14 (early) and Mar 15-28 (late) over before Feb 19, 95% team-season cluster bootstrap. Counts and ratios, not a fit. Reused data: playoff-path look 2.",
+ "checkpoints": {
+  "11-01": [
+   {
+    "rank": 1,
+    "n": 20,
+    "p": {
+     "top": 0.65,
+     "mid": 0.05,
+     "bubble": 0.15,
+     "lottery": 0.15
+    }
+   },
+   {
+    "rank": 2,
+    "n": 30,
+    "p": {
+     "top": 0.5,
+     "mid": 0.1,
+     "bubble": 0.2,
+     "lottery": 0.2
+    }
+   },
+   {
+    "rank": 3,
+    "n": 30,
+    "p": {
+     "top": 0.333,
+     "mid": 0.167,
+     "bubble": 0.267,
+     "lottery": 0.233
+    }
+   },
+   {
+    "rank": 4,
+    "n": 30,
+    "p": {
+     "top": 0.2,
+     "mid": 0.167,
+     "bubble": 0.467,
+     "lottery": 0.167
+    }
+   },
+   {
+    "rank": 5,
+    "n": 30,
+    "p": {
+     "top": 0.267,
+     "mid": 0.2,
+     "bubble": 0.467,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 6,
+    "n": 30,
+    "p": {
+     "top": 0.3,
+     "mid": 0.1,
+     "bubble": 0.533,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 7,
+    "n": 30,
+    "p": {
+     "top": 0.367,
+     "mid": 0.1,
+     "bubble": 0.367,
+     "lottery": 0.167
+    }
+   },
+   {
+    "rank": 8,
+    "n": 30,
+    "p": {
+     "top": 0.3,
+     "mid": 0.067,
+     "bubble": 0.433,
+     "lottery": 0.2
+    }
+   },
+   {
+    "rank": 9,
+    "n": 30,
+    "p": {
+     "top": 0.333,
+     "mid": 0.067,
+     "bubble": 0.333,
+     "lottery": 0.267
+    }
+   },
+   {
+    "rank": 10,
+    "n": 30,
+    "p": {
+     "top": 0.233,
+     "mid": 0.133,
+     "bubble": 0.3,
+     "lottery": 0.333
+    }
+   },
+   {
+    "rank": 11,
+    "n": 30,
+    "p": {
+     "top": 0.2,
+     "mid": 0.167,
+     "bubble": 0.2,
+     "lottery": 0.433
+    }
+   },
+   {
+    "rank": 12,
+    "n": 30,
+    "p": {
+     "top": 0.133,
+     "mid": 0.233,
+     "bubble": 0.167,
+     "lottery": 0.467
+    }
+   },
+   {
+    "rank": 13,
+    "n": 30,
+    "p": {
+     "top": 0.1,
+     "mid": 0.233,
+     "bubble": 0.1,
+     "lottery": 0.567
+    }
+   },
+   {
+    "rank": 14,
+    "n": 30,
+    "p": {
+     "top": 0.067,
+     "mid": 0.133,
+     "bubble": 0.033,
+     "lottery": 0.767
+    }
+   },
+   {
+    "rank": 15,
+    "n": 20,
+    "p": {
+     "top": 0.0,
+     "mid": 0.1,
+     "bubble": 0.0,
+     "lottery": 0.9
+    }
+   }
+  ],
+  "11-15": [
+   {
+    "rank": 1,
+    "n": 20,
+    "p": {
+     "top": 0.75,
+     "mid": 0.05,
+     "bubble": 0.1,
+     "lottery": 0.1
+    }
+   },
+   {
+    "rank": 2,
+    "n": 30,
+    "p": {
+     "top": 0.567,
+     "mid": 0.067,
+     "bubble": 0.233,
+     "lottery": 0.133
+    }
+   },
+   {
+    "rank": 3,
+    "n": 30,
+    "p": {
+     "top": 0.467,
+     "mid": 0.167,
+     "bubble": 0.233,
+     "lottery": 0.133
+    }
+   },
+   {
+    "rank": 4,
+    "n": 30,
+    "p": {
+     "top": 0.4,
+     "mid": 0.2,
+     "bubble": 0.267,
+     "lottery": 0.133
+    }
+   },
+   {
+    "rank": 5,
+    "n": 30,
+    "p": {
+     "top": 0.467,
+     "mid": 0.267,
+     "bubble": 0.2,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 6,
+    "n": 30,
+    "p": {
+     "top": 0.3,
+     "mid": 0.2,
+     "bubble": 0.367,
+     "lottery": 0.133
+    }
+   },
+   {
+    "rank": 7,
+    "n": 30,
+    "p": {
+     "top": 0.267,
+     "mid": 0.133,
+     "bubble": 0.433,
+     "lottery": 0.167
+    }
+   },
+   {
+    "rank": 8,
+    "n": 30,
+    "p": {
+     "top": 0.2,
+     "mid": 0.1,
+     "bubble": 0.533,
+     "lottery": 0.167
+    }
+   },
+   {
+    "rank": 9,
+    "n": 30,
+    "p": {
+     "top": 0.167,
+     "mid": 0.2,
+     "bubble": 0.5,
+     "lottery": 0.133
+    }
+   },
+   {
+    "rank": 10,
+    "n": 30,
+    "p": {
+     "top": 0.133,
+     "mid": 0.2,
+     "bubble": 0.367,
+     "lottery": 0.3
+    }
+   },
+   {
+    "rank": 11,
+    "n": 30,
+    "p": {
+     "top": 0.1,
+     "mid": 0.233,
+     "bubble": 0.3,
+     "lottery": 0.367
+    }
+   },
+   {
+    "rank": 12,
+    "n": 30,
+    "p": {
+     "top": 0.1,
+     "mid": 0.1,
+     "bubble": 0.233,
+     "lottery": 0.567
+    }
+   },
+   {
+    "rank": 13,
+    "n": 30,
+    "p": {
+     "top": 0.033,
+     "mid": 0.1,
+     "bubble": 0.2,
+     "lottery": 0.667
+    }
+   },
+   {
+    "rank": 14,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.067,
+     "lottery": 0.933
+    }
+   },
+   {
+    "rank": 15,
+    "n": 20,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   }
+  ],
+  "12-01": [
+   {
+    "rank": 1,
+    "n": 20,
+    "p": {
+     "top": 0.8,
+     "mid": 0.1,
+     "bubble": 0.1,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 2,
+    "n": 30,
+    "p": {
+     "top": 0.767,
+     "mid": 0.1,
+     "bubble": 0.133,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 3,
+    "n": 30,
+    "p": {
+     "top": 0.6,
+     "mid": 0.167,
+     "bubble": 0.2,
+     "lottery": 0.033
+    }
+   },
+   {
+    "rank": 4,
+    "n": 30,
+    "p": {
+     "top": 0.433,
+     "mid": 0.167,
+     "bubble": 0.333,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 5,
+    "n": 30,
+    "p": {
+     "top": 0.3,
+     "mid": 0.233,
+     "bubble": 0.4,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 6,
+    "n": 30,
+    "p": {
+     "top": 0.267,
+     "mid": 0.167,
+     "bubble": 0.5,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 7,
+    "n": 30,
+    "p": {
+     "top": 0.267,
+     "mid": 0.267,
+     "bubble": 0.4,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 8,
+    "n": 30,
+    "p": {
+     "top": 0.2,
+     "mid": 0.267,
+     "bubble": 0.367,
+     "lottery": 0.167
+    }
+   },
+   {
+    "rank": 9,
+    "n": 30,
+    "p": {
+     "top": 0.133,
+     "mid": 0.267,
+     "bubble": 0.333,
+     "lottery": 0.267
+    }
+   },
+   {
+    "rank": 10,
+    "n": 30,
+    "p": {
+     "top": 0.1,
+     "mid": 0.167,
+     "bubble": 0.333,
+     "lottery": 0.4
+    }
+   },
+   {
+    "rank": 11,
+    "n": 30,
+    "p": {
+     "top": 0.067,
+     "mid": 0.067,
+     "bubble": 0.367,
+     "lottery": 0.5
+    }
+   },
+   {
+    "rank": 12,
+    "n": 30,
+    "p": {
+     "top": 0.067,
+     "mid": 0.033,
+     "bubble": 0.267,
+     "lottery": 0.633
+    }
+   },
+   {
+    "rank": 13,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.2,
+     "lottery": 0.8
+    }
+   },
+   {
+    "rank": 14,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.067,
+     "lottery": 0.933
+    }
+   },
+   {
+    "rank": 15,
+    "n": 20,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   }
+  ],
+  "12-15": [
+   {
+    "rank": 1,
+    "n": 20,
+    "p": {
+     "top": 0.9,
+     "mid": 0.0,
+     "bubble": 0.1,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 2,
+    "n": 30,
+    "p": {
+     "top": 0.833,
+     "mid": 0.033,
+     "bubble": 0.133,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 3,
+    "n": 30,
+    "p": {
+     "top": 0.667,
+     "mid": 0.167,
+     "bubble": 0.167,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 4,
+    "n": 30,
+    "p": {
+     "top": 0.433,
+     "mid": 0.2,
+     "bubble": 0.333,
+     "lottery": 0.033
+    }
+   },
+   {
+    "rank": 5,
+    "n": 30,
+    "p": {
+     "top": 0.333,
+     "mid": 0.267,
+     "bubble": 0.367,
+     "lottery": 0.033
+    }
+   },
+   {
+    "rank": 6,
+    "n": 30,
+    "p": {
+     "top": 0.3,
+     "mid": 0.233,
+     "bubble": 0.367,
+     "lottery": 0.1
+    }
+   },
+   {
+    "rank": 7,
+    "n": 30,
+    "p": {
+     "top": 0.2,
+     "mid": 0.233,
+     "bubble": 0.367,
+     "lottery": 0.2
+    }
+   },
+   {
+    "rank": 8,
+    "n": 30,
+    "p": {
+     "top": 0.167,
+     "mid": 0.267,
+     "bubble": 0.333,
+     "lottery": 0.233
+    }
+   },
+   {
+    "rank": 9,
+    "n": 30,
+    "p": {
+     "top": 0.1,
+     "mid": 0.233,
+     "bubble": 0.367,
+     "lottery": 0.3
+    }
+   },
+   {
+    "rank": 10,
+    "n": 30,
+    "p": {
+     "top": 0.1,
+     "mid": 0.233,
+     "bubble": 0.367,
+     "lottery": 0.3
+    }
+   },
+   {
+    "rank": 11,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.1,
+     "bubble": 0.433,
+     "lottery": 0.467
+    }
+   },
+   {
+    "rank": 12,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.033,
+     "bubble": 0.367,
+     "lottery": 0.6
+    }
+   },
+   {
+    "rank": 13,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.2,
+     "lottery": 0.8
+    }
+   },
+   {
+    "rank": 14,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.067,
+     "lottery": 0.933
+    }
+   },
+   {
+    "rank": 15,
+    "n": 20,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   }
+  ],
+  "01-01": [
+   {
+    "rank": 1,
+    "n": 20,
+    "p": {
+     "top": 0.85,
+     "mid": 0.05,
+     "bubble": 0.1,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 2,
+    "n": 30,
+    "p": {
+     "top": 0.833,
+     "mid": 0.1,
+     "bubble": 0.067,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 3,
+    "n": 30,
+    "p": {
+     "top": 0.667,
+     "mid": 0.2,
+     "bubble": 0.133,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 4,
+    "n": 30,
+    "p": {
+     "top": 0.567,
+     "mid": 0.267,
+     "bubble": 0.167,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 5,
+    "n": 30,
+    "p": {
+     "top": 0.4,
+     "mid": 0.333,
+     "bubble": 0.233,
+     "lottery": 0.033
+    }
+   },
+   {
+    "rank": 6,
+    "n": 30,
+    "p": {
+     "top": 0.233,
+     "mid": 0.3,
+     "bubble": 0.433,
+     "lottery": 0.033
+    }
+   },
+   {
+    "rank": 7,
+    "n": 30,
+    "p": {
+     "top": 0.2,
+     "mid": 0.3,
+     "bubble": 0.4,
+     "lottery": 0.1
+    }
+   },
+   {
+    "rank": 8,
+    "n": 30,
+    "p": {
+     "top": 0.1,
+     "mid": 0.2,
+     "bubble": 0.5,
+     "lottery": 0.2
+    }
+   },
+   {
+    "rank": 9,
+    "n": 30,
+    "p": {
+     "top": 0.1,
+     "mid": 0.167,
+     "bubble": 0.367,
+     "lottery": 0.367
+    }
+   },
+   {
+    "rank": 10,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.067,
+     "bubble": 0.467,
+     "lottery": 0.467
+    }
+   },
+   {
+    "rank": 11,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.033,
+     "bubble": 0.4,
+     "lottery": 0.567
+    }
+   },
+   {
+    "rank": 12,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.4,
+     "lottery": 0.6
+    }
+   },
+   {
+    "rank": 13,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.233,
+     "lottery": 0.767
+    }
+   },
+   {
+    "rank": 14,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.133,
+     "lottery": 0.867
+    }
+   },
+   {
+    "rank": 15,
+    "n": 20,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   }
+  ],
+  "01-15": [
+   {
+    "rank": 1,
+    "n": 20,
+    "p": {
+     "top": 0.95,
+     "mid": 0.05,
+     "bubble": 0.0,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 2,
+    "n": 30,
+    "p": {
+     "top": 0.833,
+     "mid": 0.1,
+     "bubble": 0.067,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 3,
+    "n": 30,
+    "p": {
+     "top": 0.733,
+     "mid": 0.2,
+     "bubble": 0.067,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 4,
+    "n": 30,
+    "p": {
+     "top": 0.5,
+     "mid": 0.4,
+     "bubble": 0.1,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 5,
+    "n": 30,
+    "p": {
+     "top": 0.433,
+     "mid": 0.4,
+     "bubble": 0.167,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 6,
+    "n": 30,
+    "p": {
+     "top": 0.267,
+     "mid": 0.333,
+     "bubble": 0.4,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 7,
+    "n": 30,
+    "p": {
+     "top": 0.2,
+     "mid": 0.167,
+     "bubble": 0.567,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 8,
+    "n": 30,
+    "p": {
+     "top": 0.067,
+     "mid": 0.1,
+     "bubble": 0.7,
+     "lottery": 0.133
+    }
+   },
+   {
+    "rank": 9,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.1,
+     "bubble": 0.5,
+     "lottery": 0.4
+    }
+   },
+   {
+    "rank": 10,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.067,
+     "bubble": 0.5,
+     "lottery": 0.433
+    }
+   },
+   {
+    "rank": 11,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.067,
+     "bubble": 0.4,
+     "lottery": 0.533
+    }
+   },
+   {
+    "rank": 12,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.033,
+     "bubble": 0.367,
+     "lottery": 0.6
+    }
+   },
+   {
+    "rank": 13,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.167,
+     "lottery": 0.833
+    }
+   },
+   {
+    "rank": 14,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   },
+   {
+    "rank": 15,
+    "n": 20,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   }
+  ],
+  "02-01": [
+   {
+    "rank": 1,
+    "n": 20,
+    "p": {
+     "top": 1.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 2,
+    "n": 30,
+    "p": {
+     "top": 1.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 3,
+    "n": 30,
+    "p": {
+     "top": 0.933,
+     "mid": 0.067,
+     "bubble": 0.0,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 4,
+    "n": 30,
+    "p": {
+     "top": 0.667,
+     "mid": 0.267,
+     "bubble": 0.067,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 5,
+    "n": 30,
+    "p": {
+     "top": 0.333,
+     "mid": 0.5,
+     "bubble": 0.167,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 6,
+    "n": 30,
+    "p": {
+     "top": 0.067,
+     "mid": 0.567,
+     "bubble": 0.367,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 7,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.367,
+     "bubble": 0.6,
+     "lottery": 0.033
+    }
+   },
+   {
+    "rank": 8,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.167,
+     "bubble": 0.767,
+     "lottery": 0.067
+    }
+   },
+   {
+    "rank": 9,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.033,
+     "bubble": 0.8,
+     "lottery": 0.167
+    }
+   },
+   {
+    "rank": 10,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.033,
+     "bubble": 0.567,
+     "lottery": 0.4
+    }
+   },
+   {
+    "rank": 11,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.4,
+     "lottery": 0.6
+    }
+   },
+   {
+    "rank": 12,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.167,
+     "lottery": 0.833
+    }
+   },
+   {
+    "rank": 13,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.1,
+     "lottery": 0.9
+    }
+   },
+   {
+    "rank": 14,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   },
+   {
+    "rank": 15,
+    "n": 20,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   }
+  ],
+  "02-15": [
+   {
+    "rank": 1,
+    "n": 20,
+    "p": {
+     "top": 1.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 2,
+    "n": 30,
+    "p": {
+     "top": 1.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 3,
+    "n": 30,
+    "p": {
+     "top": 0.967,
+     "mid": 0.033,
+     "bubble": 0.0,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 4,
+    "n": 30,
+    "p": {
+     "top": 0.667,
+     "mid": 0.333,
+     "bubble": 0.0,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 5,
+    "n": 30,
+    "p": {
+     "top": 0.333,
+     "mid": 0.633,
+     "bubble": 0.033,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 6,
+    "n": 30,
+    "p": {
+     "top": 0.033,
+     "mid": 0.633,
+     "bubble": 0.333,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 7,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.333,
+     "bubble": 0.667,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 8,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.033,
+     "bubble": 0.967,
+     "lottery": 0.0
+    }
+   },
+   {
+    "rank": 9,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.967,
+     "lottery": 0.033
+    }
+   },
+   {
+    "rank": 10,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.633,
+     "lottery": 0.367
+    }
+   },
+   {
+    "rank": 11,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.333,
+     "lottery": 0.667
+    }
+   },
+   {
+    "rank": 12,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.033,
+     "lottery": 0.967
+    }
+   },
+   {
+    "rank": 13,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.033,
+     "lottery": 0.967
+    }
+   },
+   {
+    "rank": 14,
+    "n": 30,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   },
+   {
+    "rank": 15,
+    "n": 20,
+    "p": {
+     "top": 0.0,
+     "mid": 0.0,
+     "bubble": 0.0,
+     "lottery": 1.0
+    }
+   }
+  ]
+ },
+ "ratios": {
+  "early": {
+   "top": {
+    "star": {
+     "ratio": 0.934,
+     "interval": [
+      0.841,
+      1.021
+     ],
+     "n": 53,
+     "team_seasons": 38
+    },
+    "starter": {
+     "ratio": 0.975,
+     "interval": [
+      0.926,
+      1.031
+     ],
+     "n": 157,
+     "team_seasons": 40
+    },
+    "bench": {
+     "ratio": 0.934,
+     "interval": [
+      0.868,
+      0.988
+     ],
+     "n": 241,
+     "team_seasons": 40
+    }
+   },
+   "mid": {
+    "star": {
+     "ratio": 0.965,
+     "interval": [
+      0.758,
+      1.185
+     ],
+     "n": 27,
+     "team_seasons": 18
+    },
+    "starter": {
+     "ratio": 0.973,
+     "interval": [
+      0.894,
+      1.06
+     ],
+     "n": 80,
+     "team_seasons": 20
+    },
+    "bench": {
+     "ratio": 0.848,
+     "interval": [
+      0.734,
+      0.977
+     ],
+     "n": 132,
+     "team_seasons": 20
+    }
+   },
+   "bubble": {
+    "star": {
+     "ratio": 0.819,
+     "interval": [
+      0.656,
+      0.964
+     ],
+     "n": 41,
+     "team_seasons": 33
+    },
+    "starter": {
+     "ratio": 0.991,
+     "interval": [
+      0.932,
+      1.042
+     ],
+     "n": 170,
+     "team_seasons": 40
+    },
+    "bench": {
+     "ratio": 0.95,
+     "interval": [
+      0.864,
+      1.039
+     ],
+     "n": 267,
+     "team_seasons": 40
+    }
+   },
+   "lottery": {
+    "star": {
+     "ratio": 0.744,
+     "interval": [
+      0.561,
+      0.942
+     ],
+     "n": 27,
+     "team_seasons": 22
+    },
+    "starter": {
+     "ratio": 0.865,
+     "interval": [
+      0.799,
+      0.932
+     ],
+     "n": 221,
+     "team_seasons": 50
+    },
+    "bench": {
+     "ratio": 1.088,
+     "interval": [
+      1.007,
+      1.166
+     ],
+     "n": 357,
+     "team_seasons": 50
+    }
+   }
+  },
+  "late": {
+   "top": {
+    "star": {
+     "ratio": 0.861,
+     "interval": [
+      0.765,
+      0.958
+     ],
+     "n": 53,
+     "team_seasons": 38
+    },
+    "starter": {
+     "ratio": 1.001,
+     "interval": [
+      0.936,
+      1.061
+     ],
+     "n": 157,
+     "team_seasons": 40
+    },
+    "bench": {
+     "ratio": 0.938,
+     "interval": [
+      0.858,
+      1.01
+     ],
+     "n": 241,
+     "team_seasons": 40
+    }
+   },
+   "mid": {
+    "star": {
+     "ratio": 0.881,
+     "interval": [
+      0.699,
+      1.07
+     ],
+     "n": 27,
+     "team_seasons": 18
+    },
+    "starter": {
+     "ratio": 0.977,
+     "interval": [
+      0.916,
+      1.039
+     ],
+     "n": 80,
+     "team_seasons": 20
+    },
+    "bench": {
+     "ratio": 0.98,
+     "interval": [
+      0.883,
+      1.122
+     ],
+     "n": 132,
+     "team_seasons": 20
+    }
+   },
+   "bubble": {
+    "star": {
+     "ratio": 0.842,
+     "interval": [
+      0.706,
+      0.97
+     ],
+     "n": 41,
+     "team_seasons": 33
+    },
+    "starter": {
+     "ratio": 0.98,
+     "interval": [
+      0.89,
+      1.065
+     ],
+     "n": 170,
+     "team_seasons": 40
+    },
+    "bench": {
+     "ratio": 0.947,
+     "interval": [
+      0.87,
+      1.024
+     ],
+     "n": 267,
+     "team_seasons": 40
+    }
+   },
+   "lottery": {
+    "star": {
+     "ratio": 0.585,
+     "interval": [
+      0.404,
+      0.811
+     ],
+     "n": 27,
+     "team_seasons": 22
+    },
+    "starter": {
+     "ratio": 0.785,
+     "interval": [
+      0.696,
+      0.872
+     ],
+     "n": 221,
+     "team_seasons": 50
+    },
+    "bench": {
+     "ratio": 1.048,
+     "interval": [
+      0.982,
+      1.113
+     ],
+     "n": 357,
+     "team_seasons": 50
+    }
+   }
+  }
+ },
+ "league": {
+  "early": {
+   "ratio": 0.927,
+   "interval": [
+    0.909,
+    0.946
+   ],
+   "n": 1773,
+   "team_seasons": 150
+  },
+  "late": {
+   "ratio": 0.907,
+   "interval": [
+    0.888,
+    0.926
+   ],
+   "n": 1773,
+   "team_seasons": 150
+  }
+ }
+}

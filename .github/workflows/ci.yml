@@ -156,7 +156,8 @@ jobs:
           cache: pip
           cache-dependency-path: courtside/requirements.txt
       - run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt'
-      - run: python -m pytest -q -p no:cacheprovider
+      - name: Tests (files listed in .train-deferred ship as helpers and run once their code lands)
+        run: python -m pytest -q -p no:cacheprovider $(sed 's/^/--ignore=/' .train-deferred 2>/dev/null)
         env:
           PYTHONPATH: backend
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

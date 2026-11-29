@@ -1,0 +1,32 @@
+{
+  "id": "drop-scope-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-17",
+  "owner_ask": "Owner 2026-11-17, on the proposed stream drop rule: \"Did you back test the strategy for 3?\", then \"Ok go test it I want our strategies to be back tested\".",
+  "question": "In league-sim-v1's replayed league, does limiting a stream's drop to the bottom 2 roster spots by rest-of-season value (the sim's stream policy) score more than letting streams drop from a wider pool?",
+  "motivation": "mistakes-v1 (2026-11-16): our adds that dropped a player a rival picked up within 7 days netted +8.2 per add against the league's +22.3; Draymond Green (11-10, above the hold bar) and Zach Edey went for short streams. The proposed rule copies the sim's bottom-2 scope into the planner. league-sim-v1 only showed that bottom-2 streaming beats no streaming (+3318 points a season); no wider scope was ever scored against it.",
+  "base": "league-sim-2026-11-12-v1 unchanged: rules, projections, opponents (market draft + stream), seed 1112, common random numbers per (season, replication); focal draft market",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "league-sim:2026 already opened (league-sim-v1, andre-policies-v1, swing-policies-v1): this is a reused look, weaker evidence, never promotion evidence on its own",
+  "replications_per_season": 100,
+  "constants": {
+    "STREAM_MARGIN": 5.0,
+    "STREAM_PER_DAY": 2,
+    "BAR_FREE_AGENTS": 3,
+    "BAR_MARGIN": 0.05
+  },
+  "candidates": {
+    "stream": "baseline: drop candidates are the bottom 2 roster players by rest-of-season value who do not start today; the one with the lowest week value goes, if the best eligible free agent's week value beats his by STREAM_MARGIN",
+    "stream_bottom3": "the same with the bottom 3",
+    "stream_bottom4": "the same with the bottom 4",
+    "stream_below_bar": "drop candidates are every roster player not starting today whose rest-of-season value is below a hold bar: (1 + BAR_MARGIN) x the mean rest-of-season value of the BAR_FREE_AGENTS best available free agents that day (autopilot's hold-bar shape: replacement level from the 3 best free agents plus 5%)"
+  },
+  "primary_metric": "focal regular-season points minus the stream baseline's, paired by replication (common random numbers)",
+  "secondary_metrics": ["weekly win rate", "title rate", "playoff rate", "adds per season"],
+  "bar": "a candidate passes dev if its primary metric has the same sign in all 6 dev seasons and the across-season 95% t interval (df 5) excludes 0. 3 candidates: chance one is stable by luck about 9%. A wider scope that is reliably worse supports the bottom-2 rule; one that is reliably better rejects it. Holdout reported beside dev; same sign needed; reused split, weaker evidence.",
+  "known_gap": "Robot opponents add only by their own stream rule from the free-agent pool; a player we drop is picked up only if he ranks top for them that day. The real cost seen in mistakes-v1, a rival taking a useful player we dropped, is only partly modeled, so this tests the points cost of wider drops, not the rival-pickup cost.",
+  "decision_use": "None automatic. A worse verdict for the wider scopes is evidence for the owner to promote the bottom-2 stream drop rule into the planner; better or unclear means the rule rests on mistakes-v1's descriptive flags alone.",
+  "budget": "one run per split, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}

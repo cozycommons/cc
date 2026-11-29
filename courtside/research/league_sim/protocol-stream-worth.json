@@ -1,0 +1,31 @@
+{
+ "id": "stream-worth-sim-v1",
+ "registered_before_scoring": true,
+ "registered": "2026-11-22",
+ "owner_ask": "Owner 2026-11-21 promoted stream-worth-v1 early (\"they need to show they're reasonably healthy and have games that show the stream is worth it\"); owner 2026-11-16: \"you must back test\". Run after planner-rules-v1 found the 2-start rule costs points inside the keep-cost planner (dev -168 pts/season, 6/6 seasons).",
+ "question": "In autopilot's live shape, do stream-worth-v1's two guards (an add played 85% of his team's games in the last 15 days including the latest; an add gets 2+ games while held) win or lose regular-season points against the same shape without them?",
+ "new_reason": "stream-worth-v1 was promoted without a backtest; no earlier league-sim study had either guard. A new variant set, not a retry.",
+ "base": "autopilot-longterm-v1's auto3_gain5_cap2 unchanged: league-sim-2026-11-12-v1, seed 1112, common random numbers per (season, replication), focal draft market, drop-scope-punish-v1's calibrated rival pickups on every focal drop",
+ "seed": 1112,
+ "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+ "holdout": 2026,
+ "holdout_status": "league-sim:2026 already opened thirteen times: a reused look, weaker evidence",
+ "replications_per_season": 100,
+ "model": {
+  "healthy": "the add played (box score) at least 85% of his team's games on the 15 days before today and played the team's latest game; no team game in the window fails",
+  "two_starts": "team games left this matchup, today included, >= 2 (the sim's proxy for credited starts while held); no exemption, as live",
+  "how": "a failing free agent is skipped and the next-best by week value is tried (the guard filters candidates); everything else is auto3_gain5_cap2",
+  "limits": "In live autopilot a failing step skips the run; here the next free agent is tried, which is kinder to the guards. Games left stands in for credited starts."
+ },
+ "candidates": {
+  "auto3_gain5_cap2": "baseline: autopilot's live shape before stream-worth-v1",
+  "sw_healthy": "the healthy guard only",
+  "sw_starts": "the 2-games guard only",
+  "sw_live": "both guards: stream-worth-v1 as promoted"
+ },
+ "primary_metric": "focal regular-season points minus auto3_gain5_cap2's, paired by replication",
+ "secondary_metrics": ["weekly win rate", "title rate", "playoff rate", "adds per season", "focal drops taken by rivals per season", "kept finds", "playoff-period points"],
+ "bar": "a candidate is better (worse) if its primary metric has one sign in all 6 dev seasons and the 95% t interval (df 5) excludes 0. 3 candidates: chance one is stable by luck about 9%. Holdout reported beside dev; same sign needed; reused split.",
+ "decision_use": "None automatic. Evidence for the owner's `courtside autopilot --stream-worth on|off`; a split of the two guards would be a new owner-switchable change and restarts readiness-v2's count.",
+ "budget": "one run per split, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}

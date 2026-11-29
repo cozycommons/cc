@@ -1,0 +1,47 @@
+{
+ "id": "stream-since-v1",
+ "registered_before_scoring": true,
+ "registered": "2026-11-26",
+ "owner_ask": "Owner 2026-11-26, after Kevin Porter Jr. (unsigned, then Orlando) went to two rivals while stream-worth-v1.1 failed him on zero Orlando games: \"No reason to have played 85% of games if we find out that it's going to likely change\". Owner 2026-11-16: \"you must back test\".",
+ "question": "In autopilot's live shape with stream-worth-v1.1's health rule, does counting only the team games since his situation last changed (he joined his current team; games the injury report listed him Out are skipped while he is no longer listed Out), and passing a player with no such games, win or lose regular-season points against the rule as shipped?",
+ "new_reason": "stream-since is a new variant: stream-worth-sim-v1 tested the rule on and off, never a rule that skips explained absences. Not a retry.",
+ "base": "stream-worth-sim-v1's sw_healthy unchanged: league-sim-2026-11-12-v1, seed 1112, common random numbers per (season, replication), focal draft market, drop-scope-punish-v1's calibrated rival pickups on every focal drop",
+ "seed": 1112,
+ "seasons_dev": [
+  2020,
+  2021,
+  2022,
+  2023,
+  2024,
+  2025
+ ],
+ "holdout": 2026,
+ "holdout_status": "league-sim:2026 already opened many times: a reused look, weaker evidence",
+ "replications_per_season": 100,
+ "model": {
+  "sw_healthy": "stream-worth-sim-v1's healthy guard: played 85% of his team's games in the 15 days before today and the latest; no team game fails",
+  "sw_since": "the same guard on fewer games: a team game counts only if it is on or after his first box listing with his current club (a listing seen before today; none seen means no game counts) and the official injury report did not list him Out for it, while today's report does not list him Out (listed Out today: no game is skipped for the report). No counted game passes. A player the sim marks out (missed his team's last two games) joins the candidates only when he has a game today, is not listed Out today and every team game he missed in the window was skipped by the rule above; he is priced like any free agent with games (ppg x games left this matchup) instead of the out price of 0.",
+  "injury_report": "nba-stats clean injury_intervals with status Out, mapped to ESPN athlete ids through maps/players.parquet (exact-name pairs); unmapped players have no report rows",
+  "how": "a failing free agent is skipped and the next-best by week value is tried, as stream-worth-sim-v1",
+  "limits": "The official report's Out is broader than ESPN's OUT (single-game rest and late scratches), so the sim's exemption is more lenient than live, which reads ESPN's status from saved free-agent snapshots. The sim learns a player's club from his next box listing (a leak shared by every policy); the join rule only uses listings before today. Real points come from box scores either way."
+ },
+ "candidates": {
+  "sw_healthy": "baseline: stream-worth-v1.1's health rule as shipped",
+  "sw_since": "stream-worth-v1.2 candidate: the health rule counted since the last change",
+  "auto3_gain5_cap2": "reference: the shape with no stream-worth guard"
+ },
+ "primary_metric": "focal regular-season points minus sw_healthy's, paired by replication",
+ "secondary_metrics": [
+  "weekly win rate",
+  "title rate",
+  "playoff rate",
+  "adds per season",
+  "focal drops taken by rivals per season",
+  "kept finds",
+  "playoff-period points"
+ ],
+ "bar": "sw_since is better (worse) if its primary metric has one sign in all 6 dev seasons and the 95% t interval (df 5) excludes 0; otherwise unclear. Holdout reported beside dev; same sign needed; reused split.",
+ "decision_use": "None automatic. Worse: report and keep v1.1. Better or unclear: evidence for the owner, who asked for the change; it ships as the default with `--stream-worth health-v1.1` as the exact rollback and restarts readiness-v2's count.",
+ "budget": "one dev run and one holdout run, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id",
+ "result": "dev -224 ± 375 (unclear, 4/6 seasons negative), 2026 reused -568 ± 167, playoffs 34.2% -> 28.5%. Not shipped. Exploratory split (look 2 on dev, after this run): the injury half alone +391 dev (5/6 up), 2026 +4; the join half alone -29, 2026 +2; together they admit players with no box listing yet as returners, who play within 7 days only 8-9% of the time (the sim learns a club from his next listing). See protocol-stream-since-v2.json."
+}
