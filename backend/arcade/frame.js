@@ -12,32 +12,9 @@ let finished = false;
 // Extra keys and gamepad buttons press the key the game already uses for that
 // action. The launch carries the resolved bindings (backend/arcade/controls.py).
 // Registered before Ruffle loads so the capture listener runs first.
-//
-// Every key is also held down for at least minHoldMs. Sprint's engine turns key
-// events into on/off flags and reads them only in its fixed 20 ms logic ticks,
-// which run inside frames; a keyup before the next tick erases the keydown.
-// Analog boards with Rapid
-// Trigger send hard drops as short as 6 ms, and at 60 fps about half of 9 ms
-// taps were lost in a model of that loop. Holding back the keyup until a tick
-// has certainly run makes such a tap count once.
-const bindInput = ({targets, keys, buttons}, minHoldMs) => {
+const bindInput = ({targets, keys, buttons}) => {
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
   const held = {}; // action -> number of extra inputs holding it
-  const downAt = {}; // code -> timeStamp of its last keydown
-  const lateUps = {}; // code -> {timer, up} for a keyup held back
-  const flush = code => {
-    const late = lateUps[code];
-    if (!late) return;
-    clearTimeout(late.timer); delete lateUps[code]; late.up();
-  };
-  // A game key's own keyup, sent late to where the original was headed.
-  const replayUp = (original, target) => {
-    const event = new KeyboardEvent('keyup', {code: original.code, key: original.key, location: original.location,
-      shiftKey: original.shiftKey, ctrlKey: original.ctrlKey, altKey: original.altKey, metaKey: original.metaKey,
-      bubbles: true, cancelable: true, composed: true});
-    for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => original.keyCode});
-    target.dispatchEvent(event);
-  };
   const deepestFocus = () => {
     let element = document.activeElement;
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
@@ -62,19 +39,6 @@ const bindInput = ({targets, keys, buttons}, minHoldMs) => {
       if (!event.isTrusted) return;
       gameTarget = event.composedPath()[0];
       const action = keys[event.code];
-      if (type === 'keydown') {
-        flush(event.code); // a held-back keyup goes first, so a quick second tap still counts
-        if (!event.repeat) downAt[event.code] = event.timeStamp;
-      } else {
-        const wait = minHoldMs - (event.timeStamp - (downAt[event.code] ?? -Infinity));
-        if (wait > 0) {
-          event.preventDefault(); event.stopImmediatePropagation();
-          const target = gameTarget;
-          const up = action ? () => press('keyup', action) : () => replayUp(event, target);
-          lateUps[event.code] = {up, timer: setTimeout(() => flush(event.code), wait)};
-          return;
-        }
-      }
       if (!action) return;
       event.preventDefault(); event.stopImmediatePropagation();
       press(type, action, event.repeat);
@@ -115,10 +79,7 @@ addEventListener('message', async event => {
   started = true; commons = event.origin;
   const {launch, settings} = event.data;
   try {
-    // Frames that run a 20 ms tick are at most one tick plus one frame apart;
-    // 2 ms covers timer jitter. 0 means the movie's own rate, unknown here, so
-    // assume Flash's slowest common rate, 24 fps (Sprint's own is 30).
-    bindInput(launch.input, 20 + 1000 / (launch.frame_rate || 24) + 2);
+    bindInput(launch.input);
     // The launch names the pinned package version; its runtime, assets and game API live under it.
     const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
     await loadPlayer(base + '/player/ruffle.js');
