@@ -30,21 +30,32 @@ def test_trace_does_not_change_native_draws_or_random_stream():
     assert traced == no_return
 
 
+def _rounded(value):
+    if isinstance(value, float):
+        return round(value, 9)
+    if isinstance(value, (list, tuple)):
+        return [_rounded(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _rounded(v) for k, v in value.items()}
+    return value
+
+
 def digest(draws):
-    return hashlib.sha256(json.dumps(draws).encode()).hexdigest()
+    """Hash of the draws rounded to 9 places: libm differs in the last bit across platforms."""
+    return hashlib.sha256(json.dumps(_rounded(draws)).encode()).hexdigest()
 
 
 def test_native_v2_follows_live_out_rule_and_legacy_reproduces_earlier_draws():
     _, inputs, params, calendar = fixture()
     live = diagnosis.shadow.assumptions
     objects = live.SEASON_V2_CURRENT_PLAY, live.availability, diagnosis.shadow._week_draws
-    # Frozen from the pre-shared-rule code: all-ACTIVE draws are unchanged by the rule swap.
-    active = {'b35921177a6cfc41c917d7104667d952332daeb76eb2a1faa58a7bc1fc40da19'}
+    # Frozen from the pre-shared-rule code (re-hashed rounded): all-ACTIVE draws are unchanged by the rule swap.
+    active = {'f77d232f84e6fcb15a48e0401b26dde67e7dbfc69c49a561909381c51becfa03'}
     for rule in diagnosis.OUT_RULES:
         assert {digest(diagnosis.native_v2(inputs, params, calendar, 1, 100, 7, 'ROS', None, out_rule=rule)[0])} == active
     inputs['rosters'][0]['players'][0]['injury'] = 'OUT'
     legacy, _ = diagnosis.native_v2(inputs, params, calendar, 1, 100, 7, 'ROS', None, out_rule='legacy_weekly_half', trace=True)
-    assert digest(legacy) == '48f75e6490669c2a9a27627be33aae08c5c4911ef0df3fb71babb2e4a29e4b1f'
+    assert digest(legacy) == '54d9f89ea8a7fbc278a9ef10043ce107d1b117db46a90db9c53b156bf8766e9c'
     shared, _ = diagnosis.native_v2(inputs, params, calendar, 1, 100, 7, 'ROS', None)
     assert shared != legacy
     # Undated OUT: zero at the next game, then the live later value capped by 1-absence.
