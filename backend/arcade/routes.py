@@ -1,4 +1,5 @@
 """Commons profile APIs plus an isolated legacy movie protocol."""
+import mimetypes
 import os
 import tarfile
 from functools import lru_cache
@@ -136,13 +137,42 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
             "input": controls.resolve(controls_for(profile["legacy_settings"]),
                                       controls.binding_for(settings, game_id))}
 
+# Bytes under a version digest never change, so browsers keep them between launches.
+# `private` keeps shared caches out: these are private packages, and access grants
+# (arcade-1nv.20) will scope the URLs per player. Six hours matches a game session.
+IMMUTABLE = {"Cache-Control": "private, max-age=21600, immutable"}
+
+def send_file(path: Path, media_type: str | None, accept_encoding: str, cache: dict) -> FileResponse:
+    """A package file, gzipped when a precompressed copy exists and the browser accepts it."""
+    headers = {"X-Content-Type-Options": "nosniff", **cache}
+    compressed = path.with_name(path.name + ".gz")
+    if compressed.is_file():
+        headers["Vary"] = "Accept-Encoding"
+        if "gzip" in accept_encoding:
+            return FileResponse(compressed, media_type=media_type or mimetypes.guess_type(path.name)[0],
+                                headers={**headers, "Content-Encoding": "gzip"})
+    return FileResponse(path, media_type=media_type, headers=headers)
+
+def serve_player(bundle: Package, name: str, accept_encoding: str, cache: dict) -> FileResponse:
+    path = (bundle.root / "player" / name).resolve()
+    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix == ".gz":
+        raise HTTPException(404)
+    return send_file(path, None, accept_encoding, cache)
+
+def serve_asset(bundle: Package, key: str, cache: dict) -> FileResponse:
+    found = bundle.file(key)
+    if not found:
+        raise HTTPException(404, "Asset absent from the installed package")
+    path, content_type = found
+    return send_file(path, content_type, "", cache)
+
 @router.get("/v/{digest}/player/{name}")
-def pinned_player_file(name: str, bundle=Depends(pinned)):
-    return player_file(name, bundle)
+def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
+    return serve_player(bundle, name, request.headers.get("accept-encoding", ""), IMMUTABLE)
 
 @router.get("/v/{digest}/assets/{key:path}")
 def pinned_asset(key: str, bundle=Depends(pinned)):
-    return asset(key, bundle)
+    return serve_asset(bundle, key, IMMUTABLE)
 
 @router.post("/v/{digest}/compat/api")
 async def pinned_game_api(request: Request, state=Depends(store), bundle=Depends(pinned)):
@@ -150,19 +180,12 @@ async def pinned_game_api(request: Request, state=Depends(store), bundle=Depends
 
 # Unversioned routes serve the active version for frames launched before versioning.
 @router.get("/player/{name}")
-def player_file(name: str, bundle=Depends(package)):
-    path = (bundle.root / "player" / name).resolve()
-    if not path.is_relative_to(bundle.root / "player") or not path.is_file():
-        raise HTTPException(404)
-    return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
+def player_file(name: str, request: Request, bundle=Depends(package)):
+    return serve_player(bundle, name, request.headers.get("accept-encoding", ""), {})
 
 @router.get("/assets/{key:path}")
 def asset(key: str, bundle=Depends(package)):
-    found = bundle.file(key)
-    if not found:
-        raise HTTPException(404, "Asset absent from the installed package")
-    path, content_type = found
-    return FileResponse(path, media_type=content_type, headers={"X-Content-Type-Options": "nosniff"})
+    return serve_asset(bundle, key, {})
 
 @router.post("/compat/api")
 async def game_api(request: Request, state=Depends(store), bundle=Depends(package)):

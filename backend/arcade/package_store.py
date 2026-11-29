@@ -6,8 +6,10 @@ last step leaves the previous active version playing. Publishing the same bytes
 again creates no new version. Sessions pin the version they launched with, so
 activating a new one never changes a game already running.
 """
+import gzip
 import hashlib
 import io
+import logging
 import re
 import shutil
 import tarfile
@@ -29,6 +31,18 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 # Unpacked versions kept on local disk at once; older ones are fetched again when needed.
 CACHED_VERSIONS = 3
+# The vendored player is most of a launch's bytes (Ruffle's wasm is 14 MB, 5 MB gzipped).
+COMPRESSED_PLAYER = (".wasm", ".js")
+logger = logging.getLogger(__name__)
+
+
+def precompress(bundle: Package) -> None:
+    """Write a .gz beside each runtime file so routes can send it compressed."""
+    for path in (bundle.root / "player").iterdir():
+        if path.suffix in COMPRESSED_PLAYER and path.is_file():
+            with path.open("rb") as source, gzip.GzipFile(path.with_name(path.name + ".gz"), "wb",
+                                                         compresslevel=6, mtime=0) as target:
+                shutil.copyfileobj(source, target)
 
 
 def check_games(bundle: Package) -> None:
@@ -181,10 +195,19 @@ class PackageStore:
     def prepare(self, content: bytes) -> Package:
         directory = Path(tempfile.mkdtemp(dir=self.cache.name))
         try:
-            return unpack(content, directory)
+            bundle = unpack(content, directory)
+            precompress(bundle)
+            return bundle
         except (ValueError, OSError, tarfile.TarError, KeyError, TypeError):
             shutil.rmtree(directory)
             raise
+
+    def warm(self) -> None:
+        """Load the active version before the first player asks for it (run once at startup)."""
+        try:
+            self.current()
+        except Exception:  # Startup must not fail on Storage; the first launch retries.
+            logger.exception("Arcade package warm-up failed")
 
     def publish(self, content: bytes, user_id: str) -> dict:
         """Validate, store, record and activate one package archive.
