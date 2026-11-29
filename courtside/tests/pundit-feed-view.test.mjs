@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {platform,safeUrl,takeLines,feedSummary} from '../frontend/pundit-feed-view.js'
 
 test('pundit feed links only to TikTok or YouTube and lists our players first',()=>{
- assert.equal(platform('https://www.tiktok.com/@hoop.snacks/video/1'),'TikTok');assert.equal(platform('https://youtu.be/x'),'YouTube')
+ assert.equal(platform('https://www.tiktok.com/@hoop.snacks/video/1'),'TikTok');assert.equal(platform('https://youtu.be/x'),'YouTube');assert.equal(platform('https://m.youtube.com/watch?v=x'),'YouTube');assert.equal(platform('https://tiktok.com.example.net/v'),'Link')
  assert.equal(safeUrl('javascript:alert(1)'),null);assert.equal(safeUrl('https://www.youtube.com/watch?v=a'),'https://www.youtube.com/watch?v=a')
  const lines=takeLines([{player:'A',stance:'stream',where:null,reason:'x'},{player:'Tre Jones',stance:'add',where:'ours',reason:'Paraphrase withheld: too close'}])
  assert.deepEqual(lines.map(l=>[l.player,l.where,l.reason]),[['Tre Jones','ours',null],['A',null,'x']])

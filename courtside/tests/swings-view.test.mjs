@@ -40,7 +40,7 @@ test('chart thins drawn paths, keeps marked captures and scrubs every raw captur
  const {buildSync}=require('esbuild')
  const trend=Array.from({length:170},(_,i)=>({time:Date.parse('2026-10-31T11:00:00Z')+i*60000,chance:40+i%20,date:'2026-10-31'}))
  const result=buildSync({stdin:{contents:`import React from 'react';import {renderToStaticMarkup as render} from 'react-dom/server';import {WinChart} from './ui/index.jsx';import {SwingItem,SwingList} from './Swings.jsx';const s=${JSON.stringify(swing())};export const chart=render(<WinChart trend={${JSON.stringify(trend)}} swings={[s]}/>);export const compact=render(<WinChart compact trend={${JSON.stringify(trend)}}/>);export const item=render(<SwingItem swing={{...s,bundled:true,decision_value:{label:'Uncalibrated estimate',chance_delta_pp:7,mc_se_pp:.2,basis:'Frozen selections'}}}/>);export const list=render(<SwingList swings={[s]}/>);`,resolveDir:new URL('../frontend/',import.meta.url).pathname,loader:'jsx'},bundle:true,platform:'node',format:'cjs',write:false,loader:{'.css':'empty'}})
- const file=path.join(tmpdir(),`courtside-swings-${process.pid}.cjs`);fs.writeFileSync(file,result.outputFiles[0].text)
+ const dir=fs.mkdtempSync(path.join(tmpdir(),'courtside-swings-')),file=path.join(dir,'bundle.cjs');fs.writeFileSync(file,result.outputFiles[0].text)
  try{const html=require(file);assert.doesNotMatch(html.chart,/Open all swings/);assert.match(html.chart,/aria-pressed="false"/);assert.match(html.chart,/cs-swing-marker--news/);assert.match(html.chart,/<span aria-hidden="true"><\/span>/);assert.match(html.chart,/aria-valuemax="169"/);assert.equal((html.chart.match(/<polyline/g)||[]).length,2);
  const drawn=html.chart.match(/<polyline[^>]*points="([^"]+)"/)[1]
  assert.equal(drawn,linePoints(thinTrend(trend,48,[trend[60]])))
@@ -48,5 +48,5 @@ test('chart thins drawn paths, keeps marked captures and scrubs every raw captur
  assert.equal(html.compact.match(/<polyline[^>]*points="([^"]+)"/)[1],linePoints(thinTrend(trend,24)))
  // Near 50% the logos nudge apart; ours (49%) stays below the midline, beside its own line.
  assert.deepEqual([...html.compact.matchAll(/class="cs-end" style="left:100%;top:([\d.]+)%"/g)].map(m=>m[1]),['58','42'])
- assert.ok(drawn.split(' ').includes(`${60/169*100},${100-trend[60].chance}`));assert.match(html.item,/Uncalibrated estimate/);assert.match(html.item,/bundled/);assert.match(html.list,/Big swings · 1/);assert.doesNotMatch(html.list,/<details[^>]*open/);}finally{fs.unlinkSync(file)}
+ assert.ok(drawn.split(' ').includes(`${60/169*100},${100-trend[60].chance}`));assert.match(html.item,/Uncalibrated estimate/);assert.match(html.item,/bundled/);assert.match(html.list,/Big swings · 1/);assert.doesNotMatch(html.list,/<details[^>]*open/);}finally{fs.rmSync(dir,{recursive:true,force:true})}
 })

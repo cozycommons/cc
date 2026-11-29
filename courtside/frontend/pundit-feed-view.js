@@ -1,6 +1,9 @@
 // pundit-feed-v1 (owner 2026-11-22): every pulled video with its link and what it said, so the pull is visible.
 const WHERE={ours:'ours',opponent:'opponent',available:'available'}
-export const platform=url=>/tiktok\.com/.test(url||'')?'TikTok':/youtu/.test(url||'')?'YouTube':'Link'
+const host=url=>{try{return new URL(url).hostname}catch{return ''}}
+const under=(name,domain)=>name===domain||name.endsWith(`.${domain}`)
+export const platform=url=>{const name=host(url||'')
+ return under(name,'tiktok.com')?'TikTok':under(name,'youtube.com')||name==='youtu.be'?'YouTube':'Link'}
 export const safeUrl=url=>/^https:\/\/(www\.)?(tiktok\.com|youtube\.com|youtu\.be)\//.test(url||'')?url:null
 // One line per take, ours and this week's opponent first: "Tre Jones · add · ours".
 export function takeLines(takes=[]){

@@ -26,9 +26,9 @@ const require=createRequire(new URL('../frontend/package.json',import.meta.url))
 test('primitives render loading, missing players, and invalid chart captures safely',()=>{
  const {buildSync}=require('esbuild')
  const result=buildSync({stdin:{contents:`import React from 'react';import {renderToStaticMarkup as render} from 'react-dom/server';import * as ui from './ui/index.jsx'; export default Object.fromEntries(['OddsBar','WinChart','ScorePath','DayBars','PlayerChip','Freshness','Stat'].map(name=>[name,render(React.createElement(ui[name],{loading:true}))]));export const missing=render(React.createElement(ui.PlayerChip));export const logo=render(React.createElement(ui.TeamLogo,{team:null}));export const invalid=render(React.createElement(ui.WinChart,{trend:[{time:1,chance:null},{time:2,chance:null}]}));`,resolveDir:new URL('../frontend/',import.meta.url).pathname,loader:'jsx'},bundle:true,platform:'node',format:'cjs',write:false,loader:{'.css':'empty'}})
- const file=path.join(tmpdir(),`courtside-primitives-${process.pid}.cjs`)
+ const dir=fs.mkdtempSync(path.join(tmpdir(),'courtside-primitives-')),file=path.join(dir,'bundle.cjs')
  fs.writeFileSync(file,result.outputFiles[0].text)
- try{const rendered=require(file);for(const html of Object.values(rendered.default)){assert.match(html,/Loading/);assert.doesNotMatch(html,/Blocked/)}assert.match(rendered.missing,/cs-blocked/);assert.match(rendered.invalid,/cs-blocked/);assert.match(rendered.logo,/Team/)}finally{fs.unlinkSync(file)}
+ try{const rendered=require(file);for(const html of Object.values(rendered.default)){assert.match(html,/Loading/);assert.doesNotMatch(html,/Blocked/)}assert.match(rendered.missing,/cs-blocked/);assert.match(rendered.invalid,/cs-blocked/);assert.match(rendered.logo,/Team/)}finally{fs.rmSync(dir,{recursive:true,force:true})}
 })
 test('long timelines thin to a readable line and keep the newest capture',()=>{
  const trend=Array.from({length:247},(_,i)=>({time:i*1000,chance:50}))

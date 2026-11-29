@@ -45,7 +45,7 @@ test('a day-to-day player has no return date and one game is no line',()=>{
 test('the sheet body renders its sections without a DOM, eye test labeled',()=>{
  const require=createRequire(new URL('../frontend/package.json',import.meta.url)),{buildSync}=require('esbuild')
  const result=buildSync({stdin:{contents:`import React from 'react';import {renderToStaticMarkup as render} from 'react-dom/server';import {SheetBody} from './PlayerSheet.jsx';export default (v,verdict)=>render(React.createElement(SheetBody,{view:v,titleId:'t',verdict,onLink:()=>{}}))`,resolveDir:new URL('../frontend/',import.meta.url).pathname,loader:'jsx'},bundle:true,platform:'node',format:'cjs',write:false,loader:{'.css':'empty'}})
- const file=path.join(tmpdir(),`courtside-sheet-${process.pid}.cjs`)
+ const dir=fs.mkdtempSync(path.join(tmpdir(),'courtside-sheet-')),file=path.join(dir,'bundle.cjs')
  fs.writeFileSync(file,result.outputFiles[0].text)
  try{
   const html=require(file).default(sheetView({id:7,name:'Ann Able'},feeds))
@@ -57,5 +57,5 @@ test('the sheet body renders its sections without a DOM, eye test labeled',()=>{
   assert.ok(judged.indexOf('Drop candidate')<judged.indexOf('Ankle'))  // The verdict leads, above health.
   assert.match(require(file).default(sheetView({id:7,name:'Ann Able'},feeds),null),/Checking Moves/)
   assert.match(bare,/Two box lines needed/);assert.match(bare,/Schedule not captured/);assert.doesNotMatch(bare,/Eye test, not in decisions/)
- }finally{fs.unlinkSync(file)}
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
 })

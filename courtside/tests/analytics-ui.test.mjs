@@ -80,7 +80,7 @@ test('stream moves render role evidence for each pair add, flags only signals an
  await rendered('Moves',({StreamMoves})=>{
   const html=renderToStaticMarkup(React.createElement(StreamMoves,{data,now}))
   for(const text of ['Opening','Role depends','S. Curry out','&lt;script&gt;Williams&lt;/script&gt;','No projection boost'])assert.ok(html.includes(text),text)
-  assert.doesNotMatch(html,/<script>/)
+  assert.doesNotMatch(html,/<script/i)
   assert.equal((html.match(/class="cs-chip cs-role-flag"/g)||[]).length,2)
   row.adds[0].role_context.status='stable';row.adds[1].role_context.status='unknown'
   const quiet=renderToStaticMarkup(React.createElement(StreamMoves,{data,now}))
@@ -408,7 +408,7 @@ test('header shows the oldest odds or roster capture in the viewer clock and nam
   assert.equal(updatedStatus([{...feeds[0],data:{captured_at:'2026-11-04T23:30:00Z'}},feeds[1]],now).time,Date.parse('2026-11-04T23:19:06Z'))
   assert.equal(updatedStatus([feeds[0],{name:'Roster',data:null}],now).time,null)
   const html=renderToStaticMarkup(React.createElement(UpdatedView,quiet))
-  assert.equal(html.replace(/<[^>]+>/g,''),'Updated 6:19 PM');assert.equal(renderToStaticMarkup(React.createElement(LateView,quiet)),'')
+  assert.equal(html.split(/<[^>]*>/).join(''),'Updated 6:19 PM');assert.equal(renderToStaticMarkup(React.createElement(LateView,quiet)),'')
   const late=updatedStatus(feeds,Date.parse('2026-11-04T23:35:00Z'));assert.deepEqual(late.late,['Odds','Roster','Lineup'])
   assert.equal(renderToStaticMarkup(React.createElement(LateView,late)),'','late is not a banner')
   assert.match(renderToStaticMarkup(React.createElement(UpdatedView,late)),/Updated 6:19 PM · 15m old</)
