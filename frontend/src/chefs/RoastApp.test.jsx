@@ -1,0 +1,76 @@
+import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import RoastApp, { forgetPlans, queryOf } from './RoastApp.jsx';
+import ChefsHome from './ChefsHome.jsx';
+
+vi.mock('../components/SiteHeader.jsx', () => ({ default: () => null }));
+vi.mock('../api.js', () => ({ getUrl: () => 'https://api.test' }));
+
+const trace = [
+  { min: 0, phase: 'oven', core: 4, surface: 4 }, { min: 30, phase: 'oven', core: 30, surface: 62 },
+  { min: 60, phase: 'oven', core: 41, surface: 68 }, { min: 61, phase: 'sear', core: 41.5, surface: 98 },
+  { min: 80, phase: 'rest', core: 54.6, surface: 50 },
+];
+const row = (oven_c, minutes, extra = {}) => ({ method: 'reverse_sear', oven_c, minutes, pull_c: 41, peak_c: 54.6,
+  carryover_c: 13.6, peak_after_min: 18, overcooked_mm: 6, gray_mm: 3.2, reached: true, ...extra });
+const PLAN = {
+  ...row(121, 60), sweep: [row(93, 110), row(121, 60), row(149, 40)], trace,
+  profile: [{ depth_mm: 0, peak_c: 98 }, { depth_mm: 10, peak_c: 58 }, { depth_mm: 25, peak_c: 54.6 }],
+  steak: { width_mm: 100, length_mm: 130, h: 35 },
+};
+const TUNED = { h: 42, default_h: 35, h_se_pct: 4, h_on_bound: false, rms_c: 0.6, default_rms_c: 2.1, cooks: 1, readings: 3 };
+
+function stubApi() {
+  const fetch = vi.fn(async (url) => ({ ok: true, json: async () => (url.includes('/tune') ? TUNED : PLAN) }));
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+const tap = (name) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+
+describe('Oven roast', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); forgetPlans(); localStorage.clear(); });
+
+  it('asks for the oven in °C and the weight in grams', () => {
+    const q = new URLSearchParams(queryOf({ method: 'roast', shape: 'cylinder', mm: 127, lb: 6, target: 54.5,
+      ovenF: 325, fan: true, start: 4 }, 41.5));
+    expect(Object.fromEntries(q)).toMatchObject({ method: 'roast', shape: 'cylinder', thickness_mm: '127',
+      oven_c: '163', weight_g: '2722', fan: 'true', h: '41.5' });
+  });
+
+  it('says when to pull and what the rest does, beside the other ovens', async () => {
+    stubApi();
+    await act(async () => { render(<RoastApp />); });
+    expect(screen.getByText('Pull it out at').nextSibling).toHaveTextContent('106°F');
+    expect(screen.getByText(/the center climbs 24°F/)).toBeInTheDocument();
+    expect(screen.getByText(/Sear hard/)).toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(4);
+  });
+
+  it('logs the cook and tunes the oven from it', async () => {
+    const fetch = stubApi();
+    await act(async () => { render(<RoastApp />); });
+    expect(screen.getByRole('region', { name: 'Plan' })).toBeInTheDocument();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-28T18:00:00Z'));
+    await tap('Start cook');
+    expect(screen.getByRole('region', { name: 'Cooking' })).toBeInTheDocument();
+    for (const minute of [10, 25, 40]) {
+      vi.setSystemTime(new Date(Date.UTC(2026, 10, 28, 18, minute)));
+      await tap('Log this reading');
+    }
+    await tap('Pulled it: save 3 readings');
+    const [, init] = fetch.mock.calls.find(([url]) => url.includes('/chefs/roast/tune'));
+    const body = JSON.parse(init.body);
+    expect(body.fan).toBe(false);
+    expect(body.cooks[0].readings.map(([m]) => m)).toEqual([10, 25, 40]);
+    expect(await screen.findByText(/Tuned to this oven from 1 cook/)).toHaveTextContent('20% faster');
+    expect(fetch.mock.calls.at(-1)[0]).toContain('h=42');
+  });
+
+  it('lists the techniques', () => {
+    render(<MemoryRouter><ChefsHome /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: /Oven roast/ })).toHaveAttribute('href', '/chefs/roast');
+  });
+});
