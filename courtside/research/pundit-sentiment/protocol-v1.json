@@ -1,0 +1,37 @@
+{
+  "id": "pundit-sentiment-v1",
+  "registered": "2026-11-21",
+  "use": "Unproven market context. Creator mentions do not establish what a specific manager saw, a causal effect, or trade acceptance. No decision input.",
+  "signal": {
+    "window_days": 5,
+    "half_life_days": 2.5,
+    "rule": "One latest usable points-relevant call per creator and player, known by origin. Add, stream and buy count as hype; sell and drop count as sell; hold is neutral and supersedes an older call. Count unlisted creators once and flag them. Age is measured from publication. Net is the sum of signed exponential age weights."
+  },
+  "design": {
+    "horizon_days": 3,
+    "origins_utc": "2026-11-24T16:00:00Z and every third day through 2027-01-11T16:00:00Z",
+    "judge_date": "2027-01-16",
+    "baseline": "Rank descending by ESPN percent_change alone, average percentile for ties. Use the same eligible rows in both arms.",
+    "candidate": "Rank descending by baseline percentile plus 0.25 times net recency-weighted sentiment (unrounded), break ranking ties by ascending ESPN player ID in both arms.",
+    "metric": "Paired difference in top-10 hit rate, averaged equally across origins. Each arm nominates 10 from the same cohort. Report numerator, denominator, distinct players and a paired 95% origin-block bootstrap interval (10000 resamples, seed 20261121).",
+    "bar": "For each endpoint separately, +10 percentage points or more and a lower interval bound above zero.",
+    "sample_floor_per_endpoint": "12 complete non-overlapping origins and at least 20 distinct players with a positive outcome across eligible rows. No sampling or tuning after the judge date.",
+    "as_of": "Use stored take identities only and require both publication and first observation by origin. No seed takes. Missing ownership change or stale/incomplete market captures exclude the row or origin as specified. Never substitute current rosters or backfill from revised captures."
+  },
+  "free_agent": {
+    "question": "Does hype identify free agents a rival in this league will add within three days?",
+    "cohort": "Free agents and waivers in the last saved Radar pool within 6 hours before origin with numeric percent_change. Require a saved pool within 6 hours after the window closes to establish collection coverage and at least 10 eligible players per origin.",
+    "outcome": "At least one non-owner ADD or WAIVER ADD of the player in league_activity strictly after origin through origin + 72h, first seen by origin + 96h. Count the player once."
+  },
+  "rostered": {
+    "question": "Does hype identify rostered players whose perceived points per game gap versus public ESPN projection widens?",
+    "cohort": "Trade player lenses with numeric market_inputs.percent_change, perceived_ppg and public_ppg, in a saved trade capture within 24 hours before the origin. Fix nominations at origin. Skip an origin if fewer than 10 players qualify at origin, or either arm nominates a player whose closing lens is missing.",
+    "outcome": "A rise of at least 2 FPTS/game in perceived_ppg minus public_ppg between the origin lens and the last capture no later than origin + 72h and no more than 24 hours before that end. This is a market proxy. Retain captures manually before overwrite."
+  },
+  "retrospective": {
+    "budget": "One descriptive look, no tuning.",
+    "origins_utc": "2026-11-06T16:00:00Z, 2026-11-09T16:00:00Z, 2026-11-12T16:00:00Z, 2026-11-15T16:00:00Z",
+    "endpoint": "Free agents only. Saved trade lens history does not support the rostered endpoint.",
+    "report": "Report paired hits at each origin and aggregate only. Retrospective origins are too few for the prospective interval or bar."
+  }
+}

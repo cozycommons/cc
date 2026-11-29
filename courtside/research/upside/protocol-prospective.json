@@ -1,0 +1,14 @@
+{
+  "id": "upside-v1-prospective",
+  "fixed_before_scoring": "2026-11-27",
+  "question": "Is upside-v1's analog median closer to what a player actually scores from here than the market price (ESPN's projection with market heat), net of the league-wide offset? If yes, its edge column marks players the market misprices.",
+  "freeze": "research/upside/freeze-2026-11-27.json: every saved player with a market price and an analog read on 2026-11-27 (249 rows), written before any outcome exists.",
+  "outcome": "FPTS per played game from 2026-11-28 through 2027-01-15 from saved public box lines under league scoring. Rows with fewer than 8 played games in that window are excluded and counted.",
+  "rows": {
+    "P1": "Absolute error of the analog median minus absolute error of (market minus the frozen par) < 0, players clustered, one-sided p < .05.",
+    "P2": "Rows with edge >= +3 outscore (market minus par) by more than rows with edge <= -3 do: mean (outcome minus (market minus par)) in the high group minus the low group > 0.",
+    "P3_calibration": "The P10-P90 band covers 72-88% of scored rows (wider than the study's bar: about 200 rows)."
+  },
+  "judge": "2027-01-16. One look. Until then the edge column is unproven and no decision reads it.",
+  "authority": "Display only whatever this finds; only the owner promotes."
+}

@@ -1,0 +1,16 @@
+{
+  "id": "live-returns-v1",
+  "question": "Do fixed late-game bench contexts improve starter re-entry probabilities over a pooled Q4 bench-return rate?",
+  "source": "188 locally saved ESPN summaries inventoried before outcomes, October 20 through November 14 2026. No new downloads. Tonight's inspected examples are implementation checks only.",
+  "anchor": "An explicit fourth-quarter substitution out by a box starter. First episode per player/game/context. Exclude overtime games, incomplete PBP, ejections and players whose counted personal fouls disagree with the final box or whose reconstructed minutes differ by more than two minutes.",
+  "features": "Only score margin, game clock and personal fouls accumulated through the substitution. Starting designation is pregame. Final box/minutes are quality checks only, never predictive features.",
+  "label": "Returns before regulation ends: subsequent explicit substitution in or subsequent non-substitution participation. Full-game PBP is used only for labels and quality checks.",
+  "contexts": ["blowout: margin >=25 and <=9 minutes left", "five_fouls_late: exactly 5 personal fouls, <=6 minutes left, outside blowout", "five_fouls_early: exactly 5 fouls, >6 minutes left, outside blowout", "normal_late: other eligible starters, <=6 minutes left", "normal_early: other eligible starters, >6 minutes left"],
+  "baseline": "Pooled training return rate with one return and one non-return pseudocount",
+  "candidate": "One fixed grouped model: (context returns + 20*pooled rate)/(context N+20), no parameter search",
+  "split": "Chronological first 70% of eligible games train, last 30% test, all observations from a game stay together",
+  "bar": "At least 100 test episodes and 20 test games; candidate-minus-baseline Brier gap game-cluster bootstrap 95% upper <0. Per-context future estimates need at least 20 historical episodes; otherwise unknown. Display only either way; no automatic promotion or use as a production multiplier.",
+  "uncertainty": "Wilson intervals for observed context rates, 1000 game-cluster bootstrap draws seed 1115 for paired test Brier",
+  "budget": "One scoring pass, one candidate, 188 saved summaries maximum, 120 seconds compute, 20 minutes total task. Harness failures are not candidate evidence. No tuning or new variant after seeing results.",
+  "limits": ["One partial-season NBA sample", "PBP gaps and final-box quality selection can bias coverage", "Re-entry is not remaining minutes or remaining fantasy production", "No player-specific return probabilities", "No claim of win-odds improvement", "No new forecast, lineup, autopilot or transaction authority"]
+}

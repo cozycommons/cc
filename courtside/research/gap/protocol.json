@@ -1,0 +1,26 @@
+{
+  "id": "gap-board-v1",
+  "fixed_before_scoring": "2026-11-21",
+  "owner": "the owner, 2026-11-21: \"We need to be second guessing the numbers harder for other circumstances. Similarly we also need to find opportunities where the numbers don't follow the real behavior. This is the part where pundits are going to be 100% helpful here\", then \"Ok great we can do that\".",
+  "authority": "Display only and unproven whatever this finds. No forecast, lineup, planner, autopilot, gate, trade or publish path reads gap_board.py or gap_runs; only the owner promotes (docs/strategy.md, docs/experiments.md).",
+  "seen_before_fixing": "The live 2026-11-21 board (rows, causes and pundit takes; no outcome after any freeze). role-growth-v1's published result that growers keep about half their last-five gain over two weeks. Pundit evidence: League Winner +2.6/g vs the pool; pundit-sentiment-v1 did not predict rival pickups (18/40).",
+  "rule": {
+    "code": "backend/courtside/gap_board.py board(), cause(), label() at this commit.",
+    "espn": "public_ppg from Radar's saved pool (free agents and waivers) and the workbench snapshot (every rostered player), as saved at freeze time.",
+    "form": "market_heat.recent_form: mean league FPTS of the last 5 settled played games within 15 days.",
+    "row": "ACTIVE or DAY_TO_DAY (or no status), at least 3 form games, |form - ESPN| >= 6.0 FPTS per game.",
+    "cause": "role-v1's newest freeze under 36 h: minutes now vs before; minutes_backed when the change is >= 3 minutes in the gap's direction, flat otherwise, unknown without a role row; covering teammates and their return dates. Pundit-explained: at least one usable, non-category, non-seed take with a resolved player id published in the 14 days before the freeze."
+  },
+  "freeze": "The pundit-watch job, after role-v1, once per ET day (first run wins), append-only gap_runs. Freezes from 2026-11-22 through 2026-12-31 count.",
+  "outcome": "Realized league FPTS per played game over the 14 days after the freeze's capture time, settled lines observed by scoring time; rows with fewer than 2 played games are skipped (availability is a different question). Retention = (realized - ESPN) / (form - ESPN), winsorized to [-1, 2]. Followed form: |realized - form| < |realized - ESPN|.",
+  "tests": {
+    "H1_pundit": "Mean retention of pundit-explained rows minus unexplained rows > 0. Player-clustered bootstrap (999 draws, seed 1121), one-sided p < .05 and point estimate >= +0.15. Needs 20 distinct players per group, else 'too few'.",
+    "H2_minutes": "Minutes-backed minus flat, same test and bar."
+  },
+  "descriptive": "Overall retention and followed-form share; by direction (form high vs ESPN high), owner (free agent vs rostered) and borrowed role (covering a teammate). Not gated.",
+  "expectation": "About 0.5 retention overall (role-growth-v1). The owner's claim predicts H1 passes.",
+  "judge_on": "2027-01-15",
+  "looks": "None before scoring. Each scorecard read before the judge date is a look; the verdict is read once on or after 2027-01-15.",
+  "amendments": ["2026-11-21, before any outcome: the 11-21 freeze (outside the counted window) treated recent-games fallbacks (public_source recent7) as ESPN projections. From 11-22 only season_projection_average counts as ESPN; players without one show in a separate unscored no-projection list."],
+  "budget": "One verdict. A changed threshold, window, cause rule or test is a new variant with its own protocol."
+}

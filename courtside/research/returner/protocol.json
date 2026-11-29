@@ -1,0 +1,28 @@
+{
+ "id": "returner-value-v1",
+ "registered": "2026-11-15",
+ "owner": "the owner, 2026-11-15: \"If we are healthy enough to get curry back I wouldn't mind it we should figure out the model for what is better unbiased\"",
+ "motivation": "The stash board valued Stephen Curry at 20.8/g (free-agent bias, then minutes-trend and fraud watch reading his last-5 minutes 24.8, dragged by a 6-minute injury-exit game on 2026-11-11). His played-game average this season is about 30.6 and ESPN projects 43. Question: which pre-absence value is the unbiased estimate of a returning player's production, and should an injury-exit game count in recent minutes?",
+ "registered_before": "any outcome of this study was computed. The box-history splits were opened by earlier studies (looks recorded in research/looks.jsonl), so every result here is reused-split, weaker evidence.",
+ "data": "SportsDataverse player box parquet (asof.source_files), regular season, minutes > 0, league scoring (research/backtest/harness.SCORING). Seasons 2004-2025; 2026 excluded.",
+ "case": {
+  "absence": "a player's two consecutive played games for the same team in the same season with at least 3 of that team's games between them",
+  "rotation": "median minutes of his 10 played games before the absence >= 24 (so a coach's DNP is unlikely)",
+  "history": "at least 10 played games that season before the absence",
+  "outcome": "mean FPTS over his first <= 10 played games after the absence, same season, at least 3 required",
+  "exit_game": "the last played game before the absence has minutes < 0.6 x the median minutes of the 10 played games before it"
+ },
+ "candidates": {
+  "M_incl": "season-to-date FPTS per minute (all played games before the absence) x mean minutes of the last 5 played games including an exit game: what a recent-minutes input sees today",
+  "M_excl": "the same with the exit game removed from both the rate and the last 5 (the 5 played games before it)",
+  "S_excl": "season-to-date FPTS per played game, exit game removed",
+  "L10_excl": "mean FPTS of the 10 played games before the absence, exit game removed"
+ },
+ "hypotheses": {
+  "H1": "exit cases: MAE(M_excl) - MAE(M_incl) < 0, player-clustered 95% upper bound < 0, in both dev (2004-2014) and confirm (2015-2025)",
+  "H2": "exit cases: |bias(M_excl)| < |bias(M_incl)| in both slices (bias = candidate - outcome), reported with intervals",
+  "H3_descriptive": "all cases: return ratio outcome / S_excl, mean with interval, by absence length 3-5, 6-10, 11-20, 21+ team games, dev and confirm; and each candidate's bias and MAE"
+ },
+ "decision": "If H1 passes in both slices, the stash board's value after return stops counting an injury-exit game (display only). Changing minutes-trend or fraud watch for autopilot is the owner's promotion, recorded in docs/experiments.md. H3 is descriptive: a return ratio enters the board only as a labeled, unproven factor.",
+ "bootstrap": "research.backtest.harness.clustered: player and 28-day block bootstrap, 499 draws, seed 1126"
+}

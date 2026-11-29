@@ -1,0 +1,14 @@
+{
+  "id": "hunter-last-add-v1",
+  "question": "Could a decision available before Hunter's Sunday absence improve on the final-add choice, apart from missed lineup execution?",
+  "kind": "One-case descriptive retrospective, already inspected outcomes; no promotion or significance claim",
+  "anchor": "Last saved add-path capture strictly before the verified 2026-11-15T07:51:23.263376+00:00 Cameron Johnson to Hunter transaction",
+  "fixed_baseline": "Saved corrected cards, roster, calendar, budget and keep-cost inputs; reproduce the saved Hunter step with the existing legal-slot engine",
+  "alternatives": ["Hold Cameron Johnson without spending the add", "Every eligible captured free agent for Cameron Johnson effective Sunday, one shared remaining add"],
+  "sensitivity": "One fixed variant: multiply each captured card's projection by its saved keep_durability.factor, neutral 1 for unknown. Keep the existing durability-adjusted keep cost. This is an illustrative relative-rate sensitivity, not a validated next-game probability.",
+  "selection": "Rank by pre-decision expected credited points minus keep cost spent plus keep cost retained, never realized outcomes. Include all scored alternatives in the private result.",
+  "evidence": "Read-only SQLite. Feed timestamps establish when evidence was observed, not when the injury happened. Completed saved lineup results only; current or absent alternatives remain ungraded. No reconstructed historical pool from today's cards.",
+  "budget": "One completed pass, one sensitivity, at most 250 pool cards, 120 seconds. Initial runner stopped before scoring: retained pool has 213 cards, not the assumed <=200. Raised only the inventory cap before scoring; no change to alternatives, sensitivity or wall budget. No parameter tuning or automatic retries.",
+  "harness_correction": "Initial baseline check returned zero starts because JSON serializes team-id calendar keys as strings. Restore integer keys before scoring; baseline must reproduce the saved +19.36 Hunter gain. The failed check is a harness failure, not candidate evidence.",
+  "limits": ["One captured decision cannot establish a strategy's edge", "Planner legality is not proof of fresh ESPN execution, approval, pending offers or waiver availability", "No clinical diagnosis from missed-game counts", "No hypothetical 73% next-game play chance from a season share", "No doubled or unspent acquisition budget", "No transactions, policy edits or runtime changes"]
+}

@@ -1,0 +1,20 @@
+{
+  "id": "cold-slump-v1",
+  "registered": "2026-11-26",
+  "owner": "the owner, 2026-11-26: \"What do the back tests say on 'usually bounced back'\", then \"Sure\" to testing observed-v1 on cold slumps. Context: Podziemski's sell-high tag (last 5 18.8 vs season 30.8, minutes 33.5 -> 30.2).",
+  "question": "For a cold player on held minutes, does a season-heavier value forecast the next 14 days better than observed-v1's halfway blend?",
+  "prior_evidence": "slump-tails-v1 (2004-2025, R >= 30, >= 20 played games): 17-20% of a normal-minutes slump persists over the next 10 games, 29% on down minutes. observed-v1's halfway came from role-growth-v1 (hot growers), never tested on cold slumps.",
+  "data": "Clean regular-season boxes (nba-stats clean/box), this league's scoring: pts+reb+2ast+4stl+4blk-2tov+2fgm-fga+ftm-fta+fg3m. Dev 2020-2025, one mean per season, t 95% interval across the six seasons. 2026 is a separate exposed sign check. 2027 (current season) is excluded.",
+  "anchor": "After a player's played game on day d (minutes > 0). Played = his played games this season through d (>= 10). Window = his last <= 5 played games with day > d - 15 (>= 3, observed-v1's rule). Trailing = played games before the window (>= 5), mean R >= 20 FP. Cold: window mean <= 0.8 R. Held minutes: window minutes mean >= 0.9 x trailing minutes mean (primary). Down minutes: below 0.9 (secondary, descriptive). Per player and minutes group, anchors greedy in time at least 10 played games apart.",
+  "predictors": {
+    "observed": "observed-v1 as shipped: max(0, (window mean + season mean) / 2), season = every played game through d",
+    "candidate": "The one preregistered candidate: max(0, R - 0.25 x (R - window mean)), a quarter of the slump persisting (slump-tails-v1's 17-29% range)",
+    "descriptive": "season mean alone; trailing R alone"
+  },
+  "outcome": "FP per played game over (d, d+14] and (d, d+28], at least 3 played games for his same team, horizon inside the season's last box date. Per played game because observed-v1 values a played game; availability is priced separately. Played share of team games is reported descriptively.",
+  "metrics": "Per season: MAE and signed bias (prediction - actual) of each predictor; candidate advantage = observed MAE - candidate MAE. Subsets reported descriptively: early (10-19 played games at the anchor), deep slumps (window <= 0.6 R), down minutes.",
+  "bar": "Pass if the 14-day candidate advantage on held minutes has a dev lower 95% bound > 0 and a mean >= 0.5 FP per played game, and 2026's advantage is positive. 28 days is descriptive.",
+  "authority": "Research only. A pass changes nothing by itself: observed-v1 and sell-high-v1 stay as shipped; only the owner promotes (docs/experiments.md).",
+  "budget": "One scoring pass, 45 minutes maximum. Reused box history (rotation-heat-v1 inputs): weaker evidence.",
+  "seen_before_fixing": "No cold-slump outcome under these definitions was computed before this file. slump-tails-v1's published persistence ratios and Podziemski's 2027 box lines were seen."
+}

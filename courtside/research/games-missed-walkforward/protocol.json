@@ -1,0 +1,79 @@
+{
+  "id": "games-missed-walkforward-v1",
+  "fixed_before_scoring": "2026-11-12",
+  "owner": "the owner, 2026-11-12: catastrophic injury risk in hold scoring; agreed walk-forward backtest, \"try that and acknowledge eras\"",
+  "budget": "One scoring pass. No candidate search, no refit of v2.1's form or constants, no tail fix. Sensitivities listed below are descriptive and fixed here.",
+  "data": {
+    "inputs": "research/games-missed/wide-history.json (v3 study's stitch over SportsDataverse ESPN regular-season player boxes and NBA advanced-stat ages, 1999-2026), used as v2.1's history rows unchanged",
+    "day_level": "Window tenure is rebuilt from the same on-disk player_box parquet files with the same stitch tenure rule (explicit presence, first-appearance start for unestablished players, trade midpoint split, overlapping spans excluded). The rebuild must reproduce wide-history played and games for every target-season row; any mismatch is reported and the mismatched player-seasons are dropped from Q3 only.",
+    "fantasy_points": "League ruler from docs/backtesting.md: PTS + REB + 2 AST + 4 STL + 4 BLK - 2 TO + 2 FGM - FGA + FTM - FTA + 3PM, per played game (minutes > 0)",
+    "network": "none; data already on disk"
+  },
+  "data_use": {
+    "2000-2021": "Never used to fit or score v2.1. Their outcomes were inspected by the games-missed-v3 descriptive follow-up (1999-2026) and 2002-2021 entered the rejected v3 catastrophe-penalty fit. Recorded as split games-missed:2000-2021, look 1, not a v2.1 reuse, with that exposure noted.",
+    "2022": "Training input for v2 selection (targets 2023/2024) and the packaged v2.1 history; never a scored target. Recorded as games-missed:2022 look 1, reused (weaker evidence).",
+    "promotion": "Historical results promote nothing; this is evidence for the owner only (docs/experiments.md data-use rule)."
+  },
+  "eras": {
+    "E1": [2000, 2005],
+    "E2": [2006, 2012],
+    "E3": [2013, 2016],
+    "E4": [2017, 2022],
+    "note": "1999 (50-game lockout) is history only; target seasons start at 2000 because the first prediction needs a prior season. E1 covers 1999-2005 as history plus 2000-2005 targets.",
+    "flags": {
+      "1999": "50-game lockout season; history only (affects 2000-2004 predictions)",
+      "2012": "66-game lockout season, compressed schedule",
+      "2020": "season suspended 2020-03-11; 22 teams finished in the bubble, 8 stopped at 63-67 games",
+      "2021": "72-game season, health-and-safety protocol absences (likely same-team clustered)",
+      "source_gaps": "2000 has 1,162 of 1,189 games, 2006 1,218 of 1,230; a game absent from the source is not an opportunity",
+      "dnp_flags": "2009-2012 sources carry no DNP flag; absence comes from missing team-date boxes under the tenure rule, as elsewhere"
+    },
+    "summary_weights": {"E4": 4, "E3": 3, "E2": 2, "E1": 1},
+    "summary_note": "Recent era weighted most: era-weighted mean of era-level paired gaps, descriptive only"
+  },
+  "q1_skill": {
+    "model": "courtside.games_missed.estimate(train, pid, T), unchanged v2.1 (recency .8, 20 cell and player pseudo-games, half the v1 deviation from the unweighted rotation league mean)",
+    "train": "Wide rows with T-5 <= season < T (trailing five seasons, the depth of today's packaged 2022-2026 history); fewer seasons exist for T < 2004",
+    "targets": "T = 2000..2022",
+    "population": "Every season-T wide row whose estimate is not None (gm.scorecard's population)",
+    "outcome": "y = played / games in season T",
+    "baselines": {
+      "league_mean": "Unweighted rotation league played/games over the same train window (gm.scorecard's 'league')",
+      "horizon_v1": "forecast_model.ACTIVE_LONG_PLAY = 0.7727372342756959, constant"
+    },
+    "metrics": "MAE |p - y| and per-game Brier mean over the season's opportunities of (p - played)^2 = (p - y)^2 + y(1 - y), each player-season weighted equally",
+    "intervals": "Paired model-minus-baseline gaps and levels; player-clustered percentile bootstrap, 2000 draws, seed 20261112, 95%"
+  },
+  "bar": {
+    "evidence_for_promotion": "E4 (2017-2022) paired MAE gap upper bound < 0 against BOTH league_mean and horizon_v1, AND in E1, E2 and E3 the paired MAE gap lower bound <= 0 against both (not worse beyond its interval)",
+    "otherwise": "No evidence for promotion. Report which condition failed.",
+    "status": "Even on a pass this is reused-history evidence, never a clean pass; ledger row (g)'s prospective test is unchanged"
+  },
+  "q2_tails": {
+    "groups": "Within each target season, sort by predicted share ascending (ties by ESPN id); worst decile = first ceil(10%), worst quintile = first ceil(20%), rest = remaining after the quintile",
+    "report": "Per era: n, mean predicted share, mean realized share, bias = predicted - realized (positive means under-predicted misses) with player-clustered intervals; also all-era",
+    "fix": "Measured only; any correction is a separate later experiment"
+  },
+  "q3_pileup": {
+    "seasons": "T = 2000..2022",
+    "draft_value": "Season T-1 FPTS per played game; eligible with >= 20 played games in T-1",
+    "pool": "Top 120 eligible by T-1 FPTS/game that have a wide-history row in T with day-level tenure; players with no T row are counted and excluded (limitation: whole missed seasons without box rows are invisible)",
+    "rosters": "200 per season, seed 20261112; roster k takes one player uniformly at random from each of 8 tiers of 15 consecutive ranks (1-15, ..., 106-120)",
+    "windows": "Consecutive 14-day calendar windows from the season's first regular-season game date",
+    "observed_window": "A player is observed in a window when he has >= 4 team opportunities inside his tenure days in it",
+    "mostly_out": "Missed >= 4 (games_missed.MOSTLY_OUT) of his opportunities in the window",
+    "roster_window": "Counted when >= 6 of the 8 are observed; evaluated over observed players only; dropped count reported",
+    "observed": "Share of roster-windows with 2+ mostly out",
+    "predicted_app": "Poisson-binomial at_least_two over p_i = games_missed.window_out(share_i, games_missed.clustering(train)), share_i = Q1's walk-forward v2.1 estimate; unknown history dropped from the product as the app does (a floor); unknown fraction reported",
+    "predicted_independent": "Poisson-binomial over each player's own realized season-T mostly-out window rate (true marginals, independence); observed minus this isolates dependence",
+    "correlation": "Pairwise co-out lift = sum over pairs and windows of I_i*I_j / sum of r_i*r_j (r = own season rate), within pool players, split same-team (same team that window) vs different-team pairs; player-clustered bootstrap within season (resample pool players), 1000 draws, seed 20261112. Also league-wide mostly-out rate by fifth of the season window index.",
+    "intervals": "Pile-up rates: percentile bootstrap over (season, window) blocks, 2000 draws, seed 20261112; ignores cross-window player dependence, so intervals are too narrow"
+  },
+  "sensitivities": {
+    "s1": "E4 excluding 2020 and 2021",
+    "s2": "E2 excluding 2012",
+    "s3": "E4 excluding 2022 (reused training input)",
+    "use": "Descriptive only; the bar is evaluated on E1-E4 as defined"
+  },
+  "outputs": "research/games-missed-walkforward/results.json, docs/games-missed-walkforward.md, research/looks.jsonl entries, ledger row in docs/experiments.md"
+}

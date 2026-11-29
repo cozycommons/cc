@@ -1,0 +1,29 @@
+{
+  "id": "late-riser-v1",
+  "fixed_before_scoring": "2026-11-27",
+  "question": "Long-term momentum: from about 18 team games in, which players score more per game in March (our fantasy playoff weeks) than they have so far? Specifically, do young players, players on losing teams, and young players on losing teams rise by March?",
+  "owner": "the owner, 2026-11-27: \"I am looking for long term momentum not short term gains\".",
+  "authority": "Research only. Display only whatever this finds; no forecast, lineup, planner, autopilot, gate, trade or publish path reads it; only the owner promotes.",
+  "seen_before_fixing": "upside-v1's results on the same rows (rest-of-season gain by career year: rookies +1.3/g median, years 2-3 +0.5, veterans about 0; minutes trend adds little). No March outcome and no team-record split has been looked at.",
+  "data": "SportsDataverse player_box parquet via research/backtest/asof.load (labels 1999-2026) for player rows; the same files' team_winner per team game for records. Read-only through the DuckDB CLI.",
+  "rows": "research/upside/run.build's eligible player-seasons (anchor: first date the median team has played 18 games; 10+ games, 15+ min, 10+ FPTS before it; 10+ games after it), anchors 2010-2025. 2026 reported as an exposed holdout.",
+  "features": {
+    "young": "Career year 1-3 (upside.year_group 1, 2 or 3).",
+    "losing": "His team at the anchor (team of his last game before it) ranks in the bottom 10 of 30 by win percentage over games before the anchor; ties broken by team id.",
+    "young_losing": "Both."
+  },
+  "outcome": {
+    "primary": "March gain: FPTS per played game in March of the season's end year minus base (season-to-date FPTS per played game at the anchor). Rows with fewer than 5 March games played are excluded and counted.",
+    "descriptive": "March minutes per game minus season-to-date minutes; share of rows with March gain >= +3; share of rows with 5+ March games (availability)."
+  },
+  "family": {
+    "rule": "Three rows, Holm at alpha .05; each row's p is the larger of its one-sided p in pooled 2010-2025 and recent 2020-2025. Difference of group means with a player bootstrap and a season bootstrap whose variances are summed (499 draws each, seed 1126).",
+    "L1": "young minus not young > 0.",
+    "L2": "losing minus not losing > 0.",
+    "L3": "young_losing minus young on other teams > 0.",
+    "useful": "A row is called useful for decisions only if it passes and its pooled difference is at least +1.0 FPTS per game."
+  },
+  "descriptive": "Career-year group by team tier (bottom 10, middle 10, top 10): rows, mean and median March gain, March minutes change, share up 3+, March availability. Same table for 2026 exposed.",
+  "looks": "box-history:2010-2025 (reused) and box-form:2026 (reused), recorded before outcomes. Weaker evidence.",
+  "budget": "One scoring pass."
+}

@@ -1,0 +1,44 @@
+{
+  "id": "role-growth-v1",
+  "fixed_before_scoring": "2026-11-14",
+  "owner": "the owner, 2026-11-14: \"When we make moves in the future we should always ask. What is this players roles exactly and the goal is a high opus can go figure out what that means for a role to grow and quantify that.\" Context: the approved Cameron Johnson drop for Jakob Poeltl.",
+  "authority": "Research only. role-v1 ships as an unproven, display-only tag whatever this finds. No forecast, lineup, autopilot, gate, trade or publish path reads it; only the owner promotes (docs/strategy.md, docs/experiments.md).",
+  "seen_before_fixing": "Column list of player_box parquet (starter, fga, fta, turnovers present 2002-2026). box-form v2's published results, which share these NBA outcomes: C (last3 >= prior10 + 6 minutes) keeps +2.28 minutes per team game in 2020-2026 and 'the players who jump miss games afterwards'; D (recent-form rankings pick better streams than the season mean). No role-v1 flag has been compared with any outcome before this file.",
+  "data": {
+    "source": "SportsDataverse player_box parquet under ~/.local/share/courtside/nba-stats/dataverse, newest snapshot per label (research/backtest/asof.source_files), regular season, played rows (minutes > 0), read-only through the DuckDB CLI. Never the application SQLite.",
+    "seasons": "2002-2026 (end-year labels). 2026 (2025-26) is reported separately as an exposed holdout.",
+    "scoring": "League FPTS (research/backtest/harness.SCORING).",
+    "anchors": "Every Monday of each season (box-form v2's anchor calendar). Features use games dated strictly before the anchor."
+  },
+  "rule": {
+    "code": "backend/courtside/role.py classify() and cause(): the same functions the live CLI runs, imported by the runner.",
+    "lines": "The player's games for his current team (team of his last played game) this season, chronological, with one absent row (dnp) for every team game date on which he did not play, from his first game with the team.",
+    "eligible": "At least 10 played games with the current team this season; last played game within 14 days of the anchor.",
+    "windows": "recent = last 5 played games; prior = up to 10 played games before them (5-10).",
+    "role": "start share of recent games (starter >= 0.8, bench <= 0.2, else spot starter); minutes tier of recent mean (core >= 30, rotation >= 20, fringe >= 12, else deep bench); usage36 = 36 x (FGA + 0.44 FTA + TOV) / minutes.",
+    "growing": "recent minutes - prior minutes >= 4.0 (fraud watch's ROLE_GAIN) and recent minutes >= 15.",
+    "shrinking": "recent minutes - prior minutes <= -4.0 and prior minutes >= 15.",
+    "steady": "every other eligible row.",
+    "cause_for_growing": "Precedence return > teammate out > rotation. return: a run of >= 3 consecutive absent rows between played games, at or after the first prior-window game. teammate out (box-only analogue of fraud watch's absent_teammates): a teammate whose last 5 played games average >= 15 minutes, whose last played game before the anchor was for this team and within 30 days, who missed at least one of the player's recent 5 game dates and did not play the team's latest game before the anchor. rotation: neither."
+  },
+  "outcome": {
+    "label": "Realized FPTS per team game over the 14 days from the anchor (team14), zeros for team games he missed; censored at season end (box-form v2's label()).",
+    "baselines": {
+      "season": "Season-to-date FPTS per played game x as-of play rate (g+4)/(G+5), g = played games with the team, G = team games since his first game with it. The projection proxy: ESPN projections were not archived.",
+      "form": "Mean FPTS of the recent 5 played games x the same play rate. What our live corrected values already lean on (minutes-trend's last-5)."
+    },
+    "residual": "label - baseline.",
+    "matched_control": "Each flagged row's residual minus the mean residual of steady rows on the same anchor date in the same prior-minutes bucket (edges 15, 20, 25, 30, 35, box-form's BUCKETS). A cell with fewer than 5 steady rows drops the flagged row (counted).",
+    "uncertainty": "harness.clustered: complete players plus nonoverlapping 28-day date blocks, 499 draws, seed 1126. The group difference in F3 uses the same two resamplings with both groups' weighted means per draw."
+  },
+  "family": {
+    "rule": "Three rows. Each row's p is the larger of its one-sided p in the pooled 2002-2025 slice and the recent 2020-2025 slice; Holm across the three at alpha .05. Pass needs the Holm-adjusted p < .05.",
+    "F1": "Growing (all causes), team14, season baseline: matched difference >= +1.0 FPTS per team game.",
+    "F2": "Growing (all causes), team14, form baseline: matched difference > 0 (growth carries information beyond the last five games).",
+    "F3": "Growing-rotation minus growing-teammate-out, team14, season baseline matched differences: > 0 (strategy bet 4, borrowed roles are temporary)."
+  },
+  "descriptive": "Not gated, reported in full: team7; each cause separately against both baselines; shrinking rows; minutes persistence (team14 minutes per team game minus prior minutes, and as a share of the gain); eras 2002-2004, 2005-2012, 2013-2019, 2020-2025; the 2026 exposed holdout for every row.",
+  "walk_forward": "Nothing is fitted: thresholds are fixed above and baselines are as-of, so every anchor is out of sample by construction. No threshold, window or bucket may be tuned after this pass.",
+  "looks": "Recorded in research/looks.jsonl before outcomes: box-history:2002-2025 (reused; slump-tails-v1 looked at 2004-2025) and box-form:2026 (reused, box-form looks 1-3). Results are weaker evidence, never a clean pass.",
+  "budget": "One scoring pass. A crash after the look is recorded still spends it. A retry needs a variant not listed here, in a new protocol."
+}

@@ -1,0 +1,39 @@
+{
+ "id": "playoff-path-study-v1",
+ "registered": "2026-11-12",
+ "seed": 1113,
+ "q2_seasons": [
+  2022,
+  2023,
+  2024,
+  2025,
+  2026
+ ],
+ "q4_dev": [
+  2022,
+  2023,
+  2024,
+  2025
+ ],
+ "q4_holdout": 2026,
+ "replications": 200,
+ "policies": {
+  "never": "stream both rotating spots all season and through the playoff rounds (the opponents' policy)",
+  "deadline": "from 10 days before the first playoff day (Feb 19 against a Mar 1 start), the two rotating spots become playoff holds",
+  "deadline-2w": "the same switch 24 days before the playoffs",
+  "deadline-4w": "the same switch 38 days before the playoffs",
+  "deadline-8w": "the same switch 66 days before the playoffs"
+ },
+ "hold_rule": "rotating spots = the two lowest rest-of-season values on the roster (as the stream policy). Each day after the switch, for each unpinned rotating spot: the free agent with the highest hold value replaces it if it beats the incumbent by 10 points, else the incumbent is pinned. Hold value = shrunk ppg x min(1, shrunk availability) x team games in the two playoff rounds x March factor. A pin is released after 4 straight missed team games and refilled the same way. Pinned spots are never streamed; with both pinned the team stops streaming, playoffs included. Adds come from the same matchup budget.",
+ "march_factor": "ratio of March 1-28 to pre-Feb-19 fantasy points per team game, pooled by the player's team class on the decision day (conference rank 1-4, 5-6, 7-10, 11-15) and age group (<=23, 24-29, >=30), shrunk toward 1 by 400 pre-window team games, fitted on seasons before the replayed one only (2022 replays use 1.0: no earlier normal March in the store)",
+ "hold_margin": 10.0,
+ "release_after_missed": 4,
+ "metrics": [
+  "P(top 4)",
+  "P(title)",
+  "regular-season wins",
+  "points per playoff round"
+ ],
+ "intervals": "paired differences against never by replication (common random numbers); dev: mean of season values +/- t(0.975, 3) x SD / sqrt(4); holdout: +/- 1.96 SE over replications",
+ "decision_rule": "a policy beats never only if its dev paired P(title) interval excludes 0 and the holdout agrees in sign with an interval excluding 0"
+}
