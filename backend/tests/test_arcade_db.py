@@ -210,7 +210,41 @@ def test_runs_carry_their_game_and_standing_reads_only_that_game(players):
     state.save_run(sprint, {"lines": 40, "elapsed_ms": 70000})
     assert [run["game"] for run in state.runs(alice, "battle")] == ["battle"]
     assert {run["game"] for run in state.runs(alice)} == {"battle", "sprint"}
-    assert state.run_metrics(alice, "battle") == [{"rank": 3, "half_stars": 2}]
+    assert state.standing(alice, "battle")["rank"] == 3
     # A run without a record does not count towards a standing.
-    assert state.run_metrics(alice, "sprint") == []
+    assert state.standing(alice, "sprint") is None
     assert [run["complete"] for run in state.runs(alice, "sprint")] == [False]
+
+
+def test_standings_keep_bests_and_latest_battle_and_count_each_run_once(players):
+    client, (alice, bob), sql = players
+    state = Store(client)
+    def play(owner, game, metrics, repeat_record=False):
+        session = state.session(state.launch(owner, game)["token"])
+        state.start_run(session)
+        state.save_run(session, metrics, "<record/>")
+        if repeat_record:
+            state.save_run(session, {}, "<record again/>")
+    play(alice, "sprint", {"lines": 40, "elapsed_ms": 70000})
+    play(alice, "sprint", {"lines": 40, "elapsed_ms": 65000}, repeat_record=True)
+    play(alice, "sprint", {"lines": 12, "elapsed_ms": 9000})   # did not finish: never a best time
+    play(alice, "sprint", {"lines": 40, "elapsed_ms": 80000})
+    play(alice, "marathon", {"score": 4000, "level": 7})
+    play(alice, "marathon", {"score": 900, "level": 9})
+    play(alice, "battle", {"rank": 3, "half_stars": 6, "won": True})
+    play(alice, "battle", {"rank": 2, "half_stars": 1, "won": False})
+    play(bob, "sprint", {"lines": 40, "elapsed_ms": 50000})
+    sprint = state.standing(alice, "sprint")
+    assert (sprint["best_time_ms"], sprint["runs_recorded"]) == (65000, 4)
+    marathon = state.standing(alice, "marathon")
+    assert (marathon["best_score"], marathon["best_level"]) == (4000, 7)
+    battle = state.standing(alice, "battle")
+    assert (battle["rank"], battle["half_stars"]) == (2, 1)
+    assert state.standing(bob, "sprint")["best_time_ms"] == 50000
+    # Deleting a session keeps its run history.
+    session_id = sql(f"SELECT session_id FROM public.arcade_runs WHERE user_id='{alice}' AND game='battle' LIMIT 1;")
+    sql(f"DELETE FROM public.arcade_sessions WHERE id='{session_id}';")
+    assert len(state.runs(alice, "battle")) == 2
+    for role in ("anon", "authenticated"):
+        assert sql(f"SELECT has_table_privilege('{role}','public.arcade_standings','SELECT');") == "f"
+    assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"

@@ -1,6 +1,7 @@
 import logging
 import json
 import os
+import threading
 from time import perf_counter
 from contextlib import asynccontextmanager
 
@@ -76,6 +77,8 @@ def _cors_origins() -> list[str]:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logger.info("Dice API starting")
+    # The first Arcade launch after a deploy would otherwise wait for the package download.
+    threading.Thread(target=_app.state.arcade_packages.warm, name="arcade-warm", daemon=True).start()
     async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
         yield
 

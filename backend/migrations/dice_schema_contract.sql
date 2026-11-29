@@ -403,3 +403,6 @@ SELECT public.arcade_readiness();
 
 -- 0097: Arcade package versions are immutable; sessions and runs name their game.
 -- arcade_readiness() above now attests the catalog table and columns.
+
+-- 0098: Arcade standings per player and game, kept by arcade_save_run; runs outlive sessions.
+-- arcade_readiness() above now attests the standings table, its grants and the run/session key.
