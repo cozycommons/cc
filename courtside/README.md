@@ -10,8 +10,8 @@ harness, then where naive models broke and the measured fix, then the outputs an
 2. **Backtest harness**: purged walk-forward folds, cluster-bootstrap intervals, multiple-testing
    control and an append-only trial ledger.
 3. **Box-score form**: per-played-game scoring hides missed games.
-4. **Matchup Monte Carlo** (this part): win probabilities scored against a normal baseline.
-5. Calibrating an overconfident player spread.
+4. **Matchup Monte Carlo**: win probabilities scored against a normal baseline.
+5. **Matchup calibration** (this part): availability and streaming in the expected margin.
 6. A realized-mean shrink on ESPN projections.
 7. Return rates for OUT players with no return date.
 8. A stopping rule for absent players.
