@@ -1,0 +1,34 @@
+{
+ "id": "planner-rules-v1",
+ "registered_before_scoring": true,
+ "registered": "2026-11-22",
+ "owner_ask": "Owner 2026-11-22, after a pager told him to cut Damian Lillard (hold list, 29.8/g) for one start of Kelly Oubre Jr. that autopilot refused: \"Why is autopilot not following our logic\", then \"Ok go\" on backtesting two planner fixes.",
+ "question": "In the week planner's keep-cost shape (any non-starter may be dropped when week gain minus keep cost clears the minimum), do (A) autopilot's stream rules inside the search (an add needs 2+ games while held unless his value clears the hold bar; a hold-list player is cut only for an add with 2+ games) and (B) pricing a hold-list player's keep cost on the same undiscounted value the hold list uses (no durability factor) win more regular-season points than the planner as it is?",
+ "new_reason": "No earlier study simulated keep-cost's soft holds (autopilot-knobs and autopilot-longterm drop only rotating spots) or the 2-start rule. A new variant set, not a retry.",
+ "base": "autopilot-longterm-v1 unchanged: league-sim-2026-11-12-v1, seed 1112, common random numbers per (season, replication), focal draft market, drop-scope-punish-v1's calibrated rival pickups on every focal drop",
+ "seed": 1112,
+ "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+ "holdout": 2026,
+ "holdout_status": "league-sim:2026 already opened twelve times: a reused look, weaker evidence",
+ "replications_per_season": 100,
+ "model": {
+  "shape": "Each day with an open start, up to 2 swaps (min gain 5, autopilot's cap). Candidate drops: every roster player not starting today. Candidate adds: available free agents with a game today eligible for an open slot. For each drop, the add is the free agent with the best week value that passes the arm's constraints. Score = week(add) - week(drop) - keep(drop) + keep(add); the best-scoring pair is made when score >= 5 and the 80% pool check (0.8 x week(add) - week(drop) - keep(drop) + 0.8 x keep(add) > 0) passes.",
+  "week": "ppg x team games left this matchup (0 if out), the sim's matchup value",
+  "replacement": "mean ppg of the 3 best available free agents today; hold bar = 1.05 x replacement (autopilot's hold-list shape)",
+  "keep": "max(0, v - replacement) x team games in the 7 days after this matchup ends (keep-cost-v1's horizon); v = ppg x durability, durability = availability / 0.773 (games-missed-v2.1's relative factor against horizon-v1's long-run rate)",
+  "two_starts": "proxy for credited starts while held: team games left this matchup, today included",
+  "limits": "Greedy daily choice, not add-path's whole-matchup search; games left stands in for credited starts (an add may sit on some of them); sim availability is box-score absence, not injury news"
+ },
+ "candidates": {
+  "kc_now": "baseline: the planner as it is (durability on every keep price, no start rule)",
+  "kc_two_starts": "(A): an add needs 2+ games left unless his ppg >= hold bar; a drop with ppg >= hold bar only for an add with 2+ games left",
+  "kc_one_value": "(B): a player with ppg >= hold bar is kept at v = ppg (no durability factor); others unchanged",
+  "kc_both": "(A) and (B)"
+ },
+ "reference": {"auto3_gain5_cap2": "autopilot's live shape (3 rotating spots by rest-of-season value, week values only); shown for context, no verdict"},
+ "primary_metric": "focal regular-season points minus kc_now's, paired by replication",
+ "secondary_metrics": ["weekly win rate", "title rate", "playoff rate", "adds per season", "focal drops taken by rivals per season", "kept finds", "playoff-period points"],
+ "bar": "a candidate is better (worse) if its primary metric has one sign in all 6 dev seasons and the 95% t interval (df 5) excludes 0. 3 candidates: chance one is stable by luck about 9%. Holdout reported beside dev; same sign needed; reused split.",
+ "decision_use": "None automatic. A candidate that passes dev and keeps the holdout sign goes to the owner as a planner change (add-path's search and keep cost), owner-switchable with an off rollback; building it restarts readiness-v2's count. Unclear or worse: the planner keeps its rules and the display and push gates stay the only fix.",
+ "budget": "one run per split, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}

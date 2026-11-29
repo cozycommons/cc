@@ -1,0 +1,26 @@
+{
+  "id": "expiring-v1",
+  "registered": "2026-11-26",
+  "registered_before_scoring": true,
+  "owner": "the owner, 2026-11-26: \"Also agreed on fixing all of the above errors\", approving the follow-up named in deadweek-v1's ledger row: spend only adds that would otherwise expire.",
+  "question": "On a matchup's last game day, after autopilot's shape has made its normal streams, does spending the adds that would otherwise expire on next week's value win more weekly matchups than letting them expire?",
+  "gap": "deadweek-v1 (2026-11-26, inconclusive) replaced the triggered day's stream with a next-week pivot, so every candidate traded this week's points for next week's: dw_lastday -0.31 +/- 1.31 pp weekly wins, -57 +/- 122 points. Adds are a per-matchup budget that does not carry over, so an add left after the last day's stream is worth nothing unless spent. No ledger row tests spending only that remainder (docs/experiments.md checked 2026-11-26).",
+  "seed": 1126,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "Reused league-sim:2026. Record one look per split with courtside.research_looks.record before reading outcomes.",
+  "replications_per_season": 400,
+  "baseline": "league-sim-v1 market draft, sw_healthy (auto3_gain5_cap2 plus stream-worth-v1.1's health filter), identical to deadweek-v1's baseline and seed, so baseline rows reproduce.",
+  "opponents": "Eleven market/stream opponents with protocol-dropscope-punish.json calibrated rival pickups, as deadweek-v1.",
+  "pairing": "Same draft noise, slots, schedule, claim order and pickup draws for baseline and candidate in each (season, replication).",
+  "rule": "Focal team only, on the last day of a regular-season period whose next period is also regular (deadweek-v1's dw_lastday day). The baseline stream runs first, unchanged. Then, while adds remain and the day's adds stay within the baseline's daily cap of 2 (baseline adds that day count), pivot exactly as deadweek-v1: v(p) = as-of ppg x next period's team games for today's club x min(1, as-of availability), 0 when sim-OUT; drop pool = bottom 3 roster spots by rest-of-season value excluding today's starters; drop = lowest v; add = highest-v free agent not OUT, available (waivers, center limit) and passing the sw_healthy health filter; swap only if v(add) >= v(drop) + 5 and 0.8 x v(add) > v(drop). No open-slot requirement.",
+  "candidates": {
+    "exp_lastday": {"kind": "leftover", "trigger": "The period's last day, after the baseline stream, with adds left and daily cap room."}
+  },
+  "primary_metric": "Regular-season weekly win rate difference vs sw_healthy. Pair by replication, one mean difference per season, two-sided 95% t interval over the six equally weighted dev seasons (df=5).",
+  "bar": "Better only if the dev weekly-win interval excludes zero on the positive side, its mean is at least +0.5 pp, all 6 dev seasons are positive, dev playoff rate change is at least -1 pp, and the 2026 weekly-win difference is positive. Worse if the interval excludes zero on the negative side. Otherwise inconclusive. One candidate.",
+  "secondary_metrics": ["title rate", "playoff rate", "regular-season points", "playoff-period points", "adds per season", "trigger days and pivot adds per season"],
+  "budget": "One dev pass, then one reused 2026 pass only if dev passes or the owner asks, same frozen settings, single process, under 45 minutes of CPU. No retuning after the dev look; a retry is a new protocol with a stated reason.",
+  "decision_use": "Research only. A pass is evidence for the owner, who decides whether autopilot should spend expiring adds on next week's value. The sim promotes nothing.",
+  "fidelity": "As deadweek-v1: historical NBA boxes, one position per player, as-of box projections and absence, robot rivals with calibrated pickups. Autopilot is approximated as greedy open-slot streaming with no add-path search, reserve, holds, keep cost, IR or trades. The sim knows the realized NBA schedule and the next-listed club proxy."
+}

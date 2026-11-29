@@ -1,0 +1,30 @@
+{
+  "id": "deadweek-v1",
+  "registered": "2026-11-26T06:50:00+00:00",
+  "registered_before_scoring": true,
+  "question": "When this matchup is already decided, or on its last game day, do adds ranked on next week's value (ppg x next week's games) win more weekly matchups than autopilot's shape, which prices an add only on this matchup's remaining games?",
+  "gap": "Live add-path prices a drop's games after the matchup (keep cost, add_path.price) but an add's not at all ('after_matchup_gain': 'Not priced beyond the verified matchup horizon.', add_path.py). Adds are a per-matchup budget that does not carry over, and nothing in autopilot reads matchup odds. So once a week is won or lost, or on its final day, unused adds expire and any add is ranked on 0-1 remaining games. No ledger row tests decided-week or next-week pricing (docs/experiments.md checked 2026-11-26: swing-policies-v1 and title-late-odds-v1 change variance, not horizon; autopilot-longterm-v1 adds rest-of-season value in every week; title-clinched-schedule-v1 prices semifinal games only after a clinched berth).",
+  "seed": 1126,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "Reused league-sim:2026 (17 prior looks). Record one look per split with courtside.research_looks.record before reading outcomes.",
+  "replications_per_season": 400,
+  "baseline": "league-sim-v1 market draft, sw_healthy (auto3_gain5_cap2 plus stream-worth-v1.1's 15-day 85% availability including the latest team game), as in the title studies of 2026-11-22.",
+  "opponents": "Eleven market/stream opponents. Every focal drop is eligible for protocol-dropscope-punish.json calibrated rival pickups with keyed drop draws.",
+  "pairing": "Same draft noise, slots, schedule, claim order and pickup draws for baseline and every candidate in each (season, replication).",
+  "rule": "Focal team only, regular-season periods whose next period is also regular, at the focal move in claim order and only while adds remain. A trigger replaces that day's stream with a pivot. Pivot value v(p) = as-of ppg x next period's team games for today's club x min(1, as-of availability), 0 when sim-OUT. Up to 2 swaps that day: drop pool = bottom 3 roster spots by rest-of-season value, excluding today's starters; drop = lowest v; add = highest-v free agent that is not OUT, is available (waivers, center limit) and passes the sw_healthy health filter; swap only if v(add) >= v(drop) + 5 and 0.8 x v(add) > v(drop). No open-slot requirement. Otherwise the day runs the unchanged baseline stream.",
+  "candidates": {
+    "dw_decided": {"kind": "odds", "late_days": 4, "lo": 0.10, "hi": 0.90, "draws": 256,
+                   "trigger": "On each of the period's last 4 game days, title-late-odds-v1's legal-lineup win probability (banked margin plus both current rosters, as-of means, independent appearances, 256 draws) <= 10% or >= 90%."},
+    "dw_lost": {"kind": "lost", "late_days": 4, "lo": 0.10, "draws": 256,
+                "trigger": "As dw_decided, lost side only (<= 10%)."},
+    "dw_lastday": {"kind": "lastday",
+                   "trigger": "The period's last game day, regardless of odds."}
+  },
+  "primary_metric": "Regular-season weekly win rate difference vs sw_healthy. Pair by replication, one mean difference per season, two-sided 95% t interval over the six equally weighted dev seasons (df=5).",
+  "bar": "Better only if the dev weekly-win interval excludes zero on the positive side, its mean is at least +0.5 pp (about 0.1 more wins a season), all 6 dev seasons are positive, dev playoff rate change is at least -1 pp, and the 2026 weekly-win difference is positive. Worse if the interval excludes zero on the negative side. Otherwise inconclusive. Individual intervals; three candidates, so a lone pass at the edge is weak.",
+  "secondary_metrics": ["title rate", "playoff rate", "regular-season points", "playoff-period points", "adds per season", "trigger days and pivot adds per season", "triggered weeks whose result contradicted the trigger side (won after <=10%, lost after >=90%)"],
+  "budget": "One dev pass, then one reused 2026 pass, same frozen settings, single process. No retuning of thresholds, late days or margins after the dev look; a retry is a new protocol with a stated reason.",
+  "decision_use": "Research only. A pass is evidence for the owner, who decides whether live add-path should price adds' next-matchup games on decided or final days. The sim promotes nothing.",
+  "fidelity": "Historical NBA boxes, one position per player, as-of box projections and absence, robot rivals with calibrated pickups. Autopilot is approximated as greedy open-slot streaming with no add-path search, reserve, holds, keep cost, IR or trades. The win probability is title-late-odds-v1's, conditional on frozen rosters and independent appearances. The sim knows the realized NBA schedule and the next-listed club proxy, as week_left does."
+}

@@ -1,0 +1,37 @@
+{
+  "id": "drop-scope-punish-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-17",
+  "owner_ask": "Owner 2026-11-17, after drop-scope-v1 found wider stream drops better: \"We can analyze the patterns of how people pick up people and assume yes they would likely punish the drop?\"",
+  "question": "Does drop-scope-v1's result (wider stream drop pools beat bottom 2) survive when human-like rivals take the players our streams drop, at this league's measured pickup rates and at a harsh every-drop rate?",
+  "new_reason": "drop-scope-v1's known gap: robot opponents add only by their own stream rule, so a useful player we drop is rarely taken. This variant adds the measured rival pickups on top. Not a retry of drop-scope-v1: same candidates, new opponent behavior.",
+  "calibration": "courtside streaming --waivers (waivers-v1, 2026-11-17, this league's 2027 season to date): the first add within 7 days of a drop was another team's for 41% of drops under 15/g (median 2.4 days later), 38% at 15-25/g (4.0 days) and 62% at 25+/g (2.3 days); form = points per game in the 14 days before the drop. 123 drops with a game in those 14 days.",
+  "base": "league-sim-2026-11-12-v1 and drop-scope-v1 unchanged: rules, projections, opponents (market draft + stream), seed 1112, common random numbers per (season, replication); focal draft market",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "league-sim:2026 already opened four times (league-sim-v1, andre, swing, drop-scope-v1): a reused look, weaker evidence",
+  "replications_per_season": 100,
+  "punishment": {
+    "applies_to": "every player the focal team drops, in every policy including the stream baseline, so each comparison is paired under the same rival behavior",
+    "form": "the dropped player's sim form that day (mean of his last 5 played games within 15 days), else his ppg when form is undefined (under 3 games)",
+    "draw": "a uniform u and a rival team (uniform over the 11 opponents) drawn from a generator seeded by (the replication's claim-order bytes CRC32, player, day): identical across policies for the same drop",
+    "event": "if u < rate(tier), at day + lag the rival puts the player on its roster in place of its lowest rest-of-season player, without spending an add, provided nobody has rostered him by then; the replaced player goes on waivers as any drop does",
+    "modes": {
+      "calibrated": [{"below": 15.0, "rate": 0.41, "lag_days": 2}, {"below": 25.0, "rate": 0.38, "lag_days": 4}, {"below": null, "rate": 0.62, "lag_days": 2}],
+      "harsh": [{"below": null, "rate": 1.0, "lag_days": 1}]
+    }
+  },
+  "candidates": {
+    "stream": "baseline: bottom 2 by rest-of-season value (drop-scope-v1's baseline)",
+    "stream_bottom3": "bottom 3",
+    "stream_bottom4": "bottom 4",
+    "stream_below_bar": "non-starters under 1.05 x the mean rest-of-season value of the 3 best free agents"
+  },
+  "primary_metric": "focal regular-season points minus the stream baseline's within the same punishment mode, paired by replication",
+  "secondary_metrics": ["weekly win rate", "title rate", "playoff rate", "adds per season", "focal drops taken by rivals per season"],
+  "bar": "per mode, a candidate is better (worse) if its primary metric has one sign in all 6 dev seasons and the 95% t interval (df 5) excludes 0. If the wider scopes stay better under 'calibrated', drop-scope-v1 stands and the bottom-2 rule stays rejected; if they turn worse, the rule is supported under measured rival behavior. 'harsh' is a stress bound, not a forecast. Holdout reported beside dev; same sign needed; reused split.",
+  "known_gaps": "Rival pickup rates come from five weeks of one league and are applied to every focal drop regardless of who the rival is or whether he needs the position. A taken player strengthens one random rival, who meets us about once per 11 weeks. The rival spends no add.",
+  "decision_use": "None automatic. Evidence for the owner on whether to restrict stream drops (bottom-2 rule) or widen autopilot's rotating spots; either change needs the owner's promotion.",
+  "budget": "one run per mode per split, 100 replications; no constant, rate, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}
