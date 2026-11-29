@@ -90,13 +90,19 @@ class Profiles:
     def profile(self, user_id):
         return {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML}
 
-    def launch(self, user_id):
+    def launch(self, user_id, game="sprint", package_digest=None):
         return {"id": "launch", "token": "token"}
 
 
 def bundle(trusted):
-    return SimpleNamespace(trusted=trusted, manifest={"wire_key": "test-package-key", "entry": "game", "origins": {},
-                                                      "callbacks": {}, "frame_rates": [0, 60]})
+    import json
+    import tempfile
+    from pathlib import Path
+    from arcade.package import Package
+    root = Path(tempfile.mkdtemp())
+    (root / "manifest.json").write_text(json.dumps({"wire_key": "test-package-key", "entry": "game", "origins": {},
+                                                    "assets": {}, "callbacks": {}, "frame_rates": [0, 60], "trusted": trusted}))
+    return Package(root)
 
 
 def test_untrusted_games_launch_only_on_the_player_origin(monkeypatch):
@@ -104,12 +110,12 @@ def test_untrusted_games_launch_only_on_the_player_origin(monkeypatch):
     user = SimpleNamespace(id="alice")
     monkeypatch.delenv("ARCADE_PLAYER_ORIGIN", raising=False)
     with pytest.raises(HTTPException) as error:
-        launch(user, Profiles(), bundle(False))
+        launch(None, user, Profiles(), bundle(False))
     assert error.value.status_code == 503
-    legacy = launch(user, Profiles(), bundle(True))
+    legacy = launch(None, user, Profiles(), bundle(True))
     assert legacy["trusted"] is True and "frame" not in legacy
     monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", PLAYER)
-    isolated = launch(user, Profiles(), bundle(False))
+    isolated = launch(None, user, Profiles(), bundle(False))
     assert isolated["trusted"] is False
     assert isolated["frame"] == PLAYER + "/arcade/frame"
 

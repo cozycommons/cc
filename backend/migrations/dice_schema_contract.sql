@@ -400,3 +400,6 @@ SELECT public.commons_profiles_readiness();
 
 -- 0095: Arcade player state is server-only and part of the shared release.
 SELECT public.arcade_readiness();
+
+-- 0097: Arcade package versions are immutable; sessions and runs name their game.
+-- arcade_readiness() above now attests the catalog table and columns.

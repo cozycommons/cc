@@ -1,21 +1,56 @@
-"""Private package installation through Commons Storage; only playback cache is local."""
+"""Private package versions in Commons Storage; only the playback cache is local.
+
+Publishing validates the complete archive, stores its bytes under their digest,
+records an immutable version row, then activates it. Any failure before the
+last step leaves the previous active version playing. Publishing the same bytes
+again creates no new version. Sessions pin the version they launched with, so
+activating a new one never changes a game already running.
+"""
 import hashlib
 import io
-import json
 import re
 import shutil
 import tarfile
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from .controls import GAME_ID
 from .package import Package
 
 BUCKET = "arcade-packages"
 MAX_UPLOAD = 40 * 1024 * 1024
 MAX_UNPACKED = 160 * 1024 * 1024
+FRAME_RATES = {0, 60, 100, 144, 240}
+DIGEST = re.compile(r"^[0-9a-f]{64}$")
+HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+# Unpacked versions kept on local disk at once; older ones are fetched again when needed.
+CACHED_VERSIONS = 3
+
+
+def check_games(bundle: Package) -> None:
+    games = bundle.games
+    if not isinstance(games, dict) or not 1 <= len(games) <= 32:
+        raise ValueError("A game package lists between 1 and 32 games")
+    for game_id, game in games.items():
+        if not isinstance(game_id, str) or not GAME_ID.match(game_id) or not isinstance(game, dict):
+            raise ValueError("Invalid game entry")
+        title = game.get("title")
+        if not isinstance(title, str) or not 1 <= len(title) <= 80:
+            raise ValueError("Each game needs a title")
+        if game.get("entry") not in bundle.manifest["assets"]:
+            raise ValueError("Missing game entry")
+        rates = game.get("frame_rates")
+        if not isinstance(rates, list) or 0 not in rates or not set(rates) <= FRAME_RATES:
+            raise ValueError("Invalid game frame rates")
+        callbacks = game.get("callbacks")
+        if not isinstance(callbacks, dict) or any(
+                not isinstance(name, str) or not re.fullmatch(r"js_[A-Za-z0-9_]{1,60}", name)
+                or kind not in {"result", "error", "ignore"} for name, kind in callbacks.items()):
+            raise ValueError("Invalid game callbacks")
 
 
 def unpack(content: bytes, destination: Path) -> Package:
@@ -44,14 +79,19 @@ def unpack(content: bytes, destination: Path) -> Package:
                 shutil.copyfileobj(source, output)
     if not (destination / "manifest.json").is_file():
         raise ValueError("Missing package manifest")
-    bundle = Package(destination)
+    bundle = Package(destination, hashlib.sha256(content).hexdigest())
     manifest = bundle.manifest
     if not isinstance(manifest, dict):
         raise ValueError("Invalid package manifest")
-    if not isinstance(manifest.get("origins"), dict) or not isinstance(manifest.get("callbacks"), dict):
+    if not isinstance(manifest.get("origins"), dict):
         raise ValueError("Missing compatibility configuration")
-    if not isinstance(manifest.get("assets"), dict) or manifest.get("entry") not in manifest["assets"]:
-        raise ValueError("Missing game entry")
+    hosts = manifest.get("api_hosts", [])
+    if not isinstance(hosts, list) or len(hosts) > 16 or any(
+            not isinstance(host, str) or not HOSTNAME.fullmatch(host) for host in hosts):
+        raise ValueError("Invalid game API hosts")
+    if not isinstance(manifest.get("assets"), dict):
+        raise ValueError("Missing game assets")
+    check_games(bundle)
     if not isinstance(manifest.get("wire_key"), str) or not 4 <= len(manifest["wire_key"].encode()) <= 56:
         raise ValueError("Invalid game compatibility key")
     if not (destination / "player/ruffle.js").is_file():
@@ -60,12 +100,18 @@ def unpack(content: bytes, destination: Path) -> Package:
         if not isinstance(entry, dict):
             raise ValueError("Invalid asset entry")
         digest = entry.get("file", "")
-        if not re.fullmatch("[0-9a-f]{64}", digest):
+        if not DIGEST.fullmatch(digest):
             raise ValueError("Invalid asset digest")
         found = bundle.file(key)
         if not found or hashlib.sha256(found[0].read_bytes()).hexdigest() != digest:
             raise ValueError("Game asset is missing or damaged")
     return bundle
+
+
+def summary(bundle: Package) -> list[dict]:
+    """Catalog entries: what a page needs to list and launch each game."""
+    return [{"id": game_id, "title": game["title"], "frame_rates": game["frame_rates"]}
+            for game_id, game in bundle.games.items()]
 
 
 class PackageStore:
@@ -75,25 +121,48 @@ class PackageStore:
         self.lock = threading.RLock()
         self.active = None
         self.checked_at = 0.0
-        self.loaded = {}
+        self.loaded: OrderedDict[str, Package] = OrderedDict()
 
     def installed(self) -> bool:
-        return bool(self.client.table("arcade_package").select("digest").eq("singleton", True).limit(1).execute().data)
+        return self.active_digest() is not None
 
-    def current(self) -> Package | None:
+    def active_digest(self) -> str | None:
         with self.lock:
             if time.monotonic() - self.checked_at > 5:
                 rows = self.client.table("arcade_package").select("digest").eq("singleton", True).limit(1).execute().data
                 self.active = rows[0]["digest"] if rows else None
                 self.checked_at = time.monotonic()
-            if not self.active:
+            return self.active
+
+    def current(self) -> Package | None:
+        digest = self.active_digest()
+        return self.version(digest) if digest else None
+
+    def version(self, digest: str) -> Package | None:
+        """A published version by digest, whether or not it is still active."""
+        if not DIGEST.fullmatch(digest or ""):
+            return None
+        with self.lock:
+            if digest in self.loaded:
+                self.loaded.move_to_end(digest)
+                return self.loaded[digest]
+            known = digest == self.active or self.client.table("arcade_package_versions").select("digest") \
+                .eq("digest", digest).limit(1).execute().data
+            if not known:
                 return None
-            if self.active not in self.loaded:
-                content = self.client.storage.from_(BUCKET).download(self.active + ".tar.gz")
-                if hashlib.sha256(content).hexdigest() != self.active:
-                    raise ValueError("Stored game package is damaged")
-                self.loaded[self.active] = self.prepare(content)
-            return self.loaded[self.active]
+            content = self.client.storage.from_(BUCKET).download(digest + ".tar.gz")
+            if hashlib.sha256(content).hexdigest() != digest:
+                raise ValueError("Stored game package is damaged")
+            return self.keep(self.prepare(content))
+
+    def keep(self, bundle: Package) -> Package:
+        self.loaded[bundle.digest] = bundle
+        self.loaded.move_to_end(bundle.digest)
+        while len(self.loaded) > CACHED_VERSIONS:
+            _, old = self.loaded.popitem(last=False)
+            # A request still reading the old directory gets a 404 and the page retries.
+            shutil.rmtree(old.root, ignore_errors=True)
+        return bundle
 
     def prepare(self, content: bytes) -> Package:
         directory = Path(tempfile.mkdtemp(dir=self.cache.name))
@@ -103,17 +172,32 @@ class PackageStore:
             shutil.rmtree(directory)
             raise
 
-    def install(self, content: bytes, user_id: str) -> None:
+    def publish(self, content: bytes, user_id: str) -> dict:
+        """Validate, store, record and activate one package archive.
+
+        The caller is the authenticated publisher; nothing in the archive decides
+        who published it or who may play it.
+        """
         with self.lock:
-            bundle = self.prepare(content)
             digest = hashlib.sha256(content).hexdigest()
-            # Activate only after the complete archive was validated and uploaded.
-            self.client.storage.from_(BUCKET).upload(digest + ".tar.gz", content, file_options={
-                "content-type": "application/gzip", "upsert": "true",
-            })
+            bundle = self.loaded.get(digest) or self.prepare(content)
+            existing = self.client.table("arcade_package_versions").select("digest") \
+                .eq("digest", digest).limit(1).execute().data
+            if not existing:
+                self.client.storage.from_(BUCKET).upload(digest + ".tar.gz", content, file_options={
+                    "content-type": "application/gzip", "upsert": "true",
+                })
+                now = datetime.now(timezone.utc).isoformat()
+                self.client.table("arcade_package_versions").upsert({
+                    "digest": digest, "games": summary(bundle), "size": len(content),
+                    "manifest_version": int(bundle.manifest.get("version", 2)),
+                    "published_by": user_id, "published_at": now,
+                }, on_conflict="digest", ignore_duplicates=True).execute()
+            # Activation is the only step that changes what new launches get.
             self.client.table("arcade_package").upsert({
                 "singleton": True, "digest": digest, "installed_by": user_id,
                 "installed_at": datetime.now(timezone.utc).isoformat(),
             }).execute()
-            self.loaded[digest] = bundle
+            self.keep(bundle)
             self.active, self.checked_at = digest, time.monotonic()
+            return {"version": digest, "games": summary(bundle), "created": not existing}
