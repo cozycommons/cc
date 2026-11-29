@@ -13,11 +13,13 @@ let finished = false;
 // action. The launch carries the resolved bindings (backend/arcade/controls.py).
 // Registered before Ruffle loads so the capture listener runs first.
 //
-// Every key is also held down for at least minHoldMs. Movies that read held
-// keys once per frame never see a tap that goes down and up between two frames,
-// and analog boards with Rapid Trigger send taps that short (9 ms hard drops
-// measured on an EC board, under one 16.7 ms frame at 60 fps). Holding back the
-// keyup until a frame has certainly passed makes such a tap count once.
+// Every key is also held down for at least minHoldMs. Sprint's engine turns key
+// events into on/off flags and reads them only in its fixed 20 ms logic ticks,
+// which run inside frames; a keyup before the next tick erases the keydown.
+// Analog boards with Rapid
+// Trigger send hard drops as short as 6 ms, and at 60 fps about half of 9 ms
+// taps were lost in a model of that loop. Holding back the keyup until a tick
+// has certainly run makes such a tap count once.
 const bindInput = ({targets, keys, buttons}, minHoldMs) => {
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
   const held = {}; // action -> number of extra inputs holding it
@@ -106,9 +108,10 @@ addEventListener('message', async event => {
   started = true; commons = event.origin;
   const {launch, settings} = event.data;
   try {
-    // One movie frame plus half a frame for timer jitter; 0 means the movie's own
-    // rate, which is unknown here, so assume Flash's slowest common rate, 24 fps.
-    bindInput(launch.input, 1.5 * 1000 / (launch.frame_rate || 24));
+    // Frames that run a 20 ms tick are at most one tick plus one frame apart;
+    // 2 ms covers timer jitter. 0 means the movie's own rate, unknown here, so
+    // assume Flash's slowest common rate, 24 fps (Sprint's own is 30).
+    bindInput(launch.input, 20 + 1000 / (launch.frame_rate || 24) + 2);
     const player = window.RufflePlayer.newest().createPlayer();
     const base = new URL('.', location.href).href.replace(/\/$/, '');
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.

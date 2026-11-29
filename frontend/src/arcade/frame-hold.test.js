@@ -10,7 +10,7 @@ const source = readFileSync(resolve(process.cwd(), '../backend/arcade/frame.js')
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
-it('holds a tap shorter than a movie frame until one frame has passed', async () => {
+it('holds a short tap until a 20 ms game tick and a frame have passed', async () => {
   document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
   const host = document.createElement('div');
   const inner = document.createElement('div');
@@ -19,7 +19,7 @@ it('holds a tap shorter than a movie frame until one frame has passed', async ()
   const loaded = vi.fn(async () => {});
   window.RufflePlayer = {newest: () => ({createPlayer: () => Object.assign(host, {ruffle: () => ({load: loaded})})})};
   new Function(source)();
-  // 60 fps: keys stay down at least 25 ms (1.5 frames).
+  // 60 fps: keys stay down at least 38.7 ms (20 ms tick + 16.7 ms frame + 2 ms).
   const launch = {entry: 'game.swf', session: 's', origins: {}, callbacks: {}, frame_rate: 60,
     input: {targets: {left: {code: 'ArrowLeft', key: 'ArrowLeft', key_code: 37}}, keys: {KeyJ: 'left'}, buttons: {}}};
   window.dispatchEvent(new MessageEvent('message', {source: window, origin: 'http://localhost:8080',
@@ -31,7 +31,7 @@ it('holds a tap shorter than a movie frame until one frame has passed', async ()
   const key = (type, code, keyCode) => inner.dispatchEvent(new KeyboardEvent(type, {code, key: code, keyCode,
     detail: 1, bubbles: true, cancelable: true, composed: true}));
 
-  // The game's own key: a 0 ms tap reaches the game as a down, then an up 25 ms later.
+  // The game's own key: a 0 ms tap reaches the game as a down, then an up 38.7 ms later.
   key('keydown', 'Space', 32); key('keyup', 'Space', 32);
   expect(seen).toEqual([['keydown', 'Space', 32]]);
   await vi.waitFor(() => expect(seen).toEqual([['keydown', 'Space', 32], ['keyup', 'Space', 32]]));
@@ -40,7 +40,7 @@ it('holds a tap shorter than a movie frame until one frame has passed', async ()
   seen.length = 0;
   key('keydown', 'Space', 32); key('keyup', 'Space', 32); key('keydown', 'Space', 32);
   expect(seen).toEqual([['keydown', 'Space', 32], ['keyup', 'Space', 32], ['keydown', 'Space', 32]]);
-  await sleep(40); key('keyup', 'Space', 32);
+  await sleep(60); key('keyup', 'Space', 32);
   expect(seen.at(-1)).toEqual(['keyup', 'Space', 32]); // held longer than a frame: no delay
 
   // A bound key is held the same way before its game key goes up.

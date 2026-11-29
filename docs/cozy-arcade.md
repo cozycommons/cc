@@ -42,12 +42,17 @@ API each animation frame the same way; the left stick doubles as the d-pad. A
 bound key that is already one of the game's own keys is skipped, so the game's
 keys always work. Game handling such as Sprint DAS/ARR stays in the adapter.
 
-Every key, bound or the game's own, stays down for at least 1.5 movie frames
-(25 ms at 60 fps; 62 ms when the frame rate setting is 0, assuming 24 fps). A
-movie that reads held keys once per frame misses a tap that goes down and up
-between frames, and analog keyboards with Rapid Trigger send hard drops as
-short as 9 ms. The frame holds back such a keyup and replays it once the time
-has passed; a new press of the same key sends the held-back keyup first.
+Every key, bound or the game's own, stays down for at least one 20 ms logic
+tick plus one frame plus 2 ms (38.7 ms at 60 fps, 26.2 ms at 240; 63.7 ms when
+the frame rate setting is 0, assuming 24 fps). Sprint's engine records key
+events as on/off flags and reads them only in fixed 20 ms ticks that run inside
+frames, so a keyup before the next tick erases the press. Analog keyboards with
+Rapid Trigger send hard drops as short as 6 ms; in a model of that loop at
+60 fps, 55% of 9 ms taps and 20% of 16 ms taps were lost, and higher frame
+rates barely helped because the tick stays 20 ms. The frame holds back such a
+keyup and replays it once the time has passed; a new press of the same key
+sends the held-back keyup first. Auto-shift starts at 120 ms at the earliest,
+so the longer hold never triggers it.
 
 ## Player origin
 
