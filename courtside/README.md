@@ -13,8 +13,8 @@ harness, then where naive models broke and the measured fix, then the outputs an
 4. **Matchup Monte Carlo**: win probabilities scored against a normal baseline.
 5. **Matchup calibration**: availability and streaming in the expected margin.
 6. **Realized mean**: shrinking ESPN projections toward games actually played.
-7. **OUT with no return date** (this part): play rates by games already missed.
-8. A stopping rule for absent players.
+7. **OUT with no return date**: play rates by games already missed.
+8. **Absent players** (this part): a stopping rule for holding a player away from his team.
 9. Every experiment, including the failures.
 10. Season Monte Carlo.
 11. Player values and verdicts.
