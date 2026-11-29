@@ -30,15 +30,23 @@ version's bytes. A game call on another version's root is refused (409). The
 unversioned `/arcade/player`, `/arcade/assets` and `/arcade/compat/api` routes
 remain for frames launched before versioning and serve the active version.
 Superseded versions stay in Storage; the server keeps the three most recently
-used unpacked and fetches older ones again on demand. No cache headers are set
-yet: grants and private caching for versioned assets are bead arcade-1nv.20.
+used unpacked and fetches older ones again on demand, and loads the active one
+in a startup thread. Files under a version root are immutable, so they are sent
+with `Cache-Control: private, max-age=21600, immutable`; a later launch of the
+same version downloads nothing but its game API calls. The vendored runtime's
+`.wasm` and `.js` are gzipped once when a version loads and sent compressed to
+browsers that accept it. The unversioned routes stay uncached. Access grants
+for versioned URLs are bead arcade-1nv.20. Measurements, the data model and the
+remaining bottlenecks are in `docs/cozy-arcade-data-model.md`.
 
 Runs record their game. `GET /arcade/runs?game=` and
 `GET /arcade/controls?game=` are per game, and history reads a generated
 `has_record` column instead of the replay XML. Each game's start reply carries
-its standing from that player's recorded runs: Sprint's best 40-line time,
-Marathon's best score and level, and Battle's rank and stars from the latest
-Battle record (Battle promotes and demotes itself and reports the result).
+the player's standing from `arcade_standings` (migration 0098), which
+`arcade_save_run` updates in the same transaction as a run's first record:
+Sprint's best 40-line time, Marathon's best score and level, and Battle's rank
+and stars from the latest Battle record (Battle promotes and demotes itself and
+reports the result). Runs keep their history when their session is deleted.
 
 ## Runtime boundary
 
