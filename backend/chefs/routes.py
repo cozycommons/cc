@@ -1,0 +1,104 @@
+"""/chefs: Cozy Chefs, the kitchen planners beyond the sous vide bath.
+
+/chefs/roast plans a steak or roast in the oven (chefs.roast). A plan runs a
+few dozen heat solves, a fraction of a second, so inputs are rounded to steps a
+cook can measure and plans are cached per process, as /sousvide/plan does.
+"""
+from dataclasses import replace
+from functools import lru_cache
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from sousvide import model
+
+from . import roast
+
+router = APIRouter()
+
+Shape = Literal['slab', 'cylinder']
+
+
+def meat(shape: str, thickness_mm: float, start_c: float, width_mm: float | None, length_mm: float | None,
+         weight_g: float | None, alpha: float | None) -> model.Steak:
+    physics = model.Physics()
+    if alpha:
+        physics = replace(physics, diffusivity=alpha * 1e-7)
+    return model.sized(model.Steak(thickness_mm, shape, start_c, width_mm, length_mm, physics), weight_g)
+
+
+def oven_h(fan: bool, h: float | None) -> float:
+    return h or roast.H_OVEN['fan' if fan else 'still']
+
+
+def rounded(value: float | None, step: float) -> float | None:
+    return None if value is None else round(value / step) * step
+
+
+@lru_cache(maxsize=256)
+def cached_plan(method: str, shape: str, thickness_mm: float, start_c: float, target_c: float, oven_c: float,
+                h: float, width_mm: float | None, length_mm: float | None, weight_g: float | None,
+                alpha: float | None) -> dict:
+    steak = meat(shape, thickness_mm, start_c, width_mm, length_mm, weight_g, alpha)
+    out = roast.plan(steak, method, roast.Oven(oven_c, h), target_c)
+    out['steak'] = {'width_mm': steak.width_mm and round(steak.width_mm),
+                    'length_mm': steak.length_mm and round(steak.length_mm), 'h': h}
+    return out
+
+
+@router.get('/roast/plan')
+def roast_plan(
+    method: roast.Method = 'reverse_sear',
+    shape: Shape = 'slab',
+    thickness_mm: float = Query(38, ge=10, le=200, description="A steak's thickness, or a roast's diameter"),
+    start_c: float = Query(4, ge=0, le=30),
+    target_c: float = Query(54.5, ge=45, le=roast.MAX_TARGET_C, description='The core after the rest'),
+    oven_c: float = Query(121, ge=80, le=260),
+    fan: bool = False,
+    h: float | None = Query(None, ge=roast.H_RANGE[0], le=roast.H_RANGE[1],
+                            description='This oven, from /chefs/roast/tune; overrides fan'),
+    width_mm: float | None = Query(None, ge=20, le=400),
+    length_mm: float | None = Query(None, ge=20, le=600),
+    weight_g: float | None = Query(None, ge=100, le=10000),
+    alpha: float | None = Query(None, ge=0.6, le=2.5, description='Diffusivity in 1e-7 m^2/s, from /sousvide/tune'),
+):
+    return cached_plan(method, shape, round(thickness_mm), round(start_c * 2) / 2, round(target_c * 2) / 2,
+                       round(oven_c), round(oven_h(fan, h), 1), rounded(width_mm, 5), rounded(length_mm, 5),
+                       rounded(weight_g, 10), rounded(alpha, 0.01))
+
+
+class OvenCook(BaseModel):
+    """One roast with the probe in from the start: the meat as measured, the oven, the readings."""
+    shape: Shape = 'slab'
+    thickness_mm: float = Field(ge=10, le=200)
+    start_c: float = Field(ge=0, le=30)
+    width_mm: float | None = Field(None, ge=20, le=400)
+    length_mm: float | None = Field(None, ge=20, le=600)
+    weight_g: float | None = Field(None, ge=100, le=10000)
+    oven_c: float = Field(ge=80, le=260)
+    # (minutes in the oven, core C), oven time only: the sear and rest are not the oven's.
+    readings: list[tuple[float, float]] = Field(min_length=3, max_length=200)
+
+
+class OvenHistory(BaseModel):
+    # One oven, one fan setting. Ten cooks of up to 200 readings bound the fit to seconds.
+    cooks: list[OvenCook] = Field(min_length=1, max_length=10)
+    fan: bool = False
+    alpha: float | None = Field(None, ge=0.6, le=2.5)
+
+
+@router.post('/roast/tune')
+def roast_tune(history: OvenHistory):
+    """Fit this oven's coefficient to its logged cooks. Pass the result to /chefs/roast/plan as h."""
+    logs = []
+    for cook in history.cooks:
+        if any(not 0 <= minute <= 12 * 60 or not -5 <= core <= 100 for minute, core in cook.readings):
+            raise HTTPException(422, 'Readings must be within 0 to 720 minutes and -5 to 100 C.')
+        cores = [core for _, core in cook.readings]
+        if max(cores) - min(cores) < 5:
+            raise HTTPException(422, 'The core has to rise at least 5 C in each cook to fit anything.')
+        steak = meat(cook.shape, cook.thickness_mm, cook.start_c, cook.width_mm, cook.length_mm, cook.weight_g,
+                     history.alpha)
+        logs.append(roast.OvenLog(steak, cook.oven_c, cook.readings))
+    return roast.fit_oven(logs, oven_h(history.fan, None))

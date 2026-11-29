@@ -74,9 +74,11 @@ class SelectionTests(unittest.TestCase):
         for project in ci.FRONTEND_PROJECTS:
             with self.subTest(project=project):
                 plan = ci.select([f"frontend/src/{project}/App.jsx"], TEST_FILES)
-                self.assertEqual(plan["frontend_projects"], [project])
+                selected = sorted([project, *ci.DEPENDENTS.get(project, ())])
+                self.assertEqual(plan["frontend_projects"], selected)
                 self.assertEqual(plan["frontend_files"], sorted([
-                    "nginx.test.js", "src/App.test.jsx", "src/contexts/Auth.test.jsx", f"src/{project}/App.test.jsx",
+                    "nginx.test.js", "src/App.test.jsx", "src/contexts/Auth.test.jsx",
+                    *(f"src/{p}/App.test.jsx" for p in selected),
                 ]))
                 self.assertTrue(plan["crowdset-container"])
                 self.assertFalse(plan["crowdset"])
@@ -87,9 +89,11 @@ class SelectionTests(unittest.TestCase):
             directory = "ig_logger/sinks/beli" if project == "beli" else project
             with self.subTest(project=project):
                 plan = ci.select([f"backend/{directory}/logic.py"], TEST_FILES)
-                self.assertEqual(plan["backend_projects"], [project])
+                selected = sorted([project, *ci.DEPENDENTS.get(project, ())])
+                self.assertEqual(plan["backend_projects"], selected)
                 expected = [
-                    f"backend/tests/test_{project}.py", "backend/tests/test_migration_runner.py", "backend/tests/test_service_health.py",
+                    *(f"backend/tests/test_{p}.py" for p in selected),
+                    "backend/tests/test_migration_runner.py", "backend/tests/test_service_health.py",
                 ]
                 if project == "floor_planner":
                     expected.append("backend/tests/test_floor_planner_integration.py")
