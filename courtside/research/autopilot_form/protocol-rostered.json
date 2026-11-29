@@ -1,0 +1,34 @@
+{
+  "id": "rostered-realized-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-17",
+  "owner_ask": "Owner 2026-11-17: \"Is there also something that I'm missing about name value? I'm thinking about klay Thompson\", then \"Go\" on testing the realized shrink for rostered players before any change.",
+  "question": "For rostered players, does shrinking our per-game value toward the player's realized FPTS per played game this season, (sum + 10 x V) / (n + 10), predict his next played game better than the value we use today? Is the gain larger for big names (high ESPN projections)?",
+  "new_reason": "fa-realized-v1 (owner early promotion tonight) covers free agents only. trade-value-v1 (11-12) tested realized blends for trade our-price on 41 players at one date (next-five MAE) and failed; star-calibration-v1 (11-12, reused) found autopilot's minutes-trend value nearly unbiased for stars while ESPN ran +4.4. This tests the specific S10 rule on every rostered player-game frozen 11-04..11-17, against both the lineup's basis and autopilot's, with squared error (the loss for a mean).",
+  "data": "Production minutes_trend_forecasts (pregame freezes per player-game; fields baseline = ESPN season projection average, baseline_if_play = baseline x shared shrink, mean_if_play = autopilot's minutes-trend value), breakout_games (settled box lines), breakout_forecasts (league scoring). Read once into memory; no network.",
+  "rows": "availability ONTEAM at capture, injury_at_capture ACTIVE or DAY_TO_DAY, one row per (player, event): the latest capture before tipoff. Outcome: that event's box line with dnp false and every scoring stat present (if-play predictions are scored on played games only; DNPs and missing lines excluded and counted).",
+  "as_of": "History for the shrink: played box lines with tip < capture and observed_at <= capture (dnp false, every scoring stat present).",
+  "values": {
+    "B0 (primary baseline)": "baseline_if_play: ESPN x shared shrink, the per-game mean the lineup's start values and matchup v2 start from.",
+    "C0": "(sum of realized FPTS over n played games + 10 x B0) / (n + 10).",
+    "B1 (secondary baseline)": "mean_if_play: autopilot's minutes-trend value.",
+    "C1": "(sum + 10 x B1) / (n + 10)."
+  },
+  "primary_metric": "Mean squared error per played game, C0 minus B0 (negative = C0 better).",
+  "secondary_metrics": [
+    "C1 minus B1, same metric",
+    "bias (prediction minus actual) of B0, C0, B1, C1",
+    "by ESPN tier (baseline < 20, 20-30, 30-40, >= 40): the MSE difference and bias in each (descriptive; the name-value question)",
+    "RMSE of each value"
+  ],
+  "inference": "Player-cluster bootstrap (resample players with replacement), 10,000 resamples, seed 1118, of the mean MSE difference. One-sided p = share of resamples >= 0.",
+  "bar": "C0 passes when its mean MSE difference < 0 and p < .05. Useful size: RMSE at least 0.25 FPTS lower (momentum-v1's useful bar). C1 vs B1 is reported, not gated. Tier rows are descriptive.",
+  "split": "One look. The 11-04..11-12 freezes were seen by star-calibration-v1 (look 1) and feed the minutes-trend tripwire: reused, weaker evidence. Label: rostered-freezes 2027 look 2.",
+  "limits": [
+    "Per-game accuracy, not decisions: a pass says the number is better, not that start or trade choices improve.",
+    "13 days, roughly 150 rostered players; one game is noisy (per-game SD around 10), so only a sizeable gain can show.",
+    "If-play only: availability is modelled separately and unchanged."
+  ],
+  "decision_use": "Evidence only. A pass is put to the owner as separate promotions per surface: (1) autopilot's rostered values (hold bar, drops), (2) the lineup's start values via forecast_model (which reaches matchup v2.2 and its odds, so it lists every forecast it touches), (3) trade our-price and the trade lens. A non-pass changes nothing.",
+  "budget": "One scoring run. No change to k, rows, values or metrics after scoring; a retry needs a new protocol id."
+}

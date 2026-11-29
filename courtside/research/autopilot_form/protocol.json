@@ -1,0 +1,39 @@
+{
+  "id": "autopilot-fa-realized-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-17",
+  "owner_ask": "Owner 2026-11-17 after Scoot Henderson (autopilot add, valued 18.3/g, averaging 8.5/g in 13 games) scored 12: \"Should we have done something else? Let's adjust and backtest\".",
+  "question": "Does valuing free agents on ESPN's corrected projection shrunk toward their realized points per played game pick better adds than autopilot's current value (ESPN season projection minus one league-wide free-agent bias), on this league's saved free-agent pools and realized box scores?",
+  "new_reason": "form-v1's FA replay (11-05) scored next-game MAE over every free agent on four capture days and ended inconclusive, with 'a new frozen prospective test, not another blend search' as its next step. This is not a blend search: S10 is the in-season rule every league-sim autopilot study already assumed (projections.py INSEASON_PRIOR_GAMES = 10), so the live bot and the validated bot differ, and R5 is box-form v2 D's passing form rule. The question is the add decision (top picks of the real pool), the baseline is autopilot's own corrected value, and there are 13 decision days instead of 4.",
+  "data": "Production courtside.sqlite3 read once into memory: free_agent_snapshots (pool rows with ESPN projection, status, injury, team; 2026-11-01 onward), breakout_games (settled box lines), season_schedules (latest capture: team ids per ET day), breakout_forecasts (league scoring). No network.",
+  "decision_days": "Each scoring_date 2026-11-01 .. 2026-11-13 with a snapshot. The earliest capture for that scoring_date is the decision moment T.",
+  "eligible": "Pool rows with status FREEAGENT, injury ACTIVE, ESPN projection > 0 (autopilot's own filter in fa_bias and market.eligible_add), whose team plays at least once in the window and who has at least one box line (played or DNP) in the window (otherwise box coverage is unknown: excluded and counted).",
+  "as_of": "Only box lines with tip < T and observed_at <= T are history. fa_bias is autopilot.fa_bias(db, account, season, T, scoring) itself.",
+  "values": {
+    "E (baseline)": "ESPN projection - fa_bias(T).bias: autopilot's corrected free-agent value before minutes-trend, pundit and fraud factors (not reproduced as-of; see limits).",
+    "S10": "(sum of realized FPTS over n played games + 10 x E) / (n + 10). n = 0 gives E.",
+    "R5": "Mean FPTS of the last 5 played games when at least 3 played and the latest within 15 days of T; otherwise E."
+  },
+  "outcome": "Realized FPTS per team game over the window: sum of box FPTS on the player's team's game days in the window (a DNP or a missing line on a team game day is 0) divided by the team's games in the window. Team = the pool row's team at T. Day = ET date of tip; schedule days are ET dates.",
+  "windows": {
+    "primary": "4 days D .. D+3 (autopilot streams hold 1-4 days)",
+    "secondary": "7 days D .. D+6, decision days 2026-11-01 .. 2026-11-10"
+  },
+  "primary_metric": "For each decision day, mean outcome of each ranker's top 3 eligible free agents minus the baseline's top 3 (ties broken by player id). Mean over days.",
+  "secondary_metrics": [
+    "top-1 pick difference, same windows",
+    "level bias of each ranker's top 3: mean (value - realized FPTS per played game in the window), the error that inflates autopilot's +5 minimum-gain bar",
+    "MAE per played game over all eligible rows (descriptive; the 11-05 study's metric)",
+    "Scoot Henderson and Jalen Green values under E, S10 and R5 at 2026-11-17T15:41Z (autopilot's swap run): descriptive, not scored"
+  ],
+  "inference": "Moving-block bootstrap over decision days in calendar order, block length 4 days, 10,000 resamples, seed 1117, of the mean daily primary difference. One-sided p = share of resamples <= 0. Holm over the 2 candidates: the smaller p must be < .025, the other < .05.",
+  "bar": "A candidate passes when its primary mean difference > 0, its Holm-adjusted one-sided bootstrap p clears, AND its 7-day secondary difference has the same sign. Useful size: +1.0 FPTS per team game. Otherwise 'not shown' (13 days is small), or 'worse' when the mirror test (share of resamples >= 0) clears at the same level.",
+  "split": "One look. The 4 capture days 11-01 .. 11-04 were seen by the 11-05 form-v1 replay (next-game MAE): reused for those days. fa_bias already reads these pools. Label: fa-pool 2027 look 1, partly reused.",
+  "limits": [
+    "Autopilot's live value also applies minutes-trend-v1.1, pundit and fraud factors and ranks by matchup credited starts in add-path; this replay ranks per-game value only, so it tests the per-game input, not the whole planner.",
+    "No snipes: a top pick may have been taken by a rival before we could add him.",
+    "13 overlapping decision days in one season; inference is weak by design. A pass is evidence to switch the input; a non-pass changes nothing."
+  ],
+  "decision_use": "Owner ask: 'adjust and backtest'. If a candidate passes, the one with the larger primary mean is built into autopilot's free-agent value (adds and the planner's free-agent prices) as an owner-switchable term, default on, with an off switch restoring E exactly; rostered players' values are unchanged in this step (untested here). The live config change restarts readiness-v2's count. If none passes, autopilot stays on E and the result is recorded.",
+  "budget": "One scoring run. No candidate, k, window, eligibility or metric change after scoring; a retry needs a new protocol id."
+}
