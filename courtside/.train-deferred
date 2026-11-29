@@ -1,2 +1,3 @@
 tests/test_add_path.py
+tests/test_free_agent_form.py
 tests/test_whatif.py

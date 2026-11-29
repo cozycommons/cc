@@ -13,6 +13,7 @@ from collections import defaultdict
 from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 VERSION = 'pundit-takes-v1'
@@ -929,7 +930,7 @@ def seed_research(db, *, root=RESEARCH, index=None, observed=None):
             if not source.get('published_at'):
                 continue
             take = {'creator': entry['creator'], 'item_key': f"seed:{entry['snapshot']}:{entry['source']}",
-                    'platform': 'tiktok' if 'tiktok.com' in source['url'] else 'youtube', 'url': source['url'],
+                    'platform': 'tiktok' if (urlsplit(source['url']).hostname or '').endswith('tiktok.com') else 'youtube', 'url': source['url'],
                     'published_at': source['published_at'],
                     'observed_at': observed or snapshot.get('as_of') or f"{snapshot.get('observed_on')}T23:59:59+00:00",
                     'video_timestamp': entry.get('at'), 'player_name': entry['player'],
