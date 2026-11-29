@@ -73,7 +73,7 @@ These shapes are proposals for the beads that need them, not migrations yet.
 - **Library (arcade-1nv.10).** `arcade_games(id uuid, slug, owner_id,
   title, visibility, adapter, version_digest, entry, frame_rates,
   callbacks)`. A game points into a package version, and several games may
-  share one version, as the three Notris modes do. Publishing a v3 manifest
+  share one version, as Sprint, Marathon and Battle do. Publishing a v3 manifest
   upserts its games. `arcade_package` then becomes the default featured
   version rather than the only one. Runs, standings, sessions and controls
   reference `arcade_games.id`, so two owners' slugs never collide. Ownership
