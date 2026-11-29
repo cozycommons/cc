@@ -1,0 +1,12 @@
+{
+  "day": "2026-11-14",
+  "seed": 0,
+  "counts": {"0": 1, "11": 1, "12": 2, "13": 1},
+  "tips": {"1": "2026-11-14T19:00:00-08:00"},
+  "roster": [
+    {"id": 1, "team": 1, "slot": 0, "eligible": [0, 11, 12], "injury": "ACTIVE", "projection": 40},
+    {"id": 2, "team": 1, "slot": 11, "eligible": [0, 11, 12, 13], "injury": "DAY_TO_DAY", "projection": 30, "espn_day": 34},
+    {"id": 3, "team": 1, "slot": 12, "eligible": [0, 11, 12], "injury": "ACTIVE", "projection": 22, "espn_day": 22}
+  ],
+  "events": []
+}
