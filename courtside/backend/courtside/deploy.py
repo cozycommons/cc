@@ -51,16 +51,26 @@ def command(args, cwd, *, timeout=120):
     return result.stdout.strip()
 
 
+AT_FDCWD = -100
+
+
 def exchange_dist(staged, dist):
-    """renamex_np(RENAME_SWAP) atomically exchanges two nonempty directories on macOS."""
+    """Atomically exchange two nonempty directories: renamex_np(RENAME_SWAP) on macOS, renameat2(RENAME_EXCHANGE)
+    on Linux."""
     if not dist.exists():
         os.replace(staged, dist)
         return
     libc = ctypes.CDLL(None, use_errno=True)
-    rename = libc.renamex_np
-    rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    if rename(os.fsencode(staged), os.fsencode(dist), 2):
+    old, new = os.fsencode(staged), os.fsencode(dist)
+    if sys.platform == 'darwin':
+        rename = libc.renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        failed = rename(old, new, 2)
+    else:
+        rename = libc.renameat2
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        failed = rename(AT_FDCWD, old, AT_FDCWD, new, 2)
+    if failed:
         raise OSError(ctypes.get_errno(), 'Atomic dist exchange failed')
 
 
