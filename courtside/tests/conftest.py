@@ -55,3 +55,10 @@ def legacy_autopilot_scenarios(request, monkeypatch):
     from courtside import autopilot
     monkeypatch.setitem(autopilot.DEFAULTS, 'observed', 'off')
     monkeypatch.setitem(autopilot.DEFAULTS, 'stream_worth', 'off')
+
+
+@pytest.fixture(autouse=True)
+def offline_player_notes(monkeypatch):
+    """whatif's RotoWire notes stay offline; tests that need one stub player_notes.fetch."""
+    from courtside import player_notes
+    monkeypatch.setattr(player_notes, 'fetch', lambda pid: None)

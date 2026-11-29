@@ -27,12 +27,16 @@ TRADE_VALUE = 1.5  # FPTS/g past par: value-read's fair-price band.
 HOT_SHARE, HOT_POINTS, FORM_DAYS, RIVAL_FORM = .20, 3.0, 15, 25.0
 PACIFIC = ZoneInfo('America/Los_Angeles')
 BLOCKED, CAUTION, OK = 'blocked', 'caution', 'ok'
+# An add's recent form is trusted only from the role he still holds: the context check reads his last
+# CONTEXT_GAMES team games. Box lines land the morning after a game, so an absence row for a game that tipped
+# within UNCOLLECTED_HOURS may only be an uncollected line and is left out.
+CONTEXT_GAMES, UNCOLLECTED_HOURS = 7, 36
 
 
 class Context:
     """The saved evidence a request reads once: fraud watch, news, our drops, role box lines (lazily)."""
 
-    def __init__(self, store, saved, days, live, now=None):
+    def __init__(self, store, saved, days, live, now=None, notes=False):
         from . import autopilot
         self.store, self.saved, self.live = store, saved, live
         if days is None:
@@ -45,6 +49,9 @@ class Context:
         self.news = _news(store.db, self.now)
         self.drops = _our_drops(store, saved, self.now)
         self._role = None
+        self._role_games = {}
+        # RotoWire notes are a network read: on only for callers that ask (whatif), never the server's plan.
+        self._notes = {} if notes else None
         self._pundit_minutes = None
         self._form = None
 
@@ -72,8 +79,23 @@ class Context:
             self._role = role.Live(self.store.db, *account, self.now) if account else False
         if not self._role:
             return None
-        row, _ = self._role.evaluate(pid)
+        row, self._role_games[pid] = self._role.evaluate(pid)
         return row
+
+    def note(self, pid, name=None):
+        """RotoWire's latest note on him (player_notes.note), or None when notes are off or there is none."""
+        if self._notes is None:
+            return None
+        if pid not in self._notes:
+            from . import player_notes
+            self._notes[pid] = player_notes.note(pid, self.now, name)
+        return self._notes[pid]
+
+    def role_games(self, pid):
+        """His team-game lines (absent games as dnp rows) from the role read, or [] without one."""
+        if pid not in self._role_games:
+            self.role(pid)
+        return self._role_games.get(pid) or []
 
 
 def store_account(db):
@@ -104,6 +126,48 @@ def form_rows(db, now):
                     'last5': sum(recent) / len(recent) if recent else None, 'n5': len(recent),
                     'form14': sum(fortnight) / len(fortnight) if fortnight else None}
     return out
+
+
+def context_check(games, now):
+    """Whether an add's recent form comes from the role and health he has now: (level, text) or None.
+
+    Caution when he came off the bench in his latest game after starting 3+ of the 5 before it, missed 2+ of
+    his last CONTEXT_GAMES team games, or played at most 2 games since a run of 2+ straight absences. Starter
+    flags unknown for a game count as neither.
+    """
+    def uncollected(g):
+        tip = g.get('tip')
+        return g.get('dnp') and g.get('observed') is None and tip is not None \
+            and tip >= now - timedelta(hours=UNCOLLECTED_HOURS)
+    recent = [g for g in games if not uncollected(g)][-CONTEXT_GAMES:]
+    if not recent:
+        return None
+    played = [g for g in recent if not g.get('dnp')]
+    missed = len(recent) - len(played)
+    notes, worry = [f"played {len(played)} of last {len(recent)} team games"], False
+    if missed >= 2:
+        worry = True
+    if len(played) >= 2 and played[-1].get('starter') is False \
+            and sum(g.get('starter') is True for g in played[-6:-1]) >= 3:
+        notes.append(f"bench last game after starting {sum(g.get('starter') is True for g in played[-6:-1])} "
+                     f"of the {len(played[-6:-1])} before: recent form is from a role he may have lost")
+        worry = True
+    since = 0
+    for g in reversed(recent):
+        if g.get('dnp'):
+            break
+        since += 1
+    run = 0
+    for g in reversed(recent[:len(recent) - since]):
+        if not g.get('dnp'):
+            break
+        run += 1
+    if run >= 2 and since <= 2:
+        notes.append(f"{since} game{'s' if since != 1 else ''} back from {run} straight absences")
+        worry = True
+    if worry:
+        notes.append('check why before trusting recent form')
+    return (CAUTION if worry else OK), 'form context: ' + ' · '.join(notes)
 
 
 def form_check(f):
@@ -221,6 +285,21 @@ def side(ctx, card, kind, *, start, through):
         worry = (kind == 'add' and trend == 'shrinking') or (kind == 'drop' and trend == 'growing')
         check('role', CAUTION if worry else OK, f"role {role.get('role')}, {trend}" + (f" ({why})" if why else ''))
 
+    if kind == 'add' and hasattr(ctx, 'role_games'):
+        try:
+            context = context_check(ctx.role_games(pid), ctx.now)
+        except Exception:  # Display only: a failed read is no context line, never a failed whatif.
+            context = None
+        if context:
+            check('context', *context)
+
+    written = ctx.note(pid, card.get('name')) if hasattr(ctx, 'note') else None
+    if written:
+        when = written['published'].astimezone(PACIFIC).strftime('%m-%d')
+        tagged = f" [{', '.join(written['tags'])}]" if written['tags'] else ''
+        check('notes', CAUTION if kind == 'add' and written['tags'] else OK,
+              f"RotoWire {when}: {written['headline']}{tagged}")
+
     news = ctx.news.get(pid)
     status = card.get('injury') or 'ACTIVE'
     if news:
@@ -261,8 +340,7 @@ def side(ctx, card, kind, *, start, through):
         for key, label in (('guarded', 'guarded hold'), ('pins_hold', 'hold pin'), ('same_day', 'added today')):
             if pid in ctx.live.get(key, ()):
                 check('protected', BLOCKED, f"{label}: only the owner drops him")
-        # A rival who offered for him values him: trade before cutting (owner 2026-11-22, after Suggs went to
-        # waivers for nothing while Team 11's Winners had offered Braun, Spencer and Bamba for him).
+        # A rival who offered for him values him: trade before cutting.
         from .incoming import LOG_DAYS, offers_for
         try:
             bids = offers_for(ctx.store.db, pid, ctx.now)
