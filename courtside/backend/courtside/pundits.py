@@ -136,6 +136,11 @@ T975 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2
 TABLES = ('pundit_items', 'pundit_attempts', 'pundit_polls', 'pundit_takes', 'pundit_take_scores')
 
 
+def _is_tiktok(url):
+    host = urlsplit(url).hostname or ''
+    return host == 'tiktok.com' or host.endswith('.tiktok.com')
+
+
 def utc(value):
     if isinstance(value, datetime):
         return value.astimezone(timezone.utc)
@@ -930,7 +935,7 @@ def seed_research(db, *, root=RESEARCH, index=None, observed=None):
             if not source.get('published_at'):
                 continue
             take = {'creator': entry['creator'], 'item_key': f"seed:{entry['snapshot']}:{entry['source']}",
-                    'platform': 'tiktok' if (urlsplit(source['url']).hostname or '').endswith('tiktok.com') else 'youtube', 'url': source['url'],
+                    'platform': 'tiktok' if _is_tiktok(source['url']) else 'youtube', 'url': source['url'],
                     'published_at': source['published_at'],
                     'observed_at': observed or snapshot.get('as_of') or f"{snapshot.get('observed_on')}T23:59:59+00:00",
                     'video_timestamp': entry.get('at'), 'player_name': entry['player'],
