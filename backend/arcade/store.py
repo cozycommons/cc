@@ -49,7 +49,6 @@ class Store:
 
     def launch(self, user_id: str, game: str = "sprint", package_digest: str | None = None) -> dict:
         """A six-hour capability for one game, pinned to the package version it launched with."""
-        self.profile(user_id)
         token = secrets.token_urlsafe(32)
         session_id = str(uuid4())
         self.client.table("arcade_sessions").insert({
@@ -96,9 +95,9 @@ class Store:
         return [{"id": row["id"], "game": row["game"], "started_at": row["started_at"], "metrics": row["metrics"],
                  "complete": row["has_record"]} for row in rows]
 
-    def run_metrics(self, user_id: str, game: str) -> list[dict]:
-        """Metrics of the caller's recorded runs of one game, newest first, for its standing."""
-        rows = (self.client.table("arcade_runs").select("metrics").eq("user_id", user_id).eq("game", game)
-                .eq("has_record", True).order("started_at", desc=True).order("id", desc=True)
-                .limit(500).execute().data)
-        return [row["metrics"] for row in rows]
+    def standing(self, user_id: str, game: str) -> dict | None:
+        """The player's standing in one game, kept current by arcade_save_run; None before any record."""
+        rows = (self.client.table("arcade_standings")
+                .select("runs_recorded,best_time_ms,best_score,best_level,rank,half_stars")
+                .eq("user_id", user_id).eq("game", game).limit(1).execute().data)
+        return rows[0] if rows else None

@@ -26,8 +26,8 @@ class Profiles:
     def runs(self, user_id, game=None):
         return []
 
-    def run_metrics(self, user_id, game):
-        return getattr(self, "history", {}).get(game, [])
+    def standing(self, user_id, game):
+        return getattr(self, "standings", {}).get(game)
 
     def launch(self, user_id, game="sprint", package_digest=None):
         self.owner, self.game, self.digest = user_id, game, package_digest
@@ -261,9 +261,9 @@ def test_marathon_and_battle_replies_report_standing_from_saved_runs():
     token = state.launch("alice", "battle", "a" * 64)["token"]
     first = call(game_reply, state, bundle, f"<GameInitBattleRQ><SessionId>{token}</SessionId></GameInitBattleRQ>").body.decode()
     assert "<HalfStars>4</HalfStars><Rank>1</Rank>" in first
-    state.history = {"battle": [{"rank": 3, "half_stars": 6}, {"rank": 2, "half_stars": 1}],
-                     "marathon": [{"score": 900, "level": 4}, {"score": 4000, "level": 7}],
-                     "sprint": [{"lines": 40, "elapsed_ms": 61000}, {"lines": 12, "elapsed_ms": 9000}]}
+    state.standings = {"battle": {"rank": 3, "half_stars": 6},
+                       "marathon": {"best_score": 4000, "best_level": 7},
+                       "sprint": {"best_time_ms": 61000}}
     latest = call(game_reply, state, bundle, f"<GameInitBattleRQ><SessionId>{token}</SessionId></GameInitBattleRQ>").body.decode()
     assert "<HalfStars>6</HalfStars><Rank>3</Rank>" in latest
     # A Battle session cannot answer as another mode.
@@ -331,3 +331,54 @@ def test_controls_describe_each_known_game():
     profile = client.get("/arcade/profile").json()
     assert client.put("/arcade/profile", json={**profile, "controls": {"battle": {"keys": {"jump": "KeyJ"}}}}).status_code == 400
     assert client.get("/arcade/controls?game=Bad Game").status_code == 400
+
+
+def test_only_login_and_settings_read_the_profile():
+    from arcade.routes import game_reply
+    bundle = SimpleNamespace(manifest={"wire_key": "test-package-key"}, digest="a" * 64)
+    state = Profiles()
+    token = state.launch("alice", "sprint", "a" * 64)["token"]
+    reads = []
+    original = state.profile
+    state.profile = lambda user_id: reads.append(user_id) or original(user_id)
+    call(game_reply, state, bundle, f"<GameInitSprintRQ><SessionId>{token}</SessionId></GameInitSprintRQ>")
+    assert reads == []
+    call(game_reply, state, bundle, f"<LoginOpenWebRQ><SessionId>{token}</SessionId></LoginOpenWebRQ>")
+    assert reads == ["alice"]
+
+
+def test_versioned_files_are_cached_privately_and_the_runtime_is_sent_gzipped(tmp_path, monkeypatch):
+    import gzip
+    import json
+    from arcade.package import Package
+    from arcade.package_store import precompress
+    from arcade import routes
+    movie = b"movie bytes"
+    import hashlib
+    digest = hashlib.sha256(movie).hexdigest()
+    (tmp_path / "files").mkdir()
+    (tmp_path / "files" / digest).write_bytes(movie)
+    (tmp_path / "player").mkdir()
+    (tmp_path / "player" / "ruffle.js").write_text("window.RufflePlayer = {};" * 50)
+    (tmp_path / "manifest.json").write_text(json.dumps({"wire_key": "test-package-key", "origins": {}, "entry": "main/m.swf",
+        "callbacks": {}, "frame_rates": [0], "assets": {"main/m.swf": {"file": digest, "content_type": "application/x-shockwave-flash"}}}))
+    bundle = Package(tmp_path)
+    precompress(bundle)
+    monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
+    routes.load_package.cache_clear()
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    client = TestClient(app)
+    root = "/arcade/v/" + bundle.digest
+    player = client.get(root + "/player/ruffle.js", headers={"Accept-Encoding": "gzip"})
+    assert player.headers["content-encoding"] == "gzip"
+    assert player.headers["cache-control"] == "private, max-age=21600, immutable"
+    assert player.text.startswith("window.RufflePlayer")  # the client decoded the gzip body
+    plain = client.get(root + "/player/ruffle.js", headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in plain.headers and plain.headers["vary"] == "Accept-Encoding"
+    assert client.get(root + "/player/ruffle.js.gz").status_code == 404
+    asset = client.get(root + "/assets/main/m.swf")
+    assert asset.content == movie and asset.headers["cache-control"].startswith("private")
+    # The unversioned routes stay uncached; they follow whichever version is active.
+    assert "cache-control" not in client.get("/arcade/assets/main/m.swf").headers
+    routes.load_package.cache_clear()

@@ -84,20 +84,22 @@ def metrics_and_record(root: ET.Element) -> tuple[dict, str]:
     return metrics, ET.tostring(root, encoding="unicode")
 
 
-def standing(game: str, runs: list[dict]) -> str:
-    """The movie's account state for one game, from that player's saved runs (newest first).
+def standing(game: str, row: dict | None) -> str:
+    """The movie's account state for one game, from the player's standing row.
 
-    Battle promotes and demotes itself and reports the result in each record, so
-    the latest Battle record is the standing. Sprint and Marathon show bests.
+    The row is kept by the database as records arrive (migration 0098). Battle
+    promotes and demotes itself and reports the result in each record, so its
+    latest record is the standing. Sprint and Marathon show bests.
     """
+    row = row or {}
     if game == "battle":
-        latest = next((run for run in runs if "rank" in run and "half_stars" in run), FIRST_BATTLE)
-        return f"<HalfStars>{latest['half_stars']}</HalfStars><Rank>{latest['rank']}</Rank>"
+        rank, half_stars = row.get("rank"), row.get("half_stars")
+        if rank is None or half_stars is None:
+            rank, half_stars = FIRST_BATTLE["rank"], FIRST_BATTLE["half_stars"]
+        return f"<HalfStars>{half_stars}</HalfStars><Rank>{rank}</Rank>"
     if game == "marathon":
-        best = max(runs, key=lambda run: run.get("score", 0), default={})
-        return f"<BestScore>{best.get('score', 0)}</BestScore><BestLevel>{best.get('level', 0)}</BestLevel>"
-    times = [run["elapsed_ms"] for run in runs if run.get("lines", 0) >= 40 and "elapsed_ms" in run]
-    return (f"<HalfStars>4</HalfStars><Rank>1</Rank><BestTime>{min(times, default=0)}</BestTime>")
+        return f"<BestScore>{row.get('best_score') or 0}</BestScore><BestLevel>{row.get('best_level') or 0}</BestLevel>"
+    return f"<HalfStars>4</HalfStars><Rank>1</Rank><BestTime>{row.get('best_time_ms') or 0}</BestTime>"
 
 def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str = "PLAYER") -> str:
     command = root.tag
@@ -106,9 +108,10 @@ def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str
     game = session.get("game") or "sprint"
     if game not in INITS:
         raise ValueError("This game has no protocol adapter")
-    profile = store.profile(user_id)
-    settings = set_handling(profile["legacy_settings"], profile["settings"])
+    # Each database read is a network round trip; only login and settings need the profile.
+    profile = store.profile(user_id) if command in {"LoginOpenWebRQ", "UpdateUserOpenWebSettingsRQ"} else None
     if command == "LoginOpenWebRQ":
+        settings = set_handling(profile["legacy_settings"], profile["settings"])
         # The movie's identity is local to this launch, never a Commons account id.
         body = (f'<SessionKey>{escape(root.findtext("SessionId", ""))}</SessionKey>'
                 f'<UserOpenWebId>1</UserOpenWebId><UserName>{escape(display_name)}</UserName>'
@@ -119,7 +122,7 @@ def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str
         items = "".join(f"<UserAccessory><Accessory><Id>{i}</Id><IsNew>false</IsNew>"
                         "<Name>Handling</Name><PriceInPoints>0</PriceInPoints><Type>9</Type>"
                         "</Accessory></UserAccessory>" for i in range(9000, 9012))
-        body = (standing(game, store.run_metrics(user_id, game)) + "<HasPlayedToday>false</HasPlayedToday>"
+        body = (standing(game, store.standing(user_id, game)) + "<HasPlayedToday>false</HasPlayedToday>"
                 f"<BestScoreToday>false</BestScoreToday><UserAccessories>{items}</UserAccessories>")
     elif command == "GameStartRQ":
         run_id = store.start_run(session)
