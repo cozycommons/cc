@@ -1,0 +1,422 @@
+{
+  "selection": {
+    "winner": "shrink-half",
+    "scores": {
+      "v1": {
+        "folds": [
+          {
+            "season": 2023,
+            "players": 192,
+            "league_baseline": 0.7551031089710039,
+            "mae": {
+              "model": 0.16545541137581732,
+              "normal": 0.23091209349593492,
+              "league": 0.16381470480477336
+            },
+            "bottom_decile": {
+              "players": 20,
+              "predicted": 0.4196449158716093,
+              "realized": 0.6615853658536586
+            },
+            "rest_realized": 0.7510635280771413,
+            "realized": 0.7417428861788617
+          },
+          {
+            "season": 2024,
+            "players": 204,
+            "league_baseline": 0.7727913279132791,
+            "mae": {
+              "model": 0.16538632733525374,
+              "normal": 0.21638585907474947,
+              "league": 0.16396130992965968
+            },
+            "bottom_decile": {
+              "players": 21,
+              "predicted": 0.527512297380071,
+              "realized": 0.5506206008703804
+            },
+            "rest_realized": 0.7802991253297878,
+            "realized": 0.7566557478119077
+          }
+        ],
+        "player_seasons": 396,
+        "players": 266,
+        "mae": {
+          "model": 0.1654198226276482,
+          "normal": 0.22342888182441517,
+          "league": 0.16389022865698752
+        },
+        "gaps": {
+          "normal": {
+            "mean": -0.058009059196766945,
+            "interval": [
+              -0.07405495619288614,
+              -0.04090281091062538
+            ]
+          },
+          "league": {
+            "mean": 0.0015295939706606867,
+            "interval": [
+              -0.010752678532844494,
+              0.014787773907830077
+            ]
+          }
+        },
+        "label": "no measured skill"
+      },
+      "shrink-half": {
+        "folds": [
+          {
+            "season": 2023,
+            "players": 192,
+            "league_baseline": 0.7551031089710039,
+            "mae": {
+              "model": 0.1581744200692559,
+              "normal": 0.23091209349593492,
+              "league": 0.16381470480477336
+            },
+            "bottom_decile": {
+              "players": 20,
+              "predicted": 0.5873740124213066,
+              "realized": 0.6615853658536586
+            },
+            "rest_realized": 0.7510635280771413,
+            "realized": 0.7417428861788617
+          },
+          {
+            "season": 2024,
+            "players": 204,
+            "league_baseline": 0.7727913279132791,
+            "mae": {
+              "model": 0.15843716901174285,
+              "normal": 0.21638585907474947,
+              "league": 0.16396130992965968
+            },
+            "bottom_decile": {
+              "players": 21,
+              "predicted": 0.6501518126466751,
+              "realized": 0.5506206008703804
+            },
+            "rest_realized": 0.7802991253297878,
+            "realized": 0.7566557478119077
+          }
+        ],
+        "player_seasons": 396,
+        "players": 266,
+        "mae": {
+          "model": 0.15830977558508252,
+          "normal": 0.22342888182441517,
+          "league": 0.16389022865698752
+        },
+        "gaps": {
+          "normal": {
+            "mean": -0.06511910623933265,
+            "interval": [
+              -0.08081614732834577,
+              -0.049933197467298254
+            ]
+          },
+          "league": {
+            "mean": -0.0055804530719050045,
+            "interval": [
+              -0.011702176789144071,
+              0.0011069134741727386
+            ]
+          }
+        },
+        "label": "no measured skill"
+      },
+      "capped-spells": {
+        "folds": [
+          {
+            "season": 2023,
+            "players": 192,
+            "league_baseline": 0.7551031089710039,
+            "mae": {
+              "model": 0.1607315764681252,
+              "normal": 0.23091209349593492,
+              "league": 0.16381470480477336
+            },
+            "bottom_decile": {
+              "players": 20,
+              "predicted": 0.6795914895844237,
+              "realized": 0.6859756097560975
+            },
+            "rest_realized": 0.7482274532047646,
+            "realized": 0.7417428861788617
+          },
+          {
+            "season": 2024,
+            "players": 204,
+            "league_baseline": 0.7727913279132791,
+            "mae": {
+              "model": 0.15914136441068347,
+              "normal": 0.21638585907474947,
+              "league": 0.16396130992965968
+            },
+            "bottom_decile": {
+              "players": 21,
+              "predicted": 0.7102448979774637,
+              "realized": 0.6110854568098176
+            },
+            "rest_realized": 0.7733605353039507,
+            "realized": 0.7566557478119077
+          }
+        ],
+        "player_seasons": 396,
+        "players": 266,
+        "mae": {
+          "model": 0.15991237631732189,
+          "normal": 0.22342888182441517,
+          "league": 0.16389022865698752
+        },
+        "gaps": {
+          "normal": {
+            "mean": -0.06351650550709328,
+            "interval": [
+              -0.07973013743099909,
+              -0.04769947905595343
+            ]
+          },
+          "league": {
+            "mean": -0.003977852339665649,
+            "interval": [
+              -0.007826392495445133,
+              0.0002068043301225589
+            ]
+          }
+        },
+        "label": "no measured skill"
+      },
+      "repeat-spells": {
+        "folds": [
+          {
+            "season": 2023,
+            "players": 192,
+            "league_baseline": 0.7551031089710039,
+            "mae": {
+              "model": 0.16034748028542517,
+              "normal": 0.23091209349593492,
+              "league": 0.16381470480477336
+            },
+            "bottom_decile": {
+              "players": 20,
+              "predicted": 0.6503467497121324,
+              "realized": 0.6865853658536586
+            },
+            "rest_realized": 0.7481565513329552,
+            "realized": 0.7417428861788617
+          },
+          {
+            "season": 2024,
+            "players": 204,
+            "league_baseline": 0.7727913279132791,
+            "mae": {
+              "model": 0.15901213539570286,
+              "normal": 0.21638585907474947,
+              "league": 0.16396130992965968
+            },
+            "bottom_decile": {
+              "players": 21,
+              "predicted": 0.6879244271159335,
+              "realized": 0.6325721002476806
+            },
+            "rest_realized": 0.7708948549094419,
+            "realized": 0.7566557478119077
+          }
+        ],
+        "player_seasons": 396,
+        "players": 266,
+        "mae": {
+          "model": 0.15965957534223488,
+          "normal": 0.22342888182441517,
+          "league": 0.16389022865698752
+        },
+        "gaps": {
+          "normal": {
+            "mean": -0.06376930648218028,
+            "interval": [
+              -0.0799192719890588,
+              -0.04840593531398099
+            ]
+          },
+          "league": {
+            "mean": -0.004230653314752647,
+            "interval": [
+              -0.00940714273891259,
+              0.0012132825343438894
+            ]
+          }
+        },
+        "label": "no measured skill"
+      },
+      "recent-spells": {
+        "folds": [
+          {
+            "season": 2023,
+            "players": 192,
+            "league_baseline": 0.7551031089710039,
+            "mae": {
+              "model": 0.16034748028542517,
+              "normal": 0.23091209349593492,
+              "league": 0.16381470480477336
+            },
+            "bottom_decile": {
+              "players": 20,
+              "predicted": 0.6503467497121324,
+              "realized": 0.6865853658536586
+            },
+            "rest_realized": 0.7481565513329552,
+            "realized": 0.7417428861788617
+          },
+          {
+            "season": 2024,
+            "players": 204,
+            "league_baseline": 0.7727913279132791,
+            "mae": {
+              "model": 0.1589183802198152,
+              "normal": 0.21638585907474947,
+              "league": 0.16396130992965968
+            },
+            "bottom_decile": {
+              "players": 21,
+              "predicted": 0.6808446480583081,
+              "realized": 0.6575430642430349
+            },
+            "rest_realized": 0.7680293344509586,
+            "realized": 0.7566557478119077
+          }
+        ],
+        "player_seasons": 396,
+        "players": 266,
+        "mae": {
+          "model": 0.15961127722132304,
+          "normal": 0.22342888182441517,
+          "league": 0.16389022865698752
+        },
+        "gaps": {
+          "normal": {
+            "mean": -0.06381760460309209,
+            "interval": [
+              -0.08024125045798577,
+              -0.048545379134524294
+            ]
+          },
+          "league": {
+            "mean": -0.0042789514356644616,
+            "interval": [
+              -0.009624383596917164,
+              0.0013357852113356735
+            ]
+          }
+        },
+        "label": "no measured skill"
+      }
+    }
+  },
+  "holdout": {
+    "folds": [
+      {
+        "season": 2025,
+        "players": 204,
+        "league_baseline": 0.7793800762473064,
+        "mae": {
+          "model": 0.16830937264237902,
+          "normal": 0.25237656508386486,
+          "league": 0.17696783692201254
+        },
+        "bottom_decile": {
+          "players": 21,
+          "predicted": 0.675319124666154,
+          "realized": 0.5261324041811847
+        },
+        "rest_realized": 0.7429229111568224,
+        "realized": 0.7206062413210951
+      }
+    ],
+    "player_seasons": 204,
+    "players": 204,
+    "mae": {
+      "model": 0.16830937264237902,
+      "normal": 0.25237656508386486,
+      "league": 0.17696783692201254
+    },
+    "gaps": {
+      "normal": {
+        "mean": -0.08406719244148583,
+        "interval": [
+          -0.10273886795627465,
+          -0.0645865519003612
+        ]
+      },
+      "league": {
+        "mean": -0.008658464279633514,
+        "interval": [
+          -0.015200762286674819,
+          -0.0017808532253431307
+        ]
+      }
+    },
+    "label": "historical skill only"
+  },
+  "worst_decile_missed_gap": {
+    "mean": 0.21679050697563773,
+    "interval": [
+      0.10142735791512425,
+      0.3272915733305073
+    ]
+  },
+  "passed": true,
+  "examples_2027_completed_history": {
+    "Joel Embiid": {
+      "v1": 0.5540182177651968,
+      "selected": 0.6633777260204463
+    },
+    "Paul George": {
+      "v1": 0.6442294766103347,
+      "selected": 0.7084833554430152
+    },
+    "Zion Williamson": {
+      "v1": 0.5540907687956684,
+      "selected": 0.6634140015356822
+    },
+    "Kevin Durant": {
+      "v1": 0.7893935497716702,
+      "selected": 0.781065392023683
+    },
+    "Trae Young": {
+      "v1": 0.8391084717879589,
+      "selected": 0.8059228530318274
+    },
+    "Austin Reaves": {
+      "v1": 0.8613208112619356,
+      "selected": 0.8170290227688157
+    },
+    "Damian Lillard": {
+      "v1": 0.7055160697969372,
+      "selected": 0.7391266520363164
+    },
+    "Bam Adebayo": {
+      "v1": 0.8634028730992712,
+      "selected": 0.8180700536874835
+    }
+  },
+  "coverage": {
+    "2022": {
+      "player_seasons": 516,
+      "rotation": 233
+    },
+    "2023": {
+      "player_seasons": 478,
+      "rotation": 217
+    },
+    "2024": {
+      "player_seasons": 506,
+      "rotation": 212
+    },
+    "2025": {
+      "player_seasons": 495,
+      "rotation": 228
+    }
+  }
+}

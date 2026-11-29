@@ -1,0 +1,16 @@
+/* Layout rhythm, copied from Cozy Commons design/cozy-wabi/spacing.css (db9608c, PR 125).
+   space-N is N x 4px as upstream. One gutter sets the page edge, the gap between cards and
+   the padding inside them. Colors stay in tokens.css. */
+:root {
+  --cs-space-1: 4px;
+  --cs-space-2: 8px;
+  --cs-space-3: 12px;
+  --cs-space-4: 16px;
+  --cs-space-6: 24px;
+  --cs-tap: 44px;
+  --cs-page-gutter: clamp(16px, 4vw, 24px);
+  --cs-safe-top: env(safe-area-inset-top, 0px);
+  --cs-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --cs-safe-left: max(var(--cs-page-gutter), env(safe-area-inset-left, 0px));
+  --cs-safe-right: max(var(--cs-page-gutter), env(safe-area-inset-right, 0px));
+}

@@ -893,7 +893,7 @@ def minutes_read(db, account_id, season, now, players, *, enabled):
         # Borrowed-role control (owner 2026-11-07/08, docs/playbook.md): minutes borrowed from a teammate
         # back soon are not a lasting rise, so apply_minutes caps those players' factor at 1, ours included.
         # A borrow whose teammates may stay out LASTING more days keeps its factor: that is the streaming
-        # edge (Andre's adds), not a streak.
+        # edge (a rival's adds), not a streak.
         fraud = fraud_read(db, now)
         borrowed = [pid for pid in factors if 'borrowed_role' in (fraud['players'].get(pid) or {}).get('flags', ())]
         evidence = borrowed_evidence(db, borrowed, now) if borrowed else {}

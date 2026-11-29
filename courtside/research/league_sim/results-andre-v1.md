@@ -1,6 +1,6 @@
 # andre-policies-v1
 
-In league-sim-v1's replayed league, do the habits seen in Andre's adds (hold adds instead of churning; pick up a free agent right after his minutes jump, borrowed role included) beat the market stream policy?
+In league-sim-v1's replayed league, do the habits seen in a rival's adds (hold adds instead of churning; pick up a free agent right after his minutes jump, borrowed role included) beat the market stream policy?
 
 3500 league runs; this invocation took 36 s with 4 workers.
 

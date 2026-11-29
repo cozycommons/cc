@@ -1,0 +1,128 @@
+@import '../design/tokens.css';
+@import '../design/spacing.css';
+.cs-kit{background:var(--cs-paper);color:var(--cs-ink);padding:var(--cs-page-gutter);font:var(--cs-type-body)/1.5 var(--cs-font);font-variant-numeric:tabular-nums;max-width:1080px;margin:auto}
+html:has(.cs-kit),body:has(.cs-kit){background:var(--cs-paper)}
+.cs-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--cs-page-gutter)}
+.cs-card{background:var(--cs-surface);border:1px solid var(--cs-line);border-radius:var(--cs-radius);padding:var(--cs-page-gutter);box-shadow:var(--cs-shadow);color:var(--cs-ink);font-family:var(--cs-font);font-variant-numeric:tabular-nums;min-width:0;margin-bottom:var(--cs-page-gutter)}
+.cs-grid>.cs-card{margin-bottom:0}.cs-grid+.cs-card{margin-top:var(--cs-page-gutter)}
+.cs-section-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--cs-space-2) var(--cs-space-4);margin-bottom:var(--cs-space-4)}
+.cs-section-head :is(h2,h3){font-size:var(--cs-type-title);font-weight:var(--cs-weight-strong);color:var(--cs-ink);margin:0 auto 0 0}
+/* Compact head, after Wabi's section-heading--compact: a subsection inside a card. */
+.cs-section-head--compact{margin:var(--cs-space-6) 0 var(--cs-space-2)}
+.cs-section-head--compact:first-child,.cs-section-head+.cs-section-head--compact{margin-top:0}
+.cs-section-head--compact h3{font-size:var(--cs-type-body)}
+.cs-section-head small,.cs-stat small,.cs-freshness,.cs-player small,.cs-chart-caption{font-size:var(--cs-type-meta);color:var(--cs-muted)}
+.cs-head-meta,.cs-head-stats{display:flex;align-items:center;gap:var(--cs-space-3)}.cs-head-stats{gap:var(--cs-space-4);text-align:right}.cs-head-stats strong{font-size:var(--cs-type-title)!important}
+/* Badge, after Wabi's outline badge: one pill for chips, role flags and model tags. */
+.cs-chip{display:inline-flex;align-items:center;padding:0 var(--cs-space-2);border:1px solid var(--cs-line);border-radius:999px;font-size:var(--cs-type-meta);line-height:1.5;color:var(--cs-muted);white-space:nowrap}
+.cs-stat{display:flex;flex-direction:column}.cs-stat strong{font-size:var(--cs-type-title);line-height:1.2}.cs-stat--hero strong{font-size:var(--cs-type-display);line-height:1}
+.cs-logo{display:inline-grid;place-items:center;position:relative;flex:none;width:44px;height:44px;border-radius:50%;background:var(--cs-paper);color:var(--cs-ink);overflow:hidden;border:1px solid var(--cs-line);vertical-align:middle}
+.cs-logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cs-odds{display:flex;gap:2px;height:10px;margin:var(--cs-space-3) 0 var(--cs-space-2);overflow:hidden;border-radius:var(--cs-radius-small)}.cs-odds i{background:var(--cs-team-home)}.cs-odds i+i{background:var(--cs-team-away)}
+.cs-player{display:inline-flex;align-items:center;gap:var(--cs-space-2);min-width:0}.cs-player>span:last-child{display:flex;flex-direction:column;min-width:0}.cs-player b{font-size:var(--cs-type-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cs-photo{position:relative;flex:none;width:40px;height:36px;display:grid;place-items:center;background:var(--cs-paper);border-radius:var(--cs-radius-small);font-size:var(--cs-type-meta)}.cs-photo img{position:absolute;width:100%;height:100%;object-fit:cover;object-position:top}
+.cs-status{position:absolute;right:0;bottom:0;width:12px;height:12px;border-radius:50%;background:var(--cs-muted);border:2px solid var(--cs-surface)}.cs-status--ACTIVE{background:var(--cs-success)}.cs-status--DAY_TO_DAY{background:var(--cs-team-home)}.cs-status--OUT,.cs-status--INJURY_RESERVE{background:var(--cs-danger)}
+.cs-blocked{display:inline-block;border-radius:var(--cs-radius-small);padding:var(--cs-space-1) var(--cs-space-2);background:var(--cs-paper);color:var(--cs-ink);font-size:var(--cs-type-meta)}
+.cs-chart{position:relative;margin:var(--cs-space-3) 20px var(--cs-space-6) 0;height:var(--cs-chart-height)}.cs-chart svg{width:100%;height:100%;overflow:visible}.cs-chart:focus-visible{outline:2px solid var(--cs-focus);outline-offset:8px}.cs-chart--compact{height:44px;margin:var(--cs-space-2) var(--cs-space-3) 0 0}.cs-chart--compact .cs-end .cs-logo{width:18px;height:18px}.cs-chart--compact .cs-logo>span{display:none}
+.cs-mid{stroke:var(--cs-muted);stroke-dasharray:3 3;stroke-width:1;vector-effect:non-scaling-stroke}.cs-end{position:absolute;transform:translate(-50%,-50%)}.cs-end .cs-logo{width:28px;height:28px}
+.cs-half{position:absolute;left:0;font-size:var(--cs-type-meta);color:var(--cs-muted)}.cs-half--top{top:0}
+.cs-axis{position:absolute;bottom:-22px;transform:translateX(-50%);font-size:var(--cs-type-meta);color:var(--cs-muted)}.cs-axis:first-of-type{transform:none}
+.cs-chart-caption{margin:0}
+.cs-bars{display:flex;gap:var(--cs-space-1);height:240px}.cs-bars-day{flex:1;display:flex;flex-direction:column;min-width:0;height:100%;padding:var(--cs-space-1);border:0;background:transparent;border-radius:var(--cs-radius-small)}.cs-bars-day:disabled{opacity:1}.cs-bars-day[aria-pressed=true]{background:var(--cs-paper)}.cs-bars-pair{flex:1;min-height:0;display:flex;gap:3px;margin-top:calc(2.4*var(--cs-type-meta) + 4px)}.cs-bars-slot{position:relative;flex:1;min-width:0}.cs-bars-slot i,.cs-bars-projection{position:absolute;bottom:0;left:10%;width:80%}.cs-bars-slot i{border-radius:4px 4px 0 0;background:var(--cs-side)}.cs-bars-projection{box-sizing:border-box;border-top:2px dashed var(--cs-ink)}.cs-bars-slot b{position:absolute;left:50%;transform:translateX(-50%);font-size:var(--cs-type-meta);line-height:1.2;white-space:nowrap;text-align:center;font-variant-numeric:tabular-nums}.cs-bars-slot b small{display:block;font-size:inherit;font-weight:var(--cs-weight-regular);color:var(--cs-muted);margin:0}.cs-hatch{background:repeating-linear-gradient(135deg,var(--cs-side) 0 3px,transparent 3px 7px)!important;box-shadow:inset 0 0 0 1.5px var(--cs-side)}.cs-bars-day small{display:block;text-align:center;color:var(--cs-muted);margin-top:var(--cs-space-1)}
+.cs-table-wrap{overflow-x:auto}.cs-table{width:100%;border-collapse:collapse;font-size:var(--cs-type-meta)}.cs-table th,.cs-table td{text-align:right;padding:var(--cs-space-2);border-bottom:1px solid var(--cs-line)}.cs-table th:first-child,.cs-table td:first-child{text-align:left}.cs-table th{color:var(--cs-muted);font-weight:var(--cs-weight-medium)}.cs-table small{display:block;color:var(--cs-muted)}
+.cs-freshness{display:block}.cs-freshness--stale{color:var(--cs-muted)}
+.cs-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.cs-loading{display:inline-block;width:72px;height:10px;margin:var(--cs-space-2) 0;border-radius:5px;background:var(--cs-axis-track);vertical-align:middle;animation:cs-pulse 1.4s ease-in-out infinite}@keyframes cs-pulse{50%{opacity:.45}}@media(prefers-reduced-motion:reduce){.cs-loading{animation:none}}
+.cs-kit :focus-visible,.cs-card :focus-visible{outline:2px solid var(--cs-focus);outline-offset:4px}
+@media(max-width:650px){.cs-grid{grid-template-columns:1fr}.cs-bars{height:220px;gap:0}.cs-bars-day{padding:var(--cs-space-1) 1px}.cs-bars-pair{gap:1px}.cs-bars-slot b{font-size:var(--cs-type-meta)}}
+
+/* Markers are separate tap targets above the raw chart's scrub surface. */
+.cs-chart-scrub{position:absolute;inset:0;outline-offset:4px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.cs-swing-marker{position:absolute;transform:translate(-50%,-50%);width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--cs-ink);padding:0;display:grid;place-items:center;cursor:pointer}
+.cs-swing-marker:focus-visible{outline:2px solid var(--cs-ink);outline-offset:2px}
+.cs-swing-list{margin-top:var(--cs-space-6)}
+.cs-swing-item>summary{cursor:pointer;min-height:var(--cs-tap);padding:var(--cs-space-3) 0}
+.cs-swing-item{border-top:1px solid var(--cs-line)}
+.cs-swing-item>summary{display:flex;align-items:center;justify-content:space-between;gap:var(--cs-space-3);list-style:none}
+.cs-swing-item>summary>span{min-width:0}
+.cs-swing-item b{font-weight:var(--cs-weight-medium);overflow-wrap:anywhere}
+.cs-swing-item strong{white-space:nowrap;font-weight:var(--cs-weight-medium);font-variant-numeric:tabular-nums}
+.cs-swing-item small{display:block;color:var(--cs-muted);font-size:var(--cs-type-meta);font-weight:var(--cs-weight-regular)}
+.cs-swing-item strong small{display:inline}
+.cs-swing-body{padding-bottom:var(--cs-space-3);font-size:var(--cs-type-meta);overflow-wrap:anywhere}
+.cs-swing-body p{margin:var(--cs-space-2) 0}
+
+.cs-swing-marker span{box-sizing:border-box;width:7px;height:7px;border:1.5px solid var(--cs-ink);border-radius:50%;background:var(--cs-surface)}
+.cs-chart-scrub:focus-visible{outline:2px solid var(--cs-focus)}
+
+.cs-swing-marker--news span{background:var(--cs-ink)}
+.cs-swing-marker[aria-pressed=true] span{width:10px;height:10px}
+
+.cs-day-axis{position:absolute;inset:0;pointer-events:none}
+
+/* Labels sit at meta size and read as labels by weight; muted meta stays regular. */
+.cs-stat small:first-child,.cs-table thead th{font-size:var(--cs-type-meta);font-weight:var(--cs-weight-medium);color:var(--cs-muted)}
+/* Inside a compact subsection head, stat values stay below the heading: body size, strong weight. */
+.cs-section-head--compact .cs-stat strong{font-size:var(--cs-type-body)!important;font-weight:var(--cs-weight-strong)}
+/* Row headers name the row: ink at regular weight. */
+.cs-table tbody th{color:var(--cs-ink);font-weight:var(--cs-weight-regular)}
+
+/* Player sheet: Wabi's cc-dialog (native modal: focus stays inside, Esc closes) as a bottom sheet on
+   phones and a right-hand panel from 900px. */
+.cs-player-open{display:inline-flex;max-width:100%;min-width:0;min-height:var(--cs-tap);padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.cs-sheet{position:fixed;inset:auto 0 0;margin:0;width:100%;max-width:none;max-height:min(88dvh,760px);padding:0;border:1px solid var(--cs-line);border-bottom:0;border-radius:var(--cs-radius) var(--cs-radius) 0 0;background:var(--cs-surface);color:var(--cs-ink);font-family:var(--cs-font);font-size:var(--cs-type-body);font-variant-numeric:tabular-nums;box-shadow:var(--cs-shadow);overflow:auto;overscroll-behavior:contain;transition:transform .2s ease}
+.cs-sheet[open]{animation:cs-sheet-up .22s ease-out}
+.cs-sheet::backdrop{background:var(--cs-scrim)}
+@keyframes cs-sheet-up{from{transform:translateY(100%)}}
+@keyframes cs-sheet-side{from{transform:translateX(100%)}}
+.cs-sheet-inner{padding:0 var(--cs-page-gutter) calc(var(--cs-space-6) + var(--cs-safe-bottom))}
+.cs-sheet-grip{position:sticky;top:0;z-index:1;display:flex;align-items:center;min-height:var(--cs-tap);margin:0 calc(-1 * var(--cs-page-gutter));padding:var(--cs-space-2) calc(var(--cs-tap) + var(--cs-space-2)) 0 var(--cs-page-gutter);background:var(--cs-surface);touch-action:none}
+.cs-sheet-grip>span{position:absolute;top:6px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--cs-line)}
+.cs-sheet-title{margin:0;font-size:var(--cs-type-title);font-weight:var(--cs-weight-strong);line-height:1.2}
+.cs-sheet-close{position:absolute;top:0;right:var(--cs-space-2);width:var(--cs-tap);height:var(--cs-tap);padding:0;border:0;background:transparent;color:var(--cs-muted);font-size:var(--cs-type-title);line-height:1;cursor:pointer}
+.cs-sheet-head .cs-player b{font-size:var(--cs-type-title)}
+.cs-sheet-health{margin:var(--cs-space-2) 0 0}
+.cs-sheet .cs-verdict{margin-top:var(--cs-space-3);padding:var(--cs-space-3);border:1px solid var(--cs-line);border-radius:var(--cs-radius-small)}
+.cs-verdict-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--cs-space-2);margin:0}
+.cs-verdict-head .cs-chip{padding:var(--cs-space-1) var(--cs-space-3);font-size:var(--cs-type-body);font-weight:var(--cs-weight-strong)}
+.cs-verdict-link{min-height:var(--cs-tap);padding:0;border:0;background:transparent;color:var(--cs-team-home);font:inherit;font-size:var(--cs-type-meta);cursor:pointer}
+.cs-verdict-why{margin:var(--cs-space-2) 0 0;padding:0;list-style:none;line-height:1.4}
+.cs-verdict-why li+li{margin-top:var(--cs-space-1)}
+.cs-sheet .cs-verdict>small.cs-block{margin-top:var(--cs-space-2);font-size:var(--cs-type-meta)}
+.cs-sheet-health--hurt>b{color:var(--cs-danger)}
+.cs-sheet section{margin-top:var(--cs-space-4)}
+.cs-sheet h3{display:flex;justify-content:space-between;align-items:baseline;gap:var(--cs-space-2);margin:0 0 var(--cs-space-2);font-size:var(--cs-type-body);font-weight:var(--cs-weight-strong)}
+.cs-sheet h3 small{font-size:var(--cs-type-meta);font-weight:var(--cs-weight-regular);color:var(--cs-muted)}
+.cs-sheet section>small,.cs-sheet section>span{font-size:var(--cs-type-meta);line-height:1.45}
+.cs-sheet section>small.cs-block{margin-top:var(--cs-space-2)}
+.cs-sheet section>span+span{margin-top:var(--cs-space-1)}
+.cs-sheet-spark{position:relative;height:44px;margin-right:var(--cs-space-1)}
+.cs-sheet-spark svg{display:block;width:100%;height:100%;overflow:visible}
+.cs-sheet-dot{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--cs-team-home)}
+.cs-sheet-games{display:flex;flex-wrap:wrap;gap:var(--cs-space-2);margin:0;padding:0;list-style:none;font-size:var(--cs-type-meta)}
+.cs-sheet-games li{padding:var(--cs-space-1) var(--cs-space-2);border:1px solid var(--cs-line);border-radius:var(--cs-radius-small)}
+.cs-sheet-more{margin-top:var(--cs-space-4)}
+.cs-sheet-more>summary{display:flex;align-items:center;min-height:var(--cs-tap);font-size:var(--cs-type-meta);cursor:pointer}
+html:has(.cs-sheet[open]){overflow:hidden}
+@media(min-width:900px){.cs-sheet{inset:0 0 0 auto;width:min(520px,100vw);height:100dvh;max-height:none;border:0;border-left:1px solid var(--cs-line);border-radius:0}.cs-sheet[open]{animation-name:cs-sheet-side}.cs-sheet-grip>span{visibility:hidden}}
+@media(prefers-reduced-motion:reduce){.cs-sheet,.cs-sheet[open]{animation:none;transition:none}}
+
+/* Sheet title row: the grip sits above it, close at its end. */
+.cs-sheet-grip:has(.cs-sheet-title){min-height:56px;padding-block:var(--cs-space-4) var(--cs-space-2)}
+.cs-sheet-grip:has(.cs-sheet-title) .cs-sheet-close{top:var(--cs-space-2)}
+.cs-sheet-inner>.cs-muted:first-of-type,.cs-sheet-inner>:is(h3,.cs-reveal):first-of-type{margin-top:0}
+
+/* Sheet row, in place of ▶ disclosures: what it opens, a count, a chevron. Courtside's own; Wabi has none. */
+.cs-sheetrow{display:flex;align-items:center;gap:var(--cs-space-3);width:100%;min-height:var(--cs-tap);margin:0;padding:var(--cs-space-2) 0;border:0;border-top:1px solid var(--cs-line);border-radius:0;background:transparent;color:var(--cs-ink);text-align:left}
+.cs-sheetrow-text{display:flex;flex-direction:column;flex:1;min-width:0}
+.cs-sheetrow-text b{font-weight:var(--cs-weight-medium)}
+.cs-sheetrow-text small,.cs-sheetrow-meta{font-size:var(--cs-type-meta);color:var(--cs-muted)}
+.cs-sheetrow-text small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.cs-sheetrow-meta{flex:none;white-space:nowrap}
+.cs-sheetrow-chev{flex:none;width:12px;color:var(--cs-muted);font-size:var(--cs-type-title);line-height:1;text-align:center}
+.cs-sheetrow:hover .cs-sheetrow-chev{color:var(--cs-ink)}
+.cs-sheetrows{margin-top:var(--cs-space-4);border-bottom:1px solid var(--cs-line)}
+
+.cs-sheet-body{display:flex;flex-direction:column;gap:var(--cs-space-3);font-size:var(--cs-type-meta);line-height:1.5;overflow-wrap:anywhere}
+.cs-sheet-body .cs-table-wrap{overflow-wrap:normal}
+.cs-sheet-body h3{margin:var(--cs-space-2) 0 0}

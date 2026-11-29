@@ -1,0 +1,1325 @@
+{
+  "clinically_supported_cases": 43,
+  "clinically_supported_followup": {
+    "1:all": {
+      "missing_outcome": 2,
+      "unmatched": 2,
+      "share": {
+        "n": 28,
+        "players": 27,
+        "mean": 0.6307771488701269,
+        "interval": [
+          0.5478869135076893,
+          0.7126487248156531
+        ]
+      },
+      "control": {
+        "n": 28,
+        "players": 27,
+        "mean": 0.6796808776072544,
+        "interval": [
+          0.6564726171651017,
+          0.7042314432431346
+        ]
+      },
+      "long": {
+        "n": 28,
+        "players": 27,
+        "mean": 0.14285714285714285,
+        "interval": [
+          0.03571428571428571,
+          0.2857142857142857
+        ]
+      },
+      "control_long": {
+        "n": 28,
+        "players": 27,
+        "mean": 0.09285714285714286,
+        "interval": [
+          0.042857142857142864,
+          0.14814814814814814
+        ]
+      },
+      "share_gap": {
+        "n": 28,
+        "players": 27,
+        "mean": -0.048903728737127325,
+        "interval": [
+          -0.13045579538962615,
+          0.03223214891698658
+        ]
+      },
+      "long_gap": {
+        "n": 28,
+        "players": 27,
+        "mean": 0.049999999999999996,
+        "interval": [
+          -0.05925925925925926,
+          0.17857142857142858
+        ]
+      }
+    },
+    "1:under 30": {
+      "missing_outcome": 1,
+      "unmatched": 0,
+      "share": {
+        "n": 20,
+        "players": 19,
+        "mean": 0.6294294718328118,
+        "interval": [
+          0.5402232969965162,
+          0.7166201102833141
+        ]
+      },
+      "control": {
+        "n": 20,
+        "players": 19,
+        "mean": 0.6778378009928954,
+        "interval": [
+          0.6510288446110587,
+          0.7059832226348155
+        ]
+      },
+      "long": {
+        "n": 20,
+        "players": 19,
+        "mean": 0.1,
+        "interval": [
+          0.0,
+          0.23809523809523808
+        ]
+      },
+      "control_long": {
+        "n": 20,
+        "players": 19,
+        "mean": 0.1,
+        "interval": [
+          0.04,
+          0.17
+        ]
+      },
+      "share_gap": {
+        "n": 20,
+        "players": 19,
+        "mean": -0.048408329160083516,
+        "interval": [
+          -0.1280792624154452,
+          0.03536579597070161
+        ]
+      },
+      "long_gap": {
+        "n": 20,
+        "players": 19,
+        "mean": 0.0,
+        "interval": [
+          -0.10526315789473684,
+          0.11000000000000001
+        ]
+      }
+    },
+    "1:30-31": {
+      "missing_outcome": 0,
+      "unmatched": 1,
+      "share": {
+        "n": 5,
+        "players": 5,
+        "mean": 0.6219512195121951,
+        "interval": [
+          0.37317073170731707,
+          0.8682926829268294
+        ]
+      },
+      "control": {
+        "n": 5,
+        "players": 5,
+        "mean": 0.6965493655639791,
+        "interval": [
+          0.6684146341463414,
+          0.7281347314176376
+        ]
+      },
+      "long": {
+        "n": 5,
+        "players": 5,
+        "mean": 0.4,
+        "interval": [
+          0.0,
+          0.8
+        ]
+      },
+      "control_long": {
+        "n": 5,
+        "players": 5,
+        "mean": 0.08,
+        "interval": [
+          0.0,
+          0.16
+        ]
+      },
+      "share_gap": {
+        "n": 5,
+        "players": 5,
+        "mean": -0.07459814605178394,
+        "interval": [
+          -0.3221231213718606,
+          0.17292682926829275
+        ]
+      },
+      "long_gap": {
+        "n": 5,
+        "players": 5,
+        "mean": 0.32,
+        "interval": [
+          -0.08,
+          0.72
+        ]
+      }
+    },
+    "1:32+": {
+      "missing_outcome": 1,
+      "unmatched": 0,
+      "share": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.6544715447154471,
+        "interval": [
+          0.32926829268292684,
+          0.9512195121951219
+        ]
+      },
+      "control": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.6638539084417722,
+        "interval": [
+          0.5818636647904941,
+          0.7756097560975611
+        ]
+      },
+      "long": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.0,
+        "interval": [
+          0.0,
+          0.0
+        ]
+      },
+      "control_long": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.06666666666666667,
+        "interval": [
+          0.0,
+          0.20000000000000004
+        ]
+      },
+      "share_gap": {
+        "n": 3,
+        "players": 3,
+        "mean": -0.009382363726324968,
+        "interval": [
+          -0.30482001175433443,
+          0.36935584740462774
+        ]
+      },
+      "long_gap": {
+        "n": 3,
+        "players": 3,
+        "mean": -0.06666666666666667,
+        "interval": [
+          -0.20000000000000004,
+          0.0
+        ]
+      }
+    },
+    "1:unknown": {
+      "missing_outcome": 0,
+      "unmatched": 1,
+      "share": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "control": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "long": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "control_long": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "share_gap": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "long_gap": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      }
+    },
+    "2:all": {
+      "missing_outcome": 5,
+      "unmatched": 2,
+      "share": {
+        "n": 17,
+        "players": 17,
+        "mean": 0.6839294048503914,
+        "interval": [
+          0.5381151579056542,
+          0.8083179201742406
+        ]
+      },
+      "control": {
+        "n": 17,
+        "players": 17,
+        "mean": 0.6800823172061458,
+        "interval": [
+          0.6189180057439987,
+          0.7327914276306902
+        ]
+      },
+      "long": {
+        "n": 17,
+        "players": 17,
+        "mean": 0.058823529411764705,
+        "interval": [
+          0.0,
+          0.17647058823529413
+        ]
+      },
+      "control_long": {
+        "n": 17,
+        "players": 17,
+        "mean": 0.08529411764705884,
+        "interval": [
+          0.03823529411764706,
+          0.13529411764705884
+        ]
+      },
+      "share_gap": {
+        "n": 17,
+        "players": 17,
+        "mean": 0.003847087644245762,
+        "interval": [
+          -0.11235227423232898,
+          0.11299116912022195
+        ]
+      },
+      "long_gap": {
+        "n": 17,
+        "players": 17,
+        "mean": -0.026470588235294117,
+        "interval": [
+          -0.11764705882352941,
+          0.09411764705882353
+        ]
+      }
+    },
+    "2:under 30": {
+      "missing_outcome": 2,
+      "unmatched": 0,
+      "share": {
+        "n": 11,
+        "players": 11,
+        "mean": 0.683220687628563,
+        "interval": [
+          0.5188470066518847,
+          0.8248337028824833
+        ]
+      },
+      "control": {
+        "n": 11,
+        "players": 11,
+        "mean": 0.6964337856350904,
+        "interval": [
+          0.633495086876959,
+          0.7547334961067489
+        ]
+      },
+      "long": {
+        "n": 11,
+        "players": 11,
+        "mean": 0.09090909090909091,
+        "interval": [
+          0.0,
+          0.2727272727272727
+        ]
+      },
+      "control_long": {
+        "n": 11,
+        "players": 11,
+        "mean": 0.07272727272727274,
+        "interval": [
+          0.018181818181818184,
+          0.1272727272727273
+        ]
+      },
+      "share_gap": {
+        "n": 11,
+        "players": 11,
+        "mean": -0.013213098006527379,
+        "interval": [
+          -0.14919131705790534,
+          0.10698045764163897
+        ]
+      },
+      "long_gap": {
+        "n": 11,
+        "players": 11,
+        "mean": 0.018181818181818184,
+        "interval": [
+          -0.10909090909090911,
+          0.18181818181818182
+        ]
+      }
+    },
+    "2:30-31": {
+      "missing_outcome": 2,
+      "unmatched": 1,
+      "share": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.6509452443922029,
+        "interval": [
+          0.19512195121951223,
+          0.8902439024390244
+        ]
+      },
+      "control": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.7021499729722867,
+        "interval": [
+          0.6208859829562151,
+          0.7888551495956727
+        ]
+      },
+      "long": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.0,
+        "interval": [
+          0.0,
+          0.0
+        ]
+      },
+      "control_long": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.15,
+        "interval": [
+          0.0,
+          0.25
+        ]
+      },
+      "share_gap": {
+        "n": 3,
+        "players": 3,
+        "mean": -0.05120472858008368,
+        "interval": [
+          -0.4257640317367029,
+          0.19353511607405227
+        ]
+      },
+      "long_gap": {
+        "n": 3,
+        "players": 3,
+        "mean": -0.15,
+        "interval": [
+          -0.25,
+          0.0
+        ]
+      }
+    },
+    "2:32+": {
+      "missing_outcome": 1,
+      "unmatched": 0,
+      "share": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.7195121951219513,
+        "interval": [
+          0.2926829268292683,
+          0.9634146341463414
+        ]
+      },
+      "control": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.5980592772005412,
+        "interval": [
+          0.47256664819202704,
+          0.8257839721254353
+        ]
+      },
+      "long": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.0,
+        "interval": [
+          0.0,
+          0.0
+        ]
+      },
+      "control_long": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.06666666666666667,
+        "interval": [
+          0.0,
+          0.20000000000000004
+        ]
+      },
+      "share_gap": {
+        "n": 3,
+        "players": 3,
+        "mean": 0.12145291792141005,
+        "interval": [
+          -0.1798837213627588,
+          0.4675874228621805
+        ]
+      },
+      "long_gap": {
+        "n": 3,
+        "players": 3,
+        "mean": -0.06666666666666667,
+        "interval": [
+          -0.20000000000000004,
+          0.0
+        ]
+      }
+    },
+    "2:unknown": {
+      "missing_outcome": 0,
+      "unmatched": 1,
+      "share": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "control": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "long": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "control_long": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "share_gap": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      },
+      "long_gap": {
+        "n": 0,
+        "players": 0,
+        "mean": null,
+        "interval": null
+      }
+    }
+  },
+  "method": "Unambiguous normalized name + game date; report strictly before midnight of game day; unique report team. No NBA/ESPN id join. Clinical reasons descriptive only.",
+  "espn_archive": [
+    "2026-11-03T17:14:34.668129+00:00",
+    "2026-11-12T23:40:03.224814+00:00",
+    394
+  ],
+  "cases": [
+    {
+      "pid": 3448,
+      "name": "Brook Lopez",
+      "season": 2022,
+      "long_games": 67,
+      "matched_pregame_dates": 54,
+      "reasons": {
+        "Injury/Illness - Back; Soreness": 17,
+        "Injury/Illness - Back; soreness": 1,
+        "Injury/Illness - Back; Surgery": 34,
+        "Injury/Illness - Back; Surgery Rehabilitation": 2
+      }
+    },
+    {
+      "pid": 3456,
+      "name": "Derrick Rose",
+      "season": 2022,
+      "long_games": 53,
+      "matched_pregame_dates": 46,
+      "reasons": {
+        "Injury/Illness - Right Ankle; Sore": 1,
+        "Injury/Illness - Right Ankle; sore": 1,
+        "Injury/Illness - Right Ankle; surgery": 18,
+        "Injury/Illness - Right Ankle; Surgery": 25,
+        "Injury/Illness - Left Ankle; surgery": 1
+      }
+    },
+    {
+      "pid": 4011,
+      "name": "Ricky Rubio",
+      "season": 2022,
+      "long_games": 48,
+      "matched_pregame_dates": 29,
+      "reasons": {
+        "Injury/Illness - Left Knee; Injury": 1,
+        "Injury/Illness - Left Knee; ACL Tear": 24,
+        "Injury/Illness - Left Knee; ACL tear": 4
+      }
+    },
+    {
+      "pid": 4251,
+      "name": "Paul George",
+      "season": 2022,
+      "long_games": 43,
+      "matched_pregame_dates": 35,
+      "reasons": {
+        "Injury/Illness - Right Elbow; Ulnar Collateral Ligament Tear": 35
+      }
+    },
+    {
+      "pid": 6606,
+      "name": "Damian Lillard",
+      "season": 2022,
+      "long_games": 47,
+      "matched_pregame_dates": 39,
+      "reasons": {
+        "Injury/Illness - Abdomen; Abdominal tendinopathy - injury management": 1,
+        "Injury/Illness - Lower Abdominal; Tendinopathy - injury management": 1,
+        "Injury/Illness - Abdomen; abdominal tendinopathy - injury management": 3,
+        "Injury/Illness - Core; muscle recovery": 32,
+        "Injury/Illness - Core; Muscle recovery": 2
+      }
+    },
+    {
+      "pid": 2488958,
+      "name": "Solomon Hill",
+      "season": 2022,
+      "long_games": 58,
+      "matched_pregame_dates": 17,
+      "reasons": {
+        "Injury/Illness - Right Hamstring; Tear": 12,
+        "Injury/Illness - Right Hamstring; Strain": 1,
+        "Health and Safety Protocols": 1,
+        "Trade Pending": 1,
+        "Not With Team": 2
+      }
+    },
+    {
+      "pid": 2527963,
+      "name": "Victor Oladipo",
+      "season": 2022,
+      "long_games": 65,
+      "matched_pregame_dates": 54,
+      "reasons": {
+        "Injury/Illness - Right Knee; Injury Recovery": 44,
+        "Injury/Illness - Right Knee; Injury recovery": 6,
+        "Injury/Illness - Right knee; Injury Recovery": 1,
+        "G League - On Assignment": 3
+      }
+    },
+    {
+      "pid": 2528794,
+      "name": "Joe Harris",
+      "season": 2022,
+      "long_games": 68,
+      "matched_pregame_dates": 56,
+      "reasons": {
+        "Injury/Illness - Left Ankle; Sprain": 5,
+        "Injury/Illness - Left Ankle; Surgery": 51
+      }
+    },
+    {
+      "pid": 2530530,
+      "name": "T.J. McConnell",
+      "season": 2022,
+      "long_games": 55,
+      "matched_pregame_dates": 47,
+      "reasons": {
+        "Injury/Illness - Right Wrist; Sore": 1,
+        "Injury/Illness - Right Wrist; Soreness": 1,
+        "Injury/Illness - Right Wrist; Surgery": 1,
+        "Injury/Illness - Right Wrist; Ligament Surgery": 31,
+        "Injury/Illness - Right Wrist; Ligament surgery": 10,
+        "Health and Safety Protocols": 3
+      }
+    },
+    {
+      "pid": 2579258,
+      "name": "Cody Zeller",
+      "season": 2022,
+      "long_games": 42,
+      "matched_pregame_dates": 12,
+      "reasons": {
+        "Injury/Illness - Right Knee; patellar fracture": 7,
+        "Injury/Illness - Right Knee; post-surgical rehab": 1,
+        "Injury/Illness - Right Knee; Recovery": 1,
+        "Injury/Illness - Right Knee; recovery": 3
+      }
+    },
+    {
+      "pid": 2991139,
+      "name": "Kris Dunn",
+      "season": 2022,
+      "long_games": 66,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 3056247,
+      "name": "Kendrick Nunn",
+      "season": 2022,
+      "long_games": 82,
+      "matched_pregame_dates": 70,
+      "reasons": {
+        "Injury/Illness - Right Ankle; Sprain": 1,
+        "Injury/Illness - Right Knee; Bone bruise": 67,
+        "Injury/Illness - Right Knee; Bone Bruise": 1,
+        "Injury/Illness - Right Knee; Bone bruise; + Health and safety protocols": 1
+      }
+    },
+    {
+      "pid": 3907387,
+      "name": "Ben Simmons",
+      "season": 2022,
+      "long_games": 82,
+      "matched_pregame_dates": 60,
+      "reasons": {
+        "Team Suspension": 1,
+        "Return to Competition Reconditioning": 1,
+        "Personal Reasons": 46,
+        "Trade Pending": 1,
+        "Not With Team": 1,
+        "Injury/Illness - N/a; Return to Competition Reconditioning/Back Soreness": 10
+      }
+    },
+    {
+      "pid": 3923250,
+      "name": "PJ Dozier",
+      "season": 2022,
+      "long_games": 64,
+      "matched_pregame_dates": 30,
+      "reasons": {
+        "Injury/Illness - Left ACL; Sprain": 5,
+        "Injury/Illness - Left Acl; Sprain": 1,
+        "Injury/Illness - Left Acl; Surgery": 16,
+        "Trade Pending": 1,
+        "Injury/Illness - Left ACL; Surgery": 7
+      }
+    },
+    {
+      "pid": 4066421,
+      "name": "Lonzo Ball",
+      "season": 2022,
+      "long_games": 42,
+      "matched_pregame_dates": 33,
+      "reasons": {
+        "Injury/Illness - Left Knee; Pain": 1,
+        "Injury/Illness - Left Knee; Bone Contusion": 5,
+        "Injury/Illness - Left Meniscus; Tear": 5,
+        "Injury/Illness - Left Knee; Meniscus Tear": 22
+      }
+    },
+    {
+      "pid": 4066636,
+      "name": "Markelle Fultz",
+      "season": 2022,
+      "long_games": 61,
+      "matched_pregame_dates": 53,
+      "reasons": {
+        "Injury/Illness - Left Knee; Injury Recovery": 16,
+        "Injury/Illness - Left Knee; Injury recovery": 33,
+        "Injury/Illness - Left Knee; Injury Recovery; Health & Safety Protocols": 2,
+        "Injury/Illness - Left Knee; Injury recovery; Health & Safety Protocols": 1,
+        "Injury/Illness - Left Knee; Injury w": 1
+      }
+    },
+    {
+      "pid": 4066650,
+      "name": "Zach Collins",
+      "season": 2022,
+      "long_games": 53,
+      "matched_pregame_dates": 43,
+      "reasons": {
+        "Injury/Illness - Left Ankle; Stress Fracture": 34,
+        "G League - On Assignment": 5,
+        "Return to Competition Reconditioning": 4
+      }
+    },
+    {
+      "pid": 4277811,
+      "name": "Collin Sexton",
+      "season": 2022,
+      "long_games": 71,
+      "matched_pregame_dates": 58,
+      "reasons": {
+        "Injury/Illness - Left Knee; Meniscal Tear": 58
+      }
+    },
+    {
+      "pid": 4278104,
+      "name": "Michael Porter Jr.",
+      "season": 2022,
+      "long_games": 73,
+      "matched_pregame_dates": 62,
+      "reasons": {
+        "Injury/Illness - Low Back; Pain": 10,
+        "Injury/Illness - lumbar spine; Surgery": 1,
+        "Injury/Illness - Lumbar Spine; Surgery": 48,
+        "Injury/Illness - Lumbar Spine; Surgery/Health and Safety Protocols": 3
+      }
+    },
+    {
+      "pid": 4431687,
+      "name": "Patrick Williams",
+      "season": 2022,
+      "long_games": 65,
+      "matched_pregame_dates": 52,
+      "reasons": {
+        "Injury/Illness - Left Wrist; Ligament Tear": 50,
+        "Injury/Illness - Left Thumb; Ligament Tear": 1,
+        "Injury/Illness - Left Wrist; Ligament Tear; G League-On Assignment": 1
+      }
+    },
+    {
+      "pid": 4011,
+      "name": "Ricky Rubio",
+      "season": 2023,
+      "long_games": 42,
+      "matched_pregame_dates": 36,
+      "reasons": {
+        "Injury/Illness - Left Knee; ACL Surgery": 35,
+        "Injury/Illness - Left Knee; SCL Surgery": 1
+      }
+    },
+    {
+      "pid": 6581,
+      "name": "Jae Crowder",
+      "season": 2023,
+      "long_games": 58,
+      "matched_pregame_dates": 28,
+      "reasons": {
+        "Not With Team": 26,
+        "Return to Competition Reconditioning": 2
+      }
+    },
+    {
+      "pid": 2594922,
+      "name": "Otto Porter Jr.",
+      "season": 2023,
+      "long_games": 67,
+      "matched_pregame_dates": 58,
+      "reasons": {
+        "Injury/Illness - Left Foot; Second toe; dislocation": 18,
+        "Injury/Illness - Left Foot; Second toe - dislocation": 2,
+        "Injury/Illness - Left Foot; Second Toe; Dislocation": 3,
+        "Injury/Illness - Left Foot; Surgery; second toe dislocation": 1,
+        "Injury/Illness - Left Foot; Surgery - second toe dislocation": 28,
+        "Injury/Illness - Left Foot; Surgery - second toe; dislocation": 2,
+        "Injury/Illness - Left Foot; Surgery- second toe dislocation": 1,
+        "Injury/Illness - Left Foot; Surgery - Second Toe": 1,
+        "Injury/Illness - Left Foot; Surgery - Second Toe Dislocation": 2
+      }
+    },
+    {
+      "pid": 2991139,
+      "name": "Kris Dunn",
+      "season": 2023,
+      "long_games": 60,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 3136195,
+      "name": "Karl-Anthony Towns",
+      "season": 2023,
+      "long_games": 52,
+      "matched_pregame_dates": 43,
+      "reasons": {
+        "Injury/Illness - Right Calf; Strain": 43
+      }
+    },
+    {
+      "pid": 4065651,
+      "name": "Frank Jackson",
+      "season": 2023,
+      "long_games": 63,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 4432166,
+      "name": "Cade Cunningham",
+      "season": 2023,
+      "long_games": 70,
+      "matched_pregame_dates": 59,
+      "reasons": {
+        "Injury/Illness - Left Shin; Soreness": 12,
+        "Injury/Illness - Right Shin; Soreness": 1,
+        "Injury/Illness - Left Tibia; Stress Fracture": 23,
+        "Injury/Illness - Right Tibia; Stress Fracture": 1,
+        "Injury/Illness - Left Tibia; Stress fracture": 21,
+        "Injury/Illness - Left Shin; Stress Fracture": 1
+      }
+    },
+    {
+      "pid": 4683018,
+      "name": "Aleksej Pokusevski",
+      "season": 2023,
+      "long_games": 41,
+      "matched_pregame_dates": 32,
+      "reasons": {
+        "Injury/Illness - Left Leg; Injury": 1,
+        "Injury/Illness - Left Tibial Plateau; Non-displaced fracture": 25,
+        "Injury/Illness - Left Tibial Plateau; Fracture": 1,
+        "G League - On Assignment": 5
+      }
+    },
+    {
+      "pid": 2527963,
+      "name": "Victor Oladipo",
+      "season": 2024,
+      "unknown": "multi-team tenure or ambiguous name"
+    },
+    {
+      "pid": 3059310,
+      "name": "Monte Morris",
+      "season": 2024,
+      "unknown": "multi-team tenure or ambiguous name"
+    },
+    {
+      "pid": 3135047,
+      "name": "Justise Winslow",
+      "season": 2024,
+      "long_games": 82,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 4066211,
+      "name": "Robert Williams III",
+      "season": 2024,
+      "long_games": 75,
+      "matched_pregame_dates": 62,
+      "reasons": {
+        "Injury/Illness - Right Knee; Sprain": 1,
+        "Injury/Illness - Right Knee; Ligament Tear": 61
+      }
+    },
+    {
+      "pid": 4351852,
+      "name": "Mitchell Robinson",
+      "season": 2024,
+      "long_games": 50,
+      "matched_pregame_dates": 44,
+      "reasons": {
+        "Injury/Illness - Left Ankle; Inflammation": 1,
+        "Injury/Illness - Left Ankle; Surgery": 43
+      }
+    },
+    {
+      "pid": 4433192,
+      "name": "Tari Eason",
+      "season": 2024,
+      "long_games": 51,
+      "matched_pregame_dates": 42,
+      "reasons": {
+        "Injury/Illness - Left Lower Leg; Soreness": 2,
+        "Injury/Illness - Left Lower Leg; Injury Management": 21,
+        "Injury/Illness - Left Tibia; Surgery": 19
+      }
+    },
+    {
+      "pid": 4914336,
+      "name": "Shaedon Sharpe",
+      "season": 2024,
+      "long_games": 45,
+      "matched_pregame_dates": 37,
+      "reasons": {
+        "Injury/Illness - Adductor; Soreness": 1,
+        "Injury/Illness - Lower Abdominal; Strain": 10,
+        "Injury/Illness - Lower Abdominal; Surgery": 24,
+        "G League - On Assignment": 2
+      }
+    },
+    {
+      "pid": 6427,
+      "name": "Bismack Biyombo",
+      "season": 2025,
+      "long_games": 52,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 2581190,
+      "name": "Josh Richardson",
+      "season": 2025,
+      "long_games": 69,
+      "matched_pregame_dates": 26,
+      "reasons": {
+        "Injury/Illness - Head; Illness": 2,
+        "Injury/Illness - Right Heel; Soreness": 1,
+        "Injury/Illness - Right Heel; Inflammation": 22,
+        "Trade Pending": 1
+      }
+    },
+    {
+      "pid": 3907498,
+      "name": "Matisse Thybulle",
+      "season": 2025,
+      "long_games": 67,
+      "matched_pregame_dates": 56,
+      "reasons": {
+        "Injury/Illness - Right Knee; Inflammation": 3,
+        "Injury/Illness - Right Knee; Injury Maintenance": 6,
+        "Injury/Illness - Right Knee; Injury Management": 2,
+        "Injury/Illness - Right Ankle; Sprain": 45
+      }
+    },
+    {
+      "pid": 3913176,
+      "name": "Brandon Ingram",
+      "season": 2025,
+      "unknown": "multi-team tenure or ambiguous name"
+    },
+    {
+      "pid": 4066218,
+      "name": "Grant Williams",
+      "season": 2025,
+      "long_games": 66,
+      "matched_pregame_dates": 53,
+      "reasons": {
+        "Injury/Illness - Right ACL; Tear": 15,
+        "Injury/Illness - Right Acl; Tear": 3,
+        "Injury/Illness - Right ACL; Repair": 27,
+        "Injury/Illness - Right Acl; Repair": 7,
+        "Injury/Illness - Right ACL; ACL Repair": 1
+      }
+    },
+    {
+      "pid": 4066436,
+      "name": "De'Anthony Melton",
+      "season": 2025,
+      "long_games": 71,
+      "matched_pregame_dates": 35,
+      "reasons": {
+        "Injury/Illness - Left ACL; Sprain": 8,
+        "Injury/Illness - Left ACL; Surgery": 4,
+        "Injury/Illness - Left Knee; ACL Tear": 23
+      }
+    },
+    {
+      "pid": 4066636,
+      "name": "Markelle Fultz",
+      "season": 2025,
+      "long_games": 55,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 4351852,
+      "name": "Mitchell Robinson",
+      "season": 2025,
+      "long_games": 58,
+      "matched_pregame_dates": 49,
+      "reasons": {
+        "Injury/Illness - Left Ankle; Surgery": 49
+      }
+    },
+    {
+      "pid": 4432819,
+      "name": "Tre Mann",
+      "season": 2025,
+      "long_games": 67,
+      "matched_pregame_dates": 53,
+      "reasons": {
+        "Injury/Illness - Low Back; Soreness": 2,
+        "Injury/Illness - Low Back; Inflammation": 2,
+        "Injury/Illness - Disc; Irritation": 21,
+        "Injury/Illness - N/A; Disc Irritation": 2,
+        "Injury/Illness - Disc; Herniation": 26
+      }
+    },
+    {
+      "pid": 4433218,
+      "name": "Jaden Ivey",
+      "season": 2025,
+      "long_games": 49,
+      "matched_pregame_dates": 40,
+      "reasons": {
+        "Injury/Illness - Left Fibula; Fracture": 40
+      }
+    },
+    {
+      "pid": 4433287,
+      "name": "Brandon Miller",
+      "season": 2025,
+      "long_games": 45,
+      "matched_pregame_dates": 36,
+      "reasons": {
+        "Injury/Illness - Right Wrist; Sprain": 1,
+        "Injury/Illness - Right Wrist; Ligament Tear": 3,
+        "Injury/Illness - Left Wrist; Ligament Repair": 1,
+        "Injury/Illness - Right Wrist; Ligament Repair": 28,
+        "Injury/Illness - Right Wrist; Tendon Repair": 1,
+        "Injury/Illness - Right Wrist; Ligament repair": 2
+      }
+    },
+    {
+      "pid": 4684806,
+      "name": "Taylor Hendricks",
+      "season": 2025,
+      "long_games": 79,
+      "matched_pregame_dates": 65,
+      "reasons": {
+        "Injury/Illness - Right Fibula; Fracture": 65
+      }
+    },
+    {
+      "pid": 5105550,
+      "name": "GG Jackson",
+      "season": 2025,
+      "long_games": 42,
+      "matched_pregame_dates": 36,
+      "reasons": {
+        "Injury/Illness - Right Fifth Metatarsal; Repair": 33,
+        "Injury/Illness - Left Fifth Metatarsal; Repair": 1,
+        "G League - On Assignment": 2
+      }
+    },
+    {
+      "pid": 2779,
+      "name": "Chris Paul",
+      "season": 2026,
+      "long_games": 61,
+      "matched_pregame_dates": 26,
+      "reasons": {
+        "Not With Team": 26
+      }
+    },
+    {
+      "pid": 6580,
+      "name": "Bradley Beal",
+      "season": 2026,
+      "long_games": 73,
+      "matched_pregame_dates": 59,
+      "reasons": {
+        "Injury/Illness - Left Hip; Soreness": 2,
+        "Injury/Illness - Left Hip; Fracture": 56,
+        "Injury/Illness - Left Hip; Feature": 1
+      }
+    },
+    {
+      "pid": 6606,
+      "name": "Damian Lillard",
+      "season": 2026,
+      "long_games": 82,
+      "matched_pregame_dates": 67,
+      "reasons": {
+        "Injury/Illness - Left Achilles Tendon; Injury Recovery": 3,
+        "Injury/Illness - Left Achilles Tendon; Injury Management": 62,
+        "Injury/Illness - Left Achilles Tendon; Injury recovery": 1,
+        "Injury/Illness - Left Achilles Tendon; Injury management": 1
+      }
+    },
+    {
+      "pid": 2990962,
+      "name": "Taurean Prince",
+      "season": 2026,
+      "long_games": 55,
+      "matched_pregame_dates": 45,
+      "reasons": {
+        "Injury/Illness - Neck; Strain": 2,
+        "Injury/Illness - Neck; Herniated Disk": 1,
+        "Injury/Illness - Neck; Surgery": 42
+      }
+    },
+    {
+      "pid": 2990969,
+      "name": "Georges Niang",
+      "season": 2026,
+      "long_games": 82,
+      "matched_pregame_dates": 40,
+      "reasons": {
+        "Injury/Illness - Left Foot; Fourth metatarsal stress reaction": 8,
+        "Injury/Illness - Left Foot; Fourth Metatarsal Stress Reaction": 30,
+        "Injury/Illness - Left Foot; fourth metatarsal stress reaction": 2
+      }
+    },
+    {
+      "pid": 3074752,
+      "name": "Terry Rozier",
+      "season": 2026,
+      "long_games": 82,
+      "matched_pregame_dates": 65,
+      "reasons": {
+        "Injury/Illness - Left Hamstring; Strain": 1,
+        "Not With Team": 64
+      }
+    },
+    {
+      "pid": 3136776,
+      "name": "D'Angelo Russell",
+      "season": 2026,
+      "long_games": 43,
+      "matched_pregame_dates": 16,
+      "reasons": {
+        "Injury/Illness - Illness; Illness": 1,
+        "Not With Team": 14,
+        "Trade Pending": 1
+      }
+    },
+    {
+      "pid": 3138161,
+      "name": "Cody Martin",
+      "season": 2026,
+      "long_games": 71,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 3907497,
+      "name": "Dejounte Murray",
+      "season": 2026,
+      "long_games": 58,
+      "matched_pregame_dates": 48,
+      "reasons": {
+        "Injury/Illness - Right Achilles; Rupture": 48
+      }
+    },
+    {
+      "pid": 3907498,
+      "name": "Matisse Thybulle",
+      "season": 2026,
+      "long_games": 51,
+      "matched_pregame_dates": 40,
+      "reasons": {
+        "Injury/Illness - Left Thumb; Sprain": 1,
+        "Injury/Illness - Left Thumb; Ligament Tear": 22,
+        "Injury/Illness - Left Thumb; Ligaments Tear": 1,
+        "Injury/Illness - Right Knee; Tendinopathy": 15,
+        "Injury/Illness - Right Knee; Tendonapthy": 1
+      }
+    },
+    {
+      "pid": 3913220,
+      "name": "DaQuan Jeffries",
+      "season": 2026,
+      "long_games": 73,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 4065648,
+      "name": "Jayson Tatum",
+      "season": 2026,
+      "long_games": 62,
+      "matched_pregame_dates": 51,
+      "reasons": {
+        "Injury/Illness - Right Achilles; Repair": 51
+      }
+    },
+    {
+      "pid": 4065778,
+      "name": "Max Strus",
+      "season": 2026,
+      "long_games": 67,
+      "matched_pregame_dates": 56,
+      "reasons": {
+        "Injury/Illness - Left Foot; Surgery - Jones Fracture": 56
+      }
+    },
+    {
+      "pid": 4291678,
+      "name": "Haywood Highsmith",
+      "season": 2026,
+      "long_games": 63,
+      "matched_pregame_dates": 29,
+      "reasons": {
+        "Injury/Illness - Right Knee; Surgery, Injury Recovery": 24,
+        "Injury/Illness - Right Knee; Injury Recovery": 1,
+        "Injury/Illness - Right Knee; Surgery, Injury Management": 1,
+        "Injury/Illness - Right Knee; Injury Management": 3
+      }
+    },
+    {
+      "pid": 4433136,
+      "name": "Walker Kessler",
+      "season": 2026,
+      "long_games": 77,
+      "matched_pregame_dates": 62,
+      "reasons": {
+        "Injury/Illness - Left Shoulder; Bursitis": 2,
+        "Injury/Illness - Left Shoulder; Injury Recovery": 36,
+        "Injury/Illness - Left Shoulder; Injury recovery": 24
+      }
+    },
+    {
+      "pid": 4600663,
+      "name": "Zach Edey",
+      "season": 2026,
+      "long_games": 58,
+      "matched_pregame_dates": 45,
+      "reasons": {
+        "Injury/Illness - Left Ankle; Stress Reaction": 29,
+        "Injury/Illness - Left Ankle; Surgery Recovery": 8,
+        "Injury/Illness - Left Ankle and Elbow; Surgery Recovery": 2,
+        "Injury/Illness - Left Ankle And Elbow; Surgery Recovery": 6
+      }
+    },
+    {
+      "pid": 4683024,
+      "name": "Killian Hayes",
+      "season": 2026,
+      "long_games": 58,
+      "matched_pregame_dates": 0,
+      "reasons": {}
+    },
+    {
+      "pid": 4683678,
+      "name": "Scoot Henderson",
+      "season": 2026,
+      "long_games": 51,
+      "matched_pregame_dates": 41,
+      "reasons": {
+        "Injury/Illness - Left Hamstring; Tear": 41
+      }
+    },
+    {
+      "pid": 4683688,
+      "name": "Dereck Lively II",
+      "season": 2026,
+      "long_games": 65,
+      "matched_pregame_dates": 53,
+      "reasons": {
+        "Injury/Illness - Right Foot; Injury Management": 9,
+        "Injury/Illness - Right Foot; Surgery": 44
+      }
+    }
+  ]
+}

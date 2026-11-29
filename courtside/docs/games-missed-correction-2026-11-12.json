@@ -1,0 +1,1827 @@
+{
+  "old": {
+    "2023": {
+      "folds": [
+        {
+          "season": 2023,
+          "players": 192,
+          "league_baseline": 0.7551031089710039,
+          "mae": {
+            "model": 0.1581744200692559,
+            "normal": 0.23091209349593492,
+            "league": 0.16381470480477336
+          },
+          "bottom_decile": {
+            "players": 20,
+            "predicted": 0.5873740124213066,
+            "realized": 0.6615853658536586
+          },
+          "rest_realized": 0.7510635280771413,
+          "realized": 0.7417428861788617
+        }
+      ],
+      "player_seasons": 192,
+      "players": 192,
+      "mae": {
+        "model": 0.1581744200692559,
+        "normal": 0.23091209349593492,
+        "league": 0.16381470480477336
+      },
+      "gaps": {
+        "normal": {
+          "mean": -0.07273767342667904,
+          "interval": [
+            -0.09643527734472139,
+            -0.05009652271793366
+          ]
+        },
+        "league": {
+          "mean": -0.005640284735517468,
+          "interval": [
+            -0.01524943350779695,
+            0.0034276104138970267
+          ]
+        }
+      },
+      "label": "no measured skill"
+    },
+    "2024": {
+      "folds": [
+        {
+          "season": 2024,
+          "players": 204,
+          "league_baseline": 0.7727913279132791,
+          "mae": {
+            "model": 0.15843716901174285,
+            "normal": 0.21638585907474947,
+            "league": 0.16396130992965968
+          },
+          "bottom_decile": {
+            "players": 21,
+            "predicted": 0.6501518126466751,
+            "realized": 0.5506206008703804
+          },
+          "rest_realized": 0.7802991253297878,
+          "realized": 0.7566557478119077
+        }
+      ],
+      "player_seasons": 204,
+      "players": 204,
+      "mae": {
+        "model": 0.15843716901174285,
+        "normal": 0.21638585907474947,
+        "league": 0.16396130992965968
+      },
+      "gaps": {
+        "normal": {
+          "mean": -0.05794869006300662,
+          "interval": [
+            -0.0786080011750229,
+            -0.03701396467457081
+          ]
+        },
+        "league": {
+          "mean": -0.005524140917916804,
+          "interval": [
+            -0.013465626345672962,
+            0.002656649757745894
+          ]
+        }
+      },
+      "label": "no measured skill"
+    },
+    "2025": {
+      "folds": [
+        {
+          "season": 2025,
+          "players": 204,
+          "league_baseline": 0.7793800762473064,
+          "mae": {
+            "model": 0.16830937264237902,
+            "normal": 0.25237656508386486,
+            "league": 0.17696783692201254
+          },
+          "bottom_decile": {
+            "players": 21,
+            "predicted": 0.675319124666154,
+            "realized": 0.5261324041811847
+          },
+          "rest_realized": 0.7429229111568224,
+          "realized": 0.7206062413210951
+        }
+      ],
+      "player_seasons": 204,
+      "players": 204,
+      "mae": {
+        "model": 0.16830937264237902,
+        "normal": 0.25237656508386486,
+        "league": 0.17696783692201254
+      },
+      "gaps": {
+        "normal": {
+          "mean": -0.08406719244148583,
+          "interval": [
+            -0.10273886795627465,
+            -0.0645865519003612
+          ]
+        },
+        "league": {
+          "mean": -0.008658464279633514,
+          "interval": [
+            -0.015200762286674819,
+            -0.0017808532253431307
+          ]
+        }
+      },
+      "label": "historical skill only"
+    },
+    "2026": {
+      "folds": [
+        {
+          "season": 2026,
+          "players": 212,
+          "league_baseline": 0.7727372342756959,
+          "mae": {
+            "model": 0.18948997609060314,
+            "normal": 0.2806614308129896,
+            "league": 0.19278771782944015
+          },
+          "bottom_decile": {
+            "players": 22,
+            "predicted": 0.6645434894853275,
+            "realized": 0.5970066518847007
+          },
+          "rest_realized": 0.7034945945527941,
+          "realized": 0.6924439589928975
+        }
+      ],
+      "player_seasons": 212,
+      "players": 212,
+      "mae": {
+        "model": 0.18948997609060314,
+        "normal": 0.2806614308129896,
+        "league": 0.19278771782944015
+      },
+      "gaps": {
+        "normal": {
+          "mean": -0.09117145472238647,
+          "interval": [
+            -0.10950647170230277,
+            -0.07357571121968134
+          ]
+        },
+        "league": {
+          "mean": -0.003297741738837007,
+          "interval": [
+            -0.010004501017594128,
+            0.003673674754865027
+          ]
+        }
+      },
+      "label": "no measured skill"
+    },
+    "selection": {
+      "winner": "shrink-half",
+      "scores": {
+        "v1": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 192,
+              "league_baseline": 0.7551031089710039,
+              "mae": {
+                "model": 0.16545541137581732,
+                "normal": 0.23091209349593492,
+                "league": 0.16381470480477336
+              },
+              "bottom_decile": {
+                "players": 20,
+                "predicted": 0.4196449158716093,
+                "realized": 0.6615853658536586
+              },
+              "rest_realized": 0.7510635280771413,
+              "realized": 0.7417428861788617
+            },
+            {
+              "season": 2024,
+              "players": 204,
+              "league_baseline": 0.7727913279132791,
+              "mae": {
+                "model": 0.16538632733525374,
+                "normal": 0.21638585907474947,
+                "league": 0.16396130992965968
+              },
+              "bottom_decile": {
+                "players": 21,
+                "predicted": 0.527512297380071,
+                "realized": 0.5506206008703804
+              },
+              "rest_realized": 0.7802991253297878,
+              "realized": 0.7566557478119077
+            }
+          ],
+          "player_seasons": 396,
+          "players": 266,
+          "mae": {
+            "model": 0.1654198226276482,
+            "normal": 0.22342888182441517,
+            "league": 0.16389022865698752
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.058009059196766945,
+              "interval": [
+                -0.07405495619288614,
+                -0.04090281091062538
+              ]
+            },
+            "league": {
+              "mean": 0.0015295939706606867,
+              "interval": [
+                -0.010752678532844494,
+                0.014787773907830077
+              ]
+            }
+          },
+          "label": "no measured skill"
+        },
+        "shrink-half": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 192,
+              "league_baseline": 0.7551031089710039,
+              "mae": {
+                "model": 0.1581744200692559,
+                "normal": 0.23091209349593492,
+                "league": 0.16381470480477336
+              },
+              "bottom_decile": {
+                "players": 20,
+                "predicted": 0.5873740124213066,
+                "realized": 0.6615853658536586
+              },
+              "rest_realized": 0.7510635280771413,
+              "realized": 0.7417428861788617
+            },
+            {
+              "season": 2024,
+              "players": 204,
+              "league_baseline": 0.7727913279132791,
+              "mae": {
+                "model": 0.15843716901174285,
+                "normal": 0.21638585907474947,
+                "league": 0.16396130992965968
+              },
+              "bottom_decile": {
+                "players": 21,
+                "predicted": 0.6501518126466751,
+                "realized": 0.5506206008703804
+              },
+              "rest_realized": 0.7802991253297878,
+              "realized": 0.7566557478119077
+            }
+          ],
+          "player_seasons": 396,
+          "players": 266,
+          "mae": {
+            "model": 0.15830977558508252,
+            "normal": 0.22342888182441517,
+            "league": 0.16389022865698752
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.06511910623933265,
+              "interval": [
+                -0.08081614732834577,
+                -0.049933197467298254
+              ]
+            },
+            "league": {
+              "mean": -0.0055804530719050045,
+              "interval": [
+                -0.011702176789144071,
+                0.0011069134741727386
+              ]
+            }
+          },
+          "label": "no measured skill"
+        },
+        "capped-spells": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 192,
+              "league_baseline": 0.7551031089710039,
+              "mae": {
+                "model": 0.1607315764681252,
+                "normal": 0.23091209349593492,
+                "league": 0.16381470480477336
+              },
+              "bottom_decile": {
+                "players": 20,
+                "predicted": 0.6795914895844237,
+                "realized": 0.6859756097560975
+              },
+              "rest_realized": 0.7482274532047646,
+              "realized": 0.7417428861788617
+            },
+            {
+              "season": 2024,
+              "players": 204,
+              "league_baseline": 0.7727913279132791,
+              "mae": {
+                "model": 0.15914136441068347,
+                "normal": 0.21638585907474947,
+                "league": 0.16396130992965968
+              },
+              "bottom_decile": {
+                "players": 21,
+                "predicted": 0.7102448979774637,
+                "realized": 0.6110854568098176
+              },
+              "rest_realized": 0.7733605353039507,
+              "realized": 0.7566557478119077
+            }
+          ],
+          "player_seasons": 396,
+          "players": 266,
+          "mae": {
+            "model": 0.15991237631732189,
+            "normal": 0.22342888182441517,
+            "league": 0.16389022865698752
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.06351650550709328,
+              "interval": [
+                -0.07973013743099909,
+                -0.04769947905595343
+              ]
+            },
+            "league": {
+              "mean": -0.003977852339665649,
+              "interval": [
+                -0.007826392495445133,
+                0.0002068043301225589
+              ]
+            }
+          },
+          "label": "no measured skill"
+        },
+        "repeat-spells": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 192,
+              "league_baseline": 0.7551031089710039,
+              "mae": {
+                "model": 0.16034748028542517,
+                "normal": 0.23091209349593492,
+                "league": 0.16381470480477336
+              },
+              "bottom_decile": {
+                "players": 20,
+                "predicted": 0.6503467497121324,
+                "realized": 0.6865853658536586
+              },
+              "rest_realized": 0.7481565513329552,
+              "realized": 0.7417428861788617
+            },
+            {
+              "season": 2024,
+              "players": 204,
+              "league_baseline": 0.7727913279132791,
+              "mae": {
+                "model": 0.15901213539570286,
+                "normal": 0.21638585907474947,
+                "league": 0.16396130992965968
+              },
+              "bottom_decile": {
+                "players": 21,
+                "predicted": 0.6879244271159335,
+                "realized": 0.6325721002476806
+              },
+              "rest_realized": 0.7708948549094419,
+              "realized": 0.7566557478119077
+            }
+          ],
+          "player_seasons": 396,
+          "players": 266,
+          "mae": {
+            "model": 0.15965957534223488,
+            "normal": 0.22342888182441517,
+            "league": 0.16389022865698752
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.06376930648218028,
+              "interval": [
+                -0.0799192719890588,
+                -0.04840593531398099
+              ]
+            },
+            "league": {
+              "mean": -0.004230653314752647,
+              "interval": [
+                -0.00940714273891259,
+                0.0012132825343438894
+              ]
+            }
+          },
+          "label": "no measured skill"
+        },
+        "recent-spells": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 192,
+              "league_baseline": 0.7551031089710039,
+              "mae": {
+                "model": 0.16034748028542517,
+                "normal": 0.23091209349593492,
+                "league": 0.16381470480477336
+              },
+              "bottom_decile": {
+                "players": 20,
+                "predicted": 0.6503467497121324,
+                "realized": 0.6865853658536586
+              },
+              "rest_realized": 0.7481565513329552,
+              "realized": 0.7417428861788617
+            },
+            {
+              "season": 2024,
+              "players": 204,
+              "league_baseline": 0.7727913279132791,
+              "mae": {
+                "model": 0.1589183802198152,
+                "normal": 0.21638585907474947,
+                "league": 0.16396130992965968
+              },
+              "bottom_decile": {
+                "players": 21,
+                "predicted": 0.6808446480583081,
+                "realized": 0.6575430642430349
+              },
+              "rest_realized": 0.7680293344509586,
+              "realized": 0.7566557478119077
+            }
+          ],
+          "player_seasons": 396,
+          "players": 266,
+          "mae": {
+            "model": 0.15961127722132304,
+            "normal": 0.22342888182441517,
+            "league": 0.16389022865698752
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.06381760460309209,
+              "interval": [
+                -0.08024125045798577,
+                -0.048545379134524294
+              ]
+            },
+            "league": {
+              "mean": -0.0042789514356644616,
+              "interval": [
+                -0.009624383596917164,
+                0.0013357852113356735
+              ]
+            }
+          },
+          "label": "no measured skill"
+        }
+      }
+    }
+  },
+  "corrected": {
+    "2023": {
+      "folds": [
+        {
+          "season": 2023,
+          "players": 250,
+          "league_baseline": 0.7717224144559784,
+          "mae": {
+            "model": 0.15437805621597994,
+            "normal": 0.23206093405205114,
+            "league": 0.16032790605163502
+          },
+          "bottom_decile": {
+            "players": 25,
+            "predicted": 0.6226884275007035,
+            "realized": 0.6721337382048519
+          },
+          "rest_realized": 0.7479875738083077,
+          "realized": 0.7404021902479622
+        }
+      ],
+      "player_seasons": 250,
+      "players": 250,
+      "mae": {
+        "model": 0.15437805621597994,
+        "normal": 0.23206093405205114,
+        "league": 0.16032790605163502
+      },
+      "gaps": {
+        "normal": {
+          "mean": -0.0776828778360712,
+          "interval": [
+            -0.0956336145395578,
+            -0.05911748351730305
+          ]
+        },
+        "league": {
+          "mean": -0.0059498498356550834,
+          "interval": [
+            -0.012906245243934739,
+            0.0020775872996495644
+          ]
+        }
+      },
+      "label": "no measured skill"
+    },
+    "2024": {
+      "folds": [
+        {
+          "season": 2024,
+          "players": 241,
+          "league_baseline": 0.7759857505367949,
+          "mae": {
+            "model": 0.1566465314731502,
+            "normal": 0.21942901007217558,
+            "league": 0.1647805898921773
+          },
+          "bottom_decile": {
+            "players": 25,
+            "predicted": 0.6572172709779238,
+            "realized": 0.49196718005450785
+          },
+          "rest_realized": 0.7839183492053904,
+          "realized": 0.7536329582146349
+        }
+      ],
+      "player_seasons": 241,
+      "players": 241,
+      "mae": {
+        "model": 0.1566465314731502,
+        "normal": 0.21942901007217558,
+        "league": 0.1647805898921773
+      },
+      "gaps": {
+        "normal": {
+          "mean": -0.0627824785990254,
+          "interval": [
+            -0.08059134981653447,
+            -0.044544204784965645
+          ]
+        },
+        "league": {
+          "mean": -0.008134058419027113,
+          "interval": [
+            -0.015010190995237966,
+            -0.0009509073976486111
+          ]
+        }
+      },
+      "label": "historical skill only"
+    },
+    "2025": {
+      "folds": [
+        {
+          "season": 2025,
+          "players": 241,
+          "league_baseline": 0.7768725102867167,
+          "mae": {
+            "model": 0.16386692658954571,
+            "normal": 0.25833846246389,
+            "league": 0.1756460266185813
+          },
+          "bottom_decile": {
+            "players": 25,
+            "predicted": 0.6574603547650258,
+            "realized": 0.5188818127070159
+          },
+          "rest_realized": 0.7369559606075763,
+          "realized": 0.7143341610328294
+        }
+      ],
+      "player_seasons": 241,
+      "players": 241,
+      "mae": {
+        "model": 0.16386692658954571,
+        "normal": 0.25833846246389,
+        "league": 0.1756460266185813
+      },
+      "gaps": {
+        "normal": {
+          "mean": -0.09447153587434427,
+          "interval": [
+            -0.11117062084986482,
+            -0.07777319150631712
+          ]
+        },
+        "league": {
+          "mean": -0.011779100029035598,
+          "interval": [
+            -0.018325536376989138,
+            -0.005540129091520302
+          ]
+        }
+      },
+      "label": "historical skill only"
+    },
+    "2026": {
+      "folds": [
+        {
+          "season": 2026,
+          "players": 251,
+          "league_baseline": 0.7664411988916182,
+          "mae": {
+            "model": 0.1841091790187293,
+            "normal": 0.28452869349925325,
+            "league": 0.1892832529185303
+          },
+          "bottom_decile": {
+            "players": 26,
+            "predicted": 0.6376799307221126,
+            "realized": 0.5367353188151446
+          },
+          "rest_realized": 0.70558454347263,
+          "realized": 0.6880941855399821
+        }
+      ],
+      "player_seasons": 251,
+      "players": 251,
+      "mae": {
+        "model": 0.1841091790187293,
+        "normal": 0.28452869349925325,
+        "league": 0.1892832529185303
+      },
+      "gaps": {
+        "normal": {
+          "mean": -0.10041951448052393,
+          "interval": [
+            -0.11831431191042215,
+            -0.0828743698512535
+          ]
+        },
+        "league": {
+          "mean": -0.005174073899800978,
+          "interval": [
+            -0.012075683170253032,
+            0.0018019050308568452
+          ]
+        }
+      },
+      "label": "no measured skill"
+    },
+    "selection": {
+      "winner": "shrink-half",
+      "scores": {
+        "v1": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 250,
+              "league_baseline": 0.7717224144559784,
+              "mae": {
+                "model": 0.1604433731478076,
+                "normal": 0.23206093405205114,
+                "league": 0.16032790605163502
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.4736544405454287,
+                "realized": 0.6721337382048519
+              },
+              "rest_realized": 0.7479875738083077,
+              "realized": 0.7404021902479622
+            },
+            {
+              "season": 2024,
+              "players": 241,
+              "league_baseline": 0.7759857505367949,
+              "mae": {
+                "model": 0.16027937824772054,
+                "normal": 0.21942901007217558,
+                "league": 0.1647805898921773
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.5384487914190529,
+                "realized": 0.49196718005450785
+              },
+              "rest_realized": 0.7839183492053904,
+              "realized": 0.7536329582146349
+            }
+          ],
+          "player_seasons": 491,
+          "players": 297,
+          "mae": {
+            "model": 0.16036287870601332,
+            "normal": 0.22586074325948494,
+            "league": 0.16251343926053663
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.06549786455347159,
+              "interval": [
+                -0.08026886219619708,
+                -0.05046384622447075
+              ]
+            },
+            "league": {
+              "mean": -0.002150560554523293,
+              "interval": [
+                -0.01249347942504042,
+                0.008516121126860423
+              ]
+            }
+          },
+          "label": "no measured skill"
+        },
+        "shrink-half": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 250,
+              "league_baseline": 0.7717224144559784,
+              "mae": {
+                "model": 0.15437805621597994,
+                "normal": 0.23206093405205114,
+                "league": 0.16032790605163502
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.6226884275007035,
+                "realized": 0.6721337382048519
+              },
+              "rest_realized": 0.7479875738083077,
+              "realized": 0.7404021902479622
+            },
+            {
+              "season": 2024,
+              "players": 241,
+              "league_baseline": 0.7759857505367949,
+              "mae": {
+                "model": 0.1566465314731502,
+                "normal": 0.21942901007217558,
+                "league": 0.1647805898921773
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.6572172709779238,
+                "realized": 0.49196718005450785
+              },
+              "rest_realized": 0.7839183492053904,
+              "realized": 0.7536329582146349
+            }
+          ],
+          "player_seasons": 491,
+          "players": 297,
+          "mae": {
+            "model": 0.15549150333813477,
+            "normal": 0.22586074325948494,
+            "league": 0.16251343926053663
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.07036923992135014,
+              "interval": [
+                -0.08409279819072539,
+                -0.05622171179952362
+              ]
+            },
+            "league": {
+              "mean": -0.007021935922401843,
+              "interval": [
+                -0.012399120496793654,
+                -0.001539574442618433
+              ]
+            }
+          },
+          "label": "historical skill only"
+        },
+        "capped-spells": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 250,
+              "league_baseline": 0.7717224144559784,
+              "mae": {
+                "model": 0.1555722475940395,
+                "normal": 0.23206093405205114,
+                "league": 0.16032790605163502
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.6873044912152865,
+                "realized": 0.6189295184006354
+              },
+              "rest_realized": 0.7538991537865539,
+              "realized": 0.7404021902479622
+            },
+            {
+              "season": 2024,
+              "players": 241,
+              "league_baseline": 0.7759857505367949,
+              "mae": {
+                "model": 0.15926302408791132,
+                "normal": 0.21942901007217558,
+                "league": 0.1647805898921773
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.7147208793536326,
+                "realized": 0.6206950478387935
+              },
+              "rest_realized": 0.7690192904340611,
+              "realized": 0.7536329582146349
+            }
+          ],
+          "player_seasons": 491,
+          "players": 297,
+          "mae": {
+            "model": 0.15738380998716192,
+            "normal": 0.22586074325948494,
+            "league": 0.16251343926053663
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.06847693327232302,
+              "interval": [
+                -0.08284319424020177,
+                -0.05430707389951708
+              ]
+            },
+            "league": {
+              "mean": -0.0051296292733747076,
+              "interval": [
+                -0.00865244511749251,
+                -0.0017667860180523025
+              ]
+            }
+          },
+          "label": "historical skill only"
+        },
+        "repeat-spells": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 250,
+              "league_baseline": 0.7717224144559784,
+              "mae": {
+                "model": 0.15476473682591338,
+                "normal": 0.23206093405205114,
+                "league": 0.16032790605163502
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.655296720716353,
+                "realized": 0.6264816782595833
+              },
+              "rest_realized": 0.7530600249133376,
+              "realized": 0.7404021902479622
+            },
+            {
+              "season": 2024,
+              "players": 241,
+              "league_baseline": 0.7759857505367949,
+              "mae": {
+                "model": 0.15844241594992328,
+                "normal": 0.21942901007217558,
+                "league": 0.1647805898921773
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.6931370371458556,
+                "realized": 0.6387438283265984
+              },
+              "rest_realized": 0.7669303112109355,
+              "realized": 0.7536329582146349
+            }
+          ],
+          "player_seasons": 491,
+          "players": 297,
+          "mae": {
+            "model": 0.15656987057109953,
+            "normal": 0.22586074325948494,
+            "league": 0.16251343926053663
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.06929087268838541,
+              "interval": [
+                -0.08365859745537538,
+                -0.05531417860604267
+              ]
+            },
+            "league": {
+              "mean": -0.005943568689437111,
+              "interval": [
+                -0.010538775939458124,
+                -0.0015827277365457265
+              ]
+            }
+          },
+          "label": "historical skill only"
+        },
+        "recent-spells": {
+          "folds": [
+            {
+              "season": 2023,
+              "players": 250,
+              "league_baseline": 0.7717224144559784,
+              "mae": {
+                "model": 0.15476473682591338,
+                "normal": 0.23206093405205114,
+                "league": 0.16032790605163502
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.655296720716353,
+                "realized": 0.6264816782595833
+              },
+              "rest_realized": 0.7530600249133376,
+              "realized": 0.7404021902479622
+            },
+            {
+              "season": 2024,
+              "players": 241,
+              "league_baseline": 0.7759857505367949,
+              "mae": {
+                "model": 0.1581016454452769,
+                "normal": 0.21942901007217558,
+                "league": 0.1647805898921773
+              },
+              "bottom_decile": {
+                "players": 25,
+                "predicted": 0.6892480666303693,
+                "realized": 0.66058836740691
+              },
+              "rest_realized": 0.7644020080766402,
+              "realized": 0.7536329582146349
+            }
+          ],
+          "player_seasons": 491,
+          "players": 297,
+          "mae": {
+            "model": 0.15640260847004092,
+            "normal": 0.22586074325948494,
+            "league": 0.16251343926053663
+          },
+          "gaps": {
+            "normal": {
+              "mean": -0.06945813478944403,
+              "interval": [
+                -0.08390205804944705,
+                -0.05557942446595328
+              ]
+            },
+            "league": {
+              "mean": -0.006110830790495725,
+              "interval": [
+                -0.010884099927048732,
+                -0.0016494171850206375
+              ]
+            }
+          },
+          "label": "historical skill only"
+        }
+      }
+    }
+  },
+  "players": {
+    "Dejounte Murray": {
+      "old": 0.6821859366469802,
+      "new": 0.6744599244248792,
+      "history": [
+        {
+          "pid": 3907497,
+          "name": "Dejounte Murray",
+          "season": 2022,
+          "age": 25.0,
+          "minutes": 34.8235294117647,
+          "played": 68,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "first source appearance onward",
+          "spells": [
+            5,
+            1,
+            1,
+            1,
+            1,
+            5
+          ],
+          "b2b_singles": 3
+        },
+        {
+          "pid": 3907497,
+          "name": "Dejounte Murray",
+          "season": 2023,
+          "age": 26.0,
+          "minutes": 36.41891891891892,
+          "played": 74,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            5,
+            2,
+            1
+          ],
+          "b2b_singles": 0
+        },
+        {
+          "pid": 3907497,
+          "name": "Dejounte Murray",
+          "season": 2024,
+          "age": 27.0,
+          "minutes": 35.666666666666664,
+          "played": 78,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            2,
+            1
+          ],
+          "b2b_singles": 1
+        },
+        {
+          "pid": 3907497,
+          "name": "Dejounte Murray",
+          "season": 2025,
+          "age": 28.0,
+          "minutes": 32.645161290322584,
+          "played": 31,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            17,
+            1,
+            33
+          ],
+          "b2b_singles": 1
+        },
+        {
+          "pid": 3907497,
+          "name": "Dejounte Murray",
+          "season": 2026,
+          "age": 29.0,
+          "minutes": 27.857142857142858,
+          "played": 14,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            58,
+            1,
+            1,
+            1,
+            1,
+            1,
+            5
+          ],
+          "b2b_singles": 4
+        },
+        {
+          "pid": 3907497,
+          "name": "Dejounte Murray",
+          "season": 2027,
+          "age": 30.147094053950457,
+          "minutes": 31.444444444444443,
+          "current": true,
+          "played": 9,
+          "games": 12,
+          "coverage": "verified completed team schedule",
+          "unknown_games": 0
+        }
+      ]
+    },
+    "Damian Lillard": {
+      "old": 0.7447451984895535,
+      "new": 0.6462369414936552,
+      "history": [
+        {
+          "pid": 6606,
+          "name": "Damian Lillard",
+          "season": 2022,
+          "age": 31.0,
+          "minutes": 36.37931034482759,
+          "played": 29,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "first source appearance onward",
+          "spells": [
+            1,
+            5,
+            47
+          ],
+          "b2b_singles": 1
+        },
+        {
+          "pid": 6606,
+          "name": "Damian Lillard",
+          "season": 2023,
+          "age": 32.0,
+          "minutes": 36.43103448275862,
+          "played": 58,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            4,
+            1,
+            7,
+            1,
+            1,
+            10
+          ],
+          "b2b_singles": 1
+        },
+        {
+          "pid": 6606,
+          "name": "Damian Lillard",
+          "season": 2024,
+          "age": 33.0,
+          "minutes": 35.32876712328767,
+          "played": 73,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            2,
+            1,
+            2,
+            3,
+            1
+          ],
+          "b2b_singles": 0
+        },
+        {
+          "pid": 6606,
+          "name": "Damian Lillard",
+          "season": 2025,
+          "age": 34.0,
+          "minutes": 36.08474576271186,
+          "played": 59,
+          "games": 83,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            3,
+            4,
+            1,
+            1,
+            1,
+            14
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 6606,
+          "name": "Damian Lillard",
+          "season": 2026,
+          "age": null,
+          "minutes": 36.08474576271186,
+          "played": 0,
+          "games": 82,
+          "rotation_carry": true,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            82
+          ],
+          "b2b_singles": 0
+        },
+        {
+          "pid": 6606,
+          "name": "Damian Lillard",
+          "season": 2027,
+          "age": 36.32928807573051,
+          "minutes": 29.181818181818183,
+          "current": true,
+          "played": 11,
+          "games": 11,
+          "coverage": "verified completed team schedule",
+          "unknown_games": 0
+        }
+      ]
+    },
+    "Trae Young": {
+      "old": 0.8084878581701952,
+      "new": 0.714502523359643,
+      "history": [
+        {
+          "pid": 4277905,
+          "name": "Trae Young",
+          "season": 2022,
+          "age": 23.0,
+          "minutes": 34.8421052631579,
+          "played": 76,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "first source appearance onward",
+          "spells": [
+            3,
+            1,
+            1,
+            1
+          ],
+          "b2b_singles": 1
+        },
+        {
+          "pid": 4277905,
+          "name": "Trae Young",
+          "season": 2023,
+          "age": 24.0,
+          "minutes": 34.83561643835616,
+          "played": 73,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "b2b_singles": 4
+        },
+        {
+          "pid": 4277905,
+          "name": "Trae Young",
+          "season": 2024,
+          "age": 25.0,
+          "minutes": 35.888888888888886,
+          "played": 54,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            1,
+            1,
+            2,
+            23
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 4277905,
+          "name": "Trae Young",
+          "season": 2025,
+          "age": 26.0,
+          "minutes": 36.026315789473685,
+          "played": 76,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 4277905,
+          "name": "Trae Young",
+          "season": 2026,
+          "age": 27.0,
+          "minutes": 25.466666666666665,
+          "played": 15,
+          "games": 85,
+          "rotation_carry": false,
+          "coverage": "approximate multi-team midpoint tenure",
+          "spells": [
+            22,
+            1,
+            31,
+            1,
+            15
+          ],
+          "b2b_singles": 1
+        },
+        {
+          "pid": 4277905,
+          "name": "Trae Young",
+          "season": 2027,
+          "age": 28.148421938848845,
+          "minutes": 35.25,
+          "current": true,
+          "played": 12,
+          "games": 12,
+          "coverage": "verified completed team schedule",
+          "unknown_games": 0
+        }
+      ]
+    },
+    "Kevin Durant": {
+      "old": 0.8078882610582907,
+      "new": 0.7873879490478337,
+      "history": [
+        {
+          "pid": 3202,
+          "name": "Kevin Durant",
+          "season": 2022,
+          "age": 33.0,
+          "minutes": 37.21818181818182,
+          "played": 55,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "first source appearance onward",
+          "spells": [
+            1,
+            1,
+            3,
+            1,
+            21
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 3202,
+          "name": "Kevin Durant",
+          "season": 2023,
+          "age": 34.0,
+          "minutes": 35.59574468085106,
+          "played": 47,
+          "games": 79,
+          "rotation_carry": false,
+          "coverage": "approximate multi-team midpoint tenure",
+          "spells": [
+            1,
+            19,
+            10,
+            2
+          ],
+          "b2b_singles": 1
+        },
+        {
+          "pid": 3202,
+          "name": "Kevin Durant",
+          "season": 2024,
+          "age": 35.0,
+          "minutes": 37.2,
+          "played": 75,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            2,
+            2,
+            3
+          ],
+          "b2b_singles": 0
+        },
+        {
+          "pid": 3202,
+          "name": "Kevin Durant",
+          "season": 2025,
+          "age": 36.0,
+          "minutes": 36.58064516129032,
+          "played": 62,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            7,
+            3,
+            3,
+            7
+          ],
+          "b2b_singles": 0
+        },
+        {
+          "pid": 3202,
+          "name": "Kevin Durant",
+          "season": 2026,
+          "age": 37.0,
+          "minutes": 36.42307692307692,
+          "played": 78,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            2,
+            1,
+            1
+          ],
+          "b2b_singles": 0
+        },
+        {
+          "pid": 3202,
+          "name": "Kevin Durant",
+          "season": 2027,
+          "age": 38.11987925830099,
+          "minutes": 34.333333333333336,
+          "current": true,
+          "played": 12,
+          "games": 12,
+          "coverage": "verified completed team schedule",
+          "unknown_games": 0
+        }
+      ]
+    },
+    "Zion Williamson": {
+      "old": 0.7024538707749185,
+      "new": 0.6968494495390625,
+      "history": [
+        {
+          "pid": 4395628,
+          "name": "Zion Williamson",
+          "season": 2023,
+          "age": 22.0,
+          "minutes": 33.03448275862069,
+          "played": 29,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "first source appearance onward",
+          "spells": [
+            2,
+            3,
+            3,
+            45
+          ],
+          "b2b_singles": 0
+        },
+        {
+          "pid": 4395628,
+          "name": "Zion Williamson",
+          "season": 2024,
+          "age": 23.0,
+          "minutes": 31.571428571428573,
+          "played": 70,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "b2b_singles": 6
+        },
+        {
+          "pid": 4395628,
+          "name": "Zion Williamson",
+          "season": 2025,
+          "age": 24.0,
+          "minutes": 28.533333333333335,
+          "played": 30,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            2,
+            27,
+            2,
+            1,
+            2,
+            1,
+            1,
+            1,
+            1,
+            1,
+            12
+          ],
+          "b2b_singles": 4
+        },
+        {
+          "pid": 4395628,
+          "name": "Zion Williamson",
+          "season": 2026,
+          "age": 25.0,
+          "minutes": 29.677419354838708,
+          "played": 62,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            8,
+            1,
+            6,
+            1,
+            3
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 4395628,
+          "name": "Zion Williamson",
+          "season": 2027,
+          "age": 26.352354942264384,
+          "minutes": 32.81818181818182,
+          "current": true,
+          "played": 11,
+          "games": 12,
+          "coverage": "verified completed team schedule",
+          "unknown_games": 0
+        }
+      ]
+    },
+    "Joel Embiid": {
+      "old": 0.6572683189110056,
+      "new": 0.6520187520882181,
+      "history": [
+        {
+          "pid": 3059318,
+          "name": "Joel Embiid",
+          "season": 2022,
+          "age": 28.0,
+          "minutes": 33.779411764705884,
+          "played": 68,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "first source appearance onward",
+          "spells": [
+            1,
+            9,
+            1,
+            1,
+            1,
+            1
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 3059318,
+          "name": "Joel Embiid",
+          "season": 2023,
+          "age": 29.0,
+          "minutes": 34.666666666666664,
+          "played": 66,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            3,
+            4,
+            3,
+            1,
+            1,
+            1,
+            2
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 3059318,
+          "name": "Joel Embiid",
+          "season": 2024,
+          "age": 30.0,
+          "minutes": 33.58974358974359,
+          "played": 39,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            2,
+            4,
+            3,
+            2,
+            29,
+            1,
+            1
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 3059318,
+          "name": "Joel Embiid",
+          "season": 2025,
+          "age": 31.0,
+          "minutes": 30.210526315789473,
+          "played": 19,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            9,
+            1,
+            7,
+            1,
+            1,
+            1,
+            15,
+            1,
+            1,
+            26
+          ],
+          "b2b_singles": 5
+        },
+        {
+          "pid": 3059318,
+          "name": "Joel Embiid",
+          "season": 2026,
+          "age": 32.0,
+          "minutes": 31.5,
+          "played": 38,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            1,
+            1,
+            9,
+            1,
+            1,
+            2,
+            1,
+            1,
+            1,
+            1,
+            1,
+            5,
+            13,
+            1,
+            1,
+            3
+          ],
+          "b2b_singles": 8
+        },
+        {
+          "pid": 3059318,
+          "name": "Joel Embiid",
+          "season": 2027,
+          "age": 32.660492686365906,
+          "minutes": 31.8,
+          "current": true,
+          "played": 10,
+          "games": 11,
+          "coverage": "partial schedule; explicit settled boxes where membership/completion unknown",
+          "unknown_games": 6
+        }
+      ]
+    },
+    "Paul George": {
+      "old": 0.6871656975574869,
+      "new": 0.6806003959130763,
+      "history": [
+        {
+          "pid": 4251,
+          "name": "Paul George",
+          "season": 2022,
+          "age": 32.0,
+          "minutes": 34.83870967741935,
+          "played": 31,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "first source appearance onward",
+          "spells": [
+            1,
+            5,
+            43,
+            1,
+            1
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 4251,
+          "name": "Paul George",
+          "season": 2023,
+          "age": 33.0,
+          "minutes": 34.67857142857143,
+          "played": 56,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            7,
+            2,
+            5,
+            1,
+            1,
+            9
+          ],
+          "b2b_singles": 2
+        },
+        {
+          "pid": 4251,
+          "name": "Paul George",
+          "season": 2024,
+          "age": 34.0,
+          "minutes": 33.770270270270274,
+          "played": 74,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            1,
+            1,
+            1,
+            2,
+            1,
+            1,
+            1
+          ],
+          "b2b_singles": 3
+        },
+        {
+          "pid": 4251,
+          "name": "Paul George",
+          "season": 2025,
+          "age": 35.0,
+          "minutes": 32.5609756097561,
+          "played": 41,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            5,
+            1,
+            3,
+            1,
+            1,
+            1,
+            2,
+            5,
+            1,
+            21
+          ],
+          "b2b_singles": 4
+        },
+        {
+          "pid": 4251,
+          "name": "Paul George",
+          "season": 2026,
+          "age": 36.0,
+          "minutes": 30.594594594594593,
+          "played": 37,
+          "games": 82,
+          "rotation_carry": false,
+          "coverage": "inferred full-season tenure",
+          "spells": [
+            12,
+            1,
+            1,
+            1,
+            1,
+            1,
+            2,
+            1,
+            25
+          ],
+          "b2b_singles": 5
+        },
+        {
+          "pid": 4251,
+          "name": "Paul George",
+          "season": 2027,
+          "age": 36.53189319424766,
+          "minutes": 30.1,
+          "current": true,
+          "played": 10,
+          "games": 12,
+          "coverage": "partial schedule; explicit settled boxes where membership/completion unknown",
+          "unknown_games": 6
+        }
+      ]
+    }
+  },
+  "coverage": {
+    "players": 506,
+    "opportunities": 4946,
+    "unknown_spans": 2923,
+    "misses": 1117,
+    "fully_covered_players": 75
+  },
+  "asof": "2026-11-12T08:09:56.109322+00:00",
+  "rostered_coverage": {
+    "players": 164,
+    "opportunities": 1784,
+    "unknown_player_dates": 722,
+    "misses": 146,
+    "fully_covered_players": 22
+  }
+}
