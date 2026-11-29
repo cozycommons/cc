@@ -17,8 +17,8 @@ harness, then where naive models broke and the measured fix, then the outputs an
 8. **Absent players**: a stopping rule for holding a player away from his team.
 9. **Experiment ledger**: every study, preregistered, including the failures.
 10. **Season Monte Carlo**: playoff and title odds, checked on sealed held-out leagues.
-11. **Player reads** (this part): one value and one verdict per player, with durability and borrowed-minutes reads.
-12. League simulation and a guarded autopilot.
+11. **Player reads**: one value and one verdict per player, with durability and borrowed-minutes reads.
+12. **League sim and autopilot** (this part): unattended add/drops behind guards, settings chosen in simulation.
 13. The ESPN client.
 14. The app and self-hosting.
 
