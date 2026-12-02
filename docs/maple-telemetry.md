@@ -40,7 +40,9 @@ sha256 over that key, computed identically by the shipper
 (`clients/maple-shipper/shipper.py`) and the backend
 (`backend/maple/logic.py`). Entries keep growing while a player stays on
 a map, so ingest **upserts** on `(user_id, run_id)`: re-posting a line
-replaces its totals instead of duplicating it. Rows are validated
+replaces its totals instead of duplicating it. An account holds at most 20,000 runs;
+once full, every ingest gets 409, including re-posts of existing lines, and
+the shipper keeps retrying them. Rows are validated
 independently; the response is `{"accepted": [run_id...], "rejected":
 [{"index", "error"}...]}` and batches cap at 500.
 

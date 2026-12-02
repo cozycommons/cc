@@ -180,6 +180,11 @@ class PackageStore:
                     raise ValueError("Stored game package is damaged")
                 bundle = self.prepare(content)
                 with self.lock:
+                    if digest in self.loaded:
+                        # A concurrent load won after a failed one dropped the lock; nothing
+                        # has served this copy yet, so discard it rather than orphan it.
+                        shutil.rmtree(bundle.root, ignore_errors=True)
+                        return self.loaded[digest]
                     return self.keep(bundle)
             finally:
                 # Any public request can name a digest, so drop its lock on every exit,
