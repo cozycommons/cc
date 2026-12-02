@@ -167,20 +167,26 @@ class PackageStore:
             # One download per digest; other versions and cached reads do not wait for it.
             loading = self.loading.setdefault(digest, threading.Lock())
         with loading:
-            with self.lock:
-                if digest in self.loaded:
-                    return self.loaded[digest]
-            known = digest == self.active or self.client.table("arcade_package_versions").select("digest") \
-                .eq("digest", digest).limit(1).execute().data
-            if not known:
-                return None
-            content = self.client.storage.from_(BUCKET).download(digest + ".tar.gz")
-            if hashlib.sha256(content).hexdigest() != digest:
-                raise ValueError("Stored game package is damaged")
-            bundle = self.prepare(content)
-            with self.lock:
-                self.loading.pop(digest, None)
-                return self.keep(bundle)
+            try:
+                with self.lock:
+                    if digest in self.loaded:
+                        return self.loaded[digest]
+                known = digest == self.active or self.client.table("arcade_package_versions").select("digest") \
+                    .eq("digest", digest).limit(1).execute().data
+                if not known:
+                    return None
+                content = self.client.storage.from_(BUCKET).download(digest + ".tar.gz")
+                if hashlib.sha256(content).hexdigest() != digest:
+                    raise ValueError("Stored game package is damaged")
+                bundle = self.prepare(content)
+                with self.lock:
+                    return self.keep(bundle)
+            finally:
+                # Any public request can name a digest, so drop its lock on every exit,
+                # including misses. Only our own: a later request may have made a new one.
+                with self.lock:
+                    if self.loading.get(digest) is loading:
+                        del self.loading[digest]
 
     def keep(self, bundle: Package) -> Package:
         self.loaded[bundle.digest] = bundle
