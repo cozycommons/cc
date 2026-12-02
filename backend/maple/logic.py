@@ -24,9 +24,18 @@ from datetime import date, datetime, timezone
 PRODUCER_EXP = "exp"
 MAX_BATCH = 500
 MAX_ROWS_PER_USER_READ = 5000
+# Onboarding is open, so one token must not be able to fill the shared
+# database. A line is one day/map/level/class/party, so 20,000 is years of
+# heavy play. A batch is checked against the count before it, so an
+# account can end up to MAX_BATCH rows over.
+MAX_RUNS_PER_ACCOUNT = 20_000
 
 
 class RunError(ValueError):
+    pass
+
+
+class AccountFull(RunError):
     pass
 
 
@@ -196,6 +205,16 @@ def ingest_runs(supabase, user_id, raw_runs) -> dict:
         raise RunError("runs must be a list")
     if len(raw_runs) > MAX_BATCH:
         raise RunError(f"runs is limited to {MAX_BATCH} per request")
+    stored = (
+        supabase.table("maple_exp_runs")
+        .select("run_id", count="exact")
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+        .count
+    )
+    if (stored or 0) >= MAX_RUNS_PER_ACCOUNT:
+        raise AccountFull(f"accounts hold at most {MAX_RUNS_PER_ACCOUNT} runs")
     accepted, rejected = [], []
     now = datetime.now(timezone.utc).isoformat()
     for index, raw in enumerate(raw_runs):

@@ -119,6 +119,16 @@ def test_ingest_batch_limit():
         logic.ingest_runs(FakeSupabase(), "user-1", {"runs": []})
 
 
+def test_full_account_refuses_more_runs(monkeypatch):
+    db = FakeSupabase()
+    monkeypatch.setattr(logic, "MAX_RUNS_PER_ACCOUNT", 2)
+    logic.ingest_runs(db, "user-1", [dict(ENTRY), dict(ENTRY, map="Other Map")])
+    with pytest.raises(logic.AccountFull):
+        logic.ingest_runs(db, "user-1", [dict(ENTRY, map="Third Map")])
+    # The cap is per account.
+    assert logic.ingest_runs(db, "user-2", [dict(ENTRY)])["accepted"]
+
+
 def test_list_runs_and_map_stats_are_per_user():
     db = FakeSupabase()
     logic.ingest_runs(db, "user-1", [dict(ENTRY), dict(ENTRY, map="Line 2 <Area 1>", exp=66000, seconds=1800.0)])

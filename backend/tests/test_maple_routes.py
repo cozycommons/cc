@@ -146,3 +146,14 @@ def test_delete_account_retires_token_and_rows(client):
     r = client.request("DELETE", "/telemetry/account", headers=auth(created["token"]))
     assert r.status_code == 200
     assert client.get("/telemetry/me", headers=auth(created["token"])).status_code == 401
+
+
+def test_full_account_is_409(client, monkeypatch):
+    from maple import logic
+
+    monkeypatch.setattr(logic, "MAX_RUNS_PER_ACCOUNT", 1)
+    token = onboard(client)["token"]
+    assert client.post("/telemetry/ingest/exp-runs", json={"runs": [dict(ENTRY)]}, headers=auth(token)).status_code == 200
+    r = client.post("/telemetry/ingest/exp-runs", json={"runs": [dict(ENTRY, map="Other")]}, headers=auth(token))
+    assert r.status_code == 409
+
