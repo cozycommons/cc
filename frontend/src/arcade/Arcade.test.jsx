@@ -24,6 +24,7 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 it('loads server settings and saves the selected handling values',async()=>{
  render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
  const das=await screen.findByLabelText('DAS');
  expect(das.value).toBe('200');
  expect(screen.getByLabelText('Frame rate').value).toBe('60');
@@ -36,6 +37,7 @@ it('loads server settings and saves the selected handling values',async()=>{
 });
 it('saves a WASD preset for this game with the profile',async()=>{
  render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
  const preset=await screen.findByLabelText('Keyboard preset');
  expect(preset.value).toBe('hhkb');
  fireEvent.change(preset,{target:{value:'wasd'}});
@@ -65,6 +67,19 @@ it('lets a Commons admin import a package before enabling play',async()=>{
  const call=fetch.mock.calls.find(([url,options])=>url.endsWith('/package')&&options.method==='POST');
  expect(call[1].body).toBe(file);
  expect(call[1].headers.Authorization).toBe('Bearer test-access');
+});
+it('keeps the board in front and opens settings in a drawer that Escape closes',async()=>{
+ render(<Arcade/>);
+ await screen.findByText('No runs yet.');
+ const toggle=await screen.findByRole('button',{name:'Settings'});
+ expect(screen.getByRole('button',{name:'Play'})).toBeEnabled();
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ fireEvent.click(toggle);
+ expect(toggle).toHaveAttribute('aria-expanded','true');
+ expect(screen.getByRole('button',{name:'Close'})).toHaveFocus();
+ fireEvent.keyDown(window,{key:'Escape'});
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ expect(toggle).toHaveFocus();
 });
 
 function result(source, origin='http://localhost:8000') {
