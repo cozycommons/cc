@@ -509,7 +509,7 @@ async def test_sdk_streamable_http_all_tools_with_proxy_token_and_synthetic_stor
                     assert not result.isError, result.content
                     return result.structuredContent
 
-                assert len((await call('list_projects'))['projects']) == 11
+                assert len((await call('list_projects'))['projects']) == 12
                 assert (await call('whoami'))['id'] == db.user.id
                 assert (await call('get_trip_overview'))['trips'][0]['id'] == db.row['id']
                 initial = await call('get_trip_overview', trip_id=db.row['id'])
