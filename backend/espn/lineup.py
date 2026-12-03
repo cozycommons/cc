@@ -1170,6 +1170,52 @@ def list_runs(supabase, account_id, limit: int = 25,
     return {"runs": runs, "count": len(runs)}
 
 
+# Run statuses that prove the run's scoring period was the league's
+# current period on the day the run executed: the period was resolved
+# and the plan submitted (or found already correct) against ESPN.
+# Dry runs prove nothing (they may target a future date) and neither
+# do failed runs (their period may never have resolved).
+_ANCHOR_RUN_STATUSES = frozenset({"ok", "noop", "conflict", "verify_mismatch"})
+
+
+def period_anchor_from_runs(runs) -> tuple[int, _date] | None:
+    """The newest (scoring period, ET date) pair the run log proves.
+
+    ``runs`` is a newest-first run list (see list_runs). A settled live
+    run pins its scoring period to the America/New_York date it ran
+    on; scoring periods advance one per calendar day, so the pair
+    anchors period derivation on days when the schedule sources (the
+    payload's pro-games block, the public scoreboard) are unavailable.
+    Returns None when no run qualifies.
+    """
+    for run in runs or []:
+        if not isinstance(run, dict):
+            continue
+        if run.get("mode") != "live":
+            continue
+        if run.get("status") not in _ANCHOR_RUN_STATUSES:
+            continue
+        period = run.get("scoring_period_id")
+        if not isinstance(period, int) or period < 1:
+            continue
+        created = run.get("created_at")
+        if isinstance(created, datetime):
+            moment = created
+        elif isinstance(created, str) and created:
+            try:
+                moment = datetime.fromisoformat(
+                    created.replace("Z", "+00:00")
+                )
+            except ValueError:
+                continue
+        else:
+            continue
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return period, moment.astimezone(_ET).date()
+    return None
+
+
 # --- the runner ------------------------------------------------------------------
 
 
