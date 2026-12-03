@@ -1,8 +1,8 @@
 # Cozy Commons MCP
 
 One connection and browser sign-in serves every registered project: Commons
-discovery and enablement, Apps, Cozy Chat, Trips, Floor Planner, Beli, Resy,
-Partiful and ESPN. Two
+discovery and enablement, Apps, Cozy Chat, Trips, Floor Planner, Arcade publishing
+(verified admins), Beli, Resy, Partiful and ESPN. Two
 stable scopes, `commons:read` and `commons:edit`, cover all of them, and each
 user enables the projects whose tools their agent sees. Adding a project or tool therefore never
 changes the scope set or forces existing users to reconnect. The existing Beli,
