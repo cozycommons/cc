@@ -81,6 +81,20 @@ it('keeps the board in front and opens settings in a drawer that Escape closes',
  expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
  expect(toggle).toHaveFocus();
 });
+it('expands the stage without taking focus from the game',async()=>{
+ Object.defineProperty(document,'fullscreenEnabled',{configurable:true,value:true});
+ try {
+  render(<Arcade/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+  const button=await screen.findByRole('button',{name:'Fullscreen'});
+  const stage=screen.getByTitle('Sprint game').parentElement;
+  stage.requestFullscreen=vi.fn(async()=>{});
+  // fireEvent returns false when the handler prevented the default focus change.
+  expect(fireEvent.mouseDown(button)).toBe(false);
+  fireEvent.click(button);
+  expect(stage.requestFullscreen).toHaveBeenCalled();
+ } finally {delete document.fullscreenEnabled;}
+});
 
 function result(source, origin='http://localhost:8000') {
  fireEvent(window,new MessageEvent('message',{origin,source,data:{type:'arcade-result'}}));

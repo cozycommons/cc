@@ -195,7 +195,9 @@ export default function Arcade() {
           {launch && current && <div className="arcade-mode"><h2>{current.title}</h2>{TAGLINES[current.id] && <p>{TAGLINES[current.id]}</p>}</div>}
           {launch && <div className="arcade-actions">
             {!finished && <button onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
-            {document.fullscreenEnabled && <button onClick={fullscreen}>Fullscreen</button>}
+            {/* The movie ignores keys after losing focus until the board is clicked,
+                so this button never takes focus from the game frame. */}
+            {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={fullscreen}>Fullscreen</button>}
           </div>}
           <section className="arcade-runs" aria-labelledby="arcade-runs-title">
             <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
