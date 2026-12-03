@@ -1,3 +1,5 @@
-# No accepted advisories. Add [[IgnoredVulns]] only after security review.
-# Each entry requires id, reason (reviewer + YYYY-MM-DD + reachability rationale),
-# and ignoreUntil (YYYY-MM-DD, at most 30 days after review). See docs/supply-chain.md.
+# Exact, reviewed advisory acceptance; upgrade cross-spawn after 7-day cooldown.
+[[IgnoredVulns]]
+id = "GHSA-ghv9-86vm-4v8m"
+ignoreUntil = 2026-12-10
+reason = "Reviewed 2026-12-03 by Jason Keung: GHSA-ghv9-86vm-4v8m affects frontend/package-lock.json cross-spawn 7.0.6, a dev-only transitive dependency of eslint@10.13.0 for Windows batch-file spawning. Not bundled in the production frontend Nginx image and not reachable in Linux/macOS CI or runtime. Upstream fix cross-spawn 7.1.0 was published 2026-11-28T18:48:48Z and clears the 7-day release cooldown on 2026-12-05T18:48:48Z; upgrade cross-spawn to 7.1.0 and remove this entry before expiry."
