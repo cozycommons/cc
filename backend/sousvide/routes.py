@@ -4,6 +4,8 @@ A plan costs up to about a second of CPU (model.py runs a few hundred
 heat-conduction solves, each along up to three axes), so inputs are rounded to
 steps a cook can actually measure and plans are cached per process.
 """
+import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -15,6 +17,21 @@ from pydantic import BaseModel, Field
 from . import calibrate, model
 
 router = APIRouter()
+
+# Fits are public, uncached and CPU-bound: a worst-case /tune within its caps ran
+# 44 s. One at a time per process, so a burst cannot take every API worker.
+_fits = threading.BoundedSemaphore(1)
+
+
+@contextmanager
+def fit_slot():
+    if not _fits.acquire(blocking=False):
+        raise HTTPException(503, 'Busy fitting another cook; try again shortly.', headers={'Retry-After': '5'})
+    try:
+        yield
+    finally:
+        _fits.release()
+
 
 Shape = Literal['slab', 'cylinder', 'puck']
 Bone = Literal['none', 'edge', 'middle']
@@ -99,7 +116,8 @@ def calibrate_from_log(log: ProbeLog):
         raise HTTPException(422, 'The core has to rise at least 5 C across the log to fit anything.')
     steak = measured(log.thickness_mm, log.shape, log.start_c, log.width_mm, log.length_mm, log.weight_g,
                      log.bone, log.bone_mm, None, None)
-    out = calibrate.fit(steak, log.bath_c, log.readings, log.fit_h)
+    with fit_slot():
+        out = calibrate.fit(steak, log.bath_c, log.readings, log.fit_h)
     return {**out, 'alpha': round(out['alpha'] * 1e7, 3)}  # in 1e-7 m^2/s, the unit /plan takes
 
 
@@ -174,5 +192,6 @@ def tune(history: CookHistory):
         steak = measured(cook.thickness_mm, cook.shape, cook.start_c, cook.width_mm, cook.length_mm, cook.weight_g,
                          cook.bone, cook.bone_mm, None, None)
         logs.append(calibrate.CookLog(steak, cook.bath_c, cook.readings, cook.drop))
-    out = calibrate.fit_cooks(logs)
+    with fit_slot():
+        out = calibrate.fit_cooks(logs)
     return {**out, 'alpha': round(out['alpha'] * 1e7, 3)}  # in 1e-7 m^2/s, the unit /plan takes
