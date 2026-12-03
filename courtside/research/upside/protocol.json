@@ -1,0 +1,45 @@
+{
+  "id": "upside-v1",
+  "fixed_before_scoring": "2026-11-27",
+  "question": "At this point of a season (about 18 team games in), what is a player's rest-of-season FPTS per game likely to be, and does knowing his career year, minutes trend, per-minute rate and last season's level say more about it than his season-to-date average blended with last season?",
+  "authority": "Research only. Whatever this finds, any per-player read built on it is unproven and display only. No forecast, lineup, planner, autopilot, gate, trade or publish path reads it; only the owner promotes (docs/strategy.md, docs/experiments.md).",
+  "seen_before_fixing": "Column list of player_box parquet. Our 2027 roster's current role, momentum, value-read and reliability output (current-season ESPN lines, not this split). Prior results that share these outcomes: role-growth-v1 (growing minutes beat the season average by +2.1/team game over 14 days but not the last-5 form), league-sim young_upside draft rule, rotation-signals upside slots (fail). No rest-of-season outcome of any player-anchor in this split was looked at before this file.",
+  "data": {
+    "source": "SportsDataverse player_box parquet under ~/.local/share/courtside/nba-stats/dataverse via research/backtest/asof.load (newest snapshot per label, regular season, played rows), read-only through the DuckDB CLI. Never the application SQLite.",
+    "seasons": "Labels 1999-2026 loaded; anchors 2010-2026 so career year is exact (first data season 1999). 2026 (2025-26) is the exposed holdout, reported separately.",
+    "scoring": "League FPTS (research/backtest/harness.SCORING)."
+  },
+  "anchor": {
+    "day": "Per season, the first game date on which the median team has played at least 18 games strictly before it.",
+    "eligible": "At least 10 played games this season before the anchor; last played game within 14 days before it; season-to-date minutes per game >= 15 and FPTS per game >= 10.",
+    "features": {
+      "base": "Season-to-date FPTS per played game.",
+      "g": "Played games this season before the anchor.",
+      "mpg": "Season-to-date minutes per played game.",
+      "trend": "Mean minutes of the last 5 played games minus the mean of the earlier games this season.",
+      "rate": "Season-to-date FPTS per minute.",
+      "year": "Career year: anchor season minus the player's first season in the data plus 1. Groups 1, 2, 3, 4-6, 7-10, 11+.",
+      "prior": "Last season's FPTS per played game when he played at least 20 games then, else missing.",
+      "gap": "base minus prior; missing with prior."
+    }
+  },
+  "outcome": {
+    "primary": "ros: FPTS per played game from the anchor to season end. Rows with fewer than 10 played games after the anchor are excluded from scoring and counted.",
+    "descriptive": "share: rest-of-season played games over the anchor team's remaining games (capped at 1); ros minus base."
+  },
+  "forecasts": {
+    "baseline_B": "Center (g x base + 10 x prior) / (g + 10), or base when prior is missing. Fixed weight, nothing fitted. Spread: the empirical residuals (ros minus center) of pool rows in the same base bucket (edges 15, 20, 25, 30, 35, 40 FPTS).",
+    "candidate_A": "Analogs. Among pool rows in the same career-year group and the same prior-missing status, the K = 200 nearest by Euclidean distance on pool-standardized (base, trend, rate, gap; gap omitted when prior is missing). Forecast distribution: the target's baseline center plus the analogs' residuals (their ros minus their own baseline center). Median, P10 and P90 are its quantiles; P(up) is the analog share with ros >= base + 3.",
+    "pool": "Walk-forward: for a target in season S, every eligible scored row from seasons 2010 through S-1. Targets are scored from 2013 so the pool spans at least 3 seasons. Nothing else is fitted.",
+    "sensitivity": "K = 100, reported, never selected."
+  },
+  "family": {
+    "rule": "Two rows, Holm at alpha .05. Each row's p is the larger of its one-sided p in the pooled 2013-2025 slice and the recent 2020-2025 slice. Uncertainty: harness.clustered on paired per-row differences, complete players plus season blocks (the anchor day // 28), 499 draws, seed 1126.",
+    "U1": "Center: absolute error of A's median minus absolute error of B's center < 0.",
+    "U2": "Upside: Brier score for the event ros >= base + 3, A's analog share minus B's bucket share (share of B's residual distribution with center + residual >= base + 3) < 0.",
+    "U3_calibration": "Not in the Holm family: A's P10-P90 band covers between 76% and 84% of rows in both slices. A pass on U1 or U2 with U3 failing is reported as uncalibrated."
+  },
+  "descriptive": "By career-year group and by trend bucket (<= -4, -4 to +4, >= +4 minutes): rows, median ros minus base, share up 3+, share down 3+, rest-of-season played share. Eras 2013-2019 and 2020-2025, the 2026 exposed holdout for every row, and K = 100.",
+  "looks": "Recorded in research/looks.jsonl before outcomes: box-history:2010-2025 (reused) and box-form:2026 (reused). Results are weaker evidence, never a clean pass.",
+  "budget": "One scoring pass. A crash after the look is recorded still spends it. A retry needs a variant not listed here, in a new protocol."
+}

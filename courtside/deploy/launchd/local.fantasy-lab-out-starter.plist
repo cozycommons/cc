@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.fantasy-lab-out-starter</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/repos/courtside/.venv/bin/courtside</string>
+    <string>out-starter</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/you/repos/courtside</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
+    <key>COURTSIDE_DATA_DIR</key><string>/Users/you/.local/share/courtside</string>
+  </dict>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>/Users/you/.local/share/courtside/logs/out-starter.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/.local/share/courtside/logs/out-starter.error.log</string>
+</dict>
+</plist>

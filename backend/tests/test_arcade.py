@@ -23,15 +23,20 @@ class Profiles:
     def save_profile(self, user_id, settings, legacy_settings=None):
         self.profiles[user_id] = {"settings": settings, "legacy_settings": legacy_settings or DEFAULT_XML}
 
-    def runs(self, user_id):
+    def runs(self, user_id, game=None):
         return []
 
-    def launch(self, user_id):
-        self.owner = user_id
+    def standing(self, user_id, game):
+        return getattr(self, "standings", {}).get(game)
+
+    def launch(self, user_id, game="sprint", package_digest=None):
+        self.owner, self.game, self.digest = user_id, game, package_digest
         return {"id": "test-launch", "token": "test+session/token"}
 
     def session(self, token):
-        return {"user_id": self.owner} if token == "test+session/token" else None
+        if token != "test+session/token":
+            return None
+        return {"user_id": self.owner, "game": getattr(self, "game", "sprint"), "package_digest": getattr(self, "digest", None)}
 
 
 def test_wire_preserves_plus_and_strips_session_fields(tmp_path):
@@ -155,7 +160,7 @@ def test_url_encoded_movie_session_is_authenticated(tmp_path):
     key = "test-package-key"
     issued = state.launch("alice")
     carried = quote(wire.encrypt(issued["token"], key.encode()), safe="")
-    bundle = SimpleNamespace(manifest={"wire_key": key})
+    bundle = SimpleNamespace(manifest={"wire_key": key}, digest=None)
     app.dependency_overrides[store] = lambda: state
     app.dependency_overrides[package] = lambda: bundle
     response = TestClient(app).post("/arcade/compat/api", content=(
@@ -171,19 +176,28 @@ def test_saved_custom_controls_drive_the_extra_key_targets():
     assert controls_for("<UserSettings/>")["left"] == 37
 
 
+def local_bundle(tmp_path, manifest):
+    import json
+    from arcade.package import Package
+    (tmp_path / "manifest.json").write_text(json.dumps({"wire_key": "test-package-key", "origins": {}, "assets": {}, **manifest}))
+    return Package(tmp_path)
+
+
 def test_launch_requires_corrected_package_before_overriding_frame_rate(tmp_path):
     from arcade.routes import launch
     from fastapi import HTTPException
     state = Profiles()
     user = SimpleNamespace(id="alice")
-    bundle = SimpleNamespace(trusted=True, manifest={"wire_key": "test-package-key", "entry": "game",
-                                      "origins": {}, "callbacks": {}, "frame_rates": [0]})
+    bundle = local_bundle(tmp_path, {"entry": "game", "callbacks": {}, "frame_rates": [0]})
     with pytest.raises(HTTPException) as error:
-        launch(user, state, bundle)
+        launch(None, user, state, bundle)
     assert error.value.status_code == 409
-    bundle.manifest["frame_rates"].append(60)
-    launched = launch(user, state, bundle)
+    bundle = local_bundle(tmp_path, {"entry": "game", "callbacks": {}, "frame_rates": [0, 60]})
+    launched = launch(None, user, state, bundle)
     assert launched["frame_rate"] == 60
+    assert launched["game"] == "sprint"
+    assert launched["root"] == "/arcade/v/" + bundle.digest
+    assert state.digest == bundle.digest
     assert launched["input"]["keys"] == {"KeyJ": "left", "KeyL": "right", "KeyK": "soft"}
     assert launched["input"]["targets"]["soft"]["code"] == "ArrowDown"
 
@@ -191,7 +205,7 @@ def test_launch_requires_corrected_package_before_overriding_frame_rate(tmp_path
 def test_completion_signal_follows_a_successfully_saved_record():
     from arcade.routes import game_reply
     key = 'test-package-key'
-    bundle = SimpleNamespace(manifest={'wire_key': key})
+    bundle = SimpleNamespace(manifest={'wire_key': key}, digest=None)
     state = Profiles()
     issued = state.launch('alice')
     state.saved = False
@@ -211,3 +225,160 @@ def test_completion_signal_follows_a_successfully_saved_record():
     with pytest.raises(HTTPException) as error:
         game_reply(body, state, bundle)
     assert error.value.status_code == 400
+
+
+GAMES = {"sprint": {"title": "Sprint", "entry": "main/s.swf", "frame_rates": [0, 60], "callbacks": {}},
+         "marathon": {"title": "Marathon", "entry": "main/m.swf", "frame_rates": [0, 60], "callbacks": {"js_ShowResults": "result"}},
+         "battle": {"title": "Battle", "entry": "main/b.swf", "frame_rates": [0], "callbacks": {}}}
+
+
+def test_launch_picks_a_catalog_game_and_its_own_entry(tmp_path):
+    from arcade.routes import launch, LaunchRequest
+    from fastapi import HTTPException
+    state = Profiles()
+    user = SimpleNamespace(id="alice")
+    bundle = local_bundle(tmp_path, {"version": 3, "games": GAMES})
+    marathon = launch(LaunchRequest(game="marathon"), user, state, bundle)
+    assert (marathon["entry"], marathon["title"], marathon["callbacks"]) == ("main/m.swf", "Marathon", {"js_ShowResults": "result"})
+    assert state.game == "marathon"
+    # Battle's movie is not timing-corrected in this package, so 60 fps is refused rather than sped up.
+    with pytest.raises(HTTPException) as error:
+        launch(LaunchRequest(game="battle"), user, state, bundle)
+    assert error.value.status_code == 409
+    with pytest.raises(HTTPException) as error:
+        launch(LaunchRequest(game="not-installed"), user, state, bundle)
+    assert error.value.status_code == 404
+
+
+def call(game_reply, state, bundle, xml):
+    return game_reply(f"xml={xml}".encode(), state, bundle)
+
+
+def test_marathon_and_battle_replies_report_standing_from_saved_runs():
+    from arcade.routes import game_reply
+    bundle = SimpleNamespace(manifest={"wire_key": "test-package-key"}, digest="a" * 64)
+    state = Profiles()
+    token = state.launch("alice", "battle", "a" * 64)["token"]
+    first = call(game_reply, state, bundle, f"<GameInitBattleRQ><SessionId>{token}</SessionId></GameInitBattleRQ>").body.decode()
+    assert "<HalfStars>4</HalfStars><Rank>1</Rank>" in first
+    state.standings = {"battle": {"rank": 3, "half_stars": 6},
+                       "marathon": {"best_score": 4000, "best_level": 7},
+                       "sprint": {"best_time_ms": 61000}}
+    latest = call(game_reply, state, bundle, f"<GameInitBattleRQ><SessionId>{token}</SessionId></GameInitBattleRQ>").body.decode()
+    assert "<HalfStars>6</HalfStars><Rank>3</Rank>" in latest
+    # A Battle session cannot answer as another mode.
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        call(game_reply, state, bundle, f"<GameInitMarathonRQ><SessionId>{token}</SessionId></GameInitMarathonRQ>")
+    token = state.launch("alice", "marathon", "a" * 64)["token"]
+    best = call(game_reply, state, bundle, f"<GameInitMarathonRQ><SessionId>{token}</SessionId></GameInitMarathonRQ>").body.decode()
+    assert "<BestScore>4000</BestScore><BestLevel>7</BestLevel>" in best
+    token = state.launch("alice", "sprint", "a" * 64)["token"]
+    sprint = call(game_reply, state, bundle, f"<GameInitSprintRQ><SessionId>{token}</SessionId></GameInitSprintRQ>").body.decode()
+    assert "<BestTime>61000</BestTime>" in sprint
+
+
+def test_battle_record_is_summarised_and_signals_the_finished_run():
+    from arcade.routes import game_reply
+    bundle = SimpleNamespace(manifest={"wire_key": "test-package-key"}, digest="a" * 64)
+    state = Profiles()
+    token = state.launch("alice", "battle", "a" * 64)["token"]
+    saved = {}
+    state.save_run = lambda session, metrics, record=None: saved.update(metrics=metrics, record=record)
+    record = (f"<CreateBattleBucketGameRecordRQ><SessionId>{token}</SessionId><WonGame>true</WonGame>"
+              "<TiedGame>false</TiedGame><CurrentRank>2</CurrentRank><CurrentHalfStar>1</CurrentHalfStar>"
+              "<PointHistories><PointHistory><Points>10</Points></PointHistory></PointHistories>"
+              "<BattleGameRecord><KOs>3</KOs><LinesCleared>26</LinesCleared><GarbageLinesSent>36</GarbageLinesSent>"
+              "</BattleGameRecord></CreateBattleBucketGameRecordRQ>")
+    response = call(game_reply, state, bundle, record)
+    assert response.headers["X-Arcade-Run"] == "finished"
+    assert saved["metrics"] == {"won": True, "tied": False, "rank": 2, "half_stars": 1, "kos": 3,
+                                "lines": 26, "garbage_sent": 36}
+    assert token not in saved["record"]
+
+
+def test_a_game_without_a_protocol_adapter_gets_a_client_error():
+    from arcade.routes import game_reply
+    from fastapi import HTTPException
+    bundle = SimpleNamespace(manifest={"wire_key": "test-package-key"}, digest="a" * 64)
+    state = Profiles()
+    token = state.launch("alice", "puzzle", "a" * 64)["token"]
+    with pytest.raises(HTTPException) as error:
+        call(game_reply, state, bundle, f"<LoginOpenWebRQ><SessionId>{token}</SessionId></LoginOpenWebRQ>")
+    assert error.value.status_code == 400
+
+
+def test_a_session_only_plays_the_package_version_it_launched_with():
+    from arcade.routes import game_reply
+    from fastapi import HTTPException
+    state = Profiles()
+    token = state.launch("alice", "sprint", "a" * 64)["token"]
+    newer = SimpleNamespace(manifest={"wire_key": "test-package-key"}, digest="b" * 64)
+    with pytest.raises(HTTPException) as error:
+        call(game_reply, state, newer, f"<LoginOpenWebRQ><SessionId>{token}</SessionId></LoginOpenWebRQ>")
+    assert error.value.status_code == 409
+
+
+def test_controls_describe_each_known_game():
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    state = Profiles()
+    app.dependency_overrides[store] = lambda: state
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    client = TestClient(app)
+    battle = client.get("/arcade/controls?game=battle").json()
+    assert battle["game"] == "battle" and len(battle["actions"]) == 7
+    profile = client.get("/arcade/profile").json()
+    assert client.put("/arcade/profile", json={**profile, "controls": {"battle": {"keys": {"jump": "KeyJ"}}}}).status_code == 400
+    assert client.get("/arcade/controls?game=Bad Game").status_code == 400
+
+
+def test_only_login_and_settings_read_the_profile():
+    from arcade.routes import game_reply
+    bundle = SimpleNamespace(manifest={"wire_key": "test-package-key"}, digest="a" * 64)
+    state = Profiles()
+    token = state.launch("alice", "sprint", "a" * 64)["token"]
+    reads = []
+    original = state.profile
+    state.profile = lambda user_id: reads.append(user_id) or original(user_id)
+    call(game_reply, state, bundle, f"<GameInitSprintRQ><SessionId>{token}</SessionId></GameInitSprintRQ>")
+    assert reads == []
+    call(game_reply, state, bundle, f"<LoginOpenWebRQ><SessionId>{token}</SessionId></LoginOpenWebRQ>")
+    assert reads == ["alice"]
+
+
+def test_versioned_files_are_cached_privately_and_the_runtime_is_sent_gzipped(tmp_path, monkeypatch):
+    import gzip
+    import json
+    from arcade.package import Package
+    from arcade.package_store import precompress
+    from arcade import routes
+    movie = b"movie bytes"
+    import hashlib
+    digest = hashlib.sha256(movie).hexdigest()
+    (tmp_path / "files").mkdir()
+    (tmp_path / "files" / digest).write_bytes(movie)
+    (tmp_path / "player").mkdir()
+    (tmp_path / "player" / "ruffle.js").write_text("window.RufflePlayer = {};" * 50)
+    (tmp_path / "manifest.json").write_text(json.dumps({"wire_key": "test-package-key", "origins": {}, "entry": "main/m.swf",
+        "callbacks": {}, "frame_rates": [0], "assets": {"main/m.swf": {"file": digest, "content_type": "application/x-shockwave-flash"}}}))
+    bundle = Package(tmp_path)
+    precompress(bundle)
+    monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
+    routes.load_package.cache_clear()
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    client = TestClient(app)
+    root = "/arcade/v/" + bundle.digest
+    player = client.get(root + "/player/ruffle.js", headers={"Accept-Encoding": "gzip"})
+    assert player.headers["content-encoding"] == "gzip"
+    assert player.headers["cache-control"] == "private, max-age=21600, immutable"
+    assert player.text.startswith("window.RufflePlayer")  # the client decoded the gzip body
+    plain = client.get(root + "/player/ruffle.js", headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in plain.headers and plain.headers["vary"] == "Accept-Encoding"
+    assert client.get(root + "/player/ruffle.js.gz").status_code == 404
+    asset = client.get(root + "/assets/main/m.swf")
+    assert asset.content == movie and asset.headers["cache-control"].startswith("private")
+    # The unversioned routes stay uncached; they follow whichever version is active.
+    assert "cache-control" not in client.get("/arcade/assets/main/m.swf").headers
+    routes.load_package.cache_clear()

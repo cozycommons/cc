@@ -1,0 +1,45 @@
+{
+  "registered": "2026-11-22T18:40:52+00:00",
+  "registered_before_scoring": true,
+  "seed": 1112,
+  "seasons_dev": [
+    2020,
+    2021,
+    2022,
+    2023,
+    2024,
+    2025
+  ],
+  "holdout": 2026,
+  "holdout_status": "Reused league-sim:2026. Append one look per study before reading the 2026 outcomes.",
+  "replications_per_season": 600,
+  "baseline": "league-sim-v1 market draft, sw_healthy (auto3_gain5_cap2 plus 15-day 85% availability including latest team game, with the two-start rule off).",
+  "opponents": "Eleven existing market/stream opponents. Every focal drop is eligible for protocol-dropscope-punish.json calibrated pickups with keyed drop draws.",
+  "pairing": "Same draft noise, draft slots, schedule, claim order and calibrated pickup draws for every candidate and baseline in each (season, replication). Share the exact baseline rows across these three protocols.",
+  "primary_metric": "Title rate difference vs sw_healthy. Pair indicators by replication, take one mean difference per season, then use the six equally weighted dev seasons for the two-sided 95% t interval (df=5). Report each seasonal sign.",
+  "bar": "Better or worse only if the dev title interval excludes zero, dev mean playoff rate change is at least -2 pp, and the 2026 title difference keeps the dev sign. A zero holdout delta does not keep the sign. Individual intervals, exploratory family.",
+  "secondary_metrics": [
+    "playoff qualification rate",
+    "focal points over both playoff periods, including eliminated runs",
+    "weekly win rate",
+    "regular-season points",
+    "administrative counts of days and adds under the altered policy"
+  ],
+  "budget": "One dev run followed by one exposed holdout run per candidate, same frozen settings. No retuning. A retry requires a new protocol and reason.",
+  "decision_use": "Research only. The owner decides whether to take prospective evidence; the sim directly promotes nothing.",
+  "id": "title-late-odds-v1",
+  "question": "Can a late playoff odds trigger make a ceiling/floor stream ranking win more titles?",
+  "new_reason": "swing-policies-v1 used a bench-inclusive projected margin, changed both starters and streams, and scored weekly wins. Its named open question was an actual win-probability trigger.",
+  "candidates": {
+    "Late playoff odds": {
+      "kind": "odds",
+      "late_days": 3,
+      "behind": 0.2,
+      "ahead": 0.8,
+      "z": 1.0,
+      "draws": 256
+    }
+  },
+  "rule": "Only while alive and in the final three calendar days of a playoff round. At the focal team’s move in claim order, before any focal swaps or today’s points, project banked scores plus two current rosters. Each future date gets a legal lineup ranked by as-of shrunk mean times chance. Use current as-of availability clipped to [0,1], or .05 when sim-OUT. Draw independent appearances and per-played-game Normal(mean, preseason SD) scores using 256 trials seeded from the replication claim-order CRC and day. Count ties using seed. At ≤20% win odds rank available adds by +1 preseason SD per remaining game, at ≥80% by −1 SD, otherwise use mean. The drop, actual lineup, gain test and 80% check remain mean-based. Try the next alternate-ranked add if it fails the mean checks.",
+  "fidelity": "The replay uses historical NBA boxes, a single position per player, as-of box-based projections and absence, and robot rivals with a calibrated pickup model. It approximates autopilot as greedy open-slot streaming, with no add-path reserve, hold-list pins, keep cost, latest live valuation stack, IR or trades. The health guard filters the pool; live can skip the run on a failed selected step. The replay knows player pool membership, the realized NBA schedule and its next-listed club proxy. This win probability is conditional on frozen rosters and assumed independent player appearances and scoring. Future adds, availability changes and correlated misses are omitted. Ranking changes only the add order."
+}

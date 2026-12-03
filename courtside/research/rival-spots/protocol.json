@@ -1,0 +1,38 @@
+{
+ "id": "rival-spots-v1-prospective",
+ "registered": "2026-11-12",
+ "registered_before": "the first freeze (the out-starter job writes it on 2026-11-13 Pacific) and any grade",
+ "question": "Does rival-spots-v1 predict a rival's remaining adds, next roster spot to turn over and new-stream points better than streaming-v1 from the same freeze moment?",
+ "decision": "Evidence for the owner only. A pass does not promote rival-spots-v1 into matchup v2's headline odds, autopilot, trade gates or any forecast; only the owner promotes.",
+ "unit": "one rival team x one daily freeze (rival_spots_freezes, one per Pacific day). Freezes of the same team in one matchup share outcomes; clusters are team-matchups.",
+ "excluded": "our own team (streaming-v1 may read our add-path plan there); teams whose freeze lacks either model's number",
+ "models": {
+  "rival_spots_v1": "backend/courtside/rival_spots.py at the registering commit: expected adds, next_turnover id, points",
+  "streaming_v1": "streaming-v1's future_adds and points for the same team as /api/simulation showed them at the freeze",
+  "naive_spot": "the team's newest add still rostered at the freeze (streaming-v1 names no spot)"
+ },
+ "outcomes": {
+  "adds": "ADD and WAIVER ADD actions by the team after the freeze time through the matchup's last Pacific day (league_activity)",
+  "next_spot": "the first player the team drops after the freeze within the matchup; a hit when it equals the predicted id; no drop means the row is not graded for spots",
+  "points": "credited points (starting slots, saved lineup_days) of players the team added after the freeze, from the freeze day through matchup end; ungraded when a day's lineup is missing"
+ },
+ "metrics": ["MAE of adds", "MAE of points", "spot hit count"],
+ "grading_dates": {
+  "2026-11-17": "matchup 4 freezes, descriptive only",
+  "2026-11-24": "matchups 4-5, descriptive only",
+  "2026-12-01": "matchups 4-6, the judged grade"
+ },
+ "grade_rule": "grade_on = matchup end + 2 days, written into every freeze; `rival_spots.score` grades only freezes whose grade_on has come",
+ "pass_bar": {
+  "adds": "rival_spots_v1 adds MAE <= streaming_v1 adds MAE - 0.25, and lower in at least 2 of the 3 matchups",
+  "points": "rival_spots_v1 points MAE <= streaming_v1 points MAE - 5.0, and lower in at least 2 of the 3 matchups",
+  "spot": "rival_spots_v1 hit rate >= naive hit rate + 0.10 with at least 30 spot-graded rows",
+  "verdict": "pass only if adds and points both pass; spot is reported separately"
+ },
+ "known_limits": [
+  "Five weeks of one 12-team league; daily freezes repeat the same teams, so n_eff is near the team-matchup count (about 33).",
+  "Realized points are gross credited starts of new adds. rival_spots_v1 credits only otherwise-empty starts; streaming-v1 targets net gain over the dropped player. Both are compared to the same gross number, which favours neither by construction but punishes streaming-v1 when adds displace starters.",
+  "Parameters (HOLD_EVENTS 3, HOLD_DAYS 7, STREAM_TURNS 2, STREAM_DAYS 21, priors 5/2/7) were set once on 2026-11-12 data and are frozen for this protocol."
+ ],
+ "walk_forward": "research/rival-spots/replay-2026-11-12.json: descriptive, weeks 2-3, n 24 team-matchups; not part of the pass bar"
+}

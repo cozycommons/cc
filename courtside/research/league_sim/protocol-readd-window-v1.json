@@ -1,0 +1,25 @@
+{
+  "id": "readd-window-v1",
+  "registered": "2026-11-22",
+  "registered_before_scoring": true,
+  "question": "Does removing the 14-day below-hold-bar re-add block increase focal regular-season points when the same-matchup no-re-add rule stays in force?",
+  "reason": "The rule was promoted on descriptive churn outcomes, mostly manual moves. The league simulator has never tracked focal drops across matchup boundaries for this comparison.",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "Reused league-sim:2026; append the actual look number before scoring.",
+  "replications_per_season": 100,
+  "baseline": "shipped: 14-day block with a hold-bar exception",
+  "candidates": {"readd_off": "Disable only the 14-day lookback; same-matchup drops remain ineligible."},
+  "fidelity": {
+    "live": "autopilot_live.planner_inputs removes recent below-bar cuts from the pool before search, and autopilot.decide checks not_recent_drop again. The independent not_readded guard bans own autopilot drops in the current matchup regardless of value. The latest journal sample has passing re-add guards on its selected step; it cannot reveal the number of players filtered earlier.",
+    "simulation": "Use the last date of any simulated focal drop and the pre-selection pool filter. At the end-of-Pacific-day cutoff used by paid autopilot, drops on October 1 before 23:59:59 count through October 14 and expire on October 15. Among previously dropped players in a different matchup and within the window, admit a player iff his price reaches the current rounded hold bar (1.05 times the rounded mean of the three best unrostered active non-waiver per-game prices). The same drop history spans matchups. Every modeled focal drop is a paid swap; manual cuts, IR releases, waivers won and attempts with unknown outcomes have no historical counterpart.",
+    "shared_controls": "League-sim-v1, focal and rival market draft, calibrated rival pickups from protocol-dropscope-punish.json and common random numbers per season and replication. Both arms use observed-v1 valuations when covered and the simulator's shrunk-box-score value as fallback. Paid daily streams use bottom three by per-game value, minimum +5, 80% pool check, at most two daily moves, no same-day drops and the health veto after selection. The simulator retains its weekly acquisition cap and daily legal-slot matching.",
+    "limits": "This evaluates the eligibility rule in the paid-swap proxy, with endogenous simulated drop history. Greedy remaining-week value and bottom-three scope stand in for the live whole-matchup plan and hold list. Historical ESPN projections and injury labels, external holds, within-day locks, free moves and reserve are unavailable. Lineup and rivals use the default simulator prices."
+  },
+  "primary_metric": "Candidate minus baseline regular-season points, paired within each season and replication.",
+  "secondary_metrics": ["weekly win rate", "playoff rate", "title rate", "playoff-period points", "executed re-adds within 14 days per season"],
+  "bar": "Better or worse requires the same nonzero sign in all six dev seasons, a two-sided 95% t interval with df 5 excluding zero, and the same sign in 2026. Report season-paired 95% t intervals on secondary rate differences and flag a points winner with a playoff or title interval below zero.",
+  "budget": "One dev run and one reused holdout run. No post-score changes to constants or candidates.",
+  "decision_use": "Evidence for the owner only. No decision-path or configuration change."
+}

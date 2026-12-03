@@ -1,0 +1,13 @@
+{
+  "id": "warriors-bench-jump-v1",
+  "registered": "2026-11-24",
+  "asked": "Owner 2026-11-23, on Charles Bassey: \"maybe backtest on warriors specifically\".",
+  "question": "When a Warriors bench player's minutes jump while a regular teammate is out, how much of the jump does he keep over the next 10 team games, compared with the same shape on the other 29 teams?",
+  "data": "Clean regular-season ESPN boxes 2020-2026 (scored). 2027 to date is exposed (Bassey is the motivating case): descriptive only.",
+  "trigger": "Player appeared in >=5 of the team's preceding 10 games averaging <=18 min per played game (bench). Two consecutive team games each with minutes >= that average + 6. At least one regular (>=22 min per team game over the preceding 10) absent on both trigger nights. One trigger per player per 10 team games (the first).",
+  "outcome": "Next 10 team games after the second trigger game must fit in the season. Minutes and FP (league scoring) per team game, absences zero, minus the pre-trigger per-team-game baseline. Retained share = outcome minutes gain / trigger-run minutes gain.",
+  "splits": "Absent regular back (played >=5 of the next 10) vs still out. Centers (C in ESPN position) descriptive.",
+  "comparison": "GSW minus other teams on minutes gain per team game, 95% bootstrap over player-season clusters (2,000 resamples, seed 71).",
+  "decision_bar": "Warriors-specific discount only if GSW minus league minutes gain <= -2.0 with 95% upper bound < 0. Otherwise use the league-wide number for Warriors bench jumps.",
+  "budget": "One scoring pass. Reused outcomes; display and reasoning only, promotes nothing."
+}

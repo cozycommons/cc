@@ -122,6 +122,30 @@ function logLive(f) {
   if (cook && (!last || (Date.now() - cook.startedAt) / 60000 - last[0] >= 1)) appendReading(f);
 }
 
+// Finished cooks, newest last, each with the readings it ended with (often one: the
+// center when the bag came out). Together they tune the planner (POST /sousvide/tune).
+const COOKS_KEY = 'sousvide.cooks';
+const COOKS_KEPT = 20; // the API's limit, a few seconds of fitting
+export const loadCooks = () => (Array.isArray(load(COOKS_KEY)) ? load(COOKS_KEY) : []);
+export function cookRecord(cook, readings) {
+  return {
+    at: cook.startedAt, label: cook.label, method: cook.method, steak: cook.steak, bath_c: Math.round(toC(cook.bathF) * 100) / 100,
+    ...(cook.drop && { drop: cook.drop }),
+    readings: readings.map(([min, f]) => [min, Math.round(toC(f) * 100) / 100]),
+  };
+}
+// The fit over every saved cook, as the planner's calibration; null with none saved.
+async function tuneFrom(cooks) {
+  if (!cooks.length) return null;
+  const response = await fetch(`${getUrl()}/sousvide/tune`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cooks: cooks.map((c) => ({ ...c.steak, bath_c: c.bath_c, ...(c.drop && { drop: c.drop }), readings: c.readings })) }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : 'Could not tune from your cooks.');
+  return { alpha: body.alpha, cooks: body.cooks, rms_c: body.rms_c, default_rms_c: body.default_rms_c, misses_c: body.misses_c };
+}
+
 export const deltaF = (c) => c * 9 / 5;
 export const fmtF = (c) => `${Math.round(toF(c))}°F`;
 // A temperature range in °F, or one value when both ends round to it.
@@ -160,7 +184,10 @@ export const tooLong = (row) => row.bath_c < SAFE_HOLD_C && row.minutes > SAFE_H
 // little or overcooks more than the classic cook, or breaks the time rule when
 // the classic cook does not. Hot, then cool is always slower than pulling; it
 // is the choice when the steak has to wait.
-export function recommended(plan) {
+// Without a thermometer in the bag, nothing says when to pull, so the pick is the
+// cook that cannot overshoot: classic, where the bath is the target.
+export function recommended(plan, probe = true) {
+  if (!probe) return 'classic';
   const pull = plan.hot_and_pull;
   if (tooLong(pull) !== tooLong(plan.classic)) return tooLong(pull) ? 'classic' : 'hot_and_pull';
   return pull.saved_minutes >= 10 && pull.extra_overcooked_mm <= 1 ? 'hot_and_pull' : 'classic';
@@ -504,6 +531,8 @@ function Probe({ probe, pullF }) {
 function Schedule({ id, row, form, plan, cook, readings, party, eatAt, onEatAt, onEnd, onReading }) {
   // The thermometer stepper starts from what the steak should read now.
   const [reading, setReading] = useState(null);
+  // End cook first asks what the center read, which is what tunes the planner.
+  const [finishing, setFinishing] = useState(false);
   const minute = useSyncExternalStore(cook ? subscribeWake : noWake, readMinute, noMinute);
   const marks = milestones(id, row, form, plan);
   const total = marks.at(-1).at;
@@ -528,7 +557,7 @@ function Schedule({ id, row, form, plan, cook, readings, party, eatAt, onEatAt, 
       <div className="sv-when__head">
         {cook
           ? <><span className="cc-label">Cooking since {fmtClock(cook.startMin)}</span>
-            <button type="button" className="sv-key sv-key--quiet" onClick={onEnd}>End cook</button></>
+            {!finishing && <button type="button" className="sv-key sv-key--quiet" onClick={() => setFinishing(true)}>End cook</button>}</>
           : <>
             <Stepper label="Eat at" steps={EAT_STEPS} shown={eatAt == null ? 'ASAP' : fmtClock(eatAt)}
               canStep={(d) => d > 0 || eatAt != null} onStep={stepEat}>
@@ -540,7 +569,27 @@ function Schedule({ id, row, form, plan, cook, readings, party, eatAt, onEatAt, 
       </ol>
       {cook && <a className="sv-key sv-key--quiet sv-when__alarm" href={alarmUrl(cook, marks)}>
         <Sprite name="bell" scale={2} />Set alarms in my calendar</a>}
-      {cook ? (
+      {cook && finishing ? (
+        <div className="sv-when__log sv-finish">
+          <p className="sv-finish__ask">What does the center read?</p>
+          <p className="cc-help">Take it as the bag comes out, before the sear: an instant-read in the thickest part.
+            Each cook you save tunes the planner to your kitchen.</p>
+          <Stepper label="The center reads, °F" steps={READING_STEPS} shown={`${shownF}°F`}
+            canStep={(d) => (d < 0 ? shownF > 32 : shownF < 212)}
+            onStep={(d) => setReading(stepValue(shownF, d, { min: 32, max: 212, fine: 1 }))} />
+          <button type="button" className="sv-key sv-key--go" onClick={() => onEnd(shownF)}>Save and end cook</button>
+          <div className="cc-button-row">
+            <button type="button" className="sv-key sv-key--quiet" onClick={() => onEnd(null)}>
+              {readings.length ? `End, keep ${readings.length} reading${readings.length === 1 ? '' : 's'}` : 'End without a reading'}</button>
+            <button type="button" className="sv-key sv-key--quiet" onClick={() => setFinishing(false)}>Keep cooking</button>
+          </div>
+        </div>
+      ) : cook && !form.probe && live == null ? (
+        <div className="sv-when__log">
+          <p className="cc-help">No thermometer in the bag: the clock and the alarm say when. When the bag comes out to
+            sear, End cook asks what the center reads.</p>
+        </div>
+      ) : cook ? (
         <div className="sv-when__log">
           <Probe probe={probe} pullF={pullF} />
           {live == null && <>
@@ -569,7 +618,7 @@ const STEP_ICON = { bath: 'pot', probe: 'thermo', cool: 'ice', out: 'ribeye', se
 // reads the same cached plan as the screen above it, so it starts the method shown.
 function StartCook({ form, picked, onStart }) {
   const p = use(planFor(queryOf(form)));
-  const id = picked ?? recommended(p);
+  const id = picked ?? recommended(p, form.probe);
   return (
     <button type="button" className="sv-key sv-key--go sv-nav__next" onClick={() => onStart(id, p[id])}>
       <Sprite name="flame" scale={2} />Start cook</button>
@@ -580,7 +629,7 @@ function StartCook({ form, picked, onStart }) {
 // dinner time live in the page, so they survive a trip to another screen.
 function Answer({ form, stale, cook, readings, party, picked, onPick, eatAt, onEatAt, onEnd, onReading }) {
   const p = use(planFor(queryOf(form)));
-  const best = recommended(p);
+  const best = recommended(p, form.probe);
   // A running cook keeps the method it started with.
   const id = cook?.method ?? picked ?? best;
   const row = p[id];
@@ -670,6 +719,39 @@ function Slice({ profile, label, note }) {
         {row.map((c, i) => <i key={i} style={{ background: shade(c) }} />)}
       </div>
     </div>
+  );
+}
+
+// Every saved cook and what they tuned. Each new one refits the lot.
+function SavedCooks({ cooks, calibration, error, onForget }) {
+  if (!cooks.length) {
+    return <p className="cc-help sv-saved">End a cook with the center’s reading and it is saved here; each one tunes
+      the planner to your kitchen.</p>;
+  }
+  const misses = calibration?.cooks === cooks.length ? calibration.misses_c : null;
+  return (
+    <section className="sv-saved" aria-label="Saved cooks">
+      <h2 className="cc-h3">Your cooks</h2>
+      <p className="cc-help">{calibration?.cooks
+        ? `Tuned from ${calibration.cooks} cook${calibration.cooks === 1 ? '' : 's'}: steak here ${
+          faster(calibration.alpha) === 'heats as expected' ? 'heats as the default expects' : `${faster(calibration.alpha)} than the default`}.`
+        : 'Tuning…'}</p>
+      {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
+      <ol className="sv-readings" aria-label="Cooks">
+        {cooks.map((c, i) => {
+          const [min, core] = c.readings.at(-1);
+          const miss = misses?.[i];
+          return (
+            <li key={c.at}>
+              <Sprite name="ribeye" scale={2} />
+              <span><b>{c.label}</b> read {Math.round(toF(core))}°F at {fmtMinutes(min)}
+                {miss != null && Math.abs(miss) >= 0.3 && <small> · plan {miss > 0 ? 'ran ahead' : 'ran behind'} by {deltaF(Math.abs(miss)).toFixed(0)}°F</small>}</span>
+              <button type="button" className="sv-key sv-key--x" aria-label={`Forget ${c.label}`} onClick={() => onForget(c.at)}>×</button>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }
 
@@ -1048,7 +1130,7 @@ const FORM_KEY = 'sousvide.steak';
 function loadForm() {
   const saved = load(FORM_KEY);
   const cut = CUTS.find((c) => c.id === saved?.cut) ?? CUTS[0];
-  const base = formFor(cut, { start: 5, target: 54.5, boost: 3, sear: 45 });
+  const base = formFor(cut, { start: 5, target: 54.5, boost: 3, sear: 45, probe: false });
   const pick = (key, ok) => (ok(saved?.[key]) ? { [key]: saved[key] } : {});
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const numOrNull = (v) => v === null || num(v);
@@ -1057,6 +1139,7 @@ function loadForm() {
     ...['mm', 'start', 'target', 'boost', 'sear'].reduce((o, k) => ({ ...o, ...pick(k, num) }), {}),
     ...['lb', 'widthIn', 'lengthIn'].reduce((o, k) => ({ ...o, ...pick(k, numOrNull) }), {}),
     ...pick('bone', (v) => BONES.some((b) => b.key === v)),
+    ...pick('probe', (v) => typeof v === 'boolean'),
     calibration: load(CALIBRATION_KEY),
   };
 }
@@ -1093,14 +1176,40 @@ export default function SousVideApp() {
   const startCook = (method, row) => {
     const now = new Date();
     const next = { method, startedAt: now.getTime(), startMin: now.getHours() * 60 + now.getMinutes(),
-      bathF: Math.round(toF(row.bath_c) * 2) / 2 };
+      bathF: Math.round(toF(row.bath_c) * 2) / 2,
+      // The steak and bath as started, so the saved cook fits what really cooked.
+      steak: steakParams(form), label: summary(form),
+      ...(method === 'hot_then_drop' && row.switch_minutes != null && { drop: [row.switch_minutes, form.target] }) };
     setCook(next); save(COOK_KEY, next);
     setLog({ bathF: next.bathF, readings: [] }); // a new cook is a new log
     setParty((n) => n + 1);
     // The cook takes the plan's place in history, so Back never returns to a plan already started.
     go('cooking', { replace: true });
   };
-  const endCook = () => { disconnect(); setCook(null); save(COOK_KEY, null); go('plan', { replace: true }); };
+  // Ending saves the cook with its readings (the center at the end, if given) and
+  // refits the planner from every saved cook. The fit runs after the screen moves on.
+  const endCook = (centerF) => {
+    if (centerF != null) appendReading(centerF);
+    const { readings } = readLogStore();
+    disconnect();
+    if (readings.length && cook.steak) {
+      const cooks = [...loadCooks(), cookRecord(cook, readings)].slice(-COOKS_KEPT);
+      save(COOKS_KEY, cooks);
+      retune(cooks);
+    }
+    setCook(null); save(COOK_KEY, null); go('plan', { replace: true });
+  };
+  const [tuning, setTuning] = useState(null); // the last fit's error, shown in Learn
+  const retune = (cooks) => tuneFrom(cooks).then((next) => {
+    setFormState((f) => ({ ...f, calibration: next }));
+    save(CALIBRATION_KEY, next);
+    setTuning(null);
+  }, (error) => setTuning(error.message));
+  const forgetCook = (at) => {
+    const cooks = loadCooks().filter((c) => c.at !== at);
+    save(COOKS_KEY, cooks.length ? cooks : null);
+    retune(cooks);
+  };
   const addReading = (f) => { appendReading(f); setParty((n) => n + 1); };
   const deleteReading = (i) => setLog({ ...log, readings: log.readings.filter((_, k) => k !== i) });
   // The last plan stays on screen, dimmed, while the next one loads.
@@ -1186,6 +1295,13 @@ export default function SousVideApp() {
           Hotter is faster; Learn shows what each one does to the outside.</p>
         <Segmented label="Sear, each side" className="sv-tiles sv-tiles--3" value={form.sear} onChange={set('sear')}
           items={SEARS.map((v) => ({ key: v, label: fmtSear(v), name: <b>{fmtSear(v)}</b> }))} />
+        <Segmented label="Thermometer in the bag?" className="sv-tiles sv-tiles--2" value={form.probe ? 'yes' : 'no'}
+          onChange={(v) => set('probe')(v === 'yes')}
+          items={[{ key: 'no', label: 'No, check at the end', name: tile('No', 'check at the end') },
+            { key: 'yes', label: 'Yes, through foam tape', name: tile('Yes', 'through foam tape') }]} />
+        <p className="cc-help sv-help">{form.probe
+          ? 'Log it as it cooks, or connect a Bluetooth thermometer.'
+          : 'The plan sticks to classic, which can’t overshoot. You check the center once, when the bag comes out.'}</p>
       </section>
     ),
     plan: <>{answer}
@@ -1198,6 +1314,7 @@ export default function SousVideApp() {
             <Details form={shown} stale={shown !== form} />
           </Suspense>
         </PlanError>
+        <SavedCooks cooks={loadCooks()} calibration={form.calibration} error={tuning} onForget={forgetCook} />
         <Calibrate steak={steakParams(form)} calibration={form.calibration} onChange={calibrate}
           log={log} onDelete={deleteReading} />
       </>

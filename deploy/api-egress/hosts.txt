@@ -18,3 +18,4 @@ account.venmo.com
 pics-v3.venmo.com
 gist.githubusercontent.com
 apps.cozycommons.dev
+chat.cozycommons.dev

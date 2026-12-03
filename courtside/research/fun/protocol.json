@@ -1,0 +1,13 @@
+{
+  "id": "fun-ledger-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-16",
+  "owner_ask": "Owner 2026-11-16: \"Not always optimal but going for variance and fun\", then \"we can start throwing our fun ones IFF it's nothing crazy. Ie we want to see if there is some trend and it's worth it\".",
+  "question": "Do owner-approved fun moves (star trades, buy-low claims, fliers, weekend upside choices) realize at least what their frozen whatif price said, at a total cost inside the fun budget?",
+  "not_crazy": "A move qualifies only if its frozen whatif shows matchup odds no worse than -2.0 pp, the lead guard passes (adds/drops), the sanity verdict is not blocked, and it drops no guarded hold. Every add, drop, claim or trade still needs the owner's explicit yes on the exact move; trades are sent by the owner in ESPN.",
+  "budget": "Season fun budget: at most 2.0 pp of matchup odds given up in total across logged moves (sum of negative frozen odds deltas). Moves with a non-negative frozen price spend nothing.",
+  "ledger": "Private, append-only: COURTSIDE_DATA_DIR/research/fun-ledger.jsonl. One 'priced' row before the move (frozen whatif: matchup, next week, rest of season, odds, lead guard, sanity, role lines), then 'status' rows (approved, executed, claim failed, declined) and one 'graded' row after the matchup.",
+  "grading": "Points after acquisition only (stream-audit rule): added players' credited points minus the dropped players' points over the same span through the matchup end, against the frozen matchup delta; trades over 4 weeks of credited points against the frozen weekly gain x 4. A move that never executed is graded as not executed, not as zero.",
+  "trend_read": "Descriptive at 10 executed moves and at season end: cumulative realized minus frozen, with a sign test over moves. No bar promotes anything: this tells the owner whether fun moves are worth keeping, not a model change.",
+  "decision_use": "None automatic; display only. It authorizes no move."
+}

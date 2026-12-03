@@ -1,0 +1,11 @@
+{
+  "id": "team-switch-v1",
+  "registered": "2026-11-26",
+  "question": "After a midseason NBA team switch, can new-team minutes times season scoring rate beat the current observed value on the next five appearances?",
+  "inputs": "Local clean regular-season boxes, league-sim league scoring. Positive-minutes complete scoring boxes only. One anchor at the third played game in each new contiguous team stint within a season. Require at least ten played games in the immediately previous stint, three new games within the trailing 15 calendar days (day > anchor minus 15), and previous stint >=15 FPTS per played game. No future information in selection.",
+  "baseline": "Production autopilot.apply_realized observed-v1.1 per played game (shrink 1), using the whole season to date and last up to five played games within 15 days, irrespective of team. All eligible anchors take its observed branch.",
+  "candidate": "Mean minutes in the three new-team games times total FPTS / total minutes across all played games this season through the anchor, floored at zero. One fixed rule, no fitting.",
+  "outcome": "Mean FPTS in the next five played games in this stint, all within 28 days after anchor. Report missing follow-up separately. This estimates performance conditional on appearances, not availability.",
+  "bar": "Equal-weighted mean of within-season paired MAE advantages (baseline minus candidate) >=0.5 FPTS/game in 2020-25, two-sided t(5) 95% lower bound >0, positive mean advantage in exposed 2026. Report descriptive player-cluster bootstrap interval for 2026 (2000 replicates, seed 1126). Empty season makes test inconclusive.",
+  "scope": "Reuse box-history:2013-2025 (2020-25 subset) and box-form:2026. Exclude 2027. One scoring pass, one protocol, 45 CPU minutes maximum. No decision path. No threshold tuning. Prospective validation required."
+}

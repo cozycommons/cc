@@ -1,0 +1,61 @@
+{
+ "id": "limbo-v1",
+ "registered": "2026-11-14",
+ "owner": "the owner, 2026-11-14: \"do the math and build it in ... refine the model and identify when we need to pivot and make sure we have empirical evidence for this bar. Never results based only statistical based and probability\"",
+ "registered_before": "any limbo spell outcome (days out, return, trade, post-return value) or any policy's realized points was computed. Already seen and disclosed: absence-v1's secondary result on 2020-2025 (rotation players listed Personal Reasons / Not With Team: mean capped games missed 3.87 vs 3.95 for injuries; traded within 60 days 23% vs 3.9% on 2024-25), the 2026-11-08 severity-word study's look at 2022-26 official-report spells, and the public outcomes of the curated star cases (common knowledge, so they are evidence, never a holdout).",
+ "question": "For a player away from his team with no injury timeline (trade request, holdout, personal reasons, not with team, suspension), how long until he plays again, what is he worth afterwards, and on what day should a fantasy manager stop holding him?",
+ "decision": "Pass: limbo-v1's verdict may be displayed as 'holds up on 2024-26' beside its cases. Fail: it is displayed as unproven with its cases and the baselines' numbers. Either way display only: no forecast, lineup, gate, autopilot, keep-cost or publish path reads it; only the owner promotes.",
+ "cannot_answer": "Why a player is away when the report says only Personal Reasons; trade requests filed under an injury label (the curated set covers those by hand); league-specific pickup competition after a drop (a dropped player is assumed gone); credited starts after positional displacement (both sides of the comparison assume every game counts).",
+ "data": {
+  "listings": "nba-stats/clean/injury_intervals (official NBA injury report via SportsDataverse), seasons 2020-2026 by end year; 2027 (current) is live only",
+  "games": "nba-stats/clean/box: a played game is a box row with minutes > 0; team regular-season games are distinct (team, game_date) with season_type 2",
+  "fpts": "league ruler: PTS + REB + 2 AST + 4 STL + 4 BLK - 2 TO + 2 FGM - FGA + FTM - FTA + 3PM",
+  "replacement_source": "nba-stats/archive/espn_nba_player_boxscores (regular season), the season before the spell"
+ },
+ "unit": "one limbo spell",
+ "spell": {
+  "grouping": "absence-v1's rule: every Out listing (reasons outside G League / NOT YET SUBMITTED / empty) whose next played game (any team, minutes > 0, on or after the listing date) is the same belongs to one spell; a listing on a date he played is dropped",
+  "limbo": "a spell is a limbo spell when any listing in it parses (absence.diagnosis) to nonmedical/personal, nonmedical/not_with_team or nonmedical/suspension, excluding reasons containing 'isolat', 'protocol', 'covid' or 'reconditioning'",
+  "category": "of the first limbo listing: away (personal or not_with_team) or suspension",
+  "onset": "the earliest listing date in the spell",
+  "eligible": "regular-season onset (the onset team has a season_type 2 game on or after onset); rotation player: minutes > 0 in >= 3 of his onset team's last 5 games before onset in the same season, or, when that team has played fewer than 5 games that season, >= 20 played games averaging >= 15 minutes in the previous season (any team); onset-to-return window does not touch 2020-03-12..2020-07-29",
+  "rosterable": "pre value v >= that season's replacement level r_s; the walk-forward test uses rosterable spells only (a below-replacement player is a drop whatever happens)"
+ },
+ "outcome": {
+  "days": "D = date of the next played regular-season game (any team) - onset, calendar days; censored at E = onset team's last regular-season game date - onset when he does not play again that regular season",
+  "games_missed": "onset team's regular-season games on or after onset and before the return",
+  "traded": "traded60 / traded120: a box row for a different team within 60 / 120 days after onset",
+  "pre_value": "v = FPTS per played game in his played games in the 30 days before onset (at least 1 game; else the spell has no value and leaves the test)",
+  "post_value": "FPTS per played game in the 30 days from his return (>= 3 games to count)",
+  "ratio": "post / pre per spell with >= 3 games in both windows (descriptive)"
+ },
+ "model": {
+  "survival": "Kaplan-Meier of D per category (away, suspension), censored at E. P(back by d | out at t) = 1 - S(d)/S(t). Where fewer than 5 spells remain at risk at t, the curve continues with a constant tail hazard = events / person-days at risk on days >= 14 after onset, pooled over the category's fit spells",
+  "value_after": "m = mean(post) / mean(pre) over fit rosterable spells with >= 3 games in both windows; value after return = v * m",
+  "games_per_day": "g = fit seasons' regular-season team games / (30 teams x regular-season calendar days), one constant",
+  "replacement": "r_s = mean FPTS per game of ranks 157-159 (12 teams x 13 slots, then the top three left) among players with >= 20 regular-season games in season s-1 (ESPN archive). Live: the newest saved autopilot hold list's replacement level (top three ACTIVE free agents)",
+  "hold_value": "At day t with the player still out and E days left: for each give-up day tau in t..E+1, V(tau) = sum_{d=t..E} g * (d < tau ? P(back<=d|t) v m : P(back<=tau|t) v m + (1-P(back<=tau|t)) r). H(t) = max_tau V(tau). Cost C(t) = sum_{d=t..E} g r (the spot with a replacement from today). tau = t gives V = C, so H >= C always",
+  "bench_verdict": "pivot on the first day t at which H(t) - C(t) <= 0.5 FPTS (giving up today is within half a point of the best plan); ties drop",
+  "ir_verdict": "In an IR slot that no other player needs, C = 0 and H >= 0, so hold. The bench verdict applies the day he is forced out of IR or IR is needed",
+  "curated_sitting": "live players whose news-watch class is away_from_team with 'trade' in its summary use the curated sitting-while-asking-out curve (Kaplan-Meier of the curated sitting cases' days, same tail rule with their own pooled tail hazard) and m = 1 (too few post windows to fit)"
+ },
+ "split": {"fit": [2020, 2021, 2022, 2023], "test": [2024, 2025, 2026]},
+ "test": {
+  "policies": {
+   "always_hold": "keep him to E",
+   "drop_14": "if still out on day 14, drop and take r",
+   "limbo_v1": "pivot day p from the fit model at onset (deterministic given survival); if still out on day p, drop and take r"
+  },
+  "realized": "per spell, bench case: his actual FPTS in every regular-season game (any team) while held, plus g * r per day after a drop, through E. Points per roster spot per spell",
+  "metric": "mean realized points per spell; paired gaps limbo_v1 - always_hold and limbo_v1 - drop_14; 95% player-cluster bootstrap, 2000 draws, seed 1114",
+  "pass_bar": "point gap > 0 and 95% lower bound > 0 against both baselines on the pooled 2024-2026 rosterable spells. Anything else is fail, reported plainly with the numbers",
+  "ir_case": "not tested: with C = 0, always hold is limbo-v1's IR verdict by construction",
+  "descriptive": "per category; spells where the policies differ; curated cases walk-forward by onset date (fit the sitting curve on earlier cases only, at least 3), same three policies, no bar"
+ },
+ "curated": {
+  "file": "research/limbo/cases.json",
+  "fields": "player, season, team, mode (sitting | playing while asking out), mechanism (trade request, team-agreed away, holdout, suspension, buyout limbo), onset (first game missed while away), request date, trade or release date, next played game, team games missed, games played for the old team while asking, sources, verified (box data and/or source) or unconfirmed",
+  "hypothesis_H1": "sitting cases return only through a trade or release (never back with the old team that season) and, when they return, by the trade deadline plus the new team's debut lag. Descriptive count, no bar"
+ },
+ "looks": "test split 2024-2026 of limbo spells: look 1, reused (absence-v1 and the severity-word study inspected overlapping official-report spells)"
+}

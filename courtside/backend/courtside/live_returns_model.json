@@ -1,0 +1,70 @@
+{
+  "version": "live-returns-v1",
+  "available_after": "2026-11-16T03:20:54.459509+00:00",
+  "source_through": "2026-11-15T01:00Z",
+  "validation": {
+    "passed": true,
+    "test_episodes": 377,
+    "test_games": 52,
+    "baseline_brier": 0.2503951649000419,
+    "candidate_brier": 0.20189714084721486,
+    "gap_interval": [
+      -0.07211945850602393,
+      -0.02502360180982672
+    ],
+    "gap": -0.04849802405282699
+  },
+  "pooled": 0.5185735512630015,
+  "contexts": {
+    "blowout": {
+      "n": 91,
+      "returns": 6,
+      "rate": 0.0659,
+      "interval": [
+        0.0306,
+        0.1365
+      ],
+      "estimate": 0.14749
+    },
+    "five_fouls_early": {
+      "n": 30,
+      "returns": 18,
+      "rate": 0.6,
+      "interval": [
+        0.4232,
+        0.7541
+      ],
+      "estimate": 0.56743
+    },
+    "five_fouls_late": {
+      "n": 45,
+      "returns": 16,
+      "rate": 0.3556,
+      "interval": [
+        0.2322,
+        0.5016
+      ],
+      "estimate": 0.40571
+    },
+    "normal_early": {
+      "n": 652,
+      "returns": 482,
+      "rate": 0.7393,
+      "interval": [
+        0.7042,
+        0.7715
+      ],
+      "estimate": 0.7327
+    },
+    "normal_late": {
+      "n": 526,
+      "returns": 175,
+      "rate": 0.3327,
+      "interval": [
+        0.2938,
+        0.3741
+      ],
+      "estimate": 0.33951
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "id": "matchup-moments-v24",
+  "registered_before_scoring": true,
+  "registered": "2026-11-15",
+  "owner_request": "the owner, 2026-11-15: 'What can we fix instead for 2.3', then 'Go' and 'Really go' on the OUT-return candidate.",
+  "question": "Does crediting OUT players' later games by how many straight games they have missed (instead of a flat out_return .15) shrink matchup v2.2's early-week projected margin toward reality and improve Brier against v2.2 without making any bucket worse; and, with that fixed, does refitting the team scale help?",
+  "hypothesis": "diagnose-v22-2026-11-15: at 7d v2.2's margin slope beta is .88 and the OUT-at-freeze availability part contributes -.08. The flat .15 is right on average but real later-game play rates fall from about .47 (2 games missed) to .10 (11+) on dev box data. A curve by games missed takes credit away from long-absent stars that favorites hold and gives it to fresh absences.",
+  "looks_before_registration": "diagnose-v22 read dev fit reps 8-9 (beta split) and dev box data by games-missed bin (the bin edges 2 / 3-5 / 6-10 / 11+ were chosen after seeing those dev rates). No candidate has been scored. The curve values are fit only on 2011-2019.",
+  "decision": "If one candidate passes every dev and holdout condition, wire it as matchup v2.4 SHADOW only: every capture saves it beside the headline, the default stays v2.2, only the owner promotes. If none passes, record the failure in docs/experiments.md and stop; the goal is not redefined.",
+  "data": "Same as matchup-moments-v22/v23: league-sim-v1 seasons, as-of contract, 'market' x 'stream' league, regular-season weeks, day boundaries before each day's points, seed 1114 (events identical to v22/v23 rows).",
+  "seed": 1114,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_split": "matchup-moments:2026, look 3 (reused: weaker evidence). Looks 1-2 were matchup-moments-v1 and -v22 (v23 never opened it); the same NBA nights were seen by league-sim:2026 and box-form:2026.",
+  "base": "matchup v2.2 exactly as live (recent-missed-v1, streaming-credit-v1, player CV x.80, team scale sigma .10, OUT later games out_return .15).",
+  "curve": {
+    "data": "league-sim tables for seasons 2011-2019 (never scored here)",
+    "rule": "every day i, every player OUT at i (missed the team's last two games) with as-of ppg >= 15, every team game 3-6 days after i: share played, pooled by straight team games missed before i (cap 40) in bins 2, 3-5, 6-10, 11+",
+    "use": "the bin's rate replaces out_return for that player's games after OUT_WAIT_DAYS; the next game and days within OUT_WAIT_DAYS stay 0; ACTIVE players unchanged. The streaming-credit fit data keep v2.2's availability."
+  },
+  "fit": {
+    "data": "dev seasons, replications 8 and 9 (never scored below), 1000 trials, first forecast per matchup and bucket, all configs with the curve",
+    "grid": {"sigma": [0.0, 0.025, 0.05, 0.075, 0.10], "spread": [0.80, 0.90, 1.00]},
+    "objective": "J = mean over 7d..1d of (margin z SD - 1)^2; ties by lower pooled pregame Brier",
+    "candidates": {
+      "a": "curve only: curve, sigma .10, spread .80 (no refit)",
+      "b": "curve + (sigma, spread) = argmin J over the full grid"
+    },
+    "note": "If (b) lands on .10/.80 it equals (a): one candidate. Mechanics check: the flat arm at .10/.80 reproduces v2.2's dev Brier from results-v23-dev in every bucket."
+  },
+  "scoring": "dev replications 0-7, 2000 trials: v2.2 and each distinct candidate on identical events, first forecast per matchup and bucket. 95% percentile cluster bootstrap by season-week, 2000 draws, seed 71 (moments.mean_interval).",
+  "gate": {
+    "D1": "dev pooled pregame Brier(cand) - Brier(v2.2) 95% upper bound < 0",
+    "D2": "dev 7d..1d: every bucket's Brier(cand) - Brier(v2.2) 95% upper bound < +0.002",
+    "select": "Among candidates passing D1 and D2, the lower dev pooled pregame Brier goes to the holdout. None passing: fail, no holdout look.",
+    "H1": "holdout: every bucket's Brier(cand) - Brier(v2.2) 95% upper bound < +0.002",
+    "H2": "holdout: pooled pregame Brier(cand) - Brier(v2.2) point estimate <= 0",
+    "pass": "D1, D2, H1 and H2"
+  },
+  "fit_is_in_sample": "The curve is out of sample (2011-2019). Its bin edges and the sigma refit used dev outcomes (diagnosis; reps 8-9), so D1-D2 are partly in-sample; H1-H2 are the out-of-sample check on a reused split.",
+  "live_caveat": "League-sim's OUT is box absence (missed two straight games); live OUT is ESPN status, and players with an ESPN return date use the return-date rule, not out_return. A pass here is a pass for the no-date OUT rule only.",
+  "reproduce": "python -m research.matchup_moments.run_v24 --all (curve, fit, dev, then holdout only if a candidate passes dev). --check recomputes every saved result without recording a look.",
+  "candidates_counted": 2,
+  "budget": "curve fit, one 15-point fit grid, one dev pass (v2.2 + up to 2 candidates), one holdout pass. Run at nice 15 with half the cores. No further bins, grid, candidate or look under this protocol."
+}

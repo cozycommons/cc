@@ -139,3 +139,40 @@ def alarm(
     lines.append('END:VCALENDAR')
     return Response('\r\n'.join(lines) + '\r\n', media_type='text/calendar; charset=utf-8',
                     headers={'Content-Disposition': 'inline; filename="sous-vide.ics"'})
+
+
+class FinishedCook(BaseModel):
+    """One saved cook: the steak as measured, its bath, and what the center read (as little as once)."""
+    thickness_mm: float = Field(ge=5, le=100)
+    shape: Shape = 'slab'
+    start_c: float = Field(ge=0, le=30)
+    width_mm: float | None = Field(None, ge=20, le=400)
+    length_mm: float | None = Field(None, ge=20, le=600)
+    weight_g: float | None = Field(None, ge=50, le=5000)
+    bone: Bone = 'none'
+    bone_mm: float = Field(model.BONE_MM, ge=5, le=60)
+    bath_c: float = Field(ge=40, le=90)
+    # (minute the bath dropped, bath C after) for hot then cool.
+    drop: tuple[float, float] | None = None
+    readings: list[tuple[float, float]] = Field(min_length=1, max_length=60)
+
+
+class CookHistory(BaseModel):
+    # Twenty recent cooks bound the fit's CPU to a few seconds.
+    cooks: list[FinishedCook] = Field(min_length=1, max_length=20)
+
+
+@router.post('/tune')
+def tune(history: CookHistory):
+    """Fit alpha to every saved cook at once. Pass the result to /plan as alpha."""
+    logs = []
+    for cook in history.cooks:
+        if any(not 0 <= minute <= 600 or not -5 <= core <= 100 for minute, core in cook.readings):
+            raise HTTPException(422, 'Readings must be within 0 to 600 minutes and -5 to 100 C.')
+        if cook.drop and not (0 <= cook.drop[0] <= 600 and 40 <= cook.drop[1] <= 90):
+            raise HTTPException(422, 'The bath drop must be within 600 minutes and 40 to 90 C.')
+        steak = measured(cook.thickness_mm, cook.shape, cook.start_c, cook.width_mm, cook.length_mm, cook.weight_g,
+                         cook.bone, cook.bone_mm, None, None)
+        logs.append(calibrate.CookLog(steak, cook.bath_c, cook.readings, cook.drop))
+    out = calibrate.fit_cooks(logs)
+    return {**out, 'alpha': round(out['alpha'] * 1e7, 3)}  # in 1e-7 m^2/s, the unit /plan takes

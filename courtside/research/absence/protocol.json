@@ -1,0 +1,89 @@
+{
+ "id": "absence-v1",
+ "registered": "2026-11-13",
+ "registered_before": "any spell outcome (games missed, return date, trade) was computed for any season; only reason strings, listing counts and feature coverage were inspected",
+ "owner": "the owner, 2026-11-13: \"Ok go\"",
+ "question": "Does an empirical games-missed distribution per diagnosis group (body part and injury type parsed from the official report's reason, plus non-injury categories), shrunk toward its parent group, predict how long an absence lasts better than a league-wide pooled distribution that ignores diagnosis?",
+ "decision": "Pass: the severity prior (median, quantiles, P(back within 7 and 14 days)) may be displayed beside the news tag, labeled unproven. Fail: no severity prior is displayed; the early-warning flags ship regardless. Neither result changes a forecast, lineup, gate, autopilot value or publish output; only the owner promotes.",
+ "cannot_answer": "Causation; individual medical prognosis; whether a listing reflects the true injury; absences of players outside a rotation; pre-2019 diagnoses (owner's accepted limit, docs/data-inventory.md).",
+ "data": {
+  "listings": "nba-stats/clean/injury_intervals (official NBA injury report via SportsDataverse injury_report), seasons 2020-2027 by end year",
+  "games": "nba-stats/clean/box: a team game is a distinct game_id for the team; a played game is a box row with minutes > 0",
+  "age_position": "ESPN player_core archive (date_of_birth, position_abbreviation) mapped to NBA person ids through clean/maps/players.parquet",
+  "espn_return": "courtside.sqlite3 injury_feed_snapshots (ESPN feed, since 2026-11-03), ESPN athlete id mapped to NBA person id the same way"
+ },
+ "unit": "one absence spell",
+ "spell": {
+  "listing": "an injury_intervals row with status Out, a matched person_id and a reason outside the excluded set; its date is first_game_date",
+  "excluded_reasons": [
+   "G League - Two-Way",
+   "G League - On Assignment",
+   "NOT YET SUBMITTED",
+   "-",
+   "empty"
+  ],
+  "grouping": "every Out listing whose next played game (first box game with minutes > 0 on or after the listing date, any team) is the same belongs to one spell; a listing on a date he played is dropped",
+  "onset": "the earliest listing date in the spell; the diagnosis is the reason of that earliest listing (earliest first_seen on ties)",
+  "eligible": "regular-season onset (season_type 2 game on or after onset for the onset team) by a rotation player: minutes > 0 in at least 3 of his onset team's last 5 games before the onset, same season",
+  "excluded_window": "spells whose onset-to-return window touches 2020-03-12..2020-07-29 (shutdown)"
+ },
+ "outcome": {
+  "games_missed": "G = the onset team's games dated on or after the onset and before the return date",
+  "capped": "Gc = min(G, 30); the MAE target",
+  "days": "D = return date - onset date, calendar days; back7 = D <= 7, back14 = D <= 14",
+  "censoring": "no return within the season's box data: censored. A censored spell enters MAE only when G >= 30 (Gc known = 30), and a back-within-h metric only when the onset team played past onset + h days (then the outcome is 0)",
+  "trade": "traded60 = a played or DNP box row for a different team within 60 days after onset"
+ },
+ "features": {
+  "diagnosis": "reason parsed to a group path. Injury/Illness - <Side> <Body>; <Type> -> injury / body / body:type, with side words dropped and synonyms merged (low back, lower back -> back). Illness reasons (Illness, N/A; Illness, Non-COVID; Illness) -> illness. Non-injury -> nonmedical / personal | not_with_team | suspension | rest | protocols | reconditioning | trade_pending | other",
+  "age_band": "age at onset: under 25, 25-30, 31+; unknown when no birth date",
+  "position": "G, F or C from ESPN position_abbreviation (PG, SG -> G; SF, PF -> F); unknown when missing"
+ },
+ "models": {
+  "pooled": "baseline (b): the empirical distribution of every training spell, ignoring diagnosis",
+  "M1": "diagnosis only. F(root) = pooled; F(level i) = (n_i E_i + K F(level i-1)) / (n_i + K), K = 10, evaluated per metric with that metric's n. Median of Gc from the mixture CDF on integers 0..30; P(back7), P(back14) from the same mixture; quantiles 0.25/0.75 reported",
+  "M2": "M1 plus one more level under the diagnosis leaf: age band, same K",
+  "M3": "M1 plus one more level under the diagnosis leaf: position, same K"
+ },
+ "candidate_budget": "three candidates (M1, M2, M3), K fixed at 10. No other variant is scored on the test split.",
+ "selection": "fit on 2020-2022, score MAE of Gc on 2023 (training data). M2 or M3 replaces M1 only if its 2023 MAE is lower by >= 0.10 games; the lowest such wins. Then the chosen model is refit on 2020-2023 and scored once on 2024-2025.",
+ "split": {
+  "fit": [
+   2020,
+   2021,
+   2022,
+   2023
+  ],
+  "test": [
+   2024,
+   2025
+  ],
+  "unused_here": [
+   2026,
+   2027
+  ]
+ },
+ "metrics": {
+  "primary": "MAE of Gc, paired chosen minus pooled",
+  "secondary": "Brier of P(back14) and P(back7), paired; reliability by predicted-probability decile (descriptive)",
+  "intervals": "95% percentile intervals from a player-cluster bootstrap, 2000 draws, seed 1113"
+ },
+ "pass_bar": {
+  "mae": "pooled 2024-2025 MAE gap point <= -0.50 games and 95% upper bound < 0",
+  "brier14": "Brier gap for P(back14) 95% upper bound < 0",
+  "recent_each": "MAE gap point < 0 in 2024 and in 2025 separately",
+  "verdict": "pass only if all three hold; anything else is fail and step 2's severity display does not ship"
+ },
+ "secondary_registered": {
+  "nonmedical_H3": "Among 2024-2025 eligible spells (rotation players, so presumed healthy), compare personal + not_with_team spells against injury spells: mean Gc gap and traded60 rate gap, player-cluster bootstrap 95%. Supported when the lower bound > 0. Descriptive association only; reported for 2020-2023 too.",
+  "espn_baseline_a": "Spells with onset on or after 2026-11-03 (season 2027) where the newest ESPN snapshot on or before the onset date carries a return date: ESPN's games missed = team games from onset before that date. Scored only on returned spells by the data cut; expected n is tiny and the result is descriptive, not part of the bar. absence-v1 here is the chosen model refit on 2020-2026."
+ },
+ "live_prior": "If pass, the live display uses the chosen model refit on every settled season (2020-2026) and frozen in backend/courtside/absence_prior.json; 2027 spells are graded prospectively from daily freezes.",
+ "looks": "test split 'absence:2024-2025', recorded in research/looks.jsonl at scoring as reused (weaker evidence). Correction made before any absence-v1 outcome was computed: scripts/injury_severity_study.py (2026-11-08, playbook) already inspected official-report Out spells by severity word for seasons 2022-2026, so diagnosis-vs-duration outcomes on 2024-2025 were seen descriptively. The split also shares NBA outcomes with games-missed 2025 (looks 1-3) and teammate-out's clean-box reuse. The bar is unchanged; a pass on this split is weaker evidence, never a clean pass.",
+ "known_limits": [
+  "A listing is not a diagnosis; reasons are team-reported and sometimes vague (soreness, injury management).",
+  "Spells end at the next played game, so a healthy scratch after recovery counts as missed.",
+  "Season-opening absences fail the rotation rule and are excluded.",
+  "Games missed after a mid-spell trade are counted on the onset team's schedule."
+ ]
+}

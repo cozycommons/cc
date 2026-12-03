@@ -1,0 +1,25 @@
+{
+  "id": "observed-blend-v1",
+  "registered": "2026-11-22",
+  "registered_before_scoring": true,
+  "question": "Does rolling back observed-v1, with the recent-drop block in place, increase focal regular-season points under the simulator's own pre-season prior?",
+  "reason": "Earlier FA and roster work compared realized shrink and recent-only form. This played-game blend was promoted early and has no league-sim comparison on legal starts, playoff qualification and titles.",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "Reused league-sim:2026; append the actual look number before scoring.",
+  "replications_per_season": 100,
+  "baseline": "shipped: observed-v1 on for rostered players and free agents",
+  "candidates": {"observed_off": "Use shrunk per-game values on every daily decision, the simulator analog of --observed off."},
+  "fidelity": {
+    "live": "Saved runs report realized pricing enabled for free agents and the entire roster. In autopilot.apply_realized, when three or more settled played games exist in the last 15 days, the post-shrink price is the equal-weight mean of last-five and season points per played game, floored at zero. The alternative and early-season fallback are season points shrunk toward a pre-existing value at 10 games' weight. Autopilot pricing is separate from the real lineup job.",
+    "simulation": "Exactly the same blend, minimum history and ten-game shrink operator, using only dates before the decision. The fixed simulator preseason prior substitutes for the historical ESPN-based anchor. Prices feed the focal add/drop week rankings and the per-game hold-bar exception for re-adds. The NBA box data substitutes for known-by timestamps on settled scores.",
+    "shared_controls": "Same paired world, paid-swap controls, 14-day block, hold exception and calibrated rival pickups as protocol-readd-window-v1.json. Lineup choices and rival behavior keep the default simulator prices on both arms.",
+    "limits": "This compares the blend with a surrogate prior. It cannot price the deployed ESPN/bias/minutes rollback exactly. The whole-matchup planner, separate protections and reported live statuses are absent from the greedy historical model."
+  },
+  "primary_metric": "Candidate minus baseline regular-season points, paired within each season and replication.",
+  "secondary_metrics": ["weekly win rate", "playoff rate", "title rate", "playoff-period points"],
+  "bar": "Better or worse requires the same nonzero sign in all six dev seasons, a two-sided 95% t interval with df 5 excluding zero, and the same sign in 2026. Report season-paired 95% t intervals on secondary rate differences and flag a points winner with a playoff or title interval below zero.",
+  "budget": "One dev run and one reused holdout run. No post-score changes to constants or candidates.",
+  "decision_use": "Evidence for the owner only. No decision-path or configuration change."
+}

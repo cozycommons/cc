@@ -1,0 +1,76 @@
+:root {
+  --cs-font: system-ui, sans-serif;
+  --cs-focus: var(--cs-team-away);
+  --cs-paper: #f7f0e4;
+  --cs-surface: #fffaf2;
+  --cs-ink: #201711;
+  --cs-muted: #75695b;
+  --cs-line: #e4d6bd;
+  --cs-team-home: #b75f41;
+  --cs-team-away: #2a78d6;
+  --cs-danger: #a53432;
+  --cs-success: #527047;
+  /* Wabi's error notice: a tinted surface and border for the alert banner. */
+  --cs-danger-soft: color-mix(in srgb, var(--cs-danger) 5%, var(--cs-surface));
+  /* Lineup bars: our side's color, solid once scored, light while projected. */
+  --cs-bar-scored: var(--cs-team-home);
+  --cs-bar-projected: color-mix(in srgb, var(--cs-team-home) 30%, var(--cs-surface));
+  /* Week grid: today's column band. */
+  --cs-week-now: color-mix(in srgb, var(--cs-team-home) 9%, transparent);
+  /* Week strip: an open start a stream can fill (green, apart from both sides' colors), and the
+     opponent's points bar, solid once scored, light while expected. */
+  --cs-week-open: var(--cs-success);
+  --cs-week-open-soft: color-mix(in srgb, var(--cs-week-open) 22%, var(--cs-surface));
+  --cs-bar-away-scored: var(--cs-team-away);
+  --cs-bar-away-projected: color-mix(in srgb, var(--cs-team-away) 28%, var(--cs-surface));
+  --cs-danger-line: color-mix(in srgb, var(--cs-danger) 36%, transparent);
+  /* Trade value balance: what we give in our color, what we get in theirs, both light. */
+  --cs-trade-give: color-mix(in srgb, var(--cs-team-home) 22%, var(--cs-surface));
+  --cs-trade-get: color-mix(in srgb, var(--cs-team-away) 18%, var(--cs-surface));
+  /* Moves' pool range bar and the axes strip's empty track. */
+  --cs-range: color-mix(in srgb, var(--cs-team-away) 24%, var(--cs-surface));
+  --cs-axis-track: color-mix(in srgb, var(--cs-line) 55%, var(--cs-surface));
+  /* Limbo: the similar-cases curve in the away color, the pooled v1 curve in muted ink; each a light
+     95% band with a solid tick at the point estimate. */
+  --cs-limbo-similar: var(--cs-team-away);
+  --cs-limbo-similar-band: color-mix(in srgb, var(--cs-team-away) 26%, var(--cs-surface));
+  --cs-limbo-pooled: var(--cs-muted);
+  --cs-limbo-pooled-band: color-mix(in srgb, var(--cs-muted) 22%, var(--cs-surface));
+  /* limbo-llm-weights-v1: the LLM rubric curve in the home color, display only beside the other two. */
+  --cs-limbo-llm: var(--cs-team-home);
+  --cs-limbo-llm-band: color-mix(in srgb, var(--cs-team-home) 22%, var(--cs-surface));
+  /* Limbo case table: a kernel penalty shades its cell, deeper as the factor cuts more (0.1 is darkest). */
+  --cs-limbo-cut: color-mix(in srgb, var(--cs-danger) 30%, var(--cs-surface));
+  /* Moves' pool: hairline row dividers and the scale's gridlines. */
+  /* Plan (owner 2026-11-15): lost starts by cause, and the stream lanes' spans. */
+  --cs-lost-bench: var(--cs-danger);
+  --cs-lost-fillable: color-mix(in srgb, var(--cs-danger) 50%, var(--cs-surface));
+  --cs-lost-stuck: color-mix(in srgb, var(--cs-muted) 32%, var(--cs-surface));
+  --cs-lost-unknown: var(--cs-line);
+  --cs-lane-ours: color-mix(in srgb, var(--cs-team-home) 16%, var(--cs-surface));
+  --cs-lane-add: var(--cs-week-open-soft);
+  --cs-line-soft: color-mix(in srgb, var(--cs-line) 50%, transparent);
+  --cs-gridline: color-mix(in srgb, var(--cs-muted) 22%, transparent);
+  /* The recommended way to spend adds. */
+  --cs-pick-soft: color-mix(in srgb, var(--cs-success) 7%, var(--cs-surface));
+  /* Behind the player sheet: ink at a third, after Wabi's dialog backdrop. */
+  --cs-scrim: color-mix(in srgb, var(--cs-ink) 34%, transparent);
+  /* Four sizes plus a micro floor, from Wabi's recurring steps (13 meta, 15 body, 20 heading, display numerals).
+     display: page title and the key number of a card. title: card titles, app name, stat values.
+     body: text, nav, subsection heads (bold). meta: labels (medium) and muted meta (regular). */
+  --cs-type-display: 1.75rem;
+  --cs-type-title: 1.25rem;
+  --cs-type-body: 0.9375rem;
+  --cs-type-meta: 0.8125rem;
+  /* micro: the floor for dense charts (week grid, axis labels, day dots); nothing renders smaller. */
+  --cs-type-micro: 0.75rem;
+  --cs-weight-regular: 400;
+  --cs-weight-medium: 500;
+  --cs-weight-strong: 650;
+  --cs-radius: 14px;
+  --cs-radius-small: 8px;
+  --cs-shadow: 0 6px 18px color-mix(in srgb, var(--cs-ink) 8%, transparent);
+  --cs-chart-height: 180px;
+}
+
+:root { --lead-neutral: var(--cs-muted); --lead-safe: var(--cs-success); --lead-risk: var(--cs-danger); }

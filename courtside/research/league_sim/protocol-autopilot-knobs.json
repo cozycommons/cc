@@ -1,0 +1,34 @@
+{
+  "id": "autopilot-knobs-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-17",
+  "owner_ask": "Owner 2026-11-17, after drop-scope-v1 and drop-scope-punish-v1: \"Keep going and testing\".",
+  "question": "With autopilot's own shape (one swap a day, a minimum matchup gain, an 80% free-agent check, drops from the N lowest roster spots), do 3 or 4 rotating spots, or a lower minimum gain, score more than autopilot's current 2 spots and +15?",
+  "motivation": "drop-scope-v1 and drop-scope-punish-v1: with the sim's 2-a-day, +5 stream, a bottom-3 drop pool beat bottom 2 under no, measured and harsh rival pickups. Autopilot streams differently (config 2026-11-17: rotating_spots 2, min_gain 15, daily_cap 1), so those results do not transfer to its knobs without this test.",
+  "base": "league-sim-2026-11-12-v1: rules, projections, opponents (market draft + plain stream), seed 1112, common random numbers per (season, replication); focal draft market",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "league-sim:2026 already opened six times: a reused look, weaker evidence",
+  "replications_per_season": 100,
+  "rival_pickups": "drop-scope-punish-v1's calibrated mode on every focal drop in every candidate (41% / 38% / 62% by form under 15 / 15-25 / 25+, lags 2 / 4 / 2 days), the realistic world from the prior study",
+  "autopilot_shape": {
+    "per_day": 1,
+    "drop_pool": "the N lowest roster players by rest-of-season value who do not start today (autopilot: the N lowest-valued eligible, never a starter today)",
+    "gain": "the best eligible free agent's rest-of-period value minus the dropped player's (the sim's week value) must reach MIN_GAIN",
+    "pool_check": "0.8 x the free agent's rest-of-period value minus the dropped player's must stay above 0 (autopilot's 80% pool sensitivity)",
+    "not_modeled": "autopilot's whole-week add-path search, FA bias correction, holds and pins, pundit and fraud terms, keep cost, lock timing and the free-move lane"
+  },
+  "candidates": {
+    "auto2": "baseline: N = 2, MIN_GAIN = 15 (autopilot's live config)",
+    "auto3": "N = 3, MIN_GAIN = 15",
+    "auto4": "N = 4, MIN_GAIN = 15",
+    "auto2_gain10": "N = 2, MIN_GAIN = 10",
+    "auto2_gain5": "N = 2, MIN_GAIN = 5"
+  },
+  "primary_metric": "focal regular-season points minus auto2's, paired by replication",
+  "secondary_metrics": ["weekly win rate", "title rate", "playoff rate", "adds per season", "focal drops taken by rivals per season"],
+  "bar": "a candidate is better (worse) if its primary metric has one sign in all 6 dev seasons and the 95% t interval (df 5) excludes 0. 4 candidates: chance one is stable by luck about 12%. Holdout reported beside dev; same sign needed; reused split.",
+  "decision_use": "None automatic. A better auto3 is evidence for the owner to set `courtside autopilot --rotating-spots 3`; a better lower gain, for a min_gain change. Either is the owner's promotion, and autopilot's readiness count restarts on a config change.",
+  "budget": "one run per split, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}

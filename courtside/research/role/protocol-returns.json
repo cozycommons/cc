@@ -1,0 +1,18 @@
+{
+  "id": "borrowed-role-returns-v1",
+  "fixed_before_scoring": "2026-11-23",
+  "question": "Which teammate's return best locates the minutes drop after a role-v1 jump during overlapping absences?",
+  "authority": "Offline descriptive study. Only the owner can change role-price-v1, fraud watch, or incoming offer pricing.",
+  "prior_evidence": "The Bassey and Bamba live case audits and the published role-growth-v1 and momentum-v1 results were known. No historical pre/post return comparisons were scored before this protocol.",
+  "data": "The newest local SportsDataverse player_box parquets per label, via research.backtest.asof.source_files. Completed regular seasons 2013–2025 dev and 2026 exposed holdout, split as in momentum-v1. Use positive-minutes boxes, exact duplicate rows removed, and the player's latest pre-anchor box position (PG/SG/G → G, SF/PF/F → F, C → C; compound positions overlap any of their groups). No historical as-of ESPN return-date archive. The observed first game back is a hindsight proxy for each candidate date and cannot measure ESPN date accuracy.",
+  "anchors": "Every Monday, games strictly before the anchor. Role-v1 classify/cause over current-team games, including DNPs inferred from team game dates. Require growing, no own return, and a played game in the last 14 days. A teammate is a candidate if their last pre-anchor played game was on this team in the last 30 days, the last five played games for this team mean ≥15 minutes, and they missed the latest team game and at least one of the subject's recent five played dates. Require one same-position candidate as of the anchor. Take the first eligible anchor per player per 42 days within the season, before looking at returns.",
+  "arms": {
+    "current": "Earliest observed return among all qualifying teammates, the box-only analogue of the earliest dated return in role-price-v1. No positional restriction.",
+    "latest_same_position": "Latest observed return among same-position candidates.",
+    "earliest_same_position": "Earliest observed return among same-position candidates."
+  },
+  "outcome": "A return is the teammate's first played game on that team from the anchor. Require every qualifying teammate to return to the same team within 28 days, with no intervening played game for another team. Use the same sample for all arms. At each return compare the last three subject played games strictly before with the first three from the return date inclusive, on the anchor team, within 14 calendar days to either side. Require at least two games on each side at every candidate arm's date. Exclude an intervening team change by the subject across the window spanned by the arms.",
+  "analysis": "Primary score is average pre-minus-post minutes per played game (positive is a drop), and fraction with a drop >=4 minutes. Compare same-position arms to the current analogue by paired differences in the primary score. Report paired 95% player/28-day-block bootstrap intervals (harness.clustered, 499 draws, seed 1126), sample and distinct-date counts, and a descriptive latest-vs-earliest difference. A useful signal requires a paired gain of >0.5 minutes with Holm-adjusted one-sided p<0.05 in dev and a holdout point estimate >0.5. Holdout always reported once. No fitting, tuning or reruns. Minutes can fall for other reasons and the pre/post comparison cannot establish a causal replacement.",
+  "looks": ["box-history:2013-2025", "box-form:2026"],
+  "budget": "One scoring pass. Both splits are reused. Append look records before loading outcomes. Synthetic implementation checks can run before opening the parquet."
+}

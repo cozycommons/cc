@@ -1,0 +1,7 @@
+{
+  "id": "rotation-heat-v1",
+  "registered": "2026-11-23",
+  "question": "Is observed-v1 too slow after heat?",
+  "method": "Clean regular-season boxes, dev 2020\u201325 (one mean per season, t5 95% interval), separate exposed 2026 sign check. As-of anchor close. Same-team preceding 10 team games, player appeared in at least 5. Regular teammate averaged >=22 minutes/team game in those 10. A new start means starter with <=2 starts in those 10. A jump means minutes >= prior played-game average +6. First 1, 2 or 3 consecutive qualifying team games against the same pre-run baseline, including run prefixes. Future points/minutes per original team game, absences zero; full calendar horizon must fit in season. Changes vs pre-run per team game. Regulars determined before run, no allocation of minutes to individual teammates. Two consecutive team games with +6 min each AND both >=40 FP or both >= own pre-run 90th percentile (linear interpolation, >=10 earlier played games), 3+ played last 15 days. Compare last-5 played to observed (halfway last-5 and season played; floor zero on observed). Next 14/28d per team game, signed bias and MAE. Pass if 14d last-5 MAE gain lower CI >1 and positive gain in 2026.",
+  "budget": "One scoring pass, 45 minutes maximum. Reused outcomes; owner alone promotes."
+}

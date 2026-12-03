@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "kind": "dated_research_snapshot",
+  "title": "Small Guy decision framework",
+  "observed_on": "2026-10-28",
+  "recorded_on": "2026-10-29",
+  "creator": {
+    "name": "Small Guy",
+    "handle": "@small_guy_32",
+    "profile": "https://www.tiktok.com/@small_guy_32"
+  },
+  "coverage": {
+    "basis": "User-supplied October 28 private research: platform captions and sampled video frames, including the October 23 archive. No new transcription or independent re-verification.",
+    "interpretation": "One creator viewpoint across multiple clips. These are process observations, separate from current player availability, actual points and forecasts.",
+    "application": "Numerical cutoffs in decision_policy.py are conservative app choices, not quoted creator rules."
+  },
+  "method": [
+    {
+      "id": "minutes",
+      "finding": "Treat playing time as the first roster signal; a big score in a small role needs more evidence.",
+      "sources": [
+        "sg-7700007478611709215",
+        "sg-7700499326379756831"
+      ]
+    },
+    {
+      "id": "injury_openings",
+      "finding": "An injured starter can create an immediate opportunity for the replacement. Revisit the call when the rotation changes.",
+      "sources": [
+        "sg-7700037354978954526",
+        "sg-7700040950093024542"
+      ]
+    },
+    {
+      "id": "calendar",
+      "finding": "Clustered games can make a short rental useful. Check rest exposure before counting every appearance.",
+      "sources": [
+        "sg-7700045633679281439",
+        "sg-7701935148119411998"
+      ]
+    },
+    {
+      "id": "attempts",
+      "finding": "Look for a larger share of attempts and possessions. A spike in conversion alone does not establish a new role.",
+      "sources": [
+        "sg-7700499326379756831",
+        "sg-7701935148119411998"
+      ]
+    },
+    {
+      "id": "historical_prior",
+      "finding": "Use the previous season to anchor expectations when the job is similar; familiar short-lived spikes merit a temporary slot.",
+      "sources": [
+        "sg-7700040950093024542",
+        "sg-7699207142556880159"
+      ]
+    },
+    {
+      "id": "draft_patience",
+      "finding": "Give costly draft investments a longer trial through poor early shooting. Low-cost bets can lose their slot sooner.",
+      "sources": [
+        "sg-7698873521329458463",
+        "sg-7700007478611709215"
+      ]
+    },
+    {
+      "id": "format",
+      "finding": "Judge points leagues with their scoring weights; specialist category strengths need their own category evaluation.",
+      "sources": [
+        "sg-7700045633679281439",
+        "sg-7699207142556880159"
+      ]
+    },
+    {
+      "id": "tiers",
+      "finding": "Use add for a roster upgrade, stream for a calendar rental, hold for an existing investment, and drop for a replaceable role.",
+      "sources": [
+        "sg-7699688422855789854"
+      ]
+    },
+    {
+      "id": "revisability",
+      "finding": "Treat emphatic and tentative calls differently, and revisit both when fresh role or injury evidence arrives.",
+      "sources": [
+        "sg-7700037354978954526",
+        "sg-7700040950093024542"
+      ]
+    },
+    {
+      "id": "market_perception",
+      "finding": "A trade needs a buyer who values the name and situation; a creator opinion does not establish another manager\u2019s willingness.",
+      "sources": [
+        "sg-7701935148119411998"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "sg-7700007478611709215",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7700007478611709215",
+      "published_at": "2026-10-23T23:21:50Z",
+      "published_on": "2026-10-23",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    },
+    {
+      "id": "sg-7700499326379756831",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7700499326379756831",
+      "published_at": "2026-10-25T07:10:37Z",
+      "published_on": "2026-10-25",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    },
+    {
+      "id": "sg-7700037354978954526",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7700037354978954526",
+      "published_at": "2026-10-24T01:17:51Z",
+      "published_on": "2026-10-24",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    },
+    {
+      "id": "sg-7700040950093024542",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7700040950093024542",
+      "published_at": "2026-10-24T01:31:46Z",
+      "published_on": "2026-10-24",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    },
+    {
+      "id": "sg-7700045633679281439",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7700045633679281439",
+      "published_at": "2026-10-24T01:49:56Z",
+      "published_on": "2026-10-24",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    },
+    {
+      "id": "sg-7701935148119411998",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7701935148119411998",
+      "published_at": "2026-10-29T04:02:19Z",
+      "published_on": "2026-10-28",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    },
+    {
+      "id": "sg-7699207142556880159",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7699207142556880159",
+      "published_at": "2026-10-21T19:36:00Z",
+      "published_on": "2026-10-21",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    },
+    {
+      "id": "sg-7698873521329458463",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7698873521329458463",
+      "published_at": "2026-10-20T22:01:33Z",
+      "published_on": "2026-10-20",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    },
+    {
+      "id": "sg-7699688422855789854",
+      "creator": "Small Guy",
+      "url": "https://www.tiktok.com/@small_guy_32/video/7699688422855789854",
+      "published_at": "2026-10-23T02:43:00Z",
+      "published_on": "2026-10-23",
+      "scope": "Creator process example; paraphrased from the supplied caption and frame research."
+    }
+  ],
+  "private_archive": "~/.local/share/courtside/research/2026-10-23/"
+}

@@ -1,0 +1,9 @@
+{
+  "upstream": "https://github.com/cozycommons/cc.git",
+  "prefix": "backend/espn",
+  "source_fork_point": "c4c2c4c167c5fbced3d4818220aa2b0cf57f75b1",
+  "source_split": "0e16d3d7dbd613f0dd51be0a18a4bb4b3d8fac3b",
+  "reviewed_upstream": "271030b7583b18719afb051c1fb4ace078876909",
+  "reviewed_split": "da0f7638e7aac34de108f5617d7492758dc0c652",
+  "bootstrap_fork": "e604ffea4f35b24c1b0960ef52a959953dc6ea61"
+}

@@ -1,0 +1,56 @@
+{
+  "study": "trade-return-v1",
+  "registered": "2026-11-21",
+  "question": "Does one historical injury-return curve and a five-played-game production ramp lower weekly FPTS error during the four weeks after the first documented missed game?",
+  "decision": "One candidate, one historical holdout look. Display-only if it passes, or if the primary MAE delta is nonpositive with the sample floor met (failed holdout, display only). Otherwise keep it off the board.",
+  "inputs_sha256": {
+    "box/season=2020/part.parquet": "1ac3e2a23c7967f3819f83872958cc78cf9985bdae04052c2afcaed73f6067a9",
+    "box/season=2021/part.parquet": "865b2604c35c91bacb70ef2a050136d814665a826b9995b06f93c09962f50c25",
+    "box/season=2022/part.parquet": "6ea47a1ed661d3b4780fa323736057327ed7475159695d9131a519b66256a0f1",
+    "box/season=2023/part.parquet": "e171025f2d89173f3d00cc9704271d62bcaad8b3288d780cbcd585a226ac397c",
+    "box/season=2024/part.parquet": "8010323159b3f25a7ea7ff05bfebb1aae4d511a7003a491bc07164fab152e2e6",
+    "box/season=2025/part.parquet": "14de3190ed308df10d82756c056e369a2be53a1a139f1ac4792570a8298eec07",
+    "box/season=2026/part.parquet": "06257061b8416c280be761bf4f51975fcf1955f943c275102b4b09ece5c6a3f1",
+    "injury_intervals/season=2020/part.parquet": "15e2fb787b6dbab2570fd066f63ff9528c82d5cc9298df1ffeab5cc904fd2388",
+    "injury_intervals/season=2021/part.parquet": "8be9b7861355ef77e4d332e2a614cfd3f23fbb97601f9075c7b461be6fdf9eed",
+    "injury_intervals/season=2022/part.parquet": "3f5daaf1144a50ddbc4ec8a9762ca2df464dae4188f6ff01de4da205e5ed42db",
+    "injury_intervals/season=2023/part.parquet": "335b5a4efe990dd8033e35c15e798cc31e4f210334031033da287153906bd71c",
+    "injury_intervals/season=2024/part.parquet": "e3ddddd03531e44e61356d604c1e130c9e2f4004ec161cc2bc610f4bb276816a",
+    "injury_intervals/season=2025/part.parquet": "9355f5d2a2cf6f8d7a4244930f6ba966a9f48ca173e83eed4227cbf43d9a81e5",
+    "injury_intervals/season=2026/part.parquet": "cf3e30de435523d22884f37c6433047efd438375207c9e3fe0bca2e0914d079c"
+  },
+  "dev_seasons": [
+    2020,
+    2021,
+    2022,
+    2023
+  ],
+  "holdout_seasons": [
+    2024,
+    2025,
+    2026
+  ],
+  "exposure": "Reused seasons. Absence-v1 saw official-report lengths, returner-value-v1 and the Nov 21 trade audit saw overlapping box outcomes. No trade-return-v1 weekly errors have been aggregated.",
+  "population": "Regular-season NBA person/team ids. Known injury per first documented Out reason, with >=8 games with positive minutes in the previous ten team games and a median >=24 minutes among the last ten same-team played games that season, including the exit game. Positive pre-absence mean FPTS. Skip COVID shutdown-crossing episodes and switches of NBA team. Score only four complete calendar weeks after the first documented missed game, including DNPs on complete team boxes. Exclude overlapping windows for the same player.",
+  "candidate": "Discrete return hazards through 30 missed games after the first documented Out game, right-censored at the last observed same-team game. Injury body part hazard shrinks toward pooled hazard with 30 pseudo-spells per risk set. No extrapolation past supported pooled risk sets; unresolved draws stay out. Mean first five played-game minutes and FPTS ratios to the last-ten baseline by total missed games (1-2, 3-5, 6-10, 11-20, 21+), each shrunk toward pooled ratios with 30 pseudo-games. Ratios clipped to [0,2] before averaging. Production uses the FPTS ramp once. Shared 0.97 subsequent play probability, ramp advances on played games. No other coefficients fitted.",
+  "baseline": "forecast_model.return_plan and availability for OUT, with the exact ESPN date if saved as of prediction. Historical ESPN return dates are unavailable (the ESPN archive starts in 2027); the historical baseline is the undated branch of this same rule. The historical result cannot establish improvement against known ESPN dates. At runtime, when both historical and dated distributions exist, mix them equally as an explicitly untested sensitivity. If onset is left-censored, use the dated component alone when available. Non-injury uses saved limbo-v1.1 curves outside this historical test.",
+  "metric": "Mean paired absolute error in raw weekly FPTS (four non-overlapping 7-day bins, first opens the day after the first confirmed miss). Last-ten played-game FPTS is held fixed between arms. No historical fantasy roster reconstruction. Secondary reporting: 14-day return Brier, per season and first five played-game ramp.",
+  "bar": {
+    "mae_delta_at_most": -2.0,
+    "paired_player_bootstrap_95_upper_below": 0,
+    "latest_holdout_season_mae_delta_below": 0,
+    "minimum_spells": 200,
+    "minimum_players": 75
+  },
+  "bootstrap": {
+    "unit": "NBA person ID, all his spells and weeks together",
+    "seed": 1121,
+    "draws": 2000
+  },
+  "prospective": {
+    "judge_date": "2027-02-28",
+    "horizon_days": 28,
+    "freeze": "First eligible trade capture per player and current absence, both pregame predictions, date availability and scheduled weeks. Score same-team complete windows using saved settled boxes. Break out dated and undated controls, injury and nonmedical separately.",
+    "decision": "Apply the same floor and bar within the injury cohort, report inconclusive if below floor. Evidence only. Owner decides promotion."
+  }
+}

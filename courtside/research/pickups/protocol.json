@@ -1,0 +1,20 @@
+{
+  "id": "pick-quality-v1",
+  "fixed_before_scoring": "2026-11-21",
+  "owner": "the owner, 2026-11-21: \"we need to work better on our churn because they're out scoring us even though we streamed and got more games\", then \"Ok fix forward we need to do better on pick ups invest in that\".",
+  "question": "Do the players our own engine plans to add score fewer points per played game over the next week than the players the league's crowd rule puts on the snipe board the same day?",
+  "authority": "Display only and unproven whatever this finds. It reads saved freezes and saved plan rows; no forecast, lineup, planner, autopilot, gate or publish path reads it. A ranking change after it is a separate owner decision with its own backtest (docs/strategy.md, docs/experiments.md).",
+  "seen_before_fixing": "streaming-study-v1 (our adds score 21.7 FPTS per added game, league median about 22.4; our free-agent adds net +16.0 vs league +29.9). playbook-v1 herd quality: each rule's top 5 vs the rest of the pool over 19 days (rising % owned 20.1 vs 17.0 pts/g, top beat rest 17/19 days; stream value 19.4, excess over ESPN -8.1). The snipe board's board/engine-passed/rest excess on 8 completed freezes. No outcome of our planned adds as a group has been computed.",
+  "rule": {
+    "freezes": "playbook_board_freezes rows (out-starter job, one per Pacific day, append-only). Each freeze saves the crowd board (top 8 by the best snipe rule at that time) and every other non-OUT pool card as the control.",
+    "ours": "Players in that freeze (board or control) whose ids playbook.engine_view(before=frozen_at) returns as planned: the newest add_path_plans steps and next_week_plans steps saved at or before the freeze. Nothing saved after the freeze is read.",
+    "board": "The freeze's board rows, including any that are also ours."
+  },
+  "outcome": "Points per played game in the 7 days after the freeze (playbook._after: played, minutes > 0, league scoring), and the same minus the card's saved ESPN projection (excess). A player with no played game in the window is skipped.",
+  "test": "Paired by freeze: board mean pts/g minus ours, on freezes where both groups have at least one scored player. Mean over freezes with a freeze-level bootstrap (999 draws, seed 1121), 90% interval. Crowd beats ours when the mean is >= +2.0 pts/g and the interval is above 0; ours holds when the mean is <= 0; otherwise inconclusive. Needs 20 paired freezes.",
+  "descriptive": "Ours / board / rest pts/g and excess per freeze, and days ours beat the board. Not gated.",
+  "counted": "Every completed freeze from the first (2026-11-07, backfilled; its rows came only from data saved before it) through 2026-12-21.",
+  "judge_on": "2026-12-22",
+  "looks": "None before this protocol. `courtside playbook` shows the running paired summary; every read before the judge date is a look and is labeled with the count of paired freezes it used.",
+  "budget": "One verdict. A changed window, group definition, bar or test is a new variant."
+}

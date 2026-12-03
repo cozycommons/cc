@@ -1,0 +1,97 @@
+{
+  "id": "league-behavior-2026-11-12",
+  "fixed_before_scoring": "2026-11-12",
+  "owner": "the owner, 2026-11-12: \"We should try to derive based on behavior and likelihood we can follow the numbers.\" Context: a proposed two-player trade; zero trades this season; market-heat-v3 and acceptance-v1 are unvalidated app rules.",
+  "authority": "Research and display only. No model, forecast, gate, autopilot, publish or UI change follows from any result here; only the owner promotes (docs/experiments.md).",
+  "seen_before_fixing": "Event counts only: 617 league_activity rows, 136 add actions (123 ADD, 13 WAIVER ADD), 129 drops, 0 trades; saved free-agent pools start 2026-11-01T15:45Z (top 100 by ownership, FREEAGENT+WAIVERS); 57 adds since then, 53 inside a fresh saved pool. Per-team add counts are omitted here. No choice was compared with any feature before this file.",
+  "budget": "One scoring pass per study. No candidate search; sensitivities below are fixed here and descriptive. A study that exceeds about twice its scope or lacks data stops and says why.",
+  "s1": {
+    "id": "manager-revealed-preference-v1",
+    "data": {
+      "sqlite": "~/.local/share/courtside/courtside.sqlite3 opened mode=ro",
+      "adds": "league_activity actions ADD and WAIVER ADD with occurred_at >= 2026-11-01T15:45Z (first saved pool). Each add action is one choice.",
+      "choice_set": "playbook.backtest's rule: the last free_agent_snapshots pool captured before the add and no more than 6 hours older, status-matched (FREEAGENT for ADD, WAIVERS for WAIVER ADD). Unlike playbook, OUT players stay in the set with an injury indicator. Adds whose player is not in that pool, or with no fresh pool, are excluded and counted.",
+      "teams": "Pooled fit excludes team 3 (ours; its adds are Courtside-assisted, not independent revealed preference). Team 3 is reported separately, descriptive only.",
+      "box_lines": "minutes_trend.box_lines, a line usable only when tipoff < t and observed_at <= t; scoring from fraud_watch.league_scoring",
+      "schedule": "season_schedules 2027 day -> team list (fixed calendar, not an outcome)",
+      "drops": "league_activity DROP actions, whole season. Choice set = that team's roster just before the event, reconstructed from the saved roster_membership preference by undoing every later activity event (remove later adds, restore later drops). Events whose reconstructed roster does not contain the dropped player are excluded and counted."
+    },
+    "features": {
+      "proj": "Add pools: card.projection (ESPN FPTS/game). Drops: baseline of the latest pregame capture (minutes_trend.captures sources: lab, breakout, minutes-trend) captured before t, else missing.",
+      "proj_missing": "Indicator; a missing proj is filled with season avg if any, else 0",
+      "form5": "market-heat-v3's form: mean FPTS of the last <=5 played games within 15 days before t; missing -> proj (no form signal) with n_form = 0",
+      "season": "Mean FPTS of all played games before t this season (secondary model only)",
+      "min_ratio": "Mean minutes of last <=5 played games / mean minutes of all played games before t; missing -> 1",
+      "log_own": "log(1 + percent_owned) (adds only; not saved for rostered players)",
+      "d_own": "percent_change (adds only)",
+      "g7": "Team games on the Pacific date of t through t+6 days",
+      "dtd": "injury == DAY_TO_DAY (adds: card.injury; drops: latest injury_feed_snapshots status at or before t, ESPN feed)",
+      "out": "any other non-ACTIVE status"
+    },
+    "models": {
+      "M1_primary": "Conditional logit, utility = b_proj*proj + b_form*form5 + b_min*min_ratio + b_own*log_own + b_down*d_own + b_g7*g7 + b_dtd*dtd + b_out*out + b_pm*proj_missing. Drops: same without ownership terms; P(drop) proportional to exp(-utility) (utility of keeping).",
+      "M2_secondary": "M1 plus season avg (descriptive: how projection, season and last-5 share the weight).",
+      "MH_baseline": "One coefficient on market-heat-v3-style perceived = proj + min(0.5, n/(n+5))*(form5 - proj). The heat adjustment (bounded 10%, roster-cohort ranks) is not reconstructable for free agents and is omitted.",
+      "OWN_baseline": "One coefficient on log_own.",
+      "UNIFORM": "Every candidate equally likely (reference only)."
+    },
+    "outputs": {
+      "a_form_weight": "w = b_form/(b_proj + b_form) from M1 (adds), event-bootstrap 2000 draws, seed 20261112, percentile 95%. Draws with b_proj + b_form <= 0 are counted and reported. Same for drops.",
+      "b_per_manager": "Joint fit with per-manager deviations on standardized proj and form5 coefficients, Gaussian penalty sd 0.5 (shrinks toward pooled). Manager w reported only with >= 15 add events in the analysis set; fewer is labeled too few. Form-chaser scale = manager w minus pooled w.",
+      "c_heldout": "Train on adds before 2026-11-08T08:00Z (midnight Pacific); test on adds from then on. Mean test log-likelihood per event for M1, MH, OWN, UNIFORM; paired per-event differences M1-MH and M1-OWN with event-bootstrap 95% intervals."
+    },
+    "bar": {
+      "form_weight_vs_cap": "League weights form above market-heat-v3's 0.5 cap if w's interval lies entirely above 0.5; below if entirely below; otherwise inconclusive.",
+      "heldout": "M1 beats a baseline only if the paired test log-likelihood gain interval excludes 0 and is positive.",
+      "status": "Evidence for the owner. Never changes market-heat-v3 or acceptance-v1 by itself."
+    },
+    "prior_seasons": "No network read: docs/season-replay.md and docs/experiments.md (real-league 2025 gate, 11-02) record previousSeasons=[] and an ESPN 404 for 2025. The league has no prior seasons to count trades in; this season has zero trades, so there is no accepted trade to describe.",
+    "looks": "New split league-behavior:adds-2026-11-08+ (test) look 1; all other events are training/description."
+  },
+  "s2": {
+    "id": "slump-tails-v1",
+    "data": {
+      "boxes": "research/backtest/asof.read_boxes over the newest player_box snapshot per season, played regular-season rows only, league ruler (docs/backtesting.md)",
+      "seasons": "2004-2025 season labels. 2026 (box-form:2026, 3 looks) and 2027 (current) are excluded. dev = 2004-2014, confirm = 2015-2025.",
+      "reuse": "Every season here was a box-form v1/v2 walk-forward input (form and minutes-jump questions with next-N outcomes). Slump tails were not studied, but the outcomes were inspected: label all results reused box history, weaker evidence.",
+      "era_flags": "2012 66-game lockout; 2020 bubble/suspension; 2021 72 games and protocol absences (clustered). Reported with and without 2020-2021 in confirm."
+    },
+    "definitions": {
+      "anchor": "Player-season, after its k-th played game (k >= 20). Window = played games k-4..k; trailing = played games 1..k-5 of the same season (>= 15).",
+      "eligible": "Trailing FPTS/played game R >= 30.",
+      "classes": "slump: window mean <= 0.8R; hot: >= 1.2R; control: within [0.9R, 1.1R]; others unused.",
+      "minutes": "Window minutes vs trailing minutes M: normal within +-10% of M; down below 0.9M; up above 1.1M (reported only).",
+      "thinning": "Per player-season and class, events taken greedily in time order at least 10 played games apart.",
+      "outcomes": {
+        "next10": "Mean FPTS over the next 10 played games / R (requires 10 later played games in the season)",
+        "next30": "Mean FPTS over the next 30 played games / R (requires 30)",
+        "absence": "A run of >= 3 consecutive team games without a box row for the player, starting at a team game within 14 days after the window's last game. Team = the player's team in that game; team games = dates with any box row for that team. Events where the player appears for another team within those 14 days are excluded (trades), as are events with fewer than 3 team games left."
+      },
+      "matching": "Controls reweighted to each comparison group's strata: R tier (30-40, 40-50, 50+) x trailing games (15-30, 31-50, 51+).",
+      "intervals": "Player-clustered bootstrap, 2000 draws, seed 20261112, 95% percentile."
+    },
+    "estimands": {
+      "persistence": "rho = (group next10 ratio - control next10 ratio) / (group window ratio - control window ratio): the share of the slump (or heat) that persists. Also next30.",
+      "absence_gap": "P(absence) group minus reweighted control."
+    },
+    "bar": {
+      "buy_low": "Cold-on-normal-minutes is a buy-low if rho next10 upper bound < 0.25 in both dev and confirm (at most a quarter of the slump persists).",
+      "injury_warning": "A slump is an injury warning if the absence gap lower bound > 0 in both dev and confirm. Reported for normal-minutes and down-minutes slumps separately.",
+      "hot": "Same persistence measure for hot streaks, descriptive."
+    }
+  },
+  "s3": {
+    "id": "star-calibration-v1",
+    "data": {
+      "espn": "minutes_trend.captures: earliest pregame capture per player-ET date (lab, breakout, minutes-trend), baseline = ESPN FPTS/game projection, since 2026-10-22",
+      "autopilot": "minutes_trend_forecasts rows (since 2026-11-05): mean_if_play = ESPN projection x (minutes-trend-v1 predicted minutes / ESPN minutes) x shrink, autopilot's corrected value before the pundit term and play rate (docs/autopilot.md#minutes-trend). Also baseline_if_play (ESPN x shrink) to separate the shrink from the minutes factor.",
+      "workbench": "Not graded: workbench values are saved latest-only, never dated pregame.",
+      "outcome": "FPTS in that game when played (minutes > 0) from minutes_trend.box_lines, scored with the capture's own scoring; DNP games excluded (per played game)."
+    },
+    "population": "Player-games whose ESPN baseline at capture >= 30",
+    "metrics": "Bias (prediction - actual) and MAE per played game; paired differences on rows that have every basis; player-clustered bootstrap 2000 draws, seed 20261112.",
+    "bar": "A basis is less biased or lower MAE only if the paired difference interval excludes 0.",
+    "reuse": "Shares outcomes with the minutes-trend-v1 gate and the trade-value-v1 final split (Nov 4 cut): label reused, weaker evidence.",
+    "descriptive": "Damian Lillard and Evan Mobley rows listed with n."
+  }
+}

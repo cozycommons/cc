@@ -1,0 +1,19 @@
+{
+  "fixed_before_scoring": "2026-11-12",
+  "budget": "Four candidates, one scoring pass; no tuning on 2025 or 2026",
+  "questions": ["v2.1 bias by prior played-share history bin", "catastrophic versus recurrent absence shape", "next-season and second-season outcomes versus age/role matched controls"],
+  "baseline": "Packaged corrected v2.1 history and unchanged estimate(), targets 2025 and 2026",
+  "bins": "Prior rotation played / team games, unweighted; bottom ceil(10%), bottom ceil(25%), remaining 75%; ties by ESPN id",
+  "catastrophic": "Preceding season rotation; largest continuous spell >= max(30, ceil(half team opportunities)) and >=75% of all misses",
+  "recurrent": "Not catastrophic and at least three separate spells of >=2 missed team opportunities",
+  "matching": "Same index season, prior-season age band and minutes role (v2.1 cells), prior played share within .15; nearest five by prior share, ties by ESPN id, with replacement; controls have no catastrophic season in index year",
+  "followup": "Observable explicit player-seasons only, missing outcomes reported; repeat long absence >=max(30, ceil(half team opportunities)); player-cluster 2000-draw seed-12112 percentile 95% intervals",
+  "fit": "Catastrophic penalty = matched first-season-back control share minus case share, clamped [0,.25]; index and outcome seasons before 2025 only",
+  "candidates": {
+    "recurrent": "v2.1 with .8 rather than .5 player deviation weight after >=2 recurrent seasons",
+    "catastrophe": "v2.1 with catastrophic player seasons weighted .25 and fitted first-season-back penalty",
+    "recent-recurrent": "recurrent arm with .5 rather than .8 recency",
+    "combined": "recent-recurrent plus catastrophe arm"
+  },
+  "acceptance": "Overall MAE no worse on both folds; bottom-quartile MAE better with paired interval entirely below zero on at least one and point MAE no worse on other; absolute bottom-quartile bias smaller on both. If multiple pass choose lowest summed fold overall MAE. None passes: no runtime change."
+}

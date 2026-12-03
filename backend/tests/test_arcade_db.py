@@ -119,7 +119,7 @@ def test_managed_package_uses_existing_storage_and_survives_fresh_cache(players)
     import hashlib
     digest = hashlib.sha256(content).hexdigest()
     try:
-        repository.install(content, alice)
+        repository.publish(content, alice)
         assert repository.installed()
         fresh = PackageStore(WithStorage())
         assert fresh.current().file("main/movie.swf")[0].read_bytes() == b"game"
@@ -128,6 +128,7 @@ def test_managed_package_uses_existing_storage_and_survives_fresh_cache(players)
         assert sql("SELECT has_table_privilege('authenticated','public.arcade_package','SELECT');") == "f"
     finally:
         sql("DELETE FROM public.arcade_package WHERE digest='" + digest + "';")
+        sql("DELETE FROM public.arcade_package_versions WHERE digest='" + digest + "';")
 
 
 def test_package_import_requires_commons_admin_before_reading_body(players):
@@ -149,3 +150,101 @@ def test_package_import_requires_commons_admin_before_reading_body(players):
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=alice,email_confirmed_at="2026-01-01")
     assert browser.post("/arcade/package",content=b"not a package",
                         headers={"Authorization":"Bearer ordinary-user"}).status_code == 403
+
+
+def test_publishing_is_idempotent_failure_safe_and_versions_stay_playable(players):
+    import hashlib
+    from arcade.package_store import PackageStore, BUCKET
+    from tests.test_arcade_package import package_bytes
+    client, (alice, _), sql = players
+    objects = {}
+    class Bucket:
+        def upload(self, key, content, file_options):
+            objects[key] = content
+        def download(self, key):
+            return objects[key]
+    class WithStorage:
+        storage = type("Storage", (), {"from_": lambda self, name: Bucket()})()
+        def table(self, name):
+            return client.table(name)
+    a = package_bytes(movie=b"version a", games=["sprint", "marathon", "battle"])
+    b = package_bytes(movie=b"version b", games=["sprint", "marathon"])
+    digests = [hashlib.sha256(content).hexdigest() for content in (a, b)]
+    before = sql("SELECT digest FROM public.arcade_package;")
+    repository = PackageStore(WithStorage())
+    try:
+        first = repository.publish(a, alice)
+        again = repository.publish(a, alice)
+        assert (first["created"], again["created"]) == (True, False)
+        assert [game["id"] for game in first["games"]] == ["sprint", "marathon", "battle"]
+        assert sql(f"SELECT count(*) FROM public.arcade_package_versions WHERE digest='{digests[0]}';") == "1"
+        import tarfile
+        with pytest.raises((ValueError, tarfile.TarError)):
+            repository.publish(b"not a package", alice)
+        assert repository.current().digest == digests[0]
+        repository.publish(b, alice)
+        fresh = PackageStore(WithStorage())
+        assert fresh.current().digest == digests[1]
+        # The superseded version is still served by digest to sessions pinned to it.
+        assert fresh.version(digests[0]).file("main/movie.swf")[0].read_bytes() == b"version a"
+        assert fresh.version("c" * 64) is None
+        assert sql(f"SELECT games->0->>'id' FROM public.arcade_package_versions WHERE digest='{digests[1]}';") == "sprint"
+        assert sql("SELECT has_table_privilege('service_role','public.arcade_package_versions','UPDATE');") == "f"
+        assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+    finally:
+        sql("DELETE FROM public.arcade_package WHERE digest IN ('" + "','".join(digests) + "');")
+        if before:
+            sql(f"INSERT INTO public.arcade_package(singleton,digest) VALUES(true,'{before}') ON CONFLICT DO NOTHING;")
+        sql("DELETE FROM public.arcade_package_versions WHERE digest IN ('" + "','".join(digests) + "');")
+
+
+def test_runs_carry_their_game_and_standing_reads_only_that_game(players):
+    client, (alice, _), sql = players
+    state = Store(client)
+    battle = state.session(state.launch(alice, "battle", "a" * 64)["token"])
+    sprint = state.session(state.launch(alice)["token"])
+    assert (battle["game"], battle["package_digest"], sprint["game"]) == ("battle", "a" * 64, "sprint")
+    state.start_run(battle)
+    state.save_run(battle, {"rank": 3, "half_stars": 2}, "<record/>")
+    state.start_run(sprint)
+    state.save_run(sprint, {"lines": 40, "elapsed_ms": 70000})
+    assert [run["game"] for run in state.runs(alice, "battle")] == ["battle"]
+    assert {run["game"] for run in state.runs(alice)} == {"battle", "sprint"}
+    assert state.standing(alice, "battle")["rank"] == 3
+    # A run without a record does not count towards a standing.
+    assert state.standing(alice, "sprint") is None
+    assert [run["complete"] for run in state.runs(alice, "sprint")] == [False]
+
+
+def test_standings_keep_bests_and_latest_battle_and_count_each_run_once(players):
+    client, (alice, bob), sql = players
+    state = Store(client)
+    def play(owner, game, metrics, repeat_record=False):
+        session = state.session(state.launch(owner, game)["token"])
+        state.start_run(session)
+        state.save_run(session, metrics, "<record/>")
+        if repeat_record:
+            state.save_run(session, {}, "<record again/>")
+    play(alice, "sprint", {"lines": 40, "elapsed_ms": 70000})
+    play(alice, "sprint", {"lines": 40, "elapsed_ms": 65000}, repeat_record=True)
+    play(alice, "sprint", {"lines": 12, "elapsed_ms": 9000})   # did not finish: never a best time
+    play(alice, "sprint", {"lines": 40, "elapsed_ms": 80000})
+    play(alice, "marathon", {"score": 4000, "level": 7})
+    play(alice, "marathon", {"score": 900, "level": 9})
+    play(alice, "battle", {"rank": 3, "half_stars": 6, "won": True})
+    play(alice, "battle", {"rank": 2, "half_stars": 1, "won": False})
+    play(bob, "sprint", {"lines": 40, "elapsed_ms": 50000})
+    sprint = state.standing(alice, "sprint")
+    assert (sprint["best_time_ms"], sprint["runs_recorded"]) == (65000, 4)
+    marathon = state.standing(alice, "marathon")
+    assert (marathon["best_score"], marathon["best_level"]) == (4000, 7)
+    battle = state.standing(alice, "battle")
+    assert (battle["rank"], battle["half_stars"]) == (2, 1)
+    assert state.standing(bob, "sprint")["best_time_ms"] == 50000
+    # Deleting a session keeps its run history.
+    session_id = sql(f"SELECT session_id FROM public.arcade_runs WHERE user_id='{alice}' AND game='battle' LIMIT 1;")
+    sql(f"DELETE FROM public.arcade_sessions WHERE id='{session_id}';")
+    assert len(state.runs(alice, "battle")) == 2
+    for role in ("anon", "authenticated"):
+        assert sql(f"SELECT has_table_privilege('{role}','public.arcade_standings','SELECT');") == "f"
+    assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"

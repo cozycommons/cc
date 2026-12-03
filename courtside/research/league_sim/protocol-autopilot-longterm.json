@@ -1,0 +1,28 @@
+{
+  "id": "autopilot-longterm-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-17",
+  "owner_ask": "Owner 2026-11-17, after promoting 3 spots / +5 / 2 a day: \"do what wins with some weighting to find long term season finds eventually convergence\".",
+  "question": "With autopilot's promoted shape (3 rotating spots, +5 minimum gain, up to two swaps a day, 80% pool check), does ranking adds and drops on matchup value plus a weight on rest-of-season value (so durable finds are preferred and kept, and streaming converges as the season runs out) beat ranking on matchup value alone?",
+  "new_reason": "autopilot-knobs-v1/v2 ranked adds and drops on matchup (week) value only; rest-of-season value only chose which N players may rotate. No candidate weighted rest-of-season value in the add or drop choice. A new variant set, not a retry.",
+  "base": "autopilot-knobs-v2 unchanged: league-sim-2026-11-12-v1, seed 1112, common random numbers per (season, replication), focal draft market, drop-scope-punish-v1's calibrated rival pickups on every focal drop",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "league-sim:2026 already opened eight times: a reused look, weaker evidence",
+  "replications_per_season": 100,
+  "blend": "value(p) = week(p) + w x ros(p), where week is the sim's matchup value (ppg x games left this period, 0 if out) and ros is ppg x games left in the season x min(1, availability). Early in the season ros dominates ties toward durable players; it shrinks to 0 by the end, so the policy converges to plain streaming.",
+  "candidates": {
+    "auto3_gain5_cap2": "baseline: autopilot's promoted live shape, w = 0 (adds ranked by week value, drop = lowest week value among the 3 lowest-ros non-starters, add must beat it by 5, 0.8 x add's week > drop's week)",
+    "lt_w02": "the same with w = 0.02: free agents ranked by value, drop = lowest value among the same 3 spots, value(add) >= value(drop) + 5, 0.8 x value(add) > value(drop)",
+    "lt_w05": "w = 0.05",
+    "lt_w10": "w = 0.10"
+  },
+  "primary_metric": "focal regular-season points minus the baseline's, paired by replication",
+  "secondary_metrics": ["weekly win rate", "title rate", "playoff rate", "adds per season", "focal drops taken by rivals per season",
+                        "kept finds: in-season adds still on the focal roster at the season's last day after at least 21 days",
+                        "playoff-period points (all playoff periods, whether or not the focal team is alive)"],
+  "bar": "a candidate is better (worse) if its primary metric has one sign in all 6 dev seasons and the 95% t interval (df 5) excludes 0. 3 candidates: chance one is stable by luck about 9%. Holdout reported beside dev; same sign needed; reused split.",
+  "decision_use": "Owner pre-authorized 'do what wins': a candidate that passes dev and keeps the holdout sign, with the best dev mean among passers, is the one to build into autopilot's add/drop ranking as a new owner-switchable term (default to the winner, off restores w = 0); building it restarts readiness-v2's count. Unclear or worse for all: autopilot stays at w = 0.",
+  "budget": "one run per split, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}

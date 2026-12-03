@@ -104,7 +104,46 @@ def apps_foreign(db, monkeypatch):
             'app_backups': {'app': 'foreign', 'action': 'list'}}
 
 
+def chat_foreign(_db, monkeypatch):
+    import httpx
+    from cc_mcp import chat_tools
+
+    def refuse(request):
+        return httpx.Response(403, json={'error': {'code': 'forbidden', 'message': 'This account does not have access to Cozy Chat.'}})
+
+    orig = chat_tools._make_client
+    monkeypatch.setattr('cc_mcp.chat_tools._make_client', lambda: orig(transport=httpx.MockTransport(refuse)))
+    return {
+        'chat_read_thread': {'message_id': 'msg-foreign'},
+        'chat_edit_or_delete_message': {'message_id': 'msg-foreign', 'revision': 1, 'action': 'edit', 'text': 'hi'},
+        'chat_react_or_label': {'message_id': 'msg-foreign', 'emoji': 'thumbs_up'},
+        'chat_update_task': {'task_id': 'task-foreign', 'action': 'claim'},
+    }
+
+
 FIXTURES = {
+    'chat': Fixture(
+        args=lambda db: {
+            'chat_list_channels': {},
+            'chat_read_threads': {'channel': 'general'},
+            'chat_read_thread': {'message_id': 'msg-1'},
+            'chat_list_tasks': {},
+            'chat_create_channel': {'path': 'deploys'},
+            'chat_post_message': {'channel': 'general', 'text': 'hello'},
+            'chat_edit_or_delete_message': {'message_id': 'msg-1', 'revision': 1, 'action': 'edit', 'text': 'updated'},
+            'chat_react_or_label': {'message_id': 'msg-1', 'emoji': 'thumbs_up'},
+            'chat_update_task': {'task_id': 'task-1', 'action': 'claim'},
+        },
+        foreign=chat_foreign,
+        foreign_error='does not have access to Cozy Chat',
+        no_resource={
+            'chat_list_channels': 'Board enforces membership and channel permissions from the caller token',
+            'chat_read_threads': 'Board enforces channel read permissions from the caller token',
+            'chat_list_tasks': 'Board enforces channel/task visibility from the caller token',
+            'chat_create_channel': 'Board enforces member/admin channel creation permissions from the caller token',
+            'chat_post_message': 'Board enforces channel post permissions from the caller token',
+        },
+    ),
     'apps': Fixture(
         args=lambda db: {'list_apps': {}, 'create_app': {'name': 'fresh'},
                          'set_app_member': {'app': 'foreign', 'user': str(uuid4()), 'role': 'viewer'},

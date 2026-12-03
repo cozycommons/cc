@@ -7,10 +7,12 @@ working. Game handling such as Sprint's DAS/ARR stays in the game adapter.
 """
 import re
 
-# Until games carry action metadata, Sprint's actions are named here.
+# Until games carry action metadata, the actions of the games we know are named
+# here. Sprint, Marathon and Battle share one engine and its seven actions.
 SPRINT = "sprint"
 SPRINT_ACTIONS = {"left": "Move left", "right": "Move right", "soft": "Soft drop", "hard": "Hard drop",
                   "cw": "Rotate right", "ccw": "Rotate left", "hold": "Hold"}
+ACTIONS = {"sprint": SPRINT_ACTIONS, "marathon": SPRINT_ACTIONS, "battle": SPRINT_ACTIONS}
 # Standard gamepad layout: 0 A, 1 B, 4 LB, 12-15 d-pad up/down/left/right.
 DEFAULT_PAD = {"left": 14, "right": 15, "soft": 13, "hard": 12, "ccw": 0, "cw": 1, "hold": 4}
 DEFAULT_KEYS = {"left": "KeyJ", "right": "KeyL", "soft": "KeyK"}
@@ -72,7 +74,7 @@ def validate(controls: dict) -> str | None:
         keys, pad = binding.get("keys", {}), binding.get("pad", {})
         if not isinstance(keys, dict) or not isinstance(pad, dict) or len(keys) > 32 or len(pad) > 32:
             return "Invalid control settings"
-        actions = SPRINT_ACTIONS.keys() if game == SPRINT else None
+        actions = ACTIONS[game].keys() if game in ACTIONS else None
         for bound in (keys, pad):
             if any(not ACTION_ID.match(action) or (actions is not None and action not in actions) for action in bound):
                 return "Unknown game action"
@@ -104,8 +106,8 @@ def resolve(game_keys: dict[str, int], binding: dict) -> dict:
     return {"targets": targets, "keys": keys, "buttons": buttons}
 
 
-def describe(game_keys: dict[str, int], binding: dict) -> dict:
+def describe(game: str, game_keys: dict[str, int], binding: dict) -> dict:
     """Bindable actions with the game's own key, for the settings table."""
-    return {"game": SPRINT, "binding": binding,
+    return {"game": game, "binding": binding,
             "actions": [{"id": action, "name": name, "game_key": code_of(game_keys.get(action, 0))}
-                        for action, name in SPRINT_ACTIONS.items()]}
+                        for action, name in ACTIONS.get(game, {}).items()]}

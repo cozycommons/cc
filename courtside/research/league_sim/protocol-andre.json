@@ -1,0 +1,44 @@
+{
+  "id": "andre-policies-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-16",
+  "owner_ask": "Owner 2026-11-16: \"Ok let's learn from a rival\", then \"But you must back test in the future\".",
+  "question": "In league-sim-v1's replayed league, do the habits seen in a rival's adds (hold adds instead of churning; pick up a free agent right after his minutes jump, borrowed role included) beat the market stream policy?",
+  "motivation": "streaming-study-v1, 2026-11-16: One opponent made 8 adds at +105.7 net per add against our 22 at +15.8; our adds held 5+ days netted +38 each, those held 3 days or less +7 (selection-biased). Descriptive, one league, five weeks; the luck check could not tell any manager from chance.",
+  "prior_evidence": "league-sim-v1: streaming beats no streaming. handcuff-study-v1: a contingent backup held over a stream slot fails (about -23/week). role-growth-v1 F3: borrowed growth pays more over two weeks than rotation growth. box-form v2 D: recent form picks slightly better streams.",
+  "base": "league-sim-2026-11-12-v1 unchanged: rules, projections, opponents (market draft + stream), seed 1112, common random numbers per (season, replication)",
+  "seed": 1112,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_status": "opened by league-sim-v1 (look 1) and shared with playoff-path, matchup-moments and box-form: this is look 2 of league-sim:2026, reused, weaker evidence, never promotion evidence on its own",
+  "replications_per_season": 100,
+  "focal_draft": "market (only the in-season policy differs from the opponents)",
+  "data_added": "minutes per box row (clean/box minutes for 2020+, raw player_box minutes for priors); nothing else changes",
+  "new_tables": {
+    "min_recent": "mean minutes of the player's last 2 played games, only if both fall within the 7 days before today; else NaN",
+    "min_prior": "mean minutes of up to 10 played games before those two, at least 3 of them; else NaN",
+    "min_season": "season-to-date mean minutes per played game; NaN before any played game"
+  },
+  "constants": {
+    "HOLD_DAYS": 4,
+    "HOLD_STREAM_MARGIN": 10.0,
+    "RISER_MIN_RECENT": 26.0,
+    "RISER_JUMP": 8.0,
+    "RISER_SCALE_CLIP": [0.5, 2.0],
+    "RISER_MARGIN": 3.0,
+    "RISER_SPOTS": 3,
+    "RISER_PER_DAY": 1
+  },
+  "candidates": {
+    "stream": "baseline: the opponents' policy (league-sim-v1)",
+    "stream_hold": "stream, except a player this team added is not droppable until held HOLD_DAYS days, and the week edge is HOLD_STREAM_MARGIN (10) not 5",
+    "riser": "no streaming. Daily, before lineups: the free agent (not out) with min_recent >= 26 and min_recent - min_prior >= 8 and the highest role value, where role value = ppg x clip(min_recent / min_season, 0.5, 2.0); drop the lowest rest-of-season roster player among the bottom 3 by rest-of-season value who is not in today's lineup and was not added in the last HOLD_DAYS days; swap only if role value >= the dropped player's ppg + 3; at most 1 a day; budget shared",
+    "riser_stream": "riser first, then plain stream with what budget is left",
+    "riser_stream_hold": "riser first, then stream_hold"
+  },
+  "primary_metric": "focal regular-season points minus the stream baseline's, paired by replication (common random numbers)",
+  "secondary_metrics": ["title rate", "playoff rate", "weekly win rate", "adds per season"],
+  "bar": "a candidate passes dev if its primary metric has the same sign in all 6 dev seasons and the across-season 95% t interval (df 5) excludes 0. 4 candidates: chance one is stable by luck about 12%. Holdout look 2 is reported beside dev; a pass needs the same sign there, and as a reused split it stays labeled weaker evidence.",
+  "decision_use": "None automatic. A pass is evidence for the owner to promote a planner change (anti-churn hold, riser alert); a fail rejects the habit as modeled here. Robot opponents all stream identically, unlike real managers, and the simulator has no injury news, so a borrowed role is seen only through minutes.",
+  "budget": "one run per split, 100 replications; no constant, candidate or rule changes after the dev run; a retry needs a new protocol id"
+}

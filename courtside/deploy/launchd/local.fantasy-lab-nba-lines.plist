@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.fantasy-lab-nba-lines</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/repos/courtside/.venv/bin/courtside</string>
+    <string>stats</string>
+    <string>lines</string>
+    <string>--due</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/you/repos/courtside</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/usr/bin:/bin</string>
+    <key>COURTSIDE_DATA_DIR</key><string>/Users/you/.local/share/courtside</string>
+  </dict>
+  <key>StartInterval</key><integer>600</integer>
+  <key>StandardOutPath</key><string>/Users/you/.local/share/courtside/logs/nba-lines.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/.local/share/courtside/logs/nba-lines.error.log</string>
+</dict>
+</plist>

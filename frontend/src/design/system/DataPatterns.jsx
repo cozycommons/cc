@@ -1,36 +1,85 @@
-import React from 'react';
-import '../../../../design/cozy-wabi/data-patterns.css';
+import React from "react"
+import { ChevronDown } from "lucide-react"
+
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
+  SegmentedControl as UiSegmentedControl,
+  SegmentedControlItem,
+} from "@/components/ui/segmented-control"
+import { Skeleton as UiSkeleton } from "@/components/ui/skeleton"
+import { cn } from "@/lib/utils"
 
 export function SegmentedControl({ label, options, value, onChange }) {
-  const name = React.useId();
-  const selected = Math.max(0, options.findIndex(option => option.value === value));
-  return <fieldset className="cc-picker">
-    <legend className="cc-label">{label}</legend>
-    <div className="cc-picker__track" style={{ '--segments': options.length, '--selected': selected }}>
-      <span className="cc-picker__indicator" aria-hidden="true" />
-      {options.map(option => <label className="cc-picker__option" key={option.value}>
-        <input type="radio" name={name} value={option.value} checked={value === option.value} onChange={() => onChange(option.value)} />
-        <span>{option.label}</span>
-      </label>)}
-    </div>
-  </fieldset>;
-}
-
-export function DataRow({ title, subtitle, value, children }) {
-  return <details className="cc-data-row">
-    <summary><span className="cc-data-row__name"><strong>{title}</strong>{subtitle && <small>{subtitle}</small>}</span><span className="cc-data-row__value">{value}</span><span className="cc-data-row__chevron" aria-hidden="true">↗</span></summary>
-    <div className="cc-data-row__detail">{children}</div>
-  </details>;
+  return (
+    <UiSegmentedControl
+      aria-label={label}
+      value={value}
+      onValueChange={onChange}
+    >
+      {options.map((option) => (
+        <SegmentedControlItem key={option.value} value={option.value}>
+          {option.label}
+        </SegmentedControlItem>
+      ))}
+    </UiSegmentedControl>
+  )
 }
 
 export function ComparisonBar({ label, value, total, leftLabel, rightLabel }) {
-  const share = total > 0 ? Math.min(100, Math.max(0, value / total * 100)) : 0;
-  return <div className="cc-comparison" role="group" aria-label={label}>
-    <div className="cc-comparison__labels"><span>{leftLabel}</span><span>{rightLabel}</span></div>
-    <div className="cc-comparison__track" aria-hidden="true"><span style={{ width: `${share}%` }} /></div>
-  </div>;
+  const safeTotal = total > 0 ? total : 1
+  const percent = Math.max(0, Math.min(100, Math.round((value / safeTotal) * 100)))
+
+  return (
+    <div role="group" aria-label={label} className="space-y-2">
+      <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground">
+        <span>{leftLabel}</span>
+        <span>{rightLabel}</span>
+      </div>
+      <div className="h-3 w-full overflow-hidden rounded-full border border-border bg-muted">
+        <div
+          className="h-full rounded-full bg-primary transition-all duration-300"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+    </div>
+  )
 }
 
-export function Skeleton({ label = 'Loading' }) {
-  return <div className="cc-skeleton" role="status"><span className="cc-sr-only">{label}</span><div aria-hidden="true"><i /><i /><i /></div></div>;
+export function DataRow({ title, subtitle, value, defaultOpen = false, children }) {
+  return (
+    <Collapsible
+      defaultOpen={defaultOpen}
+      className="rounded-lg border border-border bg-background/60"
+    >
+      <CollapsibleTrigger aria-label={`Toggle ${title}`}>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-foreground">{title}</p>
+          {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-sm font-semibold text-foreground">{value}</span>
+          <ChevronDown
+            className="size-4 text-muted-foreground transition-transform [[data-open]_&]:rotate-180"
+            aria-hidden="true"
+          />
+        </div>
+      </CollapsibleTrigger>
+      <CollapsibleContent>{children}</CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+export function Skeleton({ label, className }) {
+  return (
+    <div role="status" aria-label={label} className={cn("space-y-2.5 py-2", className)}>
+      <span className="sr-only">{label}</span>
+      <UiSkeleton className="h-4 w-3/4" />
+      <UiSkeleton className="h-4 w-1/2" />
+      <UiSkeleton className="h-14 w-full" />
+    </div>
+  )
 }

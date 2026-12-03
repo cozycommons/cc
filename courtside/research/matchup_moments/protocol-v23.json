@@ -1,0 +1,40 @@
+{
+  "id": "matchup-moments-v23",
+  "registered_before_scoring": true,
+  "registered": "2026-11-14",
+  "owner_request": "the owner, 2026-11-14: 'feel free to fix v2.2 as necessary forward'.",
+  "question": "Does matchup v2.2's shared team-scale draw (sigma .10) inflate its pregame margin spread, and does refitting it (alone, or jointly with the player CV multiplier) improve Brier against v2.2 without making any bucket worse?",
+  "hypothesis": "v2.2's pregame margin z SD is .93 at the spread grid floor x.80 (spread-fit-v22-2026-11-14.json): too wide. Player CV averages out over a week of games; the shared team scale does not, so it is the likelier source. A smaller sigma narrows early-week margins more than late ones.",
+  "decision": "If one candidate passes every dev and holdout condition, wire it as matchup v2.3 SHADOW only: every capture saves it beside the headline, COURTSIDE_MATCHUP_FORECAST=v2.3 is the owner's switch, the default stays v2.2. Only the owner promotes. If none passes, record the failure in docs/experiments.md and stop; the goal is not redefined.",
+  "looks_before_registration": "None for this candidate. Read before design: matchup-moments-v22 dev, holdout and spread-fit results (z SD by spread at sigma .10; Brier, slope and margin beta by bucket). No sigma other than .10 has been scored on any split.",
+  "data": "Same as matchup-moments-v22: league-sim-v1 seasons, as-of contract, 'market' x 'stream' league, regular-season weeks, day boundaries before each day's points. Same seed (1114), so events are identical to v22's rows.",
+  "seed": 1114,
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_split": "matchup-moments:2026, look 3 (reused: weaker evidence). Look 1 was matchup-moments-v1, look 2 matchup-moments-v22; the same NBA nights were seen by league-sim:2026 and box-form:2026.",
+  "base": "matchup v2.2 exactly as live (recent-missed-v1, streaming-credit-v1, player CV x forecast_model.MATCHUP_V22_SPREAD = .80, team scale sigma .10). Only sigma and the CV multiplier vary; the team scale stays max(.2, N(1, sigma)) per side per trial and multiplies streamed points too.",
+  "fit": {
+    "data": "dev seasons, replications 8 and 9 (never scored below), 1000 trials, first forecast per matchup and bucket",
+    "grid": {"sigma": [0.0, 0.025, 0.05, 0.075, 0.10], "spread": [0.80, 0.90, 1.00]},
+    "objective": "J = mean over the 7 pregame buckets (7d..1d) of (margin z SD - 1)^2; ties broken by lower pooled pregame Brier on the same events",
+    "candidates": {
+      "a": "sigma = argmin J over the sigma grid with the player CV multiplier fixed at x1.00",
+      "b": "(sigma, spread) = argmin J over the full grid (joint fit)"
+    },
+    "note": "Grid points only, no interpolation. sigma .10 / spread .80 is v2.2 itself and must reproduce v22's spread-fit z SD (.926) as a mechanics check. If (b) lands on spread 1.00 it equals (a): one candidate."
+  },
+  "scoring": "dev replications 0-7 (the v22 draws), 2000 trials: v2.2 and each distinct candidate on identical events, first forecast per matchup and bucket. 95% percentile cluster bootstrap by season-week, 2000 draws, seed 71 (moments.mean_interval).",
+  "gate": {
+    "D1": "dev pooled pregame Brier(cand) - Brier(v2.2) 95% upper bound < 0",
+    "D2": "dev 7d..1d: every bucket's Brier(cand) - Brier(v2.2) 95% upper bound < +0.002",
+    "select": "Among candidates passing D1 and D2, the one with the lower dev pooled pregame Brier goes to the holdout. None passing: fail, no holdout look.",
+    "H1": "holdout: every bucket's Brier(cand) - Brier(v2.2) 95% upper bound < +0.002 (no worse than v2.2 at every bucket)",
+    "H2": "holdout: pooled pregame Brier(cand) - Brier(v2.2) point estimate <= 0",
+    "pass": "D1, D2, H1 and H2"
+  },
+  "fit_is_in_sample": "sigma and the multiplier are fit on dev outcomes (other replications of the same NBA seasons), so D1-D2 are partly in-sample; H1-H2 are the out-of-sample check, on a reused split.",
+  "live": "courtside backtest --moments style comparison: v2.2 and the selected candidate on the same finished saved captures (v2.2 inputs from each capture's headline or shadow, else rebuilt as of its timestamp). Descriptive only, never a gate.",
+  "reproduce": "python -m research.matchup_moments.run_v23 --all (fit, dev, then holdout only if a candidate passes dev). --check recomputes every saved result from scratch and asserts identical JSON without recording a new look (same code and seeds, no new candidate).",
+  "candidates_counted": 2,
+  "budget": "fit (15 grid points, reps 8-9) plus one dev pass (v2.2 + up to 2 candidates) plus one holdout pass, about 75 minutes of compute; a determinism rerun of the same size. No further grid, candidate or look under this protocol."
+}

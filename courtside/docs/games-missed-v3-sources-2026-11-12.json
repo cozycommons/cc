@@ -1,0 +1,493 @@
+{
+  "initial_budget": {
+    "requests": 60,
+    "budget": 60
+  },
+  "files": [
+    {
+      "dataset": "player_box",
+      "season": 2026,
+      "file": "player_box_2026@2026-11-11-07-33-33-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2026.parquet",
+      "sha256": "29a29dc9efd055a93e069a0382ac830d98a13274bee655beba69d95cff099713",
+      "bytes": 606444
+    },
+    {
+      "dataset": "player_box",
+      "season": 2025,
+      "file": "player_box_2025@2026-11-08-07-32-32-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2025.parquet",
+      "sha256": "e89f7fbc1124092c715b722e6d72d9dd1b9d28776ca6888b508fd2831cd705e2",
+      "bytes": 610289
+    },
+    {
+      "dataset": "player_box",
+      "season": 2024,
+      "file": "player_box_2024@2026-11-08-07-32-32-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2024.parquet",
+      "sha256": "1e500a538ec45ddbcb58d9789b5494f8db4f25658eafd01d90f2d09600921665",
+      "bytes": 610610
+    },
+    {
+      "dataset": "player_box",
+      "season": 2023,
+      "file": "player_box_2023@2026-11-08-07-32-32-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2023.parquet",
+      "sha256": "968d835cd04b10533c5b5af8c0e41bf0154a73782e9446c76f765109223e8679",
+      "bytes": 595949
+    },
+    {
+      "dataset": "player_box",
+      "season": 2022,
+      "file": "player_box_2022@2026-11-08-07-32-32-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2022.parquet",
+      "sha256": "474d15255f2a908f2c0ac0f7104b504c3cf2815b02dd0b0097c69cb634fe4395",
+      "bytes": 605985
+    },
+    {
+      "dataset": "player_box",
+      "season": 2021,
+      "file": "player_box_2021@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2021.parquet",
+      "sha256": "50133d2a044dd9736e05b2c779e3faa3f0a03ed5f18219cf9f44962427c421c8",
+      "bytes": 546479
+    },
+    {
+      "dataset": "player_box",
+      "season": 2020,
+      "file": "player_box_2020@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2020.parquet",
+      "sha256": "9d9cb6be4517107d48745270102557b719f052b1dcc3cc90e3b8a3594e6b1eaa",
+      "bytes": 635116
+    },
+    {
+      "dataset": "player_box",
+      "season": 2019,
+      "file": "player_box_2019@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2019.parquet",
+      "sha256": "dbdf7f55fc5b3929c48f56ee2e962c0e3b7b503a7cf1be916e8efbf444dd4dbe",
+      "bytes": 721558
+    },
+    {
+      "dataset": "player_box",
+      "season": 2018,
+      "file": "player_box_2018@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2018.parquet",
+      "sha256": "0345e02855da65ed7fa9536fe195ef592356c5d74e8c2745721b79fd9dc261e4",
+      "bytes": 724896
+    },
+    {
+      "dataset": "player_box",
+      "season": 2017,
+      "file": "player_box_2017@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2017.parquet",
+      "sha256": "c11d6a2d8dc9946ed4f0f2f9584c5e8e20b4fd4cc8c2ebcc3809a163b6605388",
+      "bytes": 721623
+    },
+    {
+      "dataset": "player_box",
+      "season": 2016,
+      "file": "player_box_2016@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2016.parquet",
+      "sha256": "89dcf2e4a86fd71b11e2b60b1a6cef91ea6c3080c500d571b4295cf396b37336",
+      "bytes": 717997
+    },
+    {
+      "dataset": "player_box",
+      "season": 2015,
+      "file": "player_box_2015@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2015.parquet",
+      "sha256": "1138c91bf6c1a47065add90725337b23a30aafdfff9c3d8f898d8e73d8b88238",
+      "bytes": 711239
+    },
+    {
+      "dataset": "player_box",
+      "season": 2014,
+      "file": "player_box_2014@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2014.parquet",
+      "sha256": "7c91f80eb2ecc67a5ac2ea55aa3b65bf0d1509c6d9420b5929c9f63fdfffb559",
+      "bytes": 712064
+    },
+    {
+      "dataset": "player_box",
+      "season": 2013,
+      "file": "player_box_2013@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2013.parquet",
+      "sha256": "411477c53159f1234e7655ae1f6e40c4f3a8c39077443095f1f423630e84bd80",
+      "bytes": 711104
+    },
+    {
+      "dataset": "player_box",
+      "season": 2012,
+      "file": "player_box_2012@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2012.parquet",
+      "sha256": "bd1409a0379717c88580e262ea89be4ddda3fcf985de6366f6eae1daff1bd1f5",
+      "bytes": 608340
+    },
+    {
+      "dataset": "player_box",
+      "season": 2011,
+      "file": "player_box_2011@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2011.parquet",
+      "sha256": "e39dbca5de9de0147b72fdf46e11d2df4f54c834a1da05334d268825a5750214",
+      "bytes": 713756
+    },
+    {
+      "dataset": "player_box",
+      "season": 2010,
+      "file": "player_box_2010@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2010.parquet",
+      "sha256": "7348037e2eecf56e404a9e9cab1e57ff7e323f0f880012efde08f032fa089b28",
+      "bytes": 724995
+    },
+    {
+      "dataset": "player_box",
+      "season": 2009,
+      "file": "player_box_2009@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2009.parquet",
+      "sha256": "c5b5ba836c1dad922df4a8a69ad147c32a4966dfe8a5f2ef36900f84eb422d74",
+      "bytes": 727965
+    },
+    {
+      "dataset": "player_box",
+      "season": 2008,
+      "file": "player_box_2008@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2008.parquet",
+      "sha256": "e6bb0c1b3c86cc4a5d06187c7a680db98c281587c9171bad9e0768ea33cbadfc",
+      "bytes": 723087
+    },
+    {
+      "dataset": "player_box",
+      "season": 2007,
+      "file": "player_box_2007@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2007.parquet",
+      "sha256": "eb039d22d2f5d8fdaab86079e5793a01f5837886dba764b7b71562eb0c8b4526",
+      "bytes": 705886
+    },
+    {
+      "dataset": "player_box",
+      "season": 2006,
+      "file": "player_box_2006@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2006.parquet",
+      "sha256": "d48fa4d1d321ac144ec32f2ff83bcf2b65055ae3bbcaa0b1d7c4864e0d37a2ae",
+      "bytes": 704999
+    },
+    {
+      "dataset": "player_box",
+      "season": 2005,
+      "file": "player_box_2005@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2005.parquet",
+      "sha256": "f75cf1e55ca5aa64a3fc626e6dd8560cdd5b30c59ddc449d04a47ec71e753546",
+      "bytes": 626542
+    },
+    {
+      "dataset": "player_box",
+      "season": 2004,
+      "file": "player_box_2004@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2004.parquet",
+      "sha256": "dd37c4d0fa22e3057e296cb0059bc9edbdea558ab1c7f400249d0de86fc42537",
+      "bytes": 600396
+    },
+    {
+      "dataset": "player_box",
+      "season": 2003,
+      "file": "player_box_2003@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2003.parquet",
+      "sha256": "f01efdaca1f37015f7c1a0107ff704b2c5252df3db2e9c057fcf5fc16c16d084",
+      "bytes": 608188
+    },
+    {
+      "dataset": "player_box",
+      "season": 2002,
+      "file": "player_box_2002@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2002.parquet",
+      "sha256": "4a9beadb78f972c4a41875a3fbcfdd28e931c0f70c1fd79c581759160dd46e3e",
+      "bytes": 591214
+    },
+    {
+      "dataset": "player_box",
+      "season": 2001,
+      "file": "player_box_2001@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2001.parquet",
+      "sha256": "d861b318b70acf481ca295f08b94d8ad64a203f6cad57651c39180625e2498ec",
+      "bytes": 431491
+    },
+    {
+      "dataset": "player_box",
+      "season": 2000,
+      "file": "player_box_2000@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_2000.parquet",
+      "sha256": "1b76182a026cdf5f5170e5d767f55128588656a2731173ee8b8bc73f4e069b97",
+      "bytes": 561060
+    },
+    {
+      "dataset": "player_box",
+      "season": 1999,
+      "file": "player_box_1999@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_1999.parquet",
+      "sha256": "53a731badad453cc1ed402cb531909a741d30b302c5bf634f4b70de13722947a",
+      "bytes": 287125
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2026,
+      "file": "player_stats_advanced_2026@2026-11-11-10-17-55-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2026.parquet",
+      "sha256": "9fd183fc3e51223afb215b222ba96d8e7dbfd3052f2dff855ead2ed8ac51ceb5",
+      "bytes": 175968
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2025,
+      "file": "player_stats_advanced_2025@2026-11-08-10-17-55-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2025.parquet",
+      "sha256": "4c49a628541bfa7202faa819fdf7721876ff2b0657e92fd0193e450fd41ae210",
+      "bytes": 172394
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2024,
+      "file": "player_stats_advanced_2024@2026-11-08-10-17-55-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2024.parquet",
+      "sha256": "222925962fcfd0741734be06ede01a2254514584f6be059f228b56b22dcb8ea7",
+      "bytes": 171688
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2023,
+      "file": "player_stats_advanced_2023@2026-11-08-10-17-55-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2023.parquet",
+      "sha256": "d67542463713dcdaf0a1f69f81c8f9dbbd7a1349f13de868b4bbb0198f32f532",
+      "bytes": 165535
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2022,
+      "file": "player_stats_advanced_2022@2026-11-08-10-17-55-EST.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2022.parquet",
+      "sha256": "8c6ba69e31cd73caea2dc443bc0ab9861744daeeceb8cb9af452b40208d0c33a",
+      "bytes": 177858
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2021,
+      "file": "player_stats_advanced_2021@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2021.parquet",
+      "sha256": "701b923b514fc4a0d1f2164b931691dec547db1e9ac4907922aad8f176944a1c",
+      "bytes": 168860
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2020,
+      "file": "player_stats_advanced_2020@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2020.parquet",
+      "sha256": "995d3b58246b094e8f5ad9d7e2ad8721418b35cf3ad827dee21fde45bbaef283",
+      "bytes": 163782
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2019,
+      "file": "player_stats_advanced_2019@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2019.parquet",
+      "sha256": "55afeb8fd17047935ce59cca4c7ba812800f9ee94ed9f27937b4803ba9810dc8",
+      "bytes": 162806
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2018,
+      "file": "player_stats_advanced_2018@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2018.parquet",
+      "sha256": "b4dcae6a0407e7dada30963086caf4e06a83ff433e6a0c0c56df75b2b6da8ace",
+      "bytes": 164273
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2017,
+      "file": "player_stats_advanced_2017@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2017.parquet",
+      "sha256": "4ce89a755910c719f1b327710be760fc615954ac21042dcad73e4c641922214c",
+      "bytes": 153216
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2016,
+      "file": "player_stats_advanced_2016@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2016.parquet",
+      "sha256": "23eee5b811db8d592e5d77327ae00055d7243e972889fc24bd601e24b5ac4652",
+      "bytes": 151851
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2015,
+      "file": "player_stats_advanced_2015@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2015.parquet",
+      "sha256": "c084330f0f5bf5a9f374b7137c776c68317ad052923d228c193bfbde158e64fc",
+      "bytes": 153199
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2014,
+      "file": "player_stats_advanced_2014@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2014.parquet",
+      "sha256": "a0033614c88596e0db28eed868782ef56b90d82de29bcba5d71175bf861fdb47",
+      "bytes": 150634
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2013,
+      "file": "player_stats_advanced_2013@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2013.parquet",
+      "sha256": "3cf16888f3a48e2fec7140cfb64e04ec358828c3a4cd76b5eff9b52c4538df5d",
+      "bytes": 149332
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2012,
+      "file": "player_stats_advanced_2012@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2012.parquet",
+      "sha256": "abdb2b0a0c83affb64ce61fe32e9f27d0dc4e7e4dd2cd11bb68e4d3b154e6735",
+      "bytes": 149764
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2011,
+      "file": "player_stats_advanced_2011@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2011.parquet",
+      "sha256": "6b6382fd2d79a078d1f28db5aa50f970a5ecf50e0d7ddc1a187da44ccc723d15",
+      "bytes": 144253
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2010,
+      "file": "player_stats_advanced_2010@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2010.parquet",
+      "sha256": "3c13f9c575977d56c552db7b2672859ca43f3a56073fbe14b4327ef4197a69e2",
+      "bytes": 143739
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2009,
+      "file": "player_stats_advanced_2009@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2009.parquet",
+      "sha256": "c4405b60de2e3d1b2e7a9f66575118e1def23ab6ea656ea0a6cdcd5fb836f2f6",
+      "bytes": 144140
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2008,
+      "file": "player_stats_advanced_2008@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2008.parquet",
+      "sha256": "7adc5595c9b2d43bc32ece1bf56a1d14d5dbcb2b29983b1f26c96e097369fa62",
+      "bytes": 145582
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2007,
+      "file": "player_stats_advanced_2007@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2007.parquet",
+      "sha256": "31eef2129c117bdb1bfc58775990226ecbb379d3c01b7637853456a6f27c1fd5",
+      "bytes": 145403
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2006,
+      "file": "player_stats_advanced_2006@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2006.parquet",
+      "sha256": "f86124ce67006237f64f32c47dbd4cdd7529261cd1cd55441404b38392adc897",
+      "bytes": 145614
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2005,
+      "file": "player_stats_advanced_2005@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2005.parquet",
+      "sha256": "8c3f2b96fbb1b74e6967862de7e29fcba3a9b6557b1735ca8c95c788c078b86c",
+      "bytes": 145413
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2004,
+      "file": "player_stats_advanced_2004@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2004.parquet",
+      "sha256": "3c041ccfed95740d61b0b410b633cf46a4a45ed4f78d51ab9582f29cf53389f3",
+      "bytes": 141213
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2003,
+      "file": "player_stats_advanced_2003@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2003.parquet",
+      "sha256": "442b6151dc0bfc180c846200ddfef8b6cbef01c70c062d6908203015dd825047",
+      "bytes": 138405
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2002,
+      "file": "player_stats_advanced_2002@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2002.parquet",
+      "sha256": "fd8e66ae7ded6623de0282911d86945954021c7b0188486cddb26951f78d1901",
+      "bytes": 140833
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2001,
+      "file": "player_stats_advanced_2001@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2001.parquet",
+      "sha256": "db6233f911394bd58b299c50a8f6505d97e6de31a3182e068c758bbc438c8b42",
+      "bytes": 141495
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 2000,
+      "file": "player_stats_advanced_2000@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_2000.parquet",
+      "sha256": "ef10f2ef94a03d368a9ae31f37253cf58120b414c21c3ddf4322ba64e5a85a63",
+      "bytes": 140173
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 1999,
+      "file": "player_stats_advanced_1999@study-2026-11-12.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_leaguedash/player_stats_advanced_1999.parquet",
+      "sha256": "1f05261551198806360b023f6cbe27641e19277461c170de92d5aad5869163da",
+      "bytes": 139700
+    }
+  ],
+  "failures": [
+    {
+      "dataset": "player_box",
+      "season": 1998,
+      "error": "Daily dataverse read budget exhausted"
+    },
+    {
+      "dataset": "player_stats_advanced",
+      "season": 1998,
+      "error": "Daily dataverse read budget exhausted"
+    }
+  ],
+  "final_budget": {
+    "requests": 60,
+    "budget": 60
+  },
+  "collection_batches": [
+    {
+      "seasons": "2002-2021",
+      "datasets": [
+        "player_box",
+        "player_stats_advanced"
+      ],
+      "requests_before": 14,
+      "requests_after": 54
+    },
+    {
+      "seasons": "2001",
+      "requests_before": 54,
+      "requests_after": 56
+    },
+    {
+      "seasons": "1999-2000",
+      "requests_before": 56,
+      "requests_after": 60
+    }
+  ]
+}

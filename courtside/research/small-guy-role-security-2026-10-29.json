@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "kind": "dated_research_snapshot",
+  "title": "Small Guy: secure roles before conditional upside",
+  "observed_on": "2026-10-29",
+  "recorded_on": "2026-10-29",
+  "coverage": {
+    "basis": "User-supplied private caption/video research; paraphrase only. No independent re-verification.",
+    "interpretation": "Preseason draft context and a general process principle, not current player endorsements.",
+    "application": "The injury-opening chip is an existing App rule. Creator opinions do not enter values or rankings."
+  },
+  "method": [
+    {
+      "id": "role_security",
+      "finding": "When trusted analysts disagree, prefer secure roles to production dependent on teammate absences, rest days or competition for usage. Consider the scoring format: the clip presents Jaylen Brown as less attractive in nine-category leagues than in points leagues.",
+      "sources": [
+        "sg-7696696394249260318"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "sg-7696696394249260318",
+      "creator": "Small Guy",
+      "handle": "@small_guy_32",
+      "url": "https://www.tiktok.com/t/ZPLDF2fhp/",
+      "video_id": "7696696394249260318",
+      "published_at": "2026-10-15T01:13:04Z",
+      "published_pacific_date": "2026-10-14",
+      "duration_seconds": 159,
+      "observed_on": "2026-10-29",
+      "format": "Preseason draft; points and nine-category comparison",
+      "scope": "General role-security principle. Jaylen Brown is a format example, not a current endorsement.",
+      "timestamp": null,
+      "timestamp_note": "Exact passage timestamp not established; source is a 159-second clip."
+    }
+  ]
+}

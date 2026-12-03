@@ -47,18 +47,18 @@ class Store:
             changes["legacy_settings"] = legacy_settings
         self.client.table("arcade_profiles").update(changes).eq("user_id", user_id).execute()
 
-    def launch(self, user_id: str) -> dict:
-        self.profile(user_id)
+    def launch(self, user_id: str, game: str = "sprint", package_digest: str | None = None) -> dict:
+        """A six-hour capability for one game, pinned to the package version it launched with."""
         token = secrets.token_urlsafe(32)
         session_id = str(uuid4())
         self.client.table("arcade_sessions").insert({
             "id": session_id, "user_id": user_id, "token_hash": hashlib.sha256(token.encode()).hexdigest(),
-            "expires_at": int(time.time()) + 6 * 3600,
+            "expires_at": int(time.time()) + 6 * 3600, "game": game, "package_digest": package_digest,
         }).execute()
         return {"id": session_id, "token": token}
 
     def session(self, token: str) -> dict | None:
-        rows = (self.client.table("arcade_sessions").select("id,user_id,current_run")
+        rows = (self.client.table("arcade_sessions").select("id,user_id,current_run,game,package_digest")
                 .eq("token_hash", hashlib.sha256(token.encode()).hexdigest())
                 .gt("expires_at", int(time.time())).limit(1).execute().data)
         return rows[0] if rows else None
@@ -84,10 +84,20 @@ class Store:
                 raise ValueError("Game run unavailable") from None
             raise
 
-    def runs(self, user_id: str) -> list[dict]:
-        rows = (self.client.table("arcade_runs").select("id,started_at,metrics,record")
-                .eq("user_id", user_id).order("started_at", desc=True).order("id", desc=True)
+    def runs(self, user_id: str, game: str | None = None) -> list[dict]:
+        # has_record is generated from record, so the replay XML never leaves the database here.
+        query = self.client.table("arcade_runs").select("id,game,started_at,metrics,has_record")
+        if game:
+            query = query.eq("game", game)
+        rows = (query.eq("user_id", user_id).order("started_at", desc=True).order("id", desc=True)
                 .limit(30).execute().data)
         # Replay XML stays on the server; history only needs whether a record exists.
-        return [{"id": row["id"], "started_at": row["started_at"], "metrics": row["metrics"],
-                 "complete": row["record"] is not None} for row in rows]
+        return [{"id": row["id"], "game": row["game"], "started_at": row["started_at"], "metrics": row["metrics"],
+                 "complete": row["has_record"]} for row in rows]
+
+    def standing(self, user_id: str, game: str) -> dict | None:
+        """The player's standing in one game, kept current by arcade_save_run; None before any record."""
+        rows = (self.client.table("arcade_standings")
+                .select("runs_recorded,best_time_ms,best_score,best_level,rank,half_stars")
+                .eq("user_id", user_id).eq("game", game).limit(1).execute().data)
+        return rows[0] if rows else None

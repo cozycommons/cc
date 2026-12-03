@@ -1,0 +1,231 @@
+{
+ "about": "limbo-llm-weights-v1 situation snapshots as of each request (research/limbo/rubric-v1.md). No outcome: no return date, days out, games missed, trade or buyout date, or destination. Age, salary tier, team motivation, initiator and injury come from limbo_model.json; team, contract, movability, intensity and friction are written here. Contract years and movability are from authoring knowledge (2026-11-14), unverified against a salary source. Changing any field changes the snapshot hash and rescores that case.",
+ "cases": {
+  "Ben Simmons 2022": {
+   "team": "PHI",
+   "contract_years_left": 4,
+   "contract": "max",
+   "movability": "hard to move: a long max deal",
+   "intensity": "formal trade request in the offseason; refused to report, then sat listed as not mentally ready",
+   "friction": "public criticism of his playoff shooting; friction with coach and star teammate"
+  },
+  "James Harden 2024": {
+   "team": "PHI",
+   "contract_years_left": 1,
+   "contract": "near max, expiring",
+   "movability": "movable as a large expiring salary",
+   "intensity": "formal trade request after opting in; publicly called the team president a liar; away from the team at the season start",
+   "friction": "public feud with the team president"
+  },
+  "Jimmy Butler 2025": {
+   "team": "MIA",
+   "contract_years_left": 2,
+   "contract": "near max, player option next year",
+   "movability": "hard to move: large salary and an option",
+   "intensity": "formal trade request; the team suspended him repeatedly; sitting",
+   "friction": "friction with the team president over an extension"
+  },
+  "John Wall 2022": {
+   "team": "HOU",
+   "contract_years_left": 2,
+   "contract": "supermax, player option next year",
+   "movability": "very hard to move: the largest contract on the team",
+   "intensity": "team and player agreed he would not play while the team seeks a trade",
+   "friction": "team prioritizing its young guards"
+  },
+  "Jae Crowder 2023": {
+   "team": "PHX",
+   "contract_years_left": 1,
+   "contract": "mid-level, expiring",
+   "movability": "easy to move: a modest expiring salary",
+   "intensity": "asked not to report to camp while the team seeks a trade; the team agreed",
+   "friction": "lost his starting role to a younger forward"
+  },
+  "Andre Iguodala 2020": {
+   "team": "MEM",
+   "contract_years_left": 1,
+   "contract": "large, expiring",
+   "movability": "movable as a large expiring salary",
+   "intensity": "agreed not to report; the team wants assets, not a buyout; he will sit unless traded to a team he approves",
+   "friction": "none in role; veteran on a rebuilding team"
+  },
+  "Carmelo Anthony 2019": {
+   "team": "HOU",
+   "contract_years_left": 1,
+   "contract": "veteran minimum",
+   "movability": "trivially movable",
+   "intensity": "the team announced it is parting ways after ten games",
+   "friction": "bench role did not fit"
+  },
+  "Blake Griffin 2021": {
+   "team": "DET",
+   "contract_years_left": 2,
+   "contract": "max, player option next year",
+   "movability": "hard to move: large salary and an option",
+   "intensity": "team and player agreed he will sit while the team settles his future",
+   "friction": "team going young"
+  },
+  "Andre Drummond 2021": {
+   "team": "CLE",
+   "contract_years_left": 1,
+   "contract": "large, expiring",
+   "movability": "movable as a large expiring salary",
+   "intensity": "the team benched him to protect his trade value",
+   "friction": "team acquired a younger starting center"
+  },
+  "LaMarcus Aldridge 2021": {
+   "team": "SA",
+   "contract_years_left": 1,
+   "contract": "large, expiring",
+   "movability": "movable as a large expiring salary",
+   "intensity": "the team announced a mutual agreement for him to find opportunities elsewhere",
+   "friction": "team going young; moved to the bench"
+  },
+  "Russell Westbrook 2023": {
+   "team": "UTA",
+   "contract_years_left": 1,
+   "contract": "supermax, expiring",
+   "movability": "movable only as a very large expiring salary",
+   "intensity": "traded into a rebuilding team that does not want him; he does not report",
+   "friction": "the new team has no role for him"
+  },
+  "Kyle Lowry 2024": {
+   "team": "CHA",
+   "contract_years_left": 1,
+   "contract": "large, expiring",
+   "movability": "movable as a large expiring salary",
+   "intensity": "traded mid-season for salary into a rebuilding team; he does not report",
+   "friction": "the new team has no role for him"
+  },
+  "Kawhi Leonard 2018": {
+   "team": "SA",
+   "contract_years_left": 2,
+   "contract": "max, player option next year",
+   "movability": "hard to move: a max deal",
+   "intensity": "rift with the team over the handling of his quad injury; away from the team while injured",
+   "friction": "dispute with the medical staff and front office"
+  },
+  "Jonathan Kuminga 2026": {
+   "team": "GS",
+   "contract_years_left": 2,
+   "contract": "mid-size, team option next year",
+   "movability": "movable mid-size salary",
+   "intensity": "demanded a trade the first day he became eligible",
+   "friction": "fell out of the rotation"
+  },
+  "Chris Paul 2026": {
+   "team": "LAC",
+   "contract_years_left": 1,
+   "contract": "veteran minimum",
+   "movability": "trivially movable",
+   "intensity": "the team sent him home",
+   "friction": "friction with the coaching staff"
+  },
+  "Kevin Porter Jr. 2021": {
+   "team": "CLE",
+   "contract_years_left": 3,
+   "contract": "rookie scale",
+   "movability": "easy to move: small salary",
+   "intensity": "after an outburst at the GM, the team told him to clear his locker",
+   "friction": "conduct conflict with the front office"
+  },
+  "Eric Bledsoe 2018": {
+   "team": "PHX",
+   "contract_years_left": 2,
+   "contract": "mid-size",
+   "movability": "movable mid-size salary",
+   "intensity": "tweeted that he does not want to be there; the team sent him home and is taking offers",
+   "friction": "unhappy on a losing team; coach just fired"
+  },
+  "Allen Iverson 2007": {
+   "team": "PHI",
+   "contract_years_left": 3,
+   "contract": "max",
+   "movability": "hard to move: a long max deal",
+   "intensity": "the team says he asked for a trade (he denies it); the team keeps him out while it works a trade",
+   "friction": "friction with coach and front office"
+  },
+  "Ron Artest 2006": {
+   "team": "IND",
+   "contract_years_left": 4,
+   "contract": "mid-size, multi-year",
+   "movability": "movable mid-size salary",
+   "intensity": "asked publicly to be traded; the team placed him on the inactive list",
+   "friction": "unhappy with his role; history of conduct issues"
+  },
+  "Jahlil Okafor 2018": {
+   "team": "PHI",
+   "contract_years_left": 1,
+   "contract": "rookie scale, expiring (option declined)",
+   "movability": "easy to move: small expiring salary",
+   "intensity": "asked to be traded or bought out; the team refuses to let him go for nothing",
+   "friction": "out of the rotation"
+  },
+  "Goran Dragic 2022": {
+   "team": "TOR",
+   "contract_years_left": 1,
+   "contract": "large, expiring",
+   "movability": "movable as a large expiring salary",
+   "intensity": "publicly objected to being sent to this team; left for personal reasons with no return date",
+   "friction": "did not want to be on this team"
+  },
+  "J.R. Smith 2019": {
+   "team": "CLE",
+   "contract_years_left": 2,
+   "contract": "mid-size, next year partly guaranteed",
+   "movability": "easy to move: a partial guarantee next year",
+   "intensity": "admitted asking for a trade; team and player agreed he would stay away",
+   "friction": "team rebuilding; reduced role"
+  },
+  "Allen Iverson 2010": {
+   "team": "MEM",
+   "contract_years_left": 1,
+   "contract": "one-year, small",
+   "movability": "trivially movable",
+   "intensity": "left the team on a personal leave, unhappy coming off the bench",
+   "friction": "unhappy coming off the bench"
+  },
+  "Stephon Marbury 2009": {
+   "team": "NY",
+   "contract_years_left": 1,
+   "contract": "very large, expiring",
+   "movability": "movable only as a very large expiring salary",
+   "intensity": "kept out of the rotation from opening night, then told to stay away after buyout talks failed",
+   "friction": "out of the new coach's rotation"
+  },
+  "Lamar Odom 2012": {
+   "team": "DAL",
+   "contract_years_left": 2,
+   "contract": "mid-size, next year partly guaranteed",
+   "movability": "movable mid-size salary",
+   "intensity": "the team deactivated him after a halftime clash with the owner",
+   "friction": "clash with the owner; unhappy after an unwanted trade"
+  },
+  "Kemba Walker 2022": {
+   "team": "NY",
+   "contract_years_left": 2,
+   "contract": "modest, two years",
+   "movability": "easy to move: modest salary",
+   "intensity": "the coach removed him from the rotation; shut down by agreement",
+   "friction": "out of the rotation"
+  },
+  "DeMarcus Cousins 2021": {
+   "team": "HOU",
+   "contract_years_left": 1,
+   "contract": "one-year, small",
+   "movability": "trivially movable",
+   "intensity": "the team wants to go smaller and younger; mutual decision to part ways",
+   "friction": "team going smaller and younger"
+  }
+ },
+ "live": {
+  "Dejounte Murray": {
+   "team": "NO",
+   "contract_years_left": 2,
+   "contract": "mid-size, through next season",
+   "movability": "movable mid-size salary",
+   "intensity": "formal trade request through his agent; reported to sit until moved",
+   "friction": "unhappy on a losing team; deleted social posts about the team"
+  }
+ }
+}

@@ -1,0 +1,49 @@
+{
+  "id": "league-sim-2026-11-12-v1",
+  "registered_before_scoring": true,
+  "registered": "2026-11-12",
+  "question": "In a replayed 12-team H2H points league using only as-of information, which draft strategies and in-season policies beat market-like opponents, and does the ranking hold across seasons?",
+  "seed": 1112,
+  "data": "ESPN box scores: nba-stats/clean/box for 2020-2026 (documented complete), raw dataverse player_box for 2017-2019 priors with season assigned by game date and one row per player and game; regular season (season_type 2) only; listed positions from raw boxes; ages from player_stats_advanced via the clean exact-name id map",
+  "seasons_dev": [2020, 2021, 2022, 2023, 2024, 2025],
+  "holdout": 2026,
+  "holdout_rule": "Scored once, after every dev result is final and this file is unchanged; no strategy, policy or constant may change after the dev run",
+  "replications_per_season": 100,
+  "replication_draws": "Per (season, replication): draft slots, market noise, round-robin schedule and daily claim order are drawn once and shared by every pairing (common random numbers)",
+  "league": "12 teams, 13 rostered (PG SG SF PF C G F + 3 UTIL starters, 3 bench; IR not simulated), at most 4 C, snake draft of 13 rounds, weeks Monday-Sunday (week 1 from the opener), regular weeks min(19, weeks-4), top 4 by wins then points, two 2-week rounds (1v4, 2v3, final; higher seed wins ties), 1 add per game day in each matchup period, a dropped player unavailable the next day, daily lineup locked before that day's games",
+  "draft_strategies": {
+    "best_ppg": "highest pre-season projected points per game",
+    "best_total": "projected points per game x expected games (82 x availability)",
+    "vor": "total minus the replacement total in its group (48 guards, 48 forwards, 24 centers)",
+    "stars_scrubs": "ppg^2 x expected games: convex in per-game value",
+    "balanced_floor": "(ppg - 0.5 x game-to-game SD) x expected games",
+    "young_upside": "total x (1 + 0.03 x max(0, 25 - age))",
+    "injury_discount": "total, except a non-rookie whose last-season availability was under 0.55 is valued at ppg x 82 x 0.85",
+    "market": "ppg x exp(common N(0, 0.10) + manager N(0, 0.05)); the eleven opponents use this"
+  },
+  "draft_constraint": "every strategy picks the best-scored available player that keeps the 7 positional starting slots fillable with the remaining picks and the C limit",
+  "in_season_policies": {
+    "none": "no moves",
+    "stream": "daily: when a starting slot is open, drop the lower week-value of the bottom 2 roster spots by rest-of-season value (not starting today) for the best free agent with a game today who fits an open slot, by projected ppg x team games left this period; needs a 5-point week edge; up to 2 a day; the eleven opponents use this",
+    "form_chaser": "first day of each period: up to 3 swaps of the roster's coldest player (mean of last 5 played games within 15 days, none counts 0) for the hottest free agent (at least 3 such games), needing a 5-point per-game edge",
+    "shrunk_picker": "first day of each period: up to 3 swaps of the lowest rest-of-season value (shrunk ppg x team games left x shrunk availability) for the best free agent, needing a 30-point edge"
+  },
+  "projection": {
+    "preseason_ppg": "weights 5/4/3 on the last three seasons' played games, regressed toward the earlier seasons' population mean by 15 games, times age factor (+2.5%/yr under 26, flat 26-29, -3%/yr after, floor 0.7)",
+    "preseason_availability": "weighted played / team games, regressed toward 0.70 by 20 team games",
+    "rookie": "no earlier played game: median first-season ppg of debuts in the earlier seasons, availability 0.70, age 21 unless on file",
+    "inseason": "(season-to-date points + 10 x preseason ppg) / (games + 10); availability likewise; out when the team's last two games were missed",
+    "free_agent_contention": "teams act each day in a random claim order (first come, first served)"
+  },
+  "pairings": "all 8 draft strategies x 4 policies (32) plus the oracle reference (oracle draft, stream)",
+  "oracle_reference": "drafts on realized season totals (future knowledge); a planted ceiling for the scoring check, never a candidate",
+  "baseline": "market draft + stream policy: identical to the opponents, so it should win about 1 title in 12",
+  "primary_metric": "focal regular-season points minus the baseline pairing's, paired by replication",
+  "secondary_metrics": ["title rate", "playoff rate", "weekly win rate"],
+  "headline_tables": "draft strategies with the stream policy (only the draft differs from opponents); policies with the market draft (only the policy differs); the full 32-cell grid is exploratory",
+  "intervals": "within a season: mean +/- 1.96 SE over replications (Wilson for rates); across dev seasons: mean of season values +/- t(0.975, 5) x SD / sqrt(6); seasons are the independent units",
+  "stability_rule": "stable if the primary metric has the same sign in all 6 dev seasons (chance under no effect 2 x 0.5^6 = 3.1% per candidate; about 10 headline candidates, so roughly a 27% chance that at least one looks stable by luck)",
+  "confirmation_rule": "confirmed only if stable on dev and the holdout's paired 95% interval excludes 0 with the same sign; a confirmed result is still a research toy and changes nothing in the app",
+  "budget": "about 30 minutes of compute; cut replications and say so if exceeded",
+  "next_experiments": []
+}

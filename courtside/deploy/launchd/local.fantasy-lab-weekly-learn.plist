@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.fantasy-lab-weekly-learn</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/repos/courtside/.venv/bin/python</string>
+    <string>-I</string>
+    <string>/Users/you/repos/courtside/scripts/weekly_learn.py</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/you/repos/courtside</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
+    <key>COURTSIDE_DATA_DIR</key><string>/Users/you/.local/share/courtside</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>22</integer><key>Minute</key><integer>15</integer></dict>
+  <key>StandardOutPath</key><string>/Users/you/.local/share/courtside/logs/weekly-learn.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/.local/share/courtside/logs/weekly-learn.error.log</string>
+</dict>
+</plist>

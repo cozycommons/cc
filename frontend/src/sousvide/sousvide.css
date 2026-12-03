@@ -301,3 +301,9 @@ label.cc-segmented__item{position:relative;display:inline-flex;align-items:cente
 .sv-probe.is-live b{font:800 32px/1.05 var(--sans,system-ui);font-variant-numeric:tabular-nums;animation:sv-bump 260ms var(--sv-spring)}
 .sv-probe.is-live small{font:600 12px/1.2 var(--sans,system-ui);color:var(--ink-soft,#6f6256)}
 .sv-probe.is-live>.sv-key{grid-column:1/-1}
+/* Ending a cook: one reading of the center, then save. */
+.cc-segmented.sv-tiles--2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.sv-finish__ask{margin:0;font:800 20px/1.2 var(--sans,system-ui);color:var(--sv-ink)}
+.sv-finish>.sv-key--go{width:100%}
+.sv-saved{display:grid;gap:8px}
+.sv-saved small{color:var(--ink-soft,#6f6256)}
