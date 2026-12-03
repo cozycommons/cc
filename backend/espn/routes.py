@@ -549,9 +549,23 @@ def waiver_wire(
     Read-only — no ESPN writes.
     """
     client = _client(account)
+    # Last-resort period anchor from the account's own run log, used
+    # only when the payload carries no schedule and the public
+    # scoreboard is unreachable; a storage failure here must not fail
+    # the report, so it degrades to no anchor.
+    try:
+        run_anchor = lineup.period_anchor_from_runs(
+            lineup.list_runs(_supabase(request), account["id"], 25)["runs"]
+        )
+    except Exception:
+        logger.warning("waivers: run-anchor lookup failed", exc_info=True)
+        run_anchor = None
     try:
         return waivers_logic.get_waivers(
-            client, account.get("swid"), scoreboard=ScoreboardClient()
+            client,
+            account.get("swid"),
+            scoreboard=ScoreboardClient(),
+            run_anchor=run_anchor,
         )
     except EspnAuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
