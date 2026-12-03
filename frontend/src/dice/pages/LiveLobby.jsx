@@ -190,7 +190,7 @@ export default function LiveLobby({ auth }) {
           <RankedChoice ranked={ranked} onChange={setRanked} />
         </div>
         {createError && <p role="alert" className="mt-3 text-sm" style={{ color: 'var(--state-danger)' }}>{createError}</p>}
-        <Button className="w-full min-h-12 mt-6" disabled={creating || profilesLoading || Boolean(profilesError) || players.some((player) => !player) || new Set(players).size !== 4}>{profilesLoading ? 'Loading players…' : creating ? 'Starting…' : 'Start live game'}</Button>
+        <Button type="submit" className="w-full min-h-12 mt-6" disabled={creating || profilesLoading || Boolean(profilesError) || players.some((player) => !player) || new Set(players).size !== 4}>{profilesLoading ? 'Loading players…' : creating ? 'Starting…' : 'Start live game'}</Button>
       </form>}
 
       {error && games !== null && (

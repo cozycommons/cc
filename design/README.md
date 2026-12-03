@@ -22,14 +22,27 @@ the Wabi styles directly and adds the local interactions in React.
 
 ## Component libraries
 
-The Wabi direction includes `components.html`, `components.css`, and
-`components.js` as a static reference alongside the production React library.
+The React component library lives in `frontend/src/components/ui/` and is
+showcased at `/design` (`frontend/src/design/DesignIndex.jsx`):
 
-The Wabi reference covers navigation, typography, buttons, cards, text fields,
-search, textarea, select, checkbox, radio, switches, sliders, segmented
-controls, tabs, badges, avatars, progress, notices, accordions, dialogs, and
-toasts. Demonstrations run locally; sample forms do not send data. Its README
-documents the class names and tokens that the React pages reuse.
+- **Theme & tokens:** `design/cozy-wabi/tokens.css` defines the Cozy Wabi
+  palette (`--paper`, `--paper-light`, `--ink`, `--espresso`, `--moss-dark`,
+  `--clay`, `--walnut`, `--amber`, `--butter`, `--blue-dusk`), radii, and
+  shadows. `frontend/src/design/commons-theme.css` maps those tokens onto shadcn
+  semantic roles under `.commons-theme` (supporting both light and dark modes).
+- **Primitives:** Shared components in `frontend/src/components/ui/` combine
+  shadcn Tailwind/CVA styling with `@ui-sdk/react` behaviors (`Button`, `Input`,
+  `Textarea`, `Field`, `Select`, `Checkbox`, `Switch`, `RadioGroup`, `Tabs`,
+  `SegmentedControl`, `Toggle`, `Dialog`, `AlertDialog`, `Collapsible`,
+  `ToastViewport`, `Card`, `Badge`, `Skeleton`).
+- **Agent-ready & WebMCP:** `registerPageAgent()` (`frontend/src/components/ui/agent.js`)
+  exposes `snapshot`, `query`, and `act` via `@ui-sdk/react/agent`, while domain
+  tools are registered with `useWebMCP` (`use-webmcp-tool`). Mark personal fields
+  with `data-agent-secret` and destructive confirmations with
+  `data-agent-confirm`.
+
+The `cozy-wabi/` folder retains `components.html`, `components.css`, and
+`components.js` as a static reference alongside the React library.
 
 The Dice links retain `/dice` for eventual app integration. The standalone static
 preview server does not host that app route. Room activity and sample records
