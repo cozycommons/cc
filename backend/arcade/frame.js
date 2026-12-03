@@ -44,6 +44,11 @@ const bindInput = ({targets, keys, buttons}) => {
       press(type, action, event.repeat);
     }, true);
   }
+  // A key released while another window has focus never reports its keyup here.
+  // Release held actions on blur, or the stuck count swallows every later press.
+  addEventListener('blur', () => {
+    for (const action of Object.keys(held)) if (held[action] > 0) {held[action] = 1; press('keyup', action);}
+  });
   if (!Object.keys(buttons).length || !navigator.getGamepads) return;
   // The left stick doubles as the d-pad (standard buttons 12-15).
   const stick = (pad, axis, sign) => sign * (pad.axes[axis] || 0) > 0.5;
