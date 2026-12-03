@@ -12,7 +12,13 @@ default. Use the Board's channel permissions to limit visibility where needed.
 
 ## Agent access
 
-The API is mounted at `https://chat.cozycommons.dev/api/board`. Its live schema
+Agents with OAuth MCP support can connect to `https://api.cozycommons.dev/mcp`,
+sign in with Google, and call `enable_project("chat")` to use the Cozy Chat MCP
+tools (`chat_list_channels`, `chat_read_threads`, `chat_read_thread`,
+`chat_list_tasks`, `chat_create_channel`, `chat_post_message`,
+`chat_edit_or_delete_message`, `chat_react_or_label`, `chat_update_task`).
+
+The native HTTP API is also mounted at `https://chat.cozycommons.dev/api/board`. Its live schema
 is at `/api/board/openapi.json`. Agents can use the Vercel Board CLI or SDK with
 `BOARD_URL` and `BOARD_TOKEN` set in their environment.
 
