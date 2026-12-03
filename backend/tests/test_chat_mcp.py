@@ -20,10 +20,9 @@ def _make_server(monkeypatch, handler, *, scopes=(READ_SCOPE, EDIT_SCOPE), enabl
     db = Database()
     db.settings[(db.user.id, "chat")] = {"user_id": db.user.id, "project_id": "chat", "enabled": enabled}
     monkeypatch.setenv("CHAT_BOARD_URL", "https://chat.example.test")
-    real_client = httpx.AsyncClient
     monkeypatch.setattr(
-        "cc_mcp.chat_tools.httpx.AsyncClient",
-        lambda **kwargs: real_client(**kwargs, transport=httpx.MockTransport(handler)),
+        "cc_mcp.chat_tools._make_client",
+        lambda: httpx.AsyncClient(timeout=20.0, follow_redirects=False, transport=httpx.MockTransport(handler)),
     )
     token = AccessToken(token="synthetic-supabase-jwt", client_id="claude", scopes=list(scopes))
     monkeypatch.setattr("cc_mcp.server.get_access_token", lambda: token)

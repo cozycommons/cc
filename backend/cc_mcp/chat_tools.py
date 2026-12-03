@@ -82,6 +82,16 @@ def _board_error(response: httpx.Response) -> str | None:
     return None
 
 
+_AsyncClient = httpx.AsyncClient
+
+
+def _make_client(*, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
+    kwargs: dict[str, object] = {"timeout": 20.0, "follow_redirects": False}
+    if transport is not None:
+        kwargs["transport"] = transport
+    return _AsyncClient(**kwargs)
+
+
 async def board_request(
     token: str,
     method: str,
@@ -103,7 +113,7 @@ async def board_request(
             qs = "?" + urlencode(filtered)
 
     try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+        async with _make_client() as client:
             response = await client.request(
                 method,
                 board_api_url() + path + qs,

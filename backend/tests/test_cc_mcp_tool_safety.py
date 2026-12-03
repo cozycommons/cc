@@ -106,15 +106,13 @@ def apps_foreign(db, monkeypatch):
 
 def chat_foreign(_db, monkeypatch):
     import httpx
+    from cc_mcp import chat_tools
 
     def refuse(request):
         return httpx.Response(403, json={'error': {'code': 'forbidden', 'message': 'This account does not have access to Cozy Chat.'}})
 
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        'cc_mcp.chat_tools.httpx.AsyncClient',
-        lambda **kwargs: real_client(**kwargs, transport=httpx.MockTransport(refuse)),
-    )
+    orig = chat_tools._make_client
+    monkeypatch.setattr('cc_mcp.chat_tools._make_client', lambda: orig(transport=httpx.MockTransport(refuse)))
     return {
         'chat_read_thread': {'message_id': 'msg-foreign'},
         'chat_edit_or_delete_message': {'message_id': 'msg-foreign', 'revision': 1, 'action': 'edit', 'text': 'hi'},
