@@ -34,4 +34,12 @@ it('delivers key releases immediately for native and remapped keys', async () =>
   seen.length = 0;
   key('keydown', 'KeyJ', 74); key('keyup', 'KeyJ', 74);
   expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
+
+  // Holding J while focus leaves: the game gets the release, and J works afterwards.
+  seen.length = 0;
+  key('keydown', 'KeyJ', 74);
+  window.dispatchEvent(new Event('blur'));
+  key('keydown', 'KeyJ', 74); key('keyup', 'KeyJ', 74);
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37],
+    ['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
 });
