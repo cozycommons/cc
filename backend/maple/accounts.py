@@ -14,6 +14,7 @@ can never read or write another person's rows.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 
 
@@ -56,26 +57,19 @@ def create_account(supabase, label=None) -> dict:
 def get_account_by_token(supabase, token: str) -> dict:
     """Resolve a bearer token to {"id", "label"}.
 
-    Raises AccountError when the token is unknown. The lookup filters on
-    the hash in the database: an unfiltered read stops at PostgREST's row
-    cap, so tokens past the first page would 401. Equality on a sha256 of
-    a 256-bit token leaks nothing useful through timing. Callers must pass
-    an uncached Supabase client: a retired token has to stop working on
-    the next request (docs/security.md).
+    Raises AccountError when the token is unknown. Uses a constant-time
+    comparison on the hash. Callers must pass an uncached Supabase client:
+    a retired token has to stop working on the next request
+    (docs/security.md).
     """
     if not token or not token.startswith("ccm_"):
         raise AccountError("invalid token")
-    rows = (
-        supabase.table("maple_accounts")
-        .select("id,label")
-        .eq("token_hash", hash_token(token))
-        .limit(1)
-        .execute()
-        .data
-    )
-    if not rows:
-        raise AccountError("unknown token")
-    return {"id": rows[0]["id"], "label": rows[0].get("label")}
+    wanted = hash_token(token)
+    res = supabase.table("maple_accounts").select("id,label,token_hash").execute()
+    for row in res.data or []:
+        if hmac.compare_digest(str(row.get("token_hash") or ""), wanted):
+            return {"id": row["id"], "label": row.get("label")}
+    raise AccountError("unknown token")
 
 
 def delete_account(supabase, account_id) -> str:

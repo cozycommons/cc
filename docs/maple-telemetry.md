@@ -8,8 +8,8 @@ second producer on the same account model.
 
 ## Layout
 
-- `backend/maple/` — accounts (tokens), run logic, REST routes.
-- Routes under `/telemetry`. There is no MCP server: see Reads.
+- `backend/maple/` — accounts (tokens), run logic, REST routes, MCP server.
+- Routes under `/telemetry`; MCP at `/telemetry/mcp` (streamable HTTP).
 - `clients/maple-shipper/` — the stdlib-only Python shipper that runs on
   the player's Mac (launchd agent) and POSTs log lines as they change.
   It lives in this repo so ingest-contract changes land atomically with
@@ -40,9 +40,7 @@ sha256 over that key, computed identically by the shipper
 (`clients/maple-shipper/shipper.py`) and the backend
 (`backend/maple/logic.py`). Entries keep growing while a player stays on
 a map, so ingest **upserts** on `(user_id, run_id)`: re-posting a line
-replaces its totals instead of duplicating it. An account holds at most 20,000 runs;
-once full, every ingest gets 409, including re-posts of existing lines, and
-the shipper keeps retrying them. Rows are validated
+replaces its totals instead of duplicating it. Rows are validated
 independently; the response is `{"accepted": [run_id...], "rejected":
 [{"index", "error"}...]}` and batches cap at 500.
 
@@ -57,13 +55,9 @@ cost was counted).
 - `GET /telemetry/exp/runs?limit=&map=&level=` — runs, newest first.
 - `GET /telemetry/exp/maps?level=` — per-map aggregates (best and
   time-weighted average EXP/hr), best first.
-
-Agent access is not offered yet. A tool that takes the `ccm_` token as a
-parameter puts it in stored agent transcripts, and the same token can
-ingest and delete the account (`docs/security.md`, Credentials), so the
-`/telemetry/mcp` server was removed. Agent reads belong on `/mcp`
-(`backend/cc_mcp`) once a telemetry account is linked to a Commons user
-through `owner_user_id`.
+- MCP tools (`api_token` per call, the legacy per-project pattern):
+  `get_me`, `get_recent_exp_runs`, `get_exp_runs_by_map`,
+  `get_best_exp_rates`.
 
 ## Shipper behavior
 

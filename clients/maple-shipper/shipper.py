@@ -3,7 +3,8 @@
 
 Watches the Maple Classic EXP Overlay's log file (exp_log.json) and POSTs
 new or changed log lines to the Cozy Commons backend
-(POST /telemetry/ingest/exp-runs), where they are read back over /telemetry.
+(POST /telemetry/ingest/exp-runs), where Muse can read them back over
+/telemetry and /telemetry/mcp.
 
 Design:
 - Stdlib only. No dependency on the overlay's code — the only contract is

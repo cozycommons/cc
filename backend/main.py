@@ -22,6 +22,7 @@ from resy.mcp_server import mcp as resy_mcp
 from resy.routes import router as resy_router
 from espn.mcp_server import mcp as espn_mcp
 from espn.routes import router as espn_router
+from maple.mcp_server import mcp as maple_mcp
 from maple.routes import router as maple_router
 from espn.public_compression import PublicPredictionsCompression
 from floor_planner.routes import router as floor_planner_router
@@ -179,6 +180,7 @@ app.mount("/resy/mcp", resy_mcp.streamable_http_app())
 app.include_router(espn_router, prefix="/espn")
 app.mount("/espn/mcp", espn_mcp.streamable_http_app())
 app.include_router(maple_router, prefix="/telemetry")
+app.mount("/telemetry/mcp", maple_mcp.streamable_http_app())
 
 app.state.mcp_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 app.state.arcade_packages = PackageStore(app.state.mcp_supabase)

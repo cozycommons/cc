@@ -104,8 +104,6 @@ def ingest_exp_runs(
     runs = body.get("runs") if isinstance(body, dict) else None
     try:
         return logic.ingest_runs(_supabase(request), account["id"], runs)
-    except logic.AccountFull:
-        raise HTTPException(status_code=409, detail="this account holds the most runs allowed")
     except RunError as e:
         # Batch-level validation only (per-row errors ride in the 200
         # body); the detail stays fixed so no exception text leaks.

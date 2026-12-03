@@ -10,9 +10,8 @@ import itertools
 
 
 class _Result:
-    def __init__(self, data, count=None):
+    def __init__(self, data):
         self.data = data
-        self.count = count
 
 
 class FakeTable:
@@ -43,7 +42,7 @@ class FakeTable:
         self._mode = "delete"
         return self
 
-    def select(self, *a, **kw):
+    def select(self, *a):
         self._mode = "select"
         return self
 
@@ -91,12 +90,11 @@ class FakeTable:
             self._store[:] = [r for r in self._store if r not in victims]
             return _Result(victims)
         rows = self._matched()
-        count = len(rows)
         for key, desc in reversed(self._orders):
             rows.sort(key=lambda r: (r.get(key) is None, r.get(key)), reverse=desc)
         if self._limit is not None:
             rows = rows[: self._limit]
-        return _Result(rows, count)
+        return _Result(rows)
 
 
 class FakeSupabase:
