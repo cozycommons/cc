@@ -83,6 +83,19 @@ def espn_foreign(db, _monkeypatch):
                                        'idempotency_key': 'approve-1', 'dry_run': False}}
 
 
+def arcade_foreign(db, monkeypatch):
+    # Another admin's staged upload: the caller, also an admin, cannot publish it.
+    from arcade import agent_tools
+    from arcade.package_store import PackageStore
+    from tests.test_arcade_agent_tools import Client
+    client = Client()
+    other = str(uuid4())
+    client.objects[f'uploads/{other}/{"c" * 32}.tar.gz'] = b'theirs'
+    monkeypatch.setattr(agent_tools, 'store_for', lambda _client: PackageStore(client))
+    monkeypatch.setattr(agent_tools, 'user_role', lambda _client, _user: 'admin')
+    return {'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64, 'dry_run': False}}
+
+
 ESPN_APPROVE = {'kind': 'roster_edit', 'proposal_id': str(uuid4()), 'idempotency_key': 'approve-1'}
 ESPN_PROPOSE = {'kind': 'roster_edit', 'add_player_id': espn_fakes.FREE_AGENT, 'drop_player_id': espn_fakes.DROP}
 
@@ -164,6 +177,14 @@ FIXTURES = {
                          'disable_project': {'project_id': 'trips'}},
         no_resource={name: 'acts only on the signed-in user' for name in
                      ('whoami', 'list_projects', 'enable_project', 'disable_project')}),
+    'arcade': Fixture(
+        args=lambda db: {'arcade_versions': {}, 'arcade_begin_upload': {},
+                         'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
+                         'arcade_activate': {'digest': 'd' * 64}},
+        foreign=arcade_foreign, foreign_error='No uploaded archive',
+        no_resource={'arcade_versions': 'one shared catalog, readable only by verified admins',
+                     'arcade_begin_upload': 'creates an upload under the caller’s own prefix',
+                     'arcade_activate': 'versions are shared; only verified admins may switch them'}),
     'trips': Fixture(
         args=lambda db: {'get_trip_overview': {'trip_id': db.row['id']}, 'add_expense': expense_args(db),
                          'record_repayment': repayment_args(db)},
