@@ -1,4 +1,7 @@
+@layer ui-sdk;
+
 @import "tailwindcss";
+@import "./design/shadcn-theme.css";
 
 html,
 body,
@@ -14,7 +17,7 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
-@theme {
+@theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

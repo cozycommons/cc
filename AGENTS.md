@@ -116,3 +116,12 @@ best-effort recommendation.
 
 Follow Jason's design preferences in `docs/crowdset/DESIGN.md`. That document also
 records the current Crowdset feature scope.
+
+For Cozy Commons React interfaces, use the Cozy Wabi theme (`.commons-theme` in
+`frontend/src/design/commons-theme.css`) with the shared shadcn + `@ui-sdk/react`
+primitives in `frontend/src/components/ui/`. Before building or changing UI with
+`@ui-sdk/react`, follow `.agents/skills/ui-sdk/SKILL.md` and read
+`frontend/node_modules/@ui-sdk/react/docs/llms.txt`. Register page agent tools
+with `registerPageAgent()` from `frontend/src/components/ui/agent.js` and custom
+WebMCP tools with `useWebMCP` from `use-webmcp-tool`; mark sensitive fields with
+`data-agent-secret` and destructive confirmations with `data-agent-confirm`.

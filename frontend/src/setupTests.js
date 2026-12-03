@@ -63,3 +63,28 @@ if (!Element.prototype.setPointerCapture) {
 if (!Element.prototype.releasePointerCapture) {
   Element.prototype.releasePointerCapture = () => {};
 }
+
+if (!Element.prototype.getAnimations) {
+  Element.prototype.getAnimations = () => [];
+}
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function () {};
+}
+
+if (!HTMLElement.prototype.hidePopover) {
+  HTMLElement.prototype.hidePopover = function () {};
+}
+
+if (!globalThis.CSS) {
+  globalThis.CSS = { supports: () => false };
+} else if (typeof globalThis.CSS.supports !== 'function') {
+  globalThis.CSS.supports = () => false;
+}
+
+if (typeof document !== 'undefined' && !document.getElementById('ui-sdk-jsdom-popover')) {
+  const style = document.createElement('style');
+  style.id = 'ui-sdk-jsdom-popover';
+  style.textContent = '[popover] { display: block !important }';
+  document.head.append(style);
+}

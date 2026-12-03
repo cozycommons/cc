@@ -1,272 +1,417 @@
-import DataShowcase from './DataShowcase.jsx';
-import SiteHeader from '../components/SiteHeader.jsx';
-import React from 'react';
-import { Link } from 'react-router-dom';
-import '../../../design/cozy-wabi/components.css';
+import React, { useEffect, useMemo, useRef, useState } from "react"
+import { ArrowRight, Bookmark, Check, Moon, Sun, Trash2 } from "lucide-react"
+import { Link } from "react-router-dom"
+import { useWebMCP } from "use-webmcp-tool"
 
-function useBodyClass(className) {
-  React.useEffect(() => {
-    document.body.classList.add(className);
-    return () => document.body.classList.remove(className);
-  }, [className]);
+import SiteHeader from "@/components/SiteHeader.jsx"
+import { registerPageAgent } from "@/components/ui/agent"
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control"
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs"
+import { createToaster, ToastViewport } from "@/components/ui/toast"
+import { Toggle } from "@/components/ui/toggle"
+import "./commons-theme.css"
+import DataShowcase from "./DataShowcase.jsx"
+import DesignForm from "./DesignForm.jsx"
+import Foundations, { COZY_WABI_PALETTE } from "./Foundations.jsx"
+
+const THEME_KEY = "cc-design-theme"
+
+const DESIGN_THEMES = [
+  { value: "light", label: "Light", Icon: Sun },
+  { value: "dark", label: "Dark", Icon: Moon },
+]
+
+function getInitialTheme() {
+  if (typeof window === "undefined") return "light"
+  try {
+    const stored = window.localStorage.getItem(THEME_KEY)
+    if (DESIGN_THEMES.some(({ value }) => value === stored)) return stored
+  } catch {
+    // Keep default theme when storage is unavailable.
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"
 }
 
-function Kicker({ children }) {
-  return <p className="cc-kicker"><span className="cc-kicker__dot" aria-hidden="true" /> {children}</p>;
-}
+function CoreDemo() {
+  const [saved, setSaved] = useState(false)
 
-function SectionHeading({ eyebrow, title, aside, id, compact = false }) {
   return (
-    <div className={`cc-section-heading${compact ? ' cc-section-heading--compact' : ''}`}>
-      <div>
-        <Kicker>{eyebrow}</Kicker>
-        <h2 className="cc-h2" id={id}>{title}</h2>
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[1fr_0.95fr]">
+      <div className="space-y-3">
+        <h4 className="text-sm font-semibold">Actions &amp; toggles</h4>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button onClick={() => setSaved(true)}>
+            Save note <ArrowRight aria-hidden="true" />
+          </Button>
+          <Button variant="secondary" onClick={() => setSaved(false)}>
+            Reset note
+          </Button>
+          <Button variant="outline" onClick={() => setSaved(true)}>
+            Secondary action
+          </Button>
+          <Toggle
+            aria-label="Bookmark note"
+            variant="ghost"
+            size="icon"
+            className="group"
+          >
+            <Bookmark className="group-data-pressed:fill-current" aria-hidden="true" />
+          </Toggle>
+        </div>
+        <p role="status" className="min-h-5 text-sm text-muted-foreground">
+          {saved ? "Note saved for this Cozy Wabi demo." : "The note has unsaved changes."}
+        </p>
       </div>
-      {aside && <p className="cc-section-heading__aside">{aside}</p>}
+
+      <div className="space-y-3">
+        <h4 className="text-sm font-semibold">Card &amp; status badges</h4>
+        <Card className="py-4">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4">
+            <div>
+              <p className="font-semibold text-foreground">Patio rematch ledger</p>
+              <p className="text-sm text-muted-foreground">Cozy Commons table</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge variant="default">
+                <Check className="size-3" aria-hidden="true" /> Ready
+              </Badge>
+              <Badge variant="secondary">Cozy Wabi</Badge>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     </div>
-  );
+  )
 }
 
-function DemoForm({ showToast }) {
-  const [errors, setErrors] = React.useState({});
-  const [status, setStatus] = React.useState('');
-  const nameRef = React.useRef(null);
-  const emailRef = React.useRef(null);
-  const kindRef = React.useRef(null);
-  const rememberRef = React.useRef(null);
+function FeedbackDemo({ toaster }) {
+  const triggerRef = useRef(null)
+  const [hasNote, setHasNote] = useState(true)
 
-  const submit = (event) => {
-    event.preventDefault();
-    const nextErrors = {};
-    const name = nameRef.current;
-    const email = emailRef.current;
-    const kind = kindRef.current;
-    const remember = rememberRef.current;
+  function restoreNote() {
+    setHasNote(true)
+    triggerRef.current?.focus()
+  }
 
-    if (!name.value.trim()) nextErrors.name = 'Add a name before continuing.';
-    if (!email.value.trim() || !email.validity.valid) nextErrors.email = 'Use an email like hello@example.com.';
-    if (!kind.value) nextErrors.kind = 'Choose one small record type.';
-    if (!remember.checked) nextErrors.remember = 'Check this before continuing.';
-
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) {
-      setStatus('A few small details need your attention.');
-      const firstInvalid = [name, email, kind, remember].find((control) => {
-        const field = control === remember ? 'remember' : control.name;
-        return nextErrors[field];
-      });
-      firstInvalid?.focus();
-      return;
-    }
-
-    setStatus('Confirmed locally — demo record ready; nothing was sent.');
-    showToast('Saved locally — nothing was sent.');
-  };
-
-  const clearError = (key) => {
-    if (!errors[key]) return;
-    setErrors((current) => {
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
-  };
+  function archiveNote() {
+    setHasNote(false)
+    toaster("Sample note archived", {
+      action: { label: "Undo", onAction: restoreNote },
+    })
+  }
 
   return (
-    <form className="cc-form" onSubmit={submit} noValidate>
-      <div className="cc-form__grid">
-        <div className={`cc-field${errors.name ? ' cc-field--error' : ''}`}>
-          <label className="cc-label" htmlFor="record-name">your name <span className="cc-field__required">required</span></label>
-          <input className="cc-input" id="record-name" name="name" type="text" autoComplete="name" required aria-invalid={Boolean(errors.name)} aria-describedby="record-name-help" ref={nameRef} onInput={() => clearError('name')} />
-          <p className="cc-help" id="record-name-help">A local sample player name.</p>
-          {errors.name && <p className="cc-field__error" role="alert">{errors.name}</p>}
-        </div>
-        <div className={`cc-field${errors.email ? ' cc-field--error' : ''}`}>
-          <label className="cc-label" htmlFor="record-email">email <span className="cc-field__required">required</span></label>
-          <input className="cc-input" id="record-email" name="email" type="email" autoComplete="email" required aria-invalid={Boolean(errors.email)} ref={emailRef} onInput={() => clearError('email')} />
-          {errors.email && <p className="cc-field__error" role="alert">{errors.email}</p>}
-        </div>
-        <div className="cc-field">
-          <label className="cc-label" htmlFor="record-search">search records</label>
-          <input className="cc-input" id="record-search" name="search" type="search" placeholder="e.g. patio rematch" />
-        </div>
-        <div className={`cc-field${errors.kind ? ' cc-field--error' : ''}`}>
-          <label className="cc-label" htmlFor="record-kind">record type <span className="cc-field__required">required</span></label>
-          <select className="cc-select" id="record-kind" name="kind" required aria-invalid={Boolean(errors.kind)} ref={kindRef} onChange={() => clearError('kind')}>
-            <option value="">Choose a type</option>
-            <option value="round">round</option>
-            <option value="rematch">rematch</option>
-            <option value="tournament">tiny tournament</option>
-          </select>
-          {errors.kind && <p className="cc-field__error" role="alert">{errors.kind}</p>}
-        </div>
-      </div>
+    <div className="grid max-w-xl gap-4">
+      <Card className="py-4">
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 px-4">
+          <div>
+            <p className="font-semibold text-foreground">Commons table note</p>
+            <p className="text-sm text-muted-foreground">
+              {hasNote ? "Active local draft" : "Archived locally"}
+            </p>
+          </div>
 
-      <div className="cc-field">
-        <label className="cc-label" htmlFor="record-note">field note</label>
-        <textarea className="cc-textarea" id="record-note" name="note" rows="4" placeholder="What is worth remembering?" />
-      </div>
+          <AlertDialog
+            onOpenChange={(open, details) => {
+              if (open && !hasNote) {
+                details.cancel()
+                restoreNote()
+              }
+            }}
+          >
+            <AlertDialogTrigger ref={triggerRef} variant="outline">
+              <Trash2 aria-hidden="true" />
+              {hasNote ? "Archive note" : "Restore note"}
+            </AlertDialogTrigger>
+            <AlertDialogBackdrop />
+            <AlertDialogContent>
+              <AlertDialogTitle>Archive this sample note?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This local draft moves to the archive. Destructive confirmations are guarded with{" "}
+                <code>data-agent-confirm</code> so agents ask a person first.
+              </AlertDialogDescription>
+              <div className="flex flex-wrap justify-end gap-2">
+                <AlertDialogClose variant="outline">Cancel</AlertDialogClose>
+                <AlertDialogClose
+                  variant="destructive"
+                  value="confirm"
+                  action={archiveNote}
+                  data-agent-confirm="Archive the sample Commons note."
+                >
+                  Move to archive
+                </AlertDialogClose>
+              </div>
+            </AlertDialogContent>
+          </AlertDialog>
+        </CardContent>
+      </Card>
 
-      <fieldset className="cc-fieldset">
-        <legend className="cc-label">record mood</legend>
-        <div className="cc-choice-row">
-          <label className="cc-choice"><input type="radio" name="mood" value="steady" defaultChecked /> steady</label>
-          <label className="cc-choice"><input type="radio" name="mood" value="lively" /> lively</label>
-          <label className="cc-choice"><input type="radio" name="mood" value="legendary" /> legendary</label>
-        </div>
-      </fieldset>
+      <div className="flex flex-wrap items-center gap-3">
+        <Dialog>
+          <DialogTrigger variant="outline">Open dialog</DialogTrigger>
+          <DialogBackdrop />
+          <DialogContent>
+            <DialogTitle>Local Cozy Wabi dialog</DialogTitle>
+            <DialogDescription>
+              Built with @ui-sdk/react/dialog and styled with Cozy Wabi paper shadows. Focus returns cleanly on close.
+            </DialogDescription>
+            <div className="flex justify-end gap-2">
+              <DialogClose variant="outline">Not now</DialogClose>
+              <DialogClose
+                variant="default"
+                onClick={() => toaster("Dialog confirmed locally.")}
+              >
+                Confirm
+              </DialogClose>
+            </div>
+          </DialogContent>
+        </Dialog>
 
-      <div className="cc-form__split">
-        <label className="cc-switch">
-          <input id="record-reminder" name="reminder" type="checkbox" role="switch" defaultChecked />
-          <span className="cc-switch__track" aria-hidden="true"><span className="cc-switch__thumb" /></span>
-          <span className="cc-label">keep a local reminder</span>
-        </label>
-        <div className="cc-range-field">
-          <label className="cc-label" htmlFor="record-warmth">paper warmth <output id="record-warmth-output" htmlFor="record-warmth">68%</output></label>
-          <input className="cc-range" id="record-warmth" name="warmth" type="range" min="0" max="100" defaultValue="68" />
-        </div>
+        <Button
+          variant="secondary"
+          onClick={() => toaster("Sample notification delivered", { type: "success" })}
+        >
+          Show toast
+        </Button>
       </div>
-
-      <label className={`cc-choice cc-choice--consent${errors.remember ? ' cc-field--error' : ''}`}>
-        <input id="record-remember" name="remember" type="checkbox" required ref={rememberRef} onChange={() => clearError('remember')} />
-        I understand this is demo data.
-      </label>
-      {errors.remember && <p className="cc-field__error" role="alert">{errors.remember}</p>}
-      <div className="cc-form__actions">
-        <button className="cc-button cc-button--primary" type="submit">Confirm locally <span aria-hidden="true">↗</span></button>
-        <p className={`cc-form__status${status.startsWith('Confirmed') ? ' is-success' : status ? ' is-error' : ''}`} role="status" aria-live="polite">{status}</p>
-      </div>
-    </form>
-  );
+    </div>
+  )
 }
+
+function NavigationDemo() {
+  return (
+    <Tabs defaultValue="lamp">
+      <TabsList aria-label="Commons views">
+        <TabsTab value="lamp">lamp</TabsTab>
+        <TabsTab value="records">records</TabsTab>
+        <TabsTab value="notes">notes</TabsTab>
+      </TabsList>
+      <TabsPanel value="lamp" className="rounded-xl border border-border bg-card p-4">
+        <p className="font-semibold text-foreground">Warm focal lighting</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          The lamp is a local pool of amber. Surfaces stay calm so active controls stand out naturally.
+        </p>
+      </TabsPanel>
+      <TabsPanel value="records" className="rounded-xl border border-border bg-card p-4">
+        <p className="font-semibold text-foreground">Shared table records</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Dice keeps the friendly arguments. Records stay legible with monospace counts and clear labels.
+        </p>
+      </TabsPanel>
+      <TabsPanel value="notes" className="rounded-xl border border-border bg-card p-4">
+        <p className="font-semibold text-foreground">Field notes</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Keyboard arrow keys switch tabs; agents can inspect and switch views directly via snapshot and act.
+        </p>
+      </TabsPanel>
+    </Tabs>
+  )
+}
+
+const CATEGORIES = [
+  {
+    value: "core",
+    label: "Core",
+    title: "Actions and status",
+    description: "Cozy Wabi button hierarchy, an icon toggle, badges, and a paper card.",
+    render: CoreDemo,
+    components: ["Button", "Toggle", "Badge", "Card"],
+  },
+  {
+    value: "forms",
+    label: "Forms",
+    title: "Local record form",
+    description: "Try submitting empty to see inline validation, or fill fields with agent secret protection.",
+    render: DesignForm,
+    components: ["Field", "Input", "Textarea", "Select", "RadioGroup", "Switch", "Checkbox"],
+  },
+  {
+    value: "feedback",
+    label: "Feedback",
+    title: "Confirm, dialog, and undo",
+    description: "Guarded confirmation dialog with data-agent-confirm, standard modal dialog, and toast notifications.",
+    render: FeedbackDemo,
+    components: ["AlertDialog", "Dialog", "ToastViewport"],
+  },
+  {
+    value: "navigation",
+    label: "Navigation",
+    title: "Commons views",
+    description: "Arrow keys move between tabs and Tab enters the active panel.",
+    render: NavigationDemo,
+    components: ["Tabs"],
+  },
+]
 
 export default function DesignIndex() {
-  const [menuOpen, setMenuOpen] = React.useState(false);
-  const [activeTab, setActiveTab] = React.useState('room');
-  const [toast, setToast] = React.useState(null);
-  const [dialogOpen, setDialogOpen] = React.useState(false);
-  const dialogRef = React.useRef(null);
-  const toastTimer = React.useRef(null);
-  useBodyClass('cc-components-body');
+  const [theme, setTheme] = useState(getInitialTheme)
+  const [toaster] = useState(() => createToaster())
 
-  const showToast = (message) => {
-    window.clearTimeout(toastTimer.current);
-    setToast(message);
-    toastTimer.current = window.setTimeout(() => setToast(null), 4200);
-  };
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_KEY, theme)
+    } catch {
+      // Keep in-memory selection when storage is unavailable.
+    }
+  }, [theme])
 
-  React.useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+  useEffect(() => registerPageAgent(), [])
+  useEffect(() => () => toaster.dismiss(), [toaster])
 
-  React.useEffect(() => {
-    if (dialogOpen) dialogRef.current?.querySelector('button')?.focus();
-  }, [dialogOpen]);
+  const catalogTool = useMemo(
+    () => ({
+      name: "list_commons_design_components",
+      description:
+        "List Cozy Commons (Cozy Wabi) design system components, palette tokens, and active theme.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+      execute: () => ({
+        theme,
+        palette: COZY_WABI_PALETTE.map(({ name, token, hex, role }) => ({
+          name,
+          token,
+          hex,
+          role,
+        })),
+        categories: CATEGORIES.map(({ label, components }) => ({ label, components })),
+      }),
+    }),
+    [theme]
+  )
 
-  const openDialog = () => {
-    const dialog = dialogRef.current;
-    if (typeof dialog?.showModal === 'function') dialog.showModal();
-    else dialog?.setAttribute('open', '');
-    setDialogOpen(true);
-  };
-
-  const closeDialog = () => {
-    const dialog = dialogRef.current;
-    if (typeof dialog?.close === 'function' && dialog.open) dialog.close();
-    else dialog?.removeAttribute('open');
-    setDialogOpen(false);
-  };
-
-  const tabs = [
-    { id: 'room', label: 'room notes', eyebrow: 'demo room', title: 'The lamp is a local pool of amber.', body: 'Nothing here claims to be live. It is a composed little room for seeing how a surface might feel.' },
-    { id: 'records', label: 'records', eyebrow: 'sample stats', title: 'Dice keeps the friendly arguments.', body: <>Demo record: patio rematch / 3 rounds / 2 players. The actual app lives at <Link className="cc-inline-link" to="/dice">/dice</Link>.</> },
-    { id: 'rituals', label: 'rituals', eyebrow: 'quiet ritual', title: 'Open, notice, leave a light on.', body: 'A tab is useful when the content changes but the place stays familiar.' },
-  ];
-  const activePanel = tabs.find((tab) => tab.id === activeTab) || tabs[0];
+  useWebMCP(catalogTool)
 
   return (
-    <div className="cc-page">
-      <SiteHeader>
-        <p className="cc-navbar__note">living system / no live data</p>
-        <button className="cc-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="cc-site-navigation" onClick={() => setMenuOpen((open) => !open)}>
-          <span className="cc-menu-toggle__label">{menuOpen ? 'close menu' : 'open menu'}</span>
-        </button>
-        <nav className={`cc-navbar__links${menuOpen ? '' : ' is-collapsed'}`} id="cc-site-navigation" aria-label="Component library navigation">
-          <Link to="/">homepage</Link>
-          <a href="#data-patterns">data & interaction</a>
-          <a href="#buttons">inventory</a>
-          <Link to="/dice">Dice ↗</Link>
-        </nav>
-      </SiteHeader>
+    <div className="commons-theme min-h-screen bg-background text-foreground" data-theme={theme}>
+      <SiteHeader />
 
-      <main>
-        <section className="cc-hero" aria-labelledby="library-title">
-          <div className="cc-hero__copy">
-            <Kicker>common room / reusable pieces</Kicker>
-            <h1 className="cc-display" id="library-title">Cozy Commons<br /><em>Design system.</em></h1>
-            <p className="cc-lead">Components, materials, and interaction patterns for the next project.</p>
-            <div className="cc-hero__actions"><a className="cc-button cc-button--primary" href="#buttons">Browse inventory <span aria-hidden="true">↘</span></a><Link className="cc-button cc-button--ghost" to="/">Back to the room</Link></div>
+      <main className="mx-auto max-w-5xl space-y-12 px-4 py-8 sm:px-6 md:py-12">
+        <header className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-8">
+          <div className="max-w-2xl space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="default">Cozy Wabi</Badge>
+              <Badge variant="muted">shadcn + Vercel UI SDK + WebMCP</Badge>
+            </div>
+            <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">
+              Cozy Commons Design System
+            </h1>
+            <p className="text-base leading-relaxed text-muted-foreground">
+              Tactile paper-and-ink Cozy Wabi styling layered on shadcn semantic tokens and{" "}
+              <code className="text-sm text-foreground">@ui-sdk/react</code> behaviors—keyboard
+              accessible for people and directly operable by browser agents via WebMCP.
+            </p>
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-sm">
+              <a href="#components" className="font-semibold text-primary underline-offset-4 hover:underline">
+                Components
+              </a>
+              <a href="#data-patterns" className="font-semibold text-primary underline-offset-4 hover:underline">
+                Data patterns
+              </a>
+              <a href="#foundations" className="font-semibold text-primary underline-offset-4 hover:underline">
+                Foundations
+              </a>
+              <Link to="/" className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                Back to Commons
+              </Link>
+            </div>
           </div>
-        </section>
 
-        <div className="cc-inventory-bar" aria-label="Specimen inventory">
-          <span>01 actions</span><span>02 surfaces</span><span>03 type</span><span>04 controls</span><span>05 feedback</span><span>06 overlays</span>
-          <span className="cc-inventory-bar__palette">warm washi · iron glaze · burnt sienna · local amber</span>
-        </div>
+          <div className="space-y-1.5">
+            <p className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              Theme
+            </p>
+            <SegmentedControl
+              aria-label="Commons theme"
+              value={theme}
+              onValueChange={setTheme}
+            >
+              {DESIGN_THEMES.map(({ value, label, Icon }) => (
+                <SegmentedControlItem key={value} value={value}>
+                  <Icon className="size-4" aria-hidden="true" />
+                  <span>{label}</span>
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          </div>
+        </header>
+
+        <section id="components" aria-labelledby="components-title" className="space-y-5">
+          <div className="space-y-1">
+            <p className="font-mono text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+              Interactive primitives
+            </p>
+            <h2 id="components-title" className="text-3xl font-semibold tracking-tight">
+              Components
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Every control below is a shared primitive in{" "}
+              <code className="text-xs text-foreground">frontend/src/components/ui/</code> backed by{" "}
+              <code className="text-xs text-foreground">@ui-sdk/react</code>.
+            </p>
+          </div>
+
+          <Tabs defaultValue="core" className="rounded-2xl border border-border bg-card shadow-xs">
+            <TabsList
+              aria-label="Component categories"
+              className="w-full justify-start rounded-none rounded-t-2xl border-0 border-b border-border bg-card px-4 py-2.5"
+            >
+              {CATEGORIES.map(({ value, label }) => (
+                <TabsTab
+                  key={value}
+                  value={value}
+                  className="data-selected:bg-muted data-selected:shadow-none"
+                >
+                  {label}
+                </TabsTab>
+              ))}
+            </TabsList>
+
+            {CATEGORIES.map(({ value, title, description, render: Demo }) => (
+              <TabsPanel
+                key={value}
+                value={value}
+                keepMounted
+                className="mt-0 rounded-b-2xl bg-background/50 p-5 sm:p-6"
+              >
+                <div className="grid min-w-0 gap-6 md:grid-cols-[minmax(11rem,0.28fr)_minmax(0,0.72fr)]">
+                  <div className="min-w-0 space-y-1.5">
+                    <h3 className="text-xl font-semibold">{title}</h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
+                  </div>
+                  <Demo toaster={toaster} />
+                </div>
+              </TabsPanel>
+            ))}
+          </Tabs>
+        </section>
 
         <DataShowcase />
 
-        <section className="cc-section" id="buttons" aria-labelledby="buttons-title">
-          <SectionHeading compact eyebrow="01 / actions" id="buttons-title" title={<>Raised keys<br /><em>with a soft landing.</em></>} aside={<>Hover, focus, press,<br />disabled, and loading.</>} />
-          <div className="cc-plate cc-action-plate"><div className="cc-button-row" aria-label="Button variants"><button className="cc-button cc-button--primary" type="button" onClick={() => showToast('Primary action acknowledged.')}>Primary</button><button className="cc-button cc-button--secondary" type="button" onClick={() => showToast('Secondary action acknowledged.')}>Secondary</button><button className="cc-button cc-button--ghost" type="button">Ghost</button><button className="cc-button cc-button--destructive" type="button">Destructive</button><button className="cc-button cc-button--secondary cc-button--icon" type="button" aria-label="Add a sample record" title="Add a sample record" onClick={() => showToast('Add record is local.')}>+</button><button className="cc-button cc-button--primary cc-button--small" type="button">Small</button><button className="cc-button cc-button--secondary cc-button--active" type="button" aria-pressed="true">Active</button><button className="cc-button cc-button--primary" type="button" disabled>Disabled</button><button className="cc-button cc-button--primary cc-button--loading" type="button" aria-busy="true" disabled><span className="cc-spinner" aria-hidden="true" />Loading</button></div><p className="cc-caption">Every action keeps a 44px minimum target. The pressed sample is a static state; the loading sample is intentionally local.</p></div>
-        </section>
-
-        <section className="cc-section" id="cards" aria-labelledby="cards-title">
-          <SectionHeading compact eyebrow="02 / surfaces" id="cards-title" title={<>Four ways to<br /><em>hold a thought.</em></>} aside={<>Different materials,<br />different jobs.</>} />
-          <div className="cc-card-grid">
-            <article className="cc-card cc-card--elevated"><p className="cc-label">elevated card</p><h3 className="cc-h3">A little lift</h3><p className="cc-body">For an item that needs to sit forward from the page.</p><span className="cc-card__rule" aria-hidden="true" /><span className="cc-caption">paper / low shadow</span></article>
-            <article className="cc-card cc-card--inset"><p className="cc-label">inset card</p><h3 className="cc-h3">A quiet well</h3><p className="cc-body">For grouped settings and details that belong together.</p><span className="cc-card__rule" aria-hidden="true" /><span className="cc-caption">recessed / close at hand</span></article>
-            <button className="cc-card cc-card--interactive" type="button" onClick={() => showToast('Interactive card acknowledged.')}><span className="cc-label">interactive card</span><span className="cc-h3">Touch the edge</span><span className="cc-body">A card can carry a whole action when the affordance is clear.</span><span className="cc-card__arrow" aria-hidden="true">↗</span></button>
-            <Link className="cc-card cc-card--project" to="/dice" aria-label="Open Dice beer die records and stats"><span className="cc-badge cc-badge--accent">live route</span><span className="cc-card__project-icon" aria-hidden="true"><span>1</span></span><span className="cc-label">project card / 01</span><span className="cc-h3">Dice</span><span className="cc-body">Beer die records, rivalries, and stats worth arguing about.</span><span className="cc-caption">open / sample records</span></Link>
-          </div>
-          <p className="cc-note"><span className="cc-badge cc-badge--demo">route note</span> The Dice card opens the working app at <code>/dice</code>.</p>
-        </section>
-
-        <section className="cc-section cc-section--type" id="typography" aria-labelledby="typography-title">
-          <SectionHeading compact eyebrow="03 / typography" id="typography-title" title={<>A modest voice<br /><em>with room to breathe.</em></>} aside={<>Editorial serif for feeling.<br />Ledger type for finding.</>} />
-          <div className="cc-plate cc-type-grid"><article className="cc-type-specimen cc-type-specimen--wide"><p className="cc-label">display</p><p className="cc-display">Leave a little<br /><em>space for wonder.</em></p></article><article className="cc-type-specimen"><p className="cc-label">h1 / h2 / h3</p><p className="cc-h1">A generous title</p><p className="cc-h2">A section title</p><p className="cc-h3">A useful subheading</p></article><article className="cc-type-specimen"><p className="cc-label">body / lead</p><p className="cc-body">The body style keeps longer notes calm, clear, and close to the paper.</p><p className="cc-lead">Lead copy can open a small door into the next thing.</p></article><article className="cc-type-specimen"><p className="cc-label">caption / label / mono</p><p className="cc-caption">a caption for the quiet detail</p><p className="cc-label">small practical label</p><p className="cc-mono">DEMO / SAMPLE RECORD / 08:42</p></article></div>
-        </section>
-
-        <section className="cc-section" id="controls" aria-labelledby="controls-title">
-          <SectionHeading eyebrow="04 / controls" id="controls-title" title={<>Recessed wells<br /><em>for making a mark.</em></>} aside={<>Native controls first.<br />Clear labels always.</>} />
-          <div className="cc-controls-layout"><article className="cc-plate cc-form-plate"><div className="cc-panel-heading"><p className="cc-label">interactive demonstration</p><h3 className="cc-h3">Add a sample beer die record</h3><p className="cc-body">This form validates and confirms locally. Nothing leaves the page.</p></div><DemoForm showToast={showToast} /></article><aside className="cc-plate cc-control-rail" aria-labelledby="control-states-title"><div className="cc-panel-heading"><p className="cc-label">control states</p><h3 className="cc-h3" id="control-states-title">A clear error is kind.</h3></div><div className="cc-field cc-field--error"><label className="cc-label" htmlFor="error-email">email / error specimen</label><input className="cc-input" id="error-email" type="email" defaultValue="not-an-email" aria-invalid="true" aria-describedby="error-email-message" /><p className="cc-field__error" id="error-email-message" role="alert">Use an email like hello@example.com.</p></div><div className="cc-control-rail__rule" aria-hidden="true" /><div className="cc-field"><label className="cc-label" htmlFor="native-select">native select</label><select className="cc-select" id="native-select"><option>one small choice</option><option>another small choice</option></select></div><div className="cc-choice-row cc-choice-row--stacked"><label className="cc-choice"><input type="checkbox" defaultChecked /> checkbox / selected</label><label className="cc-choice"><input type="radio" name="state-radio" defaultChecked /> radio / selected</label><label className="cc-choice cc-choice--muted"><input type="checkbox" disabled /> disabled native control</label></div></aside></div>
-        </section>
-
-        <section className="cc-section" id="tabs" aria-labelledby="tabs-title">
-          <SectionHeading compact eyebrow="05 / segmented views" id="tabs-title" title={<>Three small views<br /><em>of the same shelf.</em></>} aside={<>Use the tabs.<br />The room stays familiar.</>} />
-          <div className="cc-tabs cc-plate"><div className="cc-segmented" role="tablist" aria-label="Demo shelf views">{tabs.map((tab) => <button key={tab.id} className="cc-segmented__item" id={`tab-${tab.id}`} type="button" role="tab" aria-controls={`panel-${tab.id}`} aria-selected={activeTab === tab.id} onClick={() => setActiveTab(tab.id)}>{tab.label}</button>)}</div><section className="cc-tabs__panel" id={`panel-${activePanel.id}`} role="tabpanel" aria-labelledby={`tab-${activePanel.id}`} tabIndex="0"><p className="cc-label">{activePanel.eyebrow}</p><h3 className="cc-h3">{activePanel.title}</h3><p className="cc-body">{activePanel.body}</p></section></div>
-        </section>
-
-        <section className="cc-section" id="feedback" aria-labelledby="feedback-title">
-          <SectionHeading compact eyebrow="06 / feedback" id="feedback-title" title={<>A few signals<br /><em>worth listening for.</em></>} />
-          <div className="cc-feedback-grid"><div className="cc-notice cc-notice--success" role="status"><span className="cc-notice__mark" aria-hidden="true">✓</span><div><strong>success notice</strong><p>Saved locally. The sample stays in this page.</p></div></div><div className="cc-notice cc-notice--error" role="alert"><span className="cc-notice__mark" aria-hidden="true">!</span><div><strong>error notice</strong><p>There is one small thing to fix before continuing.</p></div></div></div>
-          <div className="cc-metrics-grid"><article className="cc-card cc-card--inset"><p className="cc-label">badge set</p><div className="cc-badge-row"><span className="cc-badge cc-badge--accent">accent</span><span className="cc-badge cc-badge--soft">quiet</span><span className="cc-badge cc-badge--outline">outline</span><span className="cc-badge cc-badge--demo">demo</span></div></article><article className="cc-card cc-card--elevated"><p className="cc-label">avatar / sample circle</p><div className="cc-avatar-row"><span className="cc-avatar cc-avatar--clay" aria-label="Mina, demo player">M</span><span className="cc-avatar cc-avatar--moss" aria-label="Jo, demo player">J</span><span className="cc-avatar cc-avatar--walnut" aria-label="Kai, demo player">K</span><span className="cc-mono">3 demo players</span></div></article><article className="cc-card cc-card--elevated cc-progress-card"><div className="cc-progress-card__heading"><p className="cc-label">progress / sample stat</p><output htmlFor="shelf-progress">68%</output></div><progress id="shelf-progress" value="68" max="100" aria-label="Demo shelf completion">68%</progress><p className="cc-caption">demo shelf completion / not live activity</p></article></div>
-        </section>
-
-        <section className="cc-section" id="disclosure" aria-labelledby="disclosure-title">
-          <SectionHeading compact eyebrow="07 / disclosure" id="disclosure-title" title={<>Details can stay<br /><em>under a fold.</em></>} />
-          <div className="cc-accordion-stack"><details className="cc-accordion" open><summary>What does the inset surface mean?</summary><div className="cc-accordion__content"><p className="cc-body">Use it for a related group that is present but not asking to be noticed first. Its shadow falls inward, like a shallow ceramic well.</p></div></details><details className="cc-accordion"><summary>Why are the corners a little uneven?</summary><div className="cc-accordion__content"><p className="cc-body">The asymmetry is a material cue, not a usability tax. Borders, labels, and target sizes stay predictable even when the paper edge does not.</p></div></details><details className="cc-accordion"><summary>What happens without JavaScript?</summary><div className="cc-accordion__content"><p className="cc-body">The room link, navigation, native form controls, notices, and tab content remain available. The accordion remains native HTML.</p></div></details></div>
-        </section>
-
-        <section className="cc-section cc-overlay-section" id="overlays" aria-labelledby="overlays-title">
-          <SectionHeading compact eyebrow="08 / overlays" id="overlays-title" title={<>A small pause<br /><em>when it helps.</em></>} aside={<>Dialog closes by button<br />or Escape.</>} />
-          <div className="cc-overlay-actions cc-plate"><div><p className="cc-label">dialog</p><h3 className="cc-h3">Ask before the next step.</h3><p className="cc-body">The native dialog carries focus, backdrop, and Escape behavior.</p></div><div className="cc-button-row"><button className="cc-button cc-button--secondary" type="button" onClick={openDialog}>Open dialog</button><button className="cc-button cc-button--ghost" type="button" onClick={() => showToast('Toast shown — still on this page')}>Show a toast</button></div></div>
-        </section>
-
-        <dialog ref={dialogRef} className="cc-dialog" id="sample-dialog" aria-labelledby="sample-dialog-title" onClose={() => setDialogOpen(false)} onClick={(event) => { if (event.target === event.currentTarget) closeDialog(); }} onKeyDown={(event) => { if (event.key === 'Escape') closeDialog(); }}><div><button className="cc-dialog__close" type="button" aria-label="Close dialog" onClick={closeDialog}>×</button><Kicker>local confirmation</Kicker><h2 className="cc-h2" id="sample-dialog-title">Leave a light on?</h2><p className="cc-body">This is a native dialog demonstration. No record is created and no network request is made.</p><div className="cc-dialog__actions"><button className="cc-button cc-button--ghost" type="button" onClick={closeDialog}>Not now</button><button className="cc-button cc-button--primary" type="button" onClick={() => { closeDialog(); showToast('Dialog confirmed locally — no record was created.'); }}>Keep the note</button></div></div></dialog>
-        {toast && <div className="cc-toast" role="status" aria-live="polite"><span className="cc-toast__mark" aria-hidden="true">·</span><span>{toast}</span><button className="cc-toast__close" type="button" onClick={() => setToast(null)} aria-label="Dismiss toast">×</button></div>}
+        <Foundations />
       </main>
 
-      <footer className="cc-footer"><p className="cc-mono">cozy commons / common UI / chosen direction</p><div className="cc-footer__links"><Link to="/">return to homepage</Link><Link to="/dice">Dice app ↗</Link></div></footer>
+      <ToastViewport aria-label="Commons design notifications" toaster={toaster} />
     </div>
-  );
+  )
 }
