@@ -86,5 +86,8 @@ def test_tune_route(client):
     cook = {'thickness_mm': 51, 'start_c': 4, 'weight_g': 600, 'oven_c': oven.oven_c, 'readings': readings}
     out = client.post('/chefs/roast/tune', json={'cooks': [cook]}).json()
     assert out['h'] == pytest.approx(22.0, rel=0.05)
+    # A four-hour roast logs a reading a minute.
+    long = {**cook, 'readings': [[m, 4 + m / 10] for m in range(240)]}
+    assert client.post('/chefs/roast/tune', json={'cooks': [long]}).status_code == 200
     flat = {**cook, 'readings': [[10, 20], [20, 21], [30, 22]]}
     assert client.post('/chefs/roast/tune', json={'cooks': [flat]}).status_code == 422

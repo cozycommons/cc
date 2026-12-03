@@ -78,11 +78,12 @@ class OvenCook(BaseModel):
     weight_g: float | None = Field(None, ge=100, le=10000)
     oven_c: float = Field(ge=80, le=260)
     # (minutes in the oven, core C), oven time only: the sear and rest are not the oven's.
-    readings: list[tuple[float, float]] = Field(min_length=3, max_length=200)
+    # One a minute for up to 12 hours; the fit's cost is the oven solve, not the reading count.
+    readings: list[tuple[float, float]] = Field(min_length=3, max_length=720)
 
 
 class OvenHistory(BaseModel):
-    # One oven, one fan setting. Ten cooks of up to 200 readings bound the fit to seconds.
+    # One oven, one fan setting. Ten cooks bound the fit to seconds.
     cooks: list[OvenCook] = Field(min_length=1, max_length=10)
     fan: bool = False
     alpha: float | None = Field(None, ge=0.6, le=2.5)
