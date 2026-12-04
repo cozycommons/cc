@@ -79,6 +79,14 @@ export default function CozyWabiLanding() {
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
+            <Link className="cc-home-project" to="/chefs" aria-label="Open Cozy Chefs kitchen planners">
+              <span className="cc-home-project__icon" aria-hidden="true">🍳</span>
+              <div className="cc-home-project__body">
+                <h2>Cozy Chefs</h2>
+                <p>Oven roasts and reverse sears: when to pull, and the carryover.</p>
+              </div>
+              <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
+            </Link>
             <Link className="cc-home-project" to="/floor-planner" aria-label="Open Cozy Floor Planner">
               <span className="cc-home-project__icon" aria-hidden="true">⌑</span>
               <div className="cc-home-project__body">

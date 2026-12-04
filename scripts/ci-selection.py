@@ -9,8 +9,10 @@ import re
 import subprocess
 
 
-FRONTEND_PROJECTS = ("bikes", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide", "vital")
-BACKEND_PROJECTS = ("beli", "bikes", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips", "vital")
+FRONTEND_PROJECTS = ("bikes", "chefs", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide", "vital")
+BACKEND_PROJECTS = ("beli", "bikes", "chefs", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips", "vital")
+# A project whose suites also run when these projects change, because it imports them.
+DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
 JOBS = ("frontend-tests", "backend-tests", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "courtside", "board")
 SHARED_BACKEND_INPUTS = {
@@ -67,7 +69,7 @@ def select(paths, test_files):
             }:
                 board = True
             project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"frontend/src/{p}/", f"frontend/public/{p}/"))), None)
-            frontend.update({project} if project else FRONTEND_PROJECTS)
+            frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
         elif path.startswith("design/"):
             frontend.update(FRONTEND_PROJECTS)
             if path.startswith("design/cozy-wabi/"):
@@ -84,7 +86,7 @@ def select(paths, test_files):
                 apps = True
                 backend.update(BACKEND_PROJECTS)
             elif project:
-                backend.add(project)
+                backend.update({project, *DEPENDENTS.get(project, ())})
                 if path in {"backend/dice/routes.py", "backend/dice/repository.py", "backend/dice/schemas.py"}:
                     backend.add("trips")
             elif path.startswith(("backend/dice_", "backend/jobs/dice_", "backend/scripts/dice_")):
