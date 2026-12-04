@@ -3,17 +3,25 @@
 /chefs/roast plans a steak or roast in the oven (chefs.roast). A plan runs a
 few dozen heat solves, a fraction of a second, so inputs are rounded to steps a
 cook can measure and plans are cached per process, as /sousvide/plan does.
+
+/chefs/cooks keeps a signed-in cook's logged cooks (chefs.store), so every
+device tunes the same oven. Planning and tuning need no account.
 """
+import json
 from dataclasses import replace
+from datetime import datetime
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from commons_account.routes import current_user
 from sousvide import model
 
 from . import roast
+from .store import CookConflict, Store
 
 router = APIRouter()
 
@@ -103,3 +111,55 @@ def roast_tune(history: OvenHistory):
                      history.alpha)
         logs.append(roast.OvenLog(steak, cook.oven_c, cook.readings))
     return roast.fit_oven(logs, oven_h(history.fan, None))
+
+
+# What a cook's fit belongs to, e.g. oven:still or oven:fan.
+Equipment = Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_:-]{0,63}$')]
+
+
+class SavedCook(BaseModel):
+    """A finished cook as the page logged it. `setup` is the page's own form, kept as given."""
+    model_config = ConfigDict(extra='forbid')
+    id: UUID
+    technique: Literal['roast']
+    equipment: Equipment
+    started_at: datetime
+    setup: dict
+    # (minute, core C), at most one a minute for a day. The bounds also refuse NaN.
+    readings: list[tuple[Annotated[float, Field(ge=0, le=1440)], Annotated[float, Field(ge=-20, le=300)]]] = \
+        Field(max_length=1440)
+
+    @field_validator('setup')
+    @classmethod
+    def small(cls, setup: dict) -> dict:
+        if len(json.dumps(setup)) > 4000:  # the table allows 4096 bytes
+            raise ValueError('setup is too large')
+        return setup
+
+
+def store(request: Request) -> Store:
+    return Store(request.app.state.mcp_supabase)
+
+
+@router.get('/cooks')
+def list_cooks(equipment: Equipment, user=Depends(current_user), cooks=Depends(store)):
+    """The latest cooks on one piece of equipment, newest first."""
+    return cooks.latest(user.id, equipment)
+
+
+@router.put('/cooks/{cook_id}', status_code=204)
+def save_cook(cook_id: UUID, cook: SavedCook, user=Depends(current_user), cooks=Depends(store)):
+    if cook.id != cook_id:
+        raise HTTPException(422, 'The cook id in the path and the body differ.')
+    try:
+        cooks.save(user.id, cook.model_dump(mode='json'))
+    except CookConflict as error:
+        raise HTTPException(409, str(error)) from None
+    return Response(status_code=204)
+
+
+@router.delete('/cooks', status_code=204)
+def forget_cooks(equipment: Equipment, user=Depends(current_user), cooks=Depends(store)):
+    """Forgets every cook on one piece of equipment, which forgets its tuning."""
+    cooks.forget(user.id, equipment)
+    return Response(status_code=204)

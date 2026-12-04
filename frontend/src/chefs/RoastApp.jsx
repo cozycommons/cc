@@ -1,6 +1,8 @@
-import React, { Suspense, use, useDeferredValue, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, use, useDeferredValue, useEffect, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { getUrl } from '../api.js';
+import { useCommonsIdentity } from '../components/commonsIdentity.js';
+import { COOKS_KEY, forgetCooks, keepCook, load, ovenKey, save, syncCooks, uploadCook } from './cooks.js';
 import { Segmented, Stepper, fmtDepth, fmtF, fmtMinutes, shade, stepValue, toC, toF } from '../sousvide/SousVideApp.jsx';
 import { disconnect, offProbe, readProbe, subscribeProbe, canBluetooth, connectBluetooth, reconnectBluetooth } from '../sousvide/probe.js';
 import '../../../design/cozy-wabi/components.css';
@@ -12,9 +14,7 @@ import './chefs.css';
 // center; a thermometer left in logs the cook, and finished cooks tune this oven.
 const FORM_KEY = 'chefs.roast';
 const COOK_KEY = 'chefs.roast.cook';
-const COOKS_KEY = 'chefs.roast.cooks';
 const OVEN_KEY = 'chefs.roast.oven';
-const COOKS_KEPT = 10; // backend OvenHistory.cooks
 const MM_PER_IN = 25.4;
 const HOT_OVEN_C = 149; // 300°F: past this the planner's times run long (roast.WET_SURFACE_C)
 const G_PER_LB = 453.592;
@@ -32,13 +32,6 @@ const STARTS = [{ c: 4, name: 'Fridge' }, { c: 12, name: 'Out an hour' }];
 const DEFAULT = { method: 'reverse_sear', shape: 'slab', mm: 51, lb: 1.3, target: 54.5, ovenF: 250, fan: false, start: 4 };
 const SHAPE_DEFAULT = { slab: { mm: 51, lb: 1.3 }, cylinder: { mm: 127, lb: 6 } };
 const tile = (name, sub) => <><b>{name}</b>{sub && <small>{sub}</small>}</>;
-
-function load(key, fallback = null) {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
-}
-function save(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: this visit only */ }
-}
 
 export const queryOf = (form, ovenH) => new URLSearchParams({
   method: form.method, shape: form.shape, thickness_mm: String(Math.round(form.mm)), start_c: String(form.start),
@@ -97,8 +90,6 @@ export function addReading(f, now = Date.now()) {
   if (last && min - last[0] < 1) return;
   writeCook({ ...cook, readings: [...cook.readings, [min, Math.round(toC(f) * 10) / 10]] });
 }
-
-export const ovenKey = (fan) => (fan ? 'fan' : 'still');
 
 function Answer({ query, form, stale }) {
   const plan = use(planFor(query));
@@ -228,14 +219,15 @@ function Cooking({ cook, pullF, onEnd }) {
   );
 }
 
-function OvenTuning({ tuning, onForget }) {
-  if (!tuning) return null;
+function OvenTuning({ tuning, onForget, signedOut }) {
+  if (!tuning) return signedOut ? <p className="cc-help">Sign in to keep your cooks, and this oven’s tuning, on every device.</p> : null;
   const pct = Math.round((tuning.h / tuning.base - 1) * 100);
   return (
     <p className="cc-help ch-tuned">
       Tuned to this oven from {tuning.cooks} cook{tuning.cooks === 1 ? '' : 's'}: it heats
       {' '}{pct === 0 ? 'as the planner expected' : `${Math.abs(pct)}% ${pct > 0 ? 'faster' : 'slower'} than the planner’s default`}
-      {' '}(fits to {tuning.rms_c.toFixed(1)}°C). <button type="button" className="sv-link" onClick={onForget}>Forget</button>
+      {' '}(fits to {tuning.rms_c.toFixed(1)}°C).{signedOut ? ' Sign in to keep it on every device.' : ''}
+      {' '}<button type="button" className="sv-link" onClick={onForget}>Forget</button>
     </p>
   );
 }
@@ -244,6 +236,9 @@ export default function RoastApp() {
   const [form, setFormState] = useState(() => ({ ...DEFAULT, ...load(FORM_KEY, {}) }));
   const [ovens, setOvens] = useState(() => load(OVEN_KEY, {}));
   const [tuneError, setTuneError] = useState(null);
+  const [syncError, setSyncError] = useState(null);
+  const identity = useCommonsIdentity();
+  const userId = identity.user?.id;
   const cook = useSyncExternalStore(subscribeCook, readCook, noCook);
   const tuning = ovens[ovenKey(form.fan)] ?? null;
   const shown = useDeferredValue(form);
@@ -278,23 +273,43 @@ export default function RoastApp() {
     forgetPlans();
     saveOvens({ ...load(OVEN_KEY, {}), [ovenKey(fan)]: { h: body.h, base: body.default_h, rms_c: body.rms_c, cooks: body.cooks } });
   };
+  // Signing in merges this browser's cooks with the account's, both ways.
+  useEffect(() => {
+    if (!userId) return undefined;
+    let current = true;
+    syncCooks().then((changed) => {
+      if (!current) return;
+      setSyncError(null);
+      changed.forEach((fan) => retune(fan, load(COOKS_KEY, [])));
+    }, (error) => { if (current) setSyncError(error.message); });
+    return () => { current = false; };
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps -- once per account
   const endCook = (keep) => {
     disconnect();
     const ended = cookState;
     writeCook(null);
     if (!keep || !ended || ended.readings.length < 3) return;
-    const cooks = [...load(COOKS_KEY, []), { form: ended.form, startedAt: ended.startedAt, readings: ended.readings }]
-      .slice(-COOKS_KEPT);
-    save(COOKS_KEY, cooks);
-    retune(ended.form.fan, cooks);
+    const saved = keepCook({ form: ended.form, startedAt: ended.startedAt, readings: ended.readings });
+    retune(ended.form.fan, load(COOKS_KEY, []));
+    if (userId) {
+      uploadCook(saved).then(() => setSyncError(null),
+        (error) => setSyncError(`Saved on this device only: ${error.message}`));
+    }
   };
-  const forgetOven = () => { forgetPlans(); const next = { ...ovens }; delete next[ovenKey(form.fan)]; saveOvens(next); };
+  // Forgetting an oven forgets its cooks too, here and in the account, so no device refits it.
+  const forgetOven = () => {
+    const fan = form.fan;
+    forgetPlans();
+    save(COOKS_KEY, load(COOKS_KEY, []).filter((c) => c.form.fan !== fan));
+    const next = { ...ovens }; delete next[ovenKey(fan)]; saveOvens(next);
+    if (userId) forgetCooks(fan).catch((error) => setSyncError(error.message));
+  };
 
   const roastShape = form.shape === 'cylinder';
   const loading = <p className="cc-caption sv-loading" aria-busy="true">Working out the heat…</p>;
   return (
     <div className="sv-page ch-page">
-      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" onSignIn={null} />
+      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" />
       <main className="sv-main">
         <header className="sv-screen__head"><h1 className="cc-h1 sv-title">Oven roast</h1></header>
         {cook ? (
@@ -323,8 +338,9 @@ export default function RoastApp() {
                   items={OVENS_F[form.method].map((f) => ({ key: f, label: `${f}°F`, name: <b>{f}°F</b> }))} />
                 <Segmented label="Fan (convection)" items={[{ key: false, name: 'Off' }, { key: true, name: 'On' }]}
                   value={form.fan} onChange={set('fan')} />
-                <OvenTuning tuning={tuning} onForget={forgetOven} />
+                <OvenTuning tuning={tuning} onForget={forgetOven} signedOut={identity.status === 'signed-out'} />
                 {tuneError && <p className="cc-notice cc-notice--error" role="alert">{tuneError}</p>}
+                {syncError && <p className="cc-notice cc-notice--error" role="alert">{syncError}</p>}
               </div>
             </section>
             <PlanError query={query}>

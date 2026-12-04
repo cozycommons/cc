@@ -197,5 +197,5 @@ describe("Cozy Commons design system", () => {
     }
 
     expect(tools.size).toBe(0)
-  })
+  }, 15000) // About 5 s in the full CI suite; the default 5 s timeout made it flaky.
 })

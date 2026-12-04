@@ -59,6 +59,26 @@ because in an oven the surface, not the meat, sets the pace.
 Tuning fits the oven's pace. It can't fix the carryover, which depends on the
 model's surface plateau, not on `h`.
 
+### Saved cooks
+
+Cooks live in the browser first (`frontend/src/chefs/cooks.js`), so a cook
+logged signed out or offline is never lost. Signed in, each finished cook is
+also saved to the account, and signing in merges both ways: cooks only in this
+browser are uploaded (older ones get an id then), and cooks from another device
+are kept here. Whenever the merge changes an oven setting's cooks, the page
+refits that setting, so a phone and a laptop plan with the same oven.
+
+The table is `chefs_cooks` (migration `0099_dice_chefs.sql`): one row per cook,
+with the page's form as `setup` and the readings as a JSON array in the row.
+Readings come at most one a minute and are only ever read whole, so they don't
+get a table of their own. `equipment` (`oven:still`, `oven:fan`) is what a fit
+belongs to. Tunings aren't stored, because they follow from the latest ten
+cooks on the equipment. "Forget" deletes that equipment's cooks, here and in the
+account, so no device refits it. The browser makes each cook's id, so a retried
+save or a second import is harmless. An id that belongs to someone else's cook
+is refused. The table is server-only: RLS on, no grants to `anon` or
+`authenticated`, and the API reaches it with the service role.
+
 ## API
 
 - `GET /chefs/roast/plan`: `method` (`reverse_sear`, `roast`), `shape` (`slab`,
@@ -68,11 +88,17 @@ model's surface plateau, not on `h`.
 - `POST /chefs/roast/tune`: `{fan, alpha?, cooks: [{shape, thickness_mm,
   start_c, weight_g?, oven_c, readings: [[minute, core_c], ...]}]}`, which
   returns `h`.
+- Signed in (a Commons bearer token):
+  - `GET /chefs/cooks?equipment=oven:still` returns the latest ten cooks,
+    newest first.
+  - `PUT /chefs/cooks/{id}` saves `{id, technique, equipment, started_at, setup,
+    readings}` once. It returns 204, or 409 when the id belongs to someone
+    else's cook or the account already holds 1,000 cooks.
+  - `DELETE /chefs/cooks?equipment=...` forgets that equipment's cooks.
 
 ## Next
 
-- Saving cooks to a signed-in profile rather than the browser: the Chefs data
-  layer (a migration with cooks, readings and tunings tables), proposed
-  separately.
+- Sous vide cooks (`sousvide.cooks`) can join `chefs_cooks` with
+  `technique='sousvide'` and the bath as `equipment`, with no migration.
 - Microwave: the same solver with a heat source inside the outer 1 to 2 cm, a
   water-test wattage calibration, and standing time.
