@@ -32,7 +32,7 @@ from cc_mcp.registry import PROVIDERS as cc_mcp_providers
 from cc_mcp.mount import mount_agent_app
 from commons_account.routes import router as account_router
 from arcade.routes import router as arcade_router
-from arcade.package_store import PackageStore
+from arcade.package_store import shared_store
 from arcade.origin import PlayerOriginGuard, player_origin
 from arcade.rooms import RoomHub
 from runtime_policy import initialize_runtime_policy
@@ -185,7 +185,7 @@ app.include_router(maple_router, prefix="/telemetry")
 app.mount("/telemetry/mcp", maple_mcp.streamable_http_app())
 
 app.state.mcp_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.arcade_packages = PackageStore(app.state.mcp_supabase)
+app.state.arcade_packages = shared_store(app.state.mcp_supabase)
 # Live rooms stay off until configured; the relay assumes this single API process.
 app.state.arcade_rooms = RoomHub() if os.environ.get("ARCADE_ROOMS") == "on" else None
 cc_mcp_app = create_agent_app(app.state.mcp_supabase, providers=cc_mcp_providers)

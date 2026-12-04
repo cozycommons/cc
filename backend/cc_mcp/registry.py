@@ -1,5 +1,6 @@
 """Every provider served at /mcp. Add a project here; the safety tests cover it."""
 from app_runtime.agent_tools import provider as apps
+from arcade.agent_tools import provider as arcade
 from cc_mcp.chat_tools import provider as chat
 from cc_mcp.commons_tools import provider as commons
 from espn.agent_tools import provider as espn
@@ -9,4 +10,4 @@ from partiful.agent_tools import provider as partiful
 from resy.agent_tools import provider as resy
 from trips.agent_tools import provider as trips
 
-PROVIDERS = (commons, apps, chat, trips, floor_planner, beli, resy, partiful, espn)
+PROVIDERS = (commons, apps, chat, trips, floor_planner, arcade, beli, resy, partiful, espn)

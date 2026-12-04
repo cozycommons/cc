@@ -268,6 +268,15 @@ It archives a package directory reproducibly (sorted names, fixed metadata), so
 the same files always produce the same digest, and prints the version, its
 games and whether it was new. `--dry-run` prints only the archive size.
 
+Agents connected to the [Commons MCP](mcp/README.md) publish without a
+token: `arcade_begin_upload` returns a signed Storage URL for one PUT of the
+archive under the caller's own `uploads/<user>/` prefix, `arcade_publish`
+validates it (dry run by default) and then stores and activates it through the
+same `PackageStore.publish`, and `arcade_activate` rolls back to any published
+version. Every call requires a verified admin. A staged upload is removed when it
+is published or rejected, and the publisher's uploads older than three hours are
+swept on their next upload.
+
 A verified Commons admin can also use **Install game package** on `/arcade` to import
 the prepared `.tar.gz`. The server checks archive paths, expanded size, entry
 movie, player files and asset hashes before uploading it to private Storage.
