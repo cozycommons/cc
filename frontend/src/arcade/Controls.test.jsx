@@ -21,13 +21,16 @@ it('labels keys and standard gamepad buttons', () => {
   expect(buttonLabel(undefined)).toBe('—');
 });
 
-it('binds a clicked action to the next key and moves it off another action', () => {
+it('shows conflicts without moving a binding and lets the player choose a free key', () => {
   render(<Harness initial={{keys: {left: 'KeyJ', right: 'KeyL'}, pad: {}}}/>);
   fireEvent.click(screen.getByRole('button', {name: 'Extra key for Move right'}));
   expect(screen.getByRole('button', {name: 'Extra key for Move right'})).toHaveTextContent('Press a key…');
   fireEvent.keyDown(window, {code: 'KeyJ'});
-  expect(latest.keys).toEqual({right: 'KeyJ'});
-  expect(screen.getByLabelText('Keyboard preset').value).toBe('custom');
+  expect(latest.keys).toEqual({left: 'KeyJ', right: 'KeyL'});
+  expect(screen.getByRole('status')).toHaveTextContent('J is bound to Move left.');
+  fireEvent.click(screen.getByRole('button', {name: 'Extra key for Move right'}));
+  fireEvent.click(screen.getByRole('button', {name: 'KeyD'}));
+  expect(latest.keys).toEqual({left: 'KeyJ', right: 'KeyD'});
 });
 
 it('refuses a key the game already uses and clears with Escape', () => {

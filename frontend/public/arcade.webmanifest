@@ -1,0 +1,13 @@
+{
+  "id": "/arcade",
+  "name": "Cozy Arcade",
+  "short_name": "Arcade",
+  "start_url": "/arcade",
+  "scope": "/arcade",
+  "display": "standalone",
+  "background_color": "#191631",
+  "theme_color": "#191631",
+  "icons": [
+    {"src": "/arcade-icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any"}
+  ]
+}

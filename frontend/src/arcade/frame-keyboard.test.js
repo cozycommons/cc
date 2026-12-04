@@ -42,4 +42,19 @@ it('delivers key releases immediately for native and remapped keys', async () =>
   key('keydown', 'KeyJ', 74); key('keyup', 'KeyJ', 74);
   expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37],
     ['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
+
+  const touch = (action, down, origin = 'http://localhost:8080', source = window) => {
+    window.dispatchEvent(new MessageEvent('message', {origin, source, data: {type: 'arcade-touch', action, down}}));
+  };
+  seen.length = 0;
+  touch('left', true, 'https://wrong.example');
+  touch('left', true, 'http://localhost:8080', null);
+  touch('constructor', true);
+  touch('left', true);
+  touch('left', true); // One held touch, no artificial repeat.
+  key('keydown', 'KeyJ', 74);
+  touch('left', false); // The physical extra key still holds left.
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37]]);
+  key('keyup', 'KeyJ', 74);
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
 });

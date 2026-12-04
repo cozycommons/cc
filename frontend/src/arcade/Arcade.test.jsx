@@ -38,9 +38,8 @@ it('loads server settings and saves the selected handling values',async()=>{
 it('saves a WASD preset for this game with the profile',async()=>{
  render(<Arcade/>);
  fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
- const preset=await screen.findByLabelText('Keyboard preset');
- expect(preset.value).toBe('hhkb');
- fireEvent.change(preset,{target:{value:'wasd'}});
+ expect(await screen.findByRole('button',{name:'HHKB · J / K / L'})).toHaveAttribute('aria-pressed','true');
+ fireEvent.click(screen.getByRole('button',{name:'WASD'}));
  expect(screen.getByRole('button',{name:'Extra key for Move left'})).toHaveTextContent('A');
  fireEvent.click(screen.getByRole('button',{name:'Save settings'}));
  await screen.findByText('Saved');
@@ -71,6 +70,7 @@ it('lets a Commons admin import a package before enabling play',async()=>{
 it('keeps the board in front and opens settings in a drawer that Escape closes',async()=>{
  render(<Arcade/>);
  await screen.findByText('No runs yet.');
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Play'})).toBeEnabled());
  const toggle=await screen.findByRole('button',{name:'Settings'});
  expect(screen.getByRole('button',{name:'Play'})).toBeEnabled();
  expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
@@ -87,7 +87,7 @@ it('expands the stage without taking focus from the game',async()=>{
   render(<Arcade/>);
   fireEvent.click(await screen.findByRole('button',{name:'Play'}));
   const button=await screen.findByRole('button',{name:'Fullscreen'});
-  const stage=screen.getByTitle('Sprint game').parentElement;
+  const stage=screen.getByTitle('Sprint game').closest('.arcade-stage');
   stage.requestFullscreen=vi.fn(async()=>{});
   // fireEvent returns false when the handler prevented the default focus change.
   expect(fireEvent.mouseDown(button)).toBe(false);
@@ -180,4 +180,28 @@ it('picks a game from the catalog and launches that game with its own controls a
  await waitFor(()=>expect(screen.getByTitle('Battle game')).toBeInTheDocument());
  const launch=fetch.mock.calls.find(([url])=>url.endsWith('/sessions'));
  expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
+});
+
+it('enables touch only after the named player frame is ready and sends scoped actions', async()=>{
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.endsWith('/sessions')
+  ?{ok:true,json:async()=>({id:'launch-touch',frame:'https://play.example.test/arcade/frame',
+    input:{targets:{left:{code:'ArrowLeft'},hard:{code:'Space'}}}})}
+  :base(url,options));
+ render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ vi.spyOn(frame.contentWindow,'focus').mockImplementation(()=>{});
+ const message=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
+ fireEvent.click(await screen.findByRole('button',{name:'Touch controls'}));
+ const ready=(origin,source)=>fireEvent(window,new MessageEvent('message',{origin,source,data:{type:'arcade-input-ready'}}));
+ ready('https://other.example.test',frame.contentWindow);
+ ready('https://play.example.test',window);
+ expect(screen.queryByRole('group',{name:'On-screen controls'})).not.toBeInTheDocument();
+ ready('https://play.example.test',frame.contentWindow);
+ fireEvent.click(await screen.findByRole('button',{name:'Hard drop'}));
+ expect(message.mock.calls).toEqual([
+  [{type:'arcade-touch',action:'hard',down:true},'https://play.example.test'],
+  [{type:'arcade-touch',action:'hard',down:false},'https://play.example.test'],
+ ]);
 });
