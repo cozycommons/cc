@@ -701,6 +701,74 @@ def get_waivers(client, swid, scoreboard=None, run_anchor=None) -> dict:
             out["reasons"] = reasons
             drop_candidates.append(out)
 
+    # TEMP PROBE (lineup slate investigation, Dec 2026): map the two
+    # payload surfaces the lineup schedule gate has never observed —
+    # the UNSCOPED roster payload (``payload`` here) and the full
+    # league-kona feed (``raw_pool``) — for per-period projected
+    # splits, and sweep other league views for a
+    # proGamesByScoringPeriod block or a status.currentScoringPeriod.
+    # Notes-only; the lineup fix that follows removes this block.
+    # A probe error must never fail the report.
+    try:
+        from collections import Counter as _Counter
+
+        def _stat_dist(entries):
+            c = _Counter()
+            for e in entries or []:
+                if not isinstance(e, dict):
+                    continue
+                p = lineup._entry_player(e)
+                for s in p.get("stats") or []:
+                    if isinstance(s, dict):
+                        c[
+                            (
+                                s.get("scoringPeriodId"),
+                                s.get("statSplitTypeId"),
+                                s.get("statSourceId"),
+                            )
+                        ] += 1
+            return str(c.most_common(14))
+
+        roster_entries = []
+        for t in payload.get("teams") or []:
+            if isinstance(t, dict):
+                roster_entries.extend(
+                    ((t.get("roster") or {}).get("entries")) or []
+                )
+        notes.append("PROBE roster-base dist: " + _stat_dist(roster_entries))
+        notes.append(
+            "PROBE roster-base projected teams: "
+            f"cur={sorted(lineup._projected_teams_from_entries(roster_entries, current))} "
+            f"next={sorted(lineup._projected_teams_from_entries(roster_entries, current + 1))}"
+        )
+        notes.append("PROBE kona-full dist: " + _stat_dist(raw_pool))
+        notes.append(
+            "PROBE kona-full projected teams: "
+            f"cur={sorted(lineup._projected_teams_from_entries(raw_pool, current))} "
+            f"next={sorted(lineup._projected_teams_from_entries(raw_pool, current + 1))}"
+        )
+    except Exception as exc:  # probe only
+        notes.append(f"PROBE dist failed: {type(exc).__name__}: {exc}")
+    for _views in (
+        ["mSchedule"],
+        ["mMatchupScore"],
+        ["mStandings"],
+        ["mStatus"],
+        ["kona_player_info"],
+    ):
+        try:
+            _p = client.get_league(_views) or {}
+            _st = _p.get("status") or {}
+            notes.append(
+                f"PROBE views {_views}: keys={sorted(_p.keys())} "
+                f"block={'proGamesByScoringPeriod' in _p} "
+                f"currentScoringPeriod={_st.get('currentScoringPeriod')}"
+            )
+        except Exception as exc:  # probe only
+            notes.append(
+                f"PROBE views {_views} failed: {type(exc).__name__}: {exc}"
+            )
+
     return {
         "league_id": payload.get("id") or getattr(client, "league_id", None),
         "season": payload.get("seasonId") or getattr(client, "season", None),
