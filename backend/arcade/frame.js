@@ -15,61 +15,75 @@ let finished = false;
 const bindInput = ({targets, keys, buttons}) => {
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
   let player = null;
-  const held = {}; // action -> number of extra inputs holding it
+  const held = new Map(); // action -> set of physical, remapped, pad and touch sources
+  const native = new Map(Object.entries(targets).map(([action, key]) => [key.code, action]));
   const deepestFocus = () => {
     let element = document.activeElement;
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
     return element || document.body;
   };
-  const press = (type, action, repeat = false) => {
-    const target = targets[action];
-    if (!target) return;
-    if (!repeat) {
-      held[action] = Math.max(0, (held[action] || 0) + (type === 'keydown' ? 1 : -1));
-      // Another input still holds this action, or it was already down.
-      if (type === 'keyup' ? held[action] > 0 : held[action] > 1) return;
+  const transition = (type, action, source, repeat) => {
+    const sources = held.get(action);
+    if (type === 'keydown') {
+      if (repeat) return Boolean(sources?.has(source)); // A key held across blur cannot re-arm itself.
+      if (sources?.has(source)) return false;
+      if (sources) {
+        sources.add(source);
+        return false;
+      }
+      held.set(action, new Set([source]));
+      return true;
     }
+    if (!sources?.delete(source) || sources.size) return false;
+    held.delete(action);
+    return true;
+  };
+  const dispatch = (type, action, repeat = false) => {
+    const target = targets[action];
     const event = new KeyboardEvent(type, {code: target.code, key: target.key, bubbles: true,
       cancelable: true, composed: true, repeat});
     // KeyboardEvent ignores keyCode/which in its init dictionary; Flash games read them.
     for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => target.key_code});
     (gameTarget?.isConnected ? gameTarget : deepestFocus()).dispatchEvent(event);
   };
+  const press = (type, action, source, repeat = false) => {
+    if (transition(type, action, source, repeat)) dispatch(type, action, repeat);
+  };
   for (const type of ['keydown', 'keyup']) {
     addEventListener(type, event => {
       if (!event.isTrusted) return;
       gameTarget = event.composedPath()[0];
+      const source = 'key:' + event.code;
+      const direct = native.get(event.code);
+      if (direct && transition(type, direct, source, event.repeat)) return; // Keep the normal native fast path.
       const action = keys[event.code];
-      if (!action) return;
+      if (!direct && !action) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      press(type, action, event.repeat);
+      if (action) press(type, action, source, event.repeat);
     }, true);
   }
   // The parent sends actions, never raw DOM input or an arbitrary key code.
   // A held touch is one game keydown; the movie owns DAS/ARR timing.
-  const touchHeld = new Set();
   let touchReady = false;
   addEventListener('message', event => {
     const {type, action, down} = event.data || {};
     if (!touchReady || finished || event.source !== parent || event.origin !== commons ||
         type !== 'arcade-touch' || typeof action !== 'string' ||
-        typeof down !== 'boolean' || !Object.hasOwn(targets, action) ||
-        down === touchHeld.has(action)) return;
+        typeof down !== 'boolean' || !Object.hasOwn(targets, action)) return;
     if (down) {
       if (!document.hasFocus() || document.activeElement !== player) {
         player.focus({preventScroll: true});
         const target = deepestFocus();
         if (target !== document.body) gameTarget = target;
       }
-      touchHeld.add(action);
-    } else touchHeld.delete(action);
-    press(down ? 'keydown' : 'keyup', action);
+    }
+    press(down ? 'keydown' : 'keyup', action, 'touch:' + action);
   });
   // A key released while another window has focus never reports its keyup here.
   // Release held actions on blur, or the stuck count swallows every later press.
   addEventListener('blur', () => {
-    touchHeld.clear();
-    for (const action of Object.keys(held)) if (held[action] > 0) {held[action] = 1; press('keyup', action);}
+    for (const action of held.keys()) dispatch('keyup', action);
+    held.clear();
   });
   const enableTouch = host => {
     player = host;
@@ -94,8 +108,8 @@ const bindInput = ({targets, keys, buttons}) => {
       const isDown = pressed(pad);
       for (const button of Object.keys(buttons)) if (isDown(Number(button))) now.add(pad.index + ':' + button);
     }
-    for (const id of now) if (!down.has(id)) press('keydown', buttons[id.split(':')[1]]);
-    for (const id of down) if (!now.has(id)) press('keyup', buttons[id.split(':')[1]]);
+    for (const id of now) if (!down.has(id)) press('keydown', buttons[id.split(':')[1]], 'pad:' + id);
+    for (const id of down) if (!now.has(id)) press('keyup', buttons[id.split(':')[1]], 'pad:' + id);
     down.clear(); for (const id of now) down.add(id);
     gamepadFrame = connected ? requestAnimationFrame(poll) : null;
   };

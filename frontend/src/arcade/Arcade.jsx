@@ -39,7 +39,6 @@ export default function Arcade() {
   const [panel, setPanel] = useState(false);
   const panelButton = useRef(null);
   const panelClose = useRef(null);
-  const runBefore = useRef(null);
 
   const api = getUrl().replace(/\/$/, '');
   // The server names the separate player origin when one is configured.
@@ -134,7 +133,6 @@ export default function Arcade() {
       const profile = await request('profile', 'PUT', settings);
       setSettings(profile);
       const next = await request('sessions', 'POST', {game});
-      runBefore.current = runs[0]?.id ?? null;
       setInputReady(false); setLaunch(next); setFinished(false);
     } catch (err) {setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
@@ -181,9 +179,6 @@ export default function Arcade() {
     player.contentWindow.postMessage({type: 'arcade-touch', action, down}, frameOrigin);
   }
   const current = bundle?.games?.find(entry => entry.id === game) || (bundle?.installed ? {id: 'sprint', title: 'Sprint'} : null);
-  const latest = runs[0];
-  // The run list is refreshed after a result, so a new complete top entry is this game's run.
-  const outcome = finished && latest?.complete && latest.id !== runBefore.current && SUMMARIES[latest.game || game];
   const installer = bundle?.can_install && <label className="arcade-install">Install game package
     <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
     {installing && <span role="status">Installing…</span>}</label>;
@@ -222,7 +217,6 @@ export default function Arcade() {
             {finished && <section className="arcade-finish" aria-label="Run finished">
               <div>
                 <h2>Run finished</h2>
-                {outcome && <p className="arcade-outcome">{outcome(latest)}</p>}
                 <button ref={replay} className="arcade-play" onClick={play} disabled={launching}>{launching ? 'Starting…' : 'Play again'}</button>
               </div>
             </section>}
