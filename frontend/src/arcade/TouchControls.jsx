@@ -1,8 +1,9 @@
 import React, {useEffect, useRef} from 'react';
+import ArcadeGlyph from './ArcadeGlyph';
 
-const MOVEMENT = [['left', '◀', 'Move left'], ['soft', '▼', 'Soft drop'], ['right', '▶', 'Move right']];
-const ACTIONS = [['hold', 'HOLD', 'Hold'], ['hard', 'DROP', 'Hard drop'], ['ccw', '↶', 'Rotate left'],
-  ['cw', '↷', 'Rotate right']];
+// [action, accessible name]. Every action but hold draws its ArcadeGlyph; hold keeps its word.
+const MOVEMENT = [['left', 'Move left'], ['soft', 'Soft drop'], ['right', 'Move right']];
+const ACTIONS = [['hold', 'Hold'], ['hard', 'Hard drop'], ['ccw', 'Rotate left'], ['cw', 'Rotate right']];
 
 export default function TouchControls({targets, onInput, haptics}) {
   const pointers = useRef(new Map());
@@ -30,7 +31,7 @@ export default function TouchControls({targets, onInput, haptics}) {
 
   function group(entries, side) {
     return <div className={'arcade-pad arcade-pad--' + side}>
-      {entries.filter(([action]) => targets[action]).map(([action, mark, label]) => <button
+      {entries.filter(([action]) => targets[action]).map(([action, label]) => <button
         key={action} type="button" aria-label={label} data-action={action}
         onContextMenu={event => event.preventDefault()}
         onPointerDown={event => {
@@ -52,7 +53,7 @@ export default function TouchControls({targets, onInput, haptics}) {
           // Screen readers and keyboard activations send a click without a pointer.
           if (event.detail === 0) {send.current(action, true); send.current(action, false);}
         }}>
-        <span aria-hidden="true">{mark}</span>
+        {action === 'hold' ? <span aria-hidden="true">HOLD</span> : <ArcadeGlyph action={action} size={32}/>}
       </button>)}
     </div>;
   }

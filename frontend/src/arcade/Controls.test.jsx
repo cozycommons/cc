@@ -21,6 +21,13 @@ it('labels keys and standard gamepad buttons', () => {
   expect(buttonLabel(undefined)).toBe('—');
 });
 
+it('invites the player to set an empty binding', () => {
+  render(<Harness initial={{keys: {left: 'KeyJ'}, pad: {}}}/>);
+  expect(screen.getByRole('button', {name: 'Extra key for Move left'})).toHaveTextContent('J');
+  expect(screen.getByRole('button', {name: 'Extra key for Rotate right'})).toHaveTextContent('Set');
+  expect(screen.getByRole('button', {name: 'Gamepad button for Move left'})).toHaveTextContent('Set');
+});
+
 it('shows conflicts without moving a binding and lets the player choose a free key', () => {
   render(<Harness initial={{keys: {left: 'KeyJ', right: 'KeyL'}, pad: {}}}/>);
   fireEvent.click(screen.getByRole('button', {name: 'Extra key for Move right'}));

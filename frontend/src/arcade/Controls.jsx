@@ -133,8 +133,8 @@ export default function Controls({actions, binding, onChange}) {
           const value = binding[kind][id];
           return <button key={kind} type="button" className={active ? 'listening' : undefined}
             aria-label={(kind === 'keys' ? 'Extra key' : 'Gamepad button') + ' for ' + name}
-            aria-pressed={active} onClick={() => start(id, kind)}>
-            {active ? (kind === 'keys' ? 'Press a key…' : 'Press a button…') : kind === 'keys' ? keyLabel(value) : buttonLabel(value)}
+            aria-pressed={active} data-empty={value == null || undefined} onClick={() => start(id, kind)}>
+            {active ? (kind === 'keys' ? 'Press a key…' : 'Press a button…') : value == null ? 'Set' : kind === 'keys' ? keyLabel(value) : buttonLabel(value)}
           </button>;
         })}
       </div>)}

@@ -18,11 +18,16 @@ export default function ModeLobby({games, selected, onSelect, children}) {
     <div className="arcade-mode-grid" aria-label="Games">
       {games.map(game => {
         const mode = MODES[game.id];
+        const chosen = game.id === selected;
         return <button type="button" className="arcade-mode-card" data-mode={game.id} key={game.id}
-          aria-label={game.title} aria-pressed={game.id === selected} onClick={() => onSelect(game.id)}>
+          aria-label={game.title} aria-pressed={chosen} onClick={() => onSelect(game.id)}>
           <span className="arcade-illustration"><ModeArt mode={game.id}/></span>
           <span className="arcade-card-body">
-            <span className="arcade-card-kicker">{mode?.label || 'ARCADE'}</span>
+            <span className="arcade-card-top">
+              <span className="arcade-card-kicker">{mode?.label || 'ARCADE'}</span>
+              {/* A shape cue beside the gold border; aria-pressed already announces it. */}
+              {chosen && <span className="arcade-card-tag" aria-hidden="true">Selected</span>}
+            </span>
             <strong>{game.title}</strong>
             {mode && <span>{mode.description}</span>}
           </span>

@@ -6,7 +6,7 @@
 .arcade[data-game=marathon],.arcade [data-game=marathon]{--accent:#ffcf76}
 .arcade[data-game=battle],.arcade [data-game=battle]{--accent:#ff939d}
 
-.arcade button{font:inherit;font-weight:600;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:9px 14px;cursor:pointer;transition:border-color .12s,background .12s,transform .08s}
+.arcade button{--rim:#100d21;font:inherit;font-weight:600;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:9px 14px;cursor:pointer;transition:border-color .12s,background .12s,transform .08s,box-shadow .08s}
 .arcade button:hover:not(:disabled){border-color:color-mix(in oklab,var(--accent) 60%,var(--line))}
 .arcade button:focus-visible,.arcade select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .arcade button:disabled{cursor:not-allowed;opacity:.5}
@@ -33,10 +33,8 @@
 .arcade .arcade-exit-fullscreen{display:none}
 .arcade-stage:fullscreen .arcade-exit-fullscreen{display:block;position:absolute;z-index:2;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right))}
 
-.arcade .arcade-play{margin-top:14px;padding:16px 52px;border:0;border-radius:10px;background:var(--accent);color:var(--bg);font-size:1.1rem;font-weight:900;letter-spacing:.16em;text-transform:uppercase;
-  box-shadow:0 0 0 3px color-mix(in oklab,var(--accent) 30%,transparent),0 12px 34px color-mix(in oklab,var(--accent) 35%,transparent)}
-.arcade .arcade-play:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.08)}
-.arcade .arcade-play:focus-visible{outline:3px solid #fff;outline-offset:4px}
+.arcade .arcade-play{--rim:#ba7348;margin-top:14px;padding:16px 52px;border:0;border-radius:10px;background:#ffd777;color:#211937;font-size:1.1rem;font-weight:900;letter-spacing:.16em;text-transform:uppercase}
+.arcade .arcade-play:hover:not(:disabled){background:#ffe49e}
 
 .arcade .arcade-finish{position:absolute;inset:0;margin:0;display:grid;place-items:center;background:rgb(5 7 13 / .6)}
 .arcade-finish>div{min-width:min(340px,80%);padding:30px 44px;text-align:center;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:14px;box-shadow:0 20px 60px #000c}
@@ -68,13 +66,12 @@
 .arcade-note{margin:0;color:var(--muted);font-size:.85rem}
 .arcade-drawer-foot{display:flex;align-items:center;gap:12px}
 .arcade-drawer-foot [role=status]{color:var(--accent);font-weight:700}
-.arcade .arcade-save{border:0;background:var(--accent);color:var(--bg);font-weight:800}
+.arcade .arcade-save{--rim:#ba7348;border:0;background:#ffd777;color:#211937;font-weight:800}
 .arcade-install input{font-size:.85rem;color:var(--text);letter-spacing:0;text-transform:none}
 .arcade-install [role=status]{color:var(--text)}
 
 .arcade-controls{display:flex;flex-direction:column;gap:10px}
- .arcade-presets{display:flex;flex-wrap:wrap;gap:6px}
-.arcade .arcade-presets button[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+.arcade-presets{display:flex;flex-wrap:wrap;gap:8px 6px}
 .arcade-keyboard{padding:10px 6px;background:#121025;border:1px solid var(--line);border-radius:10px}
 .arcade-key-row{display:flex;justify-content:center;gap:3px;margin:3px 0}
 .arcade .arcade-key-row :is(button,kbd){min-width:0;width:9%;padding:6px 0;text-align:center;font-size:.72rem;line-height:1;border:1px solid #4a4164;
@@ -86,13 +83,15 @@
 .arcade-bind-head{color:var(--muted);font-size:.65rem;font-weight:800;text-transform:uppercase}
 .arcade-bind-row{padding:4px 0;font-size:.82rem}
 .arcade .arcade-bind-row button{min-height:34px;padding:4px;font-size:.8rem}
-.arcade .arcade-controls button.listening{border-color:var(--accent);outline:2px solid var(--accent)}
+.arcade .arcade-bind-row button[data-empty]:not([aria-pressed=true]){color:var(--muted);border-style:dashed}
+/* A listening binding stays pushed in until it gets a key or button. */
+.arcade .arcade-controls button.listening{border-color:var(--accent);outline:2px solid var(--accent);transform:translateY(3px);box-shadow:0 2px 0 var(--rim)}
 .arcade-controls [role=status]{min-height:1.2em;margin:0;color:var(--muted);font-size:.85rem}
 .arcade kbd{display:inline-block;min-width:2em;padding:3px 8px;text-align:center;font:inherit;font-weight:700;color:var(--text);background:#05070d;border:1px solid var(--line);border-bottom-width:3px;border-radius:6px}
 
 @media (max-width:960px){.arcade-layout{grid-template-columns:minmax(0,1fr)}.arcade-stage{width:min(100%,calc((100dvh - 120px) * 19 / 14))}}
 @media (max-width:640px){.arcade-bar{padding:12px 16px}.arcade-layout{padding:16px}.arcade-settings{grid-template-columns:1fr}}
-@media (prefers-reduced-motion:reduce){.arcade button{transition:none}.arcade .arcade-play:hover:not(:disabled){transform:none}}
+@media (prefers-reduced-motion:reduce){.arcade button{transition:none}}
 
 /* Pocket-cabinet palette and illustrations, sized at 2x and 3x of the SVG grid. */
 .arcade-lobby{max-width:1120px;margin:0 auto;padding:clamp(20px,5vw,60px) clamp(16px,4vw,44px) 42px}
@@ -104,31 +103,44 @@
 .arcade-lobby-intro>p:last-child{margin:12px 0 0;color:var(--muted)}
 .arcade-mode-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .arcade .arcade-mode-card{display:flex;flex-direction:column;width:100%;overflow:hidden;text-align:left;
-  padding:0;color:#f9eef6;background:#29223f;border:2px solid #56466b;border-radius:14px;
-  box-shadow:0 6px 0 #100d21;min-height:100%}
-.arcade .arcade-mode-card[aria-pressed=true]{border-color:#fff08b;box-shadow:0 6px 0 #b27c43}
-.arcade .arcade-mode-card:active:not(:disabled){transform:translateY(3px);box-shadow:0 3px 0 #100d21}
-.arcade-illustration{background:#28666b;display:grid;place-items:center;width:100%;min-height:120px;overflow:hidden}
+  padding:0;color:#f9eef6;background:#29223f;border:2px solid #56466b;border-radius:14px;min-height:100%}
+.arcade .arcade-mode-card:hover:not(:disabled){border-color:#8f7cab}
+.arcade .arcade-mode-card[aria-pressed=true]{--rim:#ba7348;border-color:#ffd777}
+/* The art sits in a cabinet screen; the bezel is outside the sprite box, never over it. */
+.arcade-illustration{background:#28666b;display:grid;place-items:center;width:100%;min-height:120px;overflow:hidden;border-bottom:3px solid #100d21}
 .arcade-mode-card[data-mode=marathon] .arcade-illustration{background:#81404f}
 .arcade-mode-card[data-mode=battle] .arcade-illustration{background:#6545a2}
 .arcade-mode-art{display:block;width:192px;height:120px;image-rendering:pixelated}
 .arcade-card-body{display:flex;flex-direction:column;gap:6px;padding:14px 16px;font-size:.88rem;color:var(--muted)}
 .arcade-card-kicker{color:#fff08b;font-size:.63rem}
+.arcade-card-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px}
+.arcade-card-tag{flex:none;padding:3px 6px;border-radius:4px;background:#ffd777;color:#211937;font:800 .6rem/1 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}
 .arcade-card-body strong{display:block;font-size:clamp(1.25rem,3vw,1.9rem);line-height:1;color:var(--text);letter-spacing:-.035em}
 .arcade-lobby-action{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;margin-top:20px}
-.arcade .arcade-play{box-shadow:0 5px 0 #554167,inset 0 1px 0 #fff8;color:#201533}
-.arcade .arcade-play:active:not(:disabled){transform:translateY(3px);box-shadow:0 2px 0 #554167}
-.arcade-touch{display:grid;grid-template-columns:1fr 1fr;gap:clamp(5px,2vw,16px);padding:14px 0 4px;user-select:none;touch-action:none}
-.arcade-pad{display:grid;gap:6px;align-content:center}
+
+/* Tactile caps. The 5px rim is a shadow, so a press (cap down 3px, rim 2px) keeps the
+   bottom edge where it was and never moves layout. Neighbours leave >=5px below for it. */
+.arcade :is(.arcade-play,.arcade-mode-card,.arcade-pad button,.arcade-presets button,.arcade-bind-row button,.arcade-actions button,.arcade-save){
+  box-shadow:0 5px 0 var(--rim)}
+.arcade :is(.arcade-play,.arcade-mode-card,.arcade-pad button,.arcade-presets button,.arcade-bind-row button,.arcade-actions button,.arcade-save):active:not(:disabled),
+.arcade .arcade-pad button[data-held]{transform:translateY(3px);box-shadow:0 2px 0 var(--rim)}
+/* Focus is a white ring; selection is a filled cap or gold border, so the two never look alike. */
+.arcade :is(.arcade-play,.arcade-mode-card,.arcade-pad button,.arcade-presets button,.arcade-bind-row button,.arcade-actions button,.arcade-save):focus-visible{
+  outline:3px solid #fff;outline-offset:3px}
+.arcade :is(.arcade-presets,.arcade-actions,.arcade-bind-row) button[aria-pressed=true]{--rim:#288d83;background:#75e8c8;border-color:#75e8c8;color:#211937}
+
+.arcade-touch{display:grid;grid-template-columns:1fr 1fr;gap:clamp(5px,2vw,16px);padding:14px 0 6px;user-select:none;touch-action:none}
+.arcade-pad{display:grid;gap:8px 6px;align-content:center}
 .arcade-pad--movement{grid-template-columns:repeat(3,minmax(0,1fr))}
 .arcade-pad--actions{grid-template-columns:repeat(2,minmax(0,1fr))}
-.arcade .arcade-pad button{--cap:#75e8c8;--bottom:#288d83;color:#211937;background:var(--cap);
-  min-width:0;min-height:clamp(44px,9vw,70px);padding:2px;border:0;border-bottom:5px solid var(--bottom);
-  border-radius:10px;font:900 clamp(.66rem,2.6vw,1.05rem)/1 ui-monospace,monospace;
+/* Mint moves, gold acts, pink holds. Glyphs stay at 32px (2x their 16px grid). */
+.arcade .arcade-pad button{--cap:#75e8c8;--rim:#288d83;color:#211937;background:var(--cap);
+  display:grid;place-items:center;min-width:0;min-height:clamp(44px,9vw,70px);padding:2px;border:0;
+  border-radius:10px;font:900 clamp(.72rem,2.6vw,1.05rem)/1 ui-monospace,monospace;letter-spacing:.06em;
   touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-.arcade .arcade-pad--actions button{--cap:#ffd777;--bottom:#ba7348}
-.arcade .arcade-pad--actions [data-action=hold]{--cap:#f9a7ce;--bottom:#ba5f98}
-.arcade .arcade-pad button[data-held],.arcade .arcade-pad button:active{transform:translateY(3px);border-bottom-width:2px}
+.arcade .arcade-pad svg{display:block}
+.arcade .arcade-pad--actions button{--cap:#ffd777;--rim:#ba7348}
+.arcade .arcade-pad--actions [data-action=hold]{--cap:#f9a7ce;--rim:#ba5f98}
 .arcade .arcade-pad button:disabled{opacity:1}
 .arcade-stage[data-touch]:fullscreen{grid-template-rows:minmax(0,1fr) auto;align-content:center;justify-items:center;padding:0 max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
 .arcade-stage[data-touch]:fullscreen .arcade-board{width:min(100vw,calc((100dvh - 135px) * 19 / 14));align-self:center}
@@ -137,7 +149,7 @@
 @media (max-width:700px) {
   .arcade-mode-grid{grid-template-columns:minmax(0,1fr);gap:11px}
   .arcade .arcade-mode-card{flex-direction:row;align-items:stretch}
-  .arcade-illustration{flex:0 0 128px;min-height:80px}
+  .arcade-illustration{flex:0 0 131px;min-height:80px;border-bottom:0;border-right:3px solid #100d21}
   .arcade-mode-art{width:128px;height:80px}
   .arcade-card-body{justify-content:center;padding:9px 12px}
   .arcade-lobby-intro{margin-bottom:17px}
@@ -163,9 +175,6 @@
 .arcade-lobby-history{max-width:960px;margin:0 auto;padding:0 16px 32px}
 
 .arcade-loading{margin:24px;color:var(--muted)}
-.arcade .arcade-pad :is([data-action=left],[data-action=right],[data-action=soft],[data-action=cw],[data-action=ccw]){
-  font-size:clamp(1.1rem,4vw,1.55rem)
-}
 @media (max-width:480px) {
   .arcade-bar{gap:6px;padding:8px 12px}
   .arcade-bar h1{font-size:.85rem;letter-spacing:.1em}
