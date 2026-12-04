@@ -15,23 +15,30 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as RoutePath, Query, Request, WebSocket
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from pydantic import BaseModel, Field, ConfigDict, field_validator
+from starlette.datastructures import Headers
+from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field, ConfigDict, StrictBool, field_validator
 
 from .backups import BackupRejected, Backups, INTERVAL
-from .core import Store, allowed, digest, hostname, proxy_config, service_name, slug
-from .docker_runtime import Runtime, TRANSFER_LIMIT
+from .core import (CADDY_SOCKET, Store, allowed, digest, hostname, proxy_config,
+                   reload_caddy, route_for_host, service_name, slug)
 from . import text_files
+from .tool_helpers import TRANSFER_LIMIT
 from .changes_page import render_changes_page
 from .portal_assets import router as portal_assets_router
 from .portal_content import landing_page, router as portal_content_router
 from .settings import Settings
 from request_validation import install as install_validation
-from .hosted_auth import HostedAuth, BROWSER_HEADERS, clean_cookie
+from .hosted_auth import HostedAuth, BROWSER_HEADERS, form_fields
+from .boat_client import BoatError, LocalMockBoatClient, RealBoatClient, PORT, wait_machine
+from .proxy import PRIVATE_HEADERS, WakeProxy
+from .steward import Steward, StewardConflict
+from .steward_portal import dashboard
 from uuid import UUID
 from .supabase_backups import (
     RemoteBackupWorker,
@@ -51,14 +58,19 @@ users = {} if settings.hosted else json.loads(Path(os.environ.get("APPS_USERS", 
 hosted_auth = HostedAuth(settings, store) if settings.hosted else None
 config_path = Path(os.environ.get("APPS_PROXY_CONFIG", "/proxy/Caddyfile"))
 creators = set(filter(None, os.environ.get("APPS_CREATORS", "" if settings.hosted else "owner").split(",")))
-runtime = Runtime()
-backups = Backups(store, runtime, state)
-offsite_settings = StorageBackupSettings.load()
-offsite = (
-    RemoteBackups(SupabaseStorage(offsite_settings), state, store)
-    if offsite_settings
-    else None
-)
+runtime = None
+if settings.runtime == "docker":
+    from .docker_runtime import Runtime
+
+    runtime = Runtime()
+boat = None
+if not runtime:
+    boat = RealBoatClient() if settings.runtime == "boat" else LocalMockBoatClient(state / "mock-workspaces")
+wake_proxy = WakeProxy(store, boat, secure=settings.hosted) if boat else None
+steward = Steward(store, boat, wake_proxy, state / "backups") if boat else None
+backups = Backups(store, runtime, state) if runtime else None
+offsite_settings = StorageBackupSettings.load() if runtime else None
+offsite = RemoteBackups(SupabaseStorage(offsite_settings), state, store) if offsite_settings else None
 remote_backup_worker = RemoteBackupWorker(offsite, store) if offsite else None
 proxy_lock = threading.RLock()
 transfer_slots = threading.BoundedSemaphore(2)
@@ -72,46 +84,60 @@ wait_slots = threading.BoundedSemaphore(8)
 UPLOAD_BODY_TIMEOUT = 30
 
 
-def maintain_proxy_networks(stop):
-    # Compose recreates the proxy after the manager is healthy. Reconcile
-    # continuously, not just before that replacement, and retry Docker outages.
-    while not stop.is_set():
-        try:
-            runtime.reconcile_proxy_networks(store.all())
-        except Exception:
-            logging.getLogger(__name__).warning("Proxy network reconciliation will retry")
-        stop.wait(5)
+def write_proxy_config():
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    temp = config_path.with_suffix(".tmp")
+    config = proxy_config(store.all(), settings)
+    temp.write_text(config)
+    temp.replace(config_path)
+    return config
 
 
 @asynccontextmanager
 async def lifespan(app):
-    if settings.hosted:
-        # Proxy waits for manager health on first boot. Never expose a stale
-        # public route without the manager's per-request authorization.
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        temp = config_path.with_suffix('.tmp')
-        temp.write_text(proxy_config(store.all(), settings))
-        temp.replace(config_path)
+    if steward:
+        raw_bindings = os.getenv("APPS_BOAT_BINDINGS", "").strip()
+        bindings = json.loads(raw_bindings) if raw_bindings else {}
+        for record in store.all():
+            changed = False
+            status = record["status"]
+            binding = bindings.get(record["name"]) if isinstance(bindings, dict) else None
+            if not record.get("sandbox_id") and isinstance(binding, dict) and binding.get("sandbox_id"):
+                record["sandbox_id"] = str(binding["sandbox_id"]).strip()
+                if binding.get("service_command"):
+                    record["service_command"] = str(binding["service_command"])
+                record["status"] = "stopped"
+                changed = True
+            elif status == "creating" and record.get("allocation_key"):
+                record["status"] = "error"
+            elif not record.get("sandbox_id") and not record.get("allocation_key"):
+                record["status"] = "maintenance"
+            elif status in {"waking", "stopping"}:
+                record["status"] = "stopped"
+            if changed or record["status"] != status:
+                store.put(record)
+        config = write_proxy_config()
+        if Path(CADDY_SOCKET).is_socket():
+            try:
+                await asyncio.to_thread(reload_caddy, config)
+            except RuntimeError:
+                logging.getLogger(__name__).warning("Caddy admin socket is unavailable at startup")
+        steward.start()
     stop = threading.Event()
-    worker = threading.Thread(target=backups.run, args=(stop,), daemon=True)
-    worker.start()
-    proxy_worker = None
-    if settings.hosted:
-        proxy_worker = threading.Thread(target=maintain_proxy_networks, args=(stop,), daemon=True)
-        proxy_worker.start()
-    remote_worker = None
-    if remote_backup_worker:
-        remote_worker = threading.Thread(target=remote_backup_worker.run, args=(stop,), daemon=True)
-        remote_worker.start()
+    workers = [threading.Thread(target=worker.run, args=(stop,), daemon=True)
+               for worker in (backups, remote_backup_worker) if worker]
+    for worker in workers:
+        worker.start()
     try:
         yield
     finally:
+        if steward:
+            await steward.close()
+            await wake_proxy.close()
+            await boat.close()
         stop.set()
-        await asyncio.to_thread(worker.join)
-        if proxy_worker:
-            await asyncio.to_thread(proxy_worker.join)
-        if remote_worker:
-            await asyncio.to_thread(remote_worker.join)
+        for worker in workers:
+            await asyncio.to_thread(worker.join)
 
 
 app = FastAPI(title="Cozy Commons apps", lifespan=lifespan)
@@ -121,13 +147,103 @@ app.include_router(portal_content_router)
 if hosted_auth:
     hosted_auth.install(app)
 # A restarted manager cannot reliably continue monitoring an old Docker exec.
-for old_job in store.all("jobs"):
-    if old_job["status"] == "running":
-        old_job.update(
-            status="interrupted",
-            error="Manager restarted; inspect the app before retrying",
-        )
-        store.put(old_job, "jobs")
+if runtime:
+    for old_job in store.all("jobs"):
+        if old_job["status"] == "running":
+            old_job.update(
+                status="interrupted",
+                error="Manager restarted; inspect the app before retrying",
+            )
+            store.put(old_job, "jobs")
+
+
+class AppHostIngress:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in {"http", "websocket"}:
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        hosts = headers.getlist("host")
+        host = hosts[0] if len(hosts) == 1 else ""
+        if not settings.hosted and host.endswith(":8090"):
+            host = host.removesuffix(":8090")
+        found = route_for_host(store, host, settings)
+        ws = scope["type"] == "websocket"
+        request = WebSocket(scope, receive, send) if ws else Request(scope, receive)
+        if not found:
+            local_health = (
+                scope.get("path") == "/health" and request.client
+                and request.client.host in {"127.0.0.1", "::1"}
+            )
+            local_portal = not settings.hosted and (
+                host in {"testserver", "localhost", "localhost:8091", "127.0.0.1", "127.0.0.1:8091"}
+            )
+            if host == settings.portal or local_portal or local_health:
+                await self.app(scope, receive, send)
+            elif ws:
+                await request.close(code=1008)
+            else:
+                await Response("Unknown app host", 404)(scope, receive, send)
+            return
+        record, route = found
+        if scope["path"].startswith("/_commons/"):
+            if not ws and hosted_auth:
+                await self.app(scope, receive, send)
+            elif ws:
+                await request.close(code=1008)
+            else:
+                await Response(status_code=404)(scope, receive, send)
+            return
+        verified_session, who = None, None
+
+        async def authorize():
+            nonlocal verified_session, who
+            current, published = route_for_host(store, host, settings) or (None, None)
+            if not current:
+                raise HTTPException(404, "App not available")
+            if not published["public"]:
+                if hosted_auth:
+                    if not hosted_auth.same_app(request, current["name"]):
+                        raise HTTPException(403, "Open this app directly to use its sign-in")
+                    entry = hosted_auth.session(request)
+                    if entry and entry is not verified_session:
+                        who = await run_in_threadpool(hosted_auth.user, entry["token"])
+                        verified_session = entry
+                    if not who or not entry or hosted_auth.session(request) is not entry:
+                        if not ws and request.method in {"GET", "HEAD"}:
+                            raise HTTPException(303, "", {**BROWSER_HEADERS, "Location": "/_commons/login"})
+                        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+                else:
+                    who = _identify(request)
+                # Re-read after the potentially slow upstream auth check.
+                current, published = route_for_host(store, host, settings) or (None, None)
+                if (not current or not published["public"]
+                        and not allowed(current, who, "viewer" if published.get("viewers") else "contributor")):
+                    raise HTTPException(403 if current and allowed(current, who) else 404, "App not available")
+            if current.get("sandbox_id") != record.get("sandbox_id") or published["port"] != route["port"]:
+                raise HTTPException(404, "App route changed")
+            return published
+
+        try:
+            route = await authorize()
+            if ws:
+                await wake_proxy.websocket(request, record, route, authorize)
+                return
+            response = await wake_proxy.forward(request, record, route, authorize)
+        except HTTPException as exc:
+            if ws:
+                await request.close(code=1008)
+                return
+            response = Response(exc.detail, exc.status_code, {**PRIVATE_HEADERS, **(exc.headers or {})})
+        await response(scope, receive, send)
+
+
+# The Docker workspace API remains available only through the legacy local
+# Compose profile. The Boat manager exposes the Steward surface.
+legacy_api = app if runtime else APIRouter()
 
 
 @app.middleware("http")
@@ -153,6 +269,9 @@ async def reject_cross_origin_mutations(request: Request, call_next):
     return response
 
 
+if wake_proxy:
+    app.add_middleware(AppHostIngress)
+
 def identify(request: Request):
     # Only request-local memoization: browser routes consult Auth once while
     # every subsequent HTTP request still revalidates identity and membership.
@@ -174,10 +293,10 @@ def _identify(request: Request):
             )
         except (ValueError, UnicodeDecodeError):
             pass
-    if token:
-        if user is None:
+    if token and not hosted_auth:
+        if user is None and runtime:
             for record in store.all():
-                if hmac.compare_digest(digest(token), record["app_token_hash"]):
+                if hmac.compare_digest(digest(token), record.get("app_token_hash", "")):
                     return "app:" + record["name"]
         for name, expected in users.items():
             if (user is None or user == name) and hmac.compare_digest(token, expected):
@@ -234,12 +353,15 @@ def ready(record):
 
 
 def public_record(record, who):
+    status = record["status"]
+    if runtime and status in {"running", "stopped"}:
+        status = runtime.status(record["name"])
+    elif steward and not record.get("sandbox_id"):
+        status = "maintenance"
     return {
         "name": record["name"],
         "repository": record.get("repository"),
-        "status": runtime.status(record["name"])
-        if record["status"] in {"running", "stopped"}
-        else record["status"],
+        "status": status,
         "role": record["members"].get(who, "contributor"),
         "routes": {
             name: {**route, "url": settings.url(hostname(record["name"], name, settings))}
@@ -258,11 +380,11 @@ def route_audience(route):
 
 def sync_proxy():
     with proxy_lock:
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        temp = config_path.with_suffix(".tmp")
-        temp.write_text(proxy_config(store.all(), settings))
-        temp.replace(config_path)
-        runtime.reload_proxy()
+        config = write_proxy_config()
+        if runtime:
+            runtime.reload_proxy()
+        elif settings.hosted or Path(CADDY_SOCKET).is_socket():
+            reload_caddy(config)
 
 
 @app.exception_handler(ValueError)
@@ -279,8 +401,19 @@ def health():
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
-    if hosted_auth and not identify(request):
-        return HTMLResponse(landing_page())
+    if hosted_auth and steward:
+        session = hosted_auth.session(request)
+        who = hosted_auth.user(session["token"]) if session else None
+        if not who or hosted_auth.session(request) is not session:
+            return HTMLResponse(landing_page())
+        records = []
+        for record in store.all():
+            if allowed(record, who):
+                view = public_record(record, who)
+                if allowed(record, who, "owner"):
+                    view["members"] = record["members"]
+                records.append(view)
+        return HTMLResponse(dashboard(records, steward.history, session["csrf"], who))
     who = identity(request)
     rows = []
     for record in store.all():
@@ -307,7 +440,7 @@ def index(request: Request):
     )
 
 
-@app.get("/apps/{name}/changes", response_class=HTMLResponse)
+@legacy_api.get("/apps/{name}/changes", response_class=HTMLResponse)
 def app_changes(name: str, who=Depends(portal_identity)):
     authorized(name, who, "contributor")
     lock = store.app_lock(name)
@@ -370,7 +503,7 @@ def list_apps(details: bool = False, who=Depends(identity)):
     for record in store.all():
         if allowed(record, who):
             view = public_record(record, who)
-            if details:
+            if details and runtime:
                 view["runtime"] = runtime_details(record["name"])
             result.append(view)
     return result
@@ -380,7 +513,7 @@ class Create(BaseModel):
     name: str = Field(max_length=30)
 
 
-@app.post("/api/apps", status_code=201)
+@legacy_api.post("/api/apps", status_code=201)
 def create(body: Create, request: Request, who=Depends(identity)):
     if who.startswith("app:"):
         raise HTTPException(403, "An app cannot create other apps")
@@ -463,7 +596,7 @@ def expose(name: str, service: str, body: Route, who=Depends(identity)):
         except Exception:
             record["routes"] = previous
             store.put(record)
-            config_path.write_text(proxy_config(store.all(), settings))
+            write_proxy_config()
             raise HTTPException(503, "Proxy reload failed; route change was not saved")
     return public_record(record, who)
 
@@ -479,7 +612,7 @@ def unexpose(name: str, service: str, who=Depends(identity)):
     return public_record(record, who)
 
 
-@app.get("/authorize/{name}/{service}")
+@legacy_api.get("/authorize/{name}/{service}")
 def authorize_route(name: str, service: str, request: Request):
     record = store.get(name)
     route = record and record["routes"].get(service)
@@ -487,18 +620,10 @@ def authorize_route(name: str, service: str, request: Request):
         raise HTTPException(404, "Route not found")
     if record["status"] != "running":
         raise HTTPException(503, "App is unavailable")
-    if hosted_auth:
-        if hosted_auth.host(request) != hostname(name, service, settings):
-            raise HTTPException(400, "Route host mismatch")
     if not route["public"]:
-        if hosted_auth:
-            if not hosted_auth.same_app(request, name):
-                raise HTTPException(403, "Open this app directly; requests from another app or an outdated browser cannot use its sign-in")
-            if not identify(request):
-                return RedirectResponse("/_commons/login", status_code=303, headers=BROWSER_HEADERS)
         authorized(name, identity(request), "viewer" if route.get("viewers") else "contributor")
-    headers = {"X-Commons-App-Cookie": clean_cookie(request.headers.get("cookie", ""))} if hosted_auth else {}
-    return Response(status_code=204, headers=headers)
+    return Response(status_code=204)
+
 
 
 class Command(BaseModel):
@@ -575,7 +700,7 @@ def job_view(job, after=None, max_output_bytes=None):
     return result
 
 
-@app.post("/api/apps/{name}/exec", status_code=202)
+@legacy_api.post("/api/apps/{name}/exec", status_code=202)
 def execute(name: str, body: Command, who=Depends(identity)):
     with store.app_lock(name):
         record = authorized(name, who, "contributor")
@@ -608,7 +733,7 @@ def owned_job(name, job_id, who):
     return job
 
 
-@app.get("/api/apps/{name}/jobs/{job_id}")
+@legacy_api.get("/api/apps/{name}/jobs/{job_id}")
 def job_result(name: str, job_id: str, after: int | None = Query(default=None, ge=0),
                wait_ms: int = Query(default=0, ge=0, le=10000),
                max_output_bytes: int | None = Query(default=None, ge=4, le=65536),
@@ -634,7 +759,7 @@ def job_result(name: str, job_id: str, after: int | None = Query(default=None, g
             wait_slots.release()
 
 
-@app.post("/api/apps/{name}/jobs/{job_id}/cancel")
+@legacy_api.post("/api/apps/{name}/jobs/{job_id}/cancel")
 def cancel_job(name: str, job_id: str, who=Depends(identity)):
     with store.app_lock(name):
         job = owned_job(name, job_id, who)
@@ -680,7 +805,7 @@ def transfer_app(name, who):
             lock.release()
 
 
-@app.get("/api/apps/{name}/transfer")
+@legacy_api.get("/api/apps/{name}/transfer")
 def download_file(name: str, path: str = Query(max_length=2000),
                   max_bytes: int = Query(default=TRANSFER_LIMIT, ge=1, le=TRANSFER_LIMIT), who=Depends(identity)):
     authorized(name, who, "contributor")
@@ -691,7 +816,7 @@ def download_file(name: str, path: str = Query(max_length=2000),
                     headers={"X-Content-SHA256": result["sha256"], "Cache-Control": "no-store"})
 
 
-@app.put("/api/apps/{name}/transfer")
+@legacy_api.put("/api/apps/{name}/transfer")
 async def upload_file(name: str, request: Request, path: str = Query(max_length=2000),
                       sha256: str = Query(pattern="^[a-f0-9]{64}$"), who=Depends(identity)):
     # Bound bytes before buffering a potentially untrusted request body.
@@ -791,17 +916,17 @@ async def buffered_text_operation(name, operation, request, who):
     return result
 
 
-@app.post("/api/apps/{name}/text/read")
+@legacy_api.post("/api/apps/{name}/text/read")
 async def read_text_files(name: str, request: Request, who=Depends(identity)):
     return await text_operation(name, 'read', request, who)
 
 
-@app.post("/api/apps/{name}/text/edit")
+@legacy_api.post("/api/apps/{name}/text/edit")
 async def edit_text_files(name: str, request: Request, who=Depends(identity)):
     return await text_operation(name, 'edit', request, who)
 
 
-@app.post("/api/apps/{name}/text/write")
+@legacy_api.post("/api/apps/{name}/text/write")
 async def write_text_file(name: str, request: Request, who=Depends(identity)):
     return await text_operation(name, 'write', request, who)
 
@@ -811,7 +936,7 @@ class FileWrite(BaseModel):
     content: str = Field(max_length=65536)
 
 
-@app.get("/api/apps/{name}/file")
+@legacy_api.get("/api/apps/{name}/file")
 def read_file(name: str, path: str, who=Depends(identity)):
     with store.app_lock(name):
         record = authorized(name, who, "contributor")
@@ -819,7 +944,7 @@ def read_file(name: str, path: str, who=Depends(identity)):
         return {"content": runtime.file(name, path)}
 
 
-@app.put("/api/apps/{name}/file")
+@legacy_api.put("/api/apps/{name}/file")
 def write_file(name: str, body: FileWrite, who=Depends(identity)):
     with store.app_lock(name):
         record = authorized(name, who, "contributor")
@@ -828,7 +953,7 @@ def write_file(name: str, body: FileWrite, who=Depends(identity)):
         return {"written": body.path}
 
 
-@app.post("/api/apps/{name}/lifecycle/{action}")
+@legacy_api.post("/api/apps/{name}/lifecycle/{action}")
 def lifecycle(name: str, action: str, who=Depends(identity)):
     if action not in {"start", "stop", "restart", "recreate"}:
         raise HTTPException(422, "Choose start, stop, restart or recreate")
@@ -856,7 +981,7 @@ def lifecycle(name: str, action: str, who=Depends(identity)):
     return public_record(record, who)
 
 
-@app.get("/api/apps/{name}/backups")
+@legacy_api.get("/api/apps/{name}/backups")
 def list_backups(name: str, who=Depends(identity)):
     with store.app_lock(name):
         record = authorized(name, who, "owner")
@@ -935,7 +1060,7 @@ def once(name, who, action, key, payload, perform):
     return result
 
 
-@app.post("/api/apps/{name}/backups", status_code=201)
+@legacy_api.post("/api/apps/{name}/backups", status_code=201)
 def backup(name: str, body: SnapshotRequest, who=Depends(identity)):
     with store.app_lock(name):
         record = authorized(name, who, "owner")
@@ -946,7 +1071,7 @@ class Restore(SnapshotRequest):
     confirm_replace_data: bool = False
 
 
-@app.post("/api/apps/{name}/backups/{backup_id}/restore")
+@legacy_api.post("/api/apps/{name}/backups/{backup_id}/restore")
 def restore(name: str, backup_id: str, body: Restore, who=Depends(identity)):
     if not body.confirm_replace_data:
         raise HTTPException(
@@ -1014,3 +1139,150 @@ def restore_workspace(name, backup_id, record, who):
     if downloaded:
         backups.prune(name)
     return public_record(record, who)
+
+
+class StewardPrompt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instruction: str = Field(min_length=1, max_length=16000)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+StewardID = Annotated[int, RoutePath(ge=1, le=2**63 - 1)]
+
+
+class StewardRestore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm_replace_data: StrictBool
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+def submit_prompt(name, who, instruction, key):
+    if not instruction.strip() or not key.strip():
+        raise HTTPException(422, "Instruction and idempotency key are required")
+    app_record = authorized(name, who, "contributor")
+    return {"id": steward.submit(app_record, who, "prompt", key, instruction=instruction)}
+
+
+if steward:
+    @app.exception_handler(StewardConflict)
+    async def steward_conflict(request, exc):
+        return Response(json.dumps({"detail": str(exc)}), status_code=409, media_type="application/json")
+
+    @app.exception_handler(BoatError)
+    async def boat_error(request, exc):
+        return Response('{"detail":"App runtime is unavailable"}', status_code=503, media_type="application/json")
+
+    @app.post("/api/apps", status_code=201)
+    async def create_boat_app(body: Create, request: Request, who=Depends(identity)):
+        if hosted_auth:
+            token = request.headers.get("authorization", "")[7:]
+            can_create = await run_in_threadpool(hosted_auth.can_create, token, who)
+        else:
+            can_create = who in creators
+        if not can_create:
+            raise HTTPException(403, "App creation requires platform permission")
+        name = slug(body.name)
+        async with steward.mutations[name]:
+            with store.lock:
+                record = store.get(name)
+                if record and (record["status"] != "error" or not record.get("allocation_key")
+                               or not allowed(record, who, "owner")):
+                    raise HTTPException(409, "App name already allocated")
+                record = record or {
+                    "name": name, "members": {who: "owner"},
+                    "routes": {"default": {"port": PORT, "public": False, "viewers": False}},
+                    "allocation_key": uuid.uuid4().hex, "allocated_at": time.time(),
+                    "repository": {"kind": "local", "initial_path": "/workspace", "default_branch": "main"},
+                }
+                record.update(status="creating", next_backup_at=time.time() + 300)
+                store.put(record)
+            try:
+                if not record.get("sandbox_id"):
+                    if time.time() - record["allocated_at"] >= 86400:
+                        raise BoatError("Allocation idempotency window expired")
+                    sandbox_id = await boat.allocate(name, record["allocation_key"])
+                    with store.lock:
+                        record = store.get(name)
+                        record["sandbox_id"] = sandbox_id
+                        store.put(record)
+                await wait_machine(boat, record)
+                await boat.provision(record, seed_demo=True)
+                await wake_proxy.start_service(record)
+                await run_in_threadpool(sync_proxy)
+                wake_proxy.set_status(record, "running")
+            except (BoatError, OSError, TimeoutError, RuntimeError):
+                wake_proxy.set_status(record, "error")
+                raise HTTPException(503, "App creation could not finish. Retry with the same name.") from None
+        return public_record(store.get(name), who)
+
+    @app.get("/api/apps/{name}/status")
+    async def app_status(name: str, who=Depends(identity)):
+        record = authorized(name, who)
+        view = public_record(record, who)
+        if allowed(record, who, "contributor"):
+            view["history"] = steward.history(name)
+        return view
+
+    @app.post("/api/apps/{name}/steward", status_code=202)
+    async def ask_app(name: str, body: StewardPrompt, who=Depends(identity)):
+        return submit_prompt(name, who, body.instruction, body.idempotency_key)
+
+    @app.post("/api/apps/{name}/steward/{request_id}/cancel", status_code=202)
+    async def cancel_steward(name: str, request_id: StewardID, who=Depends(identity)):
+        authorized(name, who, "contributor")
+        steward.cancel(name, request_id)
+        return {"id": request_id}
+
+    @app.post("/api/apps/{name}/undo-code/{checkpoint_id}", status_code=202)
+    async def undo_code(name: str, checkpoint_id: StewardID, who=Depends(identity)):
+        record = authorized(name, who, "contributor")
+        return {"id": steward.submit(record, who, "undo-code", f"undo-code:{checkpoint_id}", checkpoint=checkpoint_id)}
+
+    @app.post("/api/apps/{name}/restore-data/{checkpoint_id}", status_code=202)
+    async def restore_data(name: str, checkpoint_id: StewardID, body: StewardRestore, who=Depends(identity)):
+        record = authorized(name, who, "owner")
+        if not body.confirm_replace_data or not body.idempotency_key.strip():
+            raise HTTPException(422, "Confirmation and idempotency key are required")
+        return {"id": steward.submit(record, who, "restore-data", body.idempotency_key, checkpoint=checkpoint_id)}
+
+    @app.post("/api/apps/{name}/lifecycle/stop")
+    async def stop_sandbox(name: str, who=Depends(identity)):
+        await steward.stop(authorized(name, who, "contributor"), who)
+        return public_record(store.get(name), who)
+
+
+if hosted_auth and steward:
+    @app.post("/apps/{name}/steward")
+    async def portal_steward_action(name: str, request: Request):
+        if request.headers.getlist("origin") != [settings.url(settings.portal)]:
+            raise HTTPException(403, "Origin denied")
+        session = hosted_auth.session(request)
+        if not session:
+            raise HTTPException(401, "Sign in to Cozy Commons Apps")
+        fields = await form_fields(request)
+        if not secrets.compare_digest(fields.get("csrf", "").encode(), session["csrf"].encode()):
+            raise HTTPException(403, "Invalid form token")
+        who = await run_in_threadpool(hosted_auth.user, session["token"])
+        if not who or hosted_auth.session(request) is not session:
+            raise HTTPException(401, "Sign in to Cozy Commons Apps")
+        action = fields.get("action")
+        if action == "ask":
+            instruction, key = fields.get("instruction", ""), fields.get("key", "")
+            if len(instruction) > 16000 or len(key) > 128:
+                raise HTTPException(422, "Invalid instruction")
+            submit_prompt(name, who, instruction, key)
+        elif action == "stop":
+            await stop_sandbox(name, who)
+        elif action == "member":
+            await run_in_threadpool(member, name, fields.get("user", ""), Member(role=fields.get("role", "")), who)
+        elif action in {"cancel", "undo"}:
+            value = fields.get("request_id" if action == "cancel" else "checkpoint_id", "")
+            if not value.isascii() or not value.isdecimal() or len(value) > 18:
+                raise HTTPException(422, "Invalid request ID")
+            if action == "cancel":
+                await cancel_steward(name, int(value), who)
+            else:
+                await undo_code(name, int(value), who)
+        else:
+            raise HTTPException(422, "Choose a portal action")
+        return RedirectResponse("/", status_code=303)

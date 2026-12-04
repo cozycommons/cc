@@ -15,12 +15,16 @@ class Settings:
     publishable_key: str = ''
     mcp_client_id: str = ''
     caller_secret: str = ''
+    runtime: str = 'mock'
 
     @classmethod
     def load(cls):
         mode = os.environ.get('APPS_MODE', 'local')
+        runtime = os.environ.get('APPS_RUNTIME', 'boat' if mode == 'hosted' else 'mock')
+        if runtime not in {'boat', 'mock'} and not (mode == 'local' and runtime == 'docker'):
+            raise ValueError('APPS_RUNTIME must be boat or mock (legacy Docker is local only)')
         if mode == 'local':
-            return cls()
+            return cls(runtime=runtime)
         if mode != 'hosted':
             raise ValueError('APPS_MODE must be local or hosted')
         domain = os.environ.get('APPS_DOMAIN', '')
@@ -32,9 +36,6 @@ class Settings:
         key = os.environ.get('APPS_SUPABASE_PUBLISHABLE_KEY', '')
         if not key.startswith('sb_publishable_'):
             raise ValueError('Use a Supabase publishable key, never a service-role key')
-        image = os.environ.get('APPS_RUNTIME_IMAGE', '')
-        if not re.fullmatch(r'[a-zA-Z0-9./_:@-]+', image):
-            raise ValueError('APPS_RUNTIME_IMAGE is required')
         client_id = os.environ.get('APPS_MCP_OAUTH_CLIENT_ID', '')
         try:
             if str(UUID(client_id)) != client_id:
@@ -44,7 +45,8 @@ class Settings:
         caller = os.environ.get('APPS_MANAGER_CALLER_SECRET', '')
         if not re.fullmatch(r'[A-Za-z0-9+/=_-]{32,256}', caller):
             raise ValueError('APPS_MANAGER_CALLER_SECRET must be a random secret of at least 32 characters')
-        return cls(True, domain, 'cc-apps-hosted-', image, url, key, client_id, caller)
+        return cls(True, domain, 'cc-apps-hosted-', supabase_url=url, publishable_key=key,
+                   mcp_client_id=client_id, caller_secret=caller, runtime=runtime)
 
     @property
     def portal(self):

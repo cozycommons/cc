@@ -19,23 +19,16 @@ services:
       APPS_SUPABASE_URL: ${APPS_SUPABASE_URL:?required}
       APPS_SUPABASE_PUBLISHABLE_KEY: ${APPS_SUPABASE_PUBLISHABLE_KEY:?required}
       APPS_MCP_OAUTH_CLIENT_ID: ${APPS_MCP_OAUTH_CLIENT_ID:?required official Commons OAuth client UUID}
-      APPS_RUNTIME_IMAGE: ${APPS_RUNTIME_IMAGE:?required}
+      APPS_RUNTIME: boat
+      BOAT_API_KEY: ${BOAT_API_KEY:?required}
+      BOAT_API_URL: ${BOAT_API_URL:-}
+      APPS_BOAT_INBOUND: ${APPS_BOAT_INBOUND:-default}
+      APPS_BOAT_BINDINGS: ${APPS_BOAT_BINDINGS:-}
       APPS_MANAGER_CALLER_SECRET: ${APPS_MANAGER_CALLER_SECRET:?required secret shared only with the Commons backend}
-      APPS_BACKUP_SUPABASE_URL: ${APPS_BACKUP_SUPABASE_URL:-}
-      APPS_BACKUP_SUPABASE_ANON_KEY: ${APPS_BACKUP_SUPABASE_ANON_KEY:-}
-      APPS_BACKUP_SUPABASE_USER_ID: ${APPS_BACKUP_SUPABASE_USER_ID:-}
-      APPS_BACKUP_SUPABASE_EMAIL: ${APPS_BACKUP_SUPABASE_EMAIL:-}
-      APPS_BACKUP_SUPABASE_PASSWORD: ${APPS_BACKUP_SUPABASE_PASSWORD:-}
-      APPS_BACKUP_BUCKET: ${APPS_BACKUP_BUCKET:-cc-apps-backups}
-      APPS_BACKUP_REGION: ${APPS_BACKUP_REGION:-us-west-2}
-      APPS_BACKUP_CHUNK_MB: ${APPS_BACKUP_CHUNK_MB:-32}
-      APPS_BACKUP_MAX_ARCHIVE_MB: ${APPS_BACKUP_MAX_ARCHIVE_MB:-64}
-      APPS_BACKUP_REMOTE_RETAIN: ${APPS_BACKUP_REMOTE_RETAIN:-7}
-      APPS_BACKUP_PRUNE_ENABLED: ${APPS_BACKUP_PRUNE_ENABLED:-false}
       APPS_STATE: /state
       APPS_PROXY_CONFIG: /proxy/Caddyfile
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - proxy-admin:/proxy-admin
       - state:/state
       - proxy-config:/proxy
     networks:
@@ -61,9 +54,9 @@ services:
     environment:
       NO_PROXY: '*'
       no_proxy: '*'
-    entrypoint: [sh, -c, 'test -f /proxy/Caddyfile || cp /etc/caddy/initial /proxy/Caddyfile; exec caddy run --config /proxy/Caddyfile --adapter caddyfile']
     volumes:
-      - proxy-config:/proxy
+      - proxy-config:/proxy:ro
+      - proxy-admin:/proxy-admin
       - caddy-data:/data
       - caddy-config:/config
     networks: [control, ingress]
@@ -75,12 +68,6 @@ services:
       - 'traefik.tcp.routers.commons-apps.tls.passthrough=true'
       - 'traefik.tcp.routers.commons-apps.service=commons-apps'
       - 'traefik.tcp.services.commons-apps.loadbalancer.server.port=443'
-  runtime-image:
-    image: ${APPS_RUNTIME_IMAGE:?required}
-    build:
-      context: .
-      dockerfile: infra/apps/runtime/Dockerfile
-    profiles: [build]
 networks:
   ingress:
     external: true
@@ -93,6 +80,8 @@ volumes:
   proxy-config:
     name: cc-apps-hosted-proxy-config
 
+  proxy-admin:
+    name: cc-apps-hosted-proxy-admin
   caddy-data:
     name: cc-apps-hosted-caddy-data
   caddy-config:

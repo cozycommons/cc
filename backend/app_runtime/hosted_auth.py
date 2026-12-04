@@ -9,7 +9,7 @@ import json
 import secrets
 import threading
 import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import UUID
 
 import httpx
@@ -76,10 +76,21 @@ def cookie(response, name, value, ttl):
     return response
 
 
-def clean_cookie(raw):
-    # Remove all platform cookies, including duplicate and malformed values.
-    return '; '.join(part.strip() for part in raw.split(';')
-                     if '=' in part and not part.strip().split('=', 1)[0].startswith('__Host-commons-'))
+async def form_fields(request):
+    if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "Unsupported form")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 160000:
+            raise HTTPException(413, "Form exceeds size limit")
+        raw.extend(chunk)
+    try:
+        values = parse_qs(raw.decode(), keep_blank_values=True, max_num_fields=12)
+    except ValueError:
+        raise HTTPException(422, "Invalid form") from None
+    if any(len(value) != 1 for value in values.values()):
+        raise HTTPException(422, "Invalid form")
+    return {key: value[0] for key, value in values.items()}
 
 
 class HostedAuth:
@@ -96,7 +107,8 @@ class HostedAuth:
             family = self.families.put(True, 3600)
         if not self.families.get(family):
             raise HTTPException(401, 'Sign-in expired')
-        return self.sessions.put({'host': host, 'token': token, 'family': family}, 3600)
+        return self.sessions.put({'host': host, 'token': token, 'family': family,
+                                  'csrf': secrets.token_urlsafe(32)}, 3600)
 
     def user(self, token):
         if not token or len(token) > 16384:
@@ -152,17 +164,21 @@ class HostedAuth:
         host = request.headers.get('host', '')
         if host == self.settings.portal:
             return host
-        from .core import hostname
-        for record in self.store.all():
-            for service in record['routes']:
-                if host == hostname(record['name'], service, self.settings):
-                    return host
+        from .core import route_for_host
+        if route_for_host(self.store, host, self.settings):
+            return host
         raise HTTPException(400, 'Unknown app host')
 
     def app_of(self, url):
         """The app whose host serves url, or None for any other origin."""
-        parsed, suffix = urlsplit(url), '.' + self.settings.domain
-        host = parsed.hostname or ''
+        try:
+            parsed = urlsplit(url)
+            if parsed.port not in {None, 443} or parsed.username or parsed.password:
+                return None
+            host = parsed.hostname or ''
+        except ValueError:
+            return None
+        suffix = '.' + self.settings.domain
         label = host[:-len(suffix)] if host.endswith(suffix) else ''
         if parsed.scheme != 'https' or not label or '.' in label:
             return None
@@ -182,7 +198,8 @@ class HostedAuth:
         if site in {'same-origin', 'none'}:
             return True
         framed = request.headers.get('sec-fetch-dest') in {'iframe', 'frame', 'embed', 'object'}
-        if site is not None and request.headers.get('sec-fetch-mode') == 'navigate' and not framed:
+        if (site is not None and request.headers.get('sec-fetch-mode') == 'navigate' and not framed
+                and request.scope.get('method') in {'GET', 'HEAD'} and not request.headers.get('upgrade')):
             return True
         # Cross-origin subresources and frames, or a browser without Fetch
         # Metadata: only a referring page on this app can vouch for them.
@@ -192,9 +209,9 @@ class HostedAuth:
         # Read-only navigation must work without browser metadata. Proxy
         # response isolation blocks sibling apps from reading these responses.
         # Never extend this fallback to mutations or WebSocket handshakes.
-        method = request.headers.get('x-commons-request-method', 'GET')
-        return (site is None and method in {'GET', 'HEAD'}
-                and not request.headers.get('x-commons-request-upgrade'))
+        method = request.scope.get('method')
+        upgrade = request.scope['type'] == 'websocket' or request.headers.get('upgrade')
+        return site is None and method in {'GET', 'HEAD'} and not upgrade
 
     def session(self, request):
         host = self.host(request)
@@ -212,7 +229,7 @@ class HostedAuth:
                 raise HTTPException(401, CALLER_REJECTED)
             return self.user(header[7:])
         # Browser cookies never authorize shell, membership or lifecycle APIs.
-        if request.url.path == '/' or request.url.path.startswith('/authorize/'):
+        if request.url.path == '/':
             entry = self.session(request)
             return self.user(entry['token']) if entry else None
         return None
@@ -300,12 +317,16 @@ class HostedAuth:
             return response
 
         @app.post('/_commons/logout')
-        def logout(request: Request):
+        async def logout(request: Request):
             host = self.host(request)
-            if request.headers.get('origin') != self.settings.url(host):
+            if request.headers.getlist('origin') != [self.settings.url(host)]:
                 raise HTTPException(403, 'Origin denied')
             key = request.cookies.get(SESSION, '')
             session = self.session(request)
+            if session and host == self.settings.portal:
+                fields = await form_fields(request)
+                if not secrets.compare_digest(fields.get("csrf", "").encode(), session["csrf"].encode()):
+                    raise HTTPException(403, "Invalid form token")
             if session:
                 self.sessions.get(key, consume=True)
             if session and host == self.settings.portal:
