@@ -7,7 +7,7 @@ import re
 import shlex
 import time
 
-from .boat_client import BoatError
+from .boat_client import BoatError, backup_free_space
 from .core import allowed
 from .proxy import UNAVAILABLE
 
@@ -15,6 +15,14 @@ logger = logging.getLogger(__name__)
 WORKSPACE_HELPER = Path(__file__).with_name("steward_workspace.py").read_text()
 CHECKPOINTS = ".git/commons-steward"
 TERMINAL_TURNS = {"finished", "failed", "interrupted"}
+BACKUP_RETENTION = 5
+RUNTIME_PATHS = (
+    ":(top)data", ":(top).undo", ":(glob)**/uploads", ":(glob)**/uploads/**",
+    *(f":(glob,icase)**/*.{extension}{suffix}"
+      for extension in ("db", "sqlite", "sqlite3") for suffix in ("", "-wal", "-shm")),
+)
+RUNTIME_PATHS_SHELL = shlex.join(RUNTIME_PATHS)
+CODE_PATHS = shlex.join((".", *(path.replace(":(", ":(exclude,", 1) for path in RUNTIME_PATHS)))
 
 
 class StewardConflict(RuntimeError):
@@ -26,13 +34,12 @@ def commit(message):
     return f"""
 paths="$(mktemp)"
 trap 'rm -f -- "$paths"' EXIT
-git ls-files --modified --deleted --others --exclude-standard -z -- . ':(exclude,top)data' > "$paths"
-if [ -s "$paths" ]; then
-    git --literal-pathspecs add -A --pathspec-from-file="$paths" --pathspec-file-nul
-fi
-if ! git diff --cached --quiet -- . ':(exclude,top)data'; then
+git ls-files --modified --deleted --others --exclude-standard -z -- {CODE_PATHS} > "$paths"
+# Update exact paths so a tracked file replaced by a directory cannot stage its contents.
+git update-index --add --remove -z --stdin < "$paths"
+if ! git diff --cached --quiet -- {CODE_PATHS}; then
     git -c user.name='Cozy Steward' -c user.email=steward@localhost \
-        commit -qm {shlex.quote(message)} -- . ':(exclude,top)data'
+        commit -qm {shlex.quote(message)} -- {CODE_PATHS}
 fi
 git rev-parse HEAD
 """
@@ -205,22 +212,22 @@ class Steward:
             self.query("UPDATE steward_requests SET run_id = ? WHERE id = ?", run_id, request_id)
         if run_id == "?" and not row["turn_end"]:
             if self.cancelled(row) or not self.live(row):
-                async with self.wake.locks[app["name"]]:
-                    if await self.boat.state(app) != "stopped":
-                        await self.boat.interrupt(app)
-                        await self.boat.stop(app)
-                    self.wake.set_status(app, "stopped", wake_after=time.time() + self.boat.uncertain_stop_seconds)
-                self.query("UPDATE steward_requests SET turn_end = 'interrupted' WHERE id = ?", request_id)
-                return "cancelled", "Sandbox stopped after unconfirmed dispatch.", None
+                return await self.recover_turn(app, request_id)
             raise BoatError("Unconfirmed dispatch")
         status = row["turn_end"]
         interrupt_sent = False
         while status not in TERMINAL_TURNS:
-            status = await self.boat.turn_status(app, run_id)
+            cancel_requested = self.cancelled(row) or not self.live(row)
+            try:
+                status = await self.boat.turn_status(app, run_id)
+            except BoatError as exc:
+                if exc.status == 404 or cancel_requested or self.cancelled(row) or not self.live(row):
+                    return await self.recover_turn(app, request_id)
+                raise
             if status in TERMINAL_TURNS:
                 self.query("UPDATE steward_requests SET turn_end = ? WHERE id = ?", status, request_id)
                 break
-            if not interrupt_sent and (self.cancelled(row) or not self.live(row)):
+            if not interrupt_sent and cancel_requested:
                 await self.boat.interrupt(app)
                 interrupt_sent = True
             await asyncio.sleep(self.boat.poll_interval)
@@ -236,6 +243,19 @@ class Steward:
                 await self.boat.stop_service(app)
                 await self.wake.start_service(app)
         return "succeeded", summary or "Steward completed the request.", sha
+
+    async def recover_turn(self, app, request_id):
+        async with self.wake.locks[app["name"]]:
+            if await self.boat.state(app) != "stopped":
+                try:
+                    await self.boat.interrupt(app)
+                except BoatError:
+                    # Stopping the sandbox establishes the turn boundary.
+                    pass
+                await self.boat.stop(app)
+            self.wake.set_status(app, "stopped", wake_after=time.time() + self.boat.uncertain_stop_seconds)
+        self.query("UPDATE steward_requests SET turn_end = 'interrupted' WHERE id = ?", request_id)
+        return "cancelled", "Sandbox stopped after an unconfirmed turn.", None
 
     async def change_checkpoint(self, row):
         if row["status"] == "running":
@@ -253,38 +273,51 @@ class Steward:
         async with self.wake.locks[app["name"]]:
             if not self.live(row, role):
                 return "cancelled", "App access changed.", None
+            if restore:
+                backup_free_space(self.backup_root.parent)
             self.wake.set_status(app, "maintenance", force=True)
             await self.boat.stop_service(app)
-            if restore:
-                await self.boat.exec(app, sqlite_command("backup", row["id"]), timeout=120)
-                sha = await self.boat.exec(app, "git rev-parse HEAD")
-                self.query("""INSERT INTO steward_checkpoints(id, app, sandbox_id, commit_sha)
-                              VALUES (?, ?, ?, ?)""", row["id"], app["name"], app["sandbox_id"], sha)
-                await self.boat.export_workspace_archive(
-                    app, self.backup_root / app["name"] / f"before-data-restore-{row['id']}.tar.gz",
-                )
-                await self.boat.exec(app, sqlite_command("restore", checkpoint["id"]), timeout=120)
-            else:
-                sha = shlex.quote(checkpoint["commit_sha"])
-                try:
+            try:
+                if restore:
+                    await self.boat.exec(app, sqlite_command("backup", row["id"]), timeout=120)
+                    sha = await self.boat.exec(app, "git rev-parse HEAD")
+                    self.query("""INSERT INTO steward_checkpoints(id, app, sandbox_id, commit_sha)
+                                  VALUES (?, ?, ?, ?)""", row["id"], app["name"], app["sandbox_id"], sha)
+                    await self.export_archive(app, f"before-data-restore-{row['id']}.tar.gz")
+                    await self.boat.exec(app, sqlite_command("restore", checkpoint["id"]), timeout=120)
+                else:
+                    sha = shlex.quote(checkpoint["commit_sha"])
                     # Two-tree checkout protects untracked and locally modified files.
-                    # Refuse a checkpoint that would change tracked runtime data.
+                    # Refuse legacy checkpoints that would change tracked runtime data.
                     await self.boat.exec(app, f"""
-git diff --quiet HEAD {sha} -- data
+git diff --quiet HEAD {sha} -- {RUNTIME_PATHS_SHELL}
 git read-tree -m -u HEAD {sha}
 git reset --soft {sha}
 """)
-                finally:
-                    await self.wake.start_service(app)
-                    self.wake.set_status(app, "running", force=True)
+            finally:
+                await self.wake.start_service(app)
+                self.wake.set_status(app, "running", force=True)
+            if not restore:
                 self.query("UPDATE steward_checkpoints SET undone = 1 WHERE id = ?", checkpoint["id"])
                 return "succeeded", "Code restored.", checkpoint["commit_sha"]
-            await self.wake.start_service(app)
-            self.wake.set_status(app, "running", force=True)
         return "succeeded", "SQLite data restored.", None
 
+    async def export_archive(self, app, filename, *, stopped=False):
+        directory = self.backup_root / app["name"]
+        target = directory / filename
+        if stopped:
+            await self.boat.export_stopped_workspace_archive(app, target)
+        else:
+            await self.boat.export_workspace_archive(app, target)
+        older = [
+            path for path in directory.iterdir() if path != target
+            and re.fullmatch(r"workspace(?:\.tar\.gz|-stopped\.tar)|before-data-restore-[0-9]+\.tar\.gz", path.name)
+        ]
+        for path in sorted(older, key=lambda path: path.stat().st_mtime_ns, reverse=True)[BACKUP_RETENTION - 1:]:
+            path.unlink()
+
     async def archive(self, app):
-        await self.boat.export_workspace_archive(app, self.backup_root / app["name"] / "workspace.tar.gz")
+        await self.export_archive(app, "workspace.tar.gz")
         with self.store.lock:
             current = self.store.get(app["name"])
             if current and current.get("sandbox_id") == app["sandbox_id"]:
@@ -302,6 +335,7 @@ git reset --soft {sha}
             if await self.boat.state(app) == "stopped":
                 self.wake.set_status(app, "stopped")
                 return
+            backup_free_space(self.backup_root.parent)
             self.wake.set_status(app, "stopping")
             try:
                 await self.boat.stop_service(app)
@@ -330,12 +364,11 @@ git reset --soft {sha}
                         actual = await self.boat.state(app)
                         if actual == "stopped":
                             self.wake.set_status(app, "stopped")
-                            await self.boat.export_stopped_workspace_archive(
-                                app, self.backup_root / name / "workspace-stopped.tar",
-                            )
+                            await self.export_archive(app, "workspace-stopped.tar", stopped=True)
                             self.wake.set_status(app, "stopped", stopped_workspace_saved=True)
                         elif (actual == "running" and app["status"] == "running"
                               and app.get("next_backup_at", 0) <= time.time()):
+                            backup_free_space(self.backup_root.parent)
                             self.wake.set_status(app, "stopping")
                             try:
                                 await self.boat.stop_service(app)

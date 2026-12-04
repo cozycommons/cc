@@ -187,39 +187,48 @@ class AppHostIngress:
             else:
                 await Response(status_code=404)(scope, receive, send)
             return
-        if not route["public"]:
-            try:
+        verified_session, who = None, None
+
+        async def authorize():
+            nonlocal verified_session, who
+            current, published = route_for_host(store, host, settings) or (None, None)
+            if not current:
+                raise HTTPException(404, "App not available")
+            if not published["public"]:
                 if hosted_auth:
-                    if not hosted_auth.same_app(request, record["name"]):
+                    if not hosted_auth.same_app(request, current["name"]):
                         raise HTTPException(403, "Open this app directly to use its sign-in")
                     entry = hosted_auth.session(request)
-                    who = await run_in_threadpool(hosted_auth.user, entry["token"]) if entry else None
-                    if entry and hosted_auth.session(request) is not entry:
-                        who = None
-                    if not who:
+                    if entry and entry is not verified_session:
+                        who = await run_in_threadpool(hosted_auth.user, entry["token"])
+                        verified_session = entry
+                    if not who or not entry or hosted_auth.session(request) is not entry:
                         if not ws and request.method in {"GET", "HEAD"}:
-                            response = RedirectResponse("/_commons/login", status_code=303, headers=BROWSER_HEADERS)
-                            await response(scope, receive, send)
-                            return
+                            raise HTTPException(303, "", {**BROWSER_HEADERS, "Location": "/_commons/login"})
                         raise HTTPException(401, "Sign in to Cozy Commons Apps")
                 else:
-                    who = identify(request)
+                    who = _identify(request)
                 # Re-read after the potentially slow upstream auth check.
-                record, route = route_for_host(store, host, settings) or (None, None)
-                if not record or not allowed(record, who, "viewer" if route.get("viewers") else "contributor"):
-                    raise HTTPException(403 if record and allowed(record, who) else 404, "App not available")
-            except HTTPException as exc:
-                if ws:
-                    await request.close(code=1008)
-                else:
-                    headers = {**PRIVATE_HEADERS, **(exc.headers or {})}
-                    await Response(exc.detail, exc.status_code, headers)(scope, receive, send)
+                current, published = route_for_host(store, host, settings) or (None, None)
+                if (not current or not published["public"]
+                        and not allowed(current, who, "viewer" if published.get("viewers") else "contributor")):
+                    raise HTTPException(403 if current and allowed(current, who) else 404, "App not available")
+            if current.get("sandbox_id") != record.get("sandbox_id") or published["port"] != route["port"]:
+                raise HTTPException(404, "App route changed")
+            return published
+
+        try:
+            route = await authorize()
+            if ws:
+                await wake_proxy.websocket(request, record, route, authorize)
                 return
-        if ws:
-            await wake_proxy.websocket(request, record, route)
-        else:
-            response = await wake_proxy.forward(request, record, route)
-            await response(scope, receive, send)
+            response = await wake_proxy.forward(request, record, route, authorize)
+        except HTTPException as exc:
+            if ws:
+                await request.close(code=1008)
+                return
+            response = Response(exc.detail, exc.status_code, {**PRIVATE_HEADERS, **(exc.headers or {})})
+        await response(scope, receive, send)
 
 
 # The Docker workspace API remains available only through the legacy local

@@ -1,14 +1,20 @@
 """Hosted ingress and mailbox with a real local sandbox workspace."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import os
+import shutil
 import sqlite3
 import tarfile
 import threading
+from types import SimpleNamespace
 import time
+
+import pytest
+from starlette.websockets import WebSocketDisconnect
 
 from app_runtime.boat_client import BoatError
 from app_runtime.hosted_auth import SESSION
-from app_runtime.tests.test_hosted import OTHER, bearer, hosted
+from app_runtime.tests.test_hosted import OTHER, VIEWER, bearer, hosted
 
 
 def wait_history(client, request_id, status):
@@ -84,6 +90,28 @@ def test_timed_out_requests_share_wake_and_retry(hosted, monkeypatch):
     assert api.boat.resume_calls["trip"] == 1
 
 
+@pytest.mark.parametrize("websocket", [False, True])
+def test_access_withdrawn_during_wake(hosted, monkeypatch, websocket):
+    client, api = hosted
+    headers = app_headers(api, "viewer-token")
+    assert client.post("/api/apps/trip/lifecycle/stop", headers=bearer()).status_code == 200
+    resume = api.boat.resume
+
+    async def revoke_and_resume(app):
+        record = api.store.get("trip")
+        del record["members"][VIEWER]
+        api.store.put(record)
+        await resume(app)
+
+    monkeypatch.setattr(api.boat, "resume", revoke_and_resume)
+    if websocket:
+        with pytest.raises(WebSocketDisconnect) as error, client.websocket_connect("/socket", headers=headers):
+            pytest.fail("WebSocket unexpectedly connected")
+        assert error.value.code == 1008
+    else:
+        assert client.get("/app", headers=headers).status_code == 404
+
+
 def test_serialized_mailbox_idempotency_and_checkpoint_undo(hosted):
     client, api = hosted
     workspace = api.boat.workspace(api.store.get("trip"))
@@ -98,8 +126,15 @@ def test_serialized_mailbox_idempotency_and_checkpoint_undo(hosted):
     first_id = first.json()["id"]
     assert ask(client, "First", "same").json()["id"] == first_id
     assert ask(client, "Different", "same").status_code == 409
+    protected = ("uploads/a.bin", "nested/uploads/b.bin", "nested/app.sqlite3", "nested/app.sqlite3-wal")
+    for filename in protected:
+        path = workspace / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"runtime")
     second_id = ask(client, "Second", "two").json()["id"]
     assert wait_history(client, second_id, "succeeded")["commit_sha"]
+    app = api.store.get("trip")
+    assert client.portal.call(api.boat.exec, app, "git ls-files -- " + " ".join(protected)) == ""
     checkpoint = wait_history(client, first_id, "succeeded")["checkpoint_id"]
     assert api.boat.overlap_peak["trip"] == 1
     assert client.get("/app", headers=app_headers(api)).text == "Second\n"
@@ -116,6 +151,8 @@ def test_serialized_mailbox_idempotency_and_checkpoint_undo(hosted):
     assert client.get("/app", headers=app_headers(api)).text == "Edited before Steward\n"
     assert data() == ["First", "Second"]
     assert (workspace / "new-upload.bin").read_bytes() == b"new"
+    for filename in protected:
+        assert (workspace / filename).read_bytes() == b"runtime"
 
     restore = f"/api/apps/trip/restore-data/{checkpoint}"
     assert client.put(f"/api/apps/trip/members/{OTHER}", json={"role": "contributor"}, headers=bearer()).status_code == 200
@@ -133,9 +170,19 @@ def test_serialized_mailbox_idempotency_and_checkpoint_undo(hosted):
     with sqlite3.connect(workspace / ".git/commons-steward" / str(restore_id) / "app.db") as backup:
         assert backup.execute("SELECT text FROM notes ORDER BY rowid").fetchall() == [("First",), ("Second",)]
 
+    disposable = ("home/.cache", ".cache", ".venv", "migrated/.venv", "node_modules",
+                  "migrated/frontend/node_modules", ".undo", "logs")
+    for prefix in (workspace, workspace / "data"):
+        for directory in disposable:
+            path = prefix / directory / "keep.txt"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("test")
     assert client.post("/api/apps/trip/lifecycle/stop", headers=bearer()).json()["status"] == "stopped"
     with tarfile.open(api.state / "backups/trip/workspace.tar.gz") as archive:
         assert archive.extractfile("./data/upload.bin").read() == b"untouched"
+        for directory in disposable:
+            assert archive.extractfile(f"./data/{directory}/keep.txt").read() == b"test"
+            assert f"./{directory}/keep.txt" not in archive.getnames()
 
 
 def test_revocation_cancels_queued_request_before_dispatch(hosted, monkeypatch):
@@ -186,6 +233,68 @@ def test_lost_dispatch_holds_mailbox_until_cancel(hosted, monkeypatch):
     wait_history(client, first, "cancelled")
     wait_history(client, second, "succeeded")
     assert api.boat.overlap_peak["trip"] == 1
+
+
+def test_missing_turn_after_cancel_releases_mailbox(hosted, monkeypatch):
+    client, api = hosted
+    entered, release = threading.Event(), threading.Event()
+    turn_status = api.boat.turn_status
+    missing = None
+
+    async def status(app, run_id):
+        nonlocal missing
+        if missing is None:
+            missing = run_id
+            entered.set()
+            assert await asyncio.to_thread(release.wait, 3)
+        if run_id == missing:
+            raise BoatError("Missing turn", 404)
+        return await turn_status(app, run_id)
+
+    monkeypatch.setattr(api.boat, "turn_status", status)
+    first = ask(client, "Missing", "missing").json()["id"]
+    assert entered.wait(2)
+    second = ask(client, "Next", "next").json()["id"]
+    assert client.post(f"/api/apps/trip/steward/{first}/cancel", headers=bearer()).status_code == 202
+    release.set()
+    wait_history(client, first, "cancelled")
+    wait_history(client, second, "succeeded")
+    assert api.boat.resume_calls["trip"] == 1
+
+
+def test_restore_with_low_disk_space_keeps_service_running(hosted, monkeypatch):
+    client, api = hosted
+    first = ask(client, "First", "first").json()["id"]
+    checkpoint = wait_history(client, first, "succeeded")["checkpoint_id"]
+    stopped = []
+
+    async def stop_service(app):
+        stopped.append(app["name"])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(api.boat, "stop_service", stop_service)
+        patch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
+        response = client.post(f"/api/apps/trip/restore-data/{checkpoint}", headers=bearer(),
+                               json={"confirm_replace_data": True, "idempotency_key": "low-space"})
+        assert response.status_code == 202
+        wait_history(client, response.json()["id"], "failed")
+    assert stopped == []
+    assert client.get("/app", headers=app_headers(api)).text == "First\n"
+
+
+def test_workspace_export_prunes_only_old_managed_archives(hosted):
+    client, api = hosted
+    directory = api.state / "backups/trip"
+    directory.mkdir(parents=True, exist_ok=True)
+    for index in range(7):
+        archive = directory / f"before-data-restore-{index}.tar.gz"
+        archive.write_bytes(b"old")
+        os.utime(archive, (index, index))
+    (directory / "manual.tar.gz").write_bytes(b"manual")
+    assert client.post("/api/apps/trip/lifecycle/stop", headers=bearer()).status_code == 200
+    assert {path.name for path in directory.iterdir()} == {
+        "workspace.tar.gz", "manual.tar.gz", *(f"before-data-restore-{index}.tar.gz" for index in range(3, 7)),
+    }
 
 
 def test_manager_restart_recovers_running_and_queued_mailbox(tmp_path):

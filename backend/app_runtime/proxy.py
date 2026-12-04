@@ -226,14 +226,15 @@ class WakeProxy:
             task.add_done_callback(done)
         await asyncio.wait_for(asyncio.shield(task), timeout=self.deadline if browser_deadline else None)
 
-    async def endpoint(self, app, port):
+    async def endpoint(self, app, authorize):
         await self.ensure(app, browser_deadline=True)
         async with self.locks[app["name"]]:
+            route = await authorize()
             current = self.store.get(app["name"])
             if (not current or current.get("sandbox_id") != app["sandbox_id"]
                     or current["status"] != "running"):
                 raise BoatError("App unavailable")
-            return await self.boat.url(current, port)
+            return await self.boat.url(current, route["port"]), route
 
     def failed(self, app, port):
         self.ready_until.pop(app["sandbox_id"], None)
@@ -255,17 +256,18 @@ class WakeProxy:
             )
         return Response("App is waking" if waking else "App is temporarily unavailable", 503, headers)
 
-    async def forward(self, request, app, route):
+    async def forward(self, request, app, route, authorize):
         private = not route["public"]
         port = route["port"]
         try:
             async with asyncio.timeout(self.deadline):
-                url = await self.endpoint(app, port)
+                url, route = await self.endpoint(app, authorize)
         except TimeoutError:
             return self.unavailable(request, self.store.get(app["name"]) or app, private, waking=True)
         except BoatError:
             return self.unavailable(request, self.store.get(app["name"]) or app, private)
 
+        private = not route["public"]
         token = url.params.get("_token", "")
         target = target_for(url, request.scope)
         headers = outgoing_headers(request, target, token, secure=self.secure, same_app_origin=self.secure and private)
@@ -287,10 +289,10 @@ class WakeProxy:
         response.raw_headers = incoming_headers(upstream, target, token, private, request.headers["host"])
         return response
 
-    async def websocket(self, socket, app, route):
+    async def websocket(self, socket, app, route, authorize):
         try:
             async with asyncio.timeout(self.deadline):
-                url = await self.endpoint(app, route["port"])
+                url, route = await self.endpoint(app, authorize)
             token = url.params.get("_token", "")
             target = target_for(url, socket.scope)
             headers = outgoing_headers(socket, target, token, secure=self.secure,

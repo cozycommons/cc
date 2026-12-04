@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -28,8 +29,9 @@ python3 -c 'import sqlite3; sqlite3.connect("data/app.db").execute("CREATE TABLE
 git add .
 git -c user.name='Cozy Steward' -c user.email=steward@localhost commit -qm 'Initial app'
 """
-ARCHIVE = """
-tar --exclude='home/.cache' --exclude=.cache --exclude=.venv --exclude=node_modules -czf
+ARCHIVE = """tar --anchored --exclude=./home/.cache --exclude=./.cache --exclude=./.venv \
+    --exclude=./migrated/.venv --exclude=./node_modules --exclude=./migrated/frontend/node_modules \
+    --exclude=./.undo --exclude=./logs -czf
 """
 # httpx INFO logging includes the request URL. Private hosts and artifact paths
 # should never appear there, even when a deployment enables verbose logging.
@@ -42,6 +44,12 @@ class BoatError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.rejected = rejected
+
+
+def backup_free_space(directory, pending=0):
+    reserve = max(0, int(os.getenv("APPS_WORKSPACE_BACKUP_RESERVE_MIB", "512"))) * 1024**2
+    if shutil.disk_usage(directory).free < reserve + pending:
+        raise BoatError("Insufficient free space for workspace backup")
 
 
 def get_boat_token(app_slug: str) -> str:
@@ -271,6 +279,7 @@ if [ "$state" != not-found ]; then sudo systemctl stop commons-app.service; fi
         staging = "/tmp/commons-" + uuid.uuid4().hex
         target = Path(destination)
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        backup_free_space(target.parent)
         partial = None
         try:
             count = await self.exec(app, f"""
@@ -295,6 +304,7 @@ find {staging} -name 'part-*' | wc -l
                             size += len(chunk)
                             if size > PART_SIZE:
                                 raise BoatError("Workspace export exceeded its limit")
+                            backup_free_space(target.parent, len(chunk))
                             out.write(chunk)
                         if not size or (index < int(count) - 1 and size != PART_SIZE):
                             raise BoatError("Incomplete workspace export")
@@ -313,12 +323,13 @@ find {staging} -name 'part-*' | wc -l
 
     async def export_stopped_workspace_archive(self, app, destination):
         """Copy the final Boat snapshot without resuming an auto-stopped app."""
+        target = Path(destination)
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        backup_free_space(target.parent)
         snapshot = (await self.api(app, "GET", "/snapshots/latest")).get("snapshot")
         if not isinstance(snapshot, dict) or snapshot.get("sandboxId") != app["sandbox_id"]:
             raise BoatError("Stopped workspace snapshot unavailable")
         snapshot_id = identifier(snapshot.get("id"), "snapshot ID")
-        target = Path(destination)
-        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         partial = None
         try:
             with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
@@ -335,6 +346,7 @@ find {staging} -name 'part-*' | wc -l
                         size += len(chunk)
                         if size > ARCHIVE_LIMIT:
                             raise BoatError("Stopped workspace snapshot exceeded its limit")
+                        backup_free_space(target.parent, len(chunk))
                         out.write(chunk)
                     if not size:
                         raise BoatError("Stopped workspace snapshot is empty")
@@ -488,6 +500,7 @@ class LocalMockBoatClient(SandboxClient):
     async def export_workspace_archive(self, app, destination):
         target = Path(destination)
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        backup_free_space(target.parent)
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
             partial = Path(out.name)
         try:

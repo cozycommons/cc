@@ -48,8 +48,13 @@ def test_streaming_and_credentials_are_scoped_to_upstream():
         await proxy.transport.aclose()
         proxy.transport = Upstream()
 
-        async def endpoint(app, port):
-            return httpx.URL("https://demo-8080.on.boat.dev/?_token=server-only")
+        route = {"port": 8080, "public": False}
+
+        async def authorize():
+            return route
+
+        async def endpoint(app, authorize):
+            return httpx.URL("https://demo-8080.on.boat.dev/?_token=server-only"), await authorize()
 
         proxy.endpoint = endpoint
         uploads = iter([b"first", b"second"])
@@ -69,7 +74,7 @@ def test_streaming_and_credentials_are_scoped_to_upstream():
             ], "asgi": {"spec_version": "2.4"},
         }
         request = Request(scope, receive)
-        response = await proxy.forward(request, {"name": "trip", "sandbox_id": "box"}, {"port": 8080, "public": False})
+        response = await proxy.forward(request, {"name": "trip", "sandbox_id": "box"}, route, authorize)
         assert response.headers["location"] == "/login?next=home"
         assert response.headers.getlist("set-cookie") == ["pref=blue; Path=/; Secure", "same=host; Secure"]
         assert "access-control-allow-origin" not in response.headers and "x-private-endpoint" not in response.headers
