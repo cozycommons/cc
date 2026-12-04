@@ -1,0 +1,205 @@
+"""Per-user Spotify account storage.
+
+Each user onboards by connecting their own Spotify account (OAuth
+authorization code flow against the one shared Spotify app). The OAuth
+refresh token is encrypted at rest with Fernet (key from
+SPOTIFY_CREDENTIALS_KEY, via credential_keys.py) and only ever leaves
+the server inside Spotify token calls made by the poller. Spotify
+rotates refresh tokens on some grants, so the poller persists whatever
+token set a refresh returns — that write is this module's store_tokens.
+
+API access is per-account: onboarding mints a personal bearer token
+("ccs_..."), shown once. Only its sha256 hash is stored. Every /spotify
+request resolves the token to exactly one account, so one person's
+token can never read another person's listening.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from cryptography.fernet import InvalidToken, MultiFernet
+
+from credential_keys import credentials_fernet
+
+
+class AccountError(Exception):
+    pass
+
+
+def _fernet() -> MultiFernet:
+    return credentials_fernet("SPOTIFY_CREDENTIALS_KEY", AccountError)
+
+
+def encrypt_secret(plaintext: str) -> str:
+    return _fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_secret(ciphertext: str) -> str:
+    try:
+        return _fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+    except InvalidToken:
+        raise AccountError(
+            "Could not decrypt stored credentials (SPOTIFY_CREDENTIALS_KEY mismatch?)"
+        )
+
+
+def hash_token(token: str) -> str:
+    # The token is a 256-bit random bearer token (secrets.token_urlsafe),
+    # not a human password: a fast hash is the correct storage here.
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()  # codeql[py/weak-sensitive-data-hashing]
+
+
+def mint_token() -> str:
+    return "ccs_" + secrets.token_urlsafe(32)
+
+
+def access_expiry(expires_in) -> str:
+    """ISO timestamp for an access token living `expires_in` seconds."""
+    try:
+        seconds = int(expires_in)
+    except (TypeError, ValueError):
+        seconds = 3600
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+
+
+def create_account(
+    supabase,
+    label,
+    spotify_user_id,
+    refresh_token,
+    access_token=None,
+    expires_in=None,
+    scopes="",
+) -> dict:
+    """Store a freshly connected Spotify account and mint its API token.
+
+    Returns {"id", "label", "spotify_user_id", "token"} — the token
+    plaintext is shown ONCE here and never again.
+    """
+    label = (label or "").strip()[:80] or "spotify"
+    if not refresh_token:
+        raise AccountError("a Spotify refresh token is required")
+    token = mint_token()
+    row = {
+        "label": label,
+        "spotify_user_id": spotify_user_id,
+        "refresh_token_enc": encrypt_secret(refresh_token),
+        "access_token_enc": encrypt_secret(access_token) if access_token else None,
+        "access_expires_at": access_expiry(expires_in) if access_token else None,
+        "scopes": scopes or "",
+        "token_hash": hash_token(token),
+        "token_prefix": token[:12],
+    }
+    res = supabase.table("spotify_accounts").insert(row).execute()
+    created = (res.data or [{}])[0]
+    if not created.get("id"):
+        raise AccountError("could not create the Spotify account")
+    return {
+        "id": created["id"],
+        "label": label,
+        "spotify_user_id": spotify_user_id,
+        "token": token,
+    }
+
+
+def _account_from_row(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "label": row.get("label"),
+        "spotify_user_id": row.get("spotify_user_id"),
+        "refresh_token": decrypt_secret(row["refresh_token_enc"]),
+        "access_token": (
+            decrypt_secret(row["access_token_enc"]) if row.get("access_token_enc") else None
+        ),
+        "access_expires_at": row.get("access_expires_at"),
+        "scopes": row.get("scopes") or "",
+        "last_polled_at": row.get("last_polled_at"),
+    }
+
+
+_ACCOUNT_COLUMNS = (
+    "id,label,spotify_user_id,refresh_token_enc,access_token_enc,"
+    "access_expires_at,scopes,token_hash,last_polled_at"
+)
+
+
+def get_account_by_token(supabase, token: str) -> dict:
+    """Resolve a bearer token to its account (tokens decrypted).
+
+    Raises AccountError when the token is unknown. Uses a constant-time
+    comparison on the hash. Callers must pass an uncached Supabase
+    client: a retired token has to stop working on the next request
+    (docs/security.md).
+    """
+    if not token or not token.startswith("ccs_"):
+        raise AccountError("invalid token")
+    wanted = hash_token(token)
+    res = supabase.table("spotify_accounts").select(_ACCOUNT_COLUMNS).execute()
+    for row in res.data or []:
+        if hmac.compare_digest(str(row.get("token_hash") or ""), wanted):
+            return _account_from_row(row)
+    raise AccountError("unknown token")
+
+
+def get_account_row_by_token(supabase, token: str) -> dict:
+    """Resolve a bearer token to {"id", "label"} without decrypting anything."""
+    if not token or not token.startswith("ccs_"):
+        raise AccountError("invalid token")
+    wanted = hash_token(token)
+    res = supabase.table("spotify_accounts").select("id,label,token_hash").execute()
+    for row in res.data or []:
+        if hmac.compare_digest(str(row.get("token_hash") or ""), wanted):
+            return {"id": row["id"], "label": row.get("label")}
+    raise AccountError("unknown token")
+
+
+def list_poll_accounts(supabase) -> list[dict]:
+    """All connected accounts (tokens decrypted), for the poller.
+
+    Server-side only: the poller runs with the service key and acts for
+    every onboarded account, exactly like ESPN's lineup automation list.
+    """
+    res = supabase.table("spotify_accounts").select(_ACCOUNT_COLUMNS).execute()
+    return [_account_from_row(row) for row in res.data or []]
+
+
+def store_tokens(
+    supabase, account_id, *, refresh_token=None, access_token=None, expires_in=None
+) -> None:
+    """Persist a token set after a refresh (Spotify may rotate both).
+
+    Only the fields actually returned are written; a refresh response
+    without a new refresh token leaves the stored one in place.
+    """
+    update = {}
+    if refresh_token:
+        update["refresh_token_enc"] = encrypt_secret(refresh_token)
+    if access_token:
+        update["access_token_enc"] = encrypt_secret(access_token)
+        update["access_expires_at"] = access_expiry(expires_in)
+    if update:
+        supabase.table("spotify_accounts").update(update).eq("id", account_id).execute()
+
+
+def mark_polled(supabase, account_id) -> None:
+    supabase.table("spotify_accounts").update(
+        {"last_polled_at": datetime.now(timezone.utc).isoformat()}
+    ).eq("id", account_id).execute()
+
+
+def delete_account(supabase, account_id) -> str:
+    """Delete one account row (self-service disconnect).
+
+    The caller's token resolved to this account, so an account can only
+    ever delete itself. spotify_plays and spotify_top_snapshots declare
+    ``user_id ... references spotify_accounts(id) on delete cascade``
+    (migration 0100), so the account's listening history goes with it.
+    Once the row is gone the token hash is gone too, so the token
+    resolves to nothing and every later request with it is a 401.
+    """
+    supabase.table("spotify_accounts").delete().eq("id", account_id).execute()
+    return account_id
