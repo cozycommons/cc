@@ -84,66 +84,17 @@ def wait_site(service="default", user="owner"):
     )
 
 
-async def mcp_edit():
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(ROOT / "backend"),
-        "COMMONS_TOKEN": USERS["friend"],
-    }
-    params = StdioServerParameters(
-        command=sys.executable, args=["-m", "app_runtime.mcp_server"], env=env
-    )
-    async with stdio_client(params) as (reader, writer):
-        async with ClientSession(reader, writer) as session:
-            await session.initialize()
-            tools = await session.list_tools()
-            check(
-                {tool.name for tool in tools.tools}
-                == {"list_apps", "create_app", "set_app_member", "exec_command", "transfer_file", "app_backups",
-                    "job_read", "job_cancel", "read_files", "edit_files", "write_file"},
-                "MCP exposes eleven generic sandbox tools",
-            )
-
-            async def shell(command):
-                result = await session.call_tool(
-                    "exec_command", {"app": NAME, "command": command}
-                )
-                check(not result.isError, "MCP shell call completes")
-                job = json.loads(result.content[0].text)
-                while job['status'] == 'running':
-                    result = await session.call_tool('exec_command', {'app': NAME, 'job_id': job['id'], 'wait_ms': 1000})
-                    check(not result.isError, 'MCP reconnect succeeds')
-                    job = json.loads(result.content[0].text)
-                check(job["exit_code"] == 0, "MCP shell command succeeds")
-                return job
-
-            source = (ROOT / "infra/apps/example_trip.py").read_text()
-            await shell("printf %s " + shlex.quote(source) + " > /workspace/trip.py")
-            check(True, "Second contributor writes app source through MCP shell")
-            async def file_tool(name, arguments):
-                response = await session.call_tool(name, arguments)
-                check(not response.isError, 'MCP ' + name + ' succeeds')
-                return json.loads(response.content[0].text)
-            created = await file_tool('write_file', {'app': NAME, 'path': 'notes.txt',
-                'content': 'Pack luggage\n', 'expected_sha256': None})
-            await file_tool('edit_files', {'app': NAME, 'files': [{'path': 'notes.txt',
-                'expected_sha256': created['sha256'], 'edits': [{'old_text': 'luggage', 'new_text': 'passport'}]}]})
-            read = await file_tool('read_files', {'app': NAME, 'files': [{'path': 'notes.txt'}]})
-            check(read['files'][0]['content'] == 'Pack passport\n' and read['files'][0]['whole_file'],
-                  'MCP precision helpers create/edit/read exact context')
-            result = await shell("cat /workspace/notes.txt")
-            check(result["output"] == "Pack passport\n", "MCP shell reads the saved context")
-            await shell("commons expose 3000 --default")
-            check(True, "Contributor publishes the default port through MCP shell")
-            await shell("commons expose 8080 --name temporary && commons unexpose temporary")
-            check("temporary" not in next(a for a in request("GET", "/api/apps") if a["name"] == NAME)["routes"],
-                  "MCP shell removes a published route")
-            result = await shell("sleep 1; printf mcp-shell")
-            check(result["output"] == "mcp-shell", "MCP returns completed command output without polling tools")
-            page = await file_tool('job_read', {'app': NAME, 'job_id': result['id'], 'wait_ms': 0})
-            check(page['state'] == 'completed' and page['output'] == 'mcp-shell', 'Split job read recovers completed output')
-            cancelled = await file_tool('job_cancel', {'app': NAME, 'job_id': result['id']})
-            check(cancelled['state'] == 'completed', 'Cancelling a completed job preserves its result')
+def legacy_http_edit():
+    source = (ROOT / "infra/apps/example_trip.py").read_text()
+    result = command("printf %s " + shlex.quote(source) + " > /workspace/trip.py", user="friend")
+    check(result["exit_code"] == 0, "Second contributor writes app source through the local manager")
+    notes = command("printf %s " + shlex.quote("Pack passport\n") + " > /workspace/notes.txt", user="friend")
+    check(notes["exit_code"] == 0, "Contributor saves a working note")
+    result = command("commons expose 3000 --default", user="friend")
+    check(result["exit_code"] == 0, "Contributor publishes the default port")
+    result = command("commons expose 8080 --name temporary && commons unexpose temporary", user="friend")
+    app = next(item for item in request("GET", "/api/apps") if item["name"] == NAME)
+    check(result["exit_code"] == 0 and "temporary" not in app["routes"], "Contributor removes a published route")
 
 
 async def mcp_provision():
@@ -158,6 +109,10 @@ async def mcp_provision():
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
+            tools = await session.list_tools()
+            check({tool.name for tool in tools.tools}
+                  == {"list_apps", "create_app", "set_app_member", "ask_app", "app_status"},
+                  "MCP exposes the five Apps Steward tools")
             result = await session.call_tool("create_app", {"name": NAME})
             check(not result.isError, "Agent creates an app through MCP")
             created = json.loads(result.content[0].text)
@@ -244,7 +199,7 @@ def main():
         ignored["exit_code"] == 0 and len(ignored["output"].splitlines()) == 4,
         "Starter Git ignores credentials, logs and runtime data",
     )
-    asyncio.run(mcp_edit())
+    legacy_http_edit()
     for service, port in [("trip", 3000), ("experiment", 8080)]:
         conf = f"[program:{service}]\ncommand=python /workspace/trip.py {port}\ndirectory=/workspace\nautostart=true\nautorestart=true\nstdout_logfile=/workspace/logs/{service}.log\nstderr_logfile=/workspace/logs/{service}-error.log\n"
         if service == "experiment":

@@ -106,15 +106,9 @@ def apps_foreign(db, monkeypatch):
     # The HTTP transport reaches the real manager authorization code; see the
     # fixture below. No app belongs to this caller.
     return {'set_app_member': {'app': 'foreign', 'user': str(uuid4()), 'role': 'viewer'},
-            'exec_command': {'app': 'foreign', 'command': 'echo synthetic'},
-            'job_read': {'app': 'foreign', 'job_id': 'a'*32},
-            'job_cancel': {'app': 'foreign', 'job_id': 'a'*32},
-            'read_files': {'app': 'foreign', 'files': [{'path': 'test.txt'}]},
-            'edit_files': {'app': 'foreign', 'files': [{'path': 'test.txt', 'expected_sha256': 'a'*64,
-                'edits': [{'old_text': 'before', 'new_text': 'after'}]}]},
-            'write_file': {'app': 'foreign', 'path': 'test.txt', 'content': 'synthetic', 'expected_sha256': None},
-            'transfer_file': {'app': 'foreign', 'path': '/workspace/file', 'direction': 'download'},
-            'app_backups': {'app': 'foreign', 'action': 'list'}}
+            'ask_app': {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'},
+            'app_status': {'app': 'foreign'}}
+
 
 
 def chat_foreign(_db, monkeypatch):
@@ -160,16 +154,9 @@ FIXTURES = {
     'apps': Fixture(
         args=lambda db: {'list_apps': {}, 'create_app': {'name': 'fresh'},
                          'set_app_member': {'app': 'foreign', 'user': str(uuid4()), 'role': 'viewer'},
-                         'exec_command': {'app': 'foreign', 'command': 'echo synthetic'},
-            'job_read': {'app': 'foreign', 'job_id': 'a'*32},
-            'job_cancel': {'app': 'foreign', 'job_id': 'a'*32},
-            'read_files': {'app': 'foreign', 'files': [{'path': 'test.txt'}]},
-            'edit_files': {'app': 'foreign', 'files': [{'path': 'test.txt', 'expected_sha256': 'a'*64,
-                'edits': [{'old_text': 'before', 'new_text': 'after'}]}]},
-            'write_file': {'app': 'foreign', 'path': 'test.txt', 'content': 'synthetic', 'expected_sha256': None},
-            'transfer_file': {'app': 'foreign', 'path': '/workspace/file', 'direction': 'download'},
-            'app_backups': {'app': 'foreign', 'action': 'list'}},
-        foreign=apps_foreign, foreign_error='App or job not found',
+                         'ask_app': {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'},
+                         'app_status': {'app': 'foreign'}},
+        foreign=apps_foreign, foreign_error='App not found',
         no_resource={'list_apps': 'lists only caller memberships',
                      'create_app': 'allocates new unique slug, subject to creator permission'}),
     COMMONS: Fixture(
@@ -247,17 +234,13 @@ def server(monkeypatch, tmp_path):
     import importlib
     import sys
     import httpx
-    from app_runtime.tests.test_api import FakeRuntime
-    # Shared backend intentionally has no Docker SDK dependency/socket. Stub
-    # only the driver module; use the real manager API and authorization code.
-    monkeypatch.setitem(sys.modules, 'app_runtime.docker_runtime', SimpleNamespace(Runtime=FakeRuntime, TRANSFER_LIMIT=16 * 1024 * 1024))
-    for key, value in {'APPS_MODE': 'hosted', 'APPS_DOMAIN': 'example.test',
+    for key, value in {'APPS_MODE': 'hosted', 'APPS_DOMAIN': 'cozycommons.dev',
                        'APPS_SUPABASE_URL': 'https://project.supabase.co',
                        'APPS_SUPABASE_PUBLISHABLE_KEY': 'sb_publishable_test',
                        'APPS_MCP_OAUTH_CLIENT_ID': '20000000-0000-4000-8000-000000000001',
-                       'APPS_RUNTIME_IMAGE': 'runtime:test', 'APPS_CREATORS': db.user.id,
+                       'APPS_RUNTIME': 'mock', 'APPS_CREATORS': db.user.id,
                        'APPS_STATE': str(tmp_path), 'APPS_PROXY_CONFIG': str(tmp_path / 'Caddyfile'),
-                       'APPS_MANAGER_URL': 'https://apps.example.test',
+                       'APPS_MANAGER_URL': 'https://apps.cozycommons.dev',
                        'APPS_MANAGER_CALLER_SECRET': 'c' * 64}.items():
         monkeypatch.setenv(key, value)
     sys.modules.pop('app_runtime.api', None)
@@ -483,31 +466,20 @@ def test_mounted_servers_are_rejected():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('action', ['create', 'restore'])
-async def test_apps_snapshot_mutations_require_edit_scope(server, action):
+async def test_steward_submission_rechecks_membership_on_each_call(server):
+    arguments = {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'}
+    for _ in range(2):
+        with pytest.raises(ToolError, match='App not found'):
+            await server.call('ask_app', arguments)
     server.holder.token.scopes[:] = [READ_SCOPE]
     with pytest.raises(ToolError, match=EDIT_SCOPE):
-        await server.call('app_backups', {'app': 'foreign', 'action': action,
-            'idempotency_key': 'once', 'backup_id': 'a'*32 if action == 'restore' else None,
-            'confirm_replace_data': action == 'restore'})
+        await server.call('ask_app', arguments)
 
 
 @pytest.mark.asyncio
-async def test_apps_reconnect_and_cancel_recheck_resource_and_scope(server):
-    for cancel in [False, True]:
-        with pytest.raises(ToolError, match='App or job not found'):
-            await server.call('exec_command', {'app': 'foreign', 'job_id': 'a'*32, 'cancel': cancel})
+async def test_apps_read_scope_allows_status_only(server):
     server.holder.token.scopes[:] = [READ_SCOPE]
-    with pytest.raises(ToolError, match=EDIT_SCOPE):
-        await server.call('exec_command', {'app': 'foreign', 'job_id': 'a'*32, 'cancel': True})
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('action',['create','restore'])
-async def test_apps_snapshot_mutations_require_their_own_legacy_read_and_edit_grants(server,action):
-    args={'app':'foreign','action':action,'idempotency_key':'once'}
-    if action=='restore': args.update(backup_id='a'*32,confirm_replace_data=True)
-    for grants in [{'apps':['read'],'trips':['edit']},{'apps':['edit'],'trips':['read']}]:
-        server.holder.token.claims={'_legacy_grants':grants}
-        with pytest.raises(ToolError,match='Reconnect your agent once'):
-            await server.call('app_backups',args)
+    assert 'app_status' in await server.listed()
+    assert 'ask_app' not in await server.listed()
+    with pytest.raises(ToolError, match='App not found'):
+        await server.call('app_status', {'app': 'foreign'})
