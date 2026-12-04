@@ -1013,6 +1013,50 @@ def test_run_log_tenant_isolation_and_period_filter():
         lineup.list_runs(db, "acc-1", limit=201)
 
 
+def test_period_anchor_from_runs_picks_newest_settled_live_run():
+    """The anchor is the newest live run whose status proves its
+    period was current that day; dry runs (may target a future date)
+    and failed runs (period may never have resolved) are skipped,
+    however new they are."""
+    from datetime import date as _date
+
+    runs = [
+        {"mode": "dry_run", "status": "dry_run", "scoring_period_id": 99,
+         "created_at": "2026-12-03T13:00:00+00:00"},
+        {"mode": "live", "status": "error", "scoring_period_id": 98,
+         "created_at": "2026-12-03T12:00:00+00:00"},
+        {"mode": "live", "status": "ok", "scoring_period_id": 44,
+         "created_at": "2026-12-02T14:01:00+00:00"},
+        {"mode": "live", "status": "noop", "scoring_period_id": 43,
+         "created_at": "2026-12-01T14:00:00+00:00"},
+    ]
+    assert lineup.period_anchor_from_runs(runs) == (44, _date(2026, 12, 2))
+
+
+def test_period_anchor_from_runs_converts_created_at_to_et():
+    """created_at is a UTC timestamp; the anchor date is the
+    America/New_York calendar date the run executed on (02:00 UTC is
+    still the previous evening in ET)."""
+    from datetime import date as _date
+
+    runs = [
+        {"mode": "live", "status": "noop", "scoring_period_id": 44,
+         "created_at": "2026-12-03T02:00:00Z"},
+    ]
+    assert lineup.period_anchor_from_runs(runs) == (44, _date(2026, 12, 2))
+
+
+def test_period_anchor_from_runs_none_without_a_settled_live_run():
+    assert lineup.period_anchor_from_runs([]) is None
+    assert lineup.period_anchor_from_runs(None) is None
+    assert lineup.period_anchor_from_runs([
+        {"mode": "live", "status": "auth_error", "scoring_period_id": 44,
+         "created_at": "2026-12-02T14:00:00+00:00"},
+        {"mode": "live", "status": "ok", "scoring_period_id": None,
+         "created_at": "2026-12-02T14:00:00+00:00"},
+    ]) is None
+
+
 # --- date -> scoring period resolution ----------------------------------------------
 
 MS_OCT21_7PM_ET = int(
