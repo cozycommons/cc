@@ -1,6 +1,6 @@
 ---
 name: cozy-commons
-description: Use the Cozy Commons remote MCP connector to discover and enable projects, read trip balances, split expenses, record repayments, get and save Beli restaurants, find, book and cancel Resy tables, read Partiful events, and read and manage an ESPN fantasy team, with confirmed previews.
+description: Use the Cozy Commons remote MCP connector to discover and enable projects, read trip balances, split expenses, record repayments, get and save Beli restaurants, find, book and cancel Resy tables, read Partiful events, read and manage an ESPN fantasy team, and publish or roll back Arcade game packages (verified admins), with confirmed previews.
 ---
 
 # Cozy Commons connector
@@ -36,6 +36,25 @@ unique replacements plus an expected hash. `write_file` requires a current hash
 for replacement, or null for create-only. Never overwrite from truncated content;
 reread on conflict. Paths are workspace-relative. Use shell/transfer for large or
 binary files. See [the box contract](../apps/MCP.md) for limits and legacy fields.
+
+## Arcade (verified admins)
+
+Publishing an Arcade package takes three steps, because the archive (about 30 MB)
+does not fit in a tool argument:
+
+1. `arcade_begin_upload` returns `upload_id` and a signed `upload_url`. PUT the
+   package `.tar.gz` there with `Content-Type: application/gzip` within two hours,
+   for example `curl -sf -X PUT -H 'Content-Type: application/gzip' --data-binary @package.tar.gz "$URL"`.
+2. `arcade_publish(upload_id, sha256)` validates it exactly as the admin upload
+   control does and reports the version digest, its games, and whether it is new.
+   Nothing is stored or activated.
+3. After the user confirms, `arcade_publish(..., dry_run=false)` stores it and
+   makes it the version new launches get. Running games keep their version.
+
+`arcade_versions` lists published versions and the active one;
+`arcade_activate(digest)` previews, and with `dry_run=false` performs, a
+rollback. Build the archive with `scripts/arcade-publish.py DIR --dry-run`'s
+deterministic packing (the same files always give the same digest).
 
 ## Beli
 
