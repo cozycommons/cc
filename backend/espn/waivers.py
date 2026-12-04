@@ -701,73 +701,82 @@ def get_waivers(client, swid, scoreboard=None, run_anchor=None) -> dict:
             out["reasons"] = reasons
             drop_candidates.append(out)
 
-    # TEMP PROBE (lineup slate investigation, Dec 2026): map the two
-    # payload surfaces the lineup schedule gate has never observed —
-    # the UNSCOPED roster payload (``payload`` here) and the full
-    # league-kona feed (``raw_pool``) — for per-period projected
-    # splits, and sweep other league views for a
-    # proGamesByScoringPeriod block or a status.currentScoringPeriod.
-    # Notes-only; the lineup fix that follows removes this block.
-    # A probe error must never fail the report.
+    # TEMP PROBE round 2 (lineup slate investigation, Dec 2026):
+    # round 1 proved no proGamesByScoringPeriod block exists under
+    # any probed view and no per-period projected splits exist in the
+    # unscoped roster payload or the full kona feed. Round 2 closes
+    # the remaining gaps: the payload root scoringPeriodId + full
+    # status dict, the complete key inventory of player objects (any
+    # next-game / lock fields?), today's day-actual count pre-tip,
+    # and two candidate pro-schedule URL shapes via the client's raw
+    # GET. Notes-only; removed by the fix/cleanup that follows. A
+    # probe error must never fail the report.
     try:
-        from collections import Counter as _Counter
-
-        def _stat_dist(entries):
-            c = _Counter()
-            for e in entries or []:
-                if not isinstance(e, dict):
-                    continue
-                p = lineup._entry_player(e)
-                for s in p.get("stats") or []:
-                    if isinstance(s, dict):
-                        c[
-                            (
-                                s.get("scoringPeriodId"),
-                                s.get("statSplitTypeId"),
-                                s.get("statSourceId"),
-                            )
-                        ] += 1
-            return str(c.most_common(14))
-
-        roster_entries = []
-        for t in payload.get("teams") or []:
-            if isinstance(t, dict):
-                roster_entries.extend(
-                    ((t.get("roster") or {}).get("entries")) or []
-                )
-        notes.append("PROBE roster-base dist: " + _stat_dist(roster_entries))
         notes.append(
-            "PROBE roster-base projected teams: "
-            f"cur={sorted(lineup._projected_teams_from_entries(roster_entries, current))} "
-            f"next={sorted(lineup._projected_teams_from_entries(roster_entries, current + 1))}"
-        )
-        notes.append("PROBE kona-full dist: " + _stat_dist(raw_pool))
-        notes.append(
-            "PROBE kona-full projected teams: "
-            f"cur={sorted(lineup._projected_teams_from_entries(raw_pool, current))} "
-            f"next={sorted(lineup._projected_teams_from_entries(raw_pool, current + 1))}"
+            f"PROBE2 root: scoringPeriodId={payload.get('scoringPeriodId')} "
+            f"status={payload.get('status')}"
         )
     except Exception as exc:  # probe only
-        notes.append(f"PROBE dist failed: {type(exc).__name__}: {exc}")
-    for _views in (
-        ["mSchedule"],
-        ["mMatchupScore"],
-        ["mStandings"],
-        ["mStatus"],
-        ["kona_player_info"],
-    ):
-        try:
-            _p = client.get_league(_views) or {}
-            _st = _p.get("status") or {}
+        notes.append(f"PROBE2 root failed: {type(exc).__name__}: {exc}")
+    try:
+        _kona0 = (raw_pool or [{}])[0]
+        _kp = _kona0.get("player") or {}
+        notes.append(
+            f"PROBE2 kona entry keys={sorted(_kona0.keys())} "
+            f"player keys={sorted(_kp.keys())}"
+        )
+        _re = None
+        for _t in payload.get("teams") or []:
+            if not isinstance(_t, dict):
+                continue
+            _es = ((_t.get("roster") or {}).get("entries")) or []
+            if _es:
+                _re = _es[0]
+                break
+        if _re:
             notes.append(
-                f"PROBE views {_views}: keys={sorted(_p.keys())} "
-                f"block={'proGamesByScoringPeriod' in _p} "
-                f"currentScoringPeriod={_st.get('currentScoringPeriod')}"
+                f"PROBE2 roster entry keys={sorted(_re.keys())} "
+                f"ppe keys={sorted((_re.get('playerPoolEntry') or {}).keys())}"
             )
-        except Exception as exc:  # probe only
-            notes.append(
-                f"PROBE views {_views} failed: {type(exc).__name__}: {exc}"
-            )
+    except Exception as exc:  # probe only
+        notes.append(f"PROBE2 keys failed: {type(exc).__name__}: {exc}")
+    try:
+        _today = sum(1 for d in day_points.values() if current in d)
+        notes.append(
+            f"PROBE2 players with period-{current} day points so far: "
+            f"{_today}"
+        )
+    except Exception as exc:  # probe only
+        notes.append(f"PROBE2 daypoints failed: {type(exc).__name__}: {exc}")
+    try:
+        from . import espn_client as _ec
+
+        _season = getattr(client, "season", 2027)
+        _league = getattr(client, "league_id", None)
+        for _url in (
+            f"{_ec.API_BASE}/seasons/{_season}/segments/0/proTeams",
+            f"{_ec.API_BASE}/seasons/{_season}/segments/0/leagues/"
+            f"{_league}?view=mProTeamSchedule",
+        ):
+            try:
+                _r = client._get(_url, what="probe2")
+                if isinstance(_r, dict):
+                    _desc = f"dict keys={sorted(_r.keys())[:20]}"
+                elif isinstance(_r, list):
+                    _desc = (
+                        f"list len={len(_r)} "
+                        f"first={repr(_r[0])[:300] if _r else None}"
+                    )
+                else:
+                    _desc = repr(_r)[:200]
+                notes.append(f"PROBE2 GET {_url.split('fba')[-1]}: {_desc}")
+            except Exception as exc:  # probe only
+                notes.append(
+                    f"PROBE2 GET {_url.split('fba')[-1]} failed: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+    except Exception as exc:  # probe only
+        notes.append(f"PROBE2 urls failed: {type(exc).__name__}: {exc}")
 
     return {
         "league_id": payload.get("id") or getattr(client, "league_id", None),
