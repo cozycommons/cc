@@ -24,6 +24,8 @@ from espn.mcp_server import mcp as espn_mcp
 from espn.routes import router as espn_router
 from maple.mcp_server import mcp as maple_mcp
 from maple.routes import router as maple_router
+from spotify.mcp_server import mcp as spotify_mcp
+from spotify.routes import router as spotify_router
 from espn.public_compression import PublicPredictionsCompression
 from floor_planner.routes import router as floor_planner_router
 from floor_planner.scans import router as floor_planner_scans_router
@@ -120,6 +122,10 @@ app.state.partiful_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVI
 # Maple telemetry token reads must never be cached either: a deleted
 # account's token has to stop working on the next request.
 app.state.maple_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+# Spotify credential/token reads must never be cached either: a deleted
+# account's token (and a rotated refresh token) has to take effect on
+# the next request.
+app.state.spotify_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
 
 @app.middleware("http")
@@ -183,6 +189,8 @@ app.include_router(espn_router, prefix="/espn")
 app.mount("/espn/mcp", espn_mcp.streamable_http_app())
 app.include_router(maple_router, prefix="/telemetry")
 app.mount("/telemetry/mcp", maple_mcp.streamable_http_app())
+app.include_router(spotify_router, prefix="/spotify")
+app.mount("/spotify/mcp", spotify_mcp.streamable_http_app())
 
 app.state.mcp_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 app.state.arcade_packages = shared_store(app.state.mcp_supabase)

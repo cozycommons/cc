@@ -20,6 +20,7 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 | `backoffice-service-t57o3dxfca-nn.a.run.app` | `backend/ig_logger/sinks/beli/beli_client.py:32`, `backend/ig_logger/sinks/beli/beli_client.py:155` use urllib for Beli operations. |
 | `backoffice-service-onboarding-t57o3dxfca-nn.a.run.app` | `backend/ig_logger/sinks/beli/beli_client.py:33`, same urllib transport. |
 | `api.resy.com` | `backend/resy/resy_client.py:39`, `backend/resy/resy_client.py:146`. `resy.com` is only an Origin/Referer header, not a destination. |
+| `api.spotify.com`, `accounts.spotify.com` | `backend/spotify/spotify_client.py:33`, `backend/spotify/spotify_client.py:34`, urllib transport for the OAuth token endpoints and the Web API (recently-played, top items). Only called by the onboard handshake and the poller, with the shared app's client credentials from the environment. |
 | `lm-api-reads.fantasy.espn.com`, `lm-api-writes.fantasy.espn.com` | `backend/espn/espn_client.py:89`, `backend/espn/espn_client.py:90`, urllib at lines 366 and 431. |
 | `registerdisney.go.com`, `fan.api.espn.com` | `backend/espn/disney_login.py:60`, `backend/espn/disney_login.py:62`, urllib at line 110. These are the MyDisney login and ESPN cookie bootstrap hosts used by this implementation. No other Disney login origin is called. |
 | `site.api.espn.com` | `backend/espn/scoreboard.py:50`, `backend/espn/scoreboard.py:210`, public NBA scoreboard. |
