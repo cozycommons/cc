@@ -22,6 +22,8 @@ services:
       APPS_RUNTIME: boat
       BOAT_API_KEY: ${BOAT_API_KEY:?required}
       BOAT_API_URL: ${BOAT_API_URL:-}
+      APPS_BOAT_INBOUND: ${APPS_BOAT_INBOUND:-default}
+      APPS_BOAT_BINDINGS: ${APPS_BOAT_BINDINGS:-}
       APPS_MANAGER_CALLER_SECRET: ${APPS_MANAGER_CALLER_SECRET:?required secret shared only with the Commons backend}
       APPS_STATE: /state
       APPS_PROXY_CONFIG: /proxy/Caddyfile

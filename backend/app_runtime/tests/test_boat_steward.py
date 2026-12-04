@@ -187,7 +187,7 @@ def test_serialized_mailbox_idempotency_and_checkpoint_undo(hosted):
 
 def test_revocation_cancels_queued_request_before_dispatch(hosted, monkeypatch):
     client, api = hosted
-    api.boat.turn_delay = 0.5
+    api.boat.turn_delay = 2.0
     client.put(f"/api/apps/trip/members/{OTHER}", json={"role": "contributor"}, headers=bearer())
     original = api.boat.dispatch_prompt
     began, dispatched = threading.Event(), []

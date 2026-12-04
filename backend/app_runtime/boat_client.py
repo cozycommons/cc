@@ -164,9 +164,12 @@ class RealBoatClient(SandboxClient):
         raise BoatError("Boat response unavailable")
 
     async def allocate(self, slug, key):
+        payload = {"name": slug, "type": "small", "ttlSeconds": TTL}
+        inbound = os.getenv("APPS_BOAT_INBOUND", "boat-only").strip()
+        if inbound and inbound != "default":
+            payload["network"] = {"inbound": inbound}
         result = await self.api(
-            {"name": slug}, "POST", headers={"Idempotency-Key": key},
-            json={"name": slug, "type": "small", "ttlSeconds": TTL, "network": {"inbound": "boat-only"}},
+            {"name": slug}, "POST", headers={"Idempotency-Key": key}, json=payload,
         )
         return identifier(object_field(result, "sandbox").get("id"), "sandbox ID")
 

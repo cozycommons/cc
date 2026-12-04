@@ -96,15 +96,25 @@ def write_proxy_config():
 @asynccontextmanager
 async def lifespan(app):
     if steward:
+        raw_bindings = os.getenv("APPS_BOAT_BINDINGS", "").strip()
+        bindings = json.loads(raw_bindings) if raw_bindings else {}
         for record in store.all():
+            changed = False
             status = record["status"]
-            if status == "creating" and record.get("allocation_key"):
+            binding = bindings.get(record["name"]) if isinstance(bindings, dict) else None
+            if not record.get("sandbox_id") and isinstance(binding, dict) and binding.get("sandbox_id"):
+                record["sandbox_id"] = str(binding["sandbox_id"]).strip()
+                if binding.get("service_command"):
+                    record["service_command"] = str(binding["service_command"])
+                record["status"] = "stopped"
+                changed = True
+            elif status == "creating" and record.get("allocation_key"):
                 record["status"] = "error"
             elif not record.get("sandbox_id") and not record.get("allocation_key"):
                 record["status"] = "maintenance"
             elif status in {"waking", "stopping"}:
                 record["status"] = "stopped"
-            if record["status"] != status:
+            if changed or record["status"] != status:
                 store.put(record)
         config = write_proxy_config()
         if Path(CADDY_SOCKET).is_socket():
