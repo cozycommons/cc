@@ -39,6 +39,7 @@ from . import snapshots
 from . import trades
 from .accounts import AccountError
 from .scoreboard import ScoreboardClient
+from .scoreboard_store import SupabaseScoreboardStore
 
 mcp = FastMCP("espn")
 
@@ -218,7 +219,7 @@ def run_lineup(
         dry_run=dry_run,
         scoring_period_id=scoring_period_id,
         date=date,
-        scoreboard=ScoreboardClient(),
+        scoreboard=ScoreboardClient(store=SupabaseScoreboardStore(supabase)),
     )
     return json.dumps(result)
 
@@ -270,7 +271,7 @@ def approve_roster_edit(api_token: str, edit_id: str) -> str:
         account,
         client,
         edit_id,
-        scoreboard=ScoreboardClient(),
+        scoreboard=ScoreboardClient(store=SupabaseScoreboardStore(supabase)),
     )
     return json.dumps(result)
 
@@ -347,7 +348,7 @@ def approve_trade(api_token: str, proposal_id: str) -> str:
         account,
         client,
         proposal_id,
-        scoreboard=ScoreboardClient(),
+        scoreboard=ScoreboardClient(store=SupabaseScoreboardStore(supabase)),
     )
     return json.dumps(result)
 
