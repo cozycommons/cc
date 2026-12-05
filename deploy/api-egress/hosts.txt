@@ -2,13 +2,11 @@
 backoffice-service-t57o3dxfca-nn.a.run.app
 backoffice-service-onboarding-t57o3dxfca-nn.a.run.app
 api.resy.com
-api.spotify.com
-accounts.spotify.com
 lm-api-reads.fantasy.espn.com
 lm-api-writes.fantasy.espn.com
 registerdisney.go.com
 fan.api.espn.com
-site.api.espn.com
+cdn.nba.com
 gbfs.lyft.com
 display.safespace.io
 api.open-meteo.com
