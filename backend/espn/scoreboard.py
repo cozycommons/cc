@@ -1,45 +1,60 @@
-"""NBA schedule client (no auth) — the lineup runner's slate source.
+"""Schedule client (no auth) — the lineup runner's slate source.
 
-The NBA publishes its full-season schedule as one static JSON
-document on its own CDN::
+The runner's slate — which pro teams play on a date, and when they
+tip off — comes, in order, from:
 
-    GET https://cdn.nba.com/static/json/staticData/scheduleLeagueV2.json
+1. **Relayed ESPN scoreboard payloads** (when a ``store`` is
+   configured). ESPN's public site API publishes the NBA schedule
+   without credentials::
 
-The document lists every game of the season (preseason included)
-under ``leagueSchedule.gameDates[].games[]``, each with a UTC
-tip-off (``gameDateTimeUTC``) and home/away teams identified by
-NBA tricode (``teamTricode``). This module parses it into per-date
-schedule buckets keyed by ESPN's canonical pro-team ids — the
-``proTeamId`` space fantasy payloads use — via the tricode
-normalization in ``TRICODE_TO_TEAM_ID``.
+       GET https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=YYYYMMDD
 
-This client replaced ESPN's public scoreboard (site.api.espn.com)
-in December 2026: ESPN's edge began returning 403 Access Denied for
-every scoreboard request from the backend's egress IP while the
-authenticated fantasy API kept working, and the fantasy payload
-publishes no pre-game slate of its own, so the runner's slate —
-which pro teams play on a date, and when they tip off — now comes
-from the league itself. The fantasy payload's
-``proGamesByScoringPeriod`` block is still preferred when present
-(see ``espn/lineup.py``); this client is the fallback.
+   but ESPN's edge returns 403 Access Denied for every request from
+   the backend's egress IP, so the backend cannot fetch it itself.
+   A relay on a differently-egressed host fetches the day and month
+   payloads and pushes them to POST /espn/scoreboard/relay; they
+   are stored server-side (espn/scoreboard_store.py) and parsed
+   here with ``parse_espn_scoreboard``. Event competitor ids live
+   in ESPN's canonical NBA team-id space — the same space as
+   fantasy ``proTeamId`` — and each event carries a season type
+   (1 = preseason, 2 = regular season, 3 = postseason). A stored
+   payload is served only while fresh (``STORED_PAYLOAD_TTL_S``);
+   the relay pushes every 6 hours, so the steady-state age is well
+   inside that.
 
-Season types come from the game id prefix, the NBA's own encoding:
-``001`` preseason, ``002`` regular season, ``004`` postseason.
-That is how the first regular-season date — the anchor for scoring
-period 1 — is found without the fantasy payload's help. Games are
-bucketed by their tip-off's calendar date in America/New_York, the
-same rule the fantasy pro-games block uses.
+2. **The NBA's own schedule feed** (fallback). The NBA publishes
+   its full-season schedule as one static JSON document on its
+   own CDN (scheduleLeagueV2 — see ``NBA_SCHEDULE_URL``), listing
+   every game under ``leagueSchedule.gameDates[].games[]`` with a
+   UTC tip-off (``gameDateTimeUTC``) and teams identified by NBA
+   tricode, normalized into the pro-team-id space via
+   ``TRICODE_TO_TEAM_ID``. Season types come from the game id
+   prefix, the NBA's own encoding: ``001`` preseason, ``002``
+   regular season, ``004`` postseason. (Akamai also 403s this CDN
+   from the backend's egress today, which is why the relay is
+   primary; the fallback stays for any environment that can reach
+   it, and for the season-start scan when the relay has not
+   covered the window's months.)
+
+The first regular-season date — the anchor for scoring period 1 —
+is found from either source without the fantasy payload's help.
+Games are bucketed by their tip-off's calendar date in
+America/New_York, the same rule the fantasy pro-games block uses.
+The fantasy payload's ``proGamesByScoringPeriod`` block is still
+preferred when present (see ``espn/lineup.py``); this client is
+the fallback.
 
 Defensive like the fantasy client: one attempt per fetch (no retry
 hammering), a hard timeout, and every failure mapped onto EspnError
-naming this feed — a run that cannot get a trustworthy slate fails
-loudly instead of planning from a guessed one. There is no auth
-here, so nothing raises EspnAuthError.
+naming the sources tried — a run that cannot get a trustworthy
+slate fails loudly instead of planning from a guessed one. There
+is no auth here, so nothing raises EspnAuthError.
 
-The schedule is the same for every account, so the fetched body is
-shared process-wide for ``SCOREBOARD_CACHE_TTL_S`` and identical
-concurrent fetches share one request. Five minutes is well inside
-how fast the schedule or a tip-off time actually changes.
+The NBA schedule is the same for every account, so the fetched
+body is shared process-wide for ``SCOREBOARD_CACHE_TTL_S`` and
+identical concurrent fetches share one request. Five minutes is
+well inside how fast the schedule or a tip-off time actually
+changes.
 """
 
 from __future__ import annotations
@@ -250,23 +265,124 @@ def parse_schedule(payload) -> dict:
     return days
 
 
-class ScoreboardClient:
-    """Fetches and parses the NBA schedule for one lineup run.
+# --- relayed ESPN scoreboard payloads -------------------------------------
+#
+# The parser below is the pre-relay ESPN scoreboard parser, kept
+# byte-for-byte in behavior: it turns one scoreboard response (a day
+# payload, or a month payload fetched with limit=1000) into the same
+# per-date buckets parse_schedule produces for the NBA feed.
 
-    Duck-typed exactly like the ESPN scoreboard client it replaced —
-    ``get_day`` / ``teams_on`` / ``team_tipoffs_on`` /
-    ``first_regular_season_date`` over pro-team-id buckets — so the
+# How old a relayed payload may be and still serve as the slate.
+# The relay pushes every 6 hours; 12 hours tolerates one missed
+# push without serving a slate whose tip-offs may have moved.
+STORED_PAYLOAD_TTL_S = 12 * 3600.0
+
+
+def _empty_bucket() -> dict:
+    return {"teams": set(), "season_types": set(), "tipoffs": {}}
+
+
+def _espn_event_moment(event: dict):
+    """The event's tip-off as an aware datetime, or None."""
+    raw = event.get("date")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment
+
+
+def _espn_competitor_team_id(competitor: dict) -> int | None:
+    raw = competitor.get("id")
+    if raw is None:
+        team = competitor.get("team")
+        if isinstance(team, dict):
+            raw = team.get("id")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_espn_scoreboard(payload) -> dict:
+    """Parse an ESPN scoreboard payload into per-date buckets.
+
+    Returns ``{date: {"teams": set[int], "season_types": set[int],
+    "tipoffs": {team_id: datetime}}}`` — the same shape
+    ``parse_schedule`` returns for the NBA feed. An event's date is
+    its tip-off's calendar date in America/New_York. Malformed
+    events are skipped rather than guessed at.
+    """
+    days: dict[_date, dict] = {}
+    if not isinstance(payload, dict):
+        return days
+    for event in payload.get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        tipoff = _espn_event_moment(event)
+        if tipoff is None:
+            continue
+        day = tipoff.astimezone(_ET).date()
+        bucket = days.setdefault(day, _empty_bucket())
+        season = event.get("season")
+        if isinstance(season, dict):
+            stype = season.get("type")
+            if isinstance(stype, int):
+                bucket["season_types"].add(stype)
+        for competition in event.get("competitions") or []:
+            if not isinstance(competition, dict):
+                continue
+            for competitor in competition.get("competitors") or []:
+                if not isinstance(competitor, dict):
+                    continue
+                team_id = _espn_competitor_team_id(competitor)
+                if team_id is not None:
+                    bucket["teams"].add(team_id)
+                    if team_id not in bucket["tipoffs"] or (
+                        tipoff < bucket["tipoffs"][team_id]
+                    ):
+                        bucket["tipoffs"][team_id] = tipoff
+    return days
+
+
+class ScoreboardClient:
+    """Serves the slate for one lineup run.
+
+    Duck-typed ``get_day`` / ``teams_on`` / ``team_tipoffs_on`` /
+    ``first_regular_season_date`` over pro-team-id buckets, so the
     lineup runner, roster edits and the waiver report consume the
-    slate unchanged. The whole season arrives in one document, so
-    the first lookup loads it and every later lookup in the run is
-    served from memory; a failed load is remembered for the life of
-    the client (one attempt per run, never a hammer) and re-raised.
+    slate unchanged.
+
+    With a ``store`` (espn.scoreboard_store's protocol), dates are
+    served first from relayed ESPN scoreboard payloads while fresh;
+    the NBA schedule feed is the fallback, loaded whole (the season
+    arrives in one document) and remembered for the life of the
+    client — a failed load is remembered too (one attempt per run,
+    never a hammer) and re-raised. Without a store, only the NBA
+    feed is used, exactly as before the relay existed.
     """
 
-    def __init__(self, *, cooldown: RequestCooldown | None = None):
+    def __init__(
+        self,
+        *,
+        cooldown: RequestCooldown | None = None,
+        store=None,
+        now=None,
+    ):
         self._cooldown = cooldown
         self._days: dict[_date, dict] | None = None
         self._load_error: EspnError | None = None
+        self._store = store
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._stored_days: dict[_date, dict] = {}
+        self._stored_covered_days: set[_date] = set()
+        self._stored_covered_months: set[tuple[int, int]] = set()
+        self._stored_note: str | None = None
+        self._stored_span_covered = False
 
     # -- wire ---------------------------------------------------------------
     def _fetch(self, _params=None) -> dict:
@@ -329,6 +445,108 @@ class ScoreboardClient:
                 raise
         return self._days
 
+    # -- relayed payloads ---------------------------------------------------
+    def _stored_payload(self, request_key: str):
+        """A fresh stored payload for one request key, or None.
+
+        Records why not in ``self._stored_note`` (no row, stale, or
+        a storage error) for the combined error message when the
+        NBA fallback also fails. Storage errors never propagate:
+        a broken store degrades to the fallback, not to a failed
+        run — unless the fallback fails too.
+        """
+        try:
+            got = self._store.get_payload(request_key)
+        except Exception as e:  # storage boundary: degrade, don't raise
+            self._stored_note = (
+                f"stored ESPN scoreboard read failed for {request_key}: {e}"
+            )
+            return None
+        if got is None:
+            self._stored_note = (
+                f"no relayed ESPN scoreboard payload stored for {request_key}"
+            )
+            return None
+        payload, fetched_at = got
+        age = (self._now() - fetched_at).total_seconds()
+        if age > STORED_PAYLOAD_TTL_S:
+            self._stored_note = (
+                f"relayed ESPN scoreboard payload for {request_key} is "
+                f"stale (fetched {fetched_at.isoformat()}, "
+                f"{age / 3600:.1f}h old)"
+            )
+            return None
+        return payload
+
+    def _stored_fetch_month(self, year: int, month: int) -> bool:
+        """Load a stored month payload; True when the month is covered."""
+        if (year, month) in self._stored_covered_months:
+            return True
+        payload = self._stored_payload(f"{year:04d}{month:02d}")
+        if payload is None:
+            return False
+        for day, bucket in parse_espn_scoreboard(payload).items():
+            self._stored_days[day] = bucket
+        self._stored_covered_months.add((year, month))
+        return True
+
+    def _stored_fetch_day(self, day: _date) -> bool:
+        """Ensure stored coverage for one date; True when covered.
+
+        A day payload covers its own date (absent from the parsed
+        buckets = a real no-games day); failing that, the date's
+        month payload covers it the same way.
+        """
+        if day in self._stored_covered_days or (
+            (day.year, day.month) in self._stored_covered_months
+        ):
+            return True
+        payload = self._stored_payload(day.strftime("%Y%m%d"))
+        if payload is not None:
+            for parsed_day, bucket in parse_espn_scoreboard(payload).items():
+                self._stored_days.setdefault(parsed_day, bucket)
+            self._stored_days.setdefault(day, _empty_bucket())
+            self._stored_covered_days.add(day)
+            return True
+        return self._stored_fetch_month(day.year, day.month)
+
+    def _stored_first_regular_season_date(self, start: _date, end: _date):
+        """The stored-data season-start scan.
+
+        Returns the earliest regular-season date in the span, or
+        None. None is ambiguous — a covered span with no
+        regular-season game, or a span the stored months do not
+        fully cover — so the caller checks
+        ``self._stored_span_covered``: only a covered span's None
+        (or date) is a trustworthy answer; an uncovered span falls
+        back to the NBA feed."""
+        months = []
+        year, month = start.year, start.month
+        while (year, month) <= (end.year, end.month):
+            months.append((year, month))
+            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        if not all(self._stored_fetch_month(y, m) for y, m in months):
+            self._stored_span_covered = False
+            return None
+        self._stored_span_covered = True
+        day = start
+        while day <= end:
+            bucket = self._stored_days.get(day)
+            if bucket is not None and REGULAR_SEASON in bucket["season_types"]:
+                return day
+            day += timedelta(days=1)
+        return None
+
+    def _fallback_error(self, source: str, error: EspnError) -> EspnError:
+        """The error for a failed NBA fallback, naming both sources."""
+        if self._store is None:
+            return error
+        note = self._stored_note or "no relayed ESPN scoreboard payload"
+        return EspnError(
+            f"slate unavailable for {source}: {note}; "
+            f"NBA schedule feed fallback also failed: {error}"
+        )
+
     # -- public API -----------------------------------------------------------
     def get_day(self, day: _date) -> dict:
         """{"teams": set[int], "season_types": set[int],
@@ -337,7 +555,12 @@ class ScoreboardClient:
         A date absent from a successfully loaded schedule is a real
         no-games day, not a missing fetch.
         """
-        bucket = self._schedule().get(day)
+        if self._store is not None and self._stored_fetch_day(day):
+            return self._stored_days.get(day) or _empty_bucket()
+        try:
+            bucket = self._schedule().get(day)
+        except EspnError as e:
+            raise self._fallback_error(f"date {day.isoformat()}", e) from e
         if bucket is None:
             return {"teams": set(), "season_types": set(), "tipoffs": {}}
         return bucket
@@ -353,9 +576,22 @@ class ScoreboardClient:
     def first_regular_season_date(self, start: _date, end: _date):
         """Earliest date in the span with a regular-season game, or None.
 
-        Dark days with no games are simply skipped.
+        Dark days with no games are simply skipped. Relayed month
+        payloads answer the scan when they cover the whole span;
+        otherwise the NBA feed answers it.
         """
-        days = self._schedule()
+        if self._store is not None:
+            found = self._stored_first_regular_season_date(start, end)
+            if self._stored_span_covered:
+                return found
+        try:
+            days = self._schedule()
+        except EspnError as e:
+            raise self._fallback_error(
+                f"the {start.isoformat()}..{end.isoformat()} season-start "
+                "window",
+                e,
+            ) from e
         day = start
         while day <= end:
             bucket = days.get(day)
