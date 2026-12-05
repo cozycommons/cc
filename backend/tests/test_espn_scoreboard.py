@@ -1038,3 +1038,163 @@ def test_explicit_period_formula_only_when_no_projections():
     assert run["plan"]["schedule"]["gate"] == "unverifiable_no_projection_data"
     (post,) = client.posts
     assert post["scoring_period_id"] == 6
+
+
+# --- relayed ESPN scoreboard payloads ------------------------------------------
+#
+# The relay path: ESPN scoreboard payloads (the shape site.api.espn.com
+# returns) pushed into a store by an off-backend relay, parsed with
+# parse_espn_scoreboard and served while fresh; the NBA feed is the
+# fallback. The fixture slate mirrors MASTER_GAMES in ESPN's shape.
+
+def _espn_event(utc_iso, season_type, home_id, away_id):
+    return {
+        "date": utc_iso,
+        "season": {"year": 2026, "type": season_type},
+        "competitions": [
+            {
+                "competitors": [
+                    {"id": str(home_id), "homeAway": "home"},
+                    {"id": str(away_id), "homeAway": "away"},
+                ]
+            }
+        ],
+    }
+
+
+ESPN_OCT_EVENTS = [
+    _espn_event("2026-10-14T23:00:00Z", 1, 27, 30),   # preseason WAS/CHA
+    _espn_event("2026-10-16T23:30:00Z", 1, 2, 4),     # preseason BOS/CHI
+    _espn_event("2026-10-21T23:00:00Z", 2, 16, 5),    # regular MIN/CLE
+    _espn_event("2026-10-22T00:30:00Z", 2, 4, 2),     # regular, ET Oct 21
+    _espn_event("2026-10-23T00:00:00Z", 2, 6, 14),    # regular, ET Oct 22
+    _espn_event("2026-10-27T01:30:00Z", 2, 30, 27),   # regular, ET Oct 26
+]
+ESPN_OCT_MONTH = {"events": ESPN_OCT_EVENTS}
+ESPN_OCT26_DAY = {"events": [ESPN_OCT_EVENTS[-1]]}
+ESPN_NOV_MONTH = {"events": []}
+
+_FETCHED = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+
+
+class FakeStore:
+    """The scoreboard store protocol: key -> (payload, fetched_at)."""
+
+    def __init__(self, rows=None, error=None):
+        self.rows = rows or {}
+        self.error = error
+        self.calls = []
+
+    def get_payload(self, request_key):
+        self.calls.append(request_key)
+        if self.error is not None:
+            raise self.error
+        return self.rows.get(request_key)
+
+
+def _no_network(monkeypatch):
+    calls = []
+
+    def fail(req, timeout=None):
+        calls.append(req.full_url)
+        raise AssertionError("NBA feed must not be fetched")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    return calls
+
+
+def _relay_client(store, *, now=_FETCHED):
+    return ScoreboardClient(store=store, now=lambda: now)
+
+
+def test_parse_espn_scoreboard_buckets_tipoffs_and_season_types():
+    days = scoreboard.parse_espn_scoreboard(ESPN_OCT_MONTH)
+    assert days[date(2026, 10, 26)]["teams"] == {27, 30}
+    assert days[date(2026, 10, 26)]["season_types"] == {2}
+    assert days[date(2026, 10, 21)]["teams"] == {2, 4, 5, 16}
+    assert days[date(2026, 10, 14)]["season_types"] == {1}
+    tipoff = days[date(2026, 10, 26)]["tipoffs"][30]
+    assert tipoff == datetime(2026, 10, 27, 1, 30, tzinfo=timezone.utc)
+
+
+def test_parse_espn_scoreboard_skips_junk():
+    payload = {"events": [None, {"date": "junk"}, {"date": "2026-10-27T01:30:00Z",
+             "competitions": [{"competitors": [{"id": "x"}, {}]}]}]}
+    days = scoreboard.parse_espn_scoreboard(payload)
+    assert days[date(2026, 10, 26)]["teams"] == set()
+    assert scoreboard.parse_espn_scoreboard(None) == {}
+    assert scoreboard.parse_espn_scoreboard({}) == {}
+
+
+def test_stored_day_payload_serves_slate_without_network(monkeypatch):
+    _no_network(monkeypatch)
+    store = FakeStore({"20261026": (ESPN_OCT26_DAY, _FETCHED)})
+    client = _relay_client(store)
+    assert client.teams_on(OCT26) == {27, 30}
+    tipoffs = client.team_tipoffs_on(OCT26)
+    assert tipoffs[27] == datetime(2026, 10, 27, 1, 30, tzinfo=timezone.utc)
+    assert store.calls == ["20261026"]  # one stored read, no refetch
+
+
+def test_stored_month_payload_covers_a_day(monkeypatch):
+    _no_network(monkeypatch)
+    store = FakeStore({"202610": (ESPN_OCT_MONTH, _FETCHED)})
+    client = _relay_client(store)
+    assert client.teams_on(date(2026, 10, 21)) == {2, 4, 5, 16}
+    # day key tried first, then the month key covers it
+    assert store.calls == ["20261021", "202610"]
+
+
+def test_stored_no_games_day_is_empty_not_a_fallback(monkeypatch):
+    _no_network(monkeypatch)
+    store = FakeStore({"20261026": ({"events": []}, _FETCHED)})
+    client = _relay_client(store)
+    assert client.teams_on(OCT26) == set()
+
+
+def test_stale_stored_payload_falls_back_to_nba(sb_server):
+    stale = _FETCHED - timedelta(hours=13)
+    store = FakeStore({"20261026": ({"events": []}, stale)})
+    client = ScoreboardClient(store=store, now=lambda: _FETCHED)
+    # the stale stored slate says no games; the NBA feed's slate wins
+    assert client.teams_on(OCT26) == {27, 30}
+
+
+def test_store_error_degrades_to_nba(sb_server):
+    store = FakeStore(error=RuntimeError("db down"))
+    client = _relay_client(store)
+    assert client.teams_on(OCT26) == {27, 30}
+
+
+def test_missing_stored_and_nba_down_names_both_sources(monkeypatch):
+    def fail(req, timeout=None):
+        raise urllib.error.HTTPError(
+            req.full_url, 403, "denied", {}, io.BytesIO(b"Access Denied")
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    client = _relay_client(FakeStore())
+    with pytest.raises(EspnError) as excinfo:
+        client.teams_on(OCT26)
+    message = str(excinfo.value)
+    assert "no relayed ESPN scoreboard payload stored for" in message
+    assert "NBA schedule feed" in message
+    assert "403" in message
+
+
+def test_stored_months_answer_first_regular_season_date(monkeypatch):
+    _no_network(monkeypatch)
+    store = FakeStore({
+        "202610": (ESPN_OCT_MONTH, _FETCHED),
+        "202611": (ESPN_NOV_MONTH, _FETCHED),
+    })
+    client = _relay_client(store)
+    found = client.first_regular_season_date(date(2026, 10, 1), date(2026, 11, 30))
+    assert found == date(2026, 10, 21)
+
+
+def test_partial_stored_months_fall_back_for_season_start(sb_server):
+    store = FakeStore({"202610": (ESPN_OCT_MONTH, _FETCHED)})
+    client = _relay_client(store)
+    found = client.first_regular_season_date(date(2026, 10, 1), date(2026, 11, 30))
+    assert found == date(2026, 10, 21)  # answered by the NBA feed instead
