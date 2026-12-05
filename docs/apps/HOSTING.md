@@ -27,6 +27,10 @@ the persistent state volume. The shared Commons backend contacts only
   cookie on the upstream connection and strips it from app cookies and redirects.
   App services must use safe read methods and their own CSRF protection for
   app-owned writes. Contributors are trusted with the app's code and data.
+- **Planned tightening:** Restrict flipping a service route to `public: true`
+  in `PUT /api/apps/{name}/routes/{service}` (`backend/app_runtime/api.py`) to
+  the app `owner` only, while still allowing contributors to manage private and
+  viewer routes.
 
 ## Coolify, DNS and TLS
 
