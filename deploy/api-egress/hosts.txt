@@ -8,7 +8,7 @@ lm-api-reads.fantasy.espn.com
 lm-api-writes.fantasy.espn.com
 registerdisney.go.com
 fan.api.espn.com
-site.api.espn.com
+cdn.nba.com
 gbfs.lyft.com
 display.safespace.io
 api.open-meteo.com
