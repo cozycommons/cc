@@ -29,6 +29,11 @@ export default function Arcade() {
   const launchPending = useRef(false);
   const replay = useRef(null);
   const frame = useRef(null);
+  const stage = useRef(null);
+  const [panel, setPanel] = useState(false);
+  const panelButton = useRef(null);
+  const panelClose = useRef(null);
+  const runBefore = useRef(null);
 
   const api = getUrl().replace(/\/$/, '');
   // The server names the separate player origin when one is configured.
@@ -94,6 +99,15 @@ export default function Arcade() {
     return () => removeEventListener('message', receive);
   }, [launch, settings, frameOrigin]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
+  useEffect(() => {
+    if (!panel) return;
+    panelClose.current?.focus();
+    // Controls marks an Escape it uses to cancel a binding.
+    const close = event => {if (event.key === 'Escape' && !event.defaultPrevented) closePanel();};
+    addEventListener('keydown', close);
+    return () => removeEventListener('keydown', close);
+  }, [panel]);
+  function closePanel() {setPanel(false); panelButton.current?.focus();}
   async function play() {
     if (launchPending.current) return;
     launchPending.current = true; setLaunching(true);
@@ -102,6 +116,7 @@ export default function Arcade() {
       const profile = await request('profile', 'PUT', settings);
       setSettings(profile);
       const next = await request('sessions', 'POST', {game});
+      runBefore.current = runs[0]?.id ?? null;
       setLaunch(next); setFinished(false);
     } catch (err) {setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
@@ -134,37 +149,78 @@ export default function Arcade() {
     setControls(previous => ({...previous, binding}));
     setSettings(previous => ({...previous, controls: {...previous.controls, [controls.game]: binding}})); setSaved(false);
   }
+  async function fullscreen() {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await stage.current?.requestFullscreen().catch(() => {});
+  }
   const current = bundle?.games?.find(entry => entry.id === game) || (bundle?.installed ? {id: 'sprint', title: 'Sprint'} : null);
-  return <main className="arcade">
-    <header><a href="/">Cozy Commons</a><h1>Arcade</h1>{current && <p>{current.title}{TAGLINES[current.id] && <> · {TAGLINES[current.id]}</>}</p>}</header>
-    {error && <p role="alert">{error}</p>}
-    {!session ? <button onClick={() => supabase?.auth.signInWithOAuth({provider: 'google', options: {redirectTo: location.href}})}>Sign in to play</button> :
-      settings && <>
-        {bundle && !bundle.installed && <p role="status">The game package has not been installed.</p>}
-        {bundle?.games?.length > 1 && <nav className="arcade-games" aria-label="Games">
-          {bundle.games.map(entry => <button key={entry.id} aria-pressed={entry.id === game} onClick={() => choose(entry.id)} disabled={launching}>{entry.title}</button>)}
-        </nav>}
-        {bundle?.can_install && <label>Install game package <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>{installing && <span role="status">Installing…</span>}</label>}
-        <section className="arcade-settings" aria-label="Game settings">
-          <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
-          <label>ARR <select value={settings.arr_ms} onChange={e => update('arr_ms', Number(e.target.value))}>{[50,35,17,7,0].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
-          <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>
-          <label><input type="checkbox" checked={settings.sound} onChange={e => update('sound', e.target.checked)}/>Sound</label>
-          <button onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}
-          <button onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : launch ? 'New game' : 'Play'}</button>
-        </section>
-        {controls && <Controls actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
-        <p>Settings and controls apply to the next game.</p>
-        {launch && <div className="arcade-stage">
-          <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
+  const latest = runs[0];
+  // The run list is refreshed after a result, so a new complete top entry is this game's run.
+  const outcome = finished && latest?.complete && latest.id !== runBefore.current && SUMMARIES[latest.game || game];
+  const installer = bundle?.can_install && <label className="arcade-install">Install game package
+    <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
+    {installing && <span role="status">Installing…</span>}</label>;
+  return <main className="arcade" data-game={game}>
+    <header className="arcade-bar">
+      <a className="arcade-home" href="/">Cozy Commons</a>
+      <h1>Arcade</h1>
+      {session && bundle?.games?.length > 1 && <nav className="arcade-games" aria-label="Games">
+        {bundle.games.map(entry => <button key={entry.id} data-game={entry.id} aria-pressed={entry.id === game} onClick={() => choose(entry.id)} disabled={launching}>{entry.title}</button>)}
+      </nav>}
+      {session && settings && <button ref={panelButton} className="arcade-panel-toggle" aria-expanded={panel} aria-controls="arcade-settings" onClick={() => setPanel(open => !open)}>Settings</button>}
+    </header>
+    {error && <p className="arcade-error" role="alert">{error}</p>}
+    {!session ? <div className="arcade-layout"><div className="arcade-stage"><div className="arcade-attract">
+      <h2>Arcade</h2>
+      <button className="arcade-play" onClick={() => supabase?.auth.signInWithOAuth({provider: 'google', options: {redirectTo: location.href}})}>Sign in to play</button>
+    </div></div></div> :
+      settings && <div className="arcade-layout">
+        <div className="arcade-stage" ref={stage}>
+          {launch ? <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" /> :
+            <div className="arcade-attract">
+              {current && <><h2>{current.title}</h2>{TAGLINES[current.id] && <p>{TAGLINES[current.id]}</p>}</>}
+              {bundle && !bundle.installed && <p role="status">The game package has not been installed.</p>}
+              {bundle && !bundle.installed && installer}
+              <button className="arcade-play" onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'Play'}</button>
+            </div>}
           {finished && <section className="arcade-finish" aria-label="Run finished">
-            <div><h2>Run finished</h2><button ref={replay} className="arcade-replay" onClick={play} disabled={launching}>{launching ? 'Starting…' : 'Play again'}</button></div>
+            <div>
+              <h2>Run finished</h2>
+              {outcome && <p className="arcade-outcome">{outcome(latest)}</p>}
+              <button ref={replay} className="arcade-play" onClick={play} disabled={launching}>{launching ? 'Starting…' : 'Play again'}</button>
+            </div>
           </section>}
-        </div>}
-        <section><h2>Recent runs</h2>
-          <button onClick={() => request('runs?game=' + game).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button>
-          {!runs.length ? <p>No runs yet.</p> : <ul>{runs.map(run => <li key={run.id}>{new Date(run.started_at * 1000).toLocaleString()} · {run.complete ? 'Recorded' : 'Started'}{run.complete && SUMMARIES[run.game || game] && <> · {SUMMARIES[run.game || game](run)}</>}</li>)}</ul>}
-        </section>
-      </>}
+        </div>
+        <aside className="arcade-side">
+          {launch && current && <div className="arcade-mode"><h2>{current.title}</h2>{TAGLINES[current.id] && <p>{TAGLINES[current.id]}</p>}</div>}
+          {launch && <div className="arcade-actions">
+            {!finished && <button onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
+            {/* The movie ignores keys after losing focus until the board is clicked,
+                so this button never takes focus from the game frame. */}
+            {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={fullscreen}>Fullscreen</button>}
+          </div>}
+          <section className="arcade-runs" aria-labelledby="arcade-runs-title">
+            <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
+              <button onClick={() => request('runs?game=' + game).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button></div>
+            {!runs.length ? <p>No runs yet.</p> : <ol>{runs.map(run => <li key={run.id} className={run.complete ? undefined : 'arcade-incomplete'}>
+              <span>{run.complete && SUMMARIES[run.game || game] ? SUMMARIES[run.game || game](run) : run.complete ? 'Recorded' : 'Started'}</span>
+              <time dateTime={new Date(run.started_at * 1000).toISOString()}>{new Date(run.started_at * 1000).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</time>
+            </li>)}</ol>}
+          </section>
+        </aside>
+        {panel && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
+          <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
+          <section className="arcade-settings" aria-label="Handling">
+            <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
+            <label>ARR <select value={settings.arr_ms} onChange={e => update('arr_ms', Number(e.target.value))}>{[50,35,17,7,0].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
+            <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>
+            <label className="arcade-check"><input type="checkbox" checked={settings.sound} onChange={e => update('sound', e.target.checked)}/>Sound</label>
+          </section>
+          {controls && <Controls actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
+          <p className="arcade-note">Settings and controls apply to the next game.</p>
+          <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}</div>
+          {bundle?.installed && installer}
+        </aside>}
+      </div>}
   </main>;
 }
