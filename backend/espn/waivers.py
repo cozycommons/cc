@@ -313,17 +313,21 @@ def _period_int(value) -> int | None:
     return None
 
 
-def get_waivers(client, swid, scoreboard=None) -> dict:
+def get_waivers(client, swid, scoreboard=None, run_anchor=None) -> dict:
     """The waiver-wire report for the account behind ``client``.
 
     ``swid`` is the account's own SWID (used only to resolve the
     account's team for drop candidates, exactly like the lineup
     runner). ``scoreboard`` is an optional ScoreboardClient for the
-    schedule fallback. Raises EspnAuthError / EspnError from the wire,
+    schedule fallback. ``run_anchor`` is an optional (scoring period,
+    ET date) pair pinned by the account's lineup run log (see
+    ``lineup.period_anchor_from_runs``): the last-resort period source
+    when the payload carries no schedule and the public scoreboard is
+    unreachable. Raises EspnAuthError / EspnError from the wire,
     ValueError when the current scoring period can be neither read
-    from the payload nor derived — from its pro-games schedule, or
-    from the public scoreboard when the payload carries no schedule
-    at all.
+    from the payload nor derived — from its pro-games schedule, from
+    the public scoreboard when the payload carries no schedule at
+    all, or from the run anchor when the scoreboard is down.
     """
     payload = (
         client.get_league(
@@ -355,14 +359,25 @@ def get_waivers(client, swid, scoreboard=None) -> dict:
                 "pro-games schedule for today's date (America/New_York), "
                 "the lineup runner's fallback"
             )
-        elif scoreboard is not None:
+        elif scoreboard is not None or run_anchor is not None:
             # The payload carries no pro-games block either (the live
             # reality after #169): anchor on the public scoreboard the
             # way the runner's no-date path does — period ``first``
             # falls on the season's first regular-season date and
-            # periods advance one per calendar day.
-            start, end = lineup._scoreboard_window(client.season)
-            season_start = scoreboard.first_regular_season_date(start, end)
+            # periods advance one per calendar day. A scoreboard
+            # outage must not fail the report when the account's run
+            # log can anchor the same derivation instead (ESPN's edge
+            # blocked the backend's scoreboard reads with 403s from
+            # 2026-12-02 while every authenticated read kept working).
+            season_start = None
+            if scoreboard is not None:
+                try:
+                    start, end = lineup._scoreboard_window(client.season)
+                    season_start = scoreboard.first_regular_season_date(
+                        start, end
+                    )
+                except EspnError:
+                    season_start = None
             if season_start is not None:
                 derived = first + (today - season_start).days
                 if derived >= first:
@@ -380,6 +395,24 @@ def get_waivers(client, swid, scoreboard=None) -> dict:
                         f"({season_start.isoformat()}), and periods "
                         "advance one per calendar day "
                         "(America/New_York) — the lineup runner's anchor"
+                    )
+            elif run_anchor is not None:
+                anchor_period, anchor_date = run_anchor
+                derived = anchor_period + (today - anchor_date).days
+                if derived >= first:
+                    current = derived
+                    # The same anchor dates the next-7 schedule below.
+                    period_anchor = (anchor_period, anchor_date)
+                    notes.append(
+                        "the league payload omitted "
+                        "status.currentScoringPeriod and carried no "
+                        "pro-games schedule, and the public scoreboard "
+                        f"was unavailable; the current period "
+                        f"({current}) was derived from the account's "
+                        f"lineup run log: period {anchor_period} ran "
+                        f"on {anchor_date.isoformat()}, and periods "
+                        "advance one per calendar day "
+                        "(America/New_York)"
                     )
         if current is None:
             raise ValueError("league payload has no current scoring period")

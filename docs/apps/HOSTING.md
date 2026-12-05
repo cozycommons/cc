@@ -1,4 +1,104 @@
-# Hosted synthetic-data pilot
+# Hosted Apps on Boat
+
+The hosted manager runs on the Commons VPS alongside the Caddy proxy. It uses
+one Boat sandbox per app. The sandbox owns its app service and workspace. The
+manager retains the app registry, Steward mailbox, and downloaded backups on
+the persistent state volume. The shared Commons backend contacts only
+`apps.cozycommons.dev`. The hosted manager alone holds the Boat API key.
+
+## Authentication and ingress
+
+- The portal at `apps.cozycommons.dev` uses Supabase Google sign-in with PKCE.
+  Its only redirect to allowlist is
+  `https://apps.cozycommons.dev/_commons/callback`. App sign-in exchanges a
+  short-lived, single-use, host-bound ticket. Browser session cookies are
+  host-only and contain opaque references. Portal mutations require the exact
+  portal Origin and a session-bound CSRF token.
+- The manager recognizes each registered app and service by its Host header
+  before routing paths. `/_commons/*` handles platform sign-in. All other
+  app-host paths reach the app, including `/api/*`. Private routes check
+  current membership and browser origin before waking a sandbox. Private
+  responses enforce same-origin resource access and frame policy.
+- Bearer manager APIs require a verified Supabase token and the
+  `X-Commons-Apps-Caller` secret. The existing Commons admin check controls
+  app allocation. The connector checks project enablement and the caller's
+  scopes. See the [Apps Steward tools](MCP.md).
+- Boat ingress uses private port hosting. The manager adds the Boat transport
+  cookie on the upstream connection and strips it from app cookies and redirects.
+  App services must use safe read methods and their own CSRF protection for
+  app-owned writes. Contributors are trusted with the app's code and data.
+- **Planned tightening:** Restrict flipping a service route to `public: true`
+  in `PUT /api/apps/{name}/routes/{service}` (`backend/app_runtime/api.py`) to
+  the app `owner` only, while still allowing contributors to manage private and
+  viewer routes.
+
+## Coolify, DNS and TLS
+
+Use `infra/apps/hosted/compose.yaml` in raw Compose mode with the repository
+root as the Compose project directory. Keep a single manager worker and
+`--no-access-log`. Preserve the existing `cc-apps-hosted-state`,
+`cc-apps-hosted-proxy-config`, and Caddy certificate volumes. The manager writes
+the Caddyfile before reporting healthy. Caddy waits for manager health and
+listens for admin reloads on the private `cc-apps-hosted-proxy-admin` volume.
+The shared directory and its Unix socket are restricted to root in these two
+containers.
+
+Set `APPS_DOMAIN=cozycommons.dev`, `APPS_SUPABASE_URL`, the Supabase publishable
+key in `APPS_SUPABASE_PUBLISHABLE_KEY`, and the official Commons OAuth UUID in
+`APPS_MCP_OAUTH_CLIENT_ID`. Provide `BOAT_API_KEY` to the manager with the Boat
+permissions required for sandboxes, commands, hosting, prompts, and snapshots.
+If needed, set `BOAT_API_URL` to the trusted Boat API v1 origin. The Boat account
+needs a configured agent provider for Steward turns. Share
+`APPS_MANAGER_CALLER_SECRET` with the Commons backend and set
+`APPS_MANAGER_URL=https://apps.cozycommons.dev` there. Keep the existing backend
+egress allowlist entry for that exact host.
+
+Attach only Caddy to the existing ingress network (`APPS_PROXY_NETWORK`,
+default `coolify`). Use the included Traefik TCP passthrough labels. Point the
+portal and app DNS records at the ingress and preserve the reserved host
+exclusions. Caddy maintains a TLS-ALPN-01 certificate for each explicit site.
+Traefik must pass `acme-tls/1` through to Caddy. Keep manager and proxy host port
+publishing disabled.
+
+## Steward, snapshots and migration
+
+The portal provides request history, turn cancellation, code undo, stopping
+sandboxes and membership management. Queued work rechecks membership before
+dispatch. Code undo aborts on conflicting workspace changes and leaves SQLite
+data under `/workspace/data` alone. An owner can submit data restore through
+`POST /api/apps/{slug}/restore-data/{checkpoint_id}` with
+`confirm_replace_data: true` and a unique `idempotency_key`. It quiesces the
+service, copies the current SQLite databases first, exports that state, restores
+the selected databases, and restarts the service. Check the request outcome in
+Steward history. A failed data restore can leave the app in maintenance, with
+its pre-restore archive available for operator recovery.
+
+The manager exports active workspaces on a schedule and before a manual stop
+to `/state/backups/<slug>/workspace.tar.gz`, excluding heavy caches. It also
+copies the final workspace from a Boat auto-stop snapshot without resuming
+the app. Archives are capped at 2 GiB and retained on the manager volume.
+Back up that volume off-server for host disaster recovery. Preserve legacy
+off-server Docker snapshots for any apps awaiting migration.
+
+Registry upgrades add Steward tables in place. A legacy app without a Boat
+sandbox ID stays in maintenance and retains its members and routes. For a
+cutover, capture and verify a Docker workspace backup, allocate a Boat
+sandbox with `seed_demo=False`, restore the source and data into `/workspace`,
+and verify the service on its registered port. Bind the new `sandbox_id` and
+the app's `service_command` in the preserved registry record while it remains
+in maintenance. Enable traffic by setting the record to `stopped` so the
+first authorized request starts the service. Retain the old workspace and
+registry backup until rollback has been exercised. Validate against a
+synthetic app before migrating live data.
+
+<details>
+<summary>Previous Docker-hosted pilot and off-server backup procedures</summary>
+
+The material below documents the original Docker pilot for recovery of legacy
+deployments and backups. Use the Boat Compose and cutover instructions above
+for current hosted Apps.
+
+## Previous hosted synthetic-data pilot
 
 The hosted Apps manager is deployed, but this document's Storage integration is
 not active until its private bucket, RLS identity and manager-only settings are
@@ -422,3 +522,5 @@ pulls an image from a registry.
 
 App and archive-helper containers explicitly override `coolify.managed=false`: Commons
 owns their lifecycle, so the image label must not enroll them in Coolify container cleanup.
+
+</details>

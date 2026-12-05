@@ -17,6 +17,7 @@ A monorepo for community projects amongst our friends.
 - **[Cozy Bikes](docs/cozy-bikes.md)** — wait at a full Citi Bike dock or ride to the next one, from a year of trips and live docks.
 - **[VITAL occupancy](docs/cozy-vital.md)** — how busy VITAL Brooklyn is now, and when it's quiet.
 - **[Sous vide](docs/cozy-sous-vide.md)** — bath time for any steak, and what a hotter bath saves.
+- **[Cozy Chefs](docs/cozy-chefs.md)** — oven roasts and reverse sears: when to pull, and how far the rest carries it.
 - **[Courtside](docs/cozy-courtside.md)** — a self-hosted fantasy basketball lab: backtest data, forecasts and a guarded autopilot.
 
 ## Layout

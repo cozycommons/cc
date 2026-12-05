@@ -13,6 +13,7 @@ define a separate repository or make a feature WSL-specific.
 - `backend/arcade/`: Sprint, Marathon and Battle adapter over versioned private packages (`scripts/arcade-publish.py` publishes one), server-owned profiles/runs and the live rooms relay (`rooms.py`, off unless `ARCADE_ROOMS=on`) at `/arcade`; frontend at `frontend/src/arcade/`. See `docs/cozy-arcade.md` for migration-owned database state and private package installation. `backend/arcade/toolchain/` decompiles and rebuilds untrusted SWFs in a disposable sandbox container, run as compute jobs (`docs/cozy-arcade-toolchain.md`).
 - `backend/vital/`: VITAL Brooklyn occupancy (`docs/cozy-vital.md`). `feed.py` reads the live headcount; `routes.py` serves `/vital/now` and `/vital/week` from it and the committed `week.json`; `recorder.py` logs the count (stdlib only); `busy.py` reports and writes the median by weekday and hour. Frontend at `/vital`.
 - `backend/sousvide/`: sous vide steak planner (`docs/cozy-sous-vide.md`). `model.py` solves heat conduction through the steak (stdlib only); `calibrate.py` fits its constants to a probe log or to many finished cooks; `routes.py` serves `/sousvide/plan`, `/sousvide/calibrate`, `/sousvide/tune` and the cook's calendar alarm `/sousvide/alarm.ics`; `bridge.py` and `selfhost.py` are the self-hosted home server (page, planner and live probe readings on one port), never mounted by the public API; `experiments/` holds the offline 2-D solver and sweeps behind the planner's rules (stdlib only, not imported by the API). Frontend at `/sousvide`.
+- `backend/chefs/`: Cozy Chefs (`docs/cozy-chefs.md`), kitchen planners beyond the bath. `roast.py` plans reverse sear and oven roasts on the sous vide heat model, and fits an oven's coefficient to probe logs; `store.py` keeps a signed-in cook's logged cooks (`chefs_cooks`, migration 0099); `routes.py` serves `/chefs/roast/plan`, `/chefs/roast/tune` and `/chefs/cooks`. Frontend at `/chefs` and `/chefs/roast`.
 - `supabase/`: isolated local Supabase configuration and project seed data.
 - `scripts/`: shared development plus project-specific migration and verification tooling.
 - `docs/`: product contracts and operational guidance.
@@ -116,3 +117,12 @@ best-effort recommendation.
 
 Follow Jason's design preferences in `docs/crowdset/DESIGN.md`. That document also
 records the current Crowdset feature scope.
+
+For Cozy Commons React interfaces, use the Cozy Wabi theme (`.commons-theme` in
+`frontend/src/design/commons-theme.css`) with the shared shadcn + `@ui-sdk/react`
+primitives in `frontend/src/components/ui/`. Before building or changing UI with
+`@ui-sdk/react`, follow `.agents/skills/ui-sdk/SKILL.md` and read
+`frontend/node_modules/@ui-sdk/react/docs/llms.txt`. Register page agent tools
+with `registerPageAgent()` from `frontend/src/components/ui/agent.js` and custom
+WebMCP tools with `useWebMCP` from `use-webmcp-tool`; mark sensitive fields with
+`data-agent-secret` and destructive confirmations with `data-agent-confirm`.

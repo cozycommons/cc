@@ -83,6 +83,19 @@ def espn_foreign(db, _monkeypatch):
                                        'idempotency_key': 'approve-1', 'dry_run': False}}
 
 
+def arcade_foreign(db, monkeypatch):
+    # Another admin's staged upload: the caller, also an admin, cannot publish it.
+    from arcade import agent_tools
+    from arcade.package_store import PackageStore
+    from tests.test_arcade_agent_tools import Client
+    client = Client()
+    other = str(uuid4())
+    client.objects[f'uploads/{other}/{"c" * 32}.tar.gz'] = b'theirs'
+    monkeypatch.setattr(agent_tools, 'store_for', lambda _client: PackageStore(client))
+    monkeypatch.setattr(agent_tools, 'user_role', lambda _client, _user: 'admin')
+    return {'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64, 'dry_run': False}}
+
+
 ESPN_APPROVE = {'kind': 'roster_edit', 'proposal_id': str(uuid4()), 'idempotency_key': 'approve-1'}
 ESPN_PROPOSE = {'kind': 'roster_edit', 'add_player_id': espn_fakes.FREE_AGENT, 'drop_player_id': espn_fakes.DROP}
 
@@ -93,31 +106,57 @@ def apps_foreign(db, monkeypatch):
     # The HTTP transport reaches the real manager authorization code; see the
     # fixture below. No app belongs to this caller.
     return {'set_app_member': {'app': 'foreign', 'user': str(uuid4()), 'role': 'viewer'},
-            'exec_command': {'app': 'foreign', 'command': 'echo synthetic'},
-            'job_read': {'app': 'foreign', 'job_id': 'a'*32},
-            'job_cancel': {'app': 'foreign', 'job_id': 'a'*32},
-            'read_files': {'app': 'foreign', 'files': [{'path': 'test.txt'}]},
-            'edit_files': {'app': 'foreign', 'files': [{'path': 'test.txt', 'expected_sha256': 'a'*64,
-                'edits': [{'old_text': 'before', 'new_text': 'after'}]}]},
-            'write_file': {'app': 'foreign', 'path': 'test.txt', 'content': 'synthetic', 'expected_sha256': None},
-            'transfer_file': {'app': 'foreign', 'path': '/workspace/file', 'direction': 'download'},
-            'app_backups': {'app': 'foreign', 'action': 'list'}}
+            'ask_app': {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'},
+            'app_status': {'app': 'foreign'}}
+
+
+
+def chat_foreign(_db, monkeypatch):
+    import httpx
+    from cc_mcp import chat_tools
+
+    def refuse(request):
+        return httpx.Response(403, json={'error': {'code': 'forbidden', 'message': 'This account does not have access to Cozy Chat.'}})
+
+    orig = chat_tools._make_client
+    monkeypatch.setattr('cc_mcp.chat_tools._make_client', lambda: orig(transport=httpx.MockTransport(refuse)))
+    return {
+        'chat_read_thread': {'message_id': 'msg-foreign'},
+        'chat_edit_or_delete_message': {'message_id': 'msg-foreign', 'revision': 1, 'action': 'edit', 'text': 'hi'},
+        'chat_react_or_label': {'message_id': 'msg-foreign', 'emoji': 'thumbs_up'},
+        'chat_update_task': {'task_id': 'task-foreign', 'action': 'claim'},
+    }
 
 
 FIXTURES = {
+    'chat': Fixture(
+        args=lambda db: {
+            'chat_list_channels': {},
+            'chat_read_threads': {'channel': 'general'},
+            'chat_read_thread': {'message_id': 'msg-1'},
+            'chat_list_tasks': {},
+            'chat_create_channel': {'path': 'deploys'},
+            'chat_post_message': {'channel': 'general', 'text': 'hello'},
+            'chat_edit_or_delete_message': {'message_id': 'msg-1', 'revision': 1, 'action': 'edit', 'text': 'updated'},
+            'chat_react_or_label': {'message_id': 'msg-1', 'emoji': 'thumbs_up'},
+            'chat_update_task': {'task_id': 'task-1', 'action': 'claim'},
+        },
+        foreign=chat_foreign,
+        foreign_error='does not have access to Cozy Chat',
+        no_resource={
+            'chat_list_channels': 'Board enforces membership and channel permissions from the caller token',
+            'chat_read_threads': 'Board enforces channel read permissions from the caller token',
+            'chat_list_tasks': 'Board enforces channel/task visibility from the caller token',
+            'chat_create_channel': 'Board enforces member/admin channel creation permissions from the caller token',
+            'chat_post_message': 'Board enforces channel post permissions from the caller token',
+        },
+    ),
     'apps': Fixture(
         args=lambda db: {'list_apps': {}, 'create_app': {'name': 'fresh'},
                          'set_app_member': {'app': 'foreign', 'user': str(uuid4()), 'role': 'viewer'},
-                         'exec_command': {'app': 'foreign', 'command': 'echo synthetic'},
-            'job_read': {'app': 'foreign', 'job_id': 'a'*32},
-            'job_cancel': {'app': 'foreign', 'job_id': 'a'*32},
-            'read_files': {'app': 'foreign', 'files': [{'path': 'test.txt'}]},
-            'edit_files': {'app': 'foreign', 'files': [{'path': 'test.txt', 'expected_sha256': 'a'*64,
-                'edits': [{'old_text': 'before', 'new_text': 'after'}]}]},
-            'write_file': {'app': 'foreign', 'path': 'test.txt', 'content': 'synthetic', 'expected_sha256': None},
-            'transfer_file': {'app': 'foreign', 'path': '/workspace/file', 'direction': 'download'},
-            'app_backups': {'app': 'foreign', 'action': 'list'}},
-        foreign=apps_foreign, foreign_error='App or job not found',
+                         'ask_app': {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'},
+                         'app_status': {'app': 'foreign'}},
+        foreign=apps_foreign, foreign_error='App not found',
         no_resource={'list_apps': 'lists only caller memberships',
                      'create_app': 'allocates new unique slug, subject to creator permission'}),
     COMMONS: Fixture(
@@ -125,6 +164,14 @@ FIXTURES = {
                          'disable_project': {'project_id': 'trips'}},
         no_resource={name: 'acts only on the signed-in user' for name in
                      ('whoami', 'list_projects', 'enable_project', 'disable_project')}),
+    'arcade': Fixture(
+        args=lambda db: {'arcade_versions': {}, 'arcade_begin_upload': {},
+                         'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
+                         'arcade_activate': {'digest': 'd' * 64}},
+        foreign=arcade_foreign, foreign_error='No uploaded archive',
+        no_resource={'arcade_versions': 'one shared catalog, readable only by verified admins',
+                     'arcade_begin_upload': 'creates an upload under the caller’s own prefix',
+                     'arcade_activate': 'versions are shared; only verified admins may switch them'}),
     'trips': Fixture(
         args=lambda db: {'get_trip_overview': {'trip_id': db.row['id']}, 'add_expense': expense_args(db),
                          'record_repayment': repayment_args(db)},
@@ -187,17 +234,13 @@ def server(monkeypatch, tmp_path):
     import importlib
     import sys
     import httpx
-    from app_runtime.tests.test_api import FakeRuntime
-    # Shared backend intentionally has no Docker SDK dependency/socket. Stub
-    # only the driver module; use the real manager API and authorization code.
-    monkeypatch.setitem(sys.modules, 'app_runtime.docker_runtime', SimpleNamespace(Runtime=FakeRuntime, TRANSFER_LIMIT=16 * 1024 * 1024))
-    for key, value in {'APPS_MODE': 'hosted', 'APPS_DOMAIN': 'example.test',
+    for key, value in {'APPS_MODE': 'hosted', 'APPS_DOMAIN': 'cozycommons.dev',
                        'APPS_SUPABASE_URL': 'https://project.supabase.co',
                        'APPS_SUPABASE_PUBLISHABLE_KEY': 'sb_publishable_test',
                        'APPS_MCP_OAUTH_CLIENT_ID': '20000000-0000-4000-8000-000000000001',
-                       'APPS_RUNTIME_IMAGE': 'runtime:test', 'APPS_CREATORS': db.user.id,
+                       'APPS_RUNTIME': 'mock', 'APPS_CREATORS': db.user.id,
                        'APPS_STATE': str(tmp_path), 'APPS_PROXY_CONFIG': str(tmp_path / 'Caddyfile'),
-                       'APPS_MANAGER_URL': 'https://apps.example.test',
+                       'APPS_MANAGER_URL': 'https://apps.cozycommons.dev',
                        'APPS_MANAGER_CALLER_SECRET': 'c' * 64}.items():
         monkeypatch.setenv(key, value)
     sys.modules.pop('app_runtime.api', None)
@@ -423,31 +466,20 @@ def test_mounted_servers_are_rejected():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('action', ['create', 'restore'])
-async def test_apps_snapshot_mutations_require_edit_scope(server, action):
+async def test_steward_submission_rechecks_membership_on_each_call(server):
+    arguments = {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'}
+    for _ in range(2):
+        with pytest.raises(ToolError, match='App not found'):
+            await server.call('ask_app', arguments)
     server.holder.token.scopes[:] = [READ_SCOPE]
     with pytest.raises(ToolError, match=EDIT_SCOPE):
-        await server.call('app_backups', {'app': 'foreign', 'action': action,
-            'idempotency_key': 'once', 'backup_id': 'a'*32 if action == 'restore' else None,
-            'confirm_replace_data': action == 'restore'})
+        await server.call('ask_app', arguments)
 
 
 @pytest.mark.asyncio
-async def test_apps_reconnect_and_cancel_recheck_resource_and_scope(server):
-    for cancel in [False, True]:
-        with pytest.raises(ToolError, match='App or job not found'):
-            await server.call('exec_command', {'app': 'foreign', 'job_id': 'a'*32, 'cancel': cancel})
+async def test_apps_read_scope_allows_status_only(server):
     server.holder.token.scopes[:] = [READ_SCOPE]
-    with pytest.raises(ToolError, match=EDIT_SCOPE):
-        await server.call('exec_command', {'app': 'foreign', 'job_id': 'a'*32, 'cancel': True})
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('action',['create','restore'])
-async def test_apps_snapshot_mutations_require_their_own_legacy_read_and_edit_grants(server,action):
-    args={'app':'foreign','action':action,'idempotency_key':'once'}
-    if action=='restore': args.update(backup_id='a'*32,confirm_replace_data=True)
-    for grants in [{'apps':['read'],'trips':['edit']},{'apps':['edit'],'trips':['read']}]:
-        server.holder.token.claims={'_legacy_grants':grants}
-        with pytest.raises(ToolError,match='Reconnect your agent once'):
-            await server.call('app_backups',args)
+    assert 'app_status' in await server.listed()
+    assert 'ask_app' not in await server.listed()
+    with pytest.raises(ToolError, match='App not found'):
+        await server.call('app_status', {'app': 'foreign'})

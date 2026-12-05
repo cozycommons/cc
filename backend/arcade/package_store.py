@@ -31,6 +31,11 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 # Unpacked versions kept on local disk at once; older ones are fetched again when needed.
 CACHED_VERSIONS = 3
+# Agents upload an archive to a signed Storage URL, then publish it by id. Uploads
+# live under the publisher's own prefix and are swept after the URL can no longer be used.
+UPLOADS = "uploads"
+UPLOAD_ID = re.compile(r"^[0-9a-f]{32}$")
+UPLOAD_LIFETIME = 3 * 60 * 60
 # The vendored player is most of a launch's bytes (Ruffle's wasm is 14 MB, 5 MB gzipped).
 COMPRESSED_PLAYER = (".wasm", ".js")
 logger = logging.getLogger(__name__)
@@ -126,6 +131,14 @@ def summary(bundle: Package) -> list[dict]:
     """Catalog entries: what a page needs to list and launch each game."""
     return [{"id": game_id, "title": game["title"], "frame_rates": game["frame_rates"]}
             for game_id, game in bundle.games.items()]
+
+
+_shared: dict[int, "PackageStore"] = {}
+
+
+def shared_store(client) -> "PackageStore":
+    """The one store per Supabase client, so the API routes and agent tools share a cache."""
+    return _shared.setdefault(id(client), PackageStore(client))
 
 
 class PackageStore:
@@ -238,3 +251,57 @@ class PackageStore:
             self.keep(bundle)
             self.active, self.checked_at = digest, time.monotonic()
             return {"version": digest, "games": summary(bundle), "created": not existing}
+
+    def check(self, content: bytes) -> dict:
+        """Validate an archive exactly as publishing would, without storing or activating it."""
+        digest = hashlib.sha256(content).hexdigest()
+        with self.lock:
+            bundle = self.loaded.get(digest)
+        if bundle is None:
+            bundle = self.prepare(content)
+            shutil.rmtree(bundle.root, ignore_errors=True)
+        existing = self.client.table("arcade_package_versions").select("digest")             .eq("digest", digest).limit(1).execute().data
+        return {"version": digest, "games": summary(bundle), "created": not existing,
+                "active": digest == self.active_digest()}
+
+    def versions(self) -> list[dict]:
+        rows = self.client.table("arcade_package_versions").select("digest,games,size,published_at")             .order("published_at", desc=True).limit(20).execute().data or []
+        active = self.active_digest()
+        return [{**row, "active": row["digest"] == active} for row in rows]
+
+    def activate(self, digest: str, user_id: str) -> dict:
+        """Make an already published version the one new launches get (rollback)."""
+        bundle = self.version(digest)
+        if bundle is None:
+            raise ValueError("No published version has that digest")
+        with self.lock:
+            self.client.table("arcade_package").upsert({
+                "singleton": True, "digest": digest, "installed_by": user_id,
+                "installed_at": datetime.now(timezone.utc).isoformat(),
+            }).execute()
+            self.active, self.checked_at = digest, time.monotonic()
+        return {"version": digest, "games": summary(bundle)}
+
+    def begin_upload(self, user_id: str, upload_id: str) -> str:
+        """A signed URL that accepts one archive PUT for this publisher; sweeps their stale uploads."""
+        bucket = self.client.storage.from_(BUCKET)
+        prefix = f"{UPLOADS}/{user_id}"
+        cutoff = time.time() - UPLOAD_LIFETIME
+        stale = [f"{prefix}/{row['name']}" for row in bucket.list(prefix) or []
+                 if row.get("created_at") and datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+                 .timestamp() < cutoff]
+        if stale:
+            bucket.remove(stale)
+        return bucket.create_signed_upload_url(f"{prefix}/{upload_id}.tar.gz")["signed_url"]
+
+    def staged(self, user_id: str, upload_id: str) -> bytes | None:
+        if not UPLOAD_ID.fullmatch(upload_id or ""):
+            return None
+        try:
+            return self.client.storage.from_(BUCKET).download(f"{UPLOADS}/{user_id}/{upload_id}.tar.gz")
+        except Exception:  # Missing, expired or never uploaded: the caller names the fix.
+            return None
+
+    def discard(self, user_id: str, upload_id: str) -> None:
+        if UPLOAD_ID.fullmatch(upload_id or ""):
+            self.client.storage.from_(BUCKET).remove([f"{UPLOADS}/{user_id}/{upload_id}.tar.gz"])

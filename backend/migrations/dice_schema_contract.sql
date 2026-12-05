@@ -406,3 +406,6 @@ SELECT public.arcade_readiness();
 
 -- 0098: Arcade standings per player and game, kept by arcade_save_run; runs outlive sessions.
 -- arcade_readiness() above now attests the standings table, its grants and the run/session key.
+
+-- 0099: Cozy Chefs cooks are server-only and part of the shared release.
+SELECT public.chefs_readiness();

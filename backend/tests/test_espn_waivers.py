@@ -507,6 +507,61 @@ def test_period_before_season_start_still_raises():
         waivers.get_waivers(_Client(), "{SWID-1}", scoreboard=scoreboard)
 
 
+class DownScoreboard:
+    """Duck-typed ScoreboardClient whose reads fail the way ESPN's
+    edge failed the backend from 2026-12-02: 403 Access Denied on
+    every scoreboard request while the authenticated API kept
+    working."""
+
+    def first_regular_season_date(self, start, end):
+        raise EspnError("ESPN scoreboard -> 403 Access Denied", status=403)
+
+    def teams_on(self, day):
+        raise EspnError("ESPN scoreboard -> 403 Access Denied", status=403)
+
+
+def test_current_period_derived_from_run_anchor_when_scoreboard_down():
+    """Scoreboard unreachable + no schedule in the payload: the period
+    comes from the account's run-log anchor (a settled live run pins
+    its period to the ET date it ran on; periods advance one per
+    calendar day) and the report is produced, not a 502."""
+    payload = _payload_without_period_or_schedule()
+
+    class _Client(FakeClient):
+        def get_league(self, views, max_age=0):
+            return payload
+
+    today_et = datetime.now(ZoneInfo("America/New_York")).date()
+    # The newest settled run pinned CURRENT - 2 to two days ago.
+    run_anchor = (CURRENT - 2, today_et - timedelta(days=2))
+    report = waivers.get_waivers(
+        _Client(),
+        "{SWID-1}",
+        scoreboard=DownScoreboard(),
+        run_anchor=run_anchor,
+    )
+    assert report["scoring_period"] == CURRENT
+    assert any(
+        "run log" in note and "derived" in note for note in report["notes"]
+    )
+    assert report["free_agents"]
+
+
+def test_period_underivable_when_scoreboard_down_and_no_anchor():
+    """Scoreboard unreachable and no run anchor: the original
+    400-worthy ValueError stands (no fabricated period)."""
+    payload = _payload_without_period_or_schedule()
+
+    class _Client(FakeClient):
+        def get_league(self, views, max_age=0):
+            return payload
+
+    with pytest.raises(ValueError, match="no current scoring period"):
+        waivers.get_waivers(
+            _Client(), "{SWID-1}", scoreboard=DownScoreboard()
+        )
+
+
 # --- games_next_7d from the scoreboard (no pro-games block) ---------------------
 
 

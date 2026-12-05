@@ -7,6 +7,7 @@ services:
     container_name: cc-apps-local-manager
     stop_grace_period: 2m
     environment:
+      APPS_RUNTIME: docker
       APPS_STATE: /state
       APPS_PROXY_CONFIG: /proxy/Caddyfile
       APPS_USERS: /run/users.json

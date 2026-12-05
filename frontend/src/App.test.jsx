@@ -102,9 +102,9 @@ describe('top-level routes', () => {
 
     render(<App />);
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: /Cozy Commons.*Design system\./ })).toBeInTheDocument());
-    expect(screen.getByRole('link', { name: 'homepage' })).toHaveAttribute('href', '/');
-    expect(screen.getByRole('heading', { name: /Raised keys.*soft landing\./ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('heading', { name: /Cozy Commons Design System/i })).toBeInTheDocument());
+    expect(screen.getByRole('link', { name: 'Back to Commons' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('heading', { name: /Cozy Wabi palette/i })).toBeInTheDocument();
   });
 
   it('serves the Dice design system at /design/dice', async () => {

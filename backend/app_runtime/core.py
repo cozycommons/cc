@@ -12,6 +12,7 @@ RESERVED = {
     "apps",
     "api",
     "auth",
+    "chat",
     "www",
     "mail",
     "smtp",
@@ -66,6 +67,35 @@ class Store:
             "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, body TEXT NOT NULL)"
         )
         self.db.execute("CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS steward_requests (
+                id INTEGER PRIMARY KEY,
+                app TEXT NOT NULL REFERENCES apps(name),
+                actor TEXT NOT NULL,
+                sandbox_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                instruction TEXT,
+                target INTEGER,
+                status TEXT NOT NULL DEFAULT 'queued',
+                run_id TEXT,
+                turn_end TEXT,
+                cancel_requested INTEGER NOT NULL DEFAULT 0,
+                commit_sha TEXT,
+                summary TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (app, actor, idempotency_key)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS steward_active ON steward_requests(app)
+                WHERE status = 'running';
+            CREATE TABLE IF NOT EXISTS steward_checkpoints (
+                id INTEGER PRIMARY KEY REFERENCES steward_requests(id),
+                app TEXT NOT NULL REFERENCES apps(name),
+                sandbox_id TEXT NOT NULL,
+                commit_sha TEXT NOT NULL,
+                undone INTEGER NOT NULL DEFAULT 0
+            );
+        """)
         self.db.commit()
 
     def app_lock(self, name):
@@ -146,6 +176,8 @@ class Store:
 
 
 def role_for(record, identity):
+    if not identity:
+        return None
     if identity.startswith("app:"):
         return "contributor" if identity == "app:" + record["name"] else None
     return record["members"].get(identity)
@@ -171,7 +203,7 @@ CAPABILITY_ROUTE = [
 
 
 def proxy_config(records, settings=None):
-    if settings and settings.hosted:
+    if settings and (settings.hosted or settings.runtime != "docker"):
         return hosted_proxy_config(records, settings)
     lines = [
         "{",
@@ -220,41 +252,58 @@ def proxy_config(records, settings=None):
     return "\n".join(lines) + "\n"
 
 
+def route_for_host(store, host, settings):
+    suffix = "." + settings.domain
+    if not host.endswith(suffix):
+        return None
+    label = host[:-len(suffix)]
+    name, separator, service = label.partition("--")
+    try:
+        if host != hostname(name, service if separator else "default", settings):
+            return None
+    except ValueError:
+        return None
+    record = store.get(name)
+    route = record and record["routes"].get(service if separator else "default")
+    return (record, route) if route else None
+
+
+CADDY_SOCKET = "/proxy-admin/caddy.sock"
+
+
+def reload_caddy(config):
+    import httpx
+
+    transport = httpx.HTTPTransport(uds=CADDY_SOCKET)
+    try:
+        with httpx.Client(transport=transport, timeout=10, trust_env=False) as client:
+            response = client.post("http://localhost/load", content=config.encode(),
+                                   headers={"Content-Type": "text/caddyfile"})
+            response.raise_for_status()
+    except httpx.HTTPError:
+        raise RuntimeError("Caddy reload failed") from None
+
+
 def hosted_proxy_config(records, settings):
-    lines = ['{', ' admin localhost:2019', '}',
-             f'{settings.portal} {{', ' reverse_proxy manager:9000', '}']
-    for record in sorted(records, key=lambda x: x['name']):
-        app = slug(record['name'])
-        for name, route in sorted(record['routes'].items()):
-            host = hostname(app, name, settings)
-            port = int(route['port'])
-            if not 1024 <= port <= 65535:
-                raise ValueError('Port must be between 1024 and 65535')
-            lines.extend([
-                f'{host} {{',
-                ' route {',
-                '  handle /_commons/* {', '   reverse_proxy manager:9000', '  }',
-                '  handle {',
-                *([
-                '   header {',
-                '    Cross-Origin-Resource-Policy same-origin',
-                '    +Content-Security-Policy "frame-ancestors \'self\'"',
-                '    -Access-Control-Allow-Origin',
-                '    -Access-Control-Allow-Credentials',
-                '   }',
-                ] if not route['public'] else []),
-                '   request_header -X-Commons-App-Cookie',
-                '   forward_auth manager:9000 {',
-                f'    uri /authorize/{app}/{name}',
-                '    header_up X-Commons-Request-Method {http.request.method}',
-                '    header_up X-Commons-Request-Upgrade {http.request.header.Upgrade}',
-                '    header_up -Upgrade', '    header_up -Connection',
-                '    copy_headers X-Commons-App-Cookie>Cookie', '   }',
-                f'   reverse_proxy {settings.prefix}{app}:{port} {{',
-                '    header_up -X-Commons-App-Cookie',
-                '    header_up -Authorization', '    header_up -Proxy-Authorization',
-                '    header_up -X-Forwarded-User', '   }', '  }', ' }', '}',
-            ])
-    lines.extend(['http://proxy {', *CAPABILITY_ROUTE, ' respond 404', '}',
-                  ':80 {', ' respond 404', '}'])
-    return '\n'.join(lines) + '\n'
+    lines = ["{", f" admin unix/{CADDY_SOCKET}"]
+    if not settings.hosted:
+        lines.append(" auto_https off")
+    lines.append("}")
+    sites = [settings.portal]
+    for record in sorted(records, key=lambda item: item["name"]):
+        for service in sorted(record["routes"]):
+            sites.append(hostname(record["name"], service, settings))
+    for host in sites:
+        site = host if settings.hosted else "http://" + host
+        lines.append(f"{site} {{")
+        if settings.hosted:
+            lines.extend([" tls {", "  issuer acme {", "   disable_http_challenge", "  }", " }"])
+        lines.extend([
+            " reverse_proxy manager:9000 {",
+            "  header_up Host {http.request.host}",
+            " }",
+            "}",
+        ])
+    # Caddy generates X-Forwarded-Proto and X-Forwarded-For from its transport
+    # and ignores externally supplied values unless a trusted proxy is configured.
+    return "\n".join(lines) + "\n"
