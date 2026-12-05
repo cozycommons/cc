@@ -1,13 +1,14 @@
-"""Tests for the ESPN lineup schedule fallback (public scoreboard).
+"""Tests for the ESPN lineup schedule fallback (NBA schedule feed).
 
 Two layers:
 
-- ScoreboardClient wire tests: the public ESPN scoreboard payload
-  (stubbed urlopen; no network) parses into per-date team sets in
-  ESPN's canonical NBA id space — the same space as fantasy
-  proTeamId (CHA 30, WSH 27, CLE 5, MIN 16, BOS 2, CHI 4, MIA 14,
-  DAL 6) — bucketed by America/New_York date, with preseason vs
-  regular-season events distinguished.
+- ScoreboardClient wire tests: the NBA's public schedule document
+  (cdn.nba.com scheduleLeagueV2, stubbed urlopen; no network)
+  parses into per-date team sets in ESPN's canonical NBA id space —
+  the same space as fantasy proTeamId (CHA 30, WAS 27, CLE 5,
+  MIN 16, BOS 2, CHI 4, MIA 14, DAL 6) — via NBA tricode
+  normalization, bucketed by America/New_York date, with preseason
+  vs regular-season games distinguished by game-id prefix.
 
 - Runner tests: when the fantasy league payload has NO
   proGamesByScoringPeriod block (the live preseason shape), runs
@@ -57,48 +58,64 @@ SEASON_START = date(2026, 10, 21)  # first regular-season date (fixture)
 
 # --- scoreboard wire fixtures ----------------------------------------------------
 
+# Tricodes for the fixture teams, keyed by ESPN pro team id — the
+# NBA feed identifies teams by tricode, and the client must land
+# them in the canonical id space (CHA 30, WAS 27, CLE 5, MIN 16,
+# BOS 2, CHI 4, MIA 14, DAL 6).
+_TRICODE = {
+    2: "BOS", 4: "CHI", 5: "CLE", 6: "DAL", 9: "GSW", 14: "MIA",
+    16: "MIN", 27: "WAS", 30: "CHA",
+}
 
-def _sb_event(eid, utc_iso, season_type, home_id, away_id):
+
+def _nba_game(gid, utc_iso, home_id, away_id):
+    """One scheduleLeagueV2 game. ``gid`` carries the season-type
+    prefix (001 preseason, 002 regular season)."""
+    tipoff = datetime.fromisoformat(utc_iso.replace("Z", "+00:00"))
+    et = tipoff.astimezone(_ET)
     return {
-        "id": str(eid),
-        "date": utc_iso,
-        "name": f"Team {away_id} at Team {home_id}",
-        "season": {"year": 2026, "type": season_type},
-        "competitions": [
-            {
-                "competitors": [
-                    {
-                        "id": str(home_id),
-                        "homeAway": "home",
-                        "team": {"id": str(home_id)},
-                    },
-                    {
-                        "id": str(away_id),
-                        "homeAway": "away",
-                        "team": {"id": str(away_id)},
-                    },
-                ]
-            }
-        ],
+        "gameId": gid,
+        "gameCode": (
+            f"{et:%Y%m%d}/{_TRICODE[away_id]}{_TRICODE[home_id]}"
+        ),
+        "gameStatus": 1,
+        "gameDateTimeUTC": utc_iso,
+        "gameDateTimeEst": et.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "gameDateEst": et.strftime("%Y-%m-%dT00:00:00Z"),
+        "gameDate": et.strftime("%m/%d/%Y 00:00:00"),
+        "homeTeam": {
+            "teamId": 1610612000 + home_id,
+            "teamTricode": _TRICODE[home_id],
+        },
+        "awayTeam": {
+            "teamId": 1610612000 + away_id,
+            "teamTricode": _TRICODE[away_id],
+        },
     }
 
 
-# (utc_iso, season_type, home, away). Ids are the verified canonical
-# ones; the 2026-10-27T01:30Z game is Oct 26 in ET — it pins the
-# ET bucketing (its UTC date is the 27th).
-MASTER_EVENTS = [
-    _sb_event(1, "2026-10-14T23:00Z", 1, 27, 30),   # preseason WSH/CHA
-    _sb_event(2, "2026-10-16T23:30Z", 1, 2, 4),     # preseason BOS/CHI
-    _sb_event(3, "2026-10-21T23:00Z", 2, 16, 5),    # regular MIN/CLE
-    _sb_event(4, "2026-10-22T00:30Z", 2, 4, 2),     # regular, ET Oct 21
-    _sb_event(5, "2026-10-23T00:00Z", 2, 6, 14),    # regular, ET Oct 22
-    _sb_event(6, "2026-10-27T01:30Z", 2, 30, 27),   # regular, ET Oct 26
+# The same slate the old ESPN fixtures carried, in NBA feed shape.
+# The 2026-10-27T01:30Z game is Oct 26 in ET — it pins the ET
+# bucketing (its UTC date is the 27th).
+MASTER_GAMES = [
+    _nba_game("0012600001", "2026-10-14T23:00Z", 27, 30),   # preseason WAS/CHA
+    _nba_game("0012600002", "2026-10-16T23:30Z", 2, 4),     # preseason BOS/CHI
+    _nba_game("0022600001", "2026-10-21T23:00Z", 16, 5),    # regular MIN/CLE
+    _nba_game("0022600002", "2026-10-22T00:30Z", 4, 2),     # regular, ET Oct 21
+    _nba_game("0022600003", "2026-10-23T00:00Z", 6, 14),    # regular, ET Oct 22
+    _nba_game("0022600004", "2026-10-27T01:30Z", 30, 27),   # regular, ET Oct 26
 ]
 
-
-def _et_date(event):
-    moment = datetime.fromisoformat(event["date"].replace("Z", "+00:00"))
-    return moment.astimezone(_ET).date()
+MASTER_PAYLOAD = {
+    "meta": {"version": 1},
+    "leagueSchedule": {
+        "seasonYear": "2026-27",
+        "leagueId": "00",
+        "gameDates": [
+            {"gameDate": "10/14/2026 00:00:00", "games": MASTER_GAMES},
+        ],
+    },
+}
 
 
 class FakeHTTPResponse:
@@ -122,31 +139,19 @@ class FakeHTTPResponse:
 
 @pytest.fixture()
 def sb_server(monkeypatch):
-    """Serves MASTER_EVENTS for whatever `dates` span is requested.
+    """Serves the MASTER_PAYLOAD schedule document.
 
-    Handles both live forms: a single day (YYYYMMDD) and a whole
-    month (YYYYMM, with the limit parameter the client sends).
+    The NBA feed is a single full-season document: one URL, no
+    query parameters, whatever date the client is asked about.
     """
     calls = []
 
     def urlopen(req, timeout=None):
         calls.append(req.full_url)
         parsed = urllib.parse.urlparse(req.full_url)
-        assert parsed.netloc == "site.api.espn.com"
-        assert parsed.path.endswith("/sports/basketball/nba/scoreboard")
-        query = urllib.parse.parse_qs(parsed.query)
-        dates = query["dates"][0]
-        if len(dates) == 6:  # month form
-            year, month = int(dates[:4]), int(dates[4:])
-            assert query.get("limit") == ["1000"]
-            events = [
-                e for e in MASTER_EVENTS
-                if (_et_date(e).year, _et_date(e).month) == (year, month)
-            ]
-        else:  # single day
-            day = datetime.strptime(dates, "%Y%m%d").date()
-            events = [e for e in MASTER_EVENTS if _et_date(e) == day]
-        return FakeHTTPResponse({"events": events})
+        assert parsed.netloc == "cdn.nba.com"
+        assert parsed.path.endswith("/staticData/scheduleLeagueV2.json")
+        return FakeHTTPResponse(MASTER_PAYLOAD)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     return calls
@@ -160,33 +165,31 @@ def test_scoreboard_bodies_are_shared_across_runs(sb_server):
     assert len(sb_server) == 1
 
 
-def test_scoreboard_single_day_parse_and_id_alignment(sb_server):
+def test_scoreboard_parse_and_id_alignment(sb_server):
     client = ScoreboardClient()
     day = client.get_day(date(2026, 10, 14))
-    # CHA 30 / WSH 27: scoreboard ids are fantasy proTeamIds verbatim
+    # CHA 30 / WAS 27: NBA tricodes land on fantasy proTeamIds
     assert day["teams"] == {30, 27}
     assert day["season_types"] == {1}  # preseason
-    assert "dates=20261014" in sb_server[0]
 
     day = client.get_day(date(2026, 10, 21))
     assert day["teams"] == {16, 5, 4, 2}  # MIN, CLE, CHI, BOS
     assert day["season_types"] == {2}  # regular season
 
 
-def test_scoreboard_month_fetch_and_et_bucketing(sb_server):
+def test_scoreboard_single_fetch_and_et_bucketing(sb_server):
     client = ScoreboardClient()
     found = client.first_regular_season_date(
         date(2026, 10, 1), date(2026, 11, 30)
     )
     assert found == date(2026, 10, 21)
-    # one month-form request settled the whole window
+    # one request for the whole-season document settled the window
     assert len(sb_server) == 1
-    assert "dates=202610" in sb_server[0]
     # the 2026-10-27T01:30Z tip-off is an Oct 26 ET game, served from
-    # the month cache — no second request
+    # the loaded schedule — no second request
     assert client.teams_on(date(2026, 10, 26)) == {30, 27}
     assert len(sb_server) == 1
-    # a day in the fetched month with no events is a real no-games
+    # a day with no games in the loaded schedule is a real no-games
     # day, not a fetch failure — and also costs no request
     assert client.teams_on(date(2026, 10, 27)) == set()
     assert len(sb_server) == 1
@@ -230,12 +233,124 @@ def test_scoreboard_errors_are_espn_errors(monkeypatch):
     with pytest.raises(EspnError) as excinfo:
         ScoreboardClient().get_day(date(2026, 10, 26))
     assert excinfo.value.status == 503
+    # the failure names the feed that actually failed
+    assert "NBA schedule feed" in str(excinfo.value)
 
     monkeypatch.setattr(
         urllib.request, "urlopen", lambda req, timeout=None: FakeHTTPResponse("nope")
     )
-    with pytest.raises(EspnError):
+    with pytest.raises(EspnError) as excinfo:
         ScoreboardClient().get_day(date(2026, 10, 26))
+    assert "NBA schedule feed" in str(excinfo.value)
+
+
+def test_scoreboard_empty_schedule_is_a_feed_error(monkeypatch):
+    # A 200 whose body parses but carries no games is malformed,
+    # not a season of no-games days: fail loudly, naming the feed.
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda req, timeout=None: FakeHTTPResponse({"leagueSchedule": {}}),
+    )
+    with pytest.raises(EspnError) as excinfo:
+        ScoreboardClient().get_day(date(2026, 10, 26))
+    assert "NBA schedule feed" in str(excinfo.value)
+
+
+def test_scoreboard_failed_load_is_not_retried_within_a_client(monkeypatch):
+    calls = []
+
+    def fail(req, timeout=None):
+        calls.append(req.full_url)
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    client = ScoreboardClient()
+    for _ in range(3):
+        with pytest.raises(EspnError):
+            client.teams_on(date(2026, 10, 26))
+    assert len(calls) == 1  # one attempt per run, never a hammer
+
+
+# --- tricode normalization -------------------------------------------------------
+
+
+def test_tricode_map_covers_every_pro_team():
+    # Every canonical abbreviation in PRO_TEAM_ABBR round-trips to
+    # its own id — the map is derived from the single source of
+    # truth, so the two can never drift apart.
+    for team_id, abbr in scoreboard.PRO_TEAM_ABBR.items():
+        assert scoreboard.team_id_for_tricode(abbr) == team_id
+    assert len(scoreboard.TRICODE_TO_TEAM_ID) >= 30
+
+
+@pytest.mark.parametrize(
+    "tricode, team_id",
+    [
+        ("GSW", 9), ("GS", 9),        # Golden State variant
+        ("NOP", 3), ("NO", 3),        # New Orleans variant
+        ("UTA", 26), ("UTAH", 26),    # Utah variant
+        ("WAS", 27), ("WSH", 27),     # Washington variant
+        ("PHX", 21), ("PHO", 21),     # Phoenix variant
+        ("NYK", 18), ("NY", 18),
+        ("SAS", 24), ("SA", 24),
+        ("cha", 30),                  # case-insensitive
+    ],
+)
+def test_tricode_variants(tricode, team_id):
+    assert scoreboard.team_id_for_tricode(tricode) == team_id
+
+
+def test_tricode_unknown_is_none_not_a_guess():
+    assert scoreboard.team_id_for_tricode("SEA") is None
+    assert scoreboard.team_id_for_tricode("") is None
+    assert scoreboard.team_id_for_tricode(None) is None
+
+
+def test_parse_schedule_skips_unknown_tricodes_and_junk():
+    payload = {
+        "leagueSchedule": {
+            "gameDates": [
+                {
+                    "games": [
+                        _nba_game("0022600010", "2026-10-21T23:00Z", 16, 5),
+                        # an unrecognized tricode: that team is
+                        # skipped, its opponent still lands
+                        {
+                            "gameId": "0022600011",
+                            "gameDateTimeUTC": "2026-10-21T23:00Z",
+                            "homeTeam": {"teamTricode": "SEA"},
+                            "awayTeam": {"teamTricode": "BOS"},
+                        },
+                        "not a game",
+                        {"gameId": "0022600012"},  # no date, no teams
+                    ]
+                },
+                "not a date block",
+            ]
+        }
+    }
+    days = scoreboard.parse_schedule(payload)
+    assert days[date(2026, 10, 21)]["teams"] == {16, 5, 2}
+    assert scoreboard.parse_schedule({}) == {}
+    assert scoreboard.parse_schedule(None) == {}
+    assert scoreboard.parse_schedule({"leagueSchedule": []}) == {}
+
+
+def test_parse_schedule_tbd_tipoff_falls_back_to_feed_date():
+    # A postponed game with no UTC tip-off still buckets onto the
+    # feed's Eastern date, with no tip-off recorded.
+    game = {
+        "gameId": "0022600020",
+        "gameDateTimeUTC": "",
+        "gameDateEst": "2026-10-22T00:00:00Z",
+        "homeTeam": {"teamTricode": "MIA"},
+        "awayTeam": {"teamTricode": "DAL"},
+    }
+    payload = {"leagueSchedule": {"gameDates": [{"games": [game]}]}}
+    days = scoreboard.parse_schedule(payload)
+    day = days[date(2026, 10, 22)]
+    assert day["teams"] == {14, 6}
+    assert day["tipoffs"] == {}
 
 
 # --- runner fakes ------------------------------------------------------------------
