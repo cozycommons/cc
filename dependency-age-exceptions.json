@@ -1,11 +1,1 @@
-[
-  {
-    "ecosystem": "npm",
-    "name": "cross-spawn",
-    "version": "7.1.0",
-    "reason": "Fixes GHSA-ghv9-86vm-4v8m (CVSS 9.2) flagged by OSV Scanner in board and frontend lockfiles.",
-    "reviewed_by": "jasonkeung",
-    "reviewed_on": "2026-12-03",
-    "expires": "2026-12-10"
-  }
-]
+[]

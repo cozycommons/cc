@@ -65,6 +65,7 @@ from supabase import create_client
 from . import accounts, lineup
 from .espn_client import EspnError, RequestCooldown
 from .scoreboard import ScoreboardClient
+from .scoreboard_store import SupabaseScoreboardStore
 
 logger = logging.getLogger("espn.scheduler")
 
@@ -139,7 +140,7 @@ def run_tick(
     accounts_loader=accounts.list_lineup_automation_accounts,
     runner=lineup.run_lineup,
     client_factory=accounts.make_client_for_account,
-    scoreboard_factory=ScoreboardClient,
+    scoreboard_factory=None,
 ) -> dict:
     """One scheduler tick: run every due slot for every enabled account.
 
@@ -149,6 +150,15 @@ def run_tick(
     slot; with the windows never overlapping there is at most one).
     A failure to load the account list propagates (systemic).
     """
+    if scoreboard_factory is None:
+        # Default: the slate client backed by relayed scoreboard
+        # payloads (espn/scoreboard_store.py), falling back to the
+        # NBA schedule feed.
+        def scoreboard_factory(*, cooldown=None):
+            return ScoreboardClient(
+                cooldown=cooldown, store=SupabaseScoreboardStore(supabase)
+            )
+
     now = now or datetime.now(timezone.utc)
     slots = due_slots(now)
     summary = {

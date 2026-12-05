@@ -78,3 +78,19 @@ backend/tests/test_commons_roles_db.py -q` creates and drops its own database on
 the local Supabase PostgreSQL port. It never loads dotenv or uses hosted data.
 CI uses its disposable PostgreSQL service instead. API and frontend tests cover
 access failures and role management; SQL tests cover real transactions and RLS.
+
+## Planned evolution
+
+- **Platform boundary:** Signup stays open (`member` by default). Cozy Commons
+  provides identity and user roles as platform infrastructure rather than
+  enforcing central per-project permission defaults. Each project decides its
+  own access rules (including MCP handlers, since `enable_project` is only a
+  personal preference), and long-term product-type builds belong in Hosted Apps
+  where access is managed generally.
+- **Multi-role users:** Evolve `public.commons_user_roles` from one role per
+  user (`member` | `admin`) to multiple roles per user (`PRIMARY KEY (user_id,
+  role)`), keeping `member` as the implicit baseline for verified accounts and
+  preserving the last-verified-admin safeguard and audit history. Keep
+  `user_role()` backward-compatible for `admin` checks, add `user_roles()` /
+  `has_role()` helpers for projects and MCP tools, and update `/admin` to
+  grant/revoke roles per user.

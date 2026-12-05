@@ -69,7 +69,7 @@ advance, and runs are idempotent per (account, scoring period).
 Schedule sources: the league payload's ``proGamesByScoringPeriod``
 block is preferred when present, but it is not always there (in
 preseason the payload carries no block at all). When it is absent the
-runner falls back to ESPN's public scoreboard (see
+runner falls back to the NBA's public schedule feed (see
 ``espn/scoreboard.py`` — no auth, canonical pro-team ids): scoring
 period 1 anchors on the first regular-season date and periods
 advance one per calendar day. Any period or playing set derived from
@@ -524,7 +524,7 @@ def _resolve_period_via_scoreboard(
     d0 = scoreboard.first_regular_season_date(start, end)
     if d0 is None:
         raise ValueError(
-            "ESPN scoreboard has no regular-season games in the "
+            "NBA schedule feed has no regular-season games in the "
             "season-start window; cannot resolve a date to a scoring period"
         )
     first = _first_scoring_period(base)
@@ -652,7 +652,7 @@ def _scoreboard_fallback_playing(
             d0 = scoreboard.first_regular_season_date(start, end)
             if d0 is None:
                 raise ValueError(
-                    "ESPN scoreboard has no regular-season games in the "
+                    "NBA schedule feed has no regular-season games in the "
                     f"season-start window; cannot date scoring period {period}"
                 )
             target_date = d0 + timedelta(
