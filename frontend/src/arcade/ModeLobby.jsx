@@ -6,8 +6,6 @@ const MODES = {
   marathon: {title: 'Marathon', label: '02 / ENDURANCE', description: 'Build a high score as the pace climbs.'},
   battle: {title: 'Battle', label: '03 / VS CPU', description: 'Outlast the built-in opponent.'},
 };
-export const PREVIEW_GAMES = Object.entries(MODES).map(([id, {title}]) => ({id, title}));
-
 export default function ModeLobby({games, selected, onSelect, children}) {
   return <section className="arcade-lobby" aria-label="Choose a mode">
     <div className="arcade-lobby-intro">

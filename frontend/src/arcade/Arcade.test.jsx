@@ -205,3 +205,33 @@ it('enables touch only after the named player frame is ready and sends scoped ac
   [{type:'arcade-touch',action:'hard',down:false},'https://play.example.test'],
  ]));
 });
+
+
+it('plays and replays as a guest without fetching or writing account data',async()=>{
+ shared.session=null;
+ let launches=0;
+ fetch.mockImplementation(async(url)=>({ok:true,json:async()=>url.endsWith('/guest/catalog')
+  ? {installed:true,games:[{id:'sprint',title:'Sprint'},{id:'battle',title:'Battle'}]}
+  : {id:'guest-'+(++launches),game:'battle',title:'Battle'}}));
+ render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Battle',exact:true}));
+ expect(screen.getByRole('button',{name:'Sign in to save runs and settings'})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Play as guest'}));
+ const frame=await screen.findByTitle('Battle game');
+ const post=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
+ await act(async()=>window.dispatchEvent(new MessageEvent('message',{
+  source:frame.contentWindow,origin:'http://localhost:8000',data:{type:'arcade-ready'}
+ })));
+ expect(post.mock.calls[0][0].settings.sound).toBe(true);
+ await act(async()=>window.dispatchEvent(new MessageEvent('message',{
+  source:frame.contentWindow,origin:'http://localhost:8000',data:{type:'arcade-result'}
+ })));
+ expect(screen.queryByRole('heading',{name:'Recent runs'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Settings',exact:true})).toBeNull();
+ fireEvent.click(await screen.findByRole('button',{name:'Play again'}));
+ await waitFor(()=>expect(screen.getByTitle('Battle game')).not.toBe(frame));
+ expect(fetch.mock.calls.map(([url,options])=>[url.replace('http://localhost:8000/arcade/',''),options.method,options.headers.Authorization])).toEqual([
+  ['guest/catalog','GET',undefined],['guest/sessions','POST',undefined],['guest/sessions','POST',undefined],
+ ]);
+ expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({game:'battle'});
+});

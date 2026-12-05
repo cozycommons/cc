@@ -110,6 +110,20 @@ The pad sits below the board in portrait and alongside it in landscape.
 Where element fullscreen is unavailable, iPhone players can open the Safari
 Share menu and add Arcade to the Home Screen to launch it in standalone mode.
 
+## Guest play
+
+Signed-out visitors can choose Play as guest for Sprint, Marathon or Battle
+against the built-in opponent when the mode is in the active trusted package.
+Guest launches use the same keyboard, gamepad and touch controls as signed-in
+play. Sign in to keep run history, standings and custom settings.
+
+`GET /arcade/guest/catalog` and `POST /arcade/guest/sessions` do not need a
+Commons account. Guest launch capabilities expire after six hours or an API
+restart and are scoped to the launch's mode and package version. The movie
+compatibility API acknowledges guest runs without storing them. Guest
+capabilities are not Commons bearer tokens or signed-in Arcade sessions and do
+not open rooms or authorize profile, history or package management requests.
+
 ## Player origin
 
 Uploaded movies will run ActionScript that nobody at Commons reviewed. Ruffle
