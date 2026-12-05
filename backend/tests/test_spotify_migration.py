@@ -35,7 +35,7 @@ def test_spotify_migration_schema_privileges_and_contract():
         "grant select, insert, update, delete on public.spotify_top_snapshots to service_role",
     ):
         assert definition in migration
-    assert (directory / "BELI_SCHEMA_CONTRACT_VERSION").read_text().strip() == "100"
+    assert (directory / "BELI_SCHEMA_CONTRACT_VERSION").read_text().strip() == "101"
     contract = (directory / "beli_schema_contract.sql").read_text()
     for table in ("spotify_accounts", "spotify_plays", "spotify_top_snapshots"):
         assert f"'{table}'" in contract
