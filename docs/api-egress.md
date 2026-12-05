@@ -20,10 +20,9 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 | `backoffice-service-t57o3dxfca-nn.a.run.app` | `backend/ig_logger/sinks/beli/beli_client.py:32`, `backend/ig_logger/sinks/beli/beli_client.py:155` use urllib for Beli operations. |
 | `backoffice-service-onboarding-t57o3dxfca-nn.a.run.app` | `backend/ig_logger/sinks/beli/beli_client.py:33`, same urllib transport. |
 | `api.resy.com` | `backend/resy/resy_client.py:39`, `backend/resy/resy_client.py:146`. `resy.com` is only an Origin/Referer header, not a destination. |
-| `api.spotify.com`, `accounts.spotify.com` | `backend/spotify/spotify_client.py:33`, `backend/spotify/spotify_client.py:34`, urllib transport for the OAuth token endpoints and the Web API (recently-played, top items). Only called by the onboard handshake and the poller, with the shared app's client credentials from the environment. |
 | `lm-api-reads.fantasy.espn.com`, `lm-api-writes.fantasy.espn.com` | `backend/espn/espn_client.py:89`, `backend/espn/espn_client.py:90`, urllib at lines 366 and 431. |
 | `registerdisney.go.com`, `fan.api.espn.com` | `backend/espn/disney_login.py:60`, `backend/espn/disney_login.py:62`, urllib at line 110. These are the MyDisney login and ESPN cookie bootstrap hosts used by this implementation. No other Disney login origin is called. |
-| `site.api.espn.com` | `backend/espn/scoreboard.py:50`, `backend/espn/scoreboard.py:210`, public NBA scoreboard. |
+| `cdn.nba.com` | `backend/espn/scoreboard.py:57`, `backend/espn/scoreboard.py:301`, the NBA's public schedule feed (scheduleLeagueV2). Replaced `site.api.espn.com` (ESPN's public scoreboard) in Dec 2026 when ESPN's edge began 403ing the backend's egress IP. |
 | `apps.cozycommons.dev` | `backend/app_runtime/agent_tools.py` forwards the authenticated Commons OAuth caller to the separate Apps manager. No wildcard app destinations are allowed. |
 | `gist.githubusercontent.com` | `backend/espn/team_claims.py:31`, `backend/espn/team_claims.py:56`, public predictions fallback. Overriding `ESPN_PUBLIC_PREDICTIONS_FALLBACK_URL` requires explicitly reviewing and adding its exact hostname. |
 | `api.open-meteo.com` | `backend/bikes/conditions.py`: Central Park hourly forecast (no key), cached 30 min, 4 s timeout, 1 MB cap; failure leaves Cozy Bikes rates unadjusted. |
