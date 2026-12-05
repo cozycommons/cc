@@ -29,6 +29,7 @@ from .accounts import AccountError
 from .espn_client import EspnAuthError, EspnError
 from .mcp_server import _player_trends
 from .scoreboard import ScoreboardClient
+from .scoreboard_store import SupabaseScoreboardStore
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +248,7 @@ def propose(client, user, kind, day, scoring_period_id, add_player_id, drop_play
         if day is not None and scoring_period_id is not None:
             raise ToolError('Pass date or scoring_period_id, not both (neither means today).')
         run = espn_call(lineup.run_lineup, client, account, espn, dry_run=True, scoring_period_id=scoring_period_id,
-                        date=day, scoreboard=ScoreboardClient())
+                        date=day, scoreboard=ScoreboardClient(store=SupabaseScoreboardStore(client)))
         if run['status'] == 'auth_error':
             raise ToolError(RELINK_STEP)
         if run['status'] != 'dry_run' or not run.get('id'):
@@ -349,7 +350,7 @@ def settle(client, user, account, espn, key, found):
     if kind == 'lineup':
         period = target['scoring_period_id']
         fresh = espn_call(lineup.run_lineup, client, account, espn, dry_run=True, scoring_period_id=period,
-                          scoreboard=ScoreboardClient())
+                          scoreboard=ScoreboardClient(store=SupabaseScoreboardStore(client)))
         if fresh['status'] == 'auth_error':
             raise ToolError(RELINK_STEP)
         remaining = lineup_moves(fresh.get('plan') or {}) if fresh['status'] == 'dry_run' else None
@@ -420,10 +421,10 @@ def send(client, account, espn, kind, row):
     by the existing gates for an edit or trade."""
     if kind == 'lineup':
         return lineup.run_lineup(client, account, espn, dry_run=False, scoring_period_id=row['scoring_period_id'],
-                                 scoreboard=ScoreboardClient())
+                                 scoreboard=ScoreboardClient(store=SupabaseScoreboardStore(client)))
     if kind == 'roster_edit':
-        return roster_edits.approve_edit(client, account, espn, row['id'], scoreboard=ScoreboardClient())
-    return trades.approve_trade(client, account, espn, row['id'], scoreboard=ScoreboardClient())
+        return roster_edits.approve_edit(client, account, espn, row['id'], scoreboard=ScoreboardClient(store=SupabaseScoreboardStore(client)))
+    return trades.approve_trade(client, account, espn, row['id'], scoreboard=ScoreboardClient(store=SupabaseScoreboardStore(client)))
 
 
 def approve(client, user, kind, proposal_id, key, dry_run):
