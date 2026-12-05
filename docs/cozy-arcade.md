@@ -100,9 +100,10 @@ A device with a coarse primary pointer starts with touch controls visible.
 The seven buttons use pointer capture so simultaneous hands can steer and
 rotate, and a lost pointer releases its key. The isolated frame accepts only
 action names in the launch from its own authorized parent, never raw keys.
-A hold sends one down/up pair; the movie itself owns DAS and ARR. No touch
-timer, polling loop, or per-frame React work is introduced. The optional
-physical gamepad is polled only while connected. The current movies have no
+A hold sends one down/up pair; the movie itself owns DAS and ARR. A quick
+tap stays down for at least 50 ms so the movie has time to sample it. Cancel
+and page-hide still release immediately. The pad does no polling or per-frame
+React work. The optional physical gamepad is polled only while connected. The current movies have no
 native 180° action.
 
 The pad sits below the board in portrait and alongside it in landscape.

@@ -200,8 +200,8 @@ it('enables touch only after the named player frame is ready and sends scoped ac
  expect(screen.queryByRole('group',{name:'On-screen controls'})).not.toBeInTheDocument();
  ready('https://play.example.test',frame.contentWindow);
  fireEvent.click(await screen.findByRole('button',{name:'Hard drop'}));
- expect(message.mock.calls).toEqual([
+ await waitFor(()=>expect(message.mock.calls).toEqual([
   [{type:'arcade-touch',action:'hard',down:true},'https://play.example.test'],
   [{type:'arcade-touch',action:'hard',down:false},'https://play.example.test'],
- ]);
+ ]));
 });

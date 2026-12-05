@@ -1,9 +1,9 @@
 import React from 'react';
-import {render, screen, cleanup} from '@testing-library/react';
+import {render, screen, fireEvent, cleanup} from '@testing-library/react';
 import {afterEach, it, expect, vi} from 'vitest';
 import TouchControls from './TouchControls';
 
-afterEach(cleanup);
+afterEach(() => {cleanup(); vi.useRealTimers();});
 
 const ALL = Object.fromEntries(['left', 'soft', 'right', 'hold', 'hard', 'ccw', 'cw'].map(action => [action, {}]));
 
@@ -31,4 +31,30 @@ it('draws hard drop differently from soft drop, on the action pad', () => {
 it('shows only the actions the game exposes', () => {
   render(<TouchControls targets={{left: {}, hard: {}}} onInput={vi.fn()}/>);
   expect(screen.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['Move left', 'Hard drop']);
+});
+
+
+it('holds a quick pointer tap for one input pulse, even after implicit capture loss', () => {
+  vi.useFakeTimers();
+  const onInput = vi.fn();
+  render(<TouchControls targets={ALL} onInput={onInput}/>);
+  const hard = screen.getByRole('button', {name: 'Hard drop'});
+  fireEvent.pointerDown(hard, {button: 0, pointerId: 1});
+  fireEvent.pointerUp(hard, {pointerId: 1});
+  fireEvent.lostPointerCapture(hard, {pointerId: 1});
+  expect(onInput.mock.calls).toEqual([['hard', true]]);
+  vi.advanceTimersByTime(50);
+  expect(onInput.mock.calls).toEqual([['hard', true], ['hard', false]]);
+});
+
+it('releases a canceled pointer immediately', () => {
+  vi.useFakeTimers();
+  const onInput = vi.fn();
+  render(<TouchControls targets={ALL} onInput={onInput}/>);
+  const left = screen.getByRole('button', {name: 'Move left'});
+  fireEvent.pointerDown(left, {button: 0, pointerId: 4});
+  fireEvent.pointerCancel(left, {pointerId: 4});
+  expect(onInput.mock.calls).toEqual([['left', true], ['left', false]]);
+  vi.advanceTimersByTime(50);
+  expect(onInput).toHaveBeenCalledTimes(2);
 });
