@@ -116,7 +116,9 @@ export default function Arcade() {
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
   }, [session?.user.id, game]);
-  useEffect(() => {
+  // Replace the listener in the same commit as the iframe and its origin.
+  React.useLayoutEffect(() => {
+    if (!launch) return;
     const receive = event => {
       if (event.origin !== frameOrigin || event.source !== frame.current?.contentWindow) return;
       if (event.data?.type === 'arcade-ready') {
