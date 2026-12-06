@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
-import { Link, Route, Routes } from 'react-router-dom';
+import { Link, Route, Routes, useMatch } from 'react-router-dom';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { getUrl } from '../api.js';
 import { cachedSnapshot, loadSnapshot } from './source.js';
@@ -15,6 +15,7 @@ import { checkAdmin } from './admin.js';
 import FantasyAdmin from './FantasyAdmin.jsx';
 import { AdminEntry } from './AdminPanel.jsx';
 import Basketball from './Basketball.jsx';
+import Hindsight, { FantasyViews } from './Hindsight.jsx';
 import { Confetti, MotionLink, GameStatus, OddsBar, Score, sharedName } from './motion.jsx';
 import '../../../design/cozy-wabi/components.css';
 import './fantasy.css';
@@ -221,6 +222,7 @@ function Fantasy() {
       {adminToken && adminOpen && <FantasyAdmin key={adminToken} apiUrl={apiUrl} token={adminToken} initialSeason={data?.year}
         onSaved={() => setRevision(value => value + 1)} onClose={closeAdmin} />}
       <main className="fx-main">
+        <FantasyViews />
         <div className="fx-header">
           <h1>Fantasy Nelsoners</h1>
           <p>{data ? `Week ${data.matchup.id} · Scores as of ${new Date(data.capturedAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : '\u00a0'}</p>
@@ -252,5 +254,12 @@ class Boundary extends React.Component {
 }
 
 export default function FantasyPage() {
+  const hindsight = useMatch('/fantasy/hindsight');
+  if (hindsight) return (
+    <div className="fx-page">
+      <SiteHeader product="Fantasy" to="/fantasy" icon={<Basketball />} />
+      <main className="fx-main"><FantasyViews /><Hindsight /></main>
+    </div>
+  );
   return <Boundary><Fantasy /></Boundary>;
 }
