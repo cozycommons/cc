@@ -168,6 +168,39 @@ function bindPractice(player) {
   });
 }
 
+// Enable the movie's own timed input queue only for the opponent in unranked Battle.
+function bindBattlePractice(player) {
+  let pending;
+  let serial = 0;
+  const actionsAllowed = new Set(['L', 'R', 'DL', 'DR', 'CW', 'CCW', 'SD', 'HD', 'HOLD']);
+  window.arcadePracticeCall = (name, args) => {
+    const event = args?.[0];
+    if (name === 'blocksCoachBot' && event?.v === 1 && event.input === 1 && event.players === 2) return [1];
+    if (name !== 'blocksCoachEvent' || event?.player !== 1) return;
+    if (event.type === 'spawn' && !event.after_hold && Number.isSafeInteger(event.seq)) {
+      pending = {serial: ++serial, seq: event.seq};
+      send('arcade-bot-spawn', {serial, spawn: event});
+    } else if (event.type === 'lock' || event.type === 'end') {
+      pending = null;
+    }
+  };
+  addEventListener('message', event => {
+    if (finished || event.origin !== commons || event.source !== parent) return;
+    const {type, serial: id, actions, delay, pace} = event.data || {};
+    if (type !== 'arcade-bot-input' || !pending || id !== pending.serial ||
+        !Array.isArray(actions) || actions.length > 32 || actions.at(-1) !== 'HD' ||
+        !actions.every(action => actionsAllowed.has(action)) ||
+        !Number.isInteger(delay) || delay < 0 || delay > 1400 ||
+        !Number.isInteger(pace) || pace < 20 || pace > 110) return;
+    const {seq} = pending;
+    pending = null;
+    const result = player.ruffle().callExternalInterface('as3_coachInput', {
+      v: 1, player: 1, seq, actions, delay_ms: delay, pace_ms: pace, deadline_ms: 1500,
+    });
+    if (result?.ok) send('arcade-bot-in-play');
+  });
+}
+
 addEventListener('message', async event => {
   if (event.source !== parent || event.origin === 'null' || started || event.data?.type !== 'arcade-launch') return;
   if (!parents.includes(event.origin)) return;
@@ -178,7 +211,8 @@ addEventListener('message', async event => {
     // The launch names the pinned package version; its runtime, assets and game API live under it.
     const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
     const practicing = launch.trusted === true && launch.game === 'practice';
-    await loadPlayer(base + '/player/' + (practicing ? 'ruffle-practice-v1.js' : 'ruffle.js'));
+    const battlePractice = launch.trusted === true && launch.game === 'battle-practice';
+    await loadPlayer(base + '/player/' + (practicing || battlePractice ? 'ruffle-practice-v1.js' : 'ruffle.js'));
     const player = window.RufflePlayer.newest().createPlayer();
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
     // Observe the successful record acknowledgement without reading protocol bodies.
@@ -212,6 +246,7 @@ addEventListener('message', async event => {
       };
     }
     if (practicing) bindPractice(player);
+    if (battlePractice) bindBattlePractice(player);
     document.querySelector('#game').append(player);
     await player.ruffle().load({url: base + '/assets/' + launch.entry,
       // Ruffle hands an object's values to the movie as they are. The original page

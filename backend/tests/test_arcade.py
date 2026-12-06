@@ -468,13 +468,17 @@ def test_practice_uses_the_verified_player_and_never_saves_runs(tmp_path, monkey
                 "assets": {"entry.swf": {"file": practice.SPRINT_DIGEST}},
                 "games": {"sprint": {"entry": "entry.swf", "title": "Sprint",
                                     "frame_rates": [0, 60], "callbacks": {}}}}
+    manifest["games"]["battle"] = {**manifest["games"]["sprint"], "entry": "battle.swf", "title": "Battle"}
+    manifest["assets"]["battle.swf"] = {"file": practice.BATTLE_DIGEST}
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     app = FastAPI()
     app.include_router(router, prefix="/arcade")
     app.dependency_overrides[store] = object
     client = TestClient(app)
 
-    assert [g["id"] for g in client.get("/arcade/guest/catalog").json()["games"]] == ["sprint", "practice"]
+    assert [g["id"] for g in client.get("/arcade/guest/catalog").json()["games"]] == [
+        "sprint", "battle", "practice", "battle-practice",
+    ]
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="player")
     assert client.post("/arcade/sessions", json={"game": "practice"}).status_code == 400
     launch_data = client.post("/arcade/guest/sessions", json={"game": "practice"}).json()
@@ -488,6 +492,14 @@ def test_practice_uses_the_verified_player_and_never_saves_runs(tmp_path, monkey
     token = launch_data["session"]
     record = f"<CreateSprintGameRecordRQ><SessionId>{token}</SessionId></CreateSprintGameRecordRQ>"
     assert client.post(root + "/compat/api", content="xml=" + record).headers["X-Arcade-Run"] == "finished"
+
+    assert client.post("/arcade/sessions", json={"game": "battle-practice"}).status_code == 400
+    match = client.post("/arcade/guest/sessions", json={"game": "battle-practice"}).json()
+    assert (match["game"], match["entry"]) == ("battle-practice", "battle.swf")
+    token = match["session"]
+    battle = f"<CreateBattleBucketGameRecordRQ><SessionId>{token}</SessionId></CreateBattleBucketGameRecordRQ>"
+    assert client.post(root + "/compat/api", content="xml=" + battle).headers["X-Arcade-Run"] == "finished"
+    assert client.post(root + "/compat/api", content="xml=" + record.replace(launch_data["session"], token)).status_code == 400
 
     (tmp_path / "player" / "ruffle.js").write_bytes(original + practice.STOCK)
     load_package.cache_clear()
