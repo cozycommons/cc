@@ -332,6 +332,18 @@ def test_calibrate_fits_a_probe_log_and_rejects_a_flat_one(client):
     assert client.post('/sousvide/calibrate', json={**steak, 'bath_c': 57.5, 'readings': flat}).status_code == 422
 
 
+def test_a_second_fit_while_one_runs_is_refused(client):
+    from sousvide import routes
+
+    assert routes._fits.acquire(blocking=False)  # a fit already running
+    try:
+        cook = {'thickness_mm': 38, 'start_c': 5, 'bath_c': 57.5, 'readings': [[60, 50]]}
+        r = client.post('/sousvide/tune', json={'cooks': [cook]})
+        assert r.status_code == 503 and r.headers['retry-after'] == '5'
+    finally:
+        routes._fits.release()
+
+
 def test_plan_warns_about_long_cooks_below_pasteurizing_temperature(client):
     body = client.get('/sousvide/plan', params={'thickness_mm': 90, 'target_c': 50, 'boost_c': 0}).json()
     assert 'below 54.4 C' in body['warnings'][0]
