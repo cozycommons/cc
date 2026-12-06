@@ -5,6 +5,7 @@ import Controls from './Controls';
 import ModeLobby from './ModeLobby';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
+import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
 import './arcade.css';
 
 // What each game's run history shows; games without an entry show only the date.
@@ -16,6 +17,17 @@ const SUMMARIES = {
 const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements', 'battle-practice': 'Classic solid garbage against a bot'};
 
 const GUEST_SETTINGS = {sound: true};
+
+const FOCUS_KEY = 'arcade.practice.focus';
+function savedFocus() {
+  try {
+    const stored = localStorage.getItem(FOCUS_KEY);
+    if (isPracticeFocus(stored)) return stored;
+  } catch {
+    // Storage can be unavailable, including within a privacy-restricted frame.
+  }
+  return 'balanced';
+}
 
 export default function Arcade() {
   const {supabase} = useSupabase();
@@ -39,6 +51,9 @@ export default function Arcade() {
   const ephemeral = guest || unranked;
   const [opponent, setOpponent] = useState('sprinter');
   const [opponentActive, setOpponentActive] = useState(false);
+  const [coachFocus, setCoachFocus] = useState(savedFocus);
+  const focusRef = useRef(coachFocus);
+  const replanCoach = useRef(null);
   const [coachHint, setCoachHint] = useState(null);
   const [coachStarted, setCoachStarted] = useState(false);
   const [coachUnavailable, setCoachUnavailable] = useState(false);
@@ -131,18 +146,22 @@ export default function Arcade() {
     if (!launch) return;
     const practicing = launch.game === 'practice';
     const sparring = launch.game === 'battle-practice';
-    let serial = null;
+    let liveSpawn = null;
+    let requestId = 0;
     let worker;
     const send = message => frame.current?.contentWindow?.postMessage(message, frameOrigin);
     if (practicing) {
       try {
         worker = new Worker(new URL('./coach/practice-worker.js', import.meta.url), {type: 'module'});
         worker.onmessage = ({data}) => {
-          if (serial !== data.serial) return;
+          if (!liveSpawn || liveSpawn.serial !== data.serial || requestId !== data.requestId) return;
           setCoachHint(data.hint);
-          send({type: 'arcade-coach-plan', serial, ghosts: data.ghosts});
+          send({type: 'arcade-coach-plan', serial: data.serial, ghosts: data.ghosts});
         };
         worker.onerror = () => setCoachUnavailable(true);
+        replanCoach.current = () => {
+          if (liveSpawn) worker.postMessage({...liveSpawn, focus: focusRef.current, requestId: ++requestId});
+        };
       } catch {
         setCoachUnavailable(true);
       }
@@ -171,17 +190,21 @@ export default function Arcade() {
       }
       if (sparring && type === 'arcade-bot-in-play') setOpponentActive(true);
       if (practicing && type === 'arcade-coach-spawn') {
-        serial = event.data.serial;
+        liveSpawn = event.data;
         setCoachStarted(true);
-        worker?.postMessage(event.data);
+        replanCoach.current?.();
       }
       if (practicing && type === 'arcade-coach-clear') {
-        serial = null;
+        liveSpawn = null;
         setCoachHint(null);
       }
     };
     addEventListener('message', receive);
-    return () => {removeEventListener('message', receive); worker?.terminate();};
+    return () => {
+      removeEventListener('message', receive);
+      replanCoach.current = null;
+      worker?.terminate();
+    };
   }, [launch, settings, frameOrigin, ephemeral, opponent]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   useEffect(() => {
@@ -192,6 +215,14 @@ export default function Arcade() {
     addEventListener('keydown', close);
     return () => removeEventListener('keydown', close);
   }, [panel]);
+  function chooseFocus(focus) {
+    if (focus === focusRef.current) return;
+    focusRef.current = focus;
+    setCoachFocus(focus);
+    setCoachHint(null);
+    try {localStorage.setItem(FOCUS_KEY, focus);} catch { /* Keep the choice for this session. */ }
+    replanCoach.current?.();
+  }
   function closePanel() {setPanel(false); panelButton.current?.focus();}
   async function play() {
     if (launchPending.current) return;
@@ -340,6 +371,12 @@ export default function Arcade() {
             <p className="arcade-note">{opponentActive ? 'In play' : 'Close the game’s Help screen, then select Start.'}</p>
           </section> : practice ? <section className="arcade-runs" aria-label="Practice coach">
             <h3>Coach</h3>
+            <div className="arcade-actions arcade-focus" role="group" aria-label="Coach focus">
+              {Object.entries(PRACTICE_FOCUSES).map(([id, label]) =>
+                <button key={id} aria-pressed={coachFocus === id} onMouseDown={event => event.preventDefault()}
+                  onClick={() => chooseFocus(id)}>{label}</button>)}
+            </div>
+            {coachHint?.danger && <p>Stack is high. Survival first: clear lines.</p>}
             {coachUnavailable ? <p>Hints are unavailable in this browser.</p> : coachHint ?
               <p>{coachHint.hold ? 'Hold, then place ' : 'Place '}{coachHint.piece} on ghost 1. {coachHint.reason}</p> :
               <p>Ghosts mark the coach’s suggested placements.</p>}

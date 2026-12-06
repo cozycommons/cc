@@ -256,13 +256,25 @@ it('uses unscored Practice for a signed-in player and discards a late hint', asy
   source:frame.contentWindow,origin:'http://localhost:8000',data
  })));
  await message({type:'arcade-coach-spawn',serial:1});
- expect(worker.postMessage).toHaveBeenCalledWith({type:'arcade-coach-spawn',serial:1});
+ expect(worker.postMessage).toHaveBeenCalledWith({type:'arcade-coach-spawn',serial:1,focus:'balanced',requestId:1});
+ fireEvent.click(screen.getByRole('button',{name:'T-spins',exact:true}));
+ expect(worker.postMessage).toHaveBeenLastCalledWith({type:'arcade-coach-spawn',serial:1,focus:'tspin',requestId:2});
+ await act(async()=>worker.onmessage({data:{serial:1,requestId:1,hint:{piece:'J'},ghosts:[]}}));
+ expect(screen.queryByText(/Place J on ghost 1/)).toBeNull();
  await message({type:'arcade-coach-clear'});
- await act(async()=>worker.onmessage({data:{serial:1,hint:{piece:'T'},ghosts:[]}}));
+ await act(async()=>worker.onmessage({data:{serial:1,requestId:2,hint:{piece:'T'},ghosts:[]}}));
  expect(screen.queryByText(/Place T on ghost 1/)).toBeNull();
+ const before=worker.postMessage.mock.calls.length;
+ fireEvent.click(screen.getByRole('button',{name:'Dig out',exact:true}));
+ expect(worker.postMessage.mock.calls).toHaveLength(before);
  await message({type:'arcade-coach-spawn',serial:2});
- await act(async()=>worker.onmessage({data:{serial:2,hint:{piece:'I'},ghosts:[]}}));
+ expect(worker.postMessage).toHaveBeenLastCalledWith({type:'arcade-coach-spawn',serial:2,focus:'downstack',requestId:3});
+ await act(async()=>worker.onmessage({data:{serial:2,requestId:3,hint:{piece:'I',danger:true},ghosts:[]}}));
  expect(screen.getByText(/Place I on ghost 1/)).toBeInTheDocument();
+ expect(screen.getByText('Stack is high. Survival first: clear lines.')).toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Dig out',exact:true})).toHaveAttribute('aria-pressed','true');
+ expect(localStorage.getItem('arcade.practice.focus')).toBe('downstack');
+ localStorage.removeItem('arcade.practice.focus');
  expect(screen.queryByRole('heading',{name:'Recent runs'})).toBeNull();
  expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url)).toEqual([
   'http://localhost:8000/arcade/guest/sessions',

@@ -1,12 +1,12 @@
 import {placements, describePath} from './search.js';
-import {WEIGHTS, clearValue, reasons, shapeScore, tSlot} from './evaluate.js';
+import {FOCUS, reasons, shapeScore, tSlot} from './evaluate.js';
 
 /**
  * Plan the piece in hand and the next pieces with a beam search. Each step may
  * swap with hold. The best line's steps come back with paths and reasons, so
  * the overlay can number the ghosts and explain each one.
  */
-export function plan({board, current, hold = null, queue = [], depth = 5, beam = 24, canHold = true}) {
+export function plan({board, current, hold = null, queue = [], depth = 5, beam = 24, canHold = true, profile = FOCUS.balanced}) {
   const steps = Math.min(depth, 1 + queue.length);
   let frontier = [{board, current, hold, next: 0, value: 0, steps: []}];
   for (let step = 0; step < steps; step++) {
@@ -14,10 +14,10 @@ export function plan({board, current, hold = null, queue = [], depth = 5, beam =
     for (const node of frontier) {
       for (const choice of choices(node, queue, canHold || step !== 0)) {
         for (const option of placements(node.board, choice.piece)) {
-          const value = node.value + clearValue(option);
+          const value = node.value + profile.clears(option);
           grown.push({
             board: option.board, current: choice.current, hold: choice.hold, next: choice.next, value,
-            score: value + shapeScore(option.board),
+            score: value + shapeScore(option.board, undefined, profile),
             steps: [...node.steps, {piece: choice.piece, useHold: choice.useHold, option, before: node.board}],
           });
         }
@@ -27,7 +27,9 @@ export function plan({board, current, hold = null, queue = [], depth = 5, beam =
     grown.sort((a, b) => b.score - a.score);
     // The T-slot check is a full T search, so it only runs on the best shapes.
     const short = unique(grown).slice(0, beam * 2);
-    for (const node of short) if (tSlot(node.board)) node.score += WEIGHTS.slot;
+    if (profile.weights.slot) {
+      for (const node of short) if (tSlot(node.board)) node.score += profile.weights.slot;
+    }
     short.sort((a, b) => b.score - a.score);
     frontier = short.slice(0, beam);
   }
@@ -37,7 +39,7 @@ export function plan({board, current, hold = null, queue = [], depth = 5, beam =
     piece, useHold,
     cells: option.cells, spin: option.spin, lines: option.lines,
     path: option.path, keys: describePath(option.path),
-    reasons: reasons(before, option, placements(before, piece)),
+    reasons: reasons(before, option, placements(before, piece), profile.id),
   }));
 }
 
