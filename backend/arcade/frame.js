@@ -14,56 +14,110 @@ let finished = false;
 // Registered before Ruffle loads so the capture listener runs first.
 const bindInput = ({targets, keys, buttons}) => {
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
-  const held = {}; // action -> number of extra inputs holding it
+  let player = null;
+  const held = new Map(); // action -> set of physical, remapped, pad and touch sources
+  const native = new Map(Object.entries(targets).map(([action, key]) => [key.code, action]));
   const deepestFocus = () => {
     let element = document.activeElement;
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
     return element || document.body;
   };
-  const press = (type, action, repeat = false) => {
-    const target = targets[action];
-    if (!target) return;
-    if (!repeat) {
-      held[action] = Math.max(0, (held[action] || 0) + (type === 'keydown' ? 1 : -1));
-      // Another input still holds this action, or it was already down.
-      if (type === 'keyup' ? held[action] > 0 : held[action] > 1) return;
+  const transition = (type, action, source, repeat) => {
+    const sources = held.get(action);
+    if (type === 'keydown') {
+      if (repeat) return Boolean(sources?.has(source)); // A key held across blur cannot re-arm itself.
+      if (sources?.has(source)) return false;
+      if (sources) {
+        sources.add(source);
+        return false;
+      }
+      held.set(action, new Set([source]));
+      return true;
     }
+    if (!sources?.delete(source) || sources.size) return false;
+    held.delete(action);
+    return true;
+  };
+  const dispatch = (type, action, repeat = false) => {
+    const target = targets[action];
     const event = new KeyboardEvent(type, {code: target.code, key: target.key, bubbles: true,
       cancelable: true, composed: true, repeat});
     // KeyboardEvent ignores keyCode/which in its init dictionary; Flash games read them.
     for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => target.key_code});
     (gameTarget?.isConnected ? gameTarget : deepestFocus()).dispatchEvent(event);
   };
+  const press = (type, action, source, repeat = false) => {
+    if (transition(type, action, source, repeat)) dispatch(type, action, repeat);
+  };
   for (const type of ['keydown', 'keyup']) {
     addEventListener(type, event => {
       if (!event.isTrusted) return;
       gameTarget = event.composedPath()[0];
+      const source = 'key:' + event.code;
+      const direct = native.get(event.code);
+      if (direct && transition(type, direct, source, event.repeat)) return; // Keep the normal native fast path.
       const action = keys[event.code];
-      if (!action) return;
+      if (!direct && !action) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      press(type, action, event.repeat);
+      if (action) press(type, action, source, event.repeat);
     }, true);
   }
-  if (!Object.keys(buttons).length || !navigator.getGamepads) return;
+  // The parent sends actions, never raw DOM input or an arbitrary key code.
+  // A held touch is one game keydown; the movie owns DAS/ARR timing.
+  let touchReady = false;
+  addEventListener('message', event => {
+    const {type, action, down} = event.data || {};
+    if (!touchReady || finished || event.source !== parent || event.origin !== commons ||
+        type !== 'arcade-touch' || typeof action !== 'string' ||
+        typeof down !== 'boolean' || !Object.hasOwn(targets, action)) return;
+    if (down) {
+      if (!document.hasFocus() || document.activeElement !== player) {
+        player.focus({preventScroll: true});
+        const target = deepestFocus();
+        if (target !== document.body) gameTarget = target;
+      }
+    }
+    press(down ? 'keydown' : 'keyup', action, 'touch:' + action);
+  });
+  // A key released while another window has focus never reports its keyup here.
+  // Release held actions on blur, or the stuck count swallows every later press.
+  addEventListener('blur', () => {
+    for (const action of held.keys()) dispatch('keyup', action);
+    held.clear();
+  });
+  const enableTouch = host => {
+    player = host;
+    const target = deepestFocus();
+    if (target !== document.body) gameTarget = target;
+    touchReady = true;
+  };
+  if (!Object.keys(buttons).length || !navigator.getGamepads) return enableTouch;
   // The left stick doubles as the d-pad (standard buttons 12-15).
   const stick = (pad, axis, sign) => sign * (pad.axes[axis] || 0) > 0.5;
   const pressed = pad => button => pad.buttons[button]?.pressed ||
     (button === 12 && stick(pad, 1, -1)) || (button === 13 && stick(pad, 1, 1)) ||
     (button === 14 && stick(pad, 0, -1)) || (button === 15 && stick(pad, 0, 1));
   const down = new Set(); // "pad:button" currently held
+  let gamepadFrame = null;
   const poll = () => {
     const now = new Set();
+    let connected = false;
     for (const pad of navigator.getGamepads()) {
       if (!pad?.connected) continue;
+      connected = true;
       const isDown = pressed(pad);
       for (const button of Object.keys(buttons)) if (isDown(Number(button))) now.add(pad.index + ':' + button);
     }
-    for (const id of now) if (!down.has(id)) press('keydown', buttons[id.split(':')[1]]);
-    for (const id of down) if (!now.has(id)) press('keyup', buttons[id.split(':')[1]]);
+    for (const id of now) if (!down.has(id)) press('keydown', buttons[id.split(':')[1]], 'pad:' + id);
+    for (const id of down) if (!now.has(id)) press('keyup', buttons[id.split(':')[1]], 'pad:' + id);
     down.clear(); for (const id of now) down.add(id);
-    requestAnimationFrame(poll);
+    gamepadFrame = connected ? requestAnimationFrame(poll) : null;
   };
-  requestAnimationFrame(poll);
+  addEventListener('gamepadconnected', () => {
+    if (gamepadFrame === null) gamepadFrame = requestAnimationFrame(poll);
+  });
+  poll();
+  return enableTouch;
 };
 const finish = () => {if (!finished) {finished = true; send('arcade-result');}};
 // The player runtime belongs to the package version, so it loads only once the
@@ -79,7 +133,7 @@ addEventListener('message', async event => {
   started = true; commons = event.origin;
   const {launch, settings} = event.data;
   try {
-    bindInput(launch.input);
+    const enableTouch = bindInput(launch.input);
     // The launch names the pinned package version; its runtime, assets and game API live under it.
     const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
     await loadPlayer(base + '/player/ruffle.js');
@@ -125,7 +179,9 @@ addEventListener('message', async event => {
         isAnalyticsEnabled: 'false', apiUrl: base + '/compat/api', showChallenge: '0',
         prerollId: '-1', foeUserIds: '', blockedToByUserIds: '', theGamePath: ''}});
     status.textContent = '';
-    player.focus();
+    player.focus({preventScroll: true});
+    enableTouch(player);
+    send('arcade-input-ready');
   } catch {
     status.textContent = 'Unable to load the game package.';
     send('arcade-error');
