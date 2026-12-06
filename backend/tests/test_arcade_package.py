@@ -157,3 +157,30 @@ def test_publish_cli_archives_a_directory_reproducibly(tmp_path):
     (directory / "manifest.json").touch()  # a newer mtime must not change the bytes
     assert publish.archive(directory) == first
     assert list(unpack(first, tmp_path / "again").games) == ["sprint", "marathon"]
+
+
+def test_unknown_digests_leave_no_loading_lock_behind():
+    from unittest.mock import MagicMock
+
+    from arcade.package_store import PackageStore
+
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
+    store = PackageStore(client)
+    for n in range(50):
+        assert store.version(f"{n:064x}") is None
+    assert store.loading == {}
+
+
+def test_failed_download_releases_the_digest():
+    from unittest.mock import MagicMock
+
+    from arcade.package_store import PackageStore
+
+    client = MagicMock()
+    store = PackageStore(client)
+    store.active = "a" * 64
+    client.storage.from_.return_value.download.side_effect = OSError("offline")
+    with pytest.raises(OSError, match="offline"):
+        store.version(store.active)
+    assert store.loading == {}
