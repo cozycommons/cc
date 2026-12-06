@@ -1,6 +1,6 @@
 ---
 name: cozy-commons
-description: Use the Cozy Commons remote MCP connector to discover and enable projects, read trip balances, split expenses, record repayments, get and save Beli restaurants, find, book and cancel Resy tables, read Partiful events, and read and manage an ESPN fantasy team, with confirmed previews.
+description: Use the Cozy Commons remote MCP connector to discover and enable projects, read trip balances, split expenses, record repayments, get and save Beli restaurants, find, book and cancel Resy tables, read Partiful events, read and manage an ESPN fantasy team, and publish or roll back Arcade game packages (verified admins), with confirmed previews.
 ---
 
 # Cozy Commons connector
@@ -19,23 +19,32 @@ the user to reconnect the connector. `disable_project` hides a project's tools
 and keeps its data. Trips, Floor Planner, Beli, Resy, Partiful and ESPN are on this connector; other
 projects may direct you elsewhere. Use `whoami` to check the signed-in identity.
 
-## Apps / Coco boxes
+## Apps
 
-Use `list_apps` to obtain exact app identifiers and current roles. Box tools need
-contributor access and `commons:edit`, including file/log reads. App viewers use
-the app's own interface; they do not receive box access.
+Use `list_apps` to find the app, then submit changes with `ask_app` and a unique
+`idempotency_key`. Retry after a connection error with the same instruction and
+key. Use `app_status` to follow the request ID. Submissions require contributor
+access and `commons:edit`. Only contributors and owners receive request history.
+See the [Apps Steward contract](../apps/MCP.md) for all five tools.
 
-Start shell work with `exec_command` and a unique `idempotency_key`; after a lost
-response retry the same key/command/cwd/timeout. Use `job_read` with `next_cursor`
-and `job_cancel` for continuation. Cancellation is not rollback. An uncertain
-result with a job ID means inspect that job, not start again with a new key.
-Fresh shells do not retain cwd/env; use supervisor and `commons expose` for services.
+## Arcade (verified admins)
 
-`read_files` returns bounded text and whole-file hashes. `edit_files` uses exact
-unique replacements plus an expected hash. `write_file` requires a current hash
-for replacement, or null for create-only. Never overwrite from truncated content;
-reread on conflict. Paths are workspace-relative. Use shell/transfer for large or
-binary files. See [the box contract](../apps/MCP.md) for limits and legacy fields.
+Publishing an Arcade package takes three steps, because the archive (about 30 MB)
+does not fit in a tool argument:
+
+1. `arcade_begin_upload` returns `upload_id` and a signed `upload_url`. PUT the
+   package `.tar.gz` there with `Content-Type: application/gzip` within two hours,
+   for example `curl -sf -X PUT -H 'Content-Type: application/gzip' --data-binary @package.tar.gz "$URL"`.
+2. `arcade_publish(upload_id, sha256)` validates it exactly as the admin upload
+   control does and reports the version digest, its games, and whether it is new.
+   Nothing is stored or activated.
+3. After the user confirms, `arcade_publish(..., dry_run=false)` stores it and
+   makes it the version new launches get. Running games keep their version.
+
+`arcade_versions` lists published versions and the active one;
+`arcade_activate(digest)` previews, and with `dry_run=false` performs, a
+rollback. Build the archive with `scripts/arcade-publish.py DIR --dry-run`'s
+deterministic packing (the same files always give the same digest).
 
 ## Beli
 

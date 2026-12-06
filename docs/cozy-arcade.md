@@ -89,6 +89,41 @@ API each animation frame the same way; the left stick doubles as the d-pad. A
 bound key that is already one of the game's own keys is skipped, so the game's
 keys always work. Game handling such as Sprint DAS/ARR stays in the adapter.
 
+
+## Lobby and touch play
+
+Arcade is on the Commons project shelf. The lobby presents the installed modes
+and their recent runs. During play the board stays in front and the settings
+drawer holds the keyboard map, presets, handling and package tools.
+
+A device with a coarse primary pointer starts with touch controls visible.
+The seven buttons use pointer capture so simultaneous hands can steer and
+rotate, and a lost pointer releases its key. The isolated frame accepts only
+action names in the launch from its own authorized parent, never raw keys.
+A hold sends one down/up pair; the movie itself owns DAS and ARR. A quick
+tap stays down for at least 50 ms so the movie has time to sample it. Cancel
+and page-hide still release immediately. The pad does no polling or per-frame
+React work. The optional physical gamepad is polled only while connected. The current movies have no
+native 180° action.
+
+The pad sits below the board in portrait and alongside it in landscape.
+Where element fullscreen is unavailable, iPhone players can open the Safari
+Share menu and add Arcade to the Home Screen to launch it in standalone mode.
+
+## Guest play
+
+Signed-out visitors can choose Play as guest for Sprint, Marathon or Battle
+against the built-in opponent when the mode is in the active trusted package.
+Guest launches use the same keyboard, gamepad and touch controls as signed-in
+play. Sign in to keep run history, standings and custom settings.
+
+`GET /arcade/guest/catalog` and `POST /arcade/guest/sessions` do not need a
+Commons account. Guest launch capabilities expire after six hours or an API
+restart and are scoped to the launch's mode and package version. The movie
+compatibility API acknowledges guest runs without storing them. Guest
+capabilities are not Commons bearer tokens or signed-in Arcade sessions and do
+not open rooms or authorize profile, history or package management requests.
+
 ## Player origin
 
 Uploaded movies will run ActionScript that nobody at Commons reviewed. Ruffle
@@ -267,6 +302,15 @@ ARCADE_TOKEN=<Commons admin access token> \
 It archives a package directory reproducibly (sorted names, fixed metadata), so
 the same files always produce the same digest, and prints the version, its
 games and whether it was new. `--dry-run` prints only the archive size.
+
+Agents connected to the [Commons MCP](mcp/README.md) publish without a
+token: `arcade_begin_upload` returns a signed Storage URL for one PUT of the
+archive under the caller's own `uploads/<user>/` prefix, `arcade_publish`
+validates it (dry run by default) and then stores and activates it through the
+same `PackageStore.publish`, and `arcade_activate` rolls back to any published
+version. Every call requires a verified admin. A staged upload is removed when it
+is published or rejected, and the publisher's uploads older than three hours are
+swept on their next upload.
 
 A verified Commons admin can also use **Install game package** on `/arcade` to import
 the prepared `.tar.gz`. The server checks archive paths, expanded size, entry

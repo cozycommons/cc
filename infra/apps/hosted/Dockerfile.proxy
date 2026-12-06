@@ -1,2 +1,3 @@
 FROM caddy:2.10.2-alpine
-COPY infra/apps/Caddyfile /etc/caddy/initial
+# Only UID 0 in the manager and proxy can open the shared admin socket.
+ENTRYPOINT ["sh", "-ec", "umask 077; chmod 700 /proxy-admin; rm -f /proxy-admin/caddy.sock; exec caddy run --config /proxy/Caddyfile --adapter caddyfile"]

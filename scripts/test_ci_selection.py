@@ -35,6 +35,22 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside"])
         self.assertEqual([j for j in ci.JOBS if ci.select(["courtside/README.md"], TEST_FILES)[j]], [])
 
+    def test_board_paths_select_the_board_suite(self):
+        for path in ["board/Dockerfile", "board/compose.yaml", "board/server.mjs", "board/package-lock.json"]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["board"])
+
+    def test_board_rebuilds_when_shared_browser_inputs_change(self):
+        for path in [
+            "frontend/src/chat/Chat.jsx", "frontend/src/chat/ui.jsx",
+            "frontend/postcss.config.js", "frontend/chat.html",
+            "frontend/vite.chat.config.js", "frontend/package-lock.json",
+            "design/cozy-wabi/tokens.css",
+        ]:
+            with self.subTest(path=path):
+                self.assertTrue(ci.select([path], TEST_FILES)["board"])
+
     def test_apps_runtime_paths_select_the_docker_suite(self):
         for path in ["infra/apps/runtime/commons.py", "infra/apps/hosted/compose.yaml", "scripts/apps-dev.sh"]:
             with self.subTest(path=path):
@@ -74,9 +90,11 @@ class SelectionTests(unittest.TestCase):
         for project in ci.FRONTEND_PROJECTS:
             with self.subTest(project=project):
                 plan = ci.select([f"frontend/src/{project}/App.jsx"], TEST_FILES)
-                self.assertEqual(plan["frontend_projects"], [project])
+                selected = sorted([project, *ci.DEPENDENTS.get(project, ())])
+                self.assertEqual(plan["frontend_projects"], selected)
                 self.assertEqual(plan["frontend_files"], sorted([
-                    "nginx.test.js", "src/App.test.jsx", "src/contexts/Auth.test.jsx", f"src/{project}/App.test.jsx",
+                    "nginx.test.js", "src/App.test.jsx", "src/contexts/Auth.test.jsx",
+                    *(f"src/{p}/App.test.jsx" for p in selected),
                 ]))
                 self.assertTrue(plan["crowdset-container"])
                 self.assertFalse(plan["crowdset"])
@@ -87,9 +105,11 @@ class SelectionTests(unittest.TestCase):
             directory = "ig_logger/sinks/beli" if project == "beli" else project
             with self.subTest(project=project):
                 plan = ci.select([f"backend/{directory}/logic.py"], TEST_FILES)
-                self.assertEqual(plan["backend_projects"], [project])
+                selected = sorted([project, *ci.DEPENDENTS.get(project, ())])
+                self.assertEqual(plan["backend_projects"], selected)
                 expected = [
-                    f"backend/tests/test_{project}.py", "backend/tests/test_migration_runner.py", "backend/tests/test_service_health.py",
+                    *(f"backend/tests/test_{p}.py" for p in selected),
+                    "backend/tests/test_migration_runner.py", "backend/tests/test_service_health.py",
                 ]
                 if project == "floor_planner":
                     expected.append("backend/tests/test_floor_planner_integration.py")

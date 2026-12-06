@@ -2,7 +2,6 @@
 
 APPS_DOCKER_TESTS=1 python -m pytest app_runtime/tests/test_docker_ergonomics.py
 """
-import base64
 import hashlib
 import os
 import threading
@@ -12,7 +11,6 @@ import uuid
 import pytest
 
 from app_runtime.docker_runtime import Runtime
-from app_runtime import mcp_server
 from app_runtime.tests.test_api import client, headers
 
 pytestmark = pytest.mark.skipif(os.environ.get('APPS_DOCKER_TESTS') != '1', reason='Requires local Docker socket and runtime image')
@@ -71,97 +69,23 @@ def test_real_binary_transfer_cancel_timeout_and_inspection(sandbox):
     assert '🌿' in output
 
 
-def test_real_mcp_api_disconnect_reconnect_and_binary_roundtrip(client, sandbox, monkeypatch):
+def test_legacy_http_job_and_binary_roundtrip(client, sandbox):
     c, api, _ = client
     api.runtime = sandbox
-    def call(method, path, data=None, *, content=None):
-        response = c.request(method,path,json=data,content=content,headers=headers('friend'))
-        response.raise_for_status()
-        if method == 'GET' and '/transfer?' in path:
-            from app_runtime.tool_helpers import transfer_response
-            return transfer_response(response)
-        return response.json()
-    monkeypatch.setattr(mcp_server,'call',call)
+    path = "/api/apps/trip/transfer?path=/workspace/upload.bin"
     data = b'\x00synthetic archive\xff' * 10000
-    encoded = base64.b64encode(data).decode()
-    checksum = hashlib.sha256(data).hexdigest()
-    assert mcp_server.transfer_file('trip','/workspace/upload.bin','upload',encoded,checksum)['sha256'] == checksum
-    download = mcp_server.transfer_file('trip','/workspace/upload.bin','download')
-    assert base64.b64decode(download['content_base64']) == data
-    command = 'printf first; sleep 1; printf second'
-    start = mcp_server.exec_command('trip',command,idempotency_key='once',wait_ms=0)
-    retry = mcp_server.exec_command('trip',command,idempotency_key='once',wait_ms=0)
-    assert retry['id'] == start['id']
-    result = mcp_server.exec_command('trip',job_id=start['id'],wait_ms=5000)
-    assert result['status'] == 'finished' and result['output'] == 'firstsecond'
-    assert mcp_server.exec_command('trip',job_id=start['id'],after=result['next_cursor'])['output'] == ''
-
-
-def test_stdio_protocol_reconnect_transfer_and_inventory(client, sandbox):
-    import asyncio
-    import json
-    import socket
-    import sys
-    import uvicorn
-    from mcp import ClientSession, StdioServerParameters
-    from mcp.client.stdio import stdio_client
-
-    _, api, _ = client
-    api.runtime = sandbox
-    listener = socket.socket()
-    listener.bind(('127.0.0.1', 0))
-    listener.listen()
-    port = listener.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(api.app, lifespan='off', log_level='error'))
-    thread = threading.Thread(target=lambda: server.run(sockets=[listener]), daemon=True)
-    thread.start()
-    async def exercise_protocol():
-        parameters = StdioServerParameters(command=sys.executable, args=['-m','app_runtime.mcp_server'],
-            env={**os.environ, 'COMMONS_URL': f'http://127.0.0.1:{port}', 'COMMONS_TOKEN': 'friend-key'})
-        async with stdio_client(parameters) as (reader, writer):
-            async with ClientSession(reader, writer) as session:
-                await session.initialize()
-                tools = await session.list_tools()
-                assert {tool.name for tool in tools.tools} == {
-                    'list_apps','create_app','set_app_member','exec_command','transfer_file','app_backups',
-                    'job_read','job_cancel','read_files','edit_files','write_file'}
-                async def tool(name, args):
-                    response = await session.call_tool(name,args)
-                    assert not response.isError, response.content
-                    if name == 'list_apps':
-                        return [json.loads(block.text) for block in response.content]
-                    return json.loads(response.content[0].text)
-                inventory = await tool('list_apps',{'details':True})
-                assert inventory[0]['runtime']['limits']['memory_bytes'] == 128*1024*1024
-                content = b'\x00archive content\xff' * 100000
-                encoded = base64.b64encode(content).decode()
-                await tool('transfer_file',{'app':'trip','path':'/workspace/protocol.tgz','direction':'upload',
-                    'content_base64':encoded,'sha256':hashlib.sha256(content).hexdigest()})
-                downloaded = await tool('transfer_file',{'app':'trip','path':'/workspace/protocol.tgz','direction':'download'})
-                assert base64.b64decode(downloaded['content_base64']) == content
-                started = await tool('exec_command',{'app':'trip','command':'sleep 1; printf protocol',
-                    'idempotency_key':'protocol-once','wait_ms':0})
-                result = await tool('exec_command',{'app':'trip','job_id':started['id'],'wait_ms':5000})
-                assert result['status'] == 'finished' and result['output'] == 'protocol'
-                page = await tool('job_read', {'app': 'trip', 'job_id': started['id'], 'wait_ms': 0})
-                assert page['state'] == 'completed' and page['output'] == 'protocol'
-                assert (await tool('job_cancel', {'app': 'trip', 'job_id': started['id']}))['state'] == 'completed'
-                created = await tool('write_file', {'app': 'trip', 'path': 'native.txt',
-                    'content': 'before\r\n', 'expected_sha256': None})
-                await tool('edit_files', {'app': 'trip', 'files': [{'path': 'native.txt',
-                    'expected_sha256': created['sha256'], 'edits': [{'old_text': 'before', 'new_text': 'after'}]}]})
-                read = await tool('read_files', {'app': 'trip', 'files': [{'path': 'native.txt'}]})
-                assert read['files'][0]['content'] == 'after\r\n'
-                assert read['files'][0]['whole_file']
-    try:
-        deadline = time.monotonic()+5
-        while not server.started and time.monotonic()<deadline: time.sleep(.01)
-        assert server.started
-        asyncio.run(exercise_protocol())
-    finally:
-        server.should_exit = True
-        thread.join(timeout=5)
-        listener.close()
+    auth = headers("friend")
+    upload = c.put(path + "&sha256=" + hashlib.sha256(data).hexdigest(), content=data, headers=auth)
+    assert upload.status_code == 200
+    assert c.get(path, headers=auth).content == data
+    body = {"command": "printf first; sleep 1; printf second", "idempotency_key": "once"}
+    start = c.post("/api/apps/trip/exec", json=body, headers=auth).json()
+    retry = c.post("/api/apps/trip/exec", json=body, headers=auth).json()
+    assert retry["id"] == start["id"]
+    job_path = f"/api/apps/trip/jobs/{start['id']}"
+    result = c.get(job_path + "?wait_ms=5000&wait_for=completion", headers=auth).json()
+    assert result["status"] == "finished" and result["output"] == "firstsecond"
+    assert c.get(job_path + f"?after={result['next_cursor']}", headers=auth).json()["output"] == ""
 
 
 def test_escaped_child_cannot_hold_shell_job_stream_forever(sandbox):

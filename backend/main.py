@@ -24,6 +24,8 @@ from espn.mcp_server import mcp as espn_mcp
 from espn.routes import router as espn_router
 from maple.mcp_server import mcp as maple_mcp
 from maple.routes import router as maple_router
+from spotify.mcp_server import mcp as spotify_mcp
+from spotify.routes import router as spotify_router
 from espn.public_compression import PublicPredictionsCompression
 from floor_planner.routes import router as floor_planner_router
 from floor_planner.scans import router as floor_planner_scans_router
@@ -32,7 +34,7 @@ from cc_mcp.registry import PROVIDERS as cc_mcp_providers
 from cc_mcp.mount import mount_agent_app
 from commons_account.routes import router as account_router
 from arcade.routes import router as arcade_router
-from arcade.package_store import PackageStore
+from arcade.package_store import shared_store
 from arcade.origin import PlayerOriginGuard, player_origin
 from arcade.rooms import RoomHub
 from runtime_policy import initialize_runtime_policy
@@ -42,6 +44,7 @@ from trips.routes import router as trips_router
 from bikes.routes import router as bikes_router
 from vital.routes import router as vital_router
 from sousvide.routes import router as sousvide_router
+from chefs.routes import router as chefs_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
 import mcp_validation
 import request_validation
@@ -119,6 +122,10 @@ app.state.partiful_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVI
 # Maple telemetry token reads must never be cached either: a deleted
 # account's token has to stop working on the next request.
 app.state.maple_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+# Spotify credential/token reads must never be cached either: a deleted
+# account's token (and a rotated refresh token) has to take effect on
+# the next request.
+app.state.spotify_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
 
 @app.middleware("http")
@@ -165,6 +172,7 @@ app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
 app.include_router(vital_router, prefix="/vital")
 app.include_router(sousvide_router, prefix="/sousvide")
+app.include_router(chefs_router, prefix="/chefs")
 app.include_router(floor_planner_router, prefix="/floor-planner")
 app.include_router(floor_planner_scans_router, prefix="/floor-planner")
 app.include_router(dice_router, prefix="/dice")
@@ -181,9 +189,11 @@ app.include_router(espn_router, prefix="/espn")
 app.mount("/espn/mcp", espn_mcp.streamable_http_app())
 app.include_router(maple_router, prefix="/telemetry")
 app.mount("/telemetry/mcp", maple_mcp.streamable_http_app())
+app.include_router(spotify_router, prefix="/spotify")
+app.mount("/spotify/mcp", spotify_mcp.streamable_http_app())
 
 app.state.mcp_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.arcade_packages = PackageStore(app.state.mcp_supabase)
+app.state.arcade_packages = shared_store(app.state.mcp_supabase)
 # Live rooms stay off until configured; the relay assumes this single API process.
 app.state.arcade_rooms = RoomHub() if os.environ.get("ARCADE_ROOMS") == "on" else None
 cc_mcp_app = create_agent_app(app.state.mcp_supabase, providers=cc_mcp_providers)

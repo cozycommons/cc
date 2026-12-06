@@ -295,3 +295,72 @@ def test_onboard_returns_token_once(client, monkeypatch):
     assert r.status_code == 200
     assert r.json()["token"] == "cce_secret_once"
     assert r.json()["id"] == "acc-9"
+
+
+# --- scoreboard relay ----------------------------------------------------------
+
+
+@pytest.fixture()
+def relay_app(app, monkeypatch):
+    recorded = []
+
+    def fake_record(supabase, request_key, payload, fetched_at):
+        recorded.append((request_key, payload, fetched_at))
+        return {"fetched_at": "2026-12-05T14:00:00+00:00",
+                "received_at": "2026-12-05T14:00:01+00:00"}
+
+    monkeypatch.setattr(routes, "record_scoreboard_payload", fake_record)
+    app.state.recorded = recorded
+    return app
+
+
+def test_relay_requires_auth(relay_app):
+    r = TestClient(relay_app).post(
+        "/espn/scoreboard/relay",
+        json={"dates": "20261205", "fetched_at": "2026-12-05T14:00:00Z",
+              "payload": {"events": []}},
+    )
+    assert r.status_code == 401
+
+
+def test_relay_stores_a_day_payload(relay_app):
+    client = TestClient(relay_app)
+    payload = {"events": [{"id": "401"}]}
+    r = client.post(
+        "/espn/scoreboard/relay",
+        headers=auth(),
+        json={"dates": "20261205", "fetched_at": "2026-12-05T14:00:00Z",
+              "payload": payload},
+    )
+    assert r.status_code == 200
+    assert r.json() == {
+        "stored": True,
+        "dates": "20261205",
+        "fetched_at": "2026-12-05T14:00:00+00:00",
+        "received_at": "2026-12-05T14:00:01+00:00",
+    }
+    assert relay_app.state.recorded == [
+        ("20261205", payload, "2026-12-05T14:00:00Z")
+    ]
+
+
+def test_relay_rejects_a_bad_dates_key(relay_app):
+    r = TestClient(relay_app).post(
+        "/espn/scoreboard/relay",
+        headers=auth(),
+        json={"dates": "2026-12-05", "fetched_at": "2026-12-05T14:00:00Z",
+              "payload": {"events": []}},
+    )
+    assert r.status_code == 400
+    assert relay_app.state.recorded == []
+
+
+def test_relay_rejects_a_non_scoreboard_payload(relay_app):
+    r = TestClient(relay_app).post(
+        "/espn/scoreboard/relay",
+        headers=auth(),
+        json={"dates": "20261205", "fetched_at": "2026-12-05T14:00:00Z",
+              "payload": {"games": []}},
+    )
+    assert r.status_code == 400
+    assert relay_app.state.recorded == []

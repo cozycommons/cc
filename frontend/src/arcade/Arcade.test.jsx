@@ -24,6 +24,7 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 it('loads server settings and saves the selected handling values',async()=>{
  render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
  const das=await screen.findByLabelText('DAS');
  expect(das.value).toBe('200');
  expect(screen.getByLabelText('Frame rate').value).toBe('60');
@@ -36,9 +37,9 @@ it('loads server settings and saves the selected handling values',async()=>{
 });
 it('saves a WASD preset for this game with the profile',async()=>{
  render(<Arcade/>);
- const preset=await screen.findByLabelText('Keyboard preset');
- expect(preset.value).toBe('hhkb');
- fireEvent.change(preset,{target:{value:'wasd'}});
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
+ expect(await screen.findByRole('button',{name:'HHKB · J / K / L'})).toHaveAttribute('aria-pressed','true');
+ fireEvent.click(screen.getByRole('button',{name:'WASD'}));
  expect(screen.getByRole('button',{name:'Extra key for Move left'})).toHaveTextContent('A');
  fireEvent.click(screen.getByRole('button',{name:'Save settings'}));
  await screen.findByText('Saved');
@@ -65,6 +66,34 @@ it('lets a Commons admin import a package before enabling play',async()=>{
  const call=fetch.mock.calls.find(([url,options])=>url.endsWith('/package')&&options.method==='POST');
  expect(call[1].body).toBe(file);
  expect(call[1].headers.Authorization).toBe('Bearer test-access');
+});
+it('keeps the board in front and opens settings in a drawer that Escape closes',async()=>{
+ render(<Arcade/>);
+ await screen.findByText('No runs yet.');
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Play'})).toBeEnabled());
+ const toggle=await screen.findByRole('button',{name:'Settings'});
+ expect(screen.getByRole('button',{name:'Play'})).toBeEnabled();
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ fireEvent.click(toggle);
+ expect(toggle).toHaveAttribute('aria-expanded','true');
+ expect(screen.getByRole('button',{name:'Close'})).toHaveFocus();
+ fireEvent.keyDown(window,{key:'Escape'});
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ expect(toggle).toHaveFocus();
+});
+it('expands the stage without taking focus from the game',async()=>{
+ Object.defineProperty(document,'fullscreenEnabled',{configurable:true,value:true});
+ try {
+  render(<Arcade/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+  const button=await screen.findByRole('button',{name:'Fullscreen'});
+  const stage=screen.getByTitle('Sprint game').closest('.arcade-stage');
+  stage.requestFullscreen=vi.fn(async()=>{});
+  // fireEvent returns false when the handler prevented the default focus change.
+  expect(fireEvent.mouseDown(button)).toBe(false);
+  fireEvent.click(button);
+  expect(stage.requestFullscreen).toHaveBeenCalled();
+ } finally {delete document.fullscreenEnabled;}
 });
 
 function result(source, origin='http://localhost:8000') {
@@ -151,4 +180,58 @@ it('picks a game from the catalog and launches that game with its own controls a
  await waitFor(()=>expect(screen.getByTitle('Battle game')).toBeInTheDocument());
  const launch=fetch.mock.calls.find(([url])=>url.endsWith('/sessions'));
  expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
+});
+
+it('enables touch only after the named player frame is ready and sends scoped actions', async()=>{
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.endsWith('/sessions')
+  ?{ok:true,json:async()=>({id:'launch-touch',frame:'https://play.example.test/arcade/frame',
+    input:{targets:{left:{code:'ArrowLeft'},hard:{code:'Space'}}}})}
+  :base(url,options));
+ render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ vi.spyOn(frame.contentWindow,'focus').mockImplementation(()=>{});
+ const message=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
+ fireEvent.click(await screen.findByRole('button',{name:'Touch controls'}));
+ const ready=(origin,source)=>fireEvent(window,new MessageEvent('message',{origin,source,data:{type:'arcade-input-ready'}}));
+ ready('https://other.example.test',frame.contentWindow);
+ ready('https://play.example.test',window);
+ expect(screen.queryByRole('group',{name:'On-screen controls'})).not.toBeInTheDocument();
+ ready('https://play.example.test',frame.contentWindow);
+ fireEvent.click(await screen.findByRole('button',{name:'Hard drop'}));
+ await waitFor(()=>expect(message.mock.calls).toEqual([
+  [{type:'arcade-touch',action:'hard',down:true},'https://play.example.test'],
+  [{type:'arcade-touch',action:'hard',down:false},'https://play.example.test'],
+ ]));
+});
+
+
+it('plays and replays as a guest without fetching or writing account data',async()=>{
+ shared.session=null;
+ let launches=0;
+ fetch.mockImplementation(async(url)=>({ok:true,json:async()=>url.endsWith('/guest/catalog')
+  ? {installed:true,games:[{id:'sprint',title:'Sprint'},{id:'battle',title:'Battle'}]}
+  : {id:'guest-'+(++launches),game:'battle',title:'Battle'}}));
+ render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Battle',exact:true}));
+ expect(screen.getByRole('button',{name:'Sign in to save runs and settings'})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Play as guest'}));
+ const frame=await screen.findByTitle('Battle game');
+ const post=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
+ await act(async()=>window.dispatchEvent(new MessageEvent('message',{
+  source:frame.contentWindow,origin:'http://localhost:8000',data:{type:'arcade-ready'}
+ })));
+ expect(post.mock.calls[0][0].settings.sound).toBe(true);
+ await act(async()=>window.dispatchEvent(new MessageEvent('message',{
+  source:frame.contentWindow,origin:'http://localhost:8000',data:{type:'arcade-result'}
+ })));
+ expect(screen.queryByRole('heading',{name:'Recent runs'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Settings',exact:true})).toBeNull();
+ fireEvent.click(await screen.findByRole('button',{name:'Play again'}));
+ await waitFor(()=>expect(screen.getByTitle('Battle game')).not.toBe(frame));
+ expect(fetch.mock.calls.map(([url,options])=>[url.replace('http://localhost:8000/arcade/',''),options.method,options.headers.Authorization])).toEqual([
+  ['guest/catalog','GET',undefined],['guest/sessions','POST',undefined],['guest/sessions','POST',undefined],
+ ]);
+ expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({game:'battle'});
 });

@@ -1,12 +1,10 @@
-"""Portable job contracts through the manager API and stdio adapter; no Docker."""
+"""Portable job contracts through the legacy local manager API."""
 
 from concurrent.futures import ThreadPoolExecutor
 import threading
 
-import httpx
 import pytest
 
-from app_runtime import mcp_server
 from app_runtime.tests.test_api import client, headers
 
 
@@ -212,50 +210,3 @@ def test_cancel_request_and_observed_terminal_state_are_distinct(client):
     assert terminal["output"] == result["output"]
     assert c.post(url + "/cancel", headers=headers("friend")).json()["state"] == "cancelled"
     assert cancelled == [("trip", "job")]
-
-
-@pytest.mark.parametrize("arguments", [
-    {"command": "id", "after": 1}, {"command": "id", "cancel": True},
-    {"command": "id", "job_id": "old"}, {"command": " "},
-    {"command": "id", "cwd": "relative"}, {"command": "id", "max_output_bytes": 1},
-    {"command": "id", "timeout": 5, "timeout_seconds": 7},
-])
-def test_stdio_malformed_start_rejected_before_any_manager_call(monkeypatch, arguments):
-    calls = []
-    monkeypatch.setattr(mcp_server, "call", lambda *args, **kwargs: calls.append((args, kwargs)))
-    with pytest.raises(ValueError):
-        mcp_server.exec_command("trip", **arguments)
-    assert calls == []
-
-
-@pytest.mark.parametrize("failure", [httpx.ConnectError("synthetic disconnect"), ValueError("bad response")])
-def test_stdio_accepted_start_keeps_handle_when_wait_response_is_lost(monkeypatch, failure):
-    calls = []
-
-    def call(method, path, data=None):
-        calls.append((method, path, data))
-        if method == "POST":
-            return {"id": "accepted"}
-        raise failure
-
-    monkeypatch.setattr(mcp_server, "call", call)
-    result = mcp_server.exec_command("trip", "synthetic", idempotency_key="recover", cwd="/workspace/source", timeout_seconds=9)
-    assert result["job_id"] == "accepted" and result["start_accepted"]
-    assert result["state"] == "unknown" and result["error"]["code"] == "WAIT_UNAVAILABLE"
-    assert [row[0] for row in calls] == ["POST", "GET"]
-    assert calls[0][2] == {"command": "synthetic", "timeout": 9, "cwd": "/workspace/source", "idempotency_key": "recover"}
-
-
-def test_stdio_read_and_cancel_never_submit_execution(monkeypatch):
-    calls = []
-
-    def call(method, path, data=None):
-        calls.append((method, path))
-        return {"id": "job", "job_id": "job", "state": "cancel_requested", "output": "private log"}
-
-    monkeypatch.setattr(mcp_server, "call", call)
-    assert mcp_server.job_read("trip", "job", cursor=12, wait_ms=0, max_output_bytes=4)["output"] == "private log"
-    cancelled = mcp_server.job_cancel("trip", "job")
-    assert cancelled["state"] == "cancel_requested" and "output" not in cancelled
-    assert calls == [("GET", "/api/apps/trip/jobs/job?after=12&wait_ms=0&max_output_bytes=4"),
-                     ("POST", "/api/apps/trip/jobs/job/cancel")]

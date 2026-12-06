@@ -15,6 +15,7 @@ Endpoints:
   POST /espn/automation/lineup  opt in/out of daily lineup automation
   POST /espn/lineup/run       set today's lineup now (or dry-run a plan)
   GET  /espn/lineup/runs      past lineup runs + their conflicts
+  POST /espn/scoreboard/relay store a relayed public-scoreboard payload
   POST /espn/roster/edits     propose a roster add/drop (validates +
                               persists a pending edit; submits nothing)
   POST /espn/roster/edits/{id}/approve
@@ -88,6 +89,11 @@ from .accounts import AccountError
 from .espn_client import EspnAuthError, EspnClient, EspnError
 from .public_predictions import router as public_predictions_router
 from .scoreboard import ScoreboardClient
+from .scoreboard_store import (
+    SupabaseScoreboardStore,
+    record_scoreboard_payload,
+    valid_request_key,
+)
 from .team_claims import router as team_claims_router
 from .fantasy_admin import router as fantasy_admin_router
 
@@ -132,6 +138,16 @@ def _account(
 
 def _client(account: dict):
     return accounts.make_client_for_account(account)
+
+
+def _scoreboard(request: Request) -> ScoreboardClient:
+    """The slate client, backed by relayed scoreboard payloads.
+
+    The relay (see espn/scoreboard_store.py) keeps stored ESPN
+    scoreboard payloads fresh; the client falls back to the NBA
+    schedule feed when no fresh payload covers a date.
+    """
+    return ScoreboardClient(store=SupabaseScoreboardStore(_supabase(request)))
 
 
 # --- snapshot span -------------------------------------------------------------
@@ -549,9 +565,23 @@ def waiver_wire(
     Read-only — no ESPN writes.
     """
     client = _client(account)
+    # Last-resort period anchor from the account's own run log, used
+    # only when the payload carries no schedule and the public
+    # scoreboard is unreachable; a storage failure here must not fail
+    # the report, so it degrades to no anchor.
+    try:
+        run_anchor = lineup.period_anchor_from_runs(
+            lineup.list_runs(_supabase(request), account["id"], 25)["runs"]
+        )
+    except Exception:
+        logger.warning("waivers: run-anchor lookup failed", exc_info=True)
+        run_anchor = None
     try:
         return waivers_logic.get_waivers(
-            client, account.get("swid"), scoreboard=ScoreboardClient()
+            client,
+            account.get("swid"),
+            scoreboard=_scoreboard(request),
+            run_anchor=run_anchor,
         )
     except EspnAuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
@@ -647,7 +677,7 @@ def lineup_run(
         dry_run=body.dry_run,
         scoring_period_id=body.scoring_period_id,
         date=body.date,
-        scoreboard=ScoreboardClient(),
+        scoreboard=_scoreboard(request),
     )
 
 
@@ -667,6 +697,57 @@ def lineup_runs(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# --- scoreboard relay ------------------------------------------------------------
+
+
+class ScoreboardRelayBody(BaseModel):
+    dates: str = Field(
+        description="The ESPN `dates` key fetched: YYYYMMDD (day) or YYYYMM (month)"
+    )
+    fetched_at: str = Field(description="When the relay fetched it, ISO-8601")
+    payload: dict = Field(description="The raw ESPN scoreboard response JSON")
+
+
+@router.post("/scoreboard/relay")
+def scoreboard_relay(
+    request: Request,
+    body: ScoreboardRelayBody,
+    account: dict = Depends(_account),  # noqa: B008
+):
+    """Store one relayed ESPN public-scoreboard payload.
+
+    ESPN's edge 403s this backend's egress IP for site.api.espn.com,
+    so a relay on a differently-egressed host fetches the public
+    scoreboard and pushes it here (see espn/scoreboard_store.py).
+    Any valid account token may push: the payloads are public
+    schedule data, identical for every account, and the slate layer
+    validates their shape when it parses them. A re-push of the
+    same `dates` key replaces the stored row.
+    """
+    if not valid_request_key(body.dates):
+        raise HTTPException(
+            status_code=400,
+            detail="dates must be a YYYYMMDD day or YYYYMM month key",
+        )
+    if not isinstance(body.payload.get("events"), list):
+        raise HTTPException(
+            status_code=400,
+            detail="payload must be an ESPN scoreboard response (an events list)",
+        )
+    try:
+        row = record_scoreboard_payload(
+            _supabase(request), body.dates, body.payload, body.fetched_at
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {
+        "stored": True,
+        "dates": body.dates,
+        "fetched_at": row.get("fetched_at"),
+        "received_at": row.get("received_at"),
+    }
 
 
 # --- roster edits (approval-gated add/drop) ------------------------------------
@@ -740,7 +821,7 @@ def approve_roster_edit(
             account,
             client,
             edit_id,
-            scoreboard=ScoreboardClient(),
+            scoreboard=_scoreboard(request),
         )
     except roster_edits.EditNotFound as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -866,7 +947,7 @@ def approve_trade(
             account,
             client,
             proposal_id,
-            scoreboard=ScoreboardClient(),
+            scoreboard=_scoreboard(request),
         )
     except trades.TradeNotFound as e:
         raise HTTPException(status_code=404, detail=str(e))

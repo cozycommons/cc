@@ -1,15 +1,18 @@
-"""Real native MCP dispatch for hosted and stdio job tools; manager is synthetic."""
-
+"""Apps MCP contracts on both native dispatchers."""
 from types import SimpleNamespace
 
+import httpx
+import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
 from mcp.server.fastmcp.exceptions import ToolError as StdioToolError
-import pytest
 
 from app_runtime import agent_tools, mcp_server
 from cc_mcp import server
+from mcp_validation import ToolArgumentErrors
+
+TOOLS = {"list_apps", "create_app", "set_app_member", "ask_app", "app_status"}
 
 
 @pytest.fixture
@@ -22,147 +25,102 @@ def hosted(monkeypatch):
         assert token is holder.token
         return SimpleNamespace(id="synthetic-owner")
 
-    mcp = FastMCP("Apps job protocol test")
+    mcp = FastMCP("Apps Steward protocol test")
+    mcp.add_middleware(ToolArgumentErrors())
     agent_tools.register_tools(mcp, SimpleNamespace(signed_in_user=signed_in))
     return mcp, holder
 
 
 @pytest.mark.asyncio
-async def test_native_hosted_catalog_registers_split_jobs_with_edit_scope(hosted):
+async def test_catalogs_expose_only_steward_tools(hosted):
     mcp, _ = hosted
     async with Client(mcp) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
-    assert {"exec_command", "job_read", "job_cancel"} <= tools.keys()
-    assert tools["job_read"].annotations.readOnlyHint
-    assert tools["job_cancel"].annotations.destructiveHint
-    for name in ["exec_command", "job_read", "job_cancel"]:
-        assert agent_tools.provider.tools[name] == "edit"
+    assert tools.keys() == TOOLS
+    assert {tool.name for tool in await mcp_server.mcp.list_tools()} == TOOLS
+    assert tools["app_status"].annotations.readOnlyHint
+    assert tools["ask_app"].annotations.destructiveHint
+    assert agent_tools.provider.tools["ask_app"] == "edit"
+    assert agent_tools.provider.tools["app_status"] == "read"
+    assert all(t.inputSchema["additionalProperties"] is False for t in tools.values())
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("arguments", [
-    {"app": "trip", "command": "id", "after": 1},
-    {"app": "trip", "command": "id", "job_id": "old"},
-    {"app": "trip", "command": "id", "cancel": True},
-    {"app": "trip", "command": " "},
-    {"app": "trip", "command": "id", "cwd": "relative"},
-    {"app": "trip", "command": "id", "max_output_bytes": 1},
+    {"app": "trip", "instruction": "secret-sentinel"},
+    {"app": "trip", "instruction": " ", "idempotency_key": "once"},
+    {"app": "trip", "instruction": "update", "idempotency_key": " "},
+    {"app": "trip", "instruction": "update", "idempotency_key": "once", "secret-sentinel": 1},
 ])
-async def test_native_hosted_invalid_start_never_contacts_manager(hosted, monkeypatch, arguments):
+async def test_validation_denies_without_manager_call(hosted, monkeypatch, arguments):
     mcp, _ = hosted
     calls = []
 
-    async def request(*args, **kwargs):
-        calls.append((args, kwargs))
-        return {"id": "unexpected"}
-
-    monkeypatch.setattr(agent_tools, "request", request)
-    async with Client(mcp) as client:
-        result = await client.call_tool("exec_command", arguments, raise_on_error=False)
-    assert result.is_error and calls == []
-
-
-@pytest.mark.asyncio
-async def test_native_hosted_lost_wait_keeps_accepted_job_handle(hosted, monkeypatch):
-    mcp, _ = hosted
-    calls = []
-
-    async def request(token, method, path, data=None, **kwargs):
-        calls.append((method, path, data))
-        if method == "POST":
-            return {"id": "accepted"}
-        raise ToolError("Synthetic manager observation lost")
-
-    monkeypatch.setattr(agent_tools, "request", request)
-    async with Client(mcp) as client:
-        result = await client.call_tool("exec_command", {"app": "trip", "command": "synthetic",
-            "idempotency_key": "recover", "timeout_seconds": 9, "cwd": "/workspace/source"})
-    body = result.structured_content
-    assert not result.is_error
-    assert body["job_id"] == "accepted" and body["start_accepted"]
-    assert body["state"] == "unknown" and body["error"]["code"] == "WAIT_UNAVAILABLE"
-    assert [row[0] for row in calls] == ["POST", "GET"]
-    assert calls[0][2] == {"command": "synthetic", "timeout": 9,
-                           "cwd": "/workspace/source", "idempotency_key": "recover"}
-
-
-@pytest.mark.asyncio
-async def test_native_hosted_split_jobs_only_read_or_cancel(hosted, monkeypatch):
-    mcp, _ = hosted
-    calls = []
-
-    async def request(token, method, path, data=None, **kwargs):
-        calls.append((method, path))
-        return {"id": "job", "job_id": "job", "state": "cancel_requested", "output": "private log"}
-
-    monkeypatch.setattr(agent_tools, "request", request)
-    async with Client(mcp) as client:
-        read = await client.call_tool("job_read", {"app": "trip", "job_id": "job",
-            "cursor": 12, "wait_ms": 0, "max_output_bytes": 4})
-        cancelled = await client.call_tool("job_cancel", {"app": "trip", "job_id": "job"})
-    assert read.structured_content["output"] == "private log"
-    assert "output" not in cancelled.structured_content
-    assert calls == [("GET", "/api/apps/trip/jobs/job?after=12&wait_ms=0&max_output_bytes=4"),
-                     ("POST", "/api/apps/trip/jobs/job/cancel")]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("tool,arguments", [
-    ("job_read", {"app": "trip", "job_id": "job"}),
-    ("job_cancel", {"app": "trip", "job_id": "job"}),
-])
-async def test_native_hosted_job_tools_require_edit_scope(hosted, monkeypatch, tool, arguments):
-    mcp, holder = hosted
-    holder.token = AccessToken(token="synthetic", client_id="test", scopes=[server.READ_SCOPE])
-    calls = []
-
-    async def request(*args, **kwargs):
-        calls.append((args, kwargs))
-        return {}
-
-    monkeypatch.setattr(agent_tools, "request", request)
-    async with Client(mcp) as client:
-        result = await client.call_tool(tool, arguments, raise_on_error=False)
-    assert result.is_error and calls == []
-    assert "commons:edit" in result.content[0].text
-
-
-@pytest.mark.asyncio
-async def test_native_stdio_dispatch_rejects_start_cursor_before_manager_call(monkeypatch):
-    calls = []
-    monkeypatch.setattr(mcp_server, "call", lambda *args, **kwargs: calls.append((args, kwargs)))
-    with pytest.raises(StdioToolError):
-        await mcp_server.mcp.call_tool("exec_command", {"app": "trip", "command": "id", "after": 1})
-    assert calls == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("arguments", [
-    {"app": "trip", "path": "file", "content": "PRIVATE_SENTINEL"},
-    {"app": "trip", "path": "file", "content": {"PRIVATE_SENTINEL": "value"}, "expected_sha256": None},
-    {"app": "trip", "path": "file", "content": "ok", "expected_sha256": None, "PRIVATE_SENTINEL": "value"},
-])
-async def test_stdio_validation_never_echoes_file_contents_or_extra_keys(arguments, monkeypatch):
-    calls = []
-    monkeypatch.setattr(mcp_server, 'call', lambda *args: calls.append(args))
-    with pytest.raises(StdioToolError) as error:
-        await mcp_server.mcp.call_tool('write_file', arguments)
-    assert 'PRIVATE_SENTINEL' not in str(error.value)
-    assert calls == []
-
-
-@pytest.mark.asyncio
-async def test_hosted_closed_schema_rejects_unknown_fields_before_dispatch(hosted, monkeypatch):
-    mcp, _ = hosted
-    calls = []
-    async def request(*args, **kwargs):
+    async def request(*args):
         calls.append(args)
-        return {}
-    monkeypatch.setattr(agent_tools, 'request', request)
+
+    monkeypatch.setattr(agent_tools, "request", request)
     async with Client(mcp) as client:
-        tools = await client.list_tools()
-        assert all(t.inputSchema['additionalProperties'] is False for t in tools)
-        result = await client.call_tool('exec_command', {'app': 'trip', 'command': 'echo',
-            'PRIVATE_SENTINEL': 'value'}, raise_on_error=False)
-    assert result.is_error and 'PRIVATE_SENTINEL' not in str(result.content)
-    assert calls == []
+        result = await client.call_tool("ask_app", arguments, raise_on_error=False)
+    assert result.is_error and not calls
+    assert "secret-sentinel" not in repr(result.content)
+
+
+@pytest.mark.asyncio
+async def test_scope_and_idempotency_forwarding(hosted, monkeypatch):
+    mcp, holder = hosted
+    calls = []
+
+    async def request(*args):
+        calls.append(args)
+        return {"id": 3}
+
+    monkeypatch.setattr(agent_tools, "request", request)
+    arguments = {"app": "trip", "instruction": "update", "idempotency_key": "once"}
+    async with Client(mcp) as client:
+        for _ in range(2):
+            assert (await client.call_tool("ask_app", arguments)).structured_content == {"id": 3}
+        holder.token.scopes[:] = [server.READ_SCOPE]
+        denied = await client.call_tool("ask_app", arguments, raise_on_error=False)
+        await client.call_tool("app_status", {"app": "trip"})
+    assert "commons:edit" in repr(denied.content)
+    assert calls == [
+        ("synthetic", "POST", "/api/apps/trip/steward", {"instruction": "update", "idempotency_key": "once"}),
+        ("synthetic", "POST", "/api/apps/trip/steward", {"instruction": "update", "idempotency_key": "once"}),
+        ("synthetic", "GET", "/api/apps/trip/status"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_manager_bridge_uses_only_canonical_host_and_caller_header(monkeypatch):
+    monkeypatch.setenv("APPS_MANAGER_URL", "https://boat.dev")
+    with pytest.raises(ToolError, match="not configured"):
+        await agent_tools.request("user", "GET", "/api/apps")
+
+    monkeypatch.setenv("APPS_MANAGER_URL", "https://apps.cozycommons.dev")
+    monkeypatch.setenv("APPS_MANAGER_CALLER_SECRET", "c" * 64)
+
+    def serve(request):
+        assert request.url.host == "apps.cozycommons.dev"
+        assert request.headers["authorization"] == "Bearer user"
+        assert request.headers["x-commons-apps-caller"] == "c" * 64
+        return httpx.Response(502, text="private-sentinel")
+
+    with pytest.MonkeyPatch.context() as patch:
+        real_client = httpx.AsyncClient
+        patch.setattr(agent_tools.httpx, "AsyncClient",
+                      lambda **kwargs: real_client(transport=httpx.MockTransport(serve), **kwargs))
+        with pytest.raises(ToolError) as error:
+            await agent_tools.request("user", "GET", "/api/apps")
+        assert "private-sentinel" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_stdio_rejects_unknown_fields_before_dispatch(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mcp_server, "call", lambda *args: calls.append(args))
+    with pytest.raises(StdioToolError) as error:
+        await mcp_server.mcp.call_tool("ask_app", {"app": "trip", "instruction": "update",
+            "idempotency_key": "once", "private-sentinel": "secret"})
+    assert "private-sentinel" not in str(error.value)
+    assert not calls

@@ -31,6 +31,14 @@ export default function CozyWabiLanding() {
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
+            <Link className="cc-home-project" to="/arcade" aria-label="Open Arcade classic block games">
+              <span className="cc-home-project__icon" aria-hidden="true"><img src="/arcade-icon.png" alt="" width="24" height="24" className="cc-home-arcade-icon" /></span>
+              <div className="cc-home-project__body">
+                <h2>Arcade</h2>
+                <p>Classic block games in your browser.</p>
+              </div>
+              <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
+            </Link>
             <Link className="cc-home-project cc-home-project--crowdset" to="/crowdset" aria-label="Open Crowdset concert videos">
               <span className="cc-home-project__icon" aria-hidden="true">♫</span>
               <div className="cc-home-project__body">
@@ -76,6 +84,14 @@ export default function CozyWabiLanding() {
               <div className="cc-home-project__body">
                 <h2>Sous vide</h2>
                 <p>Bath time for any steak, and what a hotter bath saves.</p>
+              </div>
+              <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
+            </Link>
+            <Link className="cc-home-project" to="/chefs" aria-label="Open Cozy Chefs kitchen planners">
+              <span className="cc-home-project__icon" aria-hidden="true">🍳</span>
+              <div className="cc-home-project__body">
+                <h2>Cozy Chefs</h2>
+                <p>Oven roasts and reverse sears: when to pull, and the carryover.</p>
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
