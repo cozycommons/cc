@@ -58,7 +58,7 @@ const TripsSplash = () => <p role="status" style={{ boxSizing: 'border-box', min
 
 export default function App() {
   return (
-    <BrowserRouter future={{ v7_relativeSplatPath: true, v7_startTransition: true }}>
+    <BrowserRouter>
       <CspBoundary>
         <React.Suspense fallback={null}><RouteAnalytics /></React.Suspense>
         <Routes>

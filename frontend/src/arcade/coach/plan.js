@@ -6,13 +6,13 @@ import {WEIGHTS, clearValue, reasons, shapeScore, tSlot} from './evaluate.js';
  * swap with hold. The best line's steps come back with paths and reasons, so
  * the overlay can number the ghosts and explain each one.
  */
-export function plan({board, current, hold = null, queue = [], depth = 5, beam = 24}) {
+export function plan({board, current, hold = null, queue = [], depth = 5, beam = 24, canHold = true}) {
   const steps = Math.min(depth, 1 + queue.length);
   let frontier = [{board, current, hold, next: 0, value: 0, steps: []}];
   for (let step = 0; step < steps; step++) {
     const grown = [];
     for (const node of frontier) {
-      for (const choice of choices(node, queue)) {
+      for (const choice of choices(node, queue, canHold || step !== 0)) {
         for (const option of placements(node.board, choice.piece)) {
           const value = node.value + clearValue(option);
           grown.push({
@@ -41,10 +41,11 @@ export function plan({board, current, hold = null, queue = [], depth = 5, beam =
   }));
 }
 
-function choices(node, queue) {
+function choices(node, queue, canHold) {
   const result = [];
   const after = node.next < queue.length ? queue[node.next] : null;
   if (node.current) result.push({piece: node.current, useHold: false, hold: node.hold, current: after, next: node.next + 1});
+  if (!canHold) return result;
   if (node.hold && node.hold !== node.current) {
     result.push({piece: node.hold, useHold: true, hold: node.current, current: after, next: node.next + 1});
   } else if (!node.hold && after) {

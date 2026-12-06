@@ -127,6 +127,47 @@ const loadPlayer = src => window.RufflePlayer?.newest ? Promise.resolve() : new 
   script.src = src; script.onload = resolve; script.onerror = reject;
   document.head.append(script);
 });
+// This entry point is called only by the pinned, no-eval Practice player.
+function bindPractice(player) {
+  let serial = 0;
+  let live = null;
+  let starting = false;
+  window.arcadePracticeCall = (name, args) => {
+    if (name === 'blocksCoachEnabled') return true;
+    if (name !== 'blocksCoachEvent') return;
+    const event = args?.[0];
+    if (event?.type === 'spawn' && Number.isSafeInteger(event.seq)) {
+      live = {serial: ++serial, seq: event.seq};
+      send('arcade-coach-spawn', {serial, board: event.board, current: event.piece,
+        hold: event.hold, queue: event.next, canHold: !event.after_hold});
+    } else if (['layout', 'lock', 'end'].includes(event?.type)) {
+      live = null;
+      send('arcade-coach-clear');
+    }
+  };
+  addEventListener('message', event => {
+    if (event.origin !== commons || event.source !== parent) return;
+    const {type, serial: id, ghosts} = event.data || {};
+    if (type === 'arcade-practice-start' && !live && !starting && !finished) {
+      starting = true;
+      player.focus({preventScroll: true});
+      const target = player.shadowRoot?.activeElement || player;
+      const enter = kind => {
+        const key = new KeyboardEvent(kind, {key: 'Enter', code: 'Enter', bubbles: true, composed: true});
+        for (const field of ['keyCode', 'which']) Object.defineProperty(key, field, {value: 13});
+        target.dispatchEvent(key);
+      };
+      enter('keydown');
+      setTimeout(() => {enter('keyup'); starting = false;}, 90);
+    }
+    if (type === 'arcade-coach-plan' && live && live.serial === id && Array.isArray(ghosts)) {
+      player.ruffle().callExternalInterface('as3_coachOverlay', {
+        v: 1, seq: live.seq, layers: [{id: 'plan', until: 'lock', items: ghosts.slice(0, 2)}],
+      });
+    }
+  });
+}
+
 addEventListener('message', async event => {
   if (event.source !== parent || event.origin === 'null' || started || event.data?.type !== 'arcade-launch') return;
   if (!parents.includes(event.origin)) return;
@@ -136,7 +177,8 @@ addEventListener('message', async event => {
     const enableTouch = bindInput(launch.input);
     // The launch names the pinned package version; its runtime, assets and game API live under it.
     const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
-    await loadPlayer(base + '/player/ruffle.js');
+    const practicing = launch.trusted === true && launch.game === 'practice';
+    await loadPlayer(base + '/player/' + (practicing ? 'ruffle-practice-v1.js' : 'ruffle.js'));
     const player = window.RufflePlayer.newest().createPlayer();
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
     // Observe the successful record acknowledgement without reading protocol bodies.
@@ -169,6 +211,7 @@ addEventListener('message', async event => {
         if (kind === 'error') { status.textContent = 'The game could not continue.'; send('arcade-error'); }
       };
     }
+    if (practicing) bindPractice(player);
     document.querySelector('#game').append(player);
     await player.ruffle().load({url: base + '/assets/' + launch.entry,
       // Ruffle hands an object's values to the movie as they are. The original page

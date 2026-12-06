@@ -124,6 +124,22 @@ compatibility API acknowledges guest runs without storing them. Guest
 capabilities are not Commons bearer tokens or signed-in Arcade sessions and do
 not open rooms or authorize profile, history or package management requests.
 
+## Guided Practice
+
+Practice is a separate, unranked mode, using the Sprint board. It is available
+to guests and signed-in players, but creates no profile, run, or standing.
+A shadow on the well shows the coach’s next two placements. The side panel
+explains the first. Results from the web worker are discarded if the live
+piece has changed. No work runs per frame and the coach never sends gameplay
+inputs.
+
+Only the verified Sprint movie and Ruffle build advertise Practice. The
+versioned `ruffle-practice-v1.js` player is derived from the archived Ruffle
+by replacing the one verified ExternalInterface glue function. It invokes
+only the two Practice hooks. The stock player, all scored modes, and the
+player frame CSP stay unchanged. To support another build, verify the
+Sprint event/overlay loop before updating the recognized hashes.
+
 ## Player origin
 
 Uploaded movies will run ActionScript that nobody at Commons reviewed. Ruffle

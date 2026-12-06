@@ -102,6 +102,9 @@
   color:#fff5da;text-shadow:3px 3px #512b6f}
 .arcade-lobby-intro>p:last-child{margin:12px 0 0;color:var(--muted)}
 .arcade-mode-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media (min-width:701px){.arcade-mode-grid[data-four]{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:920px){.arcade-mode-grid[data-four]{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.arcade button.arcade-practice-start{position:absolute;right:8px;bottom:8px;z-index:2;background:#ffd777;color:#211937}
 .arcade .arcade-mode-card{display:flex;flex-direction:column;width:100%;overflow:hidden;text-align:left;
   padding:0;color:#f9eef6;background:#29223f;border:2px solid #56466b;border-radius:14px;min-height:100%}
 .arcade .arcade-mode-card:hover:not(:disabled){border-color:#8f7cab}
@@ -110,6 +113,7 @@
 .arcade-illustration{background:#28666b;display:grid;place-items:center;width:100%;min-height:120px;overflow:hidden;border-bottom:3px solid #100d21}
 .arcade-mode-card[data-mode=marathon] .arcade-illustration{background:#81404f}
 .arcade-mode-card[data-mode=battle] .arcade-illustration{background:#6545a2}
+.arcade-mode-card[data-mode=practice] .arcade-illustration{background:#43366d}
 .arcade-mode-art{display:block;width:192px;height:120px;image-rendering:pixelated}
 .arcade-card-body{display:flex;flex-direction:column;gap:6px;padding:14px 16px;font-size:.88rem;color:var(--muted)}
 .arcade-card-kicker{color:#fff08b;font-size:.63rem}

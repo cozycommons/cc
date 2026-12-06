@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from arcade import guest, wire
+from arcade import guest, practice, wire
 from arcade.routes import router, store, current_user, load_package, package, pinned
 from arcade.package import Package
 from arcade.store import DEFAULTS, DEFAULT_XML
@@ -454,3 +454,42 @@ def test_guest_legacy_launch_uses_the_game_default_and_excludes_untrusted_packag
     load_package.cache_clear()
     assert client.get("/arcade/guest/catalog").json() == {"installed": False, "games": []}
     assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).status_code == 404
+
+
+def test_practice_uses_the_verified_player_and_never_saves_runs(tmp_path, monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
+    (tmp_path / "player").mkdir()
+    original = b"before;" + practice.STOCK + b";after"
+    (tmp_path / "player" / "ruffle.js").write_bytes(original)
+    monkeypatch.setattr(practice, "RUFFLE_DIGEST", hashlib.sha256(original).hexdigest())
+    manifest = {"wire_key": "test-package-key", "origins": [],
+                "assets": {"entry.swf": {"file": practice.SPRINT_DIGEST}},
+                "games": {"sprint": {"entry": "entry.swf", "title": "Sprint",
+                                    "frame_rates": [0, 60], "callbacks": {}}}}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides[store] = object
+    client = TestClient(app)
+
+    assert [g["id"] for g in client.get("/arcade/guest/catalog").json()["games"]] == ["sprint", "practice"]
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="player")
+    assert client.post("/arcade/sessions", json={"game": "practice"}).status_code == 400
+    launch_data = client.post("/arcade/guest/sessions", json={"game": "practice"}).json()
+    assert launch_data["game"] == "practice"
+    assert launch_data["entry"] == "entry.swf"
+    root = launch_data["root"]
+    assert client.get(root + "/player/ruffle.js").content == original
+    response = client.get(root + "/player/" + practice.PLAYER)
+    assert response.content == b"before;" + practice.LOOKUP + b";after"
+    assert response.headers["cache-control"].endswith("immutable")
+    token = launch_data["session"]
+    record = f"<CreateSprintGameRecordRQ><SessionId>{token}</SessionId></CreateSprintGameRecordRQ>"
+    assert client.post(root + "/compat/api", content="xml=" + record).headers["X-Arcade-Run"] == "finished"
+
+    (tmp_path / "player" / "ruffle.js").write_bytes(original + practice.STOCK)
+    load_package.cache_clear()
+    assert client.post("/arcade/guest/sessions", json={"game": "practice"}).status_code == 404
+    assert client.get(root + "/player/" + practice.PLAYER).status_code == 404

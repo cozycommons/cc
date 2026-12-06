@@ -4,6 +4,7 @@ import ModeArt from './ModeArt';
 const MODES = {
   sprint: {title: 'Sprint', label: '01 / TIME ATTACK', description: 'Clear 40 lines. Chase your fastest finish.'},
   marathon: {title: 'Marathon', label: '02 / ENDURANCE', description: 'Build a high score as the pace climbs.'},
+  practice: {title: 'Practice', label: '04 / COACHED', description: 'Play unranked with live placement hints.'},
   battle: {title: 'Battle', label: '03 / VS CPU', description: 'Outlast the built-in opponent.'},
 };
 export default function ModeLobby({games, selected, onSelect, children}) {
@@ -13,7 +14,7 @@ export default function ModeLobby({games, selected, onSelect, children}) {
       <h2>Pick your game.</h2>
       <p>Fast blocks, big stacks, one more round.</p>
     </div>
-    <div className="arcade-mode-grid" aria-label="Games">
+    <div className="arcade-mode-grid" aria-label="Games" data-four={games.length === 4 || undefined}>
       {games.map(game => {
         const mode = MODES[game.id];
         const chosen = game.id === selected;

@@ -18,7 +18,7 @@ from .package import Package
 from .store import DEFAULTS, DEFAULT_XML, Store
 from .package_store import PackageStore, MAX_UPLOAD, summary
 from .origin import player_origin
-from . import controls, guest, wire
+from . import controls, guest, practice, wire
 from .rooms import router as rooms_router
 
 router = APIRouter()
@@ -142,6 +142,8 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
 @router.post("/sessions")
 def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
     game_id = (choice or LaunchRequest()).game
+    if game_id == "practice":
+        raise HTTPException(400, "Practice runs are not recorded")
     game = launch_game(bundle, game_id)
     profile = state.profile(str(user.id))
     frame_rate = profile["settings"]["frame_rate"]
@@ -152,19 +154,30 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
     return launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin)
 
 
+def catalog_games(bundle: Package, guests: bool = False) -> list[dict]:
+    games = [game for game in summary(bundle) if game["id"] != "practice"
+             and (not guests or game["id"] in wire.INITS)]
+    if bundle.practice_player:
+        games.append({"id": "practice", "title": "Practice", "frame_rates": bundle.game("sprint")["frame_rates"]})
+    return games
+
+
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
-    games = [game for game in summary(bundle) if game["id"] in wire.INITS] if bundle and bundle.trusted else []
+    games = catalog_games(bundle, guests=True) if bundle and bundle.trusted else []
     return {"installed": bool(games), "games": games}
 
 
 @router.post("/guest/sessions")
 def launch_guest(choice: LaunchRequest, bundle=Depends(package)):
     game_id = choice.game
-    if not bundle.trusted or game_id not in wire.INITS:
+    if game_id == "practice" and bundle.practice_player:
+        game = {**bundle.game("sprint"), "title": "Practice"}
+    elif bundle.trusted and game_id in wire.INITS:
+        game = launch_game(bundle, game_id)
+    else:
         raise HTTPException(404, "That game is not available to guests")
-    game = launch_game(bundle, game_id)
     trusted, origin = playback(bundle)
     frame_rate = 60 if 60 in game["frame_rates"] else 0
     session = guest.launch(game_id, bundle.digest)
@@ -203,7 +216,16 @@ def serve_asset(bundle: Package, key: str, cache: dict) -> FileResponse:
 
 @router.get("/v/{digest}/player/{name}")
 def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
-    return serve_player(bundle, name, request.headers.get("accept-encoding", ""), IMMUTABLE)
+    encoding = request.headers.get("accept-encoding", "")
+    if name == practice.PLAYER:
+        player = bundle.practice_player
+        if not player:
+            raise HTTPException(404)
+        headers = {**IMMUTABLE, "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding"}
+        if "gzip" in encoding:
+            return Response(player.compressed, media_type="text/javascript", headers={**headers, "Content-Encoding": "gzip"})
+        return Response(player.script, media_type="text/javascript", headers=headers)
+    return serve_player(bundle, name, encoding, IMMUTABLE)
 
 @router.get("/v/{digest}/assets/{key:path}")
 def pinned_asset(key: str, bundle=Depends(pinned)):
@@ -247,6 +269,9 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
             raise HTTPException(401, "Game session expired")
         if session.get("package_digest") and session["package_digest"] != getattr(bundle, "digest", None):
             raise HTTPException(409, "Game session belongs to another package version")
+        if is_guest and session["game"] == "practice":
+            # The unranked session speaks the Sprint movie protocol, with no account writes.
+            session = {**session, "game": "sprint"}
         reply = wire.handle(root, session, None if is_guest else state, key)
     except (ValueError, UnicodeError, IndexError, wire.ET.ParseError):
         raise HTTPException(400, "Invalid game request") from None
@@ -295,7 +320,7 @@ def package_status(request: Request, user=Depends(current_user)):
     bundle = local_package() or package_store(request).current()
     if bundle is None:
         return {"installed": False, "can_install": can_install, "version": None, "games": []}
-    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": summary(bundle)}
+    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": catalog_games(bundle)}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):

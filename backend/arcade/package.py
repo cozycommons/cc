@@ -6,8 +6,11 @@ A version 2 manifest has one top-level ``entry`` and is read as Sprint alone.
 """
 import hashlib
 import json
+from functools import cached_property
 from pathlib import Path
 from urllib.parse import quote
+
+from . import practice
 
 LEGACY_GAME = "sprint"
 
@@ -34,6 +37,10 @@ class Package:
 
     def game(self, game_id: str) -> dict | None:
         return self.games.get(game_id)
+
+    @cached_property
+    def practice_player(self) -> practice.PracticePlayer | None:
+        return practice.player(self)
 
     def file(self, key: str) -> tuple[Path, str] | None:
         # Keys keep the archive's URL form (a space is %20); routes receive decoded paths.

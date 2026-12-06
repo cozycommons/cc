@@ -14,7 +14,7 @@ not a wildcard Supabase project or an independent runtime allowlist.
 
 | Resource | Destination and reason |
 | --- | --- |
-| Scripts, lazy chunks, icons, design assets, manifests | Same origin, Vite bundles and `public/`. No CDN scripts, inline scripts, eval, workers or frames. |
+| Scripts, lazy chunks, icons, design assets, manifests | Same origin, Vite bundles and `public/`. No CDN scripts, inline scripts or eval. Only the Arcade document permits a same-origin worker for Practice hints. |
 | Shared API and analytics | `VITE_API_URL`, including `/track/events` and `/track/pageview`. Analytics has no external collector. |
 | Supabase | `VITE_SUPABASE_URL` under `/auth/v1/`, `/rest/v1/`, `/storage/v1/`; corresponding `wss:` origin under `/realtime/v1/`. Supabase JS owns the auth, REST, storage and realtime clients. |
 | Fonts | Google CSS at `https://fonts.googleapis.com/css2`, files at `https://fonts.gstatic.com/s/`. Dice, Floor Planner and Dice design CSS import these. Credential pages use local/system fonts. |
@@ -47,7 +47,9 @@ not fetch a new CSP header. Leaving the credential pages reloads too, restoring
 permissions needed by the destination route. `/crowdset` and `/crowd-set` are a
 third document kind: production Traefik routes them to the separate Crowdset app
 (which serves its own policy, including R2), so crossing into or out of them also
-reloads instead of rendering Crowdset inside this nginx document.
+reloads instead of rendering Crowdset inside this nginx document. The Arcade
+document likewise gets a reload boundary. The general and credential policies
+still prohibit workers.
 
 Every nginx location that sets its own headers repeats the CSP,
 `X-Content-Type-Options: nosniff` and `Referrer-Policy`, because a location's

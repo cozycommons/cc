@@ -103,7 +103,7 @@ export default defineConfig(({ mode }) => {
         const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''));
         const template = fs.readFileSync(path.resolve(__dirname, 'nginx.conf'), 'utf8');
         this.emitFile({ type: 'asset', fileName: 'nginx.conf', source: template
-          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_CREDENTIALS}', policies.credentials) });
+          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CREDENTIALS}', policies.credentials) });
       },
     }],
     resolve: {

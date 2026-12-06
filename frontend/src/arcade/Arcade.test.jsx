@@ -235,3 +235,36 @@ it('plays and replays as a guest without fetching or writing account data',async
  ]);
  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({game:'battle'});
 });
+
+
+it('uses unscored Practice for a signed-in player and discards a late hint', async()=>{
+ let worker;
+ vi.stubGlobal('Worker',class {
+  constructor(){worker=this;this.postMessage=vi.fn();}
+  terminate(){}
+ });
+ shared.bundle={installed:true,games:[{id:'sprint',title:'Sprint'},{id:'practice',title:'Practice'}]};
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options)=>url.endsWith('/guest/sessions')
+  ? {ok:true,json:async()=>({id:'practice-1',game:'practice',title:'Practice'})}
+  : base(url,options));
+ render(<Arcade/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Practice',exact:true}));
+ fireEvent.click(screen.getByRole('button',{name:'Start practice'}));
+ const frame=await screen.findByTitle('Practice game');
+ const message=async data=>await act(async()=>window.dispatchEvent(new MessageEvent('message',{
+  source:frame.contentWindow,origin:'http://localhost:8000',data
+ })));
+ await message({type:'arcade-coach-spawn',serial:1});
+ expect(worker.postMessage).toHaveBeenCalledWith({type:'arcade-coach-spawn',serial:1});
+ await message({type:'arcade-coach-clear'});
+ await act(async()=>worker.onmessage({data:{serial:1,hint:{piece:'T'},ghosts:[]}}));
+ expect(screen.queryByText(/Place T on ghost 1/)).toBeNull();
+ await message({type:'arcade-coach-spawn',serial:2});
+ await act(async()=>worker.onmessage({data:{serial:2,hint:{piece:'I'},ghosts:[]}}));
+ expect(screen.getByText(/Place I on ghost 1/)).toBeInTheDocument();
+ expect(screen.queryByRole('heading',{name:'Recent runs'})).toBeNull();
+ expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url)).toEqual([
+  'http://localhost:8000/arcade/guest/sessions',
+ ]);
+});
