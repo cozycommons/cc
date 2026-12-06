@@ -170,3 +170,17 @@ def test_unknown_digests_leave_no_loading_lock_behind():
     for n in range(50):
         assert store.version(f"{n:064x}") is None
     assert store.loading == {}
+
+
+def test_failed_download_releases_the_digest():
+    from unittest.mock import MagicMock
+
+    from arcade.package_store import PackageStore
+
+    client = MagicMock()
+    store = PackageStore(client)
+    store.active = "a" * 64
+    client.storage.from_.return_value.download.side_effect = OSError("offline")
+    with pytest.raises(OSError, match="offline"):
+        store.version(store.active)
+    assert store.loading == {}

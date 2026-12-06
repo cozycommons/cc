@@ -152,7 +152,7 @@ class PackageStore:
         # Evicted directories wait one more eviction before deletion, so a request
         # still streaming from one finishes instead of failing mid-game.
         self.retired: list[Path] = []
-        self.loading: dict[str, threading.Lock] = {}
+        self.loading: dict[str, tuple[threading.Lock, int]] = {}
 
     def installed(self) -> bool:
         return self.active_digest() is not None
@@ -177,12 +177,18 @@ class PackageStore:
             if digest in self.loaded:
                 self.loaded.move_to_end(digest)
                 return self.loaded[digest]
-            # One download per digest; other versions and cached reads do not wait for it.
-            loading = self.loading.setdefault(digest, threading.Lock())
-        with loading:
-            try:
+            # Count users before waiting so a failed load cannot split the lane
+            # for this digest while an existing caller is still queued.
+            if digest in self.loading:
+                loading, users = self.loading[digest]
+            else:
+                loading, users = threading.Lock(), 0
+            self.loading[digest] = loading, users + 1
+        try:
+            with loading:
                 with self.lock:
                     if digest in self.loaded:
+                        self.loaded.move_to_end(digest)
                         return self.loaded[digest]
                 known = digest == self.active or self.client.table("arcade_package_versions").select("digest") \
                     .eq("digest", digest).limit(1).execute().data
@@ -194,17 +200,17 @@ class PackageStore:
                 bundle = self.prepare(content)
                 with self.lock:
                     if digest in self.loaded:
-                        # A concurrent load won after a failed one dropped the lock; nothing
-                        # has served this copy yet, so discard it rather than orphan it.
+                        # Publishing may have cached this version during the download.
                         shutil.rmtree(bundle.root, ignore_errors=True)
                         return self.loaded[digest]
                     return self.keep(bundle)
-            finally:
-                # Any public request can name a digest, so drop its lock on every exit,
-                # including misses. Only our own: a later request may have made a new one.
-                with self.lock:
-                    if self.loading.get(digest) is loading:
-                        del self.loading[digest]
+        finally:
+            with self.lock:
+                _, users = self.loading[digest]
+                if users == 1:
+                    del self.loading[digest]
+                else:
+                    self.loading[digest] = loading, users - 1
 
     def keep(self, bundle: Package) -> Package:
         self.loaded[bundle.digest] = bundle
