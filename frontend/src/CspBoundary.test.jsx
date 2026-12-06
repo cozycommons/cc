@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import CspBoundary from './CspBoundary.jsx';
 
 it.each([['/', '/account#beli'], ['/account', '/dice'], ['/', '/%61ccount'], ['/', '/OAUTH/CONSENT'],
-  ['/', '/crowdset'], ['/', '/crowd-set'], ['/crowdset/niteharts', '/'], ['/crowdset', '/account']])('reloads before rendering across %s to %s', async (from, to) => {
+  ['/', '/crowdset'], ['/', '/crowd-set'], ['/crowdset/niteharts', '/'], ['/crowdset', '/account'], ['/', '/arcade'], ['/arcade', '/account']])('reloads before rendering across %s to %s', async (from, to) => {
   window.history.replaceState({}, '', from);
   const reload = vi.fn();
   render(<MemoryRouter initialEntries={[from]}><CspBoundary reload={reload}><Link to={to}>Navigate</Link></CspBoundary></MemoryRouter>);

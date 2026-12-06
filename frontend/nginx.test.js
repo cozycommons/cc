@@ -1,4 +1,4 @@
-import { contentSecurityPolicies, credentialPage } from './csp.js';
+import { contentSecurityPolicies, credentialPage, documentKind } from './csp.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -96,4 +96,12 @@ describe('security headers survive nginx add_header inheritance', () => {
     expect(block).toContain('add_header X-Content-Type-Options nosniff always;');
     expect(block).toContain('add_header Referrer-Policy strict-origin-when-cross-origin always;');
   });
+});
+
+
+it('lets only the Arcade document start a same-origin coach worker', () => {
+  const policies = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test');
+  expect(documentKind('/Arcade/')).toBe('arcade');
+  expect(policies.arcade).toBe(policies.general.replace("worker-src 'none'", "worker-src 'self'"));
+  expect(policies.credentials).toContain("worker-src 'none'");
 });

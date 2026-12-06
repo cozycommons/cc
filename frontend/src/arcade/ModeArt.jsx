@@ -62,7 +62,20 @@ function Battle() {
   </>;
 }
 
+function Practice() {
+  return <>
+    <path fill="#202b43" d="M17 4h30v32H17z"/>
+    <path fill="#52638c" d="M20 7h24v26H20z"/>
+    <path fill="#242e48" d="M22 9h20v22H22z"/>
+    <path fill="#7858a5" d="M22 27h12v4H22zm0-4h4v4h-4zm12 4h8v4h-8z"/>
+    <path fill="#75e8c8" d="M26 23h8v4h-8zm4-4h8v4h-8z"/>
+    <path fill="#a3ffe0" d="M26 23h8v1h-8zm4-4h8v1h-8z"/>
+    <path fill="#ffd777" d="M31 10h2v2h2v2h-2v2h-2v-2h-2v-2h2zM11 11h2v4h-2zm40 13h4v2h-4z"/>
+  </>;
+}
+
 const SCENES = {
+  practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
   marathon: {Scene: Marathon, background: '#81404f'},
   battle: {Scene: Battle, background: '#6545a2'},

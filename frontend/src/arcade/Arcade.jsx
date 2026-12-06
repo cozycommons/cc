@@ -12,7 +12,7 @@ const SUMMARIES = {
   marathon: run => <>{run.metrics.score ?? 0} points · level {run.metrics.level ?? 1} · {run.metrics.lines ?? 0} lines</>,
   battle: run => <>{run.metrics.won ? 'Won' : run.metrics.tied ? 'Tied' : 'Lost'}{run.metrics.kos != null && <> · {run.metrics.kos} KOs</>}{run.metrics.rank != null && <> · rank {run.metrics.rank}</>}</>,
 };
-const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent'};
+const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements'};
 
 const GUEST_SETTINGS = {sound: true};
 
@@ -32,6 +32,11 @@ export default function Arcade() {
   const [finished, setFinished] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [game, setGame] = useState('sprint');
+  const practice = game === 'practice';
+  const ephemeral = guest || practice;
+  const [coachHint, setCoachHint] = useState(null);
+  const [coachStarted, setCoachStarted] = useState(false);
+  const [coachUnavailable, setCoachUnavailable] = useState(false);
   const launchPending = useRef(false);
   const replay = useRef(null);
   const frame = useRef(null);
@@ -109,7 +114,7 @@ export default function Arcade() {
   }, [guest, session?.user.id]);
   // Controls and history belong to the selected game.
   useEffect(() => {
-    if (!session) return;
+    if (!session || practice) return;
     let cancelled = false;
     Promise.all([request('controls?game=' + game), request('runs?game=' + game)]).then(([bindable, history]) => {
       if (!cancelled) {setControls(bindable); setRuns(history);}
@@ -119,21 +124,46 @@ export default function Arcade() {
   // Replace the listener in the same commit as the iframe and its origin.
   React.useLayoutEffect(() => {
     if (!launch) return;
+    const practicing = launch.game === 'practice';
+    let serial = null;
+    let worker;
+    const send = message => frame.current?.contentWindow?.postMessage(message, frameOrigin);
+    if (practicing) {
+      try {
+        worker = new Worker(new URL('./coach/practice-worker.js', import.meta.url), {type: 'module'});
+        worker.onmessage = ({data}) => {
+          if (serial !== data.serial) return;
+          setCoachHint(data.hint);
+          send({type: 'arcade-coach-plan', serial, ghosts: data.ghosts});
+        };
+        worker.onerror = () => setCoachUnavailable(true);
+      } catch {
+        setCoachUnavailable(true);
+      }
+    }
     const receive = event => {
       if (event.origin !== frameOrigin || event.source !== frame.current?.contentWindow) return;
-      if (event.data?.type === 'arcade-ready') {
-        if (launch) frame.current.contentWindow.postMessage({type: 'arcade-launch', launch, settings: guest ? GUEST_SETTINGS : settings}, frameOrigin);
-      }
-      if (event.data?.type === 'arcade-input-ready' && launch) setInputReady(true);
-      if (event.data?.type === 'arcade-result' && launch) {
+      const {type} = event.data || {};
+      if (type === 'arcade-ready') send({type: 'arcade-launch', launch, settings: ephemeral ? GUEST_SETTINGS : settings});
+      if (type === 'arcade-input-ready') setInputReady(true);
+      if (type === 'arcade-result') {
         setFinished(true);
-        if (!guest) request('runs?game=' + launch.game).then(setRuns).catch(err => setError(err.message));
+        if (!ephemeral) request('runs?game=' + launch.game).then(setRuns).catch(err => setError(err.message));
       }
-      if (event.data?.type === 'arcade-error') setError('The game could not continue. Start a new game to retry.');
+      if (type === 'arcade-error') setError('The game could not continue. Start a new game to retry.');
+      if (practicing && type === 'arcade-coach-spawn') {
+        serial = event.data.serial;
+        setCoachStarted(true);
+        worker?.postMessage(event.data);
+      }
+      if (practicing && type === 'arcade-coach-clear') {
+        serial = null;
+        setCoachHint(null);
+      }
     };
     addEventListener('message', receive);
-    return () => removeEventListener('message', receive);
-  }, [launch, settings, frameOrigin, guest]);
+    return () => {removeEventListener('message', receive); worker?.terminate();};
+  }, [launch, settings, frameOrigin, ephemeral]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   useEffect(() => {
     if (!panel) return;
@@ -150,13 +180,14 @@ export default function Arcade() {
     setError(''); setSaved(false);
     const launchOwner = owner.current;
     try {
-      if (!guest) {
+      if (!ephemeral) {
         const profile = await request('profile', 'PUT', settings);
         if (owner.current !== launchOwner) return;
         setSettings(profile);
       }
-      const next = await request(guest ? 'guest/sessions' : 'sessions', 'POST', {game});
+      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', {game});
       if (owner.current !== launchOwner) return;
+      setCoachHint(null); setCoachStarted(false); setCoachUnavailable(false);
       setInputReady(false); setLaunch(next); setFinished(false);
     } catch (err) {if (owner.current === launchOwner) setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
@@ -228,7 +259,7 @@ export default function Arcade() {
       <a className="arcade-home" href="/">Cozy Commons</a>
       <h1>Arcade</h1>
       {launch && <button onClick={returnToModes} disabled={launching}>← Modes</button>}
-      {session && settings && <button ref={panelButton} className="arcade-panel-toggle" aria-expanded={panel} aria-controls="arcade-settings" onClick={() => setPanel(open => !open)}>Settings</button>}
+      {!practice && session && settings && <button ref={panelButton} className="arcade-panel-toggle" aria-expanded={panel} aria-controls="arcade-settings" onClick={() => setPanel(open => !open)}>Settings</button>}
     </header>
     {error && <p className="arcade-error" role="alert">{error}</p>}
     {session === undefined || (guest ? !bundle && !error : !settings && !error) ?
@@ -237,21 +268,27 @@ export default function Arcade() {
         {!launch ? <><ModeLobby games={modes} selected={game} onSelect={next => {if (!launching) choose(next);}}>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
           {bundle && !bundle.installed && installer}
-          <button className="arcade-play" onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : guest ? 'Play as guest' : 'Play'}</button>
-          {guest && <>
+          <button className="arcade-play" onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : practice ? 'Start practice' : guest ? 'Play as guest' : 'Play'}</button>
+          {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
+          {guest && !practice && <>
             <p className="arcade-note">Guest runs aren’t saved.</p>
             {supabase && <button onClick={signIn}>Sign in to save runs and settings</button>}
           </>}
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
-        </ModeLobby>{!guest && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={touch && touchAvailable || undefined}>
+        </ModeLobby>{!ephemeral && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={touch && touchAvailable || undefined}>
         <div className="arcade-stage" ref={stage} data-touch={touch && touchAvailable || undefined}>
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
+            {practice && inputReady && !coachStarted && !finished &&
+              <button className="arcade-practice-start" onClick={() => {
+                frame.current?.contentWindow?.focus();
+                frame.current?.contentWindow?.postMessage({type: 'arcade-practice-start'}, frameOrigin);
+              }}>Start round</button>}
             {finished && <section className="arcade-finish" aria-label="Run finished">
               <div>
                 <h2>Run finished</h2>
-                {guest && <p>Guest runs aren’t saved.</p>}
+                {ephemeral && <p>{practice ? "Practice runs aren’t saved." : "Guest runs aren’t saved."}</p>}
                 <button ref={replay} className="arcade-play" onClick={play} disabled={launching}>{launching ? 'Starting…' : 'Play again'}</button>
               </div>
             </section>}
@@ -272,10 +309,15 @@ export default function Arcade() {
             <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>
             {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
           </div>}
-          {guest ? <p className="arcade-note">Guest mode · runs aren’t saved</p> : runHistory}
+          {practice ? <section className="arcade-runs" aria-label="Practice coach">
+            <h3>Coach</h3>
+            {coachUnavailable ? <p>Hints are unavailable in this browser.</p> : coachHint ?
+              <p>{coachHint.hold ? 'Hold, then place ' : 'Place '}{coachHint.piece} on ghost 1. {coachHint.reason}</p> :
+              <p>Ghosts mark the coach’s suggested placements.</p>}
+          </section> : guest ? <p className="arcade-note">Guest mode · runs aren’t saved</p> : runHistory}
         </aside>
         </div>}
-        {session && settings && panel && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
+        {!practice && session && settings && panel && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <section className="arcade-settings" aria-label="Handling">
             <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
