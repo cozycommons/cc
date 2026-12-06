@@ -4,6 +4,7 @@ import ModeArt from './ModeArt';
 const MODES = {
   sprint: {title: 'Sprint', label: '01 / TIME ATTACK', description: 'Clear 40 lines. Chase your fastest finish.'},
   marathon: {title: 'Marathon', label: '02 / ENDURANCE', description: 'Build a high score as the pace climbs.'},
+  'battle-practice': {title: 'Battle Practice', label: '05 / CLASSIC CPU', description: 'Spar with distinct opponents. Solid garbage.'},
   practice: {title: 'Practice', label: '04 / COACHED', description: 'Play unranked with live placement hints.'},
   battle: {title: 'Battle', label: '03 / VS CPU', description: 'Outlast the built-in opponent.'},
 };

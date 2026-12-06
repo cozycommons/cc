@@ -1,10 +1,12 @@
-"""A no-eval bridge for the verified Sprint build's unranked Practice mode."""
+"""A no-eval bridge for the verified unranked Practice movies."""
 import gzip
 import hashlib
 from functools import cached_property
 
 PLAYER = "ruffle-practice-v1.js"
 SPRINT_DIGEST = "edc658eaa339837685c86701e33332bd8feb59e6ea4444cf8ff960c65c4b18bf"
+BATTLE_DIGEST = "197f18ac3e245e91ebd65ebaac810682568e8f3344d6a9ee5ea1ea6c8b781adb"
+MODES = {"practice": ("sprint", "Practice"), "battle-practice": ("battle", "Battle Practice")}
 RUFFLE_DIGEST = "7c7a667ef6734f90ad28bb6b0de91206de484c4f3c0979548b177be6823a6718"
 STOCK = b'function Dj(a,A){return new Function(`return (${a})(...arguments);`)(...A)}'
 LOOKUP = b'function Dj(a,A){return globalThis.arcadePracticeCall?.(a,A)}'
@@ -19,12 +21,16 @@ class PracticePlayer:
         return gzip.compress(self.script, compresslevel=6, mtime=0)
 
 
+def movie(bundle, game_id: str) -> dict | None:
+    expected = {"sprint": SPRINT_DIGEST, "battle": BATTLE_DIGEST}[game_id]
+    game = bundle.game(game_id) if bundle.trusted else None
+    asset = bundle.manifest.get("assets", {}).get(game["entry"], {}) if game else {}
+    return game if asset.get("file") == expected else None
+
+
 def player(bundle) -> PracticePlayer | None:
-    # Only this exact Sprint movie and player were checked together under CSP.
-    # Another package can opt in automatically by carrying the same verified files.
-    sprint = bundle.game("sprint") if bundle.trusted else None
-    entry = bundle.manifest.get("assets", {}).get(sprint["entry"], {}) if sprint else {}
-    if entry.get("file") != SPRINT_DIGEST:
+    # A replacement package can opt in by carrying the same verified files.
+    if not any(movie(bundle, game) for game in ("sprint", "battle")):
         return None
     try:
         source = (bundle.root / "player" / "ruffle.js").read_bytes()

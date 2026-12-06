@@ -78,6 +78,7 @@ const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
   marathon: {Scene: Marathon, background: '#81404f'},
+  'battle-practice': {Scene: Battle, background: '#453779'},
   battle: {Scene: Battle, background: '#6545a2'},
 };
 

@@ -186,3 +186,7 @@
   .arcade .arcade-bar button{font-size:.76rem;padding:7px 9px}
   .arcade-layout{padding-top:10px}
 }
+
+.arcade-opponent{display:grid;justify-items:center;gap:5px}
+.arcade-opponent select{margin-inline-start:6px}
+.arcade-mode-card[data-mode=battle-practice] .arcade-illustration{background:#453779}

@@ -142,7 +142,7 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
 @router.post("/sessions")
 def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
     game_id = (choice or LaunchRequest()).game
-    if game_id == "practice":
+    if game_id in practice.MODES:
         raise HTTPException(400, "Practice runs are not recorded")
     game = launch_game(bundle, game_id)
     profile = state.profile(str(user.id))
@@ -155,10 +155,13 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
 
 
 def catalog_games(bundle: Package, guests: bool = False) -> list[dict]:
-    games = [game for game in summary(bundle) if game["id"] != "practice"
+    games = [game for game in summary(bundle) if game["id"] not in practice.MODES
              and (not guests or game["id"] in wire.INITS)]
     if bundle.practice_player:
-        games.append({"id": "practice", "title": "Practice", "frame_rates": bundle.game("sprint")["frame_rates"]})
+        for mode, (game_id, title) in practice.MODES.items():
+            game = practice.movie(bundle, game_id)
+            if game:
+                games.append({"id": mode, "title": title, "frame_rates": game["frame_rates"]})
     return games
 
 
@@ -172,8 +175,12 @@ def guest_catalog(request: Request):
 @router.post("/guest/sessions")
 def launch_guest(choice: LaunchRequest, bundle=Depends(package)):
     game_id = choice.game
-    if game_id == "practice" and bundle.practice_player:
-        game = {**bundle.game("sprint"), "title": "Practice"}
+    if game_id in practice.MODES:
+        protocol_game, title = practice.MODES[game_id]
+        movie = practice.movie(bundle, protocol_game)
+        if not movie or not bundle.practice_player:
+            raise HTTPException(404, "That practice mode is not available")
+        game = {**movie, "title": title}
     elif bundle.trusted and game_id in wire.INITS:
         game = launch_game(bundle, game_id)
     else:
@@ -269,9 +276,9 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
             raise HTTPException(401, "Game session expired")
         if session.get("package_digest") and session["package_digest"] != getattr(bundle, "digest", None):
             raise HTTPException(409, "Game session belongs to another package version")
-        if is_guest and session["game"] == "practice":
-            # The unranked session speaks the Sprint movie protocol, with no account writes.
-            session = {**session, "game": "sprint"}
+        if is_guest and session["game"] in practice.MODES:
+            # An unranked launch speaks its movie's protocol, with no account writes.
+            session = {**session, "game": practice.MODES[session["game"]][0]}
         reply = wire.handle(root, session, None if is_guest else state, key)
     except (ValueError, UnicodeError, IndexError, wire.ET.ParseError):
         raise HTTPException(400, "Invalid game request") from None

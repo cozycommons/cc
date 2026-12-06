@@ -133,12 +133,19 @@ explains the first. Results from the web worker are discarded if the live
 piece has changed. No work runs per frame and the coach never sends gameplay
 inputs.
 
-Only the verified Sprint movie and Ruffle build advertise Practice. The
+Battle Practice is a separate unranked match using Classic solid garbage.
+The Sprinter builds a four-line well, the Architect looks for T-spins, and
+the Scrapper values chains and countering. Each runs from fresh movie spawn
+snapshots, so it reacts to the actual result of a missed or mistimed placement.
+The Practice-only bridge drives the opponent, never the human's inputs. If it
+can't plan a piece in time, the built-in CPU takes that piece.
+
+Only the verified movies and Ruffle build advertise their Practice modes. The
 versioned `ruffle-practice-v1.js` player is derived from the archived Ruffle
 by replacing the one verified ExternalInterface glue function. It invokes
-only the two Practice hooks. The stock player, all scored modes, and the
+only the Practice hooks for that mode. The stock player, all scored modes, and the
 player frame CSP stay unchanged. To support another build, verify the
-Sprint event/overlay loop before updating the recognized hashes.
+event, overlay or opponent input loop for each Practice mode before updating the recognized hashes.
 
 ## Player origin
 
