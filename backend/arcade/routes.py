@@ -15,10 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from commons_account.routes import current_user
 from commons_roles import user_role
 from .package import Package
-from .store import Store
+from .store import DEFAULTS, DEFAULT_XML, Store
 from .package_store import PackageStore, MAX_UPLOAD, summary
 from .origin import player_origin
-from . import controls, wire
+from . import controls, guest, wire
 from .rooms import router as rooms_router
 
 router = APIRouter()
@@ -111,22 +111,23 @@ def controls_for(xml: str) -> dict[str, int]:
             defaults = [int(value) for value in saved[:7]]
     return dict(zip(actions, defaults))
 
-@router.post("/sessions")
-def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
-    game_id = (choice or LaunchRequest()).game
+def launch_game(bundle: Package, game_id: str) -> dict:
     game = bundle.game(game_id)
     if game is None:
         raise HTTPException(404, "That game is not in the installed package")
-    profile = state.profile(str(user.id))
-    settings = profile["settings"]
-    frame_rate = settings["frame_rate"]
-    if frame_rate not in game.get("frame_rates", [0]):
-        raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
+    return game
+
+
+def playback(bundle: Package) -> tuple[bool, str | None]:
     trusted = getattr(bundle, "trusted", False)
     origin = player_origin()
     if not trusted and not origin:
         raise HTTPException(503, "Untrusted games need the separate player origin")
-    session = state.launch(str(user.id), game_id, bundle.digest)
+    return trusted, origin
+
+
+def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
+                   session: dict, profile: dict, trusted: bool, origin: str | None) -> dict:
     return {"id": session["id"], "game": game_id, "title": game["title"], "version": bundle.digest,
             # Everything the movie loads or calls comes from this pinned version.
             "root": "/arcade/v/" + bundle.digest, "frame_rate": frame_rate, "trusted": trusted,
@@ -135,7 +136,41 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
             "api_hosts": bundle.manifest.get("api_hosts", []),
             "callbacks": game["callbacks"],
             "input": controls.resolve(controls_for(profile["legacy_settings"]),
-                                      controls.binding_for(settings, game_id))}
+                                      controls.binding_for(profile["settings"], game_id))}
+
+
+@router.post("/sessions")
+def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
+    game_id = (choice or LaunchRequest()).game
+    game = launch_game(bundle, game_id)
+    profile = state.profile(str(user.id))
+    frame_rate = profile["settings"]["frame_rate"]
+    if frame_rate not in game.get("frame_rates", [0]):
+        raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
+    trusted, origin = playback(bundle)
+    session = state.launch(str(user.id), game_id, bundle.digest)
+    return launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin)
+
+
+@router.get("/guest/catalog")
+def guest_catalog(request: Request):
+    bundle = local_package() or package_store(request).current()
+    games = [game for game in summary(bundle) if game["id"] in wire.INITS] if bundle and bundle.trusted else []
+    return {"installed": bool(games), "games": games}
+
+
+@router.post("/guest/sessions")
+def launch_guest(choice: LaunchRequest, bundle=Depends(package)):
+    game_id = choice.game
+    if not bundle.trusted or game_id not in wire.INITS:
+        raise HTTPException(404, "That game is not available to guests")
+    game = launch_game(bundle, game_id)
+    trusted, origin = playback(bundle)
+    frame_rate = 60 if 60 in game["frame_rates"] else 0
+    session = guest.launch(game_id, bundle.digest)
+    profile = {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}
+    return launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin)
+
 
 # Bytes under a version digest never change, so browsers keep them between launches.
 # `private` keeps shared caches out: these are private packages, and access grants
@@ -206,12 +241,13 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
             token = wire.decrypt(carried, key)
         except (ValueError, UnicodeError):
             token = carried
-        session = state.session(token)
+        is_guest = token.startswith(guest.PREFIX)
+        session = guest.session(token) if is_guest else state.session(token)
         if not session:
             raise HTTPException(401, "Game session expired")
         if session.get("package_digest") and session["package_digest"] != getattr(bundle, "digest", None):
             raise HTTPException(409, "Game session belongs to another package version")
-        reply = wire.handle(root, session, state, key)
+        reply = wire.handle(root, session, None if is_guest else state, key)
     except (ValueError, UnicodeError, IndexError, wire.ET.ParseError):
         raise HTTPException(400, "Invalid game request") from None
     headers = {"Cache-Control": "no-store"}

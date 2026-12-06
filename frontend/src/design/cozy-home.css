@@ -195,3 +195,5 @@ body.commons-home-body {
     transform: rotate(1.1deg) translateY(6px);
   }
 }
+
+.cc-home-arcade-icon{image-rendering:pixelated}

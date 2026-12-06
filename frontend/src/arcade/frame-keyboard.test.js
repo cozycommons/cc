@@ -15,10 +15,14 @@ it('delivers key releases immediately for native and remapped keys', async () =>
   inner.tabIndex = 0;
   host.attachShadow({mode: 'open'}).append(inner);
   const loaded = vi.fn(async () => {});
+  const pad = {index: 0, connected: true, buttons: [{pressed: false}], axes: []};
+  let tick;
+  vi.stubGlobal('navigator', {...navigator, getGamepads: () => [pad]});
+  vi.stubGlobal('requestAnimationFrame', callback => {tick = callback; return 1;});
   window.RufflePlayer = {newest: () => ({createPlayer: () => Object.assign(host, {ruffle: () => ({load: loaded})})})};
   new Function(source)();
   const launch = {entry: 'game.swf', session: 's', origins: {}, callbacks: {}, frame_rate: 60,
-    input: {targets: {left: {code: 'ArrowLeft', key: 'ArrowLeft', key_code: 37}}, keys: {KeyJ: 'left'}, buttons: {}}};
+    input: {targets: {left: {code: 'ArrowLeft', key: 'ArrowLeft', key_code: 37}}, keys: {KeyJ: 'left'}, buttons: {0: 'left'}}};
   window.dispatchEvent(new MessageEvent('message', {source: window, origin: 'http://localhost:8080',
     data: {type: 'arcade-launch', launch, settings: {sound: false}}}));
   await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
@@ -34,4 +38,58 @@ it('delivers key releases immediately for native and remapped keys', async () =>
   seen.length = 0;
   key('keydown', 'KeyJ', 74); key('keyup', 'KeyJ', 74);
   expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
+
+  // Holding J while focus leaves: the game gets the release, and J works afterwards.
+  seen.length = 0;
+  key('keydown', 'KeyJ', 74);
+  window.dispatchEvent(new Event('blur'));
+  key('keydown', 'KeyJ', 74); key('keyup', 'KeyJ', 74);
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37],
+    ['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
+
+  const touch = (action, down, origin = 'http://localhost:8080', source = window) => {
+    window.dispatchEvent(new MessageEvent('message', {origin, source, data: {type: 'arcade-touch', action, down}}));
+  };
+  seen.length = 0;
+  touch('left', true, 'https://wrong.example');
+  touch('left', true, 'http://localhost:8080', null);
+  touch('constructor', true);
+  touch('left', true);
+  touch('left', true); // One held touch, no artificial repeat.
+  key('keydown', 'KeyJ', 74);
+  touch('left', false); // The physical extra key still holds left.
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37]]);
+  key('keyup', 'KeyJ', 74);
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
+
+  seen.length = 0;
+  key('keydown', 'ArrowLeft', 37);
+  touch('left', true);
+  touch('left', false);
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37]]);
+  key('keyup', 'ArrowLeft', 37);
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
+
+  seen.length = 0;
+  key('keydown', 'KeyJ', 74);
+  window.dispatchEvent(new Event('blur'));
+  touch('left', true);
+  key('keyup', 'KeyJ', 74); // The key released after blur does not cancel the finger.
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37],
+    ['keydown', 'ArrowLeft', 37]]);
+  touch('left', false);
+  expect(seen.at(-1)).toEqual(['keyup', 'ArrowLeft', 37]);
+
+  seen.length = 0;
+  pad.buttons[0].pressed = true;
+  tick();
+  window.dispatchEvent(new Event('blur'));
+  touch('left', true);
+  pad.buttons[0].pressed = false;
+  tick();
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37],
+    ['keydown', 'ArrowLeft', 37]]);
+  touch('left', false);
+  expect(seen.at(-1)).toEqual(['keyup', 'ArrowLeft', 37]);
+  vi.unstubAllGlobals();
 });

@@ -1,4 +1,5 @@
 """Profile ownership, per-launch run state, and the offline protocol boundary."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
@@ -7,8 +8,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from arcade import wire
-from arcade.routes import router, store, current_user, package
+from arcade import guest, wire
+from arcade.routes import router, store, current_user, load_package, package, pinned
+from arcade.package import Package
 from arcade.store import DEFAULTS, DEFAULT_XML
 
 
@@ -382,3 +384,73 @@ def test_versioned_files_are_cached_privately_and_the_runtime_is_sent_gzipped(tm
     # The unversioned routes stay uncached; they follow whichever version is active.
     assert "cache-control" not in client.get("/arcade/assets/main/m.swf").headers
     routes.load_package.cache_clear()
+
+
+def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
+    game = {"title": "Battle", "entry": "battle.swf", "frame_rates": [0, 60], "callbacks": {}}
+    manifest = {"wire_key": "test-package-key", "origins": [],
+                "games": {"battle": game, "custom": {**game, "title": "Custom"}}}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    # This object has none of Store's methods. A guest callback must never call one.
+    app.dependency_overrides[store] = object
+    client = TestClient(app)
+    assert client.get("/arcade/guest/catalog").json() == {
+        "installed": True, "games": [{"id": "battle", "title": "Battle", "frame_rates": [0, 60]}],
+    }
+    assert client.post("/arcade/guest/sessions", json={"game": "custom"}).status_code == 404
+    assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).status_code == 404
+    result = client.post("/arcade/guest/sessions", json={"game": "battle"})
+    assert result.status_code == 200
+    launch_data = result.json()
+    assert launch_data["frame_rate"] == 60
+    assert launch_data["input"]["targets"]["hard"]["code"] == "Space"
+    for path in ("profile", "runs", "controls", "package"):
+        assert client.get("/arcade/" + path).status_code == 401
+    assert client.post("/arcade/sessions", json={"game": "battle"}).status_code == 401
+    assert client.post("/arcade/package", content=b"archive").status_code == 401
+
+    def movie(command, fields="", carried=None):
+        token = launch_data["session"] if carried is None else carried
+        payload = f"<{command}><SessionId>{token}</SessionId>{fields}</{command}>"
+        return client.post(launch_data["root"] + "/compat/api", content="xml=" + payload)
+
+    assert "<UserName>GUEST</UserName>" in movie("LoginOpenWebRQ").text
+    assert "<Rank>1</Rank>" in movie("GameInitBattleRQ").text
+    assert movie("GameInitSprintRQ").status_code == 400
+    assert "<GameToken>" + launch_data["id"] + "</GameToken>" in movie("GameStartRQ").text
+    settings = "<Settings>&lt;UserSettings&gt;&lt;CurDas&gt;9000&lt;/CurDas&gt;&lt;/UserSettings&gt;</Settings>"
+    assert movie("UpdateUserOpenWebSettingsRQ", settings).status_code == 200
+    assert "<CurDas>9001</CurDas>" in movie("LoginOpenWebRQ").text
+    record = movie("CreateBattleBucketGameRecordRQ", "<CurrentRank>4</CurrentRank>")
+    assert record.status_code == 200
+    assert record.headers["X-Arcade-Run"] == "finished"
+    assert "<Rank>1</Rank>" in movie("GameInitBattleRQ").text
+    assert movie("GameCompletedRQ").status_code == 200
+    assert movie("GameStartRQ", carried="g.invalid").status_code == 401
+
+    wrong_version = Package(tmp_path, digest="b" * 64)
+    app.dependency_overrides[pinned] = lambda: wrong_version
+    assert movie("GameInitBattleRQ").status_code == 409
+
+
+def test_guest_capability_expires_without_storing_a_session(monkeypatch):
+    monkeypatch.setattr(guest, "_LIFETIME_SECONDS", -1)
+    assert guest.session(guest.launch("sprint", "a" * 64)["token"]) is None
+
+
+def test_guest_legacy_launch_uses_the_game_default_and_excludes_untrusted_packages(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
+    manifest = {"entry": "sprint.swf", "wire_key": "test-package-key", "origins": []}
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    client = TestClient(app)
+    assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()["frame_rate"] == 0
+    path.write_text(json.dumps({**manifest, "trusted": False}))
+    load_package.cache_clear()
+    assert client.get("/arcade/guest/catalog").json() == {"installed": False, "games": []}
+    assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).status_code == 404
