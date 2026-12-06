@@ -190,3 +190,5 @@
 .arcade-opponent{display:grid;justify-items:center;gap:5px}
 .arcade-opponent select{margin-inline-start:6px}
 .arcade-mode-card[data-mode=battle-practice] .arcade-illustration{background:#453779}
+
+.arcade-focus{flex-wrap:wrap;margin-block:8px}

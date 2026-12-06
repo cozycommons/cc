@@ -133,6 +133,12 @@ explains the first. Results from the web worker are discarded if the live
 piece has changed. No work runs per frame and the coach never sends gameplay
 inputs.
 
+Choose Balanced, Clean stacking, T-spins, or Dig out in the coach panel.
+Changing focus replans the live piece, and Arcade remembers your selection
+on this browser. At 12 rows, or at nine rows with three covered holes, the
+coach temporarily favors survival. It resumes your chosen focus when the
+stack is safe again.
+
 Battle Practice is a separate unranked match using Classic solid garbage.
 The Sprinter builds a four-line well, the Architect looks for T-spins, and
 the Scrapper values chains and countering. Each runs from fresh movie spawn
