@@ -159,10 +159,13 @@ before a provider holds payment methods.
   written reason.
 - Dependabot alerts stay on, but its automatic security-fix PRs are off: they
   open as soon as a fix is published, and Dependabot's `cooldown` setting does
-  not apply to them, so every one failed the seven-day age check. The weekly
-  security sweep lists each alert's fix as ready (old enough to take) or
-  waiting (with the time it clears and the dated `osv-scanner.toml` entry to
-  carry until then).
+  not apply to them, so every one failed the seven-day age check. Instead a
+  daily maintainer task opens one `dep-fix-<date>` PR with every fix whose
+  patched version is at least seven days old, carries a dated
+  `osv-scanner.toml` entry for fixes still waiting, and auto-merges once
+  checks pass. It leaves the PR for a human when the lockfile gains a package
+  name it did not have. The weekly security sweep reports any fix left open
+  more than two days past its cooldown.
 
 ## Review before merge
 
