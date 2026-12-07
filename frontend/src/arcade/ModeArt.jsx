@@ -83,10 +83,10 @@ const SCENES = {
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
-export default function ModeArt({mode}) {
+export default function ModeArt({mode, transparent = false}) {
   const {Scene, background} = SCENES[mode] || SCENES.battle;
   return <svg className="arcade-mode-art" viewBox="0 0 64 40" width="192" height="120" shapeRendering="crispEdges" aria-hidden="true">
-    <path fill={background} d="M0 0h64v40H0z"/>
+    {!transparent && <path fill={background} d="M0 0h64v40H0z"/>}
     <Scene />
   </svg>;
 }

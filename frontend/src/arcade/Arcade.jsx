@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {Link, useSearchParams} from 'react-router-dom';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
 import Controls from './Controls';
@@ -45,7 +46,14 @@ export default function Arcade() {
   const [installing, setInstalling] = useState(false);
   const [finished, setFinished] = useState(false);
   const [launching, setLaunching] = useState(false);
-  const [game, setGame] = useState('sprint');
+  const [search, setSearch] = useSearchParams();
+  const requestedGame = search.get('game');
+  const modes = bundle?.games?.length ? bundle.games : bundle?.installed ? [{id: 'sprint', title: 'Sprint'}] : [];
+  const featured = modes.find(entry => entry.id === 'sprint') || modes[0];
+  const detail = modes.find(entry => entry.id === requestedGame);
+  const current = detail || featured;
+  const game = current?.id ?? 'sprint';
+  const routeVersion = useRef(0);
   const practice = game === 'practice';
   const battlePractice = game === 'battle-practice';
   const unranked = practice || battlePractice;
@@ -116,7 +124,7 @@ export default function Arcade() {
       if (owner.current !== nextOwner) {
         owner.current = nextOwner;
         setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setPhoto(null);
-        setRuns([]); setBundle(null); setFinished(false); setGame('sprint');
+        setRuns([]); setBundle(null); setFinished(false);
         setError(''); setPanel(false); setSaved(false);
       }
       setSession(value);
@@ -135,7 +143,6 @@ export default function Arcade() {
     load.then(([profile, installed]) => {
       if (cancelled) return;
       setSettings(profile); setBundle(installed);
-      if (installed.games?.length && !installed.games.some(entry => entry.id === game)) setGame(installed.games[0].id);
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
   }, [guest, session?.user.id]);
@@ -222,6 +229,11 @@ export default function Arcade() {
       worker?.terminate();
     };
   }, [launch, settings, frameOrigin, ephemeral, opponent, shell]);
+  // Back/forward and a new cabinet link both leave the active player.
+  React.useLayoutEffect(() => {
+    routeVersion.current += 1;
+    returnToModes();
+  }, [requestedGame]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   useEffect(() => {
     if (!panel) return;
@@ -245,17 +257,19 @@ export default function Arcade() {
     launchPending.current = true; setLaunching(true);
     setError(''); setSaved(false);
     const launchOwner = owner.current;
+    const launchRoute = routeVersion.current;
+    const stillHere = () => owner.current === launchOwner && routeVersion.current === launchRoute;
     try {
       if (!ephemeral && !shellSelection) {
         const profile = await request('profile', 'PUT', settings);
-        if (owner.current !== launchOwner) return;
+        if (!stillHere()) return;
         setSettings(profile);
       }
       const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', {game});
-      if (owner.current !== launchOwner) return;
+      if (!stillHere()) return;
       setCoachHint(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
       setInputReady(false); setLaunch(next); setFinished(false);
-    } catch (err) {if (owner.current === launchOwner) setError(err.message);}
+    } catch (err) {if (stillHere()) setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
   }
   async function save() {
@@ -281,9 +295,13 @@ export default function Arcade() {
     setInputReady(false); setLaunch(null); setFinished(false); setError('');
     if (stage.current && document.fullscreenElement === stage.current) void document.exitFullscreen();
   }
-  function choose(next) {
-    if (next === game) return;
-    setGame(next); returnToModes();
+  function goToCatalog() {
+    returnToModes();
+    if (requestedGame) setSearch(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('game');
+      return next;
+    });
   }
   function rebind(binding) {
     setControls(previous => ({...previous, binding}));
@@ -299,13 +317,16 @@ export default function Arcade() {
     if (down && document.activeElement !== player) player.contentWindow.focus();
     player.contentWindow.postMessage({type: 'arcade-touch', action, down}, frameOrigin);
   }
-  const current = bundle?.games?.find(entry => entry.id === game) || (bundle?.installed ? {id: 'sprint', title: 'Sprint'} : null);
   const installer = bundle?.can_install && <label className="arcade-install">Install game package
     <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
     {installing && <span role="status">Installing…</span>}</label>;
-  const modes = bundle?.games?.length ? bundle.games : current ? [current] : [];
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
   const showPad = touch && touchAvailable && inputReady && !finished;
+  const recentBest = runs.reduce((best, run) => {
+    const elapsed = run.metrics?.elapsed_ms;
+    return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
+      ? Math.min(best ?? Infinity, elapsed) : best;
+  }, null);
   const runHistory = <section className="arcade-runs" aria-labelledby="arcade-runs-title">
             <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
               <button onClick={() => request(historyPath).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button></div>
@@ -314,11 +335,11 @@ export default function Arcade() {
               <time dateTime={new Date(run.started_at * 1000).toISOString()}>{new Date(run.started_at * 1000).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</time>
             </li>)}</ol>}
           </section>;
-  return <main className="arcade" data-game={game}>
+  return <main className="arcade" data-game={game} data-portal={!launch || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/">Cozy Commons</a>
-      <h1>Arcade</h1>
-      {launch && <button onClick={returnToModes} disabled={launching}>← Modes</button>}
+      <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}>Cozy Arcade</Link></h1>
+      {launch && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
       {!shell && !unranked && session && settings && <button ref={panelButton} className="arcade-panel-toggle" aria-expanded={panel} aria-controls="arcade-settings" onClick={() => setPanel(open => !open)}>Settings</button>}
       {session ? <a className="arcade-account" href="/account">
         {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
@@ -329,7 +350,7 @@ export default function Arcade() {
     {session === undefined || (guest ? !bundle && !error : !settings && !error) ?
       <p className="arcade-loading" role="status">Opening Arcade…</p> :
       (guest || settings) && <>
-        {!launch ? <><ModeLobby games={modes} selected={game} onSelect={next => {if (!launching) choose(next);}}>
+        {!launch ? <><ModeLobby games={modes} featured={featured} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
           {bundle && !bundle.installed && installer}
           <button className="arcade-play" onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play'}</button>
@@ -340,9 +361,6 @@ export default function Arcade() {
             <p className="arcade-note">{OPPONENTS[opponent].description} Unranked.</p>
           </div>}
           {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
-          {guest && !unranked && <p className="arcade-note">Guest runs aren’t saved.
-            {supabase && <> <a href="/account">Sign in</a> to save runs and settings.</>}
-          </p>}
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
         </ModeLobby>{!ephemeral && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={touch && touchAvailable || undefined}>

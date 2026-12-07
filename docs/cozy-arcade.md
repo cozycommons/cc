@@ -5,6 +5,12 @@ installed package lists Sprint, Marathon and Battle (against the movie's
 built-in AI); the page picks one. The page, settings APIs, session ownership and
 run history belong to Commons. The original movies remain the gameplay runtime.
 
+The portal features Sprint when it is installed and groups the published
+catalog into Solo, Versus CPU and Practice. A link like `/arcade?game=sprint`
+opens that mode's page without starting a run. Mode links and browser Back
+leave the player. The Player Card's Sprint time is the fastest completed
+40-line finish in the returned run history, not an all-time standing.
+
 ## Catalog and package versions
 
 A package's `manifest.json` (version 3) lists its games under `games`, each with
