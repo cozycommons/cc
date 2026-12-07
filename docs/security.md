@@ -157,6 +157,12 @@ before a provider holds payment methods.
 - Dependabot, secret scanning with push protection, and CodeQL (extended suite)
   are enabled on the repository. Fix their findings; never dismiss one without a
   written reason.
+- Dependabot alerts stay on, but its automatic security-fix PRs are off: they
+  open as soon as a fix is published, and Dependabot's `cooldown` setting does
+  not apply to them, so every one failed the seven-day age check. The weekly
+  security sweep lists each alert's fix as ready (old enough to take) or
+  waiting (with the time it clears and the dated `osv-scanner.toml` entry to
+  carry until then).
 
 ## Review before merge
 
