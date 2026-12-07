@@ -21,6 +21,7 @@ def db(monkeypatch):
 
 def _account(db, label="warner", **overrides):
     kwargs = {
+        "owner_user_id": "user-1",
         "label": label,
         "spotify_user_id": "fixture-user",
         "refresh_token": MockSpotifyClient.REFRESH_TOKEN,
@@ -71,7 +72,7 @@ def test_expired_access_token_is_refreshed_and_persisted(db):
 
 def test_run_tick_isolates_auth_failure(db):
     good = _account(db, label="good")
-    bad = _account(db, label="bad", refresh_token="revoked-token",
+    bad = _account(db, label="bad", owner_user_id="user-2", refresh_token="revoked-token",
                    access_token=None, expires_in=None)
     summary = poller.run_tick(db, MockSpotifyClient())
     assert summary["accounts"] == 2

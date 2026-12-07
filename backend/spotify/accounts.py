@@ -12,6 +12,11 @@ API access is per-account: onboarding mints a personal bearer token
 ("ccs_..."), shown once. Only its sha256 hash is stored. Every /spotify
 request resolves the token to exactly one account, so one person's
 token can never read another person's listening.
+
+Each account belongs to the signed-in Commons user who connected it
+(owner_user_id). Connecting again replaces that user's credentials and
+token in place, so the old token stops working and the play history
+stays.
 """
 
 from __future__ import annotations
@@ -68,6 +73,7 @@ def access_expiry(expires_in) -> str:
 
 def create_account(
     supabase,
+    owner_user_id,
     label,
     spotify_user_id,
     refresh_token,
@@ -77,9 +83,15 @@ def create_account(
 ) -> dict:
     """Store a freshly connected Spotify account and mint its API token.
 
+    One account per Commons user: when ``owner_user_id`` already has
+    one, its credentials and token are replaced (retiring the old
+    token) and its listening history is kept.
+
     Returns {"id", "label", "spotify_user_id", "token"} — the token
     plaintext is shown ONCE here and never again.
     """
+    if not owner_user_id:
+        raise AccountError("a signed-in Commons user is required")
     label = (label or "").strip()[:80] or "spotify"
     if not refresh_token:
         raise AccountError("a Spotify refresh token is required")
@@ -93,9 +105,26 @@ def create_account(
         "scopes": scopes or "",
         "token_hash": hash_token(token),
         "token_prefix": token[:12],
+        "owner_user_id": str(owner_user_id),
     }
-    res = supabase.table("spotify_accounts").insert(row).execute()
-    created = (res.data or [{}])[0]
+    existing = (
+        supabase.table("spotify_accounts")
+        .select("id")
+        .eq("owner_user_id", str(owner_user_id))
+        .limit(1)
+        .execute()
+    ).data or []
+    if existing:
+        res = (
+            supabase.table("spotify_accounts")
+            .update(row)
+            .eq("id", existing[0]["id"])
+            .execute()
+        )
+        created = (res.data or [{}])[0] or {"id": existing[0]["id"]}
+    else:
+        res = supabase.table("spotify_accounts").insert(row).execute()
+        created = (res.data or [{}])[0]
     if not created.get("id"):
         raise AccountError("could not create the Spotify account")
     return {
@@ -127,34 +156,53 @@ _ACCOUNT_COLUMNS = (
 )
 
 
-def get_account_by_token(supabase, token: str) -> dict:
-    """Resolve a bearer token to its account (tokens decrypted).
+def _row_by_token(supabase, token: str, columns: str) -> dict:
+    """The one row whose token_hash matches ``token``.
 
-    Raises AccountError when the token is unknown. Uses a constant-time
-    comparison on the hash. Callers must pass an uncached Supabase
-    client: a retired token has to stop working on the next request
-    (docs/security.md).
+    Looks the hash up directly (token_hash is unique) rather than
+    scanning every account, then re-checks it in constant time.
+    Callers must pass an uncached Supabase client: a retired token has
+    to stop working on the next request (docs/security.md).
     """
     if not token or not token.startswith("ccs_"):
         raise AccountError("invalid token")
     wanted = hash_token(token)
-    res = supabase.table("spotify_accounts").select(_ACCOUNT_COLUMNS).execute()
+    res = (
+        supabase.table("spotify_accounts")
+        .select(columns)
+        .eq("token_hash", wanted)
+        .limit(1)
+        .execute()
+    )
     for row in res.data or []:
         if hmac.compare_digest(str(row.get("token_hash") or ""), wanted):
-            return _account_from_row(row)
+            return row
     raise AccountError("unknown token")
+
+
+def get_account_by_token(supabase, token: str) -> dict:
+    """Resolve a bearer token to its account, with tokens decrypted.
+
+    Raises AccountError when the token is unknown.
+    """
+    return _account_from_row(_row_by_token(supabase, token, _ACCOUNT_COLUMNS))
 
 
 def get_account_row_by_token(supabase, token: str) -> dict:
-    """Resolve a bearer token to {"id", "label"} without decrypting anything."""
-    if not token or not token.startswith("ccs_"):
-        raise AccountError("invalid token")
-    wanted = hash_token(token)
-    res = supabase.table("spotify_accounts").select("id,label,token_hash").execute()
-    for row in res.data or []:
-        if hmac.compare_digest(str(row.get("token_hash") or ""), wanted):
-            return {"id": row["id"], "label": row.get("label")}
-    raise AccountError("unknown token")
+    """Resolve a bearer token to its account without decrypting anything.
+
+    What the read routes need: they act on the account id only, so the
+    Spotify tokens stay encrypted on every request.
+    """
+    row = _row_by_token(
+        supabase, token, "id,label,spotify_user_id,last_polled_at,token_hash"
+    )
+    return {
+        "id": row["id"],
+        "label": row.get("label"),
+        "spotify_user_id": row.get("spotify_user_id"),
+        "last_polled_at": row.get("last_polled_at"),
+    }
 
 
 def list_poll_accounts(supabase) -> list[dict]:

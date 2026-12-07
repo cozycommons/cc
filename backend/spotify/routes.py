@@ -15,10 +15,12 @@ Endpoints:
 
 Onboarding is the standard authorization-code flow against the shared
 Spotify app (client id/secret in the backend env; see spotify_client).
-The callback's response is the only place the personal token ("ccs_...")
-ever appears. When the env carries no Spotify credentials the mock
-client serves the whole flow locally, so every route below is exercised
-end to end in tests with fixture data.
+Starting it requires a signed-in Commons user (their Supabase session
+as the bearer); the OAuth state carries that user to the callback, and
+the account is stored as theirs. The callback's response is the only
+place the personal token ("ccs_...") ever appears. Without Spotify
+credentials onboarding returns 503, unless SPOTIFY_USE_MOCK=1 selects
+the fixture client (tests and local development).
 
 Auth: Authorization: Bearer <personal token> (from the onboard
 callback). Every request resolves the token to exactly one account and
@@ -38,6 +40,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from . import accounts, logic
 from .accounts import AccountError
+from commons_account.routes import current_user
+
 from .spotify_client import SpotifyError, get_client
 
 logger = logging.getLogger(__name__)
@@ -49,7 +53,8 @@ _bearer = HTTPBearer(auto_error=False)
 _ONBOARD_ATTEMPTS: dict[str, list[float]] = {}
 _ONBOARD_LIMIT = 10
 _ONBOARD_WINDOW_S = 3600
-_OAUTH_STATES: dict[str, tuple[str, float]] = {}
+# state -> (label, started_at, Commons user id)
+_OAUTH_STATES: dict[str, tuple[str, float, str]] = {}
 _STATE_TTL_S = 600
 
 
@@ -86,17 +91,25 @@ def _account(
     if not creds or not creds.credentials:
         raise HTTPException(status_code=401, detail="missing bearer token")
     try:
-        return accounts.get_account_by_token(_supabase(request), creds.credentials)
+        return accounts.get_account_row_by_token(_supabase(request), creds.credentials)
     except AccountError:
         raise HTTPException(status_code=401, detail="invalid token")
 
 
 @router.get("/onboard")
-def onboard(request: Request, label: str | None = Query(default=None)):
+def onboard(
+    request: Request,
+    label: str | None = Query(default=None),
+    user=Depends(current_user),  # noqa: B008
+):
     _onboard_rate_check(request.client.host if request.client else "unknown")
+    try:
+        client = get_client()
+    except SpotifyError:
+        raise HTTPException(status_code=503, detail="Spotify is not configured")
     state = secrets.token_urlsafe(24)
-    _OAUTH_STATES[state] = ((label or "").strip()[:80], time.time())
-    url = get_client().authorize_url(_redirect_uri(request), state)
+    _OAUTH_STATES[state] = ((label or "").strip()[:80], time.time(), str(user.id))
+    url = client.authorize_url(_redirect_uri(request), state)
     return {"authorize_url": url}
 
 
@@ -107,8 +120,8 @@ def onboard_callback(request: Request, code: str = "", state: str = ""):
         raise HTTPException(status_code=400, detail="invalid or expired onboarding state")
     if not code:
         raise HTTPException(status_code=400, detail="Spotify authorization was not completed")
-    client = get_client()
     try:
+        client = get_client()
         granted = client.exchange_code(code, _redirect_uri(request))
         profile = client.me(granted.get("access_token", ""))
     except SpotifyError:
@@ -119,6 +132,7 @@ def onboard_callback(request: Request, code: str = "", state: str = ""):
     try:
         return accounts.create_account(
             _supabase(request),
+            entry[2],
             entry[0] or None,
             profile.get("id"),
             granted.get("refresh_token"),

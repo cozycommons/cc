@@ -7,9 +7,10 @@ per-account isolation and disconnect.
 """
 
 import urllib.parse
+from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 from spotify import accounts, poller, routes
@@ -22,7 +23,17 @@ def db(monkeypatch):
     monkeypatch.setenv("SPOTIFY_CREDENTIALS_KEY", TEST_CREDENTIALS_KEY)
     monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
     monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("SPOTIFY_USE_MOCK", "1")
     return FakeSupabase()
+
+
+def fake_current_user(request: Request):
+    # Stands in for the Supabase session check: the X-User header names
+    # the signed-in Commons user, and no header means signed out.
+    user_id = request.headers.get("x-user")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="sign in")
+    return SimpleNamespace(id=user_id)
 
 
 @pytest.fixture()
@@ -30,13 +41,16 @@ def client(db):
     app = FastAPI()
     app.state.spotify_supabase = db
     app.include_router(routes.router, prefix="/spotify")
+    app.dependency_overrides[routes.current_user] = fake_current_user
     routes._ONBOARD_ATTEMPTS.clear()
     routes._OAUTH_STATES.clear()
     return TestClient(app)
 
 
-def onboard(client):
-    r = client.get("/spotify/onboard", params={"label": "warner"})
+def onboard(client, user="user-1"):
+    r = client.get(
+        "/spotify/onboard", params={"label": "warner"}, headers={"x-user": user}
+    )
     assert r.status_code == 200, r.text
     url = r.json()["authorize_url"]
     query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
@@ -60,6 +74,37 @@ def test_onboard_flow_mints_token_once(client, db):
     stored = db.stores["spotify_accounts"][0]
     assert created["token"] not in str(stored)
     assert stored["refresh_token_enc"] != MockSpotifyClient.REFRESH_TOKEN
+
+
+def test_onboard_requires_a_commons_user(client, db):
+    r = client.get("/spotify/onboard", params={"label": "x"})
+    assert r.status_code == 401
+    assert db.stores["spotify_accounts"] == []
+
+
+def test_onboard_stores_the_owner(client, db):
+    onboard(client, user="user-7")
+    assert db.stores["spotify_accounts"][0]["owner_user_id"] == "user-7"
+
+
+def test_reconnecting_replaces_the_token_and_keeps_history(client, db):
+    first = onboard(client)
+    account = accounts.get_account_by_token(db, first["token"])
+    poller.poll_account(db, account, MockSpotifyClient(), today="2026-12-04")
+    second = onboard(client)
+    assert len(db.stores["spotify_accounts"]) == 1
+    assert second["id"] == first["id"]
+    assert client.get("/spotify/me", headers=auth(first["token"])).status_code == 401
+    summary = client.get(
+        "/spotify/stats/summary", params={"days": 3660}, headers=auth(second["token"])
+    )
+    assert summary.json()["total_plays"] == 9
+
+
+def test_onboard_without_spotify_credentials_is_503(client, monkeypatch):
+    monkeypatch.delenv("SPOTIFY_USE_MOCK")
+    r = client.get("/spotify/onboard", headers={"x-user": "user-1"})
+    assert r.status_code == 503
 
 
 def test_callback_rejects_unknown_state(client):
@@ -123,7 +168,7 @@ def test_accounts_are_isolated(client, db):
     first = onboard(client)
     account = accounts.get_account_by_token(db, first["token"])
     poller.poll_account(db, account, MockSpotifyClient(), today="2026-12-04")
-    second = onboard(client)
+    second = onboard(client, user="user-2")
     summary = client.get(
         "/spotify/stats/summary", params={"days": 3660}, headers=auth(second["token"])
     )
