@@ -280,3 +280,25 @@ it('uses unscored Practice for a signed-in player and discards a late hint', asy
   'http://localhost:8000/arcade/guest/sessions',
  ]);
 });
+
+it('keeps the shell frame mounted and refreshes all history without a finish overlay', async () => {
+ shared.bundle = {installed: true, can_install: false, games: [{id: 'sprint', title: 'Sprint', shell: true}]};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'shell-1', game: 'blocks-shell', title: 'Blocks and Friends'})}
+  : base(url, options));
+ render(<Arcade/>);
+ const play = await screen.findByRole('button', {name: 'Play'});
+ await waitFor(() => expect(play).toBeEnabled());
+ fireEvent.click(play);
+ const player = await screen.findByTitle('Blocks and Friends game');
+ const historyBefore = fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/runs')).length;
+ result(player.contentWindow);
+ result(player.contentWindow);
+ await waitFor(() => expect(fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/runs')).length).toBeGreaterThan(historyBefore));
+ expect(screen.getByTitle('Blocks and Friends game')).toBe(player);
+ expect(screen.queryByRole('button', {name: 'Play again'})).not.toBeInTheDocument();
+ expect(screen.queryByRole('button', {name: 'Settings'})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.some(([, opts]) => opts.method === 'PUT')).toBe(false);
+ expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'))).toHaveLength(1);
+});

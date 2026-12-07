@@ -261,9 +261,8 @@ def test_shell_results_follow_the_run_across_retries_and_modes(players):
     client, (alice, bob), sql = players
     state = Store(client)
     digest = "a" * 64
-    bundle = SimpleNamespace(digest=digest, trusted=True, manifest={
-        "wire_key": "synthetic-key", "shell_products": {"1": "sprint", "2": "marathon", "3": "battle"},
-    })
+    bundle = SimpleNamespace(digest=digest, manifest={"wire_key": "synthetic-key"},
+                             shell=SimpleNamespace(products={"1": "sprint", "2": "marathon", "3": "battle"}))
     signed = state.launch(alice, wire.SHELL, digest)
     other = state.launch(bob, wire.SHELL, digest)
     same_owner_other_tab = state.launch(alice, wire.SHELL, digest)
@@ -285,6 +284,7 @@ def test_shell_results_follow_the_run_across_retries_and_modes(players):
         reply, headers = send(wire.RECORDS[game], token, GameToken=run_id, **fields)
         assert reply.findtext("Success") == "true"
         assert headers["X-Arcade-Run"] == "finished"
+        assert headers["X-Arcade-Run-Id"] == run_id
 
     # Six Sprint rounds in the same launch, including five retries.
     first = start(1)

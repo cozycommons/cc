@@ -124,6 +124,7 @@ def unpack(content: bytes, destination: Path) -> Package:
         found = bundle.file(key)
         if not found or hashlib.sha256(found[0].read_bytes()).hexdigest() != digest:
             raise ValueError("Game asset is missing or damaged")
+    _ = bundle.shell
     return bundle
 
 

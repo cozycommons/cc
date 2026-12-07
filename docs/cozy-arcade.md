@@ -177,6 +177,29 @@ game package is required locally and never checked in or used by public CI.
 The ordinary frontend tests still cover selection of the pinned runtime
 without needing a private package.
 
+## The Blocks shell
+
+A trusted package can opt into the persistent Blocks player with a shell
+descriptor in its private manifest. The descriptor's entry must be a separate
+SWF, and its product mapping binds the three packed ranked modes to their
+stable Commons IDs. A package without the descriptor still uses the
+single-mode launcher. The package remains pinned to the launch.
+
+Sprint, Marathon and Battle cards open their corresponding mode inside
+the shell. **Practice in Blocks** opens its unranked drill picker. The
+player doesn't replace the frame or show a Commons finish card when a
+round ends. Retry, Change mode, the physical keys and frame-rate selection
+belong to the game. The existing Commons pad and gamepad relay still send
+inputs, without applying an extra physical-key map. Each acknowledged
+record refreshes the Commons history at most once.
+
+Native Practice sends no ranked result. The standalone hosted coach and
+Battle Practice are still available on packages that carry their verified
+movies. A shell package has not been activated on the live catalog. Before
+promoting one, check how the standalone modes will be kept available and
+verify phone input and long sessions. Ruffle retains memory across child
+movie loads, so a bounded session needs a safe restart at a mode boundary.
+
 ## Player origin
 
 Uploaded movies will run ActionScript that nobody at Commons reviewed. Ruffle
