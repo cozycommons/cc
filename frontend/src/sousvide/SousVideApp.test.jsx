@@ -482,7 +482,7 @@ describe('Sous vide', () => {
 
   it('goes back within the flow from a link straight to a later screen', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => PLAN })));
-    window.history.replaceState(null, '', '/sousvide#plan');
+    window.history.replaceState(null, '', '/chefs/sousvide#plan');
     await act(async () => { render(<SousVideApp />); });
     expect(heading()).toBe('The plan');
     // Nothing in this flow came before, so Back replaces the entry instead of leaving the page.

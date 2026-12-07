@@ -79,19 +79,11 @@ export default function CozyWabiLanding() {
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
-            <Link className="cc-home-project" to="/sousvide" aria-label="Open Sous vide steak planner">
-              <span className="cc-home-project__icon" aria-hidden="true">🥩</span>
-              <div className="cc-home-project__body">
-                <h2>Sous vide</h2>
-                <p>Bath time for any steak, and what a hotter bath saves.</p>
-              </div>
-              <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
-            </Link>
             <Link className="cc-home-project" to="/chefs" aria-label="Open Cozy Chefs kitchen planners">
               <span className="cc-home-project__icon" aria-hidden="true">🍳</span>
               <div className="cc-home-project__body">
                 <h2>Cozy Chefs</h2>
-                <p>Oven roasts and reverse sears: when to pull, and the carryover.</p>
+                <p>Sous vide, oven roasts and reverse sears: how long, when to pull, and the carryover.</p>
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
