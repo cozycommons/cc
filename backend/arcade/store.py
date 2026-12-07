@@ -84,6 +84,27 @@ class Store:
                 raise ValueError("Game run unavailable") from None
             raise
 
+    def start_shell_run(self, session: dict, game: str) -> str:
+        try:
+            return self.client.rpc("arcade_start_shell_run", {
+                "p_session_id": session["id"], "p_user_id": session["user_id"], "p_game": game,
+            }).execute().data
+        except APIError as error:
+            if error.code == "P0001":
+                raise ValueError("Game session unavailable") from None
+            raise
+
+    def save_shell_record(self, session: dict, run_id: str, game: str, metrics: dict, record: str) -> bool:
+        try:
+            return self.client.rpc("arcade_save_shell_record", {
+                "p_session_id": session["id"], "p_user_id": session["user_id"],
+                "p_run_id": run_id, "p_game": game, "p_metrics": metrics, "p_record": record,
+            }).execute().data
+        except APIError as error:
+            if error.code == "P0001":
+                raise ValueError("Game run unavailable") from None
+            raise
+
     def runs(self, user_id: str, game: str | None = None) -> list[dict]:
         # has_record is generated from record, so the replay XML never leaves the database here.
         query = self.client.table("arcade_runs").select("id,game,started_at,metrics,has_record")

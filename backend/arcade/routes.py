@@ -144,6 +144,9 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
     game_id = (choice or LaunchRequest()).game
     if game_id in practice.MODES:
         raise HTTPException(400, "Practice runs are not recorded")
+    if game_id == wire.SHELL:
+        # This reserved capability is issued only by a verified shell launcher.
+        raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
     profile = state.profile(str(user.id))
     frame_rate = profile["settings"]["frame_rate"]
@@ -155,7 +158,7 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
 
 
 def catalog_games(bundle: Package, guests: bool = False) -> list[dict]:
-    games = [game for game in summary(bundle) if game["id"] not in practice.MODES
+    games = [game for game in summary(bundle) if game["id"] not in practice.MODES and game["id"] != wire.SHELL
              and (not guests or game["id"] in wire.INITS)]
     if bundle.practice_player:
         for mode, (game_id, title) in practice.MODES.items():
@@ -279,7 +282,13 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
         if is_guest and session["game"] in practice.MODES:
             # An unranked launch speaks its movie's protocol, with no account writes.
             session = {**session, "game": practice.MODES[session["game"]][0]}
-        reply = wire.handle(root, session, None if is_guest else state, key)
+        if session.get("game") == wire.SHELL:
+            products = bundle.manifest.get("shell_products")
+            if not bundle.trusted or not isinstance(products, dict) or not products:
+                raise ValueError("Shell mode is not available in this package")
+            reply = wire.handle_shell(root, session, None if is_guest else state, key, products)
+        else:
+            reply = wire.handle(root, session, None if is_guest else state, key)
     except (ValueError, UnicodeError, IndexError, wire.ET.ParseError):
         raise HTTPException(400, "Invalid game request") from None
     headers = {"Cache-Control": "no-store"}

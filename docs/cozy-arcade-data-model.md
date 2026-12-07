@@ -21,6 +21,14 @@ at 94–97% CPU from unrelated work during the runs.
 Package bytes live in the private `arcade-packages` bucket under their digest.
 Everything is service-role only; browsers never reach these tables.
 
+A Blocks shell session can play several ranked modes without replacing the
+player. Each start creates an independent run in its actual mode. The ranked
+record closes that exact run, with ownership, session and mode checked in the
+same transaction. Only the first record affects the result or standing. A
+tokenless completion notification is not a ranked record, and starts without a
+record stay incomplete. Existing single-mode launches retain their original
+flow. The shell adapter is not selected by the public launcher yet.
+
 ## What a launch cost, and what changed
 
 | | Before | After |

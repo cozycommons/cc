@@ -248,3 +248,93 @@ def test_standings_keep_bests_and_latest_battle_and_count_each_run_once(players)
     for role in ("anon", "authenticated"):
         assert sql(f"SELECT has_table_privilege('{role}','public.arcade_standings','SELECT');") == "f"
     assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+
+
+def test_shell_results_follow_the_run_across_retries_and_modes(players):
+    from types import SimpleNamespace
+    from xml.etree import ElementTree as ET
+
+    from fastapi import HTTPException
+    from arcade import guest, wire
+    from arcade.routes import game_reply
+
+    client, (alice, bob), sql = players
+    state = Store(client)
+    digest = "a" * 64
+    bundle = SimpleNamespace(digest=digest, trusted=True, manifest={
+        "wire_key": "synthetic-key", "shell_products": {"1": "sprint", "2": "marathon", "3": "battle"},
+    })
+    signed = state.launch(alice, wire.SHELL, digest)
+    other = state.launch(bob, wire.SHELL, digest)
+    same_owner_other_tab = state.launch(alice, wire.SHELL, digest)
+
+    def send(command, token=signed["token"], **fields):
+        request = ET.Element(command)
+        ET.SubElement(request, "SessionId").text = token
+        for name, value in fields.items():
+            ET.SubElement(request, name).text = str(value)
+        payload = "xml=" + ET.tostring(request, encoding="unicode")
+        reply = game_reply(payload.encode(), state, bundle)
+        return ET.fromstring(reply.body), reply.headers
+
+    def start(product, token=signed["token"]):
+        reply, _ = send("GameStartRQ", token, ProductId=product)
+        return reply.findtext("GameToken")
+
+    def record(game, run_id, token=signed["token"], **fields):
+        reply, headers = send(wire.RECORDS[game], token, GameToken=run_id, **fields)
+        assert reply.findtext("Success") == "true"
+        assert headers["X-Arcade-Run"] == "finished"
+
+    # Six Sprint rounds in the same launch, including five retries.
+    first = start(1)
+    second = start(1)
+    record("sprint", second, LinesCleared=40, TimeInMS=12000)
+    record("sprint", first, LinesCleared=40, TimeInMS=11000)  # a late record after Retry
+    record("sprint", first, LinesCleared=40, TimeInMS=1)  # duplicate does not overwrite the first
+    concurrent = start(1)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writes = [pool.submit(record, "sprint", concurrent, LinesCleared=20) for _ in range(2)]
+        for write in writes:
+            write.result()
+    for _ in range(3):
+        record("sprint", start(1), LinesCleared=20)
+    abandoned = start(2)
+    battle = start(3)
+    send("GameCompletedRQ", ProductId=2, GameLength=999)
+    record("battle", battle, CurrentRank=2, CurrentHalfStar=3)
+    marathon = start(2)
+    record("marathon", marathon, Score=1500, Level=4)
+    assert state.standing(alice, "sprint")["runs_recorded"] == 6
+    assert state.standing(alice, "sprint")["best_time_ms"] == 11000
+    assert state.standing(alice, "battle")["rank"] == 2
+    assert state.standing(alice, "marathon")["best_score"] == 1500
+    runs = {run["id"]: run for run in state.runs(alice)}
+    assert len(runs) == 9
+    assert runs[first]["metrics"]["elapsed_ms"] == 11000
+    assert all(runs[run]["complete"] for run in (first, second, battle, marathon))
+    assert not runs[abandoned]["complete"] and runs[abandoned]["metrics"] == {}
+    assert runs[battle]["game"] == "battle" and runs[marathon]["game"] == "marathon"
+
+    for token, game in ((other["token"], "sprint"), (same_owner_other_tab["token"], "sprint"),
+                        (signed["token"], "battle")):
+        with pytest.raises(HTTPException, match="Invalid game request"):
+            record(game, first, token)
+    with pytest.raises(HTTPException, match="Invalid game request"):
+        start(99)
+    guest_launch = guest.launch(wire.SHELL, digest)
+    record("sprint", start(1, guest_launch["token"]), guest_launch["token"], LinesCleared=40, TimeInMS=1)
+    assert state.standing(alice, "sprint")["best_time_ms"] == 11000
+    assert state.runs(bob) == []
+
+    send("UpdateUserOpenWebSettingsRQ", Settings=(
+        "<UserSettings><CurDas>9002</CurDas><CurArr>9009</CurArr><DasMs>160</DasMs><FrameRate>144</FrameRate>"
+        "</UserSettings>"))
+    relaunch = Store(client).launch(alice, wire.SHELL, digest)
+    settings, _ = send("LoginOpenWebRQ", relaunch["token"])
+    assert settings.findtext("Settings/UserSettings/DasMs") == "160"
+    assert settings.findtext("Settings/UserSettings/FrameRate") == "144"
+
+    for fn in ("arcade_start_shell_run(uuid,uuid,text)", "arcade_save_shell_record(uuid,uuid,uuid,text,jsonb,text)"):
+        for role in ("anon", "authenticated"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{fn}','EXECUTE');") == "f"
