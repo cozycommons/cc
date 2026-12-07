@@ -300,6 +300,7 @@ export default function Arcade() {
     {installing && <span role="status">Installing…</span>}</label>;
   const modes = bundle?.games?.length ? bundle.games : current ? [current] : [];
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
+  const showPad = touch && touchAvailable && inputReady && !finished;
   const runHistory = <section className="arcade-runs" aria-labelledby="arcade-runs-title">
             <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
               <button onClick={() => request(historyPath).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button></div>
@@ -337,7 +338,7 @@ export default function Arcade() {
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
         </ModeLobby>{!ephemeral && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={touch && touchAvailable || undefined}>
-        <div className="arcade-stage" ref={stage} data-touch={touch && touchAvailable || undefined}>
+        <div className="arcade-stage" ref={stage} data-touch={touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}>
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
             {practice && inputReady && !coachStarted && !finished &&
@@ -355,8 +356,11 @@ export default function Arcade() {
           </div>
           <button className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
             onClick={() => void document.exitFullscreen()}>Exit fullscreen</button>
-          {touch && inputReady && touchAvailable && !finished &&
-            <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} haptics={haptics}/>}
+          {showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} haptics={haptics}/>}
+          {shell && touchAvailable && <div className="arcade-shell-pad-toggle">
+            <button type="button" aria-expanded={touch} onMouseDown={event => event.preventDefault()}
+              onClick={() => setTouch(value => !value)}>{touch ? 'Hide buttons' : 'Show buttons'}</button>
+          </div>}
         </div>
         <aside className="arcade-side">
           {shell ? <div className="arcade-mode"><h2>Blocks and Friends</h2><p>Settings, Retry and Change mode are in the game.</p></div> :
@@ -366,8 +370,8 @@ export default function Arcade() {
             {/* Keep pointer interaction here from stealing the movie's keyboard focus. */}
             {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
           </div>
-          {touchAvailable && <div className="arcade-actions">
-            <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>
+          {touchAvailable && (!shell || (touch && navigator.vibrate)) && <div className="arcade-actions">
+            {!shell && <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>}
             {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
           </div>}
           {battlePractice ? <section className="arcade-runs" aria-label="Practice opponent">

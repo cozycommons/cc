@@ -302,3 +302,40 @@ it('keeps the shell frame mounted and refreshes all history without a finish ove
  expect(fetch.mock.calls.some(([, opts]) => opts.method === 'PUT')).toBe(false);
  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'))).toHaveLength(1);
 });
+
+it('collapses the shell pad without remounting the game and releases a held direction', async () => {
+ shared.bundle = {installed: true, games: [{id: 'sprint', title: 'Sprint', shell: true}]};
+ vi.stubGlobal('matchMedia', query => ({matches: query === '(pointer: coarse)'}));
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'shell-1', game: 'blocks-shell', title: 'Blocks and Friends',
+                                  input: {targets: {left: {}}}})}
+  : base(url, options));
+ render(<Arcade/>);
+ const play = await screen.findByRole('button', {name: 'Play'});
+ await waitFor(() => expect(play).toBeEnabled());
+ await act(async () => fireEvent.click(play));
+ const player = await screen.findByTitle('Blocks and Friends game');
+ const send = vi.spyOn(player.contentWindow, 'postMessage').mockImplementation(() => {});
+ vi.spyOn(player.contentWindow, 'focus').mockImplementation(() => {});
+ await act(async () => fireEvent(window, new MessageEvent('message', {
+  origin: 'http://localhost:8000', source: player.contentWindow, data: {type: 'arcade-input-ready'},
+ })));
+ const hide = screen.getByRole('button', {name: 'Hide buttons'});
+ const left = screen.getByRole('button', {name: 'Move left'});
+ const board = player.closest('.arcade-board');
+ expect(board).not.toContainElement(left);
+ expect(board).not.toContainElement(hide);
+ fireEvent.pointerDown(left, {button: 0, pointerId: 5});
+ expect(send).toHaveBeenLastCalledWith({type: 'arcade-touch', action: 'left', down: true}, 'http://localhost:8000');
+ fireEvent.click(hide);
+ expect(send).toHaveBeenLastCalledWith({type: 'arcade-touch', action: 'left', down: false}, 'http://localhost:8000');
+ expect(screen.queryByRole('group', {name: 'On-screen controls'})).not.toBeInTheDocument();
+ const show = screen.getByRole('button', {name: 'Show buttons'});
+ expect(show).toBe(hide);
+ expect(show).toHaveAttribute('aria-expanded', 'false');
+ fireEvent.click(show);
+ expect(show).toHaveAttribute('aria-expanded', 'true');
+ expect(screen.getByRole('button', {name: 'Move left'})).toBeInTheDocument();
+ expect(screen.getByTitle('Blocks and Friends game')).toBe(player);
+});

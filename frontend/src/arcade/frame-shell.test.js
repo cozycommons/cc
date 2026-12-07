@@ -37,6 +37,7 @@ it('reports each saved shell round once without disabling the pad or replacing t
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({type: 'arcade-input-ready'}, 'http://localhost:8080'));
     expect(load.mock.calls[0][0].parameters.startMode).toBe('marathon');
     expect(player.config).not.toHaveProperty('frameRate');
+    expect(document.body).toHaveAttribute('data-shell');
     await window.fetch(apiUrl);
     await window.fetch(apiUrl);
     run = 'second';

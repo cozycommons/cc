@@ -190,8 +190,11 @@ the shell. **Practice in Blocks** opens its unranked drill picker. The
 player doesn't replace the frame or show a Commons finish card when a
 round ends. Retry, Change mode, the physical keys and frame-rate selection
 belong to the game. The existing Commons pad and gamepad relay still send
-inputs, without applying an extra physical-key map. Each acknowledged
-record refreshes the Commons history at most once.
+inputs, without applying an extra physical-key map. The shell's fallback
+buttons can be collapsed and restored below the board, including fullscreen.
+The game surface handles native gestures without taking over page scrolling
+outside the frame. Gestures remain opt-in in the game's Touch settings.
+Each acknowledged record refreshes the Commons history at most once.
 
 Native Practice sends no ranked result. The standalone hosted coach and
 Battle Practice are still available on packages that carry their verified
