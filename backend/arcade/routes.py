@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import current_user
 from commons_roles import user_role
-from .package import Package
+from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, Store
 from .package_store import PackageStore, MAX_UPLOAD, summary
 from .origin import player_origin
@@ -139,13 +139,36 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
                                       controls.binding_for(profile["settings"], game_id))}
 
 
+SHELL_PRACTICE = "shell-practice"
+
+
+def shell_mode(bundle: Package, game_id: str) -> str | None:
+    if game_id not in SHELL_MODES and game_id != SHELL_PRACTICE:
+        return None
+    if getattr(bundle, "shell", None) is None:
+        return None
+    return "practice" if game_id == SHELL_PRACTICE else game_id
+
+
+def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> dict:
+    trusted, origin = playback(bundle)
+    game = {"entry": bundle.shell.entry, "title": "Blocks and Friends", "callbacks": {}}
+    # Keep the existing pad bindings, but the shell owns physical keys and FPS.
+    payload = launch_payload(bundle, mode, game, 0, session, profile, trusted, origin)
+    return {**payload, "game": wire.SHELL, "shell_mode": mode,
+            "input": {**payload["input"], "keys": {}}}
+
+
 @router.post("/sessions")
 def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
     game_id = (choice or LaunchRequest()).game
     if game_id in practice.MODES:
         raise HTTPException(400, "Practice runs are not recorded")
-    if game_id == wire.SHELL:
-        # This reserved capability is issued only by a verified shell launcher.
+    if mode := shell_mode(bundle, game_id):
+        profile = state.profile(str(user.id))
+        session = state.launch(str(user.id), wire.SHELL, bundle.digest)
+        return shell_payload(bundle, mode, session, profile)
+    if game_id in {wire.SHELL, SHELL_PRACTICE}:
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
     profile = state.profile(str(user.id))
@@ -158,8 +181,11 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
 
 
 def catalog_games(bundle: Package, guests: bool = False) -> list[dict]:
-    games = [game for game in summary(bundle) if game["id"] not in practice.MODES and game["id"] != wire.SHELL
+    games = [game for game in summary(bundle) if game["id"] not in {*practice.MODES, wire.SHELL, SHELL_PRACTICE}
              and (not guests or game["id"] in wire.INITS)]
+    if getattr(bundle, "shell", None) is not None:
+        games = [{**game, "shell": True} if game["id"] in SHELL_MODES else game for game in games]
+        games.append({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True})
     if bundle.practice_player:
         for mode, (game_id, title) in practice.MODES.items():
             game = practice.movie(bundle, game_id)
@@ -178,6 +204,9 @@ def guest_catalog(request: Request):
 @router.post("/guest/sessions")
 def launch_guest(choice: LaunchRequest, bundle=Depends(package)):
     game_id = choice.game
+    if mode := shell_mode(bundle, game_id):
+        session = guest.launch(wire.SHELL, bundle.digest)
+        return shell_payload(bundle, mode, session, {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML})
     if game_id in practice.MODES:
         protocol_game, title = practice.MODES[game_id]
         movie = practice.movie(bundle, protocol_game)
@@ -282,11 +311,13 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
         if is_guest and session["game"] in practice.MODES:
             # An unranked launch speaks its movie's protocol, with no account writes.
             session = {**session, "game": practice.MODES[session["game"]][0]}
+        shell_run = None
         if session.get("game") == wire.SHELL:
-            products = bundle.manifest.get("shell_products")
-            if not bundle.trusted or not isinstance(products, dict) or not products:
+            if bundle.shell is None:
                 raise ValueError("Shell mode is not available in this package")
-            reply = wire.handle_shell(root, session, None if is_guest else state, key, products)
+            if root.tag in wire.RECORDS.values():
+                shell_run = root.findtext("GameToken")
+            reply = wire.handle_shell(root, session, None if is_guest else state, key, bundle.shell.products)
         else:
             reply = wire.handle(root, session, None if is_guest else state, key)
     except (ValueError, UnicodeError, IndexError, wire.ET.ParseError):
@@ -294,6 +325,8 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
     headers = {"Cache-Control": "no-store"}
     if root.tag in wire.RECORDS.values():
         headers["X-Arcade-Run"] = "finished"
+        if shell_run:
+            headers["X-Arcade-Run-Id"] = shell_run
     return Response(reply, media_type="text/xml", headers=headers)
 
 def frame_parents(request: Request) -> list[str]:

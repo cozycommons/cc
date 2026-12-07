@@ -544,3 +544,34 @@ def test_generic_completion_cannot_write_a_shell_run():
     assert ET.fromstring(wire.handle_shell(ET.Element("GameCompletedRQ"),
                                            {"game": wire.SHELL}, object(), b"synthetic-key",
                                            {"1": "sprint"})).findtext("Success") == "true"
+
+
+def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path):
+    from arcade.package_store import unpack
+    from arcade.routes import catalog_games
+    from tests.test_arcade_package import package_bytes
+
+    shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
+    bundle = unpack(package_bytes(games=["sprint", "marathon", "battle"], shell=shell), tmp_path)
+    app = FastAPI()
+    state = Profiles()
+    app.dependency_overrides.update({current_user: lambda: SimpleNamespace(id="alice"),
+                                     package: lambda: bundle, store: lambda: state})
+    app.include_router(router, prefix="/arcade")
+    client = TestClient(app)
+    assert {"sprint", "marathon", "battle", "shell-practice"} == {
+        item["id"] for item in catalog_games(bundle, guests=True) if item["shell"]}
+    for path in ("sessions", "guest/sessions"):
+        for card, mode in (("marathon", "marathon"), ("battle", "battle"), ("shell-practice", "practice")):
+            response = client.post("/arcade/" + path, json={"game": card})
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["entry"] == shell["entry"]
+            assert payload["shell_mode"] == mode and payload["game"] == wire.SHELL
+            assert payload["frame_rate"] == 0 and payload["input"]["keys"] == {}
+            assert payload["root"] == "/arcade/v/" + bundle.digest
+            if path == "sessions":
+                assert state.game == wire.SHELL
+            else:
+                assert guest.session(wire.decrypt(payload["session"], b"test-package-key"))["game"] == wire.SHELL
+        assert client.post("/arcade/" + path, json={"game": wire.SHELL}).status_code == 404

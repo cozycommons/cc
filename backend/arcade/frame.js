@@ -122,8 +122,8 @@ const bindInput = ({targets, keys, buttons}) => {
 const finish = () => {if (!finished) {finished = true; send('arcade-result');}};
 // The player runtime belongs to the package version, so it loads only once the
 // launch names that version, never from whatever version is active.
-function loadPlayer(src, pinnedPractice) {
-  if (!pinnedPractice) {
+function loadPlayer(src, pinnedSource) {
+  if (!pinnedSource) {
     const existing = window.RufflePlayer?.newest?.();
     if (existing) return Promise.resolve(existing);
   }
@@ -132,8 +132,8 @@ function loadPlayer(src, pinnedPractice) {
     script.src = src;
     script.onload = () => {
       // Ruffle's extension can win newest() even after our script loads. Only
-      // the package's self-hosted source includes the verified no-eval bridge.
-      const source = pinnedPractice ? window.RufflePlayer?.sources?.local : window.RufflePlayer?.newest?.();
+      // the package's self-hosted source is the build the launch was tested with.
+      const source = pinnedSource ? window.RufflePlayer?.sources?.local : window.RufflePlayer?.newest?.();
       if (source) resolve(source);
       else reject(new Error('Ruffle did not register a player'));
     };
@@ -221,20 +221,32 @@ addEventListener('message', async event => {
   started = true; commons = event.origin;
   const {launch, settings} = event.data;
   try {
-    const enableTouch = bindInput(launch.input);
+    const shelled = launch.trusted === true && launch.game === 'blocks-shell';
+    const enableTouch = bindInput(shelled ? {...launch.input, keys: {}} : launch.input);
     // The launch names the pinned package version; its runtime, assets and game API live under it.
     const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
     const practicing = launch.trusted === true && launch.game === 'practice';
     const battlePractice = launch.trusted === true && launch.game === 'battle-practice';
     const pinnedPractice = practicing || battlePractice;
-    const runtime = await loadPlayer(base + '/player/' + (pinnedPractice ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice);
+    const runtime = await loadPlayer(base + '/player/' + (pinnedPractice ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled);
     const player = runtime.createPlayer();
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
     // Observe the successful record acknowledgement without reading protocol bodies.
     const fetch = window.fetch.bind(window);
+    const recorded = new Set();
     window.fetch = async (...args) => {
       const response = await fetch(...args);
-      if (response.ok && response.url === base + '/compat/api' && response.headers.get('X-Arcade-Run') === 'finished') finish();
+      if (response.ok && response.url === base + '/compat/api' && response.headers.get('X-Arcade-Run') === 'finished') {
+        if (!shelled) finish();
+        else {
+          const run = response.headers.get('X-Arcade-Run-Id');
+          if (run && !recorded.has(run)) {
+            // No finished latch in the shell: it can Retry or change mode.
+            recorded.add(run);
+            send('arcade-result', {run});
+          }
+        }
+      }
       return response;
     };
     const rules = Object.entries(launch.origins).map(([origin, alias]) => [
@@ -250,7 +262,7 @@ addEventListener('message', async event => {
     const trusted = launch.trusted === true;
     player.config = {publicPath: base + '/player/', autoplay: 'on', splashScreen: false,
       contextMenu: 'off', openUrlMode: 'deny', urlRewriteRules: rules,
-      ...(launch.frame_rate ? {frameRate: launch.frame_rate} : {}),
+      ...(!shelled && launch.frame_rate ? {frameRate: launch.frame_rate} : {}),
       allowScriptAccess: trusted, allowNetworking: trusted ? 'all' : 'internal',
       unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0};
     // Names are imported from the legacy page into the private package.
@@ -266,7 +278,8 @@ addEventListener('message', async event => {
     await player.ruffle().load({url: base + '/assets/' + launch.entry,
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
-      parameters: {sessionId: launch.session, sessionToken: '', loginId: '1',
+      parameters: {...(shelled ? {startMode: launch.shell_mode} : {}),
+        sessionId: launch.session, sessionToken: '', loginId: '1',
         startParam: 'play', isForceLogin: 'true', isDemo: '', ip: '', externalId: launch.session,
         channelId: '0', timestamp: '0', numGamesToPlayAd: '0', isPrerollEnabled: 'false',
         isAnalyticsEnabled: 'false', apiUrl: base + '/compat/api', showChallenge: '0',

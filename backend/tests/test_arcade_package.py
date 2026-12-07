@@ -47,7 +47,7 @@ def test_importer_copies_overrides_and_records_timing_support(tmp_path, use_over
     assert (destination / "files" / stored).read_bytes() == (
         b"timing corrected movie" if use_override else b"original movie")
 
-def package_bytes(*, bad_path=False, movie=b"game", games=None, api_hosts=None, version=3):
+def package_bytes(*, bad_path=False, movie=b"game", games=None, api_hosts=None, version=3, shell=None, trusted=True):
     """A synthetic package. With `games`, a version 3 manifest listing those game ids."""
     import io
     import tarfile
@@ -61,11 +61,18 @@ def package_bytes(*, bad_path=False, movie=b"game", games=None, api_hosts=None, 
     else:
         manifest.update({"version": version, "games": {game: {"title": game.title(), "entry": "main/movie.swf",
                                                          "frame_rates": [0, 60], "callbacks": {}} for game in games}})
+    files = [("player/ruffle.js", b"player"), ("files/" + digest, movie)]
+    if shell is not None:
+        shell_movie = b"shell"
+        shell_digest = hashlib.sha256(shell_movie).hexdigest()
+        manifest["assets"]["main/shell.swf"] = {"file": shell_digest, "content_type": "application/x-shockwave-flash"}
+        manifest["shell"] = shell
+        files.append(("files/" + shell_digest, shell_movie))
+    if not trusted:
+        manifest["trusted"] = False
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for name, content in [("manifest.json", json.dumps(manifest).encode()),
-                              ("player/ruffle.js",b"player"),
-                              ("files/"+digest,movie)]:
+        for name, content in [("manifest.json", json.dumps(manifest).encode()), *files]:
             info = tarfile.TarInfo("../../escaped" if bad_path else name)
             info.size = len(content)
             archive.addfile(info, io.BytesIO(content))
@@ -184,3 +191,23 @@ def test_failed_download_releases_the_digest():
     with pytest.raises(OSError, match="offline"):
         store.version(store.active)
     assert store.loading == {}
+
+
+@pytest.mark.parametrize("overrides, trusted, error", [
+    ({}, True, None),
+    ({"entry": "main/movie.swf"}, True, "separate"),
+    ({"entry": "main/missing.swf"}, True, "Missing Blocks shell movie"),
+    ({"products": {"99": "sprint"}}, True, "Invalid Blocks shell mode mapping"),
+    ({}, False, "trusted package"),
+])
+def test_only_explicit_validated_shell_packages_launch_sibling_modes(tmp_path, overrides, trusted, error):
+    from arcade.package_store import unpack
+    shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}, **overrides}
+    archive = package_bytes(games=["sprint", "marathon", "battle"], shell=shell, trusted=trusted)
+    if error:
+        with pytest.raises(ValueError, match=error):
+            unpack(archive, tmp_path / "cache")
+    else:
+        bundle = unpack(archive, tmp_path / "cache")
+        assert bundle.shell.entry == shell["entry"]
+        assert bundle.shell.products == shell["products"]
