@@ -122,11 +122,25 @@ const bindInput = ({targets, keys, buttons}) => {
 const finish = () => {if (!finished) {finished = true; send('arcade-result');}};
 // The player runtime belongs to the package version, so it loads only once the
 // launch names that version, never from whatever version is active.
-const loadPlayer = src => window.RufflePlayer?.newest ? Promise.resolve() : new Promise((resolve, reject) => {
-  const script = document.createElement('script');
-  script.src = src; script.onload = resolve; script.onerror = reject;
-  document.head.append(script);
-});
+function loadPlayer(src, pinnedPractice) {
+  if (!pinnedPractice) {
+    const existing = window.RufflePlayer?.newest?.();
+    if (existing) return Promise.resolve(existing);
+  }
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = () => {
+      // Ruffle's extension can win newest() even after our script loads. Only
+      // the package's self-hosted source includes the verified no-eval bridge.
+      const source = pinnedPractice ? window.RufflePlayer?.sources?.local : window.RufflePlayer?.newest?.();
+      if (source) resolve(source);
+      else reject(new Error('Ruffle did not register a player'));
+    };
+    script.onerror = reject;
+    document.head.append(script);
+  });
+}
 // This entry point is called only by the pinned, no-eval Practice player.
 function bindPractice(player) {
   let serial = 0;
@@ -212,8 +226,9 @@ addEventListener('message', async event => {
     const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
     const practicing = launch.trusted === true && launch.game === 'practice';
     const battlePractice = launch.trusted === true && launch.game === 'battle-practice';
-    await loadPlayer(base + '/player/' + (practicing || battlePractice ? 'ruffle-practice-v1.js' : 'ruffle.js'));
-    const player = window.RufflePlayer.newest().createPlayer();
+    const pinnedPractice = practicing || battlePractice;
+    const runtime = await loadPlayer(base + '/player/' + (pinnedPractice ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice);
+    const player = runtime.createPlayer();
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
     // Observe the successful record acknowledgement without reading protocol bodies.
     const fetch = window.fetch.bind(window);
