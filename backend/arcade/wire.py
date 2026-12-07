@@ -1,6 +1,7 @@
 """Private movie protocol adapter. Commons APIs use ordinary JSON."""
 import base64
 from urllib.parse import unquote
+from uuid import UUID, uuid4
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
@@ -28,6 +29,9 @@ METRICS = {"Score": "score", "TimeInMS": "elapsed_ms", "LinesCleared": "lines",
 OUTCOMES = {"WonGame": "won", "WonByKO": "won_by_ko", "TiedGame": "tied"}
 # Battle's standing for a player with no saved Battle: rank 1, two stars.
 FIRST_BATTLE = {"rank": 1, "half_stars": 4}
+SHELL = "blocks-shell"
+NATIVE_SETTINGS = {"DasMs": range(0, 301, 20), "ArrMs": range(0, 101, 20),
+                   "Sdf": range(41), "FrameRate": (0, 60, 100, 144, 240)}
 
 def encrypt(text: str, key: bytes) -> str:
     padder = PKCS7(64).padder()
@@ -103,7 +107,59 @@ def standing(game: str, row: dict | None) -> str:
         return f"<BestScore>{row.get('best_score') or 0}</BestScore><BestLevel>{row.get('best_level') or 0}</BestLevel>"
     return f"<HalfStars>4</HalfStars><Rank>1</Rank><BestTime>{row.get('best_time_ms') or 0}</BestTime>"
 
-def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str = "PLAYER") -> str:
+def native_settings(saved: ET.Element, previous: str, shell: bool) -> None:
+    """A legacy movie's settings save must not erase settings it cannot edit."""
+    existing = None if shell else parse_xml(previous)
+    for name, allowed in NATIVE_SETTINGS.items():
+        elements = saved.findall(name)
+        if shell:
+            if not elements:
+                continue
+            value = elements[0].text or ""
+            if (len(elements) != 1 or len(elements[0]) or not value.isascii() or not value.isdecimal()
+                    or len(value) > 3 or int(value) not in allowed):
+                raise ValueError("Unsupported native game setting")
+        else:
+            for element in elements:
+                saved.remove(element)
+            if (value := existing.findtext(name)) is not None:
+                ET.SubElement(saved, name).text = value
+
+
+def handle_shell(root: ET.Element, session: dict, store, key: bytes, products: dict) -> str:
+    """Use the private package's product mapping for starts, not the launch card."""
+    command = root.tag
+    if command in {"LoginOpenWebRQ", "UpdateUserOpenWebSettingsRQ"}:
+        return handle(root, {**session, "game": "sprint"}, store, key, shell_settings=True)
+    if command == "GameCompletedRQ":
+        # This legacy notice does not identify a run. Only the scored record can
+        # complete a shell run, especially if Retry has already started another.
+        return response(command)
+    if command == "GameStartRQ":
+        game = products.get(root.findtext("ProductId"))
+        if not isinstance(game, str) or game not in INITS:
+            raise ValueError("Unknown shell mode")
+        run_id = store.start_shell_run(session, game) if store is not None else str(uuid4())
+        return response(command, f"<GameToken>{run_id}</GameToken><Points>0</Points><Rubies>0</Rubies>")
+    if game := next((mode for mode, init in INITS.items() if init == command), None):
+        if game not in products.values():
+            raise ValueError("Unknown shell mode")
+        return handle(root, {**session, "game": game}, store, key)
+    if game := next((mode for mode, record in RECORDS.items() if record == command), None):
+        if game not in products.values():
+            raise ValueError("Unknown shell mode")
+        value = root.findtext("GameToken", "")
+        if len(value) != 36 or str(UUID(value)) != value:
+            raise ValueError("Missing shell run identity")
+        if store is not None:
+            metrics, record = metrics_and_record(root)
+            store.save_shell_record(session, value, game, metrics, record)
+        return response(command)
+    raise ValueError("Unsupported shell game operation")
+
+
+def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str = "PLAYER",
+           *, shell_settings: bool = False) -> str:
     command = root.tag
     # A guest movie sees the same protocol, but never opens or writes a Commons profile.
     user_id = session["user_id"] if store is not None else None
@@ -142,6 +198,7 @@ def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str
             raise ValueError("Unsupported handling level")
         values["das_ms"] = DAS[das_id - 9000]
         values["arr_ms"] = ARR[arr_id - 9006]
+        native_settings(saved, profile["legacy_settings"], shell_settings)
         if store is not None:
             store.save_profile(user_id, values, ET.tostring(saved, encoding="unicode"))
         body = ""
