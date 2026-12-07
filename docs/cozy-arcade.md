@@ -153,6 +153,30 @@ only the Practice hooks for that mode. The stock player, all scored modes, and t
 player frame CSP stay unchanged. To support another build, verify the
 event, overlay or opponent input loop for each Practice mode before updating the recognized hashes.
 
+### Browser regression check
+
+Run this after changes to the Practice frame, Ruffle bridge, or coach rendering.
+It builds the production frontend, starts the real guest routes on loopback
+without a database, and opens Sprint Practice with stock Ruffle registered
+first, the way a browser extension can take precedence. It checks both numbered
+suggestions and the actual board pixels before and after drawing them. A movie
+that plays but never receives hints fails the check.
+
+```sh
+# From the repository root. Use your existing backend venv and frontend npm ci.
+ARCADE_PACKAGE_PATH=/path/to/unpacked-package \
+ARCADE_QA_MODULES=/path/to/playwright-project/package.json \
+node frontend/e2e/arcade-practice.mjs
+```
+
+The Playwright project needs Chromium installed. Optionally set
+`ARCADE_QA_CHROMIUM` to an existing Chromium executable or `ARCADE_QA_PYTHON`
+to a different backend Python environment. The run uses software rendering,
+blocks non-loopback requests, and cleans up its build and server. The private
+game package is required locally and never checked in or used by public CI.
+The ordinary frontend tests still cover selection of the pinned runtime
+without needing a private package.
+
 ## Player origin
 
 Uploaded movies will run ActionScript that nobody at Commons reviewed. Ruffle
