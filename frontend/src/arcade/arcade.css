@@ -18,7 +18,11 @@
 .arcade-home{color:var(--muted);font-size:.85rem;text-decoration:none}
 .arcade-home:hover{color:var(--text)}
 .arcade-bar h1{font-size:1rem;font-weight:900;letter-spacing:.18em;text-transform:uppercase}
-.arcade-panel-toggle{margin-left:auto}
+.arcade-account{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-left:auto;padding:0 10px;
+  border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);font-size:.85rem;
+  font-weight:650;text-decoration:none}
+.arcade-account:hover{border-color:var(--accent)}
+.arcade-account:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .arcade .arcade-panel-toggle[aria-expanded=true]{border-color:var(--accent)}
 
 .arcade-error{margin:16px 24px 0;padding:10px 14px;border:1px solid #ff557466;border-radius:8px;background:#2a1019;color:#ffc4cf}
@@ -64,6 +68,7 @@
 .arcade .arcade-check{flex-direction:row;align-items:center;align-self:end;padding-bottom:10px}
 .arcade-check input{width:18px;height:18px;accent-color:var(--accent)}
 .arcade-note{margin:0;color:var(--muted);font-size:.85rem}
+.arcade-note a{color:var(--text);text-underline-offset:.2em}
 .arcade-drawer-foot{display:flex;align-items:center;gap:12px}
 .arcade-drawer-foot [role=status]{color:var(--accent);font-weight:700}
 .arcade .arcade-save{--rim:#ba7348;border:0;background:#ffd777;color:#211937;font-weight:800}

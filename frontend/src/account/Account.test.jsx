@@ -31,6 +31,7 @@ it('asks signed-out visitors to sign in', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Continue with Google' }));
   expect(mocked.signIn).toHaveBeenCalled();
   expect(mocked.request).not.toHaveBeenCalled();
+  expect(screen.getByRole('link', { name: 'Play Arcade as a guest' })).toHaveAttribute('href', '/arcade');
 });
 
 it('renames the Commons profile and shows it in the header', async () => {
@@ -42,6 +43,7 @@ it('renames the Commons profile and shows it in the header', async () => {
   await waitFor(() => expect(mocked.shown).toHaveBeenCalledWith(expect.objectContaining({ display_name: 'Sam H' })));
   expect(mocked.request).toHaveBeenCalledWith('/profile', { method: 'PATCH', body: { display_name: 'Sam H' } });
   expect(await screen.findByRole('button', { name: 'Edit name' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Arcade' })).toHaveAttribute('href', '/arcade');
 });
 
 it('lists connected agents and disconnects one after confirming', async () => {

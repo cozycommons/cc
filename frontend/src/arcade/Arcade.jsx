@@ -1,6 +1,8 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
+import {sessionProfile, useCommonsIdentity} from '../components/commonsIdentity';
+import PlayerAvatar from '../dice/components/PlayerAvatar';
 import Controls from './Controls';
 import ModeLobby from './ModeLobby';
 import TouchControls from './TouchControls';
@@ -31,6 +33,7 @@ function savedFocus() {
 
 export default function Arcade() {
   const {supabase} = useSupabase();
+  const {profile} = useCommonsIdentity();
   const [session, setSession] = useState(undefined);
   const owner = useRef(undefined);
   const guest = session === null;
@@ -106,8 +109,10 @@ export default function Arcade() {
   }
   useEffect(() => {
     let cancelled = false;
-    const receiveSession = value => {
+    const receiveSession = authSession => {
       if (cancelled) return;
+      // A Dice guest is anonymous and cannot use the Commons account endpoints.
+      const value = authSession?.user?.is_anonymous ? null : authSession;
       const nextOwner = value?.user.id ?? null;
       if (owner.current !== nextOwner) {
         owner.current = nextOwner;
@@ -246,13 +251,6 @@ export default function Arcade() {
     } catch (err) {if (owner.current === launchOwner) setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
   }
-  async function signIn() {
-    setError('');
-    try {
-      const {error: failure} = await supabase.auth.signInWithOAuth({provider: 'google', options: {redirectTo: location.href}});
-      if (failure) throw failure;
-    } catch (err) {setError(err.message);}
-  }
   async function save() {
     setError('');
     try {await request('profile', 'PUT', settings); setSaved(true);}
@@ -301,6 +299,7 @@ export default function Arcade() {
   const modes = bundle?.games?.length ? bundle.games : current ? [current] : [];
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
   const showPad = touch && touchAvailable && inputReady && !finished;
+  const playerProfile = session && (profile?.user_id === session.user.id ? profile : sessionProfile(session.user));
   const runHistory = <section className="arcade-runs" aria-labelledby="arcade-runs-title">
             <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
               <button onClick={() => request(historyPath).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button></div>
@@ -315,6 +314,10 @@ export default function Arcade() {
       <h1>Arcade</h1>
       {launch && <button onClick={returnToModes} disabled={launching}>← Modes</button>}
       {!shell && !unranked && session && settings && <button ref={panelButton} className="arcade-panel-toggle" aria-expanded={panel} aria-controls="arcade-settings" onClick={() => setPanel(open => !open)}>Settings</button>}
+      {playerProfile ? <a className="arcade-account" href="/account">
+        <PlayerAvatar profile={playerProfile} size={24} linkToProfile={false} />
+        Your profile
+      </a> : guest && supabase && <a className="arcade-account" href="/account">Sign in</a>}
     </header>
     {error && <p className="arcade-error" role="alert">{error}</p>}
     {session === undefined || (guest ? !bundle && !error : !settings && !error) ?
@@ -331,10 +334,9 @@ export default function Arcade() {
             <p className="arcade-note">{OPPONENTS[opponent].description} Unranked.</p>
           </div>}
           {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
-          {guest && !unranked && <>
-            <p className="arcade-note">Guest runs aren’t saved.</p>
-            {supabase && <button onClick={signIn}>Sign in to save runs and settings</button>}
-          </>}
+          {guest && !unranked && <p className="arcade-note">Guest runs aren’t saved.
+            {supabase && <> <a href="/account">Sign in</a> to save runs and settings.</>}
+          </p>}
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
         </ModeLobby>{!ephemeral && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={touch && touchAvailable || undefined}>
