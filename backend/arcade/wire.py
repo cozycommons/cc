@@ -34,6 +34,10 @@ NATIVE_SETTINGS = {"DasMs": range(0, 301, 20), "ArrMs": range(0, 101, 20),
                    "Sdf": range(41), "FrameRate": (0, 60, 100, 144, 240)}
 # The movie compares this millisecond timestamp with its browser copy.
 SAVED_AT = "SavedAt"
+# Avatar tiles are images/avatars/<n>.gif in the private package. 0.gif is the
+# guest tile; a signed-in player who has not chosen one gets DEFAULT_AVATAR.
+GUEST_AVATAR = "0.gif"
+DEFAULT_AVATAR = "1.gif"
 
 def encrypt(text: str, key: bytes) -> str:
     padder = PKCS7(64).padder()
@@ -161,8 +165,7 @@ def handle_shell(root: ET.Element, session: dict, store, key: bytes, products: d
     raise ValueError("Unsupported shell game operation")
 
 
-def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str = "PLAYER",
-           *, shell_settings: bool = False) -> str:
+def handle(root: ET.Element, session: dict, store, key: bytes, *, shell_settings: bool = False) -> str:
     command = root.tag
     # A guest movie sees the same protocol, but never opens or writes a Commons profile.
     user_id = session["user_id"] if store is not None else None
@@ -175,10 +178,15 @@ def handle(root: ET.Element, session: dict, store, key: bytes, display_name: str
         profile = store.profile(user_id) if store is not None else {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}
     if command == "LoginOpenWebRQ":
         settings = set_handling(profile["legacy_settings"], profile["settings"])
+        if store is None:
+            name, avatar = "GUEST", GUEST_AVATAR
+        else:
+            name = store.display_name(user_id) or "PLAYER"
+            avatar = profile.get("avatar") or DEFAULT_AVATAR
         # The movie's identity is local to this launch, never a Commons account id.
         body = (f'<SessionKey>{escape(root.findtext("SessionId", ""))}</SessionKey>'
-                f'<UserOpenWebId>1</UserOpenWebId><UserName>{escape(display_name if store is not None else "GUEST")}</UserName>'
-                f'<AvatarURL>0.gif</AvatarURL><Settings>{settings}</Settings>')
+                f'<UserOpenWebId>1</UserOpenWebId><UserName>{escape(name)}</UserName>'
+                f'<AvatarURL>{escape(avatar)}</AvatarURL><Settings>{settings}</Settings>')
     elif command in INITS.values():
         if command != INITS[game]:
             raise ValueError("Game mode does not match its launch")

@@ -27,7 +27,7 @@ class Store:
 
     def profile(self, user_id: str) -> dict:
         def read():
-            return (self.client.table("arcade_profiles").select("settings,legacy_settings")
+            return (self.client.table("arcade_profiles").select("settings,legacy_settings,avatar")
                     .eq("user_id", user_id).limit(1).execute().data)
         rows = read()
         if not rows:
@@ -38,7 +38,15 @@ class Store:
                     raise
             rows = read()
         row = rows[0]
-        return {"settings": upgrade({**DEFAULTS, **row["settings"]}), "legacy_settings": row["legacy_settings"]}
+        # `avatar` is the movie's tile (NULL until the player picks one).
+        return {"settings": upgrade({**DEFAULTS, **row["settings"]}), "legacy_settings": row["legacy_settings"],
+                "avatar": row["avatar"]}
+
+    def display_name(self, user_id: str) -> str | None:
+        """The Commons profile name, the one players edit on their profile page."""
+        rows = (self.client.table("commons_profiles").select("display_name")
+                .eq("user_id", user_id).limit(1).execute().data)
+        return rows[0]["display_name"] if rows else None
 
     def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None):
         self.profile(user_id)
