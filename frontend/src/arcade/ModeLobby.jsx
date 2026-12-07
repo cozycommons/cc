@@ -1,40 +1,122 @@
 import React from 'react';
+import {Link} from 'react-router-dom';
 import ModeArt from './ModeArt';
 
 const MODES = {
-  sprint: {title: 'Sprint', label: '01 / TIME ATTACK', description: 'Clear 40 lines. Chase your fastest finish.'},
-  marathon: {title: 'Marathon', label: '02 / ENDURANCE', description: 'Build a high score as the pace climbs.'},
-  'battle-practice': {title: 'Battle Practice', label: '05 / CLASSIC CPU', description: 'Spar with distinct opponents. Solid garbage.'},
-  'shell-practice': {title: 'Practice in Blocks', label: 'UNRANKED', description: 'Open the in-game drills and solo practice.'},
-  practice: {title: 'Practice', label: '04 / COACHED', description: 'Play unranked with live placement hints.'},
-  battle: {title: 'Battle', label: '03 / VS CPU', description: 'Outlast the built-in opponent.'},
+  sprint: {group: 'Solo', description: 'Clear 40 lines as fast as you can.'},
+  marathon: {group: 'Solo', description: 'Build a high score as the pace climbs.'},
+  battle: {group: 'Versus CPU', description: 'Outlast the built-in opponent.'},
+  'battle-practice': {group: 'Versus CPU', description: 'Spar with distinct bots and solid garbage.'},
+  'shell-practice': {group: 'Practice', description: 'Play the in-game drills and free play.'},
+  practice: {group: 'Practice', description: 'Get live hints from the hosted coach.'},
 };
-export default function ModeLobby({games, selected, onSelect, children}) {
-  return <section className="arcade-lobby" aria-label="Choose a mode">
-    <div className="arcade-lobby-intro">
-      <p className="arcade-kicker">COZY COMMONS / GAME ROOM</p>
-      <h2>Pick your game.</h2>
-      <p>Fast blocks, big stacks, one more round.</p>
-    </div>
-    <div className="arcade-mode-grid" aria-label="Games" data-four={games.length === 4 || undefined}>
-      {games.map(game => {
-        const mode = MODES[game.id];
-        const chosen = game.id === selected;
-        return <button type="button" className="arcade-mode-card" data-mode={game.id} key={game.id}
-          aria-label={game.title} aria-pressed={chosen} onClick={() => onSelect(game.id)}>
-          <span className="arcade-illustration"><ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id}/></span>
-          <span className="arcade-card-body">
-            <span className="arcade-card-top">
-              <span className="arcade-card-kicker">{mode?.label || 'ARCADE'}</span>
-              {/* A shape cue beside the gold border; aria-pressed already announces it. */}
-              {chosen && <span className="arcade-card-tag" aria-hidden="true">Selected</span>}
-            </span>
-            <strong>{game.title}</strong>
-            {mode && <span>{mode.description}</span>}
-          </span>
-        </button>;
+
+const GROUPS = ['Solo', 'Versus CPU', 'Practice', 'More games'];
+
+function modeLink(id) {
+  return '/arcade?game=' + encodeURIComponent(id);
+}
+
+function SprintBoard() {
+  const pieces = [
+    [0, 11, '#33d7fe'], [1, 11, '#33d7fe'], [2, 11, '#33d7fe'], [3, 11, '#33d7fe'],
+    [4, 11, '#ffd65d'], [5, 11, '#ffd65d'], [4, 10, '#ffd65d'], [5, 10, '#ffd65d'],
+    [6, 11, '#8ee64f'], [7, 11, '#8ee64f'], [8, 11, '#468fff'], [9, 11, '#468fff'],
+    [7, 10, '#8ee64f'], [8, 10, '#8ee64f'], [9, 10, '#468fff'], [9, 9, '#468fff'],
+    [3, 5, '#d280f4'], [4, 5, '#d280f4'], [5, 5, '#d280f4'], [4, 4, '#d280f4'],
+  ];
+  return <svg className="portal-board-art" viewBox="0 0 160 144" width="240" height="216" aria-hidden="true">
+    <rect x="25" y="9" width="108" height="127" rx="12" fill="#102b45" />
+    <rect x="29" y="13" width="100" height="119" rx="9" fill="#f5fbff" />
+    <rect x="40" y="19" width="80" height="105" rx="3" fill="#132536" />
+    <path d="M48 24v96m8-96v96m8-96v96m8-96v96m8-96v96m8-96v96m8-96v96m8-96v96m8-96v96M40 32h80m-80 8h80m-80 8h80m-80 8h80m-80 8h80m-80 8h80m-80 8h80m-80 8h80m-80 8h80m-80 8h80m-80 8h80" stroke="#294157" fill="none" />
+    <rect x="5" y="29" width="30" height="29" rx="5" fill="#0d2c4a" stroke="#f3faff" strokeWidth="2" />
+    <path d="M11 40h16v5H11zm5-5h6v5h-6z" fill="#fc885c" />
+    <rect x="124" y="29" width="30" height="62" rx="5" fill="#0d2c4a" stroke="#f3faff" strokeWidth="2" />
+    <path d="M131 41h16v5h-16zm0 15h10v10h-10zm0 23h10v5h-10zm6-5h10v5h-10z" fill="#a6f380" />
+    {pieces.map(([x,y,color]) => <g key={x + ',' + y} transform={'translate(' + (40+x*8) + ' ' + (24+y*8) + ')'} shapeRendering="crispEdges">
+      <rect width="7.5" height="7.5" fill={color} />
+      <path d="M1 7V1h6" stroke="#fff" strokeOpacity=".65" fill="none" />
+    </g>)}
+  </svg>;
+}
+
+function GameShelf({games, selected}) {
+  // Order and availability come from the catalog. Labels should describe how
+  // a mode actually plays, so a CPU opponent never looks like a live room.
+  return <section className="portal-shelf" aria-labelledby="portal-games">
+    <h2 id="portal-games">Game List</h2>
+    <div className="portal-groups">
+      {GROUPS.map(group => {
+        const entries = games.filter(game => (MODES[game.id]?.group ?? 'More games') === group);
+        return entries.length > 0 && <section key={group} className="portal-group" aria-label={group}>
+          <h3>{group}</h3>
+          <ul>
+            {entries.map(game => <li key={game.id}>
+              <Link className="portal-card" to={modeLink(game.id)} data-mode={game.id}
+                aria-current={selected === game.id ? 'page' : undefined} aria-label={game.title}>
+                <span className="portal-tile">
+                  <strong>{game.title}</strong>
+                  <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} transparent />
+                  {MODES[game.id] && <span>{MODES[game.id].description}</span>}
+                </span>
+                <span className="portal-card-link">Play {game.title}</span>
+              </Link>
+            </li>)}
+          </ul>
+        </section>;
       })}
     </div>
-    <div className="arcade-lobby-action">{children}</div>
   </section>;
+}
+
+export default function ModeLobby({games, featured, detail, guest, photo, canSignIn, recentBest, children}) {
+  const game = detail || featured;
+  const sprint = game?.id === 'sprint';
+  return <div className="arcade-portal">
+    {detail && <p className="portal-crumb"><Link to="/arcade">Game List</Link> / {detail.title}</p>}
+    <div className="portal-columns">
+      <section className="portal-feature" data-mode={game?.id} aria-label={detail ? detail.title : 'Featured game'}>
+        {sprint ? <SprintBoard /> : game && <div className="portal-feature-art">
+          <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} transparent />
+        </div>}
+        <div className="portal-feature-copy">
+          <p className="portal-eyebrow">{detail ? 'Blocks & Friends' : 'Featured Game'}</p>
+          <h2>{game?.title ?? 'Game List'}</h2>
+          {MODES[game?.id] && <p>{MODES[game.id].description}</p>}
+          <div className="portal-play">{children}</div>
+          {!detail && sprint && <Link className="portal-details" to={modeLink('sprint')}>About Sprint</Link>}
+        </div>
+      </section>
+      <aside className="portal-rail">
+        <section className="portal-panel" aria-labelledby="portal-player">
+          <h2 id="portal-player">Player Card</h2>
+          <div className="portal-panel-body">
+            <div className="portal-identity">
+              {photo ? <img src={photo} width="32" height="32" alt="" /> : <span className="portal-player-pip" aria-hidden="true">◆</span>}
+              <strong>{guest ? 'Welcome, guest' : 'Welcome back'}</strong>
+            </div>
+            {guest ? <p>{canSignIn && <><a href="/account">Sign in</a> to save your scores. </>}Guest runs aren't saved.</p> :
+              <p><a href="/account">Edit profile</a> · Your runs and settings are saved.</p>}
+            {!guest && (!detail || sprint) && <div className="portal-best">
+              <strong>Best recent Sprint</strong>
+              <span>{recentBest == null ? 'No 40-line finishes yet.' : (recentBest / 1000).toFixed(2) + ' s'}</span>
+            </div>}
+          </div>
+        </section>
+        {detail && sprint && <section className="portal-panel" aria-labelledby="portal-controls">
+          <h2 id="portal-controls">Controls</h2>
+          <div className="portal-panel-body">
+            <dl className="portal-keys">
+              <dt>Move</dt><dd>← / →</dd>
+              <dt>Hard drop</dt><dd>Space</dd>
+              <dt>Pause</dt><dd>Esc / P</dd>
+            </dl>
+            <p>Default keys. On a phone, use the buttons below the board.</p>
+          </div>
+        </section>}
+      </aside>
+    </div>
+    <GameShelf games={games} selected={detail?.id} />
+  </div>;
 }
