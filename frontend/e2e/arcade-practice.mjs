@@ -109,6 +109,10 @@ try {
 
   const page = await context.newPage();
   await page.goto(appOrigin + '/arcade');
+  if (process.env.ARCADE_QA_STANDALONE_ARCHIVE) {
+    await page.getByRole('button', {name: 'Practice in Blocks', exact: true}).waitFor();
+    await page.getByRole('button', {name: 'Battle Practice', exact: true}).waitFor();
+  }
   await page.getByRole('button', {name: 'Practice', exact: true}).click();
   await page.getByRole('button', {name: 'Start practice', exact: true}).click();
   const handle = await page.locator('iframe').elementHandle();

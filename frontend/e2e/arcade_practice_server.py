@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import socket
 import sys
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,7 +12,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from arcade import routes
+from arcade import practice, routes
+from arcade.package_store import unpack
 
 dist = Path(sys.argv[1])
 listener = socket.socket()
@@ -24,6 +26,13 @@ app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=[frontend],
                    allow_methods=["GET", "POST"], allow_headers=["content-type"])
 app.dependency_overrides[routes.store] = object
+if archive := os.environ.get("ARCADE_QA_STANDALONE_ARCHIVE"):
+    target = dist.parent / "standalone"
+    target.mkdir()
+    archived = unpack(Path(archive).read_bytes(), target)
+    if archived.digest != practice.STANDALONE_VERSION:
+        raise ValueError("Use the pinned standalone archive for the shell regression")
+    app.state.arcade_packages = SimpleNamespace(version={archived.digest: archived}.get)
 app.include_router(routes.router, prefix="/arcade")
 
 
