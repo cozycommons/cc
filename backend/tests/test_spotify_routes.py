@@ -101,6 +101,26 @@ def test_reconnecting_replaces_the_token_and_keeps_history(client, db):
     assert summary.json()["total_plays"] == 9
 
 
+def test_reconnecting_a_different_spotify_login_drops_the_old_history(
+    client, db, monkeypatch
+):
+    first = onboard(client)
+    account = accounts.get_account_by_token(db, first["token"])
+    poller.poll_account(db, account, MockSpotifyClient(), today="2026-12-04")
+    # The same Commons user now completes the flow with another Spotify login.
+    monkeypatch.setattr(
+        MockSpotifyClient, "me", lambda self, access_token: {"id": "someone-else"}
+    )
+    second = onboard(client)
+    assert second["id"] != first["id"]
+    assert [r["spotify_user_id"] for r in db.stores["spotify_accounts"]] == ["someone-else"]
+    assert client.get("/spotify/me", headers=auth(first["token"])).status_code == 401
+    summary = client.get(
+        "/spotify/stats/summary", params={"days": 3660}, headers=auth(second["token"])
+    )
+    assert summary.json()["total_plays"] == 0
+
+
 def test_onboard_without_spotify_credentials_is_503(client, monkeypatch):
     monkeypatch.delenv("SPOTIFY_USE_MOCK")
     r = client.get("/spotify/onboard", headers={"x-user": "user-1"})

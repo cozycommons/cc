@@ -80,3 +80,14 @@ def test_run_tick_isolates_auth_failure(db):
     assert summary["auth_failed"] == 1
     assert summary["stored"] == 9
     assert good["id"] != bad["id"]
+
+
+def test_run_tick_skips_unowned_accounts(db):
+    # Rows from before onboarding required a Commons user are not polled.
+    _account(db, label="owned")
+    db.stores["spotify_accounts"].append(
+        {**db.stores["spotify_accounts"][0], "id": "legacy", "owner_user_id": None,
+         "token_hash": "x" * 64}
+    )
+    summary = poller.run_tick(db, MockSpotifyClient())
+    assert summary["accounts"] == 1

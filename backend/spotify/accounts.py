@@ -14,9 +14,10 @@ request resolves the token to exactly one account, so one person's
 token can never read another person's listening.
 
 Each account belongs to the signed-in Commons user who connected it
-(owner_user_id). Connecting again replaces that user's credentials and
-token in place, so the old token stops working and the play history
-stays.
+(owner_user_id). Reconnecting the same Spotify login replaces that
+row's credentials and token in place, so the old token stops working
+and the play history stays; a different Spotify login starts a fresh
+row.
 """
 
 from __future__ import annotations
@@ -83,9 +84,10 @@ def create_account(
 ) -> dict:
     """Store a freshly connected Spotify account and mint its API token.
 
-    One account per Commons user: when ``owner_user_id`` already has
-    one, its credentials and token are replaced (retiring the old
-    token) and its listening history is kept.
+    One account per Commons user. Reconnecting the same Spotify login
+    replaces that row's credentials and token in place (retiring the old
+    token) and keeps its history. Connecting a different Spotify login
+    deletes the user's old row and its history first.
 
     Returns {"id", "label", "spotify_user_id", "token"} — the token
     plaintext is shown ONCE here and never again.
@@ -107,21 +109,30 @@ def create_account(
         "token_prefix": token[:12],
         "owner_user_id": str(owner_user_id),
     }
-    existing = (
+    owned = (
         supabase.table("spotify_accounts")
-        .select("id")
+        .select("id,spotify_user_id")
         .eq("owner_user_id", str(owner_user_id))
-        .limit(1)
         .execute()
     ).data or []
-    if existing:
+    keep = next(
+        (r for r in owned if spotify_user_id and r.get("spotify_user_id") == spotify_user_id),
+        None,
+    )
+    # History follows the Spotify login, not the Commons user: a row for a
+    # different Spotify account (or a duplicate) is deleted with its plays,
+    # so connecting someone else's Spotify can never inherit or expose theirs.
+    for old in owned:
+        if keep is None or old["id"] != keep["id"]:
+            supabase.table("spotify_accounts").delete().eq("id", old["id"]).execute()
+    if keep:
         res = (
             supabase.table("spotify_accounts")
             .update(row)
-            .eq("id", existing[0]["id"])
+            .eq("id", keep["id"])
             .execute()
         )
-        created = (res.data or [{}])[0] or {"id": existing[0]["id"]}
+        created = (res.data or [{}])[0] or {"id": keep["id"]}
     else:
         res = supabase.table("spotify_accounts").insert(row).execute()
         created = (res.data or [{}])[0]
@@ -206,13 +217,19 @@ def get_account_row_by_token(supabase, token: str) -> dict:
 
 
 def list_poll_accounts(supabase) -> list[dict]:
-    """All connected accounts (tokens decrypted), for the poller.
+    """Every owned account (tokens decrypted), for the poller.
 
     Server-side only: the poller runs with the service key and acts for
     every onboarded account, exactly like ESPN's lineup automation list.
+    Rows without an owner_user_id predate Commons sign-in at onboarding
+    (anyone could create one) and are not polled; their owner reconnects.
     """
-    res = supabase.table("spotify_accounts").select(_ACCOUNT_COLUMNS).execute()
-    return [_account_from_row(row) for row in res.data or []]
+    res = (
+        supabase.table("spotify_accounts")
+        .select(_ACCOUNT_COLUMNS + ",owner_user_id")
+        .execute()
+    )
+    return [_account_from_row(row) for row in res.data or [] if row.get("owner_user_id")]
 
 
 def store_tokens(

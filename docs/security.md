@@ -66,7 +66,11 @@ before a provider holds payment methods.
   that user's id in the OAuth state, because the provider's redirect back
   arrives as a bare browser GET with no bearer. Without it, anyone the provider
   admits gets an unowned account and a poller slot, and `/mcp` has no way to
-  resolve "my account" (Spotify, `backend/spotify/routes.py`).
+  resolve "my account" (Spotify, `backend/spotify/routes.py`). Stored history
+  belongs to the provider login, not the Commons user: reconnecting a
+  different login starts a new row. Otherwise a victim tricked into finishing
+  someone else's connect link leaves their history on that person's row.
+  Rows created before an owner was required are not polled.
 - Fixture or mock clients run only behind an explicit opt-in such as
   `SPOTIFY_USE_MOCK=1`, never as the fallback for missing credentials. A
   deployment that lost its provider config would otherwise mint real tokens
