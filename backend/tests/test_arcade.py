@@ -548,7 +548,6 @@ def test_generic_completion_cannot_write_a_shell_run():
 
 def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path):
     from arcade.package_store import unpack
-    from arcade.routes import catalog_games
     from tests.test_arcade_package import package_bytes
 
     shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
@@ -559,8 +558,9 @@ def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path)
                                      package: lambda: bundle, store: lambda: state})
     app.include_router(router, prefix="/arcade")
     client = TestClient(app)
+    app.state.arcade_packages = SimpleNamespace(current=lambda: bundle, version=lambda _: None)
     assert {"sprint", "marathon", "battle", "shell-practice"} == {
-        item["id"] for item in catalog_games(bundle, guests=True) if item["shell"]}
+        item["id"] for item in client.get("/arcade/guest/catalog").json()["games"] if item["shell"]}
     for path in ("sessions", "guest/sessions"):
         for card, mode in (("marathon", "marathon"), ("battle", "battle"), ("shell-practice", "practice")):
             response = client.post("/arcade/" + path, json={"game": card})
@@ -575,3 +575,58 @@ def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path)
             else:
                 assert guest.session(wire.decrypt(payload["session"], b"test-package-key"))["game"] == wire.SHELL
         assert client.post("/arcade/" + path, json={"game": wire.SHELL}).status_code == 404
+
+
+def test_shell_catalog_keeps_verified_hosted_practice_on_its_own_version(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from arcade.package_store import unpack
+    from tests.test_arcade_package import package_bytes
+
+    monkeypatch.delenv("ARCADE_PACKAGE_PATH", raising=False)
+    monkeypatch.setattr("arcade.routes.user_role", lambda *_: "member")
+    shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
+    active = unpack(package_bytes(games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "active")
+
+    standby = tmp_path / "standalone"
+    (standby / "player").mkdir(parents=True)
+    runtime = b"before;" + practice.STOCK + b";after"
+    (standby / "player" / "ruffle.js").write_bytes(runtime)
+    monkeypatch.setattr(practice, "RUFFLE_DIGEST", sha256(runtime).hexdigest())
+    movies = {"sprint": practice.SPRINT_DIGEST, "battle": practice.BATTLE_DIGEST}
+    (standby / "manifest.json").write_text(json.dumps({
+        "wire_key": "different-test-key", "origins": {},
+        "assets": {f"{game}.swf": {"file": digest} for game, digest in movies.items()},
+        "games": {game: {"entry": f"{game}.swf", "title": game.title(), "frame_rates": [0, 60],
+                         "callbacks": {}} for game in movies},
+    }))
+    archived = Package(standby, practice.STANDALONE_VERSION)
+    versions = {archived.digest: archived, active.digest: active}
+    app = FastAPI()
+    app.state.arcade_packages = SimpleNamespace(current=lambda: active, version=versions.get)
+    app.state.mcp_supabase = object()
+    app.dependency_overrides.update({store: object, current_user: lambda: SimpleNamespace(id="alice")})
+    app.include_router(router, prefix="/arcade")
+    client = TestClient(app)
+    expected = ["sprint", "marathon", "battle", "shell-practice", "practice", "battle-practice"]
+    for url in ("/arcade/guest/catalog", "/arcade/package"):
+        assert [entry["id"] for entry in client.get(url).json()["games"]] == expected
+    for card in ("sprint", "shell-practice"):
+        response = client.post("/arcade/guest/sessions", json={"game": card})
+        assert response.status_code == 200
+        assert response.json()["version"] == active.digest
+    for mode, (game, _) in practice.MODES.items():
+        response = client.post("/arcade/guest/sessions", json={"game": mode})
+        assert response.status_code == 200
+        payload = response.json()
+        assert (payload["game"], payload["entry"], payload["version"]) == (mode, f"{game}.swf", archived.digest)
+        root = payload["root"]
+        assert root == f"/arcade/v/{archived.digest}"
+        assert client.get(root + "/player/" + practice.PLAYER).content == b"before;" + practice.LOOKUP + b";after"
+        token = wire.decrypt(payload["session"], b"different-test-key")
+        assert guest.session(token)["package_digest"] == archived.digest
+        assert client.post("/arcade/sessions", json={"game": mode}).status_code == 400
+
+    versions.pop(archived.digest)
+    assert [entry["id"] for entry in client.get("/arcade/guest/catalog").json()["games"]] == expected[:4]
+    assert client.post("/arcade/guest/sessions", json={"game": "practice"}).status_code == 404

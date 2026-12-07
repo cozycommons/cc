@@ -4,6 +4,9 @@ import hashlib
 from functools import cached_property
 
 PLAYER = "ruffle-practice-v1.js"
+# The last published standalone package verified for both hosted Practice modes.
+# The native shell can move forward independently of these two labs.
+STANDALONE_VERSION = "183ebd5d1eb03afa7c95a0ca11e1babb8190516447cc5120655e0619c3aa4abd"
 SPRINT_DIGEST = "edc658eaa339837685c86701e33332bd8feb59e6ea4444cf8ff960c65c4b18bf"
 BATTLE_DIGEST = "197f18ac3e245e91ebd65ebaac810682568e8f3344d6a9ee5ea1ea6c8b781adb"
 MODES = {"practice": ("sprint", "Practice"), "battle-practice": ("battle", "Battle Practice")}

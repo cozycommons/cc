@@ -177,6 +177,11 @@ game package is required locally and never checked in or used by public CI.
 The ordinary frontend tests still cover selection of the pinned runtime
 without needing a private package.
 
+To exercise the hosted coach after a simulated shell activation, set
+`ARCADE_PACKAGE_PATH` to the unpacked shell package and
+`ARCADE_QA_STANDALONE_ARCHIVE` to the pinned standalone archive. The same
+runner requires both Practice cards and checks the hosted board pixels.
+
 ## The Blocks shell
 
 A trusted package can opt into the persistent Blocks player with a shell
@@ -197,11 +202,17 @@ outside the frame. Gestures remain opt-in in the game's Touch settings.
 Each acknowledged record refreshes the Commons history at most once.
 
 Native Practice sends no ranked result. The standalone hosted coach and
-Battle Practice are still available on packages that carry their verified
-movies. A shell package has not been activated on the live catalog. Before
-promoting one, check how the standalone modes will be kept available and
-verify phone input and long sessions. Ruffle retains memory across child
-movie loads, so a bounded session needs a safe restart at a mode boundary.
+Battle Practice keep using their verified movies and player. If the active
+Blocks shell package does not carry them, those two cards use the published
+standalone version pinned in the Practice adapter. Catalog entries and launches
+use the same selection. Ranked cards and native Practice always use the
+active package. Local setups without the standalone archive still offer
+native Practice.
+
+A shell package has not been activated on the live catalog. Ruffle retains
+memory across child movie loads. A safe automatic restart needs to preserve
+the requested mode or drill before it loads again, without clearing results
+or interrupting a round.
 
 ## Player origin
 

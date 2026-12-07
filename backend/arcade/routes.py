@@ -180,39 +180,51 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
     return launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin)
 
 
-def catalog_games(bundle: Package, guests: bool = False) -> list[dict]:
+def hosted_practice(request: Request, bundle: Package, mode: str) -> tuple[Package, dict] | None:
+    game_id, title = practice.MODES[mode]
+    if bundle.practice_player and (game := practice.movie(bundle, game_id)):
+        return bundle, {**game, "title": title}
+    # A shell activation replaces the ranked movies, not the verified hosted labs.
+    # On a local server with no archive store, only the supplied package is available.
+    packages = getattr(request.app.state, "arcade_packages", None)
+    if bundle.shell and packages:
+        archived = packages.version(practice.STANDALONE_VERSION)
+        if archived and archived.practice_player and (game := practice.movie(archived, game_id)):
+            return archived, {**game, "title": title}
+    return None
+
+
+def catalog_games(request: Request, bundle: Package, guests: bool = False) -> list[dict]:
     games = [game for game in summary(bundle) if game["id"] not in {*practice.MODES, wire.SHELL, SHELL_PRACTICE}
              and (not guests or game["id"] in wire.INITS)]
     if getattr(bundle, "shell", None) is not None:
         games = [{**game, "shell": True} if game["id"] in SHELL_MODES else game for game in games]
         games.append({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True})
-    if bundle.practice_player:
-        for mode, (game_id, title) in practice.MODES.items():
-            game = practice.movie(bundle, game_id)
-            if game:
-                games.append({"id": mode, "title": title, "frame_rates": game["frame_rates"]})
+    for mode in practice.MODES:
+        if entry := hosted_practice(request, bundle, mode):
+            _, game = entry
+            games.append({"id": mode, "title": game["title"], "frame_rates": game["frame_rates"]})
     return games
 
 
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
-    games = catalog_games(bundle, guests=True) if bundle and bundle.trusted else []
+    games = catalog_games(request, bundle, guests=True) if bundle and bundle.trusted else []
     return {"installed": bool(games), "games": games}
 
 
 @router.post("/guest/sessions")
-def launch_guest(choice: LaunchRequest, bundle=Depends(package)):
+def launch_guest(choice: LaunchRequest, request: Request, bundle=Depends(package)):
     game_id = choice.game
     if mode := shell_mode(bundle, game_id):
         session = guest.launch(wire.SHELL, bundle.digest)
         return shell_payload(bundle, mode, session, {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML})
     if game_id in practice.MODES:
-        protocol_game, title = practice.MODES[game_id]
-        movie = practice.movie(bundle, protocol_game)
-        if not movie or not bundle.practice_player:
+        entry = hosted_practice(request, bundle, game_id)
+        if entry is None:
             raise HTTPException(404, "That practice mode is not available")
-        game = {**movie, "title": title}
+        bundle, game = entry
     elif bundle.trusted and game_id in wire.INITS:
         game = launch_game(bundle, game_id)
     else:
@@ -369,7 +381,7 @@ def package_status(request: Request, user=Depends(current_user)):
     bundle = local_package() or package_store(request).current()
     if bundle is None:
         return {"installed": False, "can_install": can_install, "version": None, "games": []}
-    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": catalog_games(bundle)}
+    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": catalog_games(request, bundle)}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):
