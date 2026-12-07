@@ -91,3 +91,15 @@ def test_tune_route(client):
     assert client.post('/chefs/roast/tune', json={'cooks': [long]}).status_code == 200
     flat = {**cook, 'readings': [[10, 20], [20, 21], [30, 22]]}
     assert client.post('/chefs/roast/tune', json={'cooks': [flat]}).status_code == 422
+
+
+def test_tune_waits_its_turn_behind_another_fit(client):
+    from sousvide import routes as sousvide_routes
+    cook = {'shape': 'cylinder', 'thickness_mm': 110, 'start_c': 4, 'oven_c': 120,
+            'readings': [[0, 4], [30, 20], [60, 35]]}
+    assert sousvide_routes._fits.acquire(blocking=False)  # a fit already running
+    try:
+        r = client.post('/chefs/roast/tune', json={'cooks': [cook]})
+        assert r.status_code == 503 and r.headers['retry-after'] == '5'
+    finally:
+        sousvide_routes._fits.release()
