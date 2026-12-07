@@ -310,8 +310,12 @@ def relay_app(app, monkeypatch):
                 "received_at": "2026-12-05T14:00:01+00:00"}
 
     monkeypatch.setattr(routes, "record_scoreboard_payload", fake_record)
+    monkeypatch.setenv("ESPN_SCOREBOARD_RELAY_TOKEN", "relay-key")
     app.state.recorded = recorded
     return app
+
+
+RELAY = {"Authorization": "Bearer relay-key"}
 
 
 def test_relay_requires_auth(relay_app):
@@ -323,12 +327,47 @@ def test_relay_requires_auth(relay_app):
     assert r.status_code == 401
 
 
+def test_relay_rejects_an_account_token(relay_app):
+    # Account tokens cannot write the slate every account's runs read.
+    r = TestClient(relay_app).post(
+        "/espn/scoreboard/relay",
+        headers=auth(),
+        json={"dates": "20261205", "fetched_at": "2026-12-05T14:00:00Z",
+              "payload": {"events": []}},
+    )
+    assert r.status_code == 401
+    assert relay_app.state.recorded == []
+
+
+def test_relay_is_disabled_without_its_token(relay_app, monkeypatch):
+    monkeypatch.delenv("ESPN_SCOREBOARD_RELAY_TOKEN")
+    r = TestClient(relay_app).post(
+        "/espn/scoreboard/relay",
+        headers=RELAY,
+        json={"dates": "20261205", "fetched_at": "2026-12-05T14:00:00Z",
+              "payload": {"events": []}},
+    )
+    assert r.status_code == 503
+
+
+def test_relay_rejects_an_oversized_body(relay_app, monkeypatch):
+    monkeypatch.setattr(routes, "RELAY_MAX_BODY_BYTES", 64)
+    r = TestClient(relay_app).post(
+        "/espn/scoreboard/relay",
+        headers=RELAY,
+        json={"dates": "20261205", "fetched_at": "2026-12-05T14:00:00Z",
+              "payload": {"events": [{"id": "x" * 100}]}},
+    )
+    assert r.status_code == 413
+    assert relay_app.state.recorded == []
+
+
 def test_relay_stores_a_day_payload(relay_app):
     client = TestClient(relay_app)
     payload = {"events": [{"id": "401"}]}
     r = client.post(
         "/espn/scoreboard/relay",
-        headers=auth(),
+        headers=RELAY,
         json={"dates": "20261205", "fetched_at": "2026-12-05T14:00:00Z",
               "payload": payload},
     )
@@ -347,7 +386,7 @@ def test_relay_stores_a_day_payload(relay_app):
 def test_relay_rejects_a_bad_dates_key(relay_app):
     r = TestClient(relay_app).post(
         "/espn/scoreboard/relay",
-        headers=auth(),
+        headers=RELAY,
         json={"dates": "2026-12-05", "fetched_at": "2026-12-05T14:00:00Z",
               "payload": {"events": []}},
     )
@@ -358,7 +397,7 @@ def test_relay_rejects_a_bad_dates_key(relay_app):
 def test_relay_rejects_a_non_scoreboard_payload(relay_app):
     r = TestClient(relay_app).post(
         "/espn/scoreboard/relay",
-        headers=auth(),
+        headers=RELAY,
         json={"dates": "20261205", "fetched_at": "2026-12-05T14:00:00Z",
               "payload": {"games": []}},
     )

@@ -1,6 +1,6 @@
 """Tests for the ESPN scoreboard relay store (no network, fake Supabase)."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -102,3 +102,17 @@ def test_record_rejects_a_bad_fetched_at():
         scoreboard_store.record_scoreboard_payload(
             FakeSupabase(), "20261205", {"events": []}, "not-a-time"
         )
+
+
+def test_record_rejects_a_future_fetched_at():
+    # A future fetch time would never go stale, pinning a forged slate.
+    now = datetime(2026, 12, 5, 14, 0, tzinfo=timezone.utc)
+    with pytest.raises(ValueError):
+        scoreboard_store.record_scoreboard_payload(
+            FakeSupabase(), "20261205", {"events": []},
+            "2099-01-01T00:00:00Z", now=now,
+        )
+    scoreboard_store.record_scoreboard_payload(
+        FakeSupabase(), "20261205", {"events": []},
+        (now + timedelta(minutes=2)).isoformat(), now=now,
+    )

@@ -317,6 +317,17 @@ schema 16; older release contracts may reject the newer migration history.
 Do not remove the guard or downgrade the schema to roll back: fix forward if
 schema changes are needed. Removing it reopens concurrent overlapping writes.
 
+## Scoreboard relay
+
+ESPN's edge refuses this backend's egress for the public scoreboard, so a relay
+on another host fetches it and pushes each day or month payload to
+`POST /espn/scoreboard/relay` with `Authorization: Bearer <token>` matching the
+backend's `ESPN_SCOREBOARD_RELAY_TOKEN`. Account tokens are refused: the stored
+rows are the slate every account's lineup runs read. Without the variable the
+relay returns 503 and runs fall back to the NBA schedule feed. Bodies are capped
+at 8 MiB, and a `fetched_at` more than five minutes ahead of the backend's clock
+is rejected.
+
 ## Public predictions
 
 A publisher can upload a daily `public-v2` JSON snapshot (`public-v1` remains accepted) with

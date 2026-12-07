@@ -1160,6 +1160,15 @@ def test_stale_stored_payload_falls_back_to_nba(sb_server):
     assert client.teams_on(OCT26) == {27, 30}
 
 
+def test_future_stored_payload_falls_back_to_nba(sb_server):
+    # A row stamped in the future (stored before the route refused
+    # one) must not serve forever as fresh.
+    future = _FETCHED + timedelta(days=30)
+    store = FakeStore({"20261026": ({"events": []}, future)})
+    client = ScoreboardClient(store=store, now=lambda: _FETCHED)
+    assert client.teams_on(OCT26) == {27, 30}
+
+
 def test_store_error_degrades_to_nba(sb_server):
     store = FakeStore(error=RuntimeError("db down"))
     client = _relay_client(store)

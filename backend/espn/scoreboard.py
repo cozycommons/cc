@@ -276,6 +276,8 @@ def parse_schedule(payload) -> dict:
 # The relay pushes every 6 hours; 12 hours tolerates one missed
 # push without serving a slate whose tip-offs may have moved.
 STORED_PAYLOAD_TTL_S = 12 * 3600.0
+# Clock skew tolerated for a relayed fetch time ahead of ours.
+STORED_PAYLOAD_FUTURE_SKEW_S = 5 * 60
 
 
 def _empty_bucket() -> dict:
@@ -469,7 +471,10 @@ class ScoreboardClient:
             return None
         payload, fetched_at = got
         age = (self._now() - fetched_at).total_seconds()
-        if age > STORED_PAYLOAD_TTL_S:
+        # A future fetch time is untrustworthy, not fresh: the relay
+        # route refuses one, and a row stored before that check must
+        # not dodge the TTL forever.
+        if age > STORED_PAYLOAD_TTL_S or age < -STORED_PAYLOAD_FUTURE_SKEW_S:
             self._stored_note = (
                 f"relayed ESPN scoreboard payload for {request_key} is "
                 f"stale (fetched {fetched_at.isoformat()}, "

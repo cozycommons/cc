@@ -69,13 +69,15 @@ to 401 — the detail tells the user to re-onboard.
 
 from __future__ import annotations
 
+import hmac
 import logging
+import os
 import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from . import accounts
 from . import disney_login
@@ -710,21 +712,57 @@ class ScoreboardRelayBody(BaseModel):
     payload: dict = Field(description="The raw ESPN scoreboard response JSON")
 
 
+# A month payload (limit=1000) is a few MiB at most; anything far larger
+# is not an ESPN scoreboard and would only bloat the shared row.
+RELAY_MAX_BODY_BYTES = 8 * 1024 * 1024
+
+
+def _relay_auth(
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),  # noqa: B008
+) -> None:
+    """Only the relay's own key may write the shared slate.
+
+    Every account's lineup automation reads these rows, so an account
+    token is not enough: any account holder could otherwise move
+    tip-offs for everyone. Unset means the relay is disabled.
+    """
+    token = os.getenv("ESPN_SCOREBOARD_RELAY_TOKEN", "")
+    if not token:
+        raise HTTPException(status_code=503, detail="scoreboard relay disabled")
+    if not creds or not hmac.compare_digest(
+        creds.credentials.encode("utf-8"), token.encode("utf-8")
+    ):
+        raise HTTPException(status_code=401, detail="invalid relay token")
+
+
+async def _read_relay_body(
+    request: Request, _auth: None = Depends(_relay_auth)  # noqa: B008
+) -> ScoreboardRelayBody:
+    # Bound the actual stream before parsing, including chunked bodies.
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > RELAY_MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="relay payload too large")
+        raw.extend(chunk)
+    try:
+        return ScoreboardRelayBody.model_validate_json(bytes(raw))
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="invalid relay body")
+
+
 @router.post("/scoreboard/relay")
 def scoreboard_relay(
     request: Request,
-    body: ScoreboardRelayBody,
-    account: dict = Depends(_account),  # noqa: B008
+    body: ScoreboardRelayBody = Depends(_read_relay_body),  # noqa: B008
 ):
     """Store one relayed ESPN public-scoreboard payload.
 
     ESPN's edge 403s this backend's egress IP for site.api.espn.com,
     so a relay on a differently-egressed host fetches the public
     scoreboard and pushes it here (see espn/scoreboard_store.py).
-    Any valid account token may push: the payloads are public
-    schedule data, identical for every account, and the slate layer
-    validates their shape when it parses them. A re-push of the
-    same `dates` key replaces the stored row.
+    The relay authenticates with ESPN_SCOREBOARD_RELAY_TOKEN, not an
+    account token: the stored rows are the slate for every account.
+    A re-push of the same `dates` key replaces the stored row.
     """
     if not valid_request_key(body.dates):
         raise HTTPException(
