@@ -421,13 +421,17 @@ export default function Arcade() {
         {!shell && !unranked && session && settings && panel && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <section className="arcade-settings" aria-label="Handling">
-            <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
-            <label>ARR <select value={settings.arr_ms} onChange={e => update('arr_ms', Number(e.target.value))}>{[50,35,17,7,0].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
+            {!shellSelection && <>
+              <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
+              <label>ARR <select value={settings.arr_ms} onChange={e => update('arr_ms', Number(e.target.value))}>{[50,35,17,7,0].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
+            </>}
             <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>
             <label className="arcade-check"><input type="checkbox" checked={settings.sound} onChange={e => update('sound', e.target.checked)}/>Sound</label>
           </section>
           {controls?.game === game && <Controls actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
-          <p className="arcade-note">Settings and controls apply to the next game.</p>
+          <p className="arcade-note">{shellSelection
+            ? 'To change DAS or ARR, open Settings from the game’s pause menu.'
+            : 'Settings and controls apply to the next game.'}</p>
           <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}</div>
           {bundle?.installed && installer}
         </aside>}

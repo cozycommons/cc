@@ -206,6 +206,11 @@ buttons can be collapsed and restored below the board, including fullscreen.
 The game surface handles native gestures without taking over page scrolling
 outside the frame. Gestures remain opt-in in the game's Touch settings.
 Each acknowledged record refreshes the Commons history at most once.
+Change DAS and ARR in the game's pause-menu Settings. The Commons drawer
+keeps the handling selects for the older single-mode player only. The
+compatibility adapter preserves the shell's optional millisecond
+`SavedAt` through legacy saves so the game can compare its
+account and browser settings.
 
 Native Practice sends no ranked result. The standalone hosted coach and
 Battle Practice keep using their verified movies and player. If the active

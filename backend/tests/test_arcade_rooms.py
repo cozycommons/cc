@@ -6,9 +6,9 @@ from contextlib import suppress
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from arcade.rooms import Limits, RoomHub, router, sessions
+from arcade.rooms import Limits, RoomHub, room_socket, router, sessions
 
 
 class Sessions:
@@ -100,14 +100,29 @@ def test_launch_session_required(make_client):
     assert closed.value.code == 4401
 
 
-def test_session_lookup_failure_closes_as_server_error(make_client):
-    client = make_client(RoomHub())
-    with pytest.raises(ConnectionError):  # re-raised for the server log
-        with client.websocket_connect("/arcade/rooms/socket") as socket:
-            socket.send_json({"t": "hello", "session": "token-outage"})
-            with pytest.raises(WebSocketDisconnect) as closed:
-                socket.receive_json()
-    assert closed.value.code == 1011
+@pytest.mark.asyncio
+async def test_session_lookup_failure_closes_as_server_error():
+    app = FastAPI()
+    app.state.arcade_rooms = RoomHub()
+    incoming = iter([
+        {"type": "websocket.connect"},
+        {"type": "websocket.receive", "text": '{"t":"hello","session":"token-outage"}'},
+    ])
+    sent = []
+
+    async def receive():
+        return next(incoming)
+
+    async def send(message):
+        sent.append(message)
+
+    # Observe the close before the app raises. TestClient can close its own streams
+    # when the handler fails, before the test thread reads the queued close frame.
+    socket = WebSocket({"type": "websocket", "app": app}, receive, send)
+    with pytest.raises(ConnectionError, match="database unavailable"):
+        await room_socket(socket, Sessions())
+    assert [message["type"] for message in sent] == ["websocket.accept", "websocket.close"]
+    assert sent[-1]["code"] == 1011
 
 
 def test_two_clients_play_a_match_and_exchange_a_reliable_stream(make_client):

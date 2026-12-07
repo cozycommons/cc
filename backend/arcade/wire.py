@@ -32,6 +32,8 @@ FIRST_BATTLE = {"rank": 1, "half_stars": 4}
 SHELL = "blocks-shell"
 NATIVE_SETTINGS = {"DasMs": range(0, 301, 20), "ArrMs": range(0, 101, 20),
                    "Sdf": range(41), "FrameRate": (0, 60, 100, 144, 240)}
+# The movie compares this millisecond timestamp with its browser copy.
+SAVED_AT = "SavedAt"
 
 def encrypt(text: str, key: bytes) -> str:
     padder = PKCS7(64).padder()
@@ -110,14 +112,15 @@ def standing(game: str, row: dict | None) -> str:
 def native_settings(saved: ET.Element, previous: str, shell: bool) -> None:
     """A legacy movie's settings save must not erase settings it cannot edit."""
     existing = None if shell else parse_xml(previous)
-    for name, allowed in NATIVE_SETTINGS.items():
+    for name, allowed in (NATIVE_SETTINGS | {SAVED_AT: None}).items():
         elements = saved.findall(name)
         if shell:
             if not elements:
                 continue
             value = elements[0].text or ""
+            limit = 13 if name == SAVED_AT else 3
             if (len(elements) != 1 or len(elements[0]) or not value.isascii() or not value.isdecimal()
-                    or len(value) > 3 or int(value) not in allowed):
+                    or len(value) > limit or (allowed is not None and int(value) not in allowed)):
                 raise ValueError("Unsupported native game setting")
         else:
             for element in elements:
