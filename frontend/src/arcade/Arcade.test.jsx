@@ -39,6 +39,16 @@ it('loads server settings and saves the selected handling values',async()=>{
  expect(JSON.parse(save[1].body).das_ms).toBe(150);
  expect(save[1].headers.Authorization).toBe('Bearer test-access');
 });
+it('points shell players to in-game handling without removing the other drawer controls', async () => {
+ shared.bundle = {installed:true, can_install:true, games:[{id:'sprint', title:'Sprint', shell:true}]};
+ renderArcade('/arcade/sprint');
+ fireEvent.click(await screen.findByRole('button', {name:'Settings'}));
+ expect(await screen.findByText(/open Settings from the game’s pause menu/)).toBeInTheDocument();
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ expect(screen.queryByLabelText('ARR')).not.toBeInTheDocument();
+ expect(screen.getByLabelText('Sound')).toBeInTheDocument();
+ expect(screen.getByLabelText('Install game package')).toBeInTheDocument();
+});
 it('saves a WASD preset for this game with the profile',async()=>{
  renderArcade();
  fireEvent.click(await screen.findByRole('button',{name:'Settings'}));

@@ -520,20 +520,25 @@ def test_shell_settings_survive_login_and_a_legacy_settings_write():
 
     native_xml = ("<UserSettings><CurDas>9002</CurDas><CurArr>9009</CurArr>"
                   "<DasMs>160</DasMs><ArrMs>20</ArrMs><Sdf>15</Sdf><FrameRate>144</FrameRate>"
+                  "<SavedAt>1765139000000</SavedAt>"
                   "<Volume>0.4</Volume><Controls>37,39,32,40,88,90,67,80</Controls></UserSettings>")
     wire.handle_shell(update(native_xml), session, state, key, products)
-    wire.handle(update(DEFAULT_XML), {**session, "game": "sprint"}, state, key)
+    # A legacy movie cannot change the timestamp, even if it sends the field.
+    legacy_xml = DEFAULT_XML.replace("</UserSettings>", "<SavedAt>1</SavedAt></UserSettings>")
+    wire.handle(update(legacy_xml), {**session, "game": "sprint"}, state, key)
     login = wire.handle_shell(ET.Element("LoginOpenWebRQ"), session, state, key, products)
     settings = ET.fromstring(login).find("Settings/UserSettings")
     assert {key: settings.findtext(key) for key in wire.NATIVE_SETTINGS} == {
         "DasMs": "160", "ArrMs": "20", "Sdf": "15", "FrameRate": "144",
     }
     assert settings.findtext("CurDas") == "9001" and settings.findtext("CurArr") == "9007"
+    assert settings.findtext("SavedAt") == "1765139000000"
     wire.handle_shell(update(native_xml), session, state, key, products)
     settings = ET.fromstring(wire.handle_shell(ET.Element("LoginOpenWebRQ"), session, state, key, products))
     assert settings.findtext("Settings/UserSettings/Volume") == "0.4"
     assert settings.findtext("Settings/UserSettings/Controls") == "37,39,32,40,88,90,67,80"
-    for name, value in (("DasMs", "-1"), ("ArrMs", "13"), ("Sdf", "41"), ("FrameRate", "109")):
+    for name, value in (("DasMs", "-1"), ("ArrMs", "13"), ("Sdf", "41"), ("FrameRate", "109"),
+                        ("SavedAt", "12345678901234"), ("SavedAt", "soon")):
         with pytest.raises(ValueError, match="Unsupported native game setting"):
             wire.handle_shell(update(f"<UserSettings><{name}>{value}</{name}></UserSettings>"),
                               session, state, key, products)
