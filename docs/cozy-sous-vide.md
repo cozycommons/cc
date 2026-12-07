@@ -1,6 +1,6 @@
 # Sous vide steak
 
-`/sousvide` says how long a steak needs in a water bath, and whether a hotter
+`/chefs/sousvide`, part of Cozy Chefs (`docs/cozy-chefs.md`), says how long a steak needs in a water bath, and whether a hotter
 bath can cut that time without overcooking the outside. It compares three
 methods for one steak:
 

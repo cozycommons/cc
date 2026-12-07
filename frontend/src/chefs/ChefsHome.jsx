@@ -4,9 +4,9 @@ import '../../../design/cozy-wabi/components.css';
 import '../sousvide/sousvide.css';
 import './chefs.css';
 
-// Cozy Chefs: kitchen planners that work out the heat. Each technique is its own page.
+// Cozy Chefs: one kitchen app that works out the heat. Each technique is its own page under /chefs.
 export const TECHNIQUES = [
-  { to: '/sousvide', icon: '🥩', name: 'Sous vide', what: 'Bath time for any steak, and what a hotter bath saves.' },
+  { to: '/chefs/sousvide', icon: '🥩', name: 'Sous vide', what: 'Bath time for any steak, and what a hotter bath saves.' },
   { to: '/chefs/roast', icon: '🔥', name: 'Oven roast', what: 'Reverse sear or roast: when to pull, and how far the rest carries it.' },
 ];
 

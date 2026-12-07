@@ -1,9 +1,11 @@
 # Cozy Chefs
 
-`/chefs` collects the kitchen planners that work out the heat through the meat.
-Sous vide (`/sousvide`, `docs/cozy-sous-vide.md`) was the first; oven roasting
-(`/chefs/roast`) is the second. Each technique is its own page and its own
-backend module, and they share the sous vide heat model
+Cozy Chefs (`/chefs`) is one app: kitchen planners that work out the heat
+through the meat, with one card on the home page. Sous vide
+(`/chefs/sousvide`, `docs/cozy-sous-vide.md`) was the first; oven roasting
+(`/chefs/roast`) is the second. The old `/sousvide` page link redirects to
+`/chefs/sousvide`, keeping its screen hash. Each technique is its own page and
+its own backend module, and they share the sous vide heat model
 (`backend/sousvide/model.py`).
 
 ## Oven roast

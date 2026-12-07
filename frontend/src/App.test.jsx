@@ -18,6 +18,7 @@ vi.mock('../../design/dice/App.jsx', () => ({
 vi.mock('./admin/Admin.jsx', () => ({ default: () => <div>Admin analytics</div> }));
 
 vi.mock('./crowdset/Crowdset.jsx', () => ({ default: () => <div>Crowdset application</div> }));
+vi.mock('./sousvide/SousVideApp.jsx', () => ({ default: () => <div>Sous vide planner</div> }));
 vi.mock('./trips/TripsApp.jsx', () => ({ default: () => <div>Cozy Trips application</div> }));
 
 describe('top-level routes', () => {
@@ -78,6 +79,13 @@ describe('top-level routes', () => {
     render(<App />);
     expect(await screen.findByText('Crowdset application')).toBeInTheDocument();
     expect(window.location.pathname + window.location.search + window.location.hash).toBe('/crowdset?view=set#recording-123');
+  });
+
+  it('moves old sous vide links into Cozy Chefs, keeping the screen', async () => {
+    window.history.replaceState({}, '', '/sousvide#cooking');
+    render(<App />);
+    expect(await screen.findByText('Sous vide planner')).toBeInTheDocument();
+    expect(window.location.pathname + window.location.hash).toBe('/chefs/sousvide#cooking');
   });
 
   it('returns retired scene links to the project picker', async () => {
