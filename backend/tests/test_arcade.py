@@ -25,6 +25,9 @@ class Profiles:
     def save_profile(self, user_id, settings, legacy_settings=None):
         self.profiles[user_id] = {"settings": settings, "legacy_settings": legacy_settings or DEFAULT_XML}
 
+    def display_name(self, user_id):
+        return getattr(self, "names", {}).get(user_id)
+
     def runs(self, user_id, game=None):
         return []
 
@@ -39,6 +42,20 @@ class Profiles:
         if token != "test+session/token":
             return None
         return {"user_id": self.owner, "game": getattr(self, "game", "sprint"), "package_digest": getattr(self, "digest", None)}
+
+
+def test_login_names_the_account_and_its_avatar_tile():
+    state, key = Profiles(), b"test-package-key"
+    session, login = {"user_id": "alice", "game": "sprint"}, ET.Element("LoginOpenWebRQ")
+    def identity(store):
+        reply = ET.fromstring(wire.handle(login, session, store, key))
+        return reply.findtext("UserName"), reply.findtext("AvatarURL")
+    # No Commons name yet: a signed-in player still never looks like a guest.
+    assert identity(state) == ("PLAYER", wire.DEFAULT_AVATAR)
+    state.names = {"alice": "Soggy <Noodle> & co"}
+    state.profile("alice")["avatar"] = "42.gif"
+    assert identity(state) == ("Soggy <Noodle> & co", "42.gif")
+    assert identity(None) == ("GUEST", wire.GUEST_AVATAR)
 
 
 def test_wire_preserves_plus_and_strips_session_fields(tmp_path):

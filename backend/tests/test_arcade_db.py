@@ -58,6 +58,22 @@ def test_profiles_persist_without_local_paths_and_remain_private(players, monkey
     assert state.profile(alice)["settings"]["frame_rate"] == 60
     assert state.profile(alice)["settings"]["das_ms"] == 133
     assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+
+
+def test_login_identity_comes_from_the_commons_profile_and_a_stored_tile(players):
+    client, (alice, bob), sql = players
+    state = Store(client)
+    assert state.profile(alice)["avatar"] is None
+    assert state.display_name(alice) is None
+    sql(f"INSERT INTO public.commons_profiles(user_id, display_name) VALUES ('{alice}', 'Soggy Noodle');")
+    assert state.display_name(alice) == "Soggy Noodle"
+    client.table("arcade_profiles").update({"avatar": "42.gif"}).eq("user_id", alice).execute()
+    assert state.profile(alice)["avatar"] == "42.gif"
+    # The guest tile and anything that is not a tile file name are refused.
+    for bad in ("0.gif", "../1.gif", "1.png"):
+        with pytest.raises(Exception, match="arcade_profiles_avatar_tile"):
+            client.table("arcade_profiles").update({"avatar": bad}).eq("user_id", alice).execute()
+    assert state.profile(bob)["avatar"] is None
     for role in ("anon", "authenticated"):
         assert sql(f"SELECT has_table_privilege('{role}','public.arcade_profiles','SELECT');") == "f"
         assert sql(f"SELECT has_function_privilege('{role}','public.arcade_start_run(uuid,uuid)','EXECUTE');") == "f"
