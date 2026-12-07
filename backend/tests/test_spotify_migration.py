@@ -35,7 +35,7 @@ def test_spotify_migration_schema_privileges_and_contract():
         "grant select, insert, update, delete on public.spotify_top_snapshots to service_role",
     ):
         assert definition in migration
-    assert (directory / "BELI_SCHEMA_CONTRACT_VERSION").read_text().strip() == "101"
+    assert (directory / "BELI_SCHEMA_CONTRACT_VERSION").read_text().strip() == "102"
     contract = (directory / "beli_schema_contract.sql").read_text()
     for table in ("spotify_accounts", "spotify_plays", "spotify_top_snapshots"):
         assert f"'{table}'" in contract
@@ -53,3 +53,13 @@ def test_spotify_migration_schema_privileges_and_contract():
         assert f"spotify_plays.{column}" in contract
     for column in ("id", "user_id", "kind", "time_range", "captured_on", "items", "created_at"):
         assert f"spotify_top_snapshots.{column}" in contract
+
+
+def test_spotify_owner_is_unique():
+    directory = migration_runner.ROOT / "migrations"
+    migration = (directory / "0102_beli_spotify_account_owner.sql").read_text()
+    assert "create unique index if not exists spotify_accounts_owner_user_id_key" in migration
+    assert "where owner_user_id is not null" in migration
+    assert "Applying 0102_beli_spotify_account_owner.sql" in migration_runner.render(["beli"])
+    contract = (directory / "beli_schema_contract.sql").read_text()
+    assert "missing unique owner index on spotify_accounts" in contract

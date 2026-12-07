@@ -307,6 +307,15 @@ begin
   if not pg_catalog.has_column_privilege('service_role', 'public.espn_lineup_runs', 'status', 'UPDATE') then
     raise exception 'Beli schema contract: service_role cannot expire ESPN lineup previews';
   end if;
+  -- One Spotify tracker account per Commons user (0102).
+  if not exists (
+    select 1 from pg_catalog.pg_index i
+    join pg_catalog.pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
+    where i.indrelid = to_regclass('public.spotify_accounts') and i.indisunique
+      and i.indnatts = 1 and a.attname = 'owner_user_id' and i.indpred is not null
+  ) then
+    raise exception 'Beli schema contract: missing unique owner index on spotify_accounts';
+  end if;
   -- A lineup proposal is approved live at most once, under whichever key claimed it first (0090).
   if not exists (
     select 1 from pg_catalog.pg_index i
