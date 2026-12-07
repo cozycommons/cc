@@ -150,6 +150,15 @@
 .arcade-stage[data-touch]:fullscreen .arcade-board{width:min(100vw,calc((100dvh - 135px) * 19 / 14));align-self:center}
 .arcade-stage[data-touch]:fullscreen .arcade-touch{width:min(540px,100%);padding-bottom:0}
 
+/* Keep the fallback controls reachable from the stage, including fullscreen. */
+.arcade-stage[data-shell-pad] iframe{touch-action:none}
+.arcade-shell-pad-toggle{display:flex;justify-content:center;padding:10px 0 2px}
+.arcade .arcade-shell-pad-toggle button{font-size:.8rem;padding:8px 14px;min-height:44px}
+.arcade-stage[data-shell-pad]:fullscreen{grid-template-rows:minmax(0,1fr) auto}
+.arcade-stage[data-shell-pad][data-touch]:fullscreen{grid-template-rows:minmax(0,1fr) auto auto}
+.arcade-stage[data-shell-pad]:fullscreen .arcade-board{width:min(100vw,calc((100dvh - 64px) * 19 / 14))}
+.arcade-stage[data-shell-pad][data-touch]:fullscreen .arcade-board{width:min(100vw,calc((100dvh - 187px) * 19 / 14))}
+
 @media (max-width:700px) {
   .arcade-mode-grid{grid-template-columns:minmax(0,1fr);gap:11px}
   .arcade .arcade-mode-card{flex-direction:row;align-items:stretch}
@@ -174,6 +183,10 @@
   .arcade-pad--movement [data-action=soft]{grid-row:2;grid-column:1 / -1}
   .arcade-pad--actions{grid-column:3;grid-row:1}
   .arcade .arcade-pad button{min-height:clamp(44px,14dvh,74px)}
+  .arcade-stage[data-shell-pad][data-touch] .arcade-shell-pad-toggle{grid-row:2;grid-column:2}
+  .arcade-stage[data-shell-pad][data-touch]:fullscreen{grid-template-rows:minmax(0,1fr) auto}
+  .arcade-stage[data-shell-pad][data-touch]:fullscreen .arcade-board{
+    width:min(100%,calc((100dvh - 78px) * 19 / 14))}
 }
 
 .arcade-lobby-history{max-width:960px;margin:0 auto;padding:0 16px 32px}

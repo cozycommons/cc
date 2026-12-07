@@ -222,6 +222,7 @@ addEventListener('message', async event => {
   const {launch, settings} = event.data;
   try {
     const shelled = launch.trusted === true && launch.game === 'blocks-shell';
+    if (shelled) document.body.dataset.shell = '';
     const enableTouch = bindInput(shelled ? {...launch.input, keys: {}} : launch.input);
     // The launch names the pinned package version; its runtime, assets and game API live under it.
     const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
