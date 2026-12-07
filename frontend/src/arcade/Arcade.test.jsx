@@ -9,15 +9,12 @@ vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:{
  onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}), signInWithOAuth:vi.fn()}
 }})}));
 vi.mock('../api',()=>({getUrl:()=> 'http://localhost:8000'}));
-vi.mock('../components/commonsIdentity', async importOriginal => ({
- ...await importOriginal(),
- useCommonsIdentity: () => ({profile: shared.profile}),
-}));
 beforeEach(()=>{
  shared.bundle={installed:true,can_install:false};
  shared.profile=null;
  shared.session={user:{id:'alice'},access_token:'test-access'};
  vi.stubGlobal('fetch',vi.fn(async(url,options={})=>({ok:true,json:async()=>{
+  if(url.endsWith('/account'))return shared.profile ?? {user_id:'alice'};
   if(url.split('?')[0].endsWith('/runs'))return [];
   if(url.split('?')[0].endsWith('/controls'))return shared.controls;
   if(url.endsWith('/package')) {if(options.method==='POST')shared.bundle={installed:true,can_install:true};return shared.bundle;}
@@ -365,6 +362,7 @@ it('links to profile editing from the Arcade header with the saved account photo
  render(<Arcade />);
  const profile = await screen.findByRole('link', {name: 'Your profile'});
  expect(profile).toHaveAttribute('href', '/account');
- expect(profile.querySelector('img')).toHaveAttribute('src', 'https://example.test/avatar.webp');
+ await waitFor(() => expect(screen.getByRole('link', {name: 'Your profile'}).querySelector('img'))
+  .toHaveAttribute('src', 'https://example.test/avatar.webp'));
  expect(screen.queryByRole('link', {name: 'Sign in'})).not.toBeInTheDocument();
 });

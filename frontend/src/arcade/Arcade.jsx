@@ -1,8 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
-import {sessionProfile, useCommonsIdentity} from '../components/commonsIdentity';
-import PlayerAvatar from '../dice/components/PlayerAvatar';
 import Controls from './Controls';
 import ModeLobby from './ModeLobby';
 import TouchControls from './TouchControls';
@@ -33,11 +31,11 @@ function savedFocus() {
 
 export default function Arcade() {
   const {supabase} = useSupabase();
-  const {profile} = useCommonsIdentity();
   const [session, setSession] = useState(undefined);
   const owner = useRef(undefined);
   const guest = session === null;
   const [settings, setSettings] = useState(null);
+  const [photo, setPhoto] = useState(null);
   const [controls, setControls] = useState(null);
   const [runs, setRuns] = useState([]);
   const [error, setError] = useState('');
@@ -98,7 +96,8 @@ export default function Arcade() {
       if (!data.session) throw new Error('Sign in to save your runs and settings.');
       headers.Authorization = 'Bearer ' + data.session.access_token;
     }
-    const response = await fetch(api + '/arcade/' + path, {
+    const endpoint = path === '/account' ? path : '/arcade/' + path;
+    const response = await fetch(api + endpoint, {
       method, headers, ...(body === undefined ? {} : {body: JSON.stringify(body)})
     });
     if (!response.ok) {
@@ -116,7 +115,7 @@ export default function Arcade() {
       const nextOwner = value?.user.id ?? null;
       if (owner.current !== nextOwner) {
         owner.current = nextOwner;
-        setLaunch(null); setInputReady(false); setSettings(null); setControls(null);
+        setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setPhoto(null);
         setRuns([]); setBundle(null); setFinished(false); setGame('sprint');
         setError(''); setPanel(false); setSaved(false);
       }
@@ -140,6 +139,14 @@ export default function Arcade() {
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
   }, [guest, session?.user.id]);
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    request('/account').then(profile => {
+      if (!cancelled && profile.user_id === session.user.id) setPhoto(profile.avatar_url);
+    }).catch(() => { /* Play still works when the profile photo is unavailable. */ });
+    return () => { cancelled = true; };
+  }, [session?.user.id]);
   // Controls and history belong to the selected game.
   useEffect(() => {
     if (!session || unranked) return;
@@ -299,7 +306,6 @@ export default function Arcade() {
   const modes = bundle?.games?.length ? bundle.games : current ? [current] : [];
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
   const showPad = touch && touchAvailable && inputReady && !finished;
-  const playerProfile = session && (profile?.user_id === session.user.id ? profile : sessionProfile(session.user));
   const runHistory = <section className="arcade-runs" aria-labelledby="arcade-runs-title">
             <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
               <button onClick={() => request(historyPath).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button></div>
@@ -314,8 +320,8 @@ export default function Arcade() {
       <h1>Arcade</h1>
       {launch && <button onClick={returnToModes} disabled={launching}>← Modes</button>}
       {!shell && !unranked && session && settings && <button ref={panelButton} className="arcade-panel-toggle" aria-expanded={panel} aria-controls="arcade-settings" onClick={() => setPanel(open => !open)}>Settings</button>}
-      {playerProfile ? <a className="arcade-account" href="/account">
-        <PlayerAvatar profile={playerProfile} size={24} linkToProfile={false} />
+      {session ? <a className="arcade-account" href="/account">
+        {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
         Your profile
       </a> : guest && supabase && <a className="arcade-account" href="/account">Sign in</a>}
     </header>
