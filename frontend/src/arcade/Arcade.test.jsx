@@ -2,7 +2,7 @@ import React from 'react';
 import {render,screen,fireEvent,waitFor,cleanup,act} from '@testing-library/react';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import Arcade from './Arcade';
-const shared=vi.hoisted(()=>({session:{user:{id:'alice'},access_token:'test-access'},settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
+const shared=vi.hoisted(()=>({session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
 vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:{
  auth:{getSession:async()=>({data:{session:shared.session}}),
@@ -11,8 +11,10 @@ vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:{
 vi.mock('../api',()=>({getUrl:()=> 'http://localhost:8000'}));
 beforeEach(()=>{
  shared.bundle={installed:true,can_install:false};
+ shared.profile=null;
  shared.session={user:{id:'alice'},access_token:'test-access'};
  vi.stubGlobal('fetch',vi.fn(async(url,options={})=>({ok:true,json:async()=>{
+  if(url.endsWith('/account'))return shared.profile ?? {user_id:'alice'};
   if(url.split('?')[0].endsWith('/runs'))return [];
   if(url.split('?')[0].endsWith('/controls'))return shared.controls;
   if(url.endsWith('/package')) {if(options.method==='POST')shared.bundle={installed:true,can_install:true};return shared.bundle;}
@@ -215,7 +217,8 @@ it('plays and replays as a guest without fetching or writing account data',async
   : {id:'guest-'+(++launches),game:'battle',title:'Battle'}}));
  render(<Arcade/>);
  fireEvent.click(await screen.findByRole('button',{name:'Battle',exact:true}));
- expect(screen.getByRole('button',{name:'Sign in to save runs and settings'})).toBeTruthy();
+ expect(screen.getAllByRole('link',{name:'Sign in'}).map(link => link.getAttribute('href')))
+  .toEqual(['/account','/account']);
  fireEvent.click(screen.getByRole('button',{name:'Play as guest'}));
  const frame=await screen.findByTitle('Battle game');
  const post=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
@@ -338,4 +341,28 @@ it('collapses the shell pad without remounting the game and releases a held dire
  expect(show).toHaveAttribute('aria-expanded', 'true');
  expect(screen.getByRole('button', {name: 'Move left'})).toBeInTheDocument();
  expect(screen.getByTitle('Blocks and Friends game')).toBe(player);
+});
+
+
+it('treats a Dice anonymous session as a guest and offers Commons sign-in', async () => {
+ shared.session = {user: {id: 'dice-guest', is_anonymous: true}, access_token: 'anonymous'};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation((url, options) => url.endsWith('/guest/catalog')
+  ? Promise.resolve({ok: true, json: async () => ({installed: true, games: [{id: 'sprint', title: 'Sprint'}]})})
+  : base(url, options));
+ render(<Arcade />);
+ expect(await screen.findByRole('button', {name: 'Play as guest'})).toBeEnabled();
+ expect(screen.getAllByRole('link', {name: 'Sign in'})[0]).toHaveAttribute('href', '/account');
+ expect(screen.queryByRole('link', {name: 'Your profile'})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/arcade/guest/catalog']);
+});
+
+it('links to profile editing from the Arcade header with the saved account photo', async () => {
+ shared.profile = {user_id: 'alice', display_name: 'Alice', avatar_url: 'https://example.test/avatar.webp'};
+ render(<Arcade />);
+ const profile = await screen.findByRole('link', {name: 'Your profile'});
+ expect(profile).toHaveAttribute('href', '/account');
+ await waitFor(() => expect(screen.getByRole('link', {name: 'Your profile'}).querySelector('img'))
+  .toHaveAttribute('src', 'https://example.test/avatar.webp'));
+ expect(screen.queryByRole('link', {name: 'Sign in'})).not.toBeInTheDocument();
 });

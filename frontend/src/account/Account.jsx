@@ -78,7 +78,7 @@ function Profile({ profile }) {
         {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
       </div>
     </div>
-    <p className="cc-account-muted">Your name and photo show in every Cozy Commons project.</p>
+    <p className="cc-account-muted">Your name and photo show in Cozy Commons project headers, including <Link to="/arcade">Arcade</Link>.</p>
   </section>;
 }
 
@@ -404,6 +404,7 @@ export default function Account() {
         : status === 'signed-out' ? <section className="cc-account-section">
           <p>Sign in to edit your profile and manage connected agents.</p>
           <button type="button" className="cc-button cc-button--primary" onClick={signIn}>Continue with Google</button>
+          <p className="cc-account-muted">Just want to play? <Link to="/arcade">Play Arcade as a guest</Link>.</p>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
           : <><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} /></>}
