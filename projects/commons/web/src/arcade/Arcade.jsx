@@ -4,19 +4,12 @@ import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
 import Controls from './Controls';
 import ModeLobby from './ModeLobby';
+import RunHistory from './RunHistory';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
 import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
 import './arcade.css';
 
-// What each game's run history shows; games without an entry show only the date.
-// A Battle record's match type; records from before the game sent it have none.
-const MATCH_TYPES = {timed: 'Timed', 'last-one-standing': 'Last one standing'};
-const SUMMARIES = {
-  sprint: run => <>{run.metrics.lines ?? 0} / 40 lines{run.metrics.elapsed_ms != null && <> · {(run.metrics.elapsed_ms / 1000).toFixed(1)} s</>}</>,
-  marathon: run => <>{run.metrics.score ?? 0} points · level {run.metrics.level ?? 1} · {run.metrics.lines ?? 0} lines</>,
-  battle: run => <>{MATCH_TYPES[run.metrics.match_type] && <>{MATCH_TYPES[run.metrics.match_type]} · </>}{run.metrics.won ? 'Won' : run.metrics.tied ? 'Tied' : 'Lost'}{run.metrics.kos != null && <> · {run.metrics.kos} KOs</>}{run.metrics.rank != null && <> · rank {run.metrics.rank}</>}</>,
-};
 const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements', 'battle-practice': 'Classic solid garbage against a bot'};
 
 const GUEST_SETTINGS = {sound: true};
@@ -81,7 +74,7 @@ export default function Arcade() {
   const [touch, setTouch] = useState(() => window.matchMedia?.('(pointer: coarse)').matches ?? navigator.maxTouchPoints > 0);
   const [haptics, setHaptics] = useState(false);
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
-  const [panel, setPanel] = useState(false);
+  const [panel, setPanel] = useState(null);
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
@@ -132,7 +125,7 @@ export default function Arcade() {
         owner.current = nextOwner;
         setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setHandling(null); setPhoto(null);
         setRuns([]); setBundle(null); setFinished(false);
-        setError(''); setPanel(false); setSaved(false);
+        setError(''); setPanel(null); setSaved(false);
       }
       setSession(value);
     };
@@ -282,7 +275,11 @@ export default function Arcade() {
     try {localStorage.setItem(FOCUS_KEY, focus);} catch { /* Keep the choice for this session. */ }
     replanCoach.current?.();
   }
-  function closePanel() {setPanel(false); panelButton.current?.focus();}
+  function closePanel() {setPanel(null); panelButton.current?.focus();}
+  function togglePanel(name, event) {
+    panelButton.current = event.currentTarget;
+    setPanel(open => open === name ? null : name);
+  }
   async function play() {
     if (launchPending.current) return;
     launchPending.current = true; setLaunching(true);
@@ -365,20 +362,13 @@ export default function Arcade() {
     return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
       ? Math.min(best ?? Infinity, elapsed) : best;
   }, null);
-  const runHistory = <section className="arcade-runs" aria-labelledby="arcade-runs-title">
-            <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
-              <button onClick={() => request(historyPath).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button></div>
-            {!runs.length ? <p>No runs yet.</p> : <ol>{runs.map(run => <li key={run.id}>
-              <span>{SUMMARIES[run.game || game] ? SUMMARIES[run.game || game](run) : 'Recorded'}</span>
-              <time dateTime={new Date(run.started_at * 1000).toISOString()}>{new Date(run.started_at * 1000).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</time>
-            </li>)}</ol>}
-          </section>;
+  const runHistory = <RunHistory runs={runs} game={game}/>;
   return <main className="arcade" data-game={game} data-portal={!launch || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/">Cozy Commons</a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}>Cozy Arcade</Link></h1>
       {launch && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
-      {!shell && !unranked && session && settings && <button ref={panelButton} className="arcade-panel-toggle" aria-expanded={panel} aria-controls="arcade-settings" onClick={() => setPanel(open => !open)}>Settings</button>}
+      {!shell && !unranked && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
       {session ? <a className="arcade-account" href="/account">
         {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
         Your profile
@@ -434,6 +424,8 @@ export default function Arcade() {
           <div className="arcade-actions">
             {!shell && !finished && <button onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
             {/* Keep pointer interaction here from stealing the movie's keyboard focus. */}
+            {!ephemeral && <button aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel" onMouseDown={event => event.preventDefault()}
+              onClick={event => togglePanel('runs', event)}>Your runs</button>}
             {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
           </div>
           {touchAvailable && (!shell || (touch && navigator.vibrate)) && <div className="arcade-actions">
@@ -455,10 +447,14 @@ export default function Arcade() {
             {coachUnavailable ? <p>Hints are unavailable in this browser.</p> : coachHint ?
               <p>{coachHint.hold ? 'Hold, then place ' : 'Place '}{coachHint.piece} on ghost 1. {coachHint.reason}</p> :
               <p>Ghosts mark the coach’s suggested placements.</p>}
-          </section> : guest ? <p className="arcade-note">Guest mode · runs aren’t saved</p> : runHistory}
+          </section> : guest && <p className="arcade-note">Guest mode · runs aren’t saved</p>}
         </aside>
         </div>}
-        {!shell && !unranked && session && settings && panel && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
+        {launch && !ephemeral && panel === 'runs' && <aside id="arcade-runs-panel" className="arcade-drawer arcade-runs-drawer" aria-label="Your runs">
+          <div className="arcade-drawer-head"><h2>Your runs</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
+          <RunHistory runs={runs} game={game} titled={false}/>
+        </aside>}
+        {!shell && !unranked && session && settings && panel === 'settings' && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <section className="arcade-settings" aria-label="Handling">
             {shellSelection && handling && <p>DAS {handling.das_ms} ms · ARR {handling.arr_ms} ms</p>}
