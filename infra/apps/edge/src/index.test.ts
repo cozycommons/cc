@@ -161,6 +161,7 @@ describe("edge ingress", () => {
       expect(forwarded.method).toBe("POST");
       expect(forwarded.redirect).toBe("manual");
       expect(await forwarded.text()).toBe("payload");
+      expect(forwarded.headers.get("host")).toBe(host);
       expect(forwarded.headers.get("cookie")).toBe("preferences=dark; __Host-app-session=local");
       expect(forwarded.headers.get("x-commons-app-role")).toBe("owner");
       expect(forwarded.headers.get("x-commons-app-user")).toBe(user);
@@ -175,11 +176,14 @@ describe("edge ingress", () => {
       } });
       response.headers.append("Set-Cookie", "__Host-commons-session=spoof; Path=/; Secure");
       response.headers.append("Set-Cookie", "spoof=1; Domain=cozycommons.dev");
+      response.headers.append("Set-Cookie", "spoof-ws=1; Domain =cozycommons.dev");
+      response.headers.append("Set-Cookie", `exact=1; Domain=${host}; Path=/`);
       response.headers.append("Set-Cookie", "preferences=light; Path=/");
       return response;
     });
 
     const response = await request("/api?item=1", { method: "POST", body: "payload", headers: {
+      "Host": "spoof.example",
       "Authorization": "Bearer spoof",
       "X-Forwarded-Host": "spoof.example",
       "X-Commons-Edge-Host": "spoof.example",
@@ -201,8 +205,36 @@ describe("edge ingress", () => {
     expect(response.headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self'");
     expect(response.headers.has("access-control-allow-origin")).toBe(false);
     expect(response.headers.has("access-control-allow-credentials")).toBe(false);
-    expect(response.headers.getSetCookie()).toEqual(["preferences=light; Path=/"]);
+    expect(response.headers.getSetCookie()).toEqual(["exact=1; Path=/", "preferences=light; Path=/"]);
     expect(binding).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects comma-joined Cookie headers on both relay and app paths", async () => {
+    for (const path of ["/", "/_commons/login"]) {
+      for (const cookie of [
+        "preferences=dark, __Host-commons-session=key",
+        "__Host-commons-session=key, preferences=dark",
+      ]) {
+        const response = await request(path, { headers: { Cookie: cookie } });
+        expect(response.status).toBe(400);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+      }
+    }
+    expect(managerFetch).not.toHaveBeenCalled();
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  it("strips Domain attribute on public routes so cookies stay host-only", async () => {
+    managerFetch.mockResolvedValue(Response.json({ action: "allow", role: "public", user_id: null, public_route: true }));
+    binding.mockImplementation(async () => {
+      const res = new Response("ok");
+      res.headers.append("Set-Cookie", `theme=dark; Domain =.${host}; Path=/`);
+      res.headers.append("Set-Cookie", "evil=1; Domain =cozycommons.dev; Path=/");
+      return res;
+    });
+    const response = await request("/");
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie()).toEqual(["theme=dark; Path=/"]);
   });
 
   it("preserves public cache policy and omits the user header", async () => {

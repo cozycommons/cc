@@ -711,3 +711,21 @@ def test_edge_relay_completes_host_bound_ticket_and_logout(edge):
         **headers, 'Cookie': session_cookie, 'Origin': f'https://{TRIP_HOST}',
     }).status_code == 204
     assert edge_check(c, cookie=session_cookie).json()['action'] == 'redirect'
+
+
+def test_edge_blocks_maintenance_apps(edge):
+    c, api = edge
+    owner_cookie = f'{SESSION}={api.hosted_auth.new_session(TRIP_HOST, "owner-token")}'
+    record = api.store.get('trip')
+    record['status'] = 'maintenance'
+    api.store.put(record)
+
+    private_res = edge_check(c, cookie=owner_cookie)
+    assert private_res.status_code == 503
+    assert private_res.headers['cache-control'] == 'no-store'
+
+    record['routes']['default']['public'] = True
+    api.store.put(record)
+    public_res = edge_check(c)
+    assert public_res.status_code == 503
+    assert public_res.headers['cache-control'] == 'no-store'

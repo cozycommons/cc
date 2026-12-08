@@ -33,12 +33,23 @@ function unavailable() {
   return new Response("Service Unavailable", { status: 503, headers: privateCache });
 }
 
+function badRequest() {
+  return new Response("Bad Request", { status: 400, headers: privateCache });
+}
+
 function cookieName(pair: string) {
   return pair.slice(0, pair.indexOf("=")).trim();
 }
 
+const cookieToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
 function isPlatformCookie(name: string) {
-  return name.toLowerCase().startsWith("__host-commons-");
+  const lower = name.toLowerCase();
+  return lower.startsWith("__host-commons-") || lower === "_port_auth" || lower === "_token";
+}
+
+function hasAmbiguousCookieHeader(request: Request) {
+  return request.headers.get("cookie")?.includes(",") ?? false;
 }
 
 function selectCookies(raw: string | null, include: (name: string) => boolean) {
@@ -107,18 +118,41 @@ function safeRedirect(location: string, app: URL, manager: URL) {
     (target.origin === app.origin || target.origin === manager.origin);
 }
 
+function filterSetCookie(cookie: string, host: string): string | null {
+  const [pair, ...attributes] = cookie.split(";");
+  if (!pair || !pair.includes("=")) return null;
+  const name = cookieName(pair);
+  if (!cookieToken.test(name) || isPlatformCookie(name)) return null;
+  const kept = [pair];
+  for (const attribute of attributes) {
+    const eq = attribute.indexOf("=");
+    const attrName = (eq === -1 ? attribute : attribute.slice(0, eq)).trim().toLowerCase();
+    if (attrName === "domain") {
+      const value = eq === -1 ? "" : attribute.slice(eq + 1).trim().toLowerCase().replace(/^\./, "");
+      if (value !== host) return null;
+      continue;
+    }
+    kept.push(attribute);
+  }
+  return kept.join(";");
+}
+
 function appResponse(response: Response, host: string, publicRoute: boolean) {
   const cookies = response.headers.getSetCookie();
-  const appCookies = cookies.filter((cookie) => {
-    const [pair, ...attributes] = cookie.split(";");
-    return !isPlatformCookie(cookieName(pair)) && attributes.every((attribute) => {
-      const [name, value] = attribute.trim().split("=", 2);
-      return name.toLowerCase() !== "domain" || value?.trim().toLowerCase().replace(/^\./, "") === host;
-    });
-  });
-  if (publicRoute && cookies.length === appCookies.length) return response;
+  const appCookies: string[] = [];
+  let cookiesChanged = false;
+  for (const cookie of cookies) {
+    const filtered = filterSetCookie(cookie, host);
+    if (filtered === null) {
+      cookiesChanged = true;
+    } else {
+      if (filtered !== cookie) cookiesChanged = true;
+      appCookies.push(filtered);
+    }
+  }
+  if (publicRoute && !cookiesChanged) return response;
   const outgoing = new Response(response.body, response);
-  if (cookies.length !== appCookies.length) {
+  if (cookiesChanged) {
     outgoing.headers.delete("set-cookie");
     for (const cookie of appCookies) outgoing.headers.append("set-cookie", cookie);
   }
@@ -143,6 +177,7 @@ export default {
     }
     const secret = env.APPS_EDGE_AUTH_SECRET;
     if (!secret) return unavailable();
+    if (hasAmbiguousCookieHeader(request)) return badRequest();
 
     try {
       const manager = new URL(env.APPS_MANAGER_URL);
@@ -164,6 +199,7 @@ export default {
             ? decision.role !== "public" || decision.user_id !== null
             : decision.role === "public" || decision.user_id === null) return unavailable();
           const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
+          headers.set("host", url.host);
           headers.set("X-Commons-App-Role", decision.role);
           if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
           const forwarded = new Request(request, { headers, redirect: "manual" });

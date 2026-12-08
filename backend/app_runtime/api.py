@@ -228,6 +228,8 @@ async def edge_authorize(browser: EdgeRequest):
         if exc.status_code in {401, 403, 404}:
             return {"action": "deny", "status": 401 if exc.status_code == 401 else 403, "detail": exc.detail}
         raise
+    if record["status"] == "maintenance":
+        raise HTTPException(503, "App is under maintenance")
     public = route["public"]
     return {"action": "allow", "role": "public" if public else role_for(record, who),
             "user_id": None if public else who, "public_route": public}
