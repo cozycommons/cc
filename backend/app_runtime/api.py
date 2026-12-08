@@ -22,11 +22,12 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as RoutePat
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.datastructures import Headers
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import HTTPConnection
 from pydantic import BaseModel, Field, ConfigDict, StrictBool, field_validator
 
 from .backups import BackupRejected, Backups, INTERVAL
 from .core import (CADDY_SOCKET, Store, allowed, digest, hostname, proxy_config,
-                   reload_caddy, route_for_host, service_name, slug)
+                   reload_caddy, role_for, route_for_host, service_name, slug)
 from . import text_files
 from .tool_helpers import TRANSFER_LIMIT
 from .changes_page import render_changes_page
@@ -157,6 +158,81 @@ if runtime:
             store.put(old_job, "jobs")
 
 
+async def authorize_app_request(request, host):
+    current, published = route_for_host(store, host, settings) or (None, None)
+    if not current:
+        raise HTTPException(404, "App not available")
+    who = None
+    if not published["public"]:
+        if hosted_auth:
+            if not hosted_auth.same_app(request, current["name"]):
+                raise HTTPException(403, "Open this app directly to use its sign-in")
+            entry = hosted_auth.session(request)
+            cached_entry, who = getattr(request.state, "verified_app_session", (None, None))
+            if entry and entry is not cached_entry:
+                who = await run_in_threadpool(hosted_auth.user, entry["token"])
+                request.state.verified_app_session = entry, who
+            if not who or not entry or hosted_auth.session(request) is not entry:
+                if request.scope["type"] == "http" and request.scope["method"] in {"GET", "HEAD"}:
+                    raise HTTPException(303, "", {**BROWSER_HEADERS, "Location": "/_commons/login"})
+                raise HTTPException(401, "Sign in to Cozy Commons Apps")
+        else:
+            who = _identify(request)
+        # Re-read after the potentially slow upstream auth check.
+        current, published = route_for_host(store, host, settings) or (None, None)
+        if (not current or not published["public"]
+                and not allowed(current, who, "viewer" if published.get("viewers") else "contributor")):
+            raise HTTPException(403 if current and allowed(current, who) else 404, "App not available")
+    return current, published, who
+
+
+EDGE_AUTHORIZE_PATH = "/api/internal/edge/authorize"
+
+
+class EdgeRequest(BaseModel):
+    host: str = Field(max_length=253)
+    method: str = Field(pattern=r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,32}$")
+    path: str = Field(pattern=r"^/")
+    origin: str | None = None
+    cookie: str | None = None
+    referer: str | None = None
+    sec_fetch_site: str | None = None
+    sec_fetch_mode: str | None = None
+    sec_fetch_dest: str | None = None
+    upgrade: str | None = None
+
+    def browser_request(self) -> HTTPConnection:
+        headers = {
+            "host": self.host, "origin": self.origin, "cookie": self.cookie, "referer": self.referer,
+            "sec-fetch-site": self.sec_fetch_site, "sec-fetch-mode": self.sec_fetch_mode,
+            "sec-fetch-dest": self.sec_fetch_dest, "upgrade": self.upgrade,
+        }
+        try:
+            raw_headers = [(name.encode(), value.encode("latin-1"))
+                           for name, value in headers.items() if value is not None]
+        except UnicodeEncodeError:
+            raise HTTPException(400, "Invalid browser headers") from None
+        return HTTPConnection({
+            "type": "websocket" if self.upgrade else "http",
+            "method": self.method, "path": self.path, "headers": raw_headers,
+        })
+
+
+@app.post(EDGE_AUTHORIZE_PATH, include_in_schema=False)
+async def edge_authorize(browser: EdgeRequest):
+    try:
+        record, route, who = await authorize_app_request(browser.browser_request(), browser.host)
+    except HTTPException as exc:
+        if exc.status_code == 303:
+            return {"action": "redirect", "location": exc.headers["Location"]}
+        if exc.status_code in {401, 403, 404}:
+            return {"action": "deny", "status": 401 if exc.status_code == 401 else 403, "detail": exc.detail}
+        raise
+    public = route["public"]
+    return {"action": "allow", "role": "public" if public else role_for(record, who),
+            "user_id": None if public else who, "public_route": public}
+
+
 class AppHostIngress:
     def __init__(self, app):
         self.app = app
@@ -197,32 +273,9 @@ class AppHostIngress:
             else:
                 await Response(status_code=404)(scope, receive, send)
             return
-        verified_session, who = None, None
 
         async def authorize():
-            nonlocal verified_session, who
-            current, published = route_for_host(store, host, settings) or (None, None)
-            if not current:
-                raise HTTPException(404, "App not available")
-            if not published["public"]:
-                if hosted_auth:
-                    if not hosted_auth.same_app(request, current["name"]):
-                        raise HTTPException(403, "Open this app directly to use its sign-in")
-                    entry = hosted_auth.session(request)
-                    if entry and entry is not verified_session:
-                        who = await run_in_threadpool(hosted_auth.user, entry["token"])
-                        verified_session = entry
-                    if not who or not entry or hosted_auth.session(request) is not entry:
-                        if not ws and request.method in {"GET", "HEAD"}:
-                            raise HTTPException(303, "", {**BROWSER_HEADERS, "Location": "/_commons/login"})
-                        raise HTTPException(401, "Sign in to Cozy Commons Apps")
-                else:
-                    who = _identify(request)
-                # Re-read after the potentially slow upstream auth check.
-                current, published = route_for_host(store, host, settings) or (None, None)
-                if (not current or not published["public"]
-                        and not allowed(current, who, "viewer" if published.get("viewers") else "contributor")):
-                    raise HTTPException(403 if current and allowed(current, who) else 404, "App not available")
+            current, published, _ = await authorize_app_request(request, host)
             if current.get("sandbox_id") != record.get("sandbox_id") or published["port"] != route["port"]:
                 raise HTTPException(404, "App route changed")
             return published
@@ -248,6 +301,13 @@ legacy_api = app if runtime else APIRouter()
 
 @app.middleware("http")
 async def reject_cross_origin_mutations(request: Request, call_next):
+    if request.url.path == EDGE_AUTHORIZE_PATH:
+        if not hosted_auth or request.headers.get("host") != settings.portal:
+            return Response(status_code=404, headers=PRIVATE_HEADERS)
+        try:
+            hosted_auth.require_edge(request)
+        except HTTPException as exc:
+            return Response(exc.detail, status_code=exc.status_code, headers=PRIVATE_HEADERS)
     origin = request.headers.get("origin")
     if settings.hosted:
         # Cookies only authorize browser reads. Even bearer-authenticated writes

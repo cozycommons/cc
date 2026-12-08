@@ -16,6 +16,7 @@ class Settings:
     mcp_client_id: str = ''
     caller_secret: str = ''
     runtime: str = 'mock'
+    edge_auth_secret: str = ''
 
     @classmethod
     def load(cls):
@@ -46,7 +47,8 @@ class Settings:
         if not re.fullmatch(r'[A-Za-z0-9+/=_-]{32,256}', caller):
             raise ValueError('APPS_MANAGER_CALLER_SECRET must be a random secret of at least 32 characters')
         return cls(True, domain, 'cc-apps-hosted-', supabase_url=url, publishable_key=key,
-                   mcp_client_id=client_id, caller_secret=caller, runtime=runtime)
+                   mcp_client_id=client_id, caller_secret=caller, runtime=runtime,
+                   edge_auth_secret=os.environ.get('APPS_EDGE_AUTH_SECRET', ''))
 
     @property
     def portal(self):

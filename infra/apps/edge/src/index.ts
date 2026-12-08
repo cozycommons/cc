@@ -1,0 +1,178 @@
+import * as z from "zod/mini";
+
+const apps = new Map(Object.entries({
+  "jason-health.cozycommons.dev": { slug: "jason-health", binding: "JASON_HEALTH" },
+} satisfies Record<string, { slug: string; binding: Uppercase<string> }>));
+
+type AppBinding = NonNullable<ReturnType<typeof apps.get>>["binding"];
+type Env = {
+  APPS_MANAGER_URL: string;
+  APPS_DOMAIN: string;
+  APPS_EDGE_AUTH_SECRET: string;
+} & Record<AppBinding, Pick<Fetcher, "fetch">>;
+
+const edgeAuth = "X-Commons-Edge-Auth";
+const edgeHost = "X-Commons-Edge-Host";
+const privateCache = { "Cache-Control": "private, no-store" };
+const managerTimeoutMs = 12_000;
+const sessionCookie = "__Host-commons-session";
+const loginCookie = "__Host-commons-login";
+
+const decisionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("redirect"), location: z.string() }),
+  z.object({ action: z.literal("deny"), status: z.literal([401, 403]), detail: z.string() }),
+  z.object({
+    action: z.literal("allow"),
+    role: z.enum(["owner", "contributor", "viewer", "public"]),
+    user_id: z.nullable(z.uuid()),
+    public_route: z.boolean(),
+  }),
+]);
+
+function unavailable() {
+  return new Response("Service Unavailable", { status: 503, headers: privateCache });
+}
+
+function cookieName(pair: string) {
+  return pair.slice(0, pair.indexOf("=")).trim();
+}
+
+function isPlatformCookie(name: string) {
+  return name.toLowerCase().startsWith("__host-commons-");
+}
+
+function selectCookies(raw: string | null, include: (name: string) => boolean) {
+  return raw?.split(";").map((pair) => pair.trim())
+    .filter((pair) => pair.includes("=") && include(cookieName(pair))).join("; ") || null;
+}
+
+function outboundHeaders(request: Request, includeCookie: (name: string) => boolean) {
+  const headers = new Headers(request.headers);
+  for (const name of request.headers.keys()) {
+    if (name.startsWith("x-commons-") || name.startsWith("x-forwarded-") ||
+        name === "forwarded" || name === "authorization" || name === "proxy-authorization") {
+      headers.delete(name);
+    }
+  }
+  const cookie = selectCookies(headers.get("cookie"), includeCookie);
+  if (cookie) headers.set("cookie", cookie);
+  else headers.delete("cookie");
+  return headers;
+}
+
+async function relay(request: Request, url: URL, manager: URL, secret: string) {
+  const headers = outboundHeaders(request, (name) => name === sessionCookie || name === loginCookie);
+  headers.delete("host");
+  headers.set(edgeAuth, secret);
+  headers.set(edgeHost, url.hostname.toLowerCase());
+  const target = new URL(manager.origin);
+  target.pathname = url.pathname;
+  target.search = url.search;
+  const response = await fetch(new Request(target, request), {
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(managerTimeoutMs),
+  });
+  return response.status >= 500 ? unavailable() : response;
+}
+
+async function authorize(request: Request, url: URL, manager: URL, secret: string) {
+  const response = await fetch(new URL("/api/internal/edge/authorize", manager), {
+    method: "POST",
+    headers: { [edgeAuth]: secret, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      host: url.hostname.toLowerCase(),
+      method: request.method,
+      path: url.pathname,
+      origin: request.headers.get("origin"),
+      cookie: selectCookies(request.headers.get("cookie"), (name) => name === sessionCookie),
+      referer: request.headers.get("referer"),
+      sec_fetch_site: request.headers.get("sec-fetch-site"),
+      sec_fetch_mode: request.headers.get("sec-fetch-mode"),
+      sec_fetch_dest: request.headers.get("sec-fetch-dest"),
+      upgrade: request.headers.get("upgrade"),
+    }),
+    redirect: "manual",
+    signal: AbortSignal.timeout(managerTimeoutMs),
+  });
+  if (!response.ok) return null;
+  const body: unknown = await response.json();
+  const decision = decisionSchema.safeParse(body);
+  return decision.success ? decision.data : null;
+}
+
+function safeRedirect(location: string, app: URL, manager: URL) {
+  const target = new URL(location, app);
+  return !target.username && !target.password &&
+    (target.origin === app.origin || target.origin === manager.origin);
+}
+
+function appResponse(response: Response, host: string, publicRoute: boolean) {
+  const cookies = response.headers.getSetCookie();
+  const appCookies = cookies.filter((cookie) => {
+    const [pair, ...attributes] = cookie.split(";");
+    return !isPlatformCookie(cookieName(pair)) && attributes.every((attribute) => {
+      const [name, value] = attribute.trim().split("=", 2);
+      return name.toLowerCase() !== "domain" || value?.trim().toLowerCase().replace(/^\./, "") === host;
+    });
+  });
+  if (publicRoute && cookies.length === appCookies.length) return response;
+  const outgoing = new Response(response.body, response);
+  if (cookies.length !== appCookies.length) {
+    outgoing.headers.delete("set-cookie");
+    for (const cookie of appCookies) outgoing.headers.append("set-cookie", cookie);
+  }
+  if (!publicRoute) {
+    outgoing.headers.set("Cache-Control", privateCache["Cache-Control"]);
+    outgoing.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    outgoing.headers.set("Referrer-Policy", "no-referrer");
+    outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
+    outgoing.headers.delete("Access-Control-Allow-Origin");
+    outgoing.headers.delete("Access-Control-Allow-Credentials");
+  }
+  return outgoing;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const host = url.hostname.toLowerCase();
+    const app = apps.get(host);
+    if (!app || !host.endsWith(`.${env.APPS_DOMAIN}`)) {
+      return new Response("Not Found", { status: 404 });
+    }
+    const secret = env.APPS_EDGE_AUTH_SECRET;
+    if (!secret) return unavailable();
+
+    try {
+      const manager = new URL(env.APPS_MANAGER_URL);
+      if (url.pathname.startsWith("/_commons/")) return await relay(request, url, manager, secret);
+
+      const decision = await authorize(request, url, manager, secret);
+      if (!decision) return unavailable();
+      switch (decision.action) {
+        case "redirect":
+          if (!safeRedirect(decision.location, url, manager)) return unavailable();
+          return new Response(null, {
+            status: 302,
+            headers: { ...privateCache, Location: decision.location },
+          });
+        case "deny":
+          return new Response(decision.detail, { status: decision.status, headers: privateCache });
+        case "allow": {
+          if (decision.public_route
+            ? decision.role !== "public" || decision.user_id !== null
+            : decision.role === "public" || decision.user_id === null) return unavailable();
+          const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
+          headers.set("X-Commons-App-Role", decision.role);
+          if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
+          const forwarded = new Request(request, { headers, redirect: "manual" });
+          const response = await env[app.binding].fetch(forwarded);
+          return appResponse(response, host, decision.public_route);
+        }
+      }
+    } catch {
+      return unavailable();
+    }
+  },
+};
