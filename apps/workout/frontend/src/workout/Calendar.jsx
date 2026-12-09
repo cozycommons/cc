@@ -101,7 +101,7 @@ function useMonthSwipeNavigation({ onPreviousMonth, onNextMonth }) {
 }
 function createManualLiftSet() {
   return {
-    id: `manual-set-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    id: `manual-set-${crypto.randomUUID().slice(0, 8)}`,
     reps: '',
     weight: '',
   };
@@ -109,7 +109,7 @@ function createManualLiftSet() {
 
 function createManualLiftExercise() {
   return {
-    id: `manual-exercise-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    id: `manual-exercise-${crypto.randomUUID().slice(0, 8)}`,
     exerciseId: '',
     weightUnit: 'lb',
     sets: [createManualLiftSet()],
@@ -824,11 +824,11 @@ export default function Calendar() {
     );
     const rows = grouped.length
       ? grouped.map((exercise) => ({
-          id: `edit-exercise-${exercise.exerciseId}-${Math.random().toString(16).slice(2, 8)}`,
+          id: `edit-exercise-${exercise.exerciseId}-${crypto.randomUUID().slice(0, 8)}`,
           exerciseId: exercise.exerciseId,
           weightUnit: exercise.sets[0]?.weightUnit || 'lb',
           sets: exercise.sets.map((setEntry, index) => ({
-            id: `edit-set-${exercise.exerciseId}-${index}-${Math.random().toString(16).slice(2, 8)}`,
+            id: `edit-set-${exercise.exerciseId}-${index}-${crypto.randomUUID().slice(0, 8)}`,
             reps: setEntry.reps == null ? '' : String(setEntry.reps),
             weight: setEntry.weight == null ? '' : String(setEntry.weight),
           })),

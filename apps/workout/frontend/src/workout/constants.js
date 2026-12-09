@@ -23,7 +23,7 @@ export const DEFAULT_BETWEEN_ROUND_REST_SECONDS = 90;
  * Generate a unique ID (simple, no external deps).
  */
 export function uid() {
-  return Math.random().toString(36).slice(2, 10);
+  return crypto.randomUUID().slice(0, 8);
 }
 
 // ---------------------------------------------------------------------------

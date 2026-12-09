@@ -41,11 +41,8 @@ export const DEFAULT_TARGET_WEIGHT = 0;
 export const DEFAULT_WEIGHT_UNIT = 'lb';
 export const TIME_BUDGET_MINUTES = Object.freeze({ low: 30, medium: 45, high: 60 });
 
-function fallbackId(prefix) {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+function fallbackId() {
+  return crypto.randomUUID();
 }
 
 function toPositiveInt(value, fallback) {
