@@ -1,0 +1,112 @@
+name: Deploy Cloudflare Workers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - projects/workout/**
+      - infra/apps/edge/**
+      - .github/workflows/deploy-workers.yml
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which Cloudflare Workers to deploy
+        type: choice
+        default: all
+        options:
+          - all
+          - workout
+          - edge
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare-workers
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Determine Workers to deploy
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          workout=false
+          edge=false
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_TARGET" = "all" ] || [ "$INPUT_TARGET" = "workout" ]; then workout=true; fi
+            if [ "$INPUT_TARGET" = "all" ] || [ "$INPUT_TARGET" = "edge" ]; then edge=true; fi
+          else
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              changed=$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")
+            else
+              changed=$(git diff-tree --no-commit-id --name-only -r "$HEAD_SHA")
+            fi
+            if printf '%s\n' "$changed" | grep -qE '^projects/workout/|^\.github/workflows/deploy-workers\.yml$'; then
+              workout=true
+            fi
+            if printf '%s\n' "$changed" | grep -qE '^infra/apps/edge/|^\.github/workflows/deploy-workers\.yml$'; then
+              edge=true
+            fi
+          fi
+          echo "workout=$workout" >> "$GITHUB_OUTPUT"
+          echo "edge=$edge" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            projects/workout/package-lock.json
+            infra/apps/edge/package-lock.json
+
+      - name: Build and verify workout Worker
+        if: steps.select.outputs.workout == 'true'
+        working-directory: projects/workout
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npx vitest run
+          node --test frontend/src/workout/sessionModel.test.js
+          npm run test:interactions
+          npm run build:frontend
+
+      - name: Deploy workout Worker
+        if: steps.select.outputs.workout == 'true'
+        working-directory: projects/workout
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy
+
+      - name: Build and verify cc-app-edge Worker
+        if: steps.select.outputs.edge == 'true'
+        working-directory: infra/apps/edge
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
+
+      - name: Deploy cc-app-edge Worker
+        if: steps.select.outputs.edge == 'true'
+        working-directory: infra/apps/edge
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy
