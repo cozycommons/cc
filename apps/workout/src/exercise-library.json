@@ -1,0 +1,1162 @@
+[
+  {
+    "id": "bench_barbell",
+    "name": "Bench Press",
+    "equipment": "Barbell",
+    "pattern": "Horizontal Push",
+    "primary": [
+      "Chest"
+    ],
+    "secondary": [
+      "Triceps",
+      "Front Delt"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      6,
+      8
+    ],
+    "seeded_weight": {
+      "value": 160,
+      "unit": "lb",
+      "note": "4×6 from May logs"
+    },
+    "rest_seconds": 120,
+    "min_time_per_set": 150,
+    "fatigue_cost": 4,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "pullup",
+      "cable_row",
+      "lat_pulldown"
+    ],
+    "substitutes": [
+      "bench_db",
+      "incline_db",
+      "chest_dip"
+    ],
+    "injury_risk": "low",
+    "notes": "Primary chest compound. Your strongest push. Bar to lower chest, shoulder blades pinched.",
+    "cue": "Drive through heels. Bar touches lower chest. Elbows ~45° from torso.",
+    "why": "Highest overload potential for chest + triceps. Your logs show steady progression here.",
+    "substitute_group_id": "chest_press"
+  },
+  {
+    "id": "bench_db",
+    "name": "Dumbbell Bench Press",
+    "equipment": "Dumbbell",
+    "pattern": "Horizontal Push",
+    "primary": [
+      "Chest"
+    ],
+    "secondary": [
+      "Triceps",
+      "Front Delt"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 55,
+      "unit": "lb each",
+      "note": "50s seen in recent logs"
+    },
+    "rest_seconds": 90,
+    "min_time_per_set": 120,
+    "fatigue_cost": 3,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "pullup",
+      "cable_row",
+      "lat_pulldown",
+      "incline_row_db"
+    ],
+    "substitutes": [
+      "bench_barbell",
+      "incline_db",
+      "chest_dip"
+    ],
+    "injury_risk": "low",
+    "notes": "Good substitute on days barbell feels heavy or joints are beat up. Greater range of motion than barbell.",
+    "cue": "Neutral or pronated grip. Full stretch at bottom. Press to full extension without locking hard.",
+    "why": "More joint-friendly than barbell. Greater ROM can drive more chest activation.",
+    "substitute_group_id": "chest_press"
+  },
+  {
+    "id": "incline_db",
+    "name": "Incline Dumbbell Press",
+    "equipment": "Dumbbell",
+    "pattern": "Horizontal Push",
+    "primary": [
+      "Chest"
+    ],
+    "secondary": [
+      "Front Delt",
+      "Triceps"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 50,
+      "unit": "lb each",
+      "note": "50s for 10 reps in May logs"
+    },
+    "rest_seconds": 90,
+    "min_time_per_set": 120,
+    "fatigue_cost": 3,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "lat_pulldown",
+      "cable_row",
+      "pullup"
+    ],
+    "substitutes": [
+      "bench_barbell",
+      "bench_db",
+      "chest_dip"
+    ],
+    "injury_risk": "low",
+    "notes": "Hits upper chest angle flat bench misses. 30–45° incline. Pairs well with any vertical pull.",
+    "cue": "Don't go past 45° — shoulder impingement risk above that. Control descent.",
+    "why": "Upper chest underdeveloped if only doing flat bench. Differentiates stimulus from Workout A to C.",
+    "substitute_group_id": "chest_press"
+  },
+  {
+    "id": "chest_fly_cable",
+    "name": "Cable Chest Fly",
+    "equipment": "Cable",
+    "pattern": "Horizontal Push",
+    "primary": [
+      "Chest"
+    ],
+    "secondary": [],
+    "sets": [
+      3
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 35,
+      "unit": "lb each side",
+      "note": "Estimate — not heavy in logs"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 80,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [
+      "reverse_fly_cable",
+      "reverse_fly_machine",
+      "cable_row"
+    ],
+    "substitutes": [
+      "chest_fly_machine"
+    ],
+    "injury_risk": "low",
+    "notes": "Isolation finisher. Cable keeps tension at full extension unlike DB fly. Best as a superset with rear delt work.",
+    "cue": "Slight elbow bend throughout. Squeeze at center. Slow 3-sec negative.",
+    "why": "Maximizes chest stretch under load — different stimulus than compound pressing. Good finishing move.",
+    "substitute_group_id": "chest_fly"
+  },
+  {
+    "id": "chest_fly_machine",
+    "name": "Machine Chest Fly",
+    "equipment": "Machine",
+    "pattern": "Horizontal Push",
+    "primary": [
+      "Chest"
+    ],
+    "secondary": [],
+    "sets": [
+      3
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 70,
+      "unit": "lb",
+      "note": "Machine-specific — adjust by feel"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 75,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [
+      "reverse_fly_cable",
+      "reverse_fly_machine"
+    ],
+    "substitutes": [
+      "chest_fly_cable"
+    ],
+    "injury_risk": "low",
+    "notes": "Good on recovery days or when cables are occupied. More stable path than cable version.",
+    "cue": "Set seat so handles are at chest height. Don't hyperextend arms at back.",
+    "why": "Same stimulus as cable fly but guided — lower skill requirement, good for higher rep finishers.",
+    "substitute_group_id": "chest_fly"
+  },
+  {
+    "id": "chest_dip",
+    "name": "Chest Dip",
+    "equipment": "Bodyweight",
+    "pattern": "Horizontal Push",
+    "primary": [
+      "Chest"
+    ],
+    "secondary": [
+      "Triceps",
+      "Front Delt"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      8,
+      12
+    ],
+    "seeded_weight": {
+      "value": 0,
+      "unit": "bodyweight",
+      "note": "Bodyweight movement; add external load when 12+ reps are consistent."
+    },
+    "rest_seconds": 90,
+    "min_time_per_set": 110,
+    "fatigue_cost": 3,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "pullup",
+      "lat_pulldown",
+      "cable_row"
+    ],
+    "substitutes": [
+      "bench_barbell",
+      "bench_db",
+      "incline_db"
+    ],
+    "injury_risk": "medium",
+    "notes": "Bodyweight compound press emphasizing lower chest and triceps. Keep shoulders packed and avoid excessive depth.",
+    "cue": "Lean slightly forward, elbows at ~45°, lower with control, then drive up without shrugging shoulders.",
+    "why": "Preserves your historical chest dip progression as its own exercise instead of collapsing it into bench variants.",
+    "substitute_group_id": "chest_press"
+  },
+  {
+    "id": "ohp_db",
+    "name": "Overhead Press",
+    "equipment": "Dumbbell",
+    "pattern": "Vertical Push",
+    "primary": [
+      "Front Delt",
+      "Lateral Delt"
+    ],
+    "secondary": [
+      "Triceps",
+      "Traps"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      6,
+      8
+    ],
+    "seeded_weight": {
+      "value": 50,
+      "unit": "lb each",
+      "note": "30s in 2022, estimate 40s now"
+    },
+    "rest_seconds": 90,
+    "min_time_per_set": 120,
+    "fatigue_cost": 3,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "moderate"
+    },
+    "superset_with": [
+      "cable_row",
+      "lat_pulldown",
+      "pullup"
+    ],
+    "substitutes": [],
+    "injury_risk": "low",
+    "notes": "Primary shoulder compound. Replaces your old Shoulders day when paired with lateral raises + rear delt work.",
+    "cue": "Brace core. Press in slight arc — bar path clears forehead then goes vertical. Full lockout.",
+    "why": "Most efficient shoulder exercise — hits all three delt heads plus triceps. Drops your old dedicated Shoulders day.",
+    "substitute_group_id": "shoulder_press"
+  },
+  {
+    "id": "pullup",
+    "name": "Pull-Up",
+    "equipment": "Bodyweight",
+    "pattern": "Vertical Pull",
+    "primary": [
+      "Lats"
+    ],
+    "secondary": [
+      "Biceps",
+      "Rear Delt",
+      "Mid Back"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      5,
+      8
+    ],
+    "seeded_weight": {
+      "value": 0,
+      "unit": "bodyweight",
+      "note": "14/7/5/5 BW in May. Consider adding weight soon."
+    },
+    "rest_seconds": 120,
+    "min_time_per_set": 150,
+    "fatigue_cost": 4,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "bench_barbell",
+      "bench_db",
+      "incline_db",
+      "ohp_db"
+    ],
+    "substitutes": [
+      "lat_pulldown"
+    ],
+    "injury_risk": "low",
+    "notes": "Your strongest pull. 14 reps BW = time to add weight (belt or vest). Best antagonist pair for bench.",
+    "cue": "Full dead hang at bottom. Drive elbows to hips — don't just pull with arms. Chin over bar.",
+    "why": "Highest lat activation per unit time. Your logs confirm you're strong here — progressive overload ready.",
+    "substitute_group_id": "vertical_pull"
+  },
+  {
+    "id": "lat_pulldown",
+    "name": "Lat Pulldown",
+    "equipment": "Machine",
+    "pattern": "Vertical Pull",
+    "primary": [
+      "Lats"
+    ],
+    "secondary": [
+      "Biceps",
+      "Rear Delt"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      7,
+      10
+    ],
+    "seeded_weight": {
+      "value": 90,
+      "unit": "lb",
+      "note": "Machine units in old logs — set by feel"
+    },
+    "rest_seconds": 90,
+    "min_time_per_set": 110,
+    "fatigue_cost": 3,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "incline_db",
+      "bench_db",
+      "ohp_db"
+    ],
+    "substitutes": [
+      "pullup"
+    ],
+    "injury_risk": "low",
+    "notes": "Use as pull-up substitute on days pull-ups are already fatigued from a prior session. Also good for volume top-up.",
+    "cue": "Lean back slightly (~15°). Pull to upper chest. Elbows drive straight down, not back.",
+    "why": "Same movement pattern as pull-up with adjustable load. Important for Workout C when pull-ups are pre-fatigued.",
+    "substitute_group_id": "vertical_pull"
+  },
+  {
+    "id": "cable_row",
+    "name": "Seated Cable Row",
+    "equipment": "Cable",
+    "pattern": "Horizontal Pull",
+    "primary": [
+      "Mid Back"
+    ],
+    "secondary": [
+      "Biceps",
+      "Rear Delt",
+      "Lats"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 120,
+      "unit": "lb",
+      "note": "Estimate from machine progression"
+    },
+    "rest_seconds": 90,
+    "min_time_per_set": 110,
+    "fatigue_cost": 3,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "bench_barbell",
+      "bench_db",
+      "ohp_db",
+      "chest_fly_cable"
+    ],
+    "substitutes": [
+      "incline_row_db"
+    ],
+    "injury_risk": "low",
+    "notes": "Horizontal pull for mid-back thickness. Pairs antagonistically with any press. Pull to lower sternum.",
+    "cue": "Chest tall, slight lean back at start. Drive elbows past torso. Squeeze shoulder blades at end.",
+    "why": "Mid-back and rhomboids often underdeveloped in push-dominant programs. Balances shoulder health.",
+    "substitute_group_id": "horizontal_row"
+  },
+  {
+    "id": "incline_row_db",
+    "name": "Incline Dumbbell Row",
+    "equipment": "Dumbbell",
+    "pattern": "Horizontal Pull",
+    "primary": [
+      "Mid Back",
+      "Lats"
+    ],
+    "secondary": [
+      "Biceps",
+      "Rear Delt"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 50,
+      "unit": "lb each",
+      "note": "30s in early logs, likely 35–40 now"
+    },
+    "rest_seconds": 90,
+    "min_time_per_set": 110,
+    "fatigue_cost": 3,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "bench_db",
+      "incline_db",
+      "chest_fly_cable"
+    ],
+    "substitutes": [
+      "cable_row"
+    ],
+    "injury_risk": "low",
+    "notes": "Chest-supported so lower back isn't loaded. Good on days lower back is fatigued from leg work.",
+    "cue": "Chest flat on bench. Pull to hip, elbow close to body. Full stretch at bottom.",
+    "why": "Chest support removes lower back from the equation — safer pairing on days after leg sessions.",
+    "substitute_group_id": "horizontal_row"
+  },
+  {
+    "id": "reverse_fly_cable",
+    "name": "Reverse Fly (Cable)",
+    "equipment": "Cable",
+    "pattern": "Isolation Pull",
+    "primary": [
+      "Rear Delt"
+    ],
+    "secondary": [
+      "Mid Back",
+      "Traps"
+    ],
+    "sets": [
+      3
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 20,
+      "unit": "lb each side",
+      "note": "Light — form over weight"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 75,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [
+      "chest_fly_cable",
+      "chest_fly_machine",
+      "lateral_raise_cable"
+    ],
+    "substitutes": [
+      "reverse_fly_machine"
+    ],
+    "injury_risk": "low",
+    "notes": "Rear delt is the most neglected muscle in push-dominant programs. Critical for shoulder health and MT guard.",
+    "cue": "Arms nearly straight. Lead with elbows — don't use traps. Squeeze at peak contraction.",
+    "why": "Rear delt weakness causes shoulder impingement over time. Non-negotiable for long-term health.",
+    "substitute_group_id": "rear_delt_fly"
+  },
+  {
+    "id": "reverse_fly_machine",
+    "name": "Reverse Fly (Machine)",
+    "equipment": "Machine",
+    "pattern": "Isolation Pull",
+    "primary": [
+      "Rear Delt"
+    ],
+    "secondary": [
+      "Mid Back",
+      "Traps"
+    ],
+    "sets": [
+      3
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 40,
+      "unit": "lb",
+      "note": "Machine-specific"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 70,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [
+      "chest_fly_cable",
+      "chest_fly_machine"
+    ],
+    "substitutes": [
+      "reverse_fly_cable"
+    ],
+    "injury_risk": "low",
+    "notes": "Pec deck in reverse position. More stable than cable. Good for higher reps.",
+    "cue": "Same as cable version. Arms slightly bent. Don't let traps dominate.",
+    "why": "Identical stimulus to cable reverse fly with guided path — good when cable station is busy.",
+    "substitute_group_id": "rear_delt_fly"
+  },
+  {
+    "id": "hammer_curl",
+    "name": "Hammer Curl",
+    "equipment": "Dumbbell",
+    "pattern": "Isolation Pull",
+    "primary": [
+      "Biceps"
+    ],
+    "secondary": [],
+    "sets": [
+      3
+    ],
+    "reps": [
+      6,
+      8
+    ],
+    "seeded_weight": {
+      "value": 35,
+      "unit": "lb each",
+      "note": "35s in May/June logs"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 75,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [
+      "tricep_pushdown",
+      "ohp_db"
+    ],
+    "substitutes": [
+      "bicep_curl_db"
+    ],
+    "injury_risk": "low",
+    "notes": "Neutral grip hits brachialis — thickens the arm and helps with MT clinch strength. Your go-to curl.",
+    "cue": "No swinging. Squeeze hard at top. Controlled 2-sec negative.",
+    "why": "Brachialis sits under the bicep — developing it pushes the bicep up, making arms look thicker.",
+    "substitute_group_id": "biceps_curl"
+  },
+  {
+    "id": "bicep_curl_db",
+    "name": "Bicep Curl",
+    "equipment": "Dumbbell",
+    "pattern": "Isolation Pull",
+    "primary": [
+      "Biceps"
+    ],
+    "secondary": [],
+    "sets": [
+      3
+    ],
+    "reps": [
+      6,
+      8
+    ],
+    "seeded_weight": {
+      "value": 30,
+      "unit": "lb each",
+      "note": "Estimate based on hammer curl strength"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 75,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [
+      "tricep_pushdown",
+      "lateral_raise_cable"
+    ],
+    "substitutes": [
+      "hammer_curl"
+    ],
+    "injury_risk": "low",
+    "notes": "Supinated curl — different bicep head than hammer curl. Alternate between sessions for full development.",
+    "cue": "Full supination at top. Don't let shoulders roll forward. No body English.",
+    "why": "Complements hammer curls by targeting the long head of the bicep more directly.",
+    "substitute_group_id": "biceps_curl"
+  },
+  {
+    "id": "tricep_pushdown",
+    "name": "Tricep Pushdown",
+    "equipment": "Cable",
+    "pattern": "Isolation Push",
+    "primary": [
+      "Triceps"
+    ],
+    "secondary": [],
+    "sets": [
+      3
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 110,
+      "unit": "lb",
+      "note": "110 lb straight bar in May/June logs"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 75,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [
+      "hammer_curl",
+      "bicep_curl_db"
+    ],
+    "substitutes": [],
+    "injury_risk": "low",
+    "notes": "Your most consistent isolation exercise. Elbows pinned to sides — note from your logs says this.",
+    "cue": "Elbows by sides, squeeze shoulder blades. Full extension at bottom. Slow negative.",
+    "why": "Triceps are ~60% of upper arm mass. Already in your routine — keep it as the go-to arm finisher.",
+    "substitute_group_id": "triceps_pushdown"
+  },
+  {
+    "id": "lateral_raise_cable",
+    "name": "Lateral Raise (Cable)",
+    "equipment": "Cable",
+    "pattern": "Lateral / Raise",
+    "primary": [
+      "Lateral Delt"
+    ],
+    "secondary": [],
+    "sets": [
+      3
+    ],
+    "reps": [
+      7,
+      10
+    ],
+    "seeded_weight": {
+      "value": 20,
+      "unit": "lb each side",
+      "note": "12.5 in early logs — probably higher now"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 70,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [
+      "bicep_curl_db",
+      "hammer_curl",
+      "reverse_fly_cable"
+    ],
+    "substitutes": [],
+    "injury_risk": "low",
+    "notes": "Cable keeps tension at top of movement unlike dumbbell. Critical for shoulder width. Light weight, strict form.",
+    "cue": "Lead with elbow. Pinky slightly higher than thumb. No shrugging — trap dominance kills the exercise.",
+    "why": "Lateral delt gives shoulder width. OHP alone doesn't fully develop the lateral head.",
+    "substitute_group_id": "lateral_delt_raise"
+  },
+  {
+    "id": "shrug_db",
+    "name": "Shrug (Dumbbell)",
+    "equipment": "Dumbbell",
+    "pattern": "Isolation Pull",
+    "primary": [
+      "Traps"
+    ],
+    "secondary": [
+      "Rear Delt"
+    ],
+    "sets": [
+      2,
+      3
+    ],
+    "reps": [
+      10,
+      12
+    ],
+    "seeded_weight": {
+      "value": 50,
+      "unit": "lb each",
+      "note": "Started around 30s in older logs; progress in small jumps while keeping pauses at top."
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 75,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "tricep_pushdown",
+      "bicep_curl_db",
+      "reverse_fly_cable"
+    ],
+    "substitutes": [],
+    "injury_risk": "low",
+    "notes": "Upper-trap isolation movement. Prioritize clean scapular elevation with a pause instead of swinging heavier weights.",
+    "cue": "Arms straight, shoulders down/back at start, shrug straight up, pause 1 sec, lower slowly.",
+    "why": "Keeps dumbbell shrugs as a first-class tracked lift so trap progression from Strong imports is preserved.",
+    "substitute_group_id": "traps_shrug"
+  },
+  {
+    "id": "squat_barbell",
+    "name": "Barbell Squat",
+    "equipment": "Barbell",
+    "pattern": "Knee Dominant",
+    "primary": [
+      "Quads",
+      "Glutes"
+    ],
+    "secondary": [
+      "Hamstrings",
+      "Core",
+      "Lower Back"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      5,
+      6
+    ],
+    "seeded_weight": {
+      "value": 135,
+      "unit": "lb",
+      "note": "135 for 5–6 reps in May logs — early stage"
+    },
+    "rest_seconds": 150,
+    "min_time_per_set": 190,
+    "fatigue_cost": 5,
+    "recovery_hours": 72,
+    "next_day_impact": {
+      "run": "high",
+      "muay_thai": "moderate"
+    },
+    "superset_with": [
+      "rdl_db",
+      "leg_curl"
+    ],
+    "substitutes": [
+      "leg_press"
+    ],
+    "injury_risk": "low",
+    "notes": "Most systemically taxing exercise in the library. DO NOT do this the day before a run. Start conservative.",
+    "cue": "Brace like you're about to get punched. Knees track toes. Break parallel if mobility allows.",
+    "why": "No substitute for full lower body development. Critical for MT base and running power.",
+    "substitute_group_id": "quad_compound"
+  },
+  {
+    "id": "leg_press",
+    "name": "Seated Leg Press",
+    "equipment": "Machine",
+    "pattern": "Knee Dominant",
+    "primary": [
+      "Quads",
+      "Glutes"
+    ],
+    "secondary": [
+      "Hamstrings"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 270,
+      "unit": "lb",
+      "note": "Machine-specific"
+    },
+    "rest_seconds": 120,
+    "min_time_per_set": 150,
+    "fatigue_cost": 4,
+    "recovery_hours": 60,
+    "next_day_impact": {
+      "run": "high",
+      "muay_thai": "moderate"
+    },
+    "superset_with": [
+      "leg_curl",
+      "rdl_db"
+    ],
+    "substitutes": [
+      "squat_barbell"
+    ],
+    "injury_risk": "low",
+    "notes": "Good squat substitute when lower back is fatigued or you're still building squat confidence. Higher reps OK.",
+    "cue": "Don't lock knees at top. Feet hip-width. Control the descent — don't let weight crash.",
+    "why": "Removes lower back from the equation. Useful on days squat feels too taxing given MT or run schedule.",
+    "substitute_group_id": "quad_compound"
+  },
+  {
+    "id": "leg_extension",
+    "name": "Leg Extension",
+    "equipment": "Machine",
+    "pattern": "Isolation Legs",
+    "primary": [
+      "Quads"
+    ],
+    "secondary": [],
+    "sets": [
+      3
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 50,
+      "unit": "lb",
+      "note": "40–50 lb in May logs"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 80,
+    "fatigue_cost": 2,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "moderate",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "leg_curl"
+    ],
+    "substitutes": [],
+    "injury_risk": "low",
+    "notes": "Quad isolation. Pairs perfectly antagonistically with leg curl. Already in your logs.",
+    "cue": "Full extension, hold 1 sec at top. Slow 3-sec negative. Don't use momentum.",
+    "why": "Finishes quads after compound work. Superset with leg curl — perfect antagonist pair for time efficiency.",
+    "substitute_group_id": "quad_isolation"
+  },
+  {
+    "id": "rdl_db",
+    "name": "Romanian Deadlift (DB)",
+    "equipment": "Dumbbell",
+    "pattern": "Hip Hinge",
+    "primary": [
+      "Hamstrings",
+      "Glutes"
+    ],
+    "secondary": [
+      "Lower Back"
+    ],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 50,
+      "unit": "lb each",
+      "note": "Start here — hip hinge is new pattern for you"
+    },
+    "rest_seconds": 120,
+    "min_time_per_set": 150,
+    "fatigue_cost": 5,
+    "recovery_hours": 60,
+    "next_day_impact": {
+      "run": "high",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "squat_barbell",
+      "leg_press",
+      "leg_extension"
+    ],
+    "substitutes": [],
+    "injury_risk": "low",
+    "notes": "Chosen over barbell RDL — less spinal load, easier to learn the hinge pattern. Completely new movement for you.",
+    "cue": "Soft knee bend. Push hips back (not down). Bar stays close to legs. Feel hamstring stretch.",
+    "why": "Hip hinge is absent from your entire training history. Critical for hamstring health, running stride, MT kicks.",
+    "substitute_group_id": "hamstring_hinge"
+  },
+  {
+    "id": "leg_curl",
+    "name": "Seated Leg Curl",
+    "equipment": "Machine",
+    "pattern": "Isolation Legs",
+    "primary": [
+      "Hamstrings"
+    ],
+    "secondary": [],
+    "sets": [
+      3
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 65,
+      "unit": "lb",
+      "note": "60–70 lb in May logs"
+    },
+    "rest_seconds": 60,
+    "min_time_per_set": 80,
+    "fatigue_cost": 2,
+    "recovery_hours": 48,
+    "next_day_impact": {
+      "run": "moderate",
+      "muay_thai": "low"
+    },
+    "superset_with": [
+      "leg_extension",
+      "squat_barbell"
+    ],
+    "substitutes": [],
+    "injury_risk": "low",
+    "notes": "Hamstring isolation. Pairs antagonistically with leg extension. Already in your logs.",
+    "cue": "Don't let hips lift off pad. Full range of motion. Squeeze at bottom, control the return.",
+    "why": "Hamstring isolation important for knee health alongside all your running. Prevents quad dominance.",
+    "substitute_group_id": "hamstring_curl"
+  },
+  {
+    "id": "calf_press",
+    "name": "Calf Press (Leg Press Machine)",
+    "equipment": "Machine",
+    "pattern": "Isolation Legs",
+    "primary": [
+      "Calves"
+    ],
+    "secondary": [],
+    "sets": [
+      3,
+      4
+    ],
+    "reps": [
+      12,
+      15
+    ],
+    "seeded_weight": {
+      "value": 180,
+      "unit": "lb",
+      "note": "Machine-specific — go moderate"
+    },
+    "rest_seconds": 45,
+    "min_time_per_set": 60,
+    "fatigue_cost": 1,
+    "recovery_hours": 24,
+    "next_day_impact": {
+      "run": "low",
+      "muay_thai": "low"
+    },
+    "superset_with": [],
+    "substitutes": [],
+    "injury_risk": "low",
+    "notes": "Optional finisher on leg days. Calves respond to higher reps. Only add if under 30 min.",
+    "cue": "Full stretch at bottom. Full extension at top. Pause at both ends.",
+    "why": "Calves take significant load during running and MT footwork. Low cost, high relevance.",
+    "substitute_group_id": "calf_press"
+  },
+  {
+    "id": "hanging_knee_raise",
+    "name": "Hanging Knee Raise",
+    "equipment": "Bodyweight",
+    "pattern": "Core",
+    "primary": [
+      "Core"
+    ],
+    "secondary": [
+      "Hip Flexors"
+    ],
+    "sets": [
+      3
+    ],
+    "reps": [
+      10,
+      12
+    ],
+    "seeded_weight": {
+      "value": 0,
+      "unit": "bodyweight",
+      "note": "Bodyweight"
+    },
+    "rest_seconds": 45,
+    "min_time_per_set": 60,
+    "fatigue_cost": 1,
+    "recovery_hours": 24,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [],
+    "substitutes": [
+      "ab_wheel"
+    ],
+    "injury_risk": "low",
+    "notes": "Core finisher on leg days. Every MT strike originates from a braced core. Pull-up bar you already have.",
+    "cue": "Control the swing. Exhale at top. Don't use momentum — slow and deliberate.",
+    "why": "MT-specific — rotational core strength directly transfers to punching and kicking power.",
+    "substitute_group_id": "core_flexion"
+  },
+  {
+    "id": "ab_wheel",
+    "name": "Ab Wheel Rollout",
+    "equipment": "Ab Wheel",
+    "pattern": "Core",
+    "primary": [
+      "Core"
+    ],
+    "secondary": [
+      "Lower Back",
+      "Lats"
+    ],
+    "sets": [
+      3
+    ],
+    "reps": [
+      8,
+      10
+    ],
+    "seeded_weight": {
+      "value": 0,
+      "unit": "bodyweight",
+      "note": "Bodyweight"
+    },
+    "rest_seconds": 45,
+    "min_time_per_set": 60,
+    "fatigue_cost": 2,
+    "recovery_hours": 36,
+    "next_day_impact": {
+      "run": "none",
+      "muay_thai": "none"
+    },
+    "superset_with": [],
+    "substitutes": [
+      "hanging_knee_raise"
+    ],
+    "injury_risk": "low",
+    "notes": "Harder than it looks. Start from knees if full rollout is too difficult. Tremendous anti-extension core strength.",
+    "cue": "Brace hard. Don't let lower back sag. Roll only as far as you can maintain a neutral spine.",
+    "why": "Anti-extension core strength is more functional than crunches for MT and running posture.",
+    "substitute_group_id": "core_flexion"
+  }
+]

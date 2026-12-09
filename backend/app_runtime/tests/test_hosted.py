@@ -19,6 +19,7 @@ CALLER = 'c' * 64
 
 @pytest.fixture
 def hosted(tmp_path, monkeypatch):
+    monkeypatch.delenv('APPS_EDGE_AUTH_SECRET', raising=False)
     for key, value in {'APPS_MODE': 'hosted', 'APPS_DOMAIN': 'example.test',
                        'APPS_SUPABASE_URL': 'https://project.supabase.co',
                        'APPS_SUPABASE_PUBLISHABLE_KEY': 'sb_publishable_test',
@@ -560,3 +561,171 @@ def test_private_proxy_isolation(hosted):
     assert "frame-ancestors 'self'" in private.headers.get_list('content-security-policy')
     record = api.store.get('trip'); record['routes']['default']['public'] = True; api.store.put(record)
     assert 'cross-origin-resource-policy' not in c.get('/hello', headers=headers).headers
+
+
+EDGE_SECRET = 'e' * 64
+EDGE_PATH = '/api/internal/edge/authorize'
+TRIP_HOST = 'trip.example.test'
+
+
+@pytest.fixture
+def edge(hosted, monkeypatch):
+    c, api = hosted
+    monkeypatch.setenv('APPS_EDGE_AUTH_SECRET', EDGE_SECRET)
+    settings = Settings.load()
+    monkeypatch.setattr(api, 'settings', settings)
+    monkeypatch.setattr(api.hosted_auth, 'settings', settings)
+    return c, api
+
+
+def edge_check(c, secret=EDGE_SECRET, **fields):
+    browser = {'host': TRIP_HOST, 'method': 'GET', 'path': '/dashboard', **fields}
+    return c.post(EDGE_PATH, headers={'X-Commons-Edge-Auth': secret}, json=browser)
+
+
+def test_edge_disabled(hosted):
+    c, _ = hosted
+    assert edge_check(c).status_code == 404
+    response = c.get('/_commons/login', headers={
+        'X-Commons-Edge-Auth': EDGE_SECRET, 'X-Commons-Edge-Host': TRIP_HOST,
+    })
+    assert response.status_code == 404
+    assert LOGIN not in response.cookies
+
+
+def test_edge_secret_required_before_parsing_body(edge):
+    c, _ = edge
+    assert c.post(EDGE_PATH, content='{').status_code == 403
+    assert edge_check(c, secret='invalid').status_code == 403
+    assert c.post(EDGE_PATH, headers=[
+        ('X-Commons-Edge-Auth', EDGE_SECRET), ('X-Commons-Edge-Auth', EDGE_SECRET),
+    ], json={}).status_code == 403
+    assert c.post(EDGE_PATH, headers={'X-Commons-Edge-Auth': EDGE_SECRET}, content='{').status_code == 422
+
+
+def test_edge_sign_in_and_public_route(edge):
+    c, api = edge
+    redirect = edge_check(c)
+    assert redirect.json() == {'action': 'redirect', 'location': '/_commons/login'}
+    assert redirect.headers['cache-control'] == 'no-store'
+    assert edge_check(c, method='POST', origin=f'https://{TRIP_HOST}').json()['status'] == 401
+    assert edge_check(c, upgrade='websocket', origin=f'https://{TRIP_HOST}').json()['status'] == 401
+    assert edge_check(c, host='unknown.example.test').json()['status'] == 403
+
+    record = api.store.get('trip')
+    record['routes']['default']['public'] = True
+    api.store.put(record)
+    assert edge_check(c, method='POST', origin='https://sibling.example.test').json() == {
+        'action': 'allow', 'role': 'public', 'user_id': None, 'public_route': True,
+    }
+
+
+def test_edge_membership_and_origin_checks(edge):
+    c, api = edge
+    auth = api.hosted_auth
+    viewer_cookie = f'{SESSION}={auth.new_session(TRIP_HOST, "viewer-token")}'
+    owner_cookie = f'{SESSION}={auth.new_session(TRIP_HOST, "owner-token")}'
+    other_cookie = f'{SESSION}={auth.new_session(TRIP_HOST, "other-token")}'
+    portal_cookie = f'{SESSION}={auth.new_session(api.settings.portal, "owner-token")}'
+
+    assert edge_check(c, cookie=viewer_cookie).json() == {
+        'action': 'allow', 'role': 'viewer', 'user_id': VIEWER, 'public_route': False,
+    }
+    assert edge_check(c, cookie=owner_cookie, method='POST', origin=f'https://{TRIP_HOST}').json() == {
+        'action': 'allow', 'role': 'owner', 'user_id': OWNER, 'public_route': False,
+    }
+    for fields in [
+        {'method': 'POST'},
+        {'method': 'POST', 'origin': 'https://sibling.example.test'},
+        {'upgrade': 'websocket'},
+        {'sec_fetch_site': 'same-site', 'sec_fetch_mode': 'navigate', 'sec_fetch_dest': 'iframe'},
+    ]:
+        assert edge_check(c, cookie=owner_cookie, **fields).json()['status'] == 403
+    assert edge_check(c, cookie=owner_cookie, method='POST', referer=f'https://{TRIP_HOST}/page').json()['action'] == 'allow'
+    assert edge_check(c, cookie=portal_cookie).json()['action'] == 'redirect'
+    assert edge_check(c, cookie=other_cookie).json()['status'] == 403
+
+    record = api.store.get('trip')
+    record['routes']['default']['viewers'] = False
+    api.store.put(record)
+    assert edge_check(c, cookie=viewer_cookie).json()['status'] == 403
+
+
+def test_edge_revalidates_route_membership_after_user_lookup(edge, monkeypatch):
+    c, api = edge
+    key = api.hosted_auth.new_session(TRIP_HOST, 'viewer-token')
+
+    def revoke(_token):
+        record = api.store.get('trip')
+        del record['members'][VIEWER]
+        api.store.put(record)
+        return VIEWER
+
+    monkeypatch.setattr(api.hosted_auth, 'user', revoke)
+    assert edge_check(c, cookie=f'{SESSION}={key}').json()['status'] == 403
+
+
+def test_edge_relay_requires_trusted_app_host(edge):
+    c, _ = edge
+    headers = {'X-Commons-Edge-Host': TRIP_HOST}
+    assert c.get('/_commons/login', headers=headers).status_code == 403
+    assert c.get('/_commons/login', headers={**headers, 'X-Commons-Edge-Auth': 'invalid'}).status_code == 403
+    trusted = {**headers, 'X-Commons-Edge-Auth': EDGE_SECRET}
+    for bad_host in ('unknown.example.test', 'apps.example.test', 'trip.example.test:443'):
+        assert c.get('/_commons/login', headers={**trusted, 'X-Commons-Edge-Host': bad_host}).status_code == 400
+    assert c.get('/_commons/login', headers={**trusted, 'Host': TRIP_HOST}).status_code == 400
+    duplicate = [*trusted.items(), ('X-Commons-Edge-Host', TRIP_HOST)]
+    assert c.get('/_commons/login', headers=duplicate).status_code == 400
+
+
+def test_edge_relay_completes_host_bound_ticket_and_logout(edge):
+    c, api = edge
+    headers = {'X-Commons-Edge-Auth': EDGE_SECRET, 'X-Commons-Edge-Host': TRIP_HOST}
+    start = c.get('/_commons/login', headers=headers)
+    assert start.status_code == 307
+    assert start.headers['location'].startswith('https://apps.example.test/_commons/authorize?')
+    assert parse_qs(urlsplit(start.headers['location']).query)['target'] == [TRIP_HOST]
+    state = start.cookies[LOGIN]
+
+    portal_key = api.hosted_auth.new_session(api.settings.portal, 'owner-token')
+    c.cookies.clear()
+    authorize = c.get(start.headers['location'], headers={'Cookie': f'{SESSION}={portal_key}'})
+    assert authorize.status_code == 303
+    complete_url = urlsplit(authorize.headers['location'])
+    assert complete_url.hostname == TRIP_HOST
+
+    def complete():
+        return c.get(f'{complete_url.path}?{complete_url.query}', headers={**headers, 'Cookie': f'{LOGIN}={state}'})
+
+    complete_response = complete()
+    assert complete_response.status_code == 303
+    assert complete_response.headers['location'] == '/'
+    assert len(complete_response.headers.get_list('set-cookie')) == 2
+    session_cookie = f'{SESSION}={complete_response.cookies[SESSION]}'
+    assert complete().status_code == 401
+    assert edge_check(c, cookie=session_cookie).json()['user_id'] == OWNER
+    assert c.post('/_commons/logout', headers={
+        **headers, 'Cookie': session_cookie, 'Origin': 'https://sibling.example.test',
+    }).status_code == 403
+    assert c.post('/_commons/logout', headers={
+        **headers, 'Cookie': session_cookie, 'Origin': f'https://{TRIP_HOST}',
+    }).status_code == 204
+    assert edge_check(c, cookie=session_cookie).json()['action'] == 'redirect'
+
+
+def test_edge_blocks_maintenance_apps(edge):
+    c, api = edge
+    owner_cookie = f'{SESSION}={api.hosted_auth.new_session(TRIP_HOST, "owner-token")}'
+    record = api.store.get('trip')
+    record['status'] = 'maintenance'
+    api.store.put(record)
+
+    private_res = edge_check(c, cookie=owner_cookie)
+    assert private_res.status_code == 503
+    assert private_res.headers['cache-control'] == 'no-store'
+
+    record['routes']['default']['public'] = True
+    api.store.put(record)
+    public_res = edge_check(c)
+    assert public_res.status_code == 503
+    assert public_res.headers['cache-control'] == 'no-store'

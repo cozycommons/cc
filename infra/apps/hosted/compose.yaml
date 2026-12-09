@@ -25,6 +25,7 @@ services:
       APPS_BOAT_INBOUND: ${APPS_BOAT_INBOUND:-default}
       APPS_BOAT_BINDINGS: ${APPS_BOAT_BINDINGS:-}
       APPS_MANAGER_CALLER_SECRET: ${APPS_MANAGER_CALLER_SECRET:?required secret shared only with the Commons backend}
+      APPS_EDGE_AUTH_SECRET: ${APPS_EDGE_AUTH_SECRET:-}
       APPS_STATE: /state
       APPS_PROXY_CONFIG: /proxy/Caddyfile
     volumes:

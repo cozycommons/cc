@@ -5,6 +5,7 @@ only random references. Restart signs browsers out. No refresh tokens are kept.
 """
 import base64
 import hashlib
+import hmac
 import json
 import secrets
 import threading
@@ -18,6 +19,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 SESSION = '__Host-commons-session'
 LOGIN = '__Host-commons-login'
+EDGE_AUTH = 'x-commons-edge-auth'
+EDGE_HOST = 'x-commons-edge-host'
 CALLER = 'x-commons-apps-caller'
 CALLER_REJECTED = 'Apps caller not recognized'
 BROWSER_HEADERS = {
@@ -159,9 +162,23 @@ class HostedAuth:
         finally:
             self.auth_slots.release()
 
+    def require_edge(self, request):
+        secret = self.settings.edge_auth_secret
+        if not secret:
+            raise HTTPException(404, 'Not found')
+        supplied = request.headers.getlist(EDGE_AUTH)
+        if len(supplied) != 1 or not hmac.compare_digest(supplied[0].encode(), secret.encode()):
+            raise HTTPException(403, 'Edge caller not recognized')
+
     def host(self, request):
-        # Never trust forwarded host headers from app containers or browsers.
         host = request.headers.get('host', '')
+        edge_hosts = request.headers.getlist(EDGE_HOST)
+        if edge_hosts:
+            self.require_edge(request)
+            if (host != self.settings.portal or not request.scope['path'].startswith('/_commons/')
+                    or len(edge_hosts) != 1 or edge_hosts[0] == self.settings.portal):
+                raise HTTPException(400, 'Invalid edge host')
+            host = edge_hosts[0]
         if host == self.settings.portal:
             return host
         from .core import route_for_host

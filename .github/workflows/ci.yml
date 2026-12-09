@@ -25,6 +25,7 @@ jobs:
       bikes: ${{ steps.select.outputs.bikes }}
       courtside: ${{ steps.select.outputs.courtside }}
       apps: ${{ steps.select.outputs.apps }}
+      app-workers: ${{ steps.select.outputs.app-workers }}
       board: ${{ steps.select.outputs.board }}
       crowdset: ${{ steps.select.outputs.crowdset }}
       crowdset-container: ${{ steps.select.outputs.crowdset-container }}
@@ -254,6 +255,38 @@ jobs:
           if-no-files-found: ignore
       - run: scripts/apps-dev.sh stop
         if: always()
+
+  app-workers:
+    needs: changes
+    if: needs.changes.outputs.app-workers == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            apps/workout/package-lock.json
+            infra/apps/edge/package-lock.json
+      - name: Verify workout Worker and frontend
+        working-directory: apps/workout
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Verify app edge Worker
+        working-directory: infra/apps/edge
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
+          npx wrangler deploy --dry-run
 
   trips:
     needs: changes
@@ -578,7 +611,7 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
 
   backend:
-    needs: [changes, backend-tests, trips, crowdset, crowdset-container, compute, bikes, apps, courtside, board, supply-chain]
+    needs: [changes, backend-tests, trips, crowdset, crowdset-container, compute, bikes, apps, app-workers, courtside, board, supply-chain]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
