@@ -186,9 +186,11 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean)
     for (const header of ["CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "Surrogate-Control"]) {
       outgoing.headers.delete(header);
     }
-    for (const header of [...outgoing.headers.keys()]) {
-      if (header.startsWith("access-control-")) outgoing.headers.delete(header);
+    const corsHeaders: string[] = [];
+    for (const header of outgoing.headers.keys()) {
+      if (header.startsWith("access-control-")) corsHeaders.push(header);
     }
+    for (const header of corsHeaders) outgoing.headers.delete(header);
   }
   return outgoing;
 }
