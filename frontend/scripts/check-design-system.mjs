@@ -19,6 +19,7 @@ await checkEntry('index.css', [
 await checkEntry('chat/chat.css', [
   [/^\s*@import\s+["']\.\.\/design\/shadcn-theme\.css["'];/m, '@import "../design/shadcn-theme.css";'],
   [/^\s*@import\s+["']\.\.\/design\/commons-theme\.css["'];/m, '@import "../design/commons-theme.css";'],
+  [/^\s*@source\s+["']\.\/["'];/m, '@source "./";'],
   [/^\s*@source\s+["']\.\.\/components(?:\/ui)?\/?["'];/m, '@source "../components/ui";'],
 ]);
 

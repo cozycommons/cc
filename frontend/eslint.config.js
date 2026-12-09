@@ -61,7 +61,13 @@ export default [
         selector: 'ImportExpression[source.value=/^@ui-sdk\\/react(?:\\/|$)/]',
         message: useSharedUi,
       }, {
+        selector: 'CallExpression[callee.name="require"][arguments.0.value=/^@ui-sdk\\/react(?:\\/|$)/]',
+        message: useSharedUi,
+      }, {
         selector: 'ImportExpression[source.value="@radix-ui/react-slot"]',
+        message: useSharedUi,
+      }, {
+        selector: 'CallExpression[callee.name="require"][arguments.0.value="@radix-ui/react-slot"]',
         message: useSharedUi,
       }],
     },
@@ -72,6 +78,9 @@ export default [
       'no-restricted-imports': ['error', { paths: [slotImport] }],
       'no-restricted-syntax': ['error', ...compositionRules, {
         selector: 'ImportExpression[source.value="@radix-ui/react-slot"]',
+        message: useSharedUi,
+      }, {
+        selector: 'CallExpression[callee.name="require"][arguments.0.value="@radix-ui/react-slot"]',
         message: useSharedUi,
       }, noTransitionAll],
     },

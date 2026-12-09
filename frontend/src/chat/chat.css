@@ -91,6 +91,10 @@ body.cozy-chat { min-width: 320px; line-height: 1.48; }
 .chat-brand a { color: var(--muted-foreground); font-size: .83rem; }
 .chat-brand a:hover, .chat-home-link:hover { text-decoration: underline; }
 .chat-sidebar__panel[data-slot="collapsible-panel"][data-open] { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.chat-sidebar [data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
 .chat-nav { display: flex; flex-direction: column; min-height: 0; gap: 4px; padding: 14px 12px; overflow: auto; overscroll-behavior: contain; }
 .chat-nav__link { flex-shrink: 0; justify-content: flex-start; gap: 10px; width: 100%; }
 .chat-nav__link span { overflow: hidden; text-overflow: ellipsis; }
@@ -240,7 +244,9 @@ body.cozy-chat { min-width: 320px; line-height: 1.48; }
 .chat-login__card h1 { font-size: 2.4rem; line-height: 1.1; }
 
 @media (pointer: coarse) {
-  .cozy-chat button[data-size^="icon"],
+  .cozy-chat [data-slot="button"],
+  .chat-dialog [data-slot="button"],
+  .chat-login [data-slot="button"],
   .chat-message__actions :is(button, a),
   .chat-attachments button,
   .chat-task-actions button { min-height: 44px; min-width: 44px; }
