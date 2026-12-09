@@ -149,33 +149,36 @@ test('write results cap returned rows while committing and counting the whole st
   expect(await read.json()).toMatchObject({ rows: [{ total: 501 }] });
 });
 
-test('viewer role is read-only for both direct SQL writes and mutating workout routes', async () => {
-  const viewerHeaders = {
-    'X-Commons-App-User': owner,
-    'X-Commons-App-Role': 'viewer',
-    'X-Commons-App-Caller': 'mcp',
-    'Content-Type': 'application/json',
-  };
-  const readSql = await runtime.dispatchFetch('https://workout.test/api/workout/sql', {
-    method: 'POST', headers: viewerHeaders, body: JSON.stringify({ sql: 'SELECT 1 AS ok', mode: 'read' }),
-  });
-  expect(readSql.status).toBe(200);
+test.each([['member', 200], ['viewer', 403]])(
+  '%s can read Workout and gets %i for writes',
+  async (role, writeStatus) => {
+    const roleHeaders = {
+      'X-Commons-App-User': owner,
+      'X-Commons-App-Role': role,
+      'X-Commons-App-Caller': 'mcp',
+      'Content-Type': 'application/json',
+    };
+    const readSql = await runtime.dispatchFetch('https://workout.test/api/workout/sql', {
+      method: 'POST', headers: roleHeaders, body: JSON.stringify({ sql: 'SELECT 1 AS ok', mode: 'read' }),
+    });
+    expect(readSql.status).toBe(200);
 
-  const writeSql = await runtime.dispatchFetch('https://workout.test/api/workout/sql', {
-    method: 'POST', headers: viewerHeaders, body: JSON.stringify({ sql: 'DELETE FROM workout_rows', mode: 'write' }),
-  });
-  expect(writeSql.status).toBe(403);
+    const writeSql = await runtime.dispatchFetch('https://workout.test/api/workout/sql', {
+      method: 'POST', headers: roleHeaders, body: JSON.stringify({ sql: 'CREATE TABLE IF NOT EXISTS member_test (id INTEGER)', mode: 'write' }),
+    });
+    expect(writeSql.status).toBe(writeStatus);
 
-  const calendarRead = await runtime.dispatchFetch('https://workout.test/api/workout/calendar/month', {
-    method: 'POST', headers: viewerHeaders, body: JSON.stringify({ year: 2026, month: 12 }),
-  });
-  expect(calendarRead.status).toBe(200);
+    const calendarRead = await runtime.dispatchFetch('https://workout.test/api/workout/calendar/month', {
+      method: 'POST', headers: roleHeaders, body: JSON.stringify({ year: 2026, month: 12 }),
+    });
+    expect(calendarRead.status).toBe(200);
 
-  const logRun = await runtime.dispatchFetch('https://workout.test/api/workout/activity/run', {
-    method: 'POST', headers: viewerHeaders, body: JSON.stringify({ date: '2026-12-08', duration_minutes: 25 }),
-  });
-  expect(logRun.status).toBe(403);
-});
+    const logRun = await runtime.dispatchFetch('https://workout.test/api/workout/activity/run', {
+      method: 'POST', headers: roleHeaders, body: JSON.stringify({ date: '2026-12-08', duration_minutes: 25, distance: 3, distance_unit: 'miles' }),
+    });
+    expect(logRun.status).toBe(writeStatus);
+  },
+);
 
 test('direct SQL enforces a response byte budget and marks results truncated', async () => {
   const big = 'x'.repeat(60_000);

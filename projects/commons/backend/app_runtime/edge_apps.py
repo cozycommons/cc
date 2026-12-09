@@ -5,9 +5,9 @@ import re
 import time
 from uuid import UUID
 
-from .core import slug
+from .core import canonical_role, slug
 
-VISIBILITIES = ("contributors", "members", "public")
+VISIBILITIES = ("private", "public")
 
 
 def reconcile_edge_apps(store, manifest_path):
@@ -35,7 +35,7 @@ def reconcile_edge_apps(store, manifest_path):
                 raise ValueError("owner must be a canonical UUID")
             visibility = entry["visibility"]
             if visibility not in VISIBILITIES:
-                raise ValueError("visibility must be contributors, members, or public")
+                raise ValueError("visibility must be private or public")
             if name in declared:
                 raise ValueError(f"duplicate slug {name}")
             if host in hosts or binding in bindings:
@@ -66,19 +66,19 @@ def reconcile_edge_apps(store, manifest_path):
                 if existing.get("runtime") != "edge" and not legacy_edge:
                     raise ValueError(f"Refusing to convert existing app {name} to the edge runtime")
                 owners = {user for user, role in existing.get("members", {}).items() if role == "owner"}
-                if existing.get("owner") is not None:
-                    owners.add(existing["owner"])
-                if owners - {owner}:
+                pinned = existing.get("owner")
+                if (pinned is not None and pinned != owner) or (owners and owner not in owners):
                     raise ValueError(f"Conflicting owner for edge app {name}")
             record = dict(existing) if existing is not None else {"name": name, "members": {}, "routes": {}, "created_at": now}
             record.pop("allocation_key", None)
-            record["members"] = {**record.get("members", {}), owner: "owner"}
+            record["members"] = {user: canonical_role(role) for user, role in record.get("members", {}).items()}
+            record["members"][owner] = "owner"
             record["routes"] = {
                 **record.get("routes", {}),
                 "default": {
                     "port": 443,
                     "public": visibility == "public",
-                    "viewers": visibility in ("members", "public"),
+                    "viewers": True,
                 },
             }
             record.update(owner=owner, runtime="edge", status="running")

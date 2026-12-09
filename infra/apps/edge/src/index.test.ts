@@ -277,7 +277,7 @@ describe("edge ingress", () => {
     expect(response.headers.has("cross-origin-resource-policy")).toBe(false);
   });
 
-  it.each(["public", "owner", "contributor", "viewer"])(
+  it.each(["owner", "contributor", "member"])(
     "forwards public-route sessions with role %s and isolates the response", async (role) => {
       managerFetch.mockResolvedValue(Response.json({ ...allow, public_route: true, role }));
       binding.mockImplementation(async (forwarded) => {
@@ -323,6 +323,7 @@ describe("edge ingress", () => {
 
   it.each([
     { ...allow, public_route: true, user_id: null },
+    { ...allow, public_route: true, role: "public" },
     { ...allow, role: "public" },
     { ...allow, user_id: null },
   ])("fails closed on inconsistent allow decisions %j", async (decision) => {
@@ -360,7 +361,7 @@ describe("MCP caller authorization", () => {
     expect(binding).toHaveBeenCalledOnce();
   });
 
-  it.each(["public", "owner"])("forwards authenticated public-route MCP callers with role %s", async (role) => {
+  it.each(["member", "owner"])("forwards authenticated public-route MCP callers with role %s", async (role) => {
     managerFetch.mockResolvedValue(Response.json({ ...allow, role, public_route: true, caller: "mcp" }));
     binding.mockImplementation(async (forwarded) => {
       expect(forwarded.headers.get("x-commons-app-caller")).toBe("mcp");
@@ -448,7 +449,7 @@ it("matches the declared Cozy Apps, private Workers, service bindings and edge r
 
 const workout = {
   slug: "workout", host, binding: "WORKOUT", project_dir: "projects/workout",
-  owner: user, visibility: "members",
+  owner: user, visibility: "private",
 };
 
 it.each(["route", "routes"])("rejects a private Worker with %s", (key) => {
@@ -477,7 +478,7 @@ it.each(["cc-app-edge", "api", "www", "chat", "admin", "apps"])("rejects reserve
 
 it.each([
   { slug: "bad--slug" }, { host: "WORKOUT.cozycommons.dev" }, { project_dir: "projects/other" },
-  { binding: "workout" }, { owner: "invalid" }, { visibility: "private" },
+  { binding: "workout" }, { owner: "invalid" }, { visibility: "members" }, { visibility: "contributors" },
 ])("rejects invalid manifest fields %j", (invalid) => {
   expect(() => parseManifest({ apps: [{ ...workout, ...invalid }] })).toThrow();
 });

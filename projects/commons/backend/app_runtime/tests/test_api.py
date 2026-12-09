@@ -162,12 +162,16 @@ def test_revocation_and_invalid_role(client):
         == 403
     )
     assert (
-        c.put(path, json={"role": "owner"}, headers=headers("owner")).status_code == 422
+        c.put(path, json={"role": "invalid"}, headers=headers("owner")).status_code == 422
     )
     assert (
         c.put(path, json={"role": "none"}, headers=headers("owner")).status_code == 200
     )
     assert c.get("/api/apps", headers=headers("viewer")).json() == []
+    own_path = "/api/apps/trip/members/owner"
+    assert c.put(own_path, json={"role": "none"}, headers=headers("owner")).status_code == 400
+    assert c.put(path, json={"role": "owner"}, headers=headers("owner")).json()["members"]["viewer"] == "owner"
+    assert c.put(own_path, json={"role": "member"}, headers=headers("owner")).json()["members"]["owner"] == "member"
 
 
 def test_failed_publish_rolls_back_registry(client):

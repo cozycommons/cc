@@ -50,7 +50,7 @@ cc-app-edge (infra/apps/edge)
         2. Strips all inbound X-Commons-* and auth headers
         3. Injects trusted headers from the manager decision:
            - X-Commons-App-User:   <uuid> (verified browser sessions and Remote MCP callers)
-           - X-Commons-App-Role:   owner | contributor | viewer | public
+           - X-Commons-App-Role:   owner | contributor | member | public
            - X-Commons-App-Caller: mcp    (only when manager returns caller="mcp")
         4. Dispatches over a private Cloudflare Service Binding to the app Worker
   ▼
@@ -71,14 +71,14 @@ Use [`projects/workout`](../../projects/workout/) as the template.
   - Configure `assets` pointing at `frontend/dist` with `not_found_handling: "single-page-application"`, plus `durable_objects.bindings` and `migrations` using `new_sqlite_classes`.
 - **`src/`:**
   - Validate `X-Commons-App-User` (UUID) for private routes and fail closed (`401`) if missing or malformed.
-  - Enforce `X-Commons-App-Role === "viewer"` as strictly read-only on all mutating routes (and on write-mode SQL if exposed). Remember that read-only `POST` query endpoints (if any) must be explicitly allowlisted rather than blocking every `POST`.
+  - Allow members to use the app and save their own data. Keep builder features gated to contributors or owners and role management gated to owners.
   - Keep `/_admin/import` and `/_admin/export` gated behind a Worker secret (`MIGRATION_TOKEN`) and returning `404` when unset or invalid; they are only used locally or over a temporary private entry point during migrations.
   - Use `crypto.randomUUID()` (never `Math.random()`) for IDs so CodeQL stays green.
 - **`frontend/`:**
   - Standard Vite + React app following [Cozy Wabi design](../../.agents/skills/cozy-wabi-design/SKILL.md) and [`@ui-sdk/react`](../../.agents/skills/ui-sdk/SKILL.md).
   - Scope any browser `localStorage` / cached state by the signed-in user ID returned from a lightweight `/api/<slug>/health` (or `/<slug>/health`) check so switching accounts on a shared browser cannot leak or overwrite data.
 - **Tests:**
-  - Worker & DO integration tests in Vitest + Miniflare (`tests/`), covering auth headers, viewer read-only enforcement, DO isolation, and rollback.
+  - Worker & DO integration tests in Vitest + Miniflare (`tests/`), covering auth headers, member writes, DO isolation, and rollback.
   - Browser regressions in Playwright (`frontend/tests/browser/`).
 
 ### 2. Declare the app and its Cloudflare route
@@ -88,16 +88,19 @@ Use [`projects/workout`](../../projects/workout/) as the template.
 
 | Visibility | Access |
 | --- | --- |
-| `contributors` | Owners and contributors |
-| `members` | Owners, contributors, and invited viewers |
-| `public` | Anonymous access with optional Commons identity |
+| `private` | Explicitly assigned owners, contributors, and members. Signed-in users without an assignment receive 403. |
+| `public` | Anonymous visitors can view. Verified signed-in Commons users are automatically members unless explicitly assigned a higher role. |
+
+Members can use the app and save their own data. Contributors are trusted app
+builders and editors. Owners have full access and manage roles. Commons admins
+can manage explicit assignments in `/admin` → **Cozy Apps**. The manifest owner
+retains ownership.
 
 Public routes accept anonymous browser requests, including POST. With a live
-session, the manager checks the request's origin and verifies the user. An
+session, the manager verifies the user and enforces the same-app check, including for mutations and WebSockets. An
 invalid or revoked session falls back to anonymous access while the route stays
 public. The Worker receives `X-Commons-App-User` for verified users and
-`X-Commons-App-Role` for every request. Signed-in non-members have role
-`public`. Verified Remote MCP callers can also access public routes.
+`X-Commons-App-Role` for every request. Anonymous visitors receive role `public` and no user ID. Verified Remote MCP callers receive the same default member role and explicit role overrides as signed-in browser users.
 Authenticated responses are private, non-cacheable, and isolated to the app
 origin. Anonymous responses retain the app's cache policy.
 

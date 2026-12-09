@@ -33,8 +33,9 @@ class Settings:
             edge_manifest = Path(configured_manifest)
         elif configured_manifest is None and (mode == "hosted" or default_manifest.exists()):
             edge_manifest = default_manifest
+        caller = os.environ.get('APPS_MANAGER_CALLER_SECRET', '')
         if mode == 'local':
-            return cls(runtime=runtime, edge_manifest=edge_manifest)
+            return cls(runtime=runtime, edge_manifest=edge_manifest, caller_secret=caller)
         if mode != 'hosted':
             raise ValueError('APPS_MODE must be local or hosted')
         domain = os.environ.get('APPS_DOMAIN', '')
@@ -52,7 +53,6 @@ class Settings:
                 raise ValueError()
         except ValueError:
             raise ValueError('APPS_MCP_OAUTH_CLIENT_ID must identify the official Commons OAuth client') from None
-        caller = os.environ.get('APPS_MANAGER_CALLER_SECRET', '')
         if not re.fullmatch(r'[A-Za-z0-9+/=_-]{32,256}', caller):
             raise ValueError('APPS_MANAGER_CALLER_SECRET must be a random secret of at least 32 characters')
         return cls(True, domain, 'cc-apps-hosted-', supabase_url=url, publishable_key=key,

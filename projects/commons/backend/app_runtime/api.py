@@ -26,7 +26,7 @@ from starlette.requests import HTTPConnection
 from pydantic import BaseModel, Field, ConfigDict, StrictBool, field_validator
 
 from .backups import BackupRejected, Backups, INTERVAL
-from .core import (CADDY_SOCKET, Store, allowed, digest, hostname, proxy_config,
+from .core import (CADDY_SOCKET, Store, allowed, canonical_role, digest, hostname, proxy_config,
                    reload_caddy, role_for, route_for_host, service_name, slug)
 from . import text_files
 from .tool_helpers import TRANSFER_LIMIT
@@ -192,7 +192,7 @@ async def authorize_app_request(request, host, *, edge=False):
         if request.scope["type"] == "http" and request.scope["method"] in {"GET", "HEAD"}:
             raise HTTPException(303, "", {**BROWSER_HEADERS, "Location": "/_commons/login"})
         raise HTTPException(401, "Sign in to Cozy Commons Apps")
-    if not published["public"] and not allowed(current, who, "viewer" if published.get("viewers") else "contributor"):
+    if not published["public"] and not allowed(current, who, "member" if edge or published.get("viewers") else "contributor"):
         raise HTTPException(403 if allowed(current, who) else 404, "App not available")
     return current, published, who
 
@@ -246,11 +246,11 @@ async def edge_authorize(browser: EdgeRequest):
                 raise HTTPException(401, "Sign in to Cozy Commons Apps")
             record, route = route_for_host(store, browser.host, settings) or (None, None)
             if (not record or record.get("runtime") != "edge"
-                    or (not route["public"] and not allowed(record, who, "viewer" if route.get("viewers") else "contributor"))):
+                    or (not route["public"] and not allowed(record, who, "member"))):
                 raise HTTPException(403, "App not available")
             if record["status"] == "maintenance":
                 raise HTTPException(503, "App is under maintenance")
-            return {"action": "allow", "role": role_for(record, who) or "public", "user_id": who,
+            return {"action": "allow", "role": role_for(record, who) or "member", "user_id": who,
                     "public_route": route["public"], "caller": "mcp"}
         record, route, who = await authorize_app_request(browser.browser_request(), browser.host, edge=True)
     except HTTPException as exc:
@@ -261,7 +261,7 @@ async def edge_authorize(browser: EdgeRequest):
         raise
     if record["status"] == "maintenance":
         raise HTTPException(503, "App is under maintenance")
-    return {"action": "allow", "role": role_for(record, who) or "public",
+    return {"action": "allow", "role": (role_for(record, who) or "member") if who else "public",
             "user_id": who, "public_route": route["public"]}
 
 
@@ -455,7 +455,7 @@ def public_record(record, who):
         "name": record["name"],
         "repository": record.get("repository"),
         "status": status,
-        "role": record["members"].get(who, "contributor"),
+        "role": role_for(record, who) or "contributor",
         "routes": {
             name: {**route, "url": settings.url(hostname(record["name"], name, settings))}
             for name, route in record["routes"].items()
@@ -504,7 +504,7 @@ def index(request: Request):
             if allowed(record, who):
                 view = public_record(record, who)
                 if allowed(record, who, "owner"):
-                    view["members"] = record["members"]
+                    view["members"] = canonical_members(record)
                 records.append(view)
         return HTMLResponse(dashboard(records, steward.history, session["csrf"], who))
     who = identity(request)
@@ -648,6 +648,31 @@ class Member(BaseModel):
     role: str
 
 
+class AdminAppMember(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["owner", "contributor", "member", "none"]
+
+
+def canonical_members(record):
+    return {user: canonical_role(role) for user, role in record["members"].items()}
+
+
+def update_app_member(record, user, role):
+    members = canonical_members(record)
+    if role != "owner":
+        if record.get("runtime") == "edge" and user == record.get("owner"):
+            raise HTTPException(400, "The manifest owner must retain ownership.")
+        if members.get(user) == "owner" and list(members.values()).count("owner") == 1:
+            raise HTTPException(400, "The app must retain at least one owner.")
+    if role == "none":
+        members.pop(user, None)
+    else:
+        members[user] = role
+    record["members"] = members
+    store.put(record)
+    return members
+
+
 @app.put("/api/apps/{name}/members/{user}")
 def member(name: str, user: str, body: Member, who=Depends(identity)):
     with store.app_lock(name):
@@ -656,18 +681,55 @@ def member(name: str, user: str, body: Member, who=Depends(identity)):
             known = str(UUID(user)) == user if settings.hosted else user in users
         except ValueError:
             known = False
-        if not known or body.role not in {"viewer", "contributor", "none"}:
-            raise HTTPException(
-                422, "Choose a user UUID and viewer, contributor, or none" if settings.hosted else "Choose a known local user and viewer, contributor, or none"
-            )
-        if record["members"].get(user) == "owner":
-            raise HTTPException(409, "Owner transfer is not supported in the prototype")
-        if body.role == "none":
-            record["members"].pop(user, None)
-        else:
-            record["members"][user] = body.role
-        store.put(record)
-    return {"members": record["members"]}
+        if not known:
+            raise HTTPException(422, "Choose a user UUID" if settings.hosted else "Choose a known local user")
+        role = canonical_role(body.role)
+        if role not in {"owner", "contributor", "member", "none"}:
+            raise HTTPException(422, "Choose owner, contributor, member, or none")
+        return {"members": update_app_member(record, user, role)}
+
+
+def require_admin_app_caller(request: Request):
+    secret = settings.caller_secret
+    if not secret:
+        raise HTTPException(404, "Not found")
+    callers = request.headers.getlist("X-Commons-Apps-Caller")
+    if len(callers) != 1 or not hmac.compare_digest(callers[0].encode(), secret.encode()):
+        raise HTTPException(403, "Apps caller not recognized")
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme != "Bearer" or not token.strip():
+        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+    who = hosted_auth.user(token) if hosted_auth else _identify(request)
+    if not who or who.startswith("app:"):
+        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+    return who
+
+
+@app.get("/api/internal/admin/apps", include_in_schema=False, dependencies=[Depends(require_admin_app_caller)])
+def admin_edge_apps():
+    return {"apps": [
+        {
+            "name": record["name"],
+            "url": settings.url(hostname(record["name"], "default", settings)),
+            "visibility": "public" if record["routes"]["default"]["public"] else "private",
+            "status": record["status"],
+            "owner": record["owner"],
+            "members": canonical_members(record),
+        }
+        for record in store.all() if record.get("runtime") == "edge"
+    ]}
+
+
+@app.put("/api/internal/admin/apps/{name}/members/{user_id}", include_in_schema=False,
+         dependencies=[Depends(require_admin_app_caller)])
+def admin_edge_app_member(name: str, user_id: UUID, body: AdminAppMember):
+    name = slug(name)
+    with store.app_lock(name):
+        record = store.get(name)
+        if not record or record.get("runtime") != "edge":
+            raise HTTPException(404, "App not found")
+        members = update_app_member(record, str(user_id), body.role)
+        return {"name": name, "owner": record["owner"], "members": members}
 
 
 class Route(BaseModel):

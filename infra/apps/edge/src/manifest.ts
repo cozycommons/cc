@@ -11,7 +11,7 @@ const entry = z.object({
   binding: z.string().check(z.regex(/^[A-Z][A-Z0-9_]*$/)),
   project_dir: z.string(),
   owner: z.string().check(z.regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/)),
-  visibility: z.enum(["contributors", "members", "public"]),
+  visibility: z.enum(["private", "public"]),
 });
 
 export function parseManifest(input: unknown) {

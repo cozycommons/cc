@@ -24,7 +24,7 @@ const decisionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("deny"), status: z.literal([401, 403]), detail: z.string() }),
   z.object({
     action: z.literal("allow"),
-    role: z.enum(["owner", "contributor", "viewer", "public"]),
+    role: z.enum(["owner", "contributor", "member", "public"]),
     user_id: z.nullable(z.uuid()),
     public_route: z.boolean(),
     caller: z.optional(z.enum(["browser", "mcp"])),
@@ -209,9 +209,8 @@ export default {
         case "deny":
           return new Response(decision.detail, { status: decision.status, headers: privateCache });
         case "allow": {
-          if (decision.public_route
-            ? decision.user_id === null && decision.role !== "public"
-            : decision.role === "public" || decision.user_id === null) return unavailable();
+          const anonymous = decision.role === "public";
+          if (anonymous !== (decision.user_id === null) || (anonymous && !decision.public_route)) return unavailable();
           const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
           headers.set("host", url.host);
           headers.set("X-Commons-App-Role", decision.role);

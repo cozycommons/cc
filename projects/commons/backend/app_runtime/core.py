@@ -25,7 +25,7 @@ RESERVED = {
     "localhost",
     "default",
 }
-ROLES = {"viewer": 1, "contributor": 2, "owner": 3}
+ROLES = {"member": 1, "viewer": 1, "contributor": 2, "owner": 3}
 
 
 def slug(value: str) -> str:
@@ -150,7 +150,7 @@ class Store:
                     continue
                 name = slug(record["name"])
                 members = {
-                    user: role
+                    user: canonical_role(role)
                     for user, role in record.get("members", {}).items()
                     if isinstance(user, str) and role in ROLES
                 }
@@ -174,7 +174,7 @@ class Store:
                 apps.append(
                     {
                         "name": name,
-                        "owner": owners[0] if len(owners) == 1 else None,
+                        "owner": record.get("owner") if edge else (owners[0] if len(owners) == 1 else None),
                         "members": members,
                         "routes": routes,
                         **({"runtime": "edge"} if edge else {}),
@@ -185,15 +185,19 @@ class Store:
         return {"format": "apps-registry-v1", "created": created, "apps": apps}
 
 
+def canonical_role(role):
+    return "member" if role == "viewer" else role
+
+
 def role_for(record, identity):
     if not identity:
         return None
     if identity.startswith("app:"):
         return "contributor" if identity == "app:" + record["name"] else None
-    return record["members"].get(identity)
+    return canonical_role(record["members"].get(identity))
 
 
-def allowed(record, identity, required="viewer"):
+def allowed(record, identity, required="member"):
     return ROLES.get(role_for(record, identity), 0) >= ROLES[required]
 
 

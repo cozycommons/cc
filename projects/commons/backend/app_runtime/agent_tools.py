@@ -39,6 +39,7 @@ async def request(token, method, path, data=None):
                 headers={'Authorization': 'Bearer ' + token, 'X-Commons-Apps-Caller': caller_secret()})
         if result.status_code >= 300:
             messages = {401: 'Sign-in expired; reconnect your agent.', 403: 'Insufficient app permissions.',
+                        400: 'The manifest owner and sole owner must retain ownership.',
                         404: 'App not found.', 409: 'App unavailable or idempotency key already used.',
                         422: 'Invalid Apps tool parameters.', 429: 'Apps is busy; retry with the same key.'}
             raise ToolError(messages.get(result.status_code, 'Apps manager is unavailable; retry with the same key.'))
@@ -89,7 +90,7 @@ def register_tools(mcp, context):
         return await request(await access('edit'), 'POST', '/api/apps', {'name': name})
 
     @app_tool(annotations={'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False})
-    async def set_app_member(app: str, user: UUID, role: Literal['viewer', 'contributor', 'none']) -> dict:
+    async def set_app_member(app: str, user: UUID, role: Literal['owner', 'contributor', 'member', 'none', 'viewer']) -> dict:
         """As owner, grant/revoke access using the exact Commons user UUID confirmed by the user.
 
         Contributors can read/change all app code and data. Revocation is not hostile-contributor eviction.

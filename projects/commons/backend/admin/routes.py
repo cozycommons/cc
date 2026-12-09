@@ -1,8 +1,12 @@
+import os
+import re
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from commons_roles import role_rpc, user_role
@@ -158,3 +162,59 @@ def role_history(request: Request, user=Depends(require_admin)):
                 .order('id', desc=True).limit(50).execute().data)
     except Exception as exc:
         raise HTTPException(503, 'Role history is temporarily unavailable.') from exc
+
+
+class AppRoleChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    role: Literal['owner', 'contributor', 'member', 'none']
+
+
+def apps_manager_request(request, method, path, payload=None):
+    unavailable = 'Cozy Apps is temporarily unavailable.'
+    secret = os.environ.get('APPS_MANAGER_CALLER_SECRET')
+    url = os.environ.get('APPS_MANAGER_URL', 'https://apps.cozycommons.dev')
+    try:
+        parsed = urlsplit(url)
+        if (not secret or parsed.scheme != 'https' or parsed.hostname != 'apps.cozycommons.dev'
+                or parsed.username is not None or parsed.password is not None
+                or parsed.port not in {None, 443} or parsed.path not in {'', '/'}
+                or parsed.query or parsed.fragment):
+            raise HTTPException(503, unavailable)
+        with httpx.Client(timeout=15, follow_redirects=False) as client:
+            response = client.request(method, url.rstrip('/') + '/api/internal/admin/apps' + path,
+                                      json=payload, headers={
+                                          'Authorization': request.headers['Authorization'],
+                                          'X-Commons-Apps-Caller': secret,
+                                      })
+        if response.status_code == 401:
+            raise HTTPException(401, 'Sign in to continue.')
+        if method == 'PUT' and response.status_code == 400:
+            raise HTTPException(400, 'The manifest owner and sole owner must retain ownership.')
+        if method == 'PUT' and response.status_code == 404:
+            raise HTTPException(404, 'Cozy App not found.')
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(503, unavailable) from None
+
+
+@router.get('/apps')
+def list_apps(request: Request, user=Depends(require_admin)):
+    data = apps_manager_request(request, 'GET', '')
+    accounts = users(request, user=user)['users']
+    labels = {row['user_id']: {'display_name': row['display_name'], 'email': row['email']} for row in accounts}
+    return {'apps': [
+        {**app, 'accounts': {user_id: labels[user_id] for user_id in app['members'] if user_id in labels}}
+        for app in data['apps']
+    ]}
+
+
+@router.put('/apps/{slug}/members/{user_id}')
+def change_app_role(
+    slug: Annotated[str, Path(pattern=re.compile(r'^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}\Z'))],
+    user_id: UUID,
+    payload: AppRoleChange,
+    request: Request,
+    user=Depends(require_admin),
+):
+    return apps_manager_request(request, 'PUT', f'/{slug}/members/{user_id}', payload.model_dump())

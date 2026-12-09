@@ -27,11 +27,16 @@ manager endpoint returns 404 while its copy is unset. The active route in
 Worker via the `WORKOUT` binding. The edge returns 404 for `/_admin/*` before
 contacting the manager or calling the app binding.
 
-Private routes forward the authorized membership role and Commons user ID.
-Public routes accept anonymous requests with role `public` and no user ID.
-A verified same-app browser session or authenticated Remote MCP request
-receives the Commons user ID and the membership role when available. Signed-in
-non-members have role `public`. A stale session can fall back to anonymous
+`private` admits explicitly assigned owners, contributors, and members.
+`public` allows anonymous visitors with role `public` and no user ID. A verified
+same-app browser session or authenticated Remote MCP request receives the
+Commons user ID and defaults to `member` unless explicitly assigned a higher role.
+Members can use the app and save their own data. Contributors are trusted
+builders and editors. Owners have full access and manage roles. Commons admins
+manage explicit assignments in `/admin` → **Cozy Apps**, with the manifest owner
+retaining ownership.
+
+A stale session can fall back to anonymous
 access, and a live session must pass the manager's same-app check, including
 for mutations and WebSockets. The edge preserves app cache policy for anonymous
 public responses and enforces private, no-store caching and same-origin
