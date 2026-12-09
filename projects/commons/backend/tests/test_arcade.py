@@ -58,6 +58,18 @@ def test_login_names_the_account_and_its_avatar_tile():
     assert identity(None) == ("GUEST", wire.GUEST_AVATAR)
 
 
+def test_login_tags_settings_with_an_opaque_stable_owner_per_account():
+    state, key, login = Profiles(), b"test-package-key", ET.Element("LoginOpenWebRQ")
+    def owner(user_id, store):
+        return ET.fromstring(wire.handle(login, {"user_id": user_id, "game": "sprint"}, store, key)).findtext("SettingsOwner")
+    alice = "10000000-0000-0000-0000-00000000000a"
+    first = owner(alice, state)
+    assert first == owner(alice, state) and len(first) == 32 and alice not in first
+    assert owner("10000000-0000-0000-0000-00000000000b", state) != first
+    # A guest has no account copy to protect.
+    assert owner(alice, None) is None
+
+
 def test_wire_preserves_plus_and_strips_session_fields(tmp_path):
     key = b"test-package-key"
     token = "test+token"

@@ -1,5 +1,10 @@
 """Private movie protocol adapter. Commons APIs use ordinary JSON."""
 import base64
+import hashlib
+import hmac
+import os
+import secrets
+from functools import cache
 from urllib.parse import unquote
 from uuid import UUID, uuid4
 from xml.etree import ElementTree as ET
@@ -38,6 +43,29 @@ SAVED_AT = "SavedAt"
 # guest tile; a signed-in player who has not chosen one gets DEFAULT_AVATAR.
 GUEST_AVATAR = "0.gif"
 DEFAULT_AVATAR = "1.gif"
+
+
+@cache
+def _owner_key() -> bytes:
+    """Read on first use, after .env.local is loaded, so every API worker agrees.
+
+    Without a service key the owner changes when the process restarts. The movie
+    then prefers the account's settings over its browser copy, which is safe.
+    """
+    configured = os.getenv("SUPABASE_SERVICE_KEY")
+    if not configured:
+        return secrets.token_bytes(32)
+    return hmac.new(b"arcade-settings-owner/v1", configured.encode(), hashlib.sha256).digest()
+
+
+def settings_owner(user_id: str) -> str:
+    """An opaque, stable tag for one account's settings in a shared browser.
+
+    The movie keeps its browser copy of the settings under this tag and plays it
+    only for the same tag, because UserOpenWebId is 1 for every player.
+    """
+    return hmac.new(_owner_key(), user_id.encode(), hashlib.sha256).hexdigest()[:32]
+
 
 def encrypt(text: str, key: bytes) -> str:
     padder = PKCS7(64).padder()
@@ -179,14 +207,16 @@ def handle(root: ET.Element, session: dict, store, key: bytes, *, shell_settings
     if command == "LoginOpenWebRQ":
         settings = set_handling(profile["legacy_settings"], profile["settings"])
         if store is None:
-            name, avatar = "GUEST", GUEST_AVATAR
+            # A guest has no account copy, so the movie always plays its browser copy.
+            name, avatar, owner = "GUEST", GUEST_AVATAR, ""
         else:
             name = store.display_name(user_id) or "PLAYER"
             avatar = profile.get("avatar") or DEFAULT_AVATAR
+            owner = f"<SettingsOwner>{settings_owner(user_id)}</SettingsOwner>"
         # The movie's identity is local to this launch, never a Commons account id.
         body = (f'<SessionKey>{escape(root.findtext("SessionId", ""))}</SessionKey>'
                 f'<UserOpenWebId>1</UserOpenWebId><UserName>{escape(name)}</UserName>'
-                f'<AvatarURL>{escape(avatar)}</AvatarURL><Settings>{settings}</Settings>')
+                f'<AvatarURL>{escape(avatar)}</AvatarURL>{owner}<Settings>{settings}</Settings>')
     elif command in INITS.values():
         if command != INITS[game]:
             raise ValueError("Game mode does not match its launch")
