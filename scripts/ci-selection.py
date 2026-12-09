@@ -64,6 +64,8 @@ def select(paths, test_files):
     for path in paths:
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
             continue
+        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
+            app_edge = True
         if path in TRIPS_SHARED_INPUTS:
             trips = True
         if path.startswith("projects/courtside/"):
@@ -91,6 +93,7 @@ def select(paths, test_files):
             workout = True
         elif path.startswith("infra/apps/edge/"):
             app_edge = True
+            apps |= path == "infra/apps/edge/apps.json"
         elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/")):
             clients = True
         elif path.startswith("infra/apps/"):

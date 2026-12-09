@@ -14,12 +14,13 @@ Sign in with Google at the portal to see the apps you can access. Each app
 host establishes its own session through the Commons sign-in flow. Contributors
 and owners can access private routes by default. Owners can also open a route
 to viewers or make it public. Owners manage members and routes from their app
-entry in the directory. Commons admins register apps, and an owner or Commons
-admin can put a registered app into maintenance.
+entry in the directory. An owner or Commons admin can put a registered app
+into maintenance.
 
 The [Cozy Commons connector](../mcp/README.md) serves Workout MCP tools through
 the shared Commons API. The tools call Workout through the same Apps edge
 authorization path.
 
-See the [hosting guide](HOSTING.md) for registry endpoints, Coolify and
-Cloudflare configuration, and release checks.
+Declare new apps in [the manifest](../../infra/apps/edge/apps.json) and
+follow [Cozy Apps architecture](COZY-APP.md) to build and ship them.
+See [Apps hosting](HOSTING.md) for registry and release operations.

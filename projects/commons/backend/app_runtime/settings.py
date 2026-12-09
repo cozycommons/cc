@@ -3,6 +3,7 @@ import os
 import re
 from uuid import UUID
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -14,12 +15,20 @@ class Settings:
     mcp_client_id: str = ''
     caller_secret: str = ''
     edge_auth_secret: str = ''
+    edge_apps_manifest: Path | None = None
 
     @classmethod
     def load(cls):
         mode = os.environ.get('APPS_MODE', 'local')
+        configured_manifest = os.environ.get('APPS_EDGE_MANIFEST')
+        default_manifest = Path('/app/edge_apps.json')
+        manifest = None
+        if configured_manifest:
+            manifest = Path(configured_manifest)
+        elif configured_manifest is None and (mode == 'hosted' or default_manifest.exists()):
+            manifest = default_manifest
         if mode == 'local':
-            return cls()
+            return cls(edge_apps_manifest=manifest)
         if mode != 'hosted':
             raise ValueError('APPS_MODE must be local or hosted')
         domain = os.environ.get('APPS_DOMAIN', '')
@@ -42,7 +51,7 @@ class Settings:
             raise ValueError('APPS_MANAGER_CALLER_SECRET must be a random secret of at least 32 characters')
         return cls(hosted=True, domain=domain, supabase_url=url, publishable_key=key,
                    mcp_client_id=client_id, caller_secret=caller,
-                   edge_auth_secret=os.environ.get('APPS_EDGE_AUTH_SECRET', ''))
+                   edge_auth_secret=os.environ.get('APPS_EDGE_AUTH_SECRET', ''), edge_apps_manifest=manifest)
 
     @property
     def portal(self):

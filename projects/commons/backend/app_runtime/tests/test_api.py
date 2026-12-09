@@ -23,6 +23,7 @@ def manager(tmp_path, monkeypatch):
     def start(legacy_row=None):
         for key, value in {
             "APPS_MODE": "hosted",
+            "APPS_EDGE_MANIFEST": "",
             "APPS_DOMAIN": "cozycommons.dev",
             "APPS_SUPABASE_URL": "https://project.supabase.co",
             "APPS_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_test",

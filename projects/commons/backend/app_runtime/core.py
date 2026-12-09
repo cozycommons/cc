@@ -79,10 +79,13 @@ class Store:
             return json.loads(row[0]) if row else None
 
     def put(self, record):
+        self.put_apps((record,))
+
+    def put_apps(self, records):
         with self.lock, self.db:
-            self.db.execute(
+            self.db.executemany(
                 "INSERT INTO apps (name, body) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body",
-                (record["name"], json.dumps(record)),
+                ((record["name"], json.dumps(record)) for record in records),
             )
 
 

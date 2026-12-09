@@ -4,6 +4,7 @@ import base64
 import hmac
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -18,6 +19,7 @@ from request_validation import install as install_validation
 
 from . import portal
 from .core import Store, allowed, hostname, in_maintenance, role_for, route_for_host, service_name, slug
+from .edge_apps import reconcile_edge_apps
 from .hosted_auth import BROWSER_HEADERS, PRIVATE_HEADERS, HostedAuth
 from .portal_assets import router as portal_assets_router
 from .portal_content import landing_page, router as portal_content_router
@@ -33,7 +35,15 @@ users_path = os.environ.get("APPS_USERS")
 users = json.loads(Path(users_path).read_text()) if not settings.hosted and users_path else {}
 creators = set(os.environ.get("APPS_CREATORS", "owner").split(","))
 
-app = FastAPI(title="Cozy Commons Apps", docs_url=None, redoc_url=None, openapi_url=None)
+
+@asynccontextmanager
+async def lifespan(app):
+    if settings.edge_apps_manifest is not None:
+        reconcile_edge_apps(store, settings.edge_apps_manifest)
+    yield
+
+
+app = FastAPI(title="Cozy Commons Apps", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 install_validation(app)
 app.include_router(portal_assets_router)
 app.include_router(portal_content_router)

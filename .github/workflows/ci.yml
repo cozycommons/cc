@@ -322,7 +322,8 @@ jobs:
           cache-dependency-path: |
             projects/commons/backend/app_runtime/requirements.txt
             projects/commons/backend/app_runtime/tests/requirements.txt
-      - run: pip install --require-hashes --only-binary=:all: -r projects/commons/backend/app_runtime/requirements.txt -r projects/commons/backend/app_runtime/tests/requirements.txt
+      - run: |
+          pip install --require-hashes --only-binary=:all: -r projects/commons/backend/app_runtime/requirements.txt -r projects/commons/backend/app_runtime/tests/requirements.txt
       - run: python -m pytest app_runtime/tests -q
         working-directory: projects/commons/backend
       - name: Validate hosted Compose

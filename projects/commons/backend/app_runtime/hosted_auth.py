@@ -374,6 +374,9 @@ class HostedAuth:
                 self.families.get(family, consume=True)
                 self.sessions.delete_where(lambda entry: entry.get('family') == family)
                 self.tickets.delete_where(lambda entry: entry.get('family') == family)
-            response = Response(status_code=204, headers=BROWSER_HEADERS)
+            if host == self.settings.portal and request.query_params.get("return_to_portal") == "1":
+                response = RedirectResponse("/", status_code=303, headers=BROWSER_HEADERS)
+            else:
+                response = Response(status_code=204, headers=BROWSER_HEADERS)
             response.delete_cookie(SESSION, path='/', secure=True, httponly=True, samesite='lax')
             return response

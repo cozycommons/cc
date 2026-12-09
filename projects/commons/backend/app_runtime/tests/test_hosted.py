@@ -1,12 +1,18 @@
 import importlib
 import json
+import re
+import sqlite3
 import sys
+from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app_runtime.core import Store
+from app_runtime.edge_apps import reconcile_edge_apps
 from app_runtime.hosted_auth import HostedAuth, LOGIN, SESSION
 from app_runtime.settings import Settings
 
@@ -17,7 +23,8 @@ CALLER = 'c' * 64
 
 
 @pytest.fixture
-def hosted(tmp_path, monkeypatch):
+def hosted_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPS_EDGE_MANIFEST", "")
     monkeypatch.delenv('APPS_EDGE_AUTH_SECRET', raising=False)
     for key, value in {'APPS_MODE': 'hosted', 'APPS_DOMAIN': 'example.test',
                        'APPS_SUPABASE_URL': 'https://project.supabase.co',
@@ -30,6 +37,14 @@ def hosted(tmp_path, monkeypatch):
     api = importlib.import_module('app_runtime.api')
     monkeypatch.setattr(api.hosted_auth, 'user', lambda token: {'owner-token': OWNER, 'viewer-token': VIEWER, 'other-token': OTHER}.get(token))
     monkeypatch.setattr(api.hosted_auth, 'can_create', lambda token, user_id: token == 'owner-token' and user_id == OWNER)
+    yield api
+    api.store.db.close()
+    sys.modules.pop('app_runtime.api', None)
+
+
+@pytest.fixture
+def hosted(hosted_api):
+    api = hosted_api
     with TestClient(api.app, base_url='https://apps.example.test', follow_redirects=False) as c:
         created = c.post('/api/apps', json={'name': 'trip', 'viewers': True}, headers=bearer())
         assert created.status_code == 201, created.text
@@ -37,20 +52,35 @@ def hosted(tmp_path, monkeypatch):
         record['members'][VIEWER] = 'viewer'
         api.store.put(record)
         yield c, api
-    api.store.db.close()
-    sys.modules.pop('app_runtime.api', None)
 
 
 def bearer(token='owner-token'):
     return {'Authorization': 'Bearer ' + token, 'X-Commons-Apps-Caller': CALLER}
 
+class LinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            href = dict(attrs).get("href")
+            if href is not None:
+                self.links.add(href)
+
+
+def page_links(response):
+    parser = LinkParser()
+    parser.feed(response.text)
+    return parser.links
+
+
 def test_public_portal_pages_leave_apps_api_protected(hosted):
     c, _ = hosted
     landing = c.get('/')
     assert landing.status_code == 200
-    assert 'Cozy Commons Apps' in landing.text
-    assert 'href="/connect"' in landing.text
-    assert 'href="/_commons/login"' in landing.text
+    assert 'Cozy Apps' in landing.text
+    assert {'/connect', '/_commons/login', 'https://cozycommons.dev'} <= page_links(landing)
     assert 'href="/favicon.svg"' in landing.text
     assert 'Your Commons user ID' not in landing.text
     assert "img-src 'self'" in landing.headers['content-security-policy']
@@ -59,34 +89,30 @@ def test_public_portal_pages_leave_apps_api_protected(hosted):
 
     connect = c.get('/connect')
     assert connect.status_code == 200
-    assert 'https://api.cozycommons.dev/mcp' in connect.text
+    assert 'https://api.cozycommons.dev/mcp' in page_links(connect)
     assert 'sign in to Cozy Commons with Google' in connect.text
-    assert 'commons:read' in connect.text
-    assert 'commons:edit' in connect.text
     assert 'href="/favicon.svg"' in connect.text
     assert "img-src 'self'" in connect.headers['content-security-policy']
-    for post_connection in ('list_projects', 'enable_project', 'create_app', 'invite'):
-        assert post_connection not in connect.text
 
     setup = c.get('/agent-setup.txt')
-    assert setup.status_code == 200
-    assert setup.headers['content-type'].startswith('text/plain')
-    assert 'OAuth server metadata: https://api.cozycommons.dev/.well-known/oauth-authorization-server' in setup.text
-    assert 'claude mcp add --transport http cozy-commons' in setup.text
-    assert '/mcp, select cozy-commons, and choose Authenticate' in setup.text
-    assert 'codex mcp login cozy-commons' in setup.text
-    assert 'review and approve the requested permissions' in setup.text
-    assert 'commons:edit allows tools to make changes.' in setup.text
-    assert 'client secrets in agent' in setup.text
-    assert 'create_app' not in setup.text
-    assert 'enable_project' not in setup.text
-
     discovery = c.get('/llms.txt')
-    assert discovery.status_code == 200
-    assert discovery.headers['content-type'].startswith('text/plain')
-    assert 'https://apps.cozycommons.dev/connect' in discovery.text
-    assert 'https://apps.cozycommons.dev/agent-setup.txt' in discovery.text
-    assert 'https://api.cozycommons.dev/mcp' in discovery.text
+    for response in (setup, discovery):
+        assert response.status_code == 200
+        assert response.headers['content-type'].startswith('text/plain')
+        assert 'MCP endpoint: https://api.cozycommons.dev/mcp' in response.text.splitlines()
+        assert 'OAuth server metadata: https://api.cozycommons.dev/.well-known/oauth-authorization-server' in response.text.splitlines()
+        assert 'Protected resource metadata: https://api.cozycommons.dev/.well-known/oauth-protected-resource/mcp' in response.text.splitlines()
+    assert 'Browser setup: https://apps.cozycommons.dev/connect' in discovery.text.splitlines()
+    assert 'Plain-text setup: https://apps.cozycommons.dev/agent-setup.txt' in discovery.text.splitlines()
+
+    for content in (connect.text, setup.text, discovery.text):
+        for instruction in ('list_projects', 'enable_project("workout")', 'workout_overview',
+                            'commons:read', 'commons:edit', 'SQLite Durable Object',
+                            'review and approve the requested permissions', 'claude mcp add --transport http cozy-commons',
+                            'codex mcp login cozy-commons'):
+            assert instruction in content
+        for retired_tool in ('create_app', 'ask_app'):
+            assert retired_tool not in content
 
     favicon = c.get('/favicon.svg')
     assert favicon.status_code == 200
@@ -122,10 +148,10 @@ def test_creator_roles_and_cookies_cannot_manage_apis(hosted):
     directory = c.get('/')
     assert directory.status_code == 200
     assert 'Your Commons user ID' in directory.text
-    assert '<h2>trip</h2>' in directory.text
-    assert 'https://trip.example.test' in directory.text
+    assert '<h2>Trip</h2>' in directory.text
+    assert 'https://trip.example.test' in page_links(directory)
     assert 'Manage members' in directory.text
-    assert 'Manage routes' in directory.text
+    assert 'Route visibility' in directory.text
     assert 'Connect an agent' in directory.text
     assert 'href="/favicon.svg"' in directory.text
     assert c.post('/api/apps', json={'name': 'oops'}).status_code == 401
@@ -156,7 +182,7 @@ def test_portal_forms_require_owner_host_bound_session_origin_and_csrf(edge, act
     assert c.post(path, headers={**app_cookie, **portal_origin}, data=app_data).status_code == 401
     viewer, viewer_data = form(api.settings.portal, 'viewer-token')
     assert c.post(path, headers={**viewer, **portal_origin}, data=viewer_data).status_code == 403
-    assert 'Manage routes' not in c.get('/', headers=viewer).text
+    assert 'Route visibility' not in c.get('/', headers=viewer).text
     assert 'Manage members' not in c.get('/', headers=viewer).text
     assert api.store.get('trip') == snapshot
 
@@ -168,6 +194,10 @@ def test_portal_forms_require_owner_host_bound_session_origin_and_csrf(edge, act
         assert 'web' not in api.store.get('trip')['routes']
     else:
         assert saved['members'][OTHER] == 'contributor'
+        owner_page = c.get('/', headers=cookie)
+        assert f'aria-label="Remove member {OTHER}"' in owner_page.text
+        assert c.post(path, headers=headers, data={**data, 'role': 'none'}).status_code == 303
+        assert OTHER not in api.store.get('trip')['members']
     assert c.post('/_commons/logout', headers=headers, data={'csrf': 'wrong'}).status_code == 403
     assert c.post('/_commons/logout', headers=headers, data={'csrf': data['csrf']}).status_code == 204
     assert c.post(path, headers=headers, data=data).status_code == 401
@@ -641,7 +671,8 @@ def test_edge_relay_completes_host_bound_ticket_and_logout(edge):
     headers = {'X-Commons-Edge-Auth': EDGE_SECRET, 'X-Commons-Edge-Host': TRIP_HOST}
     start = c.get('/_commons/login', headers=headers)
     assert start.status_code == 307
-    assert start.headers['location'].startswith('https://apps.example.test/_commons/authorize?')
+    location = urlsplit(start.headers['location'])
+    assert (location.scheme, location.netloc, location.path) == ('https', 'apps.example.test', '/_commons/authorize')
     assert parse_qs(urlsplit(start.headers['location']).query)['target'] == [TRIP_HOST]
     state = start.cookies[LOGIN]
 
@@ -737,3 +768,250 @@ def test_edge_mcp_rechecks_route_policy_and_marks_only_the_verified_caller(edge)
     record['status'] = 'maintenance'
     api.store.put(record)
     assert edge_check(c, **credentials).status_code == 503
+
+
+def edge_entry(slug="trip", visibility="members"):
+    return {
+        "slug": slug, "host": f"{slug}.cozycommons.dev", "binding": slug.upper().replace("-", "_"),
+        "project_dir": f"projects/{slug}", "owner": OWNER, "visibility": visibility,
+    }
+
+
+def write_edge_manifest(path, *entries):
+    path.write_text(json.dumps({"apps": entries}))
+    return path
+
+
+def configure_edge_manifest(api, monkeypatch, path):
+    monkeypatch.setenv("APPS_EDGE_MANIFEST", str(path))
+    monkeypatch.setenv("APPS_EDGE_AUTH_SECRET", EDGE_SECRET)
+    settings = Settings.load()
+    monkeypatch.setattr(api, "settings", settings)
+    monkeypatch.setattr(api.hosted_auth, "settings", settings)
+
+
+@pytest.mark.parametrize("visibility", ["contributors", "members", "public"])
+def test_edge_manifest_registers_and_authorizes(hosted_api, tmp_path, monkeypatch, visibility):
+    api = hosted_api
+    path = write_edge_manifest(tmp_path / "manifest.json", edge_entry(visibility=visibility))
+    configure_edge_manifest(api, monkeypatch, path)
+    with TestClient(api.app, base_url="https://apps.example.test") as c:
+        record = api.store.get("trip")
+        assert record["owner"] == OWNER
+        assert record["members"] == {OWNER: "owner"}
+        assert record["runtime"] == "edge"
+        assert record["status"] == "running"
+        assert record["created_at"] <= record["updated_at"]
+        assert record["routes"] == {"default": {
+            "port": 443, "public": visibility == "public", "viewers": visibility != "contributors",
+        }}
+        if visibility == "public":
+            assert edge_check(c).json() == {
+                "action": "allow", "role": "public", "user_id": None, "public_route": True,
+            }
+        else:
+            assert edge_check(c).json()["action"] == "redirect"
+            session = api.hosted_auth.new_session(TRIP_HOST, "owner-token")
+            assert edge_check(c, cookie=f"{SESSION}={session}").json() == {
+                "action": "allow", "role": "owner", "user_id": OWNER, "public_route": False,
+            }
+
+
+@pytest.mark.parametrize("runtime", [None, "edge"])
+def test_edge_manifest_updates_existing_app(hosted_api, tmp_path, monkeypatch, runtime):
+    api = hosted_api
+    existing = {
+        "name": "workout", "owner": OWNER, "status": "maintenance",
+        "members": {VIEWER: "viewer", OTHER: "contributor"},
+        "routes": {"default": {"port": 443, "public": True, "viewers": True}},
+        "created_at": 123,
+    }
+    if runtime is not None:
+        existing["runtime"] = runtime
+    api.store.put(existing)
+    path = write_edge_manifest(tmp_path / "manifest.json", edge_entry("workout"))
+    configure_edge_manifest(api, monkeypatch, path)
+    with TestClient(api.app, base_url="https://apps.example.test") as c:
+        record = api.store.get("workout")
+        assert record["runtime"] == "edge"
+        assert "sandbox_id" not in record
+        assert record["members"] == {OWNER: "owner", VIEWER: "viewer", OTHER: "contributor"}
+        assert record["routes"]["default"] == {"port": 443, "public": False, "viewers": True}
+        assert record["status"] == "running"
+        assert record["created_at"] == 123
+        assert c.get("/api/apps", headers=bearer()).json()[0]["status"] == "running"
+        host = "workout.example.test"
+        assert edge_check(c, host=host).json()["action"] == "redirect"
+        session = api.hosted_auth.new_session(host, "viewer-token")
+        assert edge_check(c, host=host, cookie=f"{SESSION}={session}").json() == {
+            "action": "allow", "role": "viewer", "user_id": VIEWER, "public_route": False,
+        }
+        reconcile_edge_apps(api.store, path)
+        assert api.store.get("workout") == record
+
+
+@pytest.mark.parametrize("entry", [
+    None,
+    {"slug": "apps"},
+    {"slug": "cc-app-edge"},
+    {"host": "INVALID.cozycommons.dev"},
+    {"binding": "invalid"},
+    {"binding": "TRIP"},
+    {"project_dir": "projects/other"},
+    {"slug": "Not-A-Slug"},
+    {"owner": "not-a-uuid"},
+    {"visibility": "private"},
+    {"visibility": []},
+    {"slug": "trip"},
+])
+def test_edge_manifest_validates_all_entries_before_writing(tmp_path, entry):
+    store = Store(tmp_path / "registry.sqlite3")
+    valid = edge_entry()
+    invalid = {**edge_entry(entry.get("slug", "invalid")), **entry} if entry is not None else None
+    manifest = write_edge_manifest(tmp_path / "manifest.json", valid, invalid)
+    with pytest.raises(ValueError, match="Invalid edge app manifest entry at index 1"):
+        reconcile_edge_apps(store, manifest)
+    assert store.all() == []
+
+
+def test_invalid_edge_manifest_prevents_hosted_startup(hosted_api, tmp_path, monkeypatch):
+    manifest = write_edge_manifest(tmp_path / "manifest.json", {"slug": "trip"})
+    configure_edge_manifest(hosted_api, monkeypatch, manifest)
+    with pytest.raises(ValueError, match="Invalid edge app manifest entry"):
+        with TestClient(hosted_api.app, base_url="https://apps.example.test"):
+            pytest.fail("Started with an invalid manifest")
+    assert hosted_api.store.all() == []
+
+
+@pytest.mark.parametrize(("overrides", "error"), [
+    ({"runtime": "boat"}, "Refusing to convert"),
+    ({"runtime": "docker"}, "Refusing to convert"),
+    ({"sandbox_id": "sandbox"}, "Refusing to convert"),
+    ({"allocation_key": "allocation"}, "Refusing to convert"),
+    ({"routes": {"default": {"port": 3000}}}, "Refusing to convert"),
+    ({"runtime": "edge", "owner": OTHER}, "Conflicting owner"),
+    ({"runtime": "edge", "members": {OWNER: "owner", OTHER: "owner"}}, "Conflicting owner"),
+    ({"owner": None, "members": {OTHER: "owner"}}, "Conflicting owner"),
+])
+def test_edge_registry_collision_leaves_all_records_unchanged(tmp_path, overrides, error):
+    store = Store(tmp_path / "registry.sqlite3")
+    existing = {
+        "name": "workout", "owner": OWNER, "members": {OWNER: "owner"},
+        "routes": {"default": {"port": 443}}, **overrides,
+    }
+    store.put(existing)
+    manifest = write_edge_manifest(tmp_path / "manifest.json", edge_entry(), edge_entry("workout"))
+    with pytest.raises(ValueError, match=error):
+        reconcile_edge_apps(store, manifest)
+    assert store.all() == [existing]
+
+
+def test_edge_registry_write_failure_rolls_back_batch(tmp_path):
+    store = Store(tmp_path / "registry.sqlite3")
+    store.db.execute("""
+        CREATE TRIGGER reject_workout BEFORE INSERT ON apps WHEN NEW.name = 'workout'
+        BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+    """)
+    manifest = write_edge_manifest(tmp_path / "manifest.json", edge_entry(), edge_entry("workout"))
+    with pytest.raises(sqlite3.IntegrityError, match="test write failure"):
+        reconcile_edge_apps(store, manifest)
+    assert store.all() == []
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_hosted_startup_requires_readable_default_manifest(hosted_api, monkeypatch, error):
+    monkeypatch.delenv("APPS_EDGE_MANIFEST")
+    settings = Settings.load()
+    assert settings.edge_apps_manifest == Path("/app/edge_apps.json")
+    monkeypatch.setattr(hosted_api, "settings", settings)
+
+    def fail_read(path):
+        assert path == settings.edge_apps_manifest
+        raise error(path)
+
+    monkeypatch.setattr(Path, "read_text", fail_read)
+    with pytest.raises(error):
+        with TestClient(hosted_api.app, base_url="https://apps.example.test"):
+            pytest.fail("Started without a readable manifest")
+
+
+def test_edge_app_uses_only_edge_ingress(edge):
+    c, api = edge
+    record = api.store.get("trip")
+    record["routes"]["default"]["port"] = 443
+    api.store.put(record)
+    session = api.hosted_auth.new_session(TRIP_HOST, "owner-token")
+    headers = {"Cookie": f"{SESSION}={session}"}
+    for path in ("/dashboard", "/_commons/login"):
+        assert c.get(f"https://{TRIP_HOST}{path}", headers=headers).status_code == 404
+    assert c.get("/_commons/login", follow_redirects=False, headers={
+        "X-Commons-Edge-Auth": EDGE_SECRET, "X-Commons-Edge-Host": TRIP_HOST,
+    }).status_code == 307
+    assert edge_check(c, cookie=headers["Cookie"]).json()["action"] == "allow"
+
+
+def relative_luminance(color):
+    channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels]
+    return sum(value * weight for value, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
+    client, api = hosted
+    session = api.hosted_auth.new_session(api.settings.portal, "owner-token")
+    html_pages = (
+        client.get("/"),
+        client.get("/connect"),
+        client.get("/", headers={"Cookie": f"{SESSION}={session}"}),
+    )
+    text_pages = (client.get("/agent-setup.txt"), client.get("/llms.txt"))
+    for response in (*html_pages, *text_pages):
+        assert response.status_code == 200
+        assert not re.search(r"boat|steward|sandbox|stdio|ask_app", response.text, re.IGNORECASE)
+    for response in text_pages:
+        assert response.headers["content-type"].startswith("text/plain")
+        assert "<style>" not in response.text
+
+    for response in html_pages:
+        assert "<script" not in response.text
+        csp = response.headers["content-security-policy"]
+        assert "style-src 'unsafe-inline'" in csp
+        assert "script-src 'self'" in csp
+        assert "@media (prefers-color-scheme: dark)" in response.text
+        light, dark = [
+            dict(re.findall(r"(--[a-z-]+):\s*(#[\da-f]{6});", block))
+            for block in re.findall(r":root\s*\{([^}]+)}", response.text)
+        ]
+        assert (light["--background"], light["--card"], light["--primary"]) == ("#f2eadb", "#faf6ee", "#465243")
+        assert (dark["--background"], dark["--card"], dark["--primary"]) == ("#2d2422", "#372b25", "#b5c39f")
+        for palette in (light, dark):
+            for text, surface in (
+                ("--foreground", "--background"), ("--foreground", "--card"),
+                ("--foreground", "--input" if "--input" in palette else "--muted"),
+                ("--heading", "--background"), ("--heading", "--card"),
+                ("--muted-foreground", "--card"), ("--muted-foreground", "--muted"),
+                ("--primary", "--background"), ("--primary", "--card"), ("--primary", "--muted"),
+                ("--primary-hover", "--card"), ("--primary-active", "--card"),
+                ("--primary-foreground", "--primary"), ("--primary-foreground", "--primary-hover"),
+                ("--primary-foreground", "--primary-active"), ("--destructive-foreground", "--destructive"),
+            ):
+                low, high = sorted(relative_luminance(palette[token]) for token in (text, surface))
+                assert (high + 0.05) / (low + 0.05) >= 4.5, (text, surface)
+
+
+def test_directory_empty_state_and_portal_sign_out(hosted):
+    client, api = hosted
+    session = api.hosted_auth.new_session(api.settings.portal, "other-token")
+    client.cookies.set(SESSION, session, domain=api.settings.portal, path="/")
+    empty = client.get("/")
+    assert "No apps are available to your account." in empty.text
+    assert OTHER in empty.text
+    assert 'action="/_commons/logout?return_to_portal=1"' in empty.text
+    response = client.post(
+        "/_commons/logout?return_to_portal=1",
+        headers={"Origin": "https://apps.example.test"},
+        data={"csrf": api.hosted_auth.sessions.get(session)["csrf"]},
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    assert "/_commons/login" in page_links(client.get("/"))

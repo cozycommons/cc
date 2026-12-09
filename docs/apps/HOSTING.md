@@ -5,7 +5,8 @@ authentication. The [Apps edge Worker](../../infra/apps/edge/README.md) owns
 app-host ingress and relays `/_commons/*` to the manager with a shared edge
 secret and the app hostname. For other paths it asks
 `POST /api/internal/edge/authorize` for a decision, then sends permitted
-requests to the private app Worker. Worker data lives with the app.
+requests to the private app Worker. Each app owns its SQLite Durable Object
+data. See [Cozy Apps architecture](COZY-APP.md) for app development.
 
 ## Coolify and TLS
 
@@ -41,6 +42,13 @@ release is verified. For a Workout data backup, use its
 [private export endpoint](../../projects/workout/README.md#import-and-backup).
 
 ## Registry operations
+
+On startup the manager loads [the Cozy App manifest](../../infra/apps/edge/apps.json)
+bundled at `/app/edge_apps.json`. It validates all entries before writing, applies
+updates in one SQLite transaction, and preserves existing memberships. The
+manifest sets the default route's visibility at each manager startup. Owners can
+change visibility immediately from the portal, and a lasting change to a declared
+default route belongs in the manifest.
 
 Manager API requests require a Supabase bearer token and the
 `X-Commons-Apps-Caller` header. The manager validates the bearer and checks

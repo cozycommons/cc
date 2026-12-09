@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import '@cozy/design-system/cozy-wabi/components.css';
 import './cozy-home.css';
-import { Bike } from 'lucide-react';
+import { Bike, LayoutGrid } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
 
 export default function CozyWabiLanding() {
@@ -95,6 +95,14 @@ export default function CozyWabiLanding() {
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
+            <a className="cc-home-project" href="https://apps.cozycommons.dev" aria-label="Open Cozy Apps directory">
+              <span className="cc-home-project__icon" aria-hidden="true"><LayoutGrid size={26} strokeWidth={1.8} /></span>
+              <div className="cc-home-project__body">
+                <h2>Apps</h2>
+                <p>Directory for your Cozy Apps.</p>
+              </div>
+              <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
+            </a>
           </div>
         </section>
       </main>
