@@ -1,22 +1,32 @@
 import React from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 
-const PALETTE = [
-  { name: "Paper", token: "--paper", hex: "#e7dcc5", role: "--background" },
-  { name: "Paper Light", token: "--paper-light", hex: "#f2eadb", role: "--card" },
+export const COZY_WABI_PALETTE = [
+  { name: "Paper Light", token: "--paper-light", hex: "#f2eadb", role: "--background" },
+  { name: "Paper Bright", token: "--paper-bright", hex: "#faf6ee", role: "--card" },
+  { name: "Paper", token: "--paper", hex: "#e7dcc5", role: "--muted / --secondary / --commons-well" },
+  { name: "Paper Deep", token: "--paper-deep", hex: "#d6c5a7", role: "--commons-track / decorative rules" },
   { name: "Ink", token: "--ink", hex: "#3d2f29", role: "--foreground" },
-  { name: "Espresso", token: "--espresso", hex: "#2d2422", role: "dark --background" },
-  { name: "Moss Dark", token: "--moss-dark", hex: "#465243", role: "--primary" },
-  { name: "Clay Light", token: "--clay-light", hex: "#d68b61", role: "--secondary" },
-  { name: "Clay", token: "--clay", hex: "#b76845", role: "--chart-2 / focus" },
+  { name: "Espresso", token: "--espresso", hex: "#2d2422", role: "--commons-heading / dark --background" },
+  { name: "Moss Dark", token: "--moss-dark", hex: "#465243", role: "--primary / --ring" },
   { name: "Moss", token: "--moss", hex: "#69755a", role: "--chart-1" },
-  { name: "Walnut", token: "--walnut", hex: "#694b36", role: "--chart-3" },
-  { name: "Blue Dusk", token: "--blue-dusk", hex: "#6e7b7e", role: "--chart-4" },
-  { name: "Amber", token: "--amber", hex: "#d39155", role: "lamplight" },
-  { name: "Butter", token: "--butter", hex: "#f0c477", role: "dark --ring" },
+  { name: "Destructive", token: "--destructive", hex: "#923b30", role: "Destructive actions and errors" },
 ]
 
-export { PALETTE as COZY_WABI_PALETTE }
+const SEMANTIC_ROLES = [
+  ["Canvas", "--background", "--foreground"],
+  ["Raised card", "--card", "--card-foreground"],
+  ["Recessed and muted", "--muted", "--muted-foreground"],
+  ["Primary action", "--primary", "--primary-foreground"],
+  ["Secondary action", "--secondary", "--secondary-foreground"],
+  ["Destructive action", "--destructive", "--destructive-foreground"],
+  ["Keyboard focus", "--ring", "--background"],
+]
+
+const TYPE_SCALE = [
+  ["xs", "12px"], ["sm", "14px"], ["base", "16px"], ["lg", "20px"],
+  ["xl", "25px"], ["2xl", "31.25px"], ["3xl", "39px"], ["4xl", "49px"],
+]
 
 export default function Foundations() {
   return (
@@ -34,50 +44,60 @@ export default function Foundations() {
             Cozy Wabi palette &amp; semantic roles
           </h2>
         </div>
-        <p className="max-w-md text-sm text-muted-foreground">
-          Warm paper, espresso ink, moss, and clay map directly onto shadcn CSS variables so every primitive inherits the palette in both light and dark modes.
+        <p className="commons-prose text-base leading-relaxed text-muted-foreground">
+          Paper Light is the light canvas, Paper Bright lifts cards and popovers, and Paper fills wells and secondary controls. The Moss scale supplies the interactive colors.
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {PALETTE.map((swatch) => (
-          <Card key={swatch.token} className="gap-3 py-3.5">
-            <CardContent className="flex items-center gap-3 px-4">
-              <span
-                aria-hidden="true"
-                className="size-10 shrink-0 rounded-lg border border-border shadow-xs"
-                style={{ backgroundColor: swatch.hex }}
-              />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-foreground">{swatch.name}</p>
-                <p className="truncate font-mono text-xs text-muted-foreground">
-                  {swatch.token} · {swatch.hex}
-                </p>
-                <p className="truncate font-mono text-[11px] text-muted-foreground">
-                  {swatch.role}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
+      <div className="space-y-3">
+        <h3 className="text-xl font-semibold">Semantic Surfaces &amp; Roles</h3>
+        <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {SEMANTIC_ROLES.map(([name, background, foreground]) => (
+            <div
+              key={background}
+              className="rounded-lg border border-border p-3"
+              style={{ backgroundColor: `var(${background})`, color: `var(${foreground})` }}
+            >
+              <dt className="text-sm font-semibold">{name}</dt>
+              <dd className="mt-1 break-words font-mono text-xs">
+                {background} / {foreground}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card className="md:col-span-2">
           <CardHeader>
-            <CardTitle className="text-lg">Typography</CardTitle>
-            <CardDescription>Editorial serif headings, legible sans body, mono metadata.</CardDescription>
+            <CardTitle className="text-xl">Typography</CardTitle>
+            <CardDescription>16px base with a 1.25 scale for larger sizes.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            <p style={{ fontFamily: "var(--serif)" }} className="text-lg font-semibold">
-              Georgia — Cozy Commons headings
-            </p>
-            <p className="text-muted-foreground">
-              Trebuchet MS — Warm, steady interface copy
-            </p>
-            <p className="font-mono text-xs text-muted-foreground">
-              Courier New — Tokens, timestamps, and metrics
-            </p>
+          <CardContent className="grid gap-6 md:grid-cols-2">
+            <dl className="space-y-2">
+              {[...TYPE_SCALE].reverse().map(([size, pixels]) => (
+                <div key={size} className="flex items-baseline justify-between gap-3">
+                  <dt className="font-serif" style={{ fontSize: `var(--text-${size})`, lineHeight: "var(--leading-display)" }}>
+                    Paper
+                  </dt>
+                  <dd className="commons-tabular whitespace-nowrap font-mono text-xs text-muted-foreground">{pixels}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="space-y-3">
+              <p className="font-mono text-xs uppercase tracking-[var(--tracking-caps)] text-muted-foreground">
+                Type specimens
+              </p>
+              <h4 className="max-w-xs font-serif text-2xl">Georgia headings balance across lines</h4>
+              <p className="commons-prose font-sans">
+                Trebuchet MS sets body copy at 16px with 1.55 line height. Prose wraps at up to 65 characters per line, with pretty wrapping to keep the last line readable.
+              </p>
+              <p className="font-mono text-sm">Courier New for code and metadata.</p>
+              <dl className="commons-tabular grid w-fit grid-cols-[auto_auto] gap-x-4 font-sans text-sm">
+                <dt>Morning</dt><dd className="text-right">116.04</dd>
+                <dt>Evening</dt><dd className="text-right">181.90</dd>
+              </dl>
+            </div>
           </CardContent>
         </Card>
 

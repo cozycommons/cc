@@ -10,9 +10,12 @@ Both pages import [`tokens.css`](./tokens.css), so the room and the component li
 
 | Token group | Custom properties | Use |
 | --- | --- | --- |
-| Paper | `--paper`, `--paper-light`, `--paper-deep` | Warm washi surfaces and readable specimens |
+| Warm neutrals | `--neutral-50` through `--neutral-950` | Paper Bright through espresso wells |
+| Surface ladder | `--paper-light`, `--paper-bright`, `--paper`, `--paper-deep` | Canvas, raised cards and popovers, recessed wells and neutral fills, tracks and rules |
 | Ink / wood | `--ink`, `--ink-soft`, `--espresso`, `--walnut`, `--walnut-dark` | Text, dark wells, and grounded shadows |
-| Glaze | `--moss`, `--moss-dark`, `--clay`, `--clay-light` | Iron glaze green and burnt sienna accents |
+| Moss | `--moss-50` through `--moss-900` | The single brand and interactive color family |
+| Decorative pigments | `--clay`, `--clay-light`, `--walnut`, `--blue-dusk` | Earthy accents for charts and artwork |
+| Destructive | `--destructive`, `--destructive-foreground` in the Commons theme | Red for errors and destructive actions |
 | Light | `--amber`, `--butter`, `--blue-dusk` | Local lamp pools, highlights, and the room window |
 | Rules | `--line`, `--line-strong`, `--hairline` | Fine imperfect separators and borders |
 | Material | `--soft-shadow`, `--paper-shadow`, `--inset-shadow`, `--key-shadow`, `--key-shadow-pressed` | Room, paper, recessed well, and raised-key behavior |
@@ -48,7 +51,16 @@ Example button and card markup:
 </article>
 ```
 
-## Button typography
+## Typography
+
+Use Georgia for headings, Trebuchet MS for body and controls, and Courier New
+for code and metadata. Start at 16px with 1.55 body leading and step up by 1.25
+for larger type. Use 1.1 display leading and 1.18 heading leading with
+`text-wrap: balance`. Limit prose to 65ch and use `text-wrap: pretty`. Track
+uppercase micro-labels at 0.08em and align changing numbers with `tabular-nums`.
+The Commons Tailwind entries bind these stacks through the `--font-*` tokens.
+
+### Button typography
 
 Buttons use the existing sans stack (`--sans`), 14px semibold text, sentence-case
 labels, and normal letter spacing. The small variant uses 13px text while keeping
@@ -77,16 +89,16 @@ The room, counts, times, player names, and Dice records are explicitly labeled a
 - Tab panels are all present by default; JavaScript marks the tab set as enhanced and then exposes the selected panel.
 - The form uses native validity concepts plus local field messages and never submits over the network.
 - The dialog closes from its close button, backdrop, or Escape. The toast can be dismissed or times out locally.
-- Focus rings are visible, native controls remain recognizable, and interactive targets use a 44px minimum.
+- Use a solid 3px Moss focus ring. Keep text at or above 4.5:1 and focus indicators and control boundaries at or above 3:1 for WCAG AA in light and dark themes. Interactive targets use a 44px minimum.
 - The layout is designed down to 360px and avoids horizontal overflow. `prefers-reduced-motion` removes transitions, spinner motion, and smooth scrolling.
 - The room artwork is decorative except for its concise room label and its lamp button. The existing CSS scene remains image-free and portable.
 
 ## Data and interaction patterns
 
 The `/design` page includes interactive data specimens. Import React primitives
-from `projects/commons/web/src/design/system/DataPatterns.jsx`; this also loads
-`data-patterns.css`. They depend on the shared material tokens, with optional
-`--data-surface` and `--data-duration` overrides.
+from `projects/commons/web/src/design/system/DataPatterns.jsx`. They use Tailwind
+utilities with Commons theme tokens. The static component sheet loads
+`data-patterns.css` and supports `--data-surface` and `--data-duration` overrides.
 
 - `SegmentedControl({ label, options, value, onChange })`: controlled native radio
   group with an animated selection surface. Options use `{ value, label }`;

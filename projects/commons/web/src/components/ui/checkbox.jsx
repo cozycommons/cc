@@ -12,7 +12,7 @@ function Checkbox({ className, ...props }) {
     <SdkCheckbox
       data-slot="checkbox"
       className={cn(
-        "grid size-5 shrink-0 place-items-center rounded border border-input bg-card text-primary-foreground shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary data-checked:bg-primary",
+        "grid size-5 shrink-0 place-items-center rounded border border-input bg-card text-primary-foreground shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary data-checked:bg-primary",
         className
       )}
       {...props}

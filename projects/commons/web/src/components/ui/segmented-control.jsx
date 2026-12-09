@@ -24,7 +24,7 @@ function SegmentedControlItem({ className, ...props }) {
     <SdkSegmentedControlItem
       data-slot="segmented-control-item"
       className={cn(
-        "inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-ring/50 focus-visible:ring-[3px] data-checked:bg-card data-checked:text-foreground data-checked:shadow-xs",
+        "inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-ring focus-visible:ring-[3px] data-checked:bg-card data-checked:text-foreground data-checked:shadow-xs",
         className
       )}
       {...props}

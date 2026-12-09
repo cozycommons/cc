@@ -1,10 +1,101 @@
 import React from "react"
+import { parse } from "postcss"
+import tokensCss from "@cozy/design-system/cozy-wabi/tokens.css?raw"
+import themeCss from "./commons-theme.css?raw"
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
 import DesignIndex from "./DesignIndex.jsx"
+import { COZY_WABI_PALETTE } from "./Foundations.jsx"
+
+function declarations(css, selector, media) {
+  const values = {}
+  parse(css).walkRules(selector, (rule) => {
+    if (media === undefined ? rule.parent.type !== "root" : rule.parent.params !== media) return
+    rule.walkDecls((declaration) => {
+      values[declaration.prop] = declaration.value
+    })
+  })
+  return values
+}
+
+function resolveColor(values, token) {
+  const value = values[token]
+  const alias = value?.match(/^var\((--[\w-]+)\)$/)
+  if (alias) return resolveColor(values, alias[1])
+
+  expect(value, token).toMatch(/^#[0-9a-f]{6}$/i)
+  return value
+}
+
+function luminance(hex) {
+  const [red, green, blue] = hex.slice(1).match(/../g).map((part) => {
+    const channel = Number.parseInt(part, 16) / 255
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+const contrastPairs = [
+  ["--foreground", "--background", 4.5],
+  ["--card-foreground", "--card", 4.5],
+  ["--popover-foreground", "--popover", 4.5],
+  ["--muted-foreground", "--background", 4.5],
+  ["--muted-foreground", "--card", 4.5],
+  ["--muted-foreground", "--muted", 4.5],
+  ["--primary-foreground", "--primary", 4.5],
+  ["--primary-foreground", "--commons-primary-hover", 4.5],
+  ["--primary-foreground", "--commons-primary-active", 4.5],
+  ["--secondary-foreground", "--secondary", 4.5],
+  ["--accent-foreground", "--accent", 4.5],
+  ["--destructive-foreground", "--destructive", 4.5],
+  ["--destructive", "--background", 4.5],
+  ["--destructive", "--card", 4.5],
+  ["--ring", "--background", 3],
+  ["--ring", "--card", 3],
+  ["--input", "--background", 3],
+  ["--input", "--commons-well", 3],
+]
+
+const materials = declarations(tokensCss, ":root")
+const light = declarations(themeCss, ".commons-theme")
+const explicitDark = declarations(themeCss, '.commons-theme[data-theme="dark"]')
+const systemDark = declarations(
+  themeCss,
+  '.commons-theme:not([data-theme="light"])',
+  "(prefers-color-scheme: dark)"
+)
+
+describe("Cozy Wabi semantic colors", () => {
+  it("documents the default light canvas, raised card, and recessed paper", () => {
+    const palette = COZY_WABI_PALETTE.map(({ token, role }) => ({ token, role }))
+    expect(palette).toEqual(expect.arrayContaining([
+      { token: "--paper-light", role: "--background" },
+      { token: "--paper-bright", role: "--card" },
+      { token: "--paper", role: "--muted / --secondary / --commons-well" },
+    ]))
+    expect(resolveColor({ ...materials, ...light }, "--background")).toBe("#f2eadb")
+    expect(resolveColor({ ...materials, ...light }, "--card")).toBe("#faf6ee")
+  })
+
+  it("uses the same declarations for explicit and system dark mode", () => {
+    expect(explicitDark).toEqual(systemDark)
+  })
+
+  it.each([
+    ["light", { ...materials, ...light }],
+    ["dark", { ...materials, ...light, ...explicitDark }],
+  ])("meets WCAG AA contrast in %s mode", (_, values) => {
+    for (const [front, back, minimum] of contrastPairs) {
+      const first = luminance(resolveColor(values, front))
+      const second = luminance(resolveColor(values, back))
+      const ratio = (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
+      expect(ratio, `${front} on ${back}: ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(minimum)
+    }
+  })
+})
 
 describe("Cozy Commons design system", () => {
   afterEach(() => {
@@ -130,7 +221,11 @@ describe("Cozy Commons design system", () => {
         ? JSON.parse(rawCatalog.content[0].text)
         : rawCatalog
       expect(catalog.theme).toBe("light")
-      expect(catalog.palette.map((item) => item.token)).toContain("--paper")
+      expect(catalog.palette).toEqual(expect.arrayContaining([
+        expect.objectContaining({ token: "--paper-light", role: "--background" }),
+        expect.objectContaining({ token: "--paper-bright", role: "--card" }),
+        expect.objectContaining({ token: "--paper" }),
+      ]))
       expect(catalog.categories.map((cat) => cat.label)).toEqual([
         "Core",
         "Forms",

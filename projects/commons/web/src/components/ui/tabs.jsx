@@ -30,7 +30,7 @@ function TabsTab({ className, ...props }) {
     <SdkTabsTab
       data-slot="tabs-trigger"
       className={cn(
-        "inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg px-3.5 text-sm font-semibold text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-ring/50 focus-visible:ring-[3px] data-selected:bg-card data-selected:text-foreground data-selected:shadow-xs",
+        "inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg px-3.5 text-sm font-semibold text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-ring focus-visible:ring-[3px] data-selected:bg-card data-selected:text-foreground data-selected:shadow-xs",
         className
       )}
       {...props}
