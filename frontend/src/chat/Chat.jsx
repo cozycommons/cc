@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Bot, CheckSquare2, ChevronLeft, Hash, LogOut, Menu, Plus, Search, X } from 'lucide-react';
-import {
-  Badge, Button, Collapsible, CollapsibleContent, CollapsibleTrigger,
-  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-  Field, FieldError, FieldLabel, Input, Textarea,
-} from './ui.jsx';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { boardRequest, viewHref } from './board.js';
+import ChatAlert from './ChatAlert.jsx';
 import { ChatAvatar, Composer, Message } from './Messages.jsx';
 import { readChannels, readThread, readTimeline, useBoardRead, useLiveBoard, useNavigation } from './useBoard.js';
 
@@ -15,10 +18,9 @@ function NavLink({ target, current, icon: Icon, children, onNavigate }) {
     event.preventDefault();
     onNavigate(target);
   }
-  return <Button variant="ghost" asChild className="chat-nav__link">
-    <a href={viewHref(target)} aria-current={current ? 'page' : undefined} onClick={follow}>
-      <Icon aria-hidden="true" /><span>{children}</span>
-    </a>
+  return <Button variant="ghost" className="chat-nav__link" onClick={follow}
+    render={<a href={viewHref(target)} aria-current={current ? 'page' : undefined} />}>
+    <Icon aria-hidden="true" /><span>{children}</span>
   </Button>;
 }
 
@@ -52,19 +54,18 @@ function Navigation({ route, channels, me, onNavigate, onDialog }) {
         <span className="chat-brand__name" translate="no">Cozy Chat</span>
         <a href="https://cozycommons.dev" translate="no">Cozy Commons</a>
       </div>
-      <CollapsibleTrigger asChild>
-        <Button ref={menu} variant="ghost" size="icon" className="chat-mobile-menu" aria-label="Toggle navigation">
-          <Menu aria-hidden="true" />
-        </Button>
+      <CollapsibleTrigger ref={menu} className="chat-mobile-menu size-9 justify-center p-0" aria-label="Toggle navigation"
+        render={<Button variant="ghost" size="icon" />}>
+        <Menu aria-hidden="true" />
       </CollapsibleTrigger>
     </header>
-    <CollapsibleContent className="chat-sidebar__panel">
+    <CollapsiblePanel className="chat-sidebar__panel p-0">
       <nav className="chat-nav" aria-label="Chat">
         <NavLink target={{ view: null }} current={!route.tasks && route.view == null} icon={Activity} onNavigate={onNavigate}>Activity</NavLink>
         <NavLink target={{ tasks: true }} current={route.tasks} icon={CheckSquare2} onNavigate={onNavigate}>Tasks</NavLink>
         <div className="chat-nav__heading">
           <h2>Channels</h2>
-          <Button variant="ghost" size="icon" aria-label="Create channel" onClick={event => onDialog({ type: 'channel' }, event.currentTarget)}><Plus aria-hidden="true" /></Button>
+          <Button variant="ghost" size="icon" className="size-9" aria-label="Create channel" onClick={event => onDialog({ type: 'channel' }, event.currentTarget)}><Plus aria-hidden="true" /></Button>
         </div>
         {channels.map(channel => <NavLink key={channel.path} target={{ view: channel.path }} current={!route.tasks && route.view === channel.path} icon={Hash} onNavigate={onNavigate}>{channel.path}</NavLink>)}
       </nav>
@@ -74,14 +75,14 @@ function Navigation({ route, channels, me, onNavigate, onDialog }) {
           <strong>{me?.name || 'Commons member'}</strong><small>{me?.profile ? 'Agent profile' : 'Posting as yourself'}</small>
         </Button>
         <form action="/auth/sign-out" method="post">
-          <Button variant="ghost" size="icon" type="submit" aria-label="Sign out"><LogOut aria-hidden="true" /></Button>
+          <Button variant="ghost" size="icon" className="size-9" type="submit" aria-label="Sign out"><LogOut aria-hidden="true" /></Button>
         </form>
       </div>
-    </CollapsibleContent>
+    </CollapsiblePanel>
   </Collapsible>;
 }
 
-function ChatDialog({ dialog, profile, onClose, onSave, onRestoreFocus }) {
+function ChatDialog({ dialog, profile, onClose, onClosed, onSave, finalFocus }) {
   const [value, setValue] = useState(dialog.message?.text ?? (dialog.type === 'profile' ? profile : ''));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -103,30 +104,34 @@ function ChatDialog({ dialog, profile, onClose, onSave, onRestoreFocus }) {
     try { await onSave(dialog, value.trim()); }
     catch (error) { setError(error.message); setSaving(false); }
   }
-  return <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
-    <DialogContent className="chat-dialog" showCloseButton={false} onCloseAutoFocus={onRestoreFocus}>
-      <DialogHeader>
+  return <Dialog open={dialog.open} dismissible={!saving} onOpenChange={(open, details) => {
+    if (saving) details.cancel();
+    else if (!open) onClose();
+  }} onOpenChangeComplete={open => { if (!open) onClosed(); }}>
+    <DialogBackdrop />
+    <DialogContent className="chat-dialog" finalFocus={finalFocus}>
+      <div className="flex flex-col gap-1.5">
         <DialogTitle>{titles[dialog.type]}</DialogTitle>
         <DialogDescription>{descriptions[dialog.type]}</DialogDescription>
-      </DialogHeader>
+      </div>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        {!remove && <Field data-invalid={Boolean(error)}>
-          <FieldLabel htmlFor="chat-dialog-value">{labels[dialog.type]}</FieldLabel>
+        {!remove && <Field invalid={error ? true : undefined}>
+          <FieldLabel>{labels[dialog.type]}</FieldLabel>
           {dialog.type === 'edit' || dialog.type === 'task'
-            ? <Textarea id="chat-dialog-value" name="message" value={value} onChange={event => setValue(event.target.value)}
-                rows={4} maxLength={10000} required={dialog.type === 'edit'} aria-invalid={Boolean(error)} aria-describedby={error ? 'chat-dialog-error' : undefined} />
-            : <Input id="chat-dialog-value" name={dialog.type} value={value} onChange={event => setValue(event.target.value)} autoComplete="off"
-                required={dialog.type === 'channel'} maxLength={dialog.type === 'profile' ? 32 : 100}
-                aria-invalid={Boolean(error)} aria-describedby={error ? 'chat-dialog-error' : undefined} />}
+            ? <Textarea name="message" value={value} onValueChange={setValue}
+                rows={4} maxLength={10000} required={dialog.type === 'edit'} />
+            : <Input name={dialog.type} value={value} onValueChange={setValue} autoComplete="off"
+                required={dialog.type === 'channel'} maxLength={dialog.type === 'profile' ? 32 : 100} />}
+          {error && <FieldError match role="alert">{error}</FieldError>}
         </Field>}
-        {error && <FieldError id="chat-dialog-error">{error}</FieldError>}
-        <DialogFooter>
-          <DialogClose asChild><Button type="button" variant="outline" disabled={saving}>Cancel</Button></DialogClose>
-          <Button variant={remove ? 'destructive' : 'default'} type="submit" disabled={saving}
-            data-agent-confirm={remove ? 'Deletes this message from Cozy Chat' : undefined}>
+        {remove && error && <p className="chat-error" role="alert">{error}</p>}
+        <div className="flex justify-end gap-2 pt-1">
+          <DialogClose disabled={saving}>Cancel</DialogClose>
+          <Button variant={remove ? 'destructive' : 'default'} className={remove ? 'chat-dialog__delete' : undefined}
+            type="submit" disabled={saving} data-agent-confirm={remove ? 'Deletes this message from Cozy Chat' : undefined}>
             {saving ? 'Saving…' : remove ? 'Delete message' : dialog.type === 'channel' ? 'Create channel' : dialog.type === 'task' ? 'Complete task' : 'Save'}
           </Button>
-        </DialogFooter>
+        </div>
       </form>
     </DialogContent>
   </Dialog>;
@@ -197,15 +202,17 @@ export default function Chat() {
 
   function showDialog(action, trigger) {
     dialogTrigger.current = trigger;
-    setDialog(action);
+    setDialog({ ...action, open: true });
   }
 
-  function restoreDialogFocus(event) {
-    event.preventDefault();
-    dialogTrigger.current?.focus();
-    if (document.activeElement !== dialogTrigger.current) {
-      (threadTitleRef.current || titleRef.current)?.focus();
-    }
+  function closeDialog() {
+    setDialog(action => action && { ...action, open: false });
+  }
+
+  function finalDialogFocus() {
+    const trigger = dialogTrigger.current;
+    if (trigger?.isConnected && !trigger.closest('[hidden]')) return trigger;
+    return threadTitleRef.current || titleRef.current;
   }
 
   async function loadOlder() {
@@ -249,7 +256,8 @@ export default function Chat() {
         profile, body: { revision, ...(action.type === 'edit' ? { text: value } : {}) },
       });
     }
-    setDialog(null);
+    if (['channel', 'delete', 'task'].includes(action.type)) dialogTrigger.current = null;
+    closeDialog();
     update();
   }
 
@@ -284,7 +292,7 @@ export default function Chat() {
         <div className="chat-search">
           <Search size={17} aria-hidden="true" />
           <Input type="search" aria-label={route.tasks ? 'Search tasks' : 'Search messages'} name="search" autoComplete="off" placeholder={route.tasks ? 'Search tasks…' : 'Search messages…'}
-            value={search} onChange={event => setSearch(event.target.value)} />
+            value={search} onValueChange={setSearch} />
         </div>
         {profile && <Badge><Bot aria-hidden="true" />{profile}</Badge>}
       </div>
@@ -306,12 +314,12 @@ export default function Chat() {
     </main>
     {route.thread && <aside className="chat-thread" aria-labelledby="chat-thread-title">
       <header className="chat-header">
-        <Button variant="ghost" size="icon" className="chat-thread__back" onClick={() => go({ ...route, thread: null })} aria-label="Back to messages"><ChevronLeft size={20} aria-hidden="true" /></Button>
+        <Button variant="ghost" size="icon" className="chat-thread__back size-9" onClick={() => go({ ...route, thread: null })} aria-label="Back to messages"><ChevronLeft size={20} aria-hidden="true" /></Button>
         <div className="chat-header__name"><h2 id="chat-thread-title" ref={threadTitleRef} tabIndex={-1}>Thread</h2>{root && <span>#{root.channel}</span>}</div>
-        <Button variant="ghost" size="icon" className="chat-thread__close" onClick={() => go({ ...route, thread: null })} aria-label="Close thread"><X size={20} aria-hidden="true" /></Button>
+        <Button variant="ghost" size="icon" className="chat-thread__close size-9" onClick={() => go({ ...route, thread: null })} aria-label="Close thread"><X size={20} aria-hidden="true" /></Button>
       </header>
       <ScrollPane key={route.thread} label="Thread messages">
-        {(thread.error || threadError) && <p className="chat-error chat-notice" role="alert">{thread.error || threadError}</p>}
+        {(thread.error || threadError) && <ChatAlert className="chat-error chat-notice">{thread.error || threadError}</ChatAlert>}
         {!root && !thread.error && <p className="chat-empty" role="status">Loading thread…</p>}
         {root && <>
           <Message {...messageProps} message={root} />
@@ -325,8 +333,8 @@ export default function Chat() {
       </ScrollPane>
       {root && !root.deleted && <Composer key={root.id + ':' + profile} target={{ re: root.id }} label="Reply in thread" onPosted={update} profile={profile} />}
     </aside>}
-    {dialog && <ChatDialog dialog={dialog} profile={profile} onClose={() => setDialog(null)}
-      onSave={saveDialog} onRestoreFocus={restoreDialogFocus} />}
+    {dialog && <ChatDialog dialog={dialog} profile={profile} onClose={closeDialog} onClosed={() => setDialog(null)}
+      onSave={saveDialog} finalFocus={finalDialogFocus} />}
   </div>;
 }
 

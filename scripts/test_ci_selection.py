@@ -43,7 +43,8 @@ class SelectionTests(unittest.TestCase):
 
     def test_board_rebuilds_when_shared_browser_inputs_change(self):
         for path in [
-            "frontend/src/chat/Chat.jsx", "frontend/src/chat/ui.jsx",
+            "frontend/src/chat/Chat.jsx", "frontend/src/components/ui/button.jsx",
+            "frontend/src/lib/utils.js", "frontend/src/design/commons-theme.css", "frontend/src/design/shadcn-theme.css",
             "frontend/postcss.config.js", "frontend/chat.html",
             "frontend/vite.chat.config.js", "frontend/package-lock.json",
             "design/cozy-wabi/tokens.css",
