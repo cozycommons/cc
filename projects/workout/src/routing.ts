@@ -1,3 +1,4 @@
+import { acceptsDirectSql, directSqlPath } from './direct-sql';
 import { hasMigrationToken, json } from './storage';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,6 +19,8 @@ export function route(request: Request, env: RoutingEnv) {
     if (!migrationUser || !uuid.test(migrationUser)) return json({ detail: 'Valid X-Migration-User required' }, 400);
     return env.WORKOUT.getByName(`user:${migrationUser.toLowerCase()}`).fetch(request);
   }
+
+  if (path === directSqlPath && !acceptsDirectSql(request)) return json({ detail: 'Not Found' }, 404);
 
   if (path.startsWith('/api/workout/') || path.startsWith('/workout/')) {
     const userId = request.headers.get('X-Commons-App-User');

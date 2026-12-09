@@ -1,4 +1,5 @@
 import { type ZodType } from 'zod';
+import { acceptsDirectSql, directSqlInput, directSqlPath, type directSqlExecutor } from './direct-sql';
 import { activityLog, calendarMonth, deleteActivity, finish, logMovement, updateActivity, weeklySummary } from './activity';
 import { station } from './planning';
 import { history, rank, selectable } from './ranking';
@@ -67,7 +68,12 @@ export class WorkoutApp {
   private previews = new Map<string, ReturnType<typeof preview>>();
   private indexedHistory?: ReturnType<typeof history>;
 
-  constructor(private readonly storage: WorkoutStorage, private readonly token?: string, private readonly now = Date.now) {}
+  constructor(
+    private readonly storage: WorkoutStorage,
+    private readonly token?: string,
+    private readonly now = Date.now,
+    private readonly directSql?: ReturnType<typeof directSqlExecutor>,
+  ) {}
 
   async fetch(request: Request) {
     const url = new URL(request.url);
@@ -81,6 +87,15 @@ export class WorkoutApp {
     if (relative === path && path !== '/health') return missing();
     const repo = new Repository(this.storage);
     try {
+      if (path === directSqlPath) {
+        if (!this.directSql || !acceptsDirectSql(request)) return missing();
+        if (request.method !== 'POST') return methodNotAllowed('POST');
+        const input = await body(request, directSqlInput);
+        return json(await this.directSql(input, () => {
+          this.indexedHistory = undefined;
+          this.previews.clear();
+        }));
+      }
       return await this.workout(request, relative, url.searchParams, repo);
     } catch (error) {
       if (error instanceof schemas.ApiError) return json({ detail: error.detail }, error.status);

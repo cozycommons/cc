@@ -62,7 +62,7 @@ export function FinishWorkoutModal({ open, onSave, onDiscard, onKeepGoing }) {
         <div className="space-y-2">
           <SDKButton onClick={onSave} className={`${buttonClass} bg-[var(--ink-950)] text-[var(--paper-50)]`}>Save &amp; finish</SDKButton>
           <SDKButton onClick={handleDiscardClick}
-            data-agent-confirm={confirmingDiscard ? 'Discard this workout and its unsaved sets' : undefined}
+            data-agent-confirm={confirmingDiscard ? 'Discard this workout and its unsaved sets?' : undefined}
             className={`${buttonClass} border border-[var(--neutral-500)] text-[var(--neutral-700)]`}>
             {confirmingDiscard ? 'Tap again to confirm discard' : 'Discard workout'}
           </SDKButton>

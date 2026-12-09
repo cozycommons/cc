@@ -261,3 +261,52 @@ describe("edge ingress", () => {
     expect(response.headers.has("cross-origin-resource-policy")).toBe(false);
   });
 });
+
+describe("MCP caller authorization", () => {
+  it.each(["mcp", "browser", undefined])("uses only the manager's %s caller decision", async (caller) => {
+    managerFetch.mockImplementation(async (input, init) => {
+      const relay = new Request(input, init);
+      expect(relay.url).toBe(manager + "/api/internal/edge/authorize");
+      expect(await relay.json()).toMatchObject({
+        authorization: "Bearer user-token",
+        apps_caller: "mcp-secret",
+      });
+      return Response.json({ ...allow, caller });
+    });
+    binding.mockImplementation(async (forwarded) => {
+      expect(forwarded.headers.get("authorization")).toBeNull();
+      expect(forwarded.headers.get("x-commons-apps-caller")).toBeNull();
+      expect(forwarded.headers.get("x-commons-app-caller")).toBe(caller === "mcp" ? "mcp" : null);
+      expect(forwarded.headers.get("x-commons-app-user")).toBe(user);
+      return Response.json({});
+    });
+    const response = await request("/api/workout/sql", {
+      method: "POST",
+      headers: { Authorization: "Bearer user-token", "X-Commons-Apps-Caller": "mcp-secret",
+        "X-Commons-App-Caller": "spoofed" },
+    });
+    expect(response.status).toBe(200);
+    expect(binding).toHaveBeenCalledOnce();
+  });
+
+  it.each<Record<string, string>>([{ Authorization: "Bearer user-token" }, { "X-Commons-Apps-Caller": "mcp-secret" }, {}])(
+    "strips a browser's spoof and withholds incomplete credentials %j", async (credentials) => {
+      managerFetch.mockImplementation(async (input, init) => {
+        const payload = await new Request(input, init).json();
+        expect(payload).not.toHaveProperty("authorization");
+        expect(payload).not.toHaveProperty("apps_caller");
+        return Response.json(allow);
+      });
+      binding.mockImplementation(async (forwarded) => {
+        expect(forwarded.headers.get("x-commons-app-caller")).toBeNull();
+        return new Response(null, { status: 404 });
+      });
+      const response = await request("/api/workout/sql", {
+        method: "POST",
+        headers: { ...credentials, "X-Commons-App-Caller": "mcp" },
+      });
+      expect(response.status).toBe(404);
+      expect(binding).toHaveBeenCalledOnce();
+    },
+  );
+});

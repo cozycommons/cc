@@ -6,12 +6,14 @@ import WorkoutApp from '../../src/workout/App';
 import ActiveWorkoutFlow from '../../src/workout/ActiveWorkoutFlow';
 import { MOCK_SESSION } from '../../src/workout/constants';
 import { createAgent } from '@ui-sdk/react/agent';
+import { registerWorkoutTools } from '../../src/workout/webmcp';
 import { FinishWorkoutModal, AddExerciseModal } from '../../src/workout/components/ActiveWorkoutScreen';
 import { ExerciseLibrarySearch } from '../../src/workout/ExerciseLibrary';
 import { ExerciseOptionsMenu } from '../../src/workout/components/ExerciseBlock';
 import '../../src/index.css';
 import '../../src/workout/workout-theme.css';
 window.pilotAgent = createAgent({allow:step=>!step.confirm || window.pilotAllow===true});
+registerWorkoutTools();
 function Harness() {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState([]);
