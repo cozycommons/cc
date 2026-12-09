@@ -13,7 +13,7 @@ def test_all_nba_seasons_prefer_parquet_and_exclude_wnba():
     assert selected[0]['name'] == 'box_1994.parquet'
 
 
-def test_collect_resumes_and_preserves_source_and_hash(tmp_path):
+def test_collect_resumes_and_preserves_source_and_hash(tmp_path, archive_disk_space):
     asset = {'tag': 'nba_stats_shots', 'id': 1, 'name': 'shots_1997.parquet',
              'size': 8, 'browser_download_url': 'https://example.test/shots'}
     calls = []
@@ -28,7 +28,7 @@ def test_collect_resumes_and_preserves_source_and_hash(tmp_path):
     assert len(manifest['sha256']) == 64
 
 
-def test_bad_download_stops_without_completion(tmp_path):
+def test_bad_download_stops_without_completion(tmp_path, archive_disk_space):
     assets = [{'tag': 'nba', 'id': i, 'name': f'shots_{i}.parquet', 'size': 8,
                'browser_download_url': 'https://example.test'} for i in range(2)]
     calls = []
@@ -40,7 +40,7 @@ def test_bad_download_stops_without_completion(tmp_path):
     assert len(calls) == 1 and not list(tmp_path.rglob('*.manifest.json'))
 
 
-def test_disk_limit_checked_before_network(tmp_path):
+def test_disk_limit_checked_before_network(tmp_path, archive_disk_space):
     with pytest.raises(ValueError, match='limit'):
         archive.check_space(tmp_path, 41 * archive.GIB)
 

@@ -3,7 +3,9 @@
 import json
 import logging
 import math
+import os
 import shutil
+from threading import TIMEOUT_MAX
 import time
 import uuid
 
@@ -152,10 +154,17 @@ class Backups:
                     log.error("Backup maintenance failed for app %s", record["name"])
 
     def run(self, stop):
+        try:
+            tick_seconds = float(os.environ.get("APPS_BACKUP_TICK_SECONDS", "30"))
+        except ValueError:
+            tick_seconds = 30.0
+        if not math.isfinite(tick_seconds):
+            tick_seconds = 30.0
+        tick_seconds = min(max(tick_seconds, 0.25), TIMEOUT_MAX)
         while not stop.is_set():
             try:
                 self.tick(stop=stop)
             except Exception:
                 # A temporary registry/storage failure must not kill scheduling.
                 log.error("Backup scheduler unavailable; retrying")
-            stop.wait(30)
+            stop.wait(tick_seconds)

@@ -22,13 +22,13 @@ ENV PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
 WORKDIR /app
 COPY projects/commons/backend/requirements-crowdset.txt ./requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip pip install --require-hashes --only-binary=:all: -r requirements.txt \
-    && groupadd --system app && useradd --system --gid app --home-dir /app app \
+    && groupadd --system --gid 999 app && useradd --system --uid 999 --gid app --home-dir /app app \
     && mkdir /data && chown app:app /data
 COPY --chown=app:app projects/commons/backend/crowdset/ /app/crowdset/
 COPY --chown=app:app projects/commons/backend/compute/ /app/compute/
 COPY --from=frontend /repo/projects/commons/web/dist /static
-USER app
+USER 999:999
 EXPOSE 8010
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=6 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/crowdset/health', timeout=2).read()" || exit 1
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/crowdset/health', timeout=2).read()"]
 CMD ["python", "-m", "uvicorn", "crowdset.app:app", "--host", "0.0.0.0", "--port", "8010", "--no-proxy-headers", "--timeout-graceful-shutdown", "10"]

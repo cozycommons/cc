@@ -1,5 +1,6 @@
 import json
 import threading
+from unittest.mock import Mock
 
 import pytest
 
@@ -223,3 +224,17 @@ def test_missing_helper_retries_without_stopping_app_or_removing_good_snapshots(
     backups.tick()
     assert 'backup_error' not in backups.store.get('trip')
     assert backups.list('trip') != previous
+
+
+@pytest.mark.parametrize(("setting", "seconds"), [(None, 30), ("1", 1), ("0", 0.25), ("nan", 30), ("invalid", 30)])
+def test_scheduler_tick_interval(setup, monkeypatch, setting, seconds):
+    backups, _ = setup
+    if setting is None:
+        monkeypatch.delenv("APPS_BACKUP_TICK_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("APPS_BACKUP_TICK_SECONDS", setting)
+    event = threading.Event()
+    stop = Mock(wraps=event)
+    stop.wait.side_effect = lambda _: event.set()
+    backups.run(stop)
+    stop.wait.assert_called_once_with(seconds)

@@ -19,21 +19,22 @@ ADD --checksum=sha256:${JPEXS_SHA256} \
 # files stay.
 # Jansi's native library is unpacked here: at run time it would be written to
 # /tmp, which is mounted noexec.
+WORKDIR /opt/jpexs
 RUN unzip -q /fetch/ffdec.zip -d /opt/jpexs \
-    && cd /opt/jpexs \
-    && rm -f *.exe *.bat *.icns *.ico *.png ffdec ffdec.sh CHANGELOG.md *.metainfo.xml \
+    && rm -f ./*.exe ./*.bat ./*.icns ./*.ico ./*.png ffdec ffdec.sh CHANGELOG.md ./*.metainfo.xml \
     && rm -f lib/substance*.jar lib/flamingo*.jar lib/trident*.jar lib/jsyntaxpane*.jar \
        lib/vlcj*.jar lib/treetable.jar \
-    && arch="$(uname -m | sed 's/aarch64/arm64/')" \
+    && arch="$(uname -m)" \
+    && { if [ "$arch" = aarch64 ]; then arch=arm64; fi; } \
     && mkdir /opt/jansi \
     && unzip -q -j lib/jansi-*.jar "org/fusesource/jansi/internal/native/Linux/$arch/libjansi.so" -d /opt/jansi
 # Only the modules JPEXS uses (jdeps over ffdec.jar and ffdec_lib.jar).
 RUN jlink --add-modules java.base,java.compiler,java.desktop,java.logging,java.scripting,jdk.unsupported \
       --strip-debug --no-man-pages --no-header-files --compress=zip-6 --output /opt/jre
 
-FROM alpine:3
+FROM alpine:3.25
 # gcompat lets Jansi's glibc-built library load on musl.
-RUN apk add --no-cache gcompat
+RUN apk add --no-cache gcompat=1.1.0-r5
 COPY --from=build /opt/jre /opt/jre
 COPY --from=build /opt/jpexs /opt/jpexs
 COPY --from=build /opt/jansi /opt/jansi

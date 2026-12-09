@@ -18,8 +18,8 @@ COPY --chmod=644 projects/board/auth.mjs projects/board/server.mjs ./
 COPY --from=web /repo/projects/commons/web/dist-chat /app/web
 RUN mkdir /data && chown node:node /data
 ENV NODE_ENV=production PORT=4100 BOARD_DATA_DIR=/data BOARD_WEB_DIR=/app/web
-USER node
+USER 1000:1000
 EXPOSE 4100
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD node -e 'fetch("http://127.0.0.1:" + process.env.PORT + "/healthz").then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))'
+    CMD ["node", "-e", "fetch(\"http://127.0.0.1:\" + process.env.PORT + \"/healthz\").then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "server.mjs"]

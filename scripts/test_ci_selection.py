@@ -32,8 +32,18 @@ class SelectionTests(unittest.TestCase):
         for path in ["projects/courtside/backend/nbastats/clean.py", "projects/courtside/tests/test_nbastats.py", "projects/courtside/requirements.txt"]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside"])
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-backend"])
         self.assertEqual([j for j in ci.JOBS if ci.select(["projects/courtside/README.md"], TEST_FILES)[j]], [])
+
+    def test_courtside_frontend_and_shared_contracts(self):
+        for path in ["frontend/Home.jsx", "frontend/package-lock.json", "tests/home-view.test.mjs"]:
+            with self.subTest(path=path):
+                plan = ci.select(["projects/courtside/" + path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-frontend"])
+        for path in ["frontend/simulation-contract.js", "frontend/home-integrity.js", "tests/fixtures/simulation-dashboard.json"]:
+            with self.subTest(path=path):
+                plan = ci.select(["projects/courtside/" + path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-backend", "courtside-frontend"])
 
     def test_board_paths_select_the_board_suite(self):
         for path in ["projects/board/Dockerfile", "projects/board/compose.yaml", "projects/board/server.mjs", "projects/board/package-lock.json"]:
@@ -58,7 +68,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
 
     def test_apps_runtime_paths_select_the_docker_suite(self):
-        for path in ["infra/apps/runtime/commons.py", "infra/apps/hosted/compose.yaml", "scripts/apps-dev.sh"]:
+        for path in ["infra/apps/runtime/commons.py", "infra/apps/runtime/AGENTS.md", "infra/apps/hosted/compose.yaml", "scripts/apps-dev.sh"]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps"])
@@ -67,11 +77,16 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
         self.assertFalse(ci.select(["projects/commons/backend/bikes/wait.py"], TEST_FILES)["apps"])
 
-    def test_worker_paths_select_only_the_worker_suite(self):
-        for path in ["projects/workout/src/worker.ts", "infra/apps/edge/wrangler.jsonc"]:
+    def test_worker_and_client_paths_select_only_their_own_jobs(self):
+        for path, job in [
+            ("projects/workout/src/worker.ts", "workout"),
+            ("infra/apps/edge/wrangler.jsonc", "app-edge"),
+            ("projects/maple-shipper/test_shipper.py", "clients"),
+            ("projects/espn-connector/popup.js", "clients"),
+        ]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["app-workers"])
+                self.assertEqual([j for j in ci.JOBS if plan[j]], [job])
 
     def test_compute_dependencies_and_test_only_changes(self):
         for path in ["projects/commons/backend/compute/worker.py", "projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"]:
@@ -149,13 +164,53 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
                 self.assertFalse(plan["backend-tests"])
 
-    def test_shared_backend_inputs_include_real_trips_integration(self):
-        for path in ["projects/commons/backend/main.py", "projects/commons/backend/requirements.txt", "projects/commons/backend/tests/conftest.py", "projects/commons/backend/migration_runner.py", "scripts/bootstrap-dice-test-db.sh", "scripts/supabase-test-scaffold.sql", "package-lock.json", "infra/supabase/config.toml"]:
+    def test_shared_db_and_dependency_inputs_run_real_trips_integration(self):
+        for path in sorted(ci.TRIPS_SHARED_INPUTS):
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertTrue(plan["backend-tests"])
+                self.assertTrue(plan["trips"])
+                self.assertFalse(plan["crowdset"])
+
+    def test_generic_backend_inputs_skip_real_trips_integration(self):
+        for path in ["projects/commons/backend/main.py", "projects/commons/backend/tests/conftest.py", "infra/supabase/config.toml"]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
-                self.assertTrue(plan["trips"])
-                self.assertFalse(plan["crowdset"])
+                self.assertFalse(plan["trips"])
+
+    def test_environment_examples_and_lint_config_skip_project_suites(self):
+        for path in [
+            "projects/commons/backend/.env.example", "projects/commons/web/.env.example",
+            ".oxlintrc.json", ".hadolint.yaml", "pyproject.toml", "requirements-ci.in", "requirements-ci.txt",
+        ]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertFalse(any(plan[j] for j in ci.JOBS))
+
+    def test_chat_mcp_pr_366_selects_board_and_mcp_tests_only(self):
+        paths = [
+            "AGENTS.md",
+            "projects/commons/backend/.env.example",
+            "projects/commons/backend/cc_mcp/chat_tools.py",
+            "projects/commons/backend/cc_mcp/commons_tools.py",
+            "projects/commons/backend/cc_mcp/server.py",
+            "projects/commons/backend/tests/test_cc_mcp_tool_safety.py",
+            "projects/commons/backend/tests/test_chat_mcp.py",
+            "projects/commons/backend/tests/test_commons_agent_tools.py",
+            "projects/board/README.md",
+            "projects/board/auth.mjs",
+            "projects/board/server.mjs",
+            "projects/board/server.test.mjs",
+            "docs/mcp/README.md",
+        ]
+        root = Path(__file__).resolve().parents[1]
+        plan = ci.select(paths, subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"], text=True).split("\0"))
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "board"])
+        self.assertEqual(plan["backend_projects"], ["cc_mcp"])
+        names = {Path(path).name for path in plan["backend_files"]}
+        self.assertTrue(ci.MCP_PROVIDER_TESTS | {"test_chat_mcp.py", "test_commons_agent_tools.py", "test_cc_mcp.py"} <= names)
+        self.assertTrue({"test_dice.py", "test_trips.py", "test_resy.py", "test_bikes.py"}.isdisjoint(names))
 
     def test_dice_profile_contract_changes_also_run_trips(self):
         for path in ["projects/commons/backend/dice/routes.py", "projects/commons/backend/dice/repository.py", "projects/commons/backend/dice/schemas.py"]:
@@ -202,6 +257,28 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(any(ci.select([], TEST_FILES)[job] for job in ci.JOBS))
         with self.assertRaises(ValueError):
             ci.select(["projects/commons/backend/dice/routes.py"], [])
+
+
+class CourtsideShardTests(unittest.TestCase):
+    def test_shards_cover_every_non_deferred_file_once(self):
+        root = Path(__file__).resolve().parents[1] / "projects/courtside"
+        first, second = (ci.courtside_shard(root, shard) for shard in (1, 2))
+        expected = {p.relative_to(root).as_posix() for p in (root / "tests").rglob("test_*.py")}
+        expected -= set((root / ".train-deferred").read_text().splitlines())
+        self.assertTrue(first and second)
+        self.assertEqual(set(first) | set(second), expected)
+        self.assertEqual(len(first) + len(second), len(expected))
+        self.assertLessEqual(abs(len(first) - len(second)), 1)
+
+    def test_shards_skip_deferred_files_and_keep_nested_tests(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "tests/nested").mkdir(parents=True)
+            for path in ["tests/nested/test_a.py", "tests/test_b.py", "tests/test_c.py", "tests/conftest.py"]:
+                (root / path).touch()
+            (root / ".train-deferred").write_text("tests/test_b.py\n")
+            self.assertEqual(ci.courtside_shard(root, 1), ["tests/nested/test_a.py"])
+            self.assertEqual(ci.courtside_shard(root, 2), ["tests/test_c.py"])
 
 
 class DiffTests(unittest.TestCase):
@@ -322,6 +399,26 @@ class GateTests(unittest.TestCase):
                 ci.check_gate(needs, [], required_jobs=('supply-chain',))
         ci.check_gate({'changes': {'result': 'success', 'outputs': {}},
                        'supply-chain': {'result': 'success'}}, [], required_jobs=('supply-chain',))
+
+    def test_backend_gate_rejects_unsuccessful_or_missing_lint(self):
+        needs = {
+            "changes": {"result": "success", "outputs": dict.fromkeys(ci.JOBS, "false")},
+            "supply-chain": {"result": "success"},
+            **{job: {"result": "skipped"} for job in ci.JOBS[1:]},
+        }
+        script = str(Path(ci.__file__).resolve())
+        for lint in ({"result": "success"}, {"result": "failure"}, {"result": "cancelled"}, {}, None):
+            with self.subTest(lint=lint):
+                results = {**needs, "lint": lint} if lint is not None else needs
+                result = subprocess.run(
+                    ["python3", script, "gate", "backend"],
+                    env=dict(os.environ, CI_NEEDS=json.dumps(results)), capture_output=True, text=True,
+                )
+                if lint == {"result": "success"}:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("lint: required check did not succeed", result.stderr)
 
     def test_selection_failure_blocks_merge(self):
         with self.assertRaises(ValueError):
