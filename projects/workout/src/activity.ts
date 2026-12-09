@@ -58,6 +58,8 @@ export function logMovement(repo: Repository, type: 'run' | 'muay_thai', payload
 export function updateActivity(repo: Repository, id: string, payload: z.infer<typeof editActivity>) {
   const { date, started_at, finished_at, completed_sets, ...fields } = payload;
   return repo.storage.transaction(() => {
+    const existingRows = repo.select(tables.activities, { id, user_id: userId });
+    if (!existingRows.length) throw new ApiError(404, 'Activity not found');
     const minutes = durationBetween(started_at, finished_at);
     let duration = fields.duration_minutes ?? 0;
     if (fields.activity_type === 'lift' && fields.session_id && Number.isFinite(minutes)) {
@@ -72,10 +74,11 @@ export function updateActivity(repo: Repository, id: string, payload: z.infer<ty
       ...fields, duration_minutes: duration,
       pace_per_unit: fields.activity_type === 'run' && fields.distance && duration ? round(duration / fields.distance, 2) : null,
     });
-    for (const existing of repo.select(tables.activities, { id, user_id: userId })) {
-      repo.write(tables.activities, { ...next, id }, existing);
+    const persisted = { ...next, id, created_at: str(existingRows[0].value.created_at) || nowISO().replace(/Z$/, '') };
+    for (const existing of existingRows) {
+      repo.write(tables.activities, persisted, existing);
     }
-    return activityEntry({ ...next, created_at: nowISO().replace(/Z$/, '') });
+    return activityEntry(persisted);
   });
 }
 

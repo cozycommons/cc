@@ -32,6 +32,9 @@ export function acceptsDirectSql(request: Request) {
   return request.headers.get('X-Commons-App-Caller') === 'mcp';
 }
 
+const maxResultRows = 500;
+const maxResultBytes = 256 * 1024;
+
 export function directSqlExecutor(ctx: DurableObjectState) {
   const { storage } = ctx;
   return async (input: DirectSqlInput, invalidate: () => void) => {
@@ -39,16 +42,25 @@ export function directSqlExecutor(ctx: DurableObjectState) {
     function execute() {
       const cursor = storage.sql.exec(statement, ...input.params);
       const rows = [];
+      let resultBytes = 0;
       let truncated = false;
       for (const row of cursor) {
-        if (rows.length === 500) {
+        if (truncated || rows.length >= maxResultRows) {
           truncated = true;
           if (input.mode === 'read') break;
-        } else {
-          rows.push(Object.fromEntries(Object.entries(row).map(([key, value]) => [
-            key, value instanceof ArrayBuffer ? { base64: Buffer.from(value).toString("base64") } : value,
-          ])));
+          continue;
         }
+        const formatted = Object.fromEntries(Object.entries(row).map(([key, value]) => [
+          key, value instanceof ArrayBuffer ? { base64: Buffer.from(value).toString("base64") } : value,
+        ]));
+        const rowBytes = Buffer.byteLength(JSON.stringify(formatted));
+        if (rows.length > 0 && resultBytes + rowBytes > maxResultBytes) {
+          truncated = true;
+          if (input.mode === 'read') break;
+          continue;
+        }
+        rows.push(formatted);
+        resultBytes += rowBytes;
       }
       return { rows, truncated, rows_read: cursor.rowsRead, rows_written: cursor.rowsWritten };
     }
