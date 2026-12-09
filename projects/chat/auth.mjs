@@ -3,21 +3,32 @@ import { createClient } from '@supabase/supabase-js';
 
 export function createAuth({ origin, supabaseUrl, supabaseKey, commonsApi, members, agentKeys }) {
     const secure = origin.startsWith('https:');
-    const prefix = secure ? '__Host-cc-board-' : 'cc-board-';
-    const sessionNames = ['access', 'refresh'];
+    const hostPrefix = secure ? '__Host-' : '';
+    const prefix = hostPrefix + 'cc-chat-';
+    const legacyPrefix = hostPrefix + 'cc-board-';
+    const pkceNames = ['verifier', 'next'];
 
-    function cookie(name, value, maxAge) {
-        return `${prefix}${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+    function cookie(name, value, maxAge, namespace = prefix) {
+        return `${namespace}${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+    }
+
+    function clearCookies(names) {
+        return names.flatMap(name => [cookie(name, '', 0), cookie(name, '', 0, legacyPrefix)]);
     }
 
     function read(request, name) {
-        const key = `${prefix}${name}=`;
-        const entry = request.headers.get('cookie')?.split(';').map(part => part.trim()).find(part => part.startsWith(key));
-        try {
-            return entry ? decodeURIComponent(entry.slice(key.length)) : '';
-        } catch {
-            return '';
+        const parts = request.headers.get('cookie')?.split(';').map(part => part.trim()) ?? [];
+        for (const namespace of [prefix, legacyPrefix]) {
+            const key = `${namespace}${name}=`;
+            const entry = parts.find(part => part.startsWith(key));
+            if (!entry) continue;
+            try {
+                return decodeURIComponent(entry.slice(key.length));
+            } catch {
+                return '';
+            }
         }
+        return '';
     }
 
     function client(auth = {}) {
@@ -28,11 +39,11 @@ export function createAuth({ origin, supabaseUrl, supabaseKey, commonsApi, membe
     }
 
     function pkceClient(verifier = '') {
-        const storage = new Map([['board-auth-code-verifier', verifier]]);
+        const storage = new Map([['chat-auth-code-verifier', verifier]]);
         const auth = client({
             flowType: 'pkce',
             persistSession: true,
-            storageKey: 'board-auth',
+            storageKey: 'chat-auth',
             storage: {
                 getItem: key => storage.get(key) ?? null,
                 setItem: (key, value) => storage.set(key, value),
@@ -104,7 +115,7 @@ export function createAuth({ origin, supabaseUrl, supabaseKey, commonsApi, membe
                 provider: 'google',
                 options: { redirectTo: `${origin}/auth/callback`, skipBrowserRedirect: true },
             });
-            const verifier = storage.get('board-auth-code-verifier');
+            const verifier = storage.get('chat-auth-code-verifier');
             if (error || !data.url || !verifier) throw new Error('Google sign-in is unavailable');
             const next = localPath(new URL(request.url).searchParams.get('next'));
             return redirect(data.url, [cookie('verifier', verifier, 600), cookie('next', next, 600)]);
@@ -113,7 +124,7 @@ export function createAuth({ origin, supabaseUrl, supabaseKey, commonsApi, membe
         async callback(request) {
             const verifier = read(request, 'verifier');
             const code = new URL(request.url).searchParams.get('code');
-            const clear = ['verifier', 'next'].map(name => cookie(name, '', 0));
+            const clear = clearCookies(pkceNames);
             if (!code || !verifier) return redirect('/auth/sign-in?error=sign-in', clear);
             const { auth } = pkceClient(verifier);
             const { data: { session }, error } = await auth.exchangeCodeForSession(code);
@@ -151,7 +162,7 @@ export function createAuth({ origin, supabaseUrl, supabaseKey, commonsApi, membe
         async signOut(request) {
             const access = read(request, 'access');
             if (access) await client().admin.signOut(access, 'local').catch(() => {});
-            return redirect('/', sessionNames.map(name => cookie(name, '', 0)));
+            return redirect('/', clearCookies(['access', 'refresh', ...pkceNames]));
         },
     };
 }

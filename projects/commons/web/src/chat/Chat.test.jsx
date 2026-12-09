@@ -14,7 +14,7 @@ const message = {
   createdAt: '2026-12-01T12:00:00Z',
   revision: 1,
 };
-let fetchBoard;
+let fetchChat;
 let save;
 let deleted;
 
@@ -27,17 +27,17 @@ beforeEach(() => {
   }));
   save = null;
   deleted = false;
-  fetchBoard = vi.fn(async (url, options) => {
+  fetchChat = vi.fn(async (url, options) => {
     if (options.method === 'POST' && save) return save(url);
-    if (url === '/board/me') return Response.json({ name: 'Jo', principal: 'jo', actor: 'jo' });
-    if (url === '/board/channels?') return Response.json({ channels: [{ path: 'general' }] });
-    if (url === '/board/events?last=100') return Response.json({ events: [{ message: { ...message, deleted } }] });
-    if (url === '/board/messages/m1?limit=100') return Response.json({ message, replies: [] });
-    if (url.startsWith('/board/threads?')) return Response.json({ threads: [], older: null });
-    if (url.startsWith('/board/events?')) return new Promise(() => {});
+    if (url === '/chat/me') return Response.json({ name: 'Jo', principal: 'jo', actor: 'jo' });
+    if (url === '/chat/channels?') return Response.json({ channels: [{ path: 'general' }] });
+    if (url === '/chat/events?last=100') return Response.json({ events: [{ message: { ...message, deleted } }] });
+    if (url === '/chat/messages/m1?limit=100') return Response.json({ message, replies: [] });
+    if (url.startsWith('/chat/threads?')) return Response.json({ threads: [], older: null });
+    if (url.startsWith('/chat/events?')) return new Promise(() => {});
     return Response.json({});
   });
-  vi.stubGlobal('fetch', fetchBoard);
+  vi.stubGlobal('fetch', fetchChat);
 });
 
 afterEach(() => {
@@ -137,7 +137,7 @@ describe('Cozy Chat shared controls', () => {
     expect(JSON.stringify(await getPageAgent().snapshot())).toContain('Post as task');
     await user.type(screen.getByRole('textbox', { name: 'Message #general' }), 'Check the schedule');
     await user.click(screen.getByRole('button', { name: 'Send' }));
-    expect(fetchBoard).toHaveBeenCalledWith('/board/tasks', expect.objectContaining({
+    expect(fetchChat).toHaveBeenCalledWith('/chat/tasks', expect.objectContaining({
       method: 'POST',
       body: expect.stringContaining('Check the schedule'),
     }));

@@ -13,10 +13,10 @@ assumption and use the cheapest check that exercises the real boundary.
   `frontend/src/components/ui/` and `frontend/src/lib/` into the public Vite
   entry and Chat's separate build. Check Tailwind sources and theme imports in
   both entries. Run the public bundle budget and the Chat build.
-- For Chat deployment, read `board/Dockerfile` and `scripts/ci-selection.py`.
-  Verify the image copies every new build input and CI selects Board when those
+- For Chat deployment, read `projects/chat/Dockerfile` and `scripts/ci-selection.py`.
+  Verify the image copies every new build input and CI selects Chat when those
   inputs change. Run `python3 -m unittest scripts/test_ci_selection.py`. Build
-  the Board image and inspect the deployed assets when the risk is in packaging.
+  the Chat image and inspect the deployed assets when the risk is in packaging.
 - For data changes, trace read and write callers, grants, existing rows, and
   rollback or retry behavior. Read `docs/security.md` before touching covered
   code. Preserve historical `backend/commons/migrations/` and test the schema

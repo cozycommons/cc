@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_CHANNELS, createBoardService } from './server.mjs';
+import { DEFAULT_CHANNELS, createChatService, readConfig } from './server.mjs';
 
 const uuid = '97b6c3d7-a15b-4af2-b982-19d961988fb4';
 const jwt = name => `test.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, sub: name })).toString('base64url')}.test`;
@@ -24,7 +24,7 @@ const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', ()
 const close = server => new Promise(resolve => server.close(resolve));
 
 before(async () => {
-    dataDir = await mkdtemp(join(tmpdir(), 'cozy-board-test-'));
+    dataDir = await mkdtemp(join(tmpdir(), 'cozy-chat-test-'));
     const webDir = join(dataDir, 'web');
     await mkdir(join(webDir, 'chat-assets'), { recursive: true });
     await writeFile(join(webDir, 'chat.html'), '<title>Cozy Chat</title><script src="/chat-assets/chat-test.js"></script>');
@@ -65,7 +65,7 @@ before(async () => {
         members: new Set(['member@example.test']),
         agentKeys: new Map([[createHash('sha256').update(agent).digest('hex'), 'codex']]),
     };
-    service = await createBoardService(config);
+    service = await createChatService(config);
     server = service.server;
     await new Promise(resolve => server.listen(Number(new URL(origin).port), '127.0.0.1', resolve));
 });
@@ -77,89 +77,168 @@ after(async () => {
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
 });
 
-const fetchBoard = (path, options) => fetch(origin + path, { redirect: 'manual', ...options });
+const fetchChat = (path, options) => fetch(origin + path, { redirect: 'manual', ...options });
 const bearer = token => ({ authorization: `Bearer ${token}` });
-const browser = { cookie: `cc-board-access=${member}`, 'x-chat-request': '1' };
+const browser = { cookie: `cc-chat-access=${member}`, 'x-chat-request': '1' };
 const post = (headers, body) => ({ method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-test('private board permits only verified members and Commons admins', async () => {
-    const anonymous = await fetchBoard('/?thread=42');
+test('private chat permits only verified members and Commons admins', async () => {
+    const anonymous = await fetchChat('/?thread=42');
     assert.equal(anonymous.status, 303);
     assert.equal(new URL(anonymous.headers.get('location')).searchParams.get('next'), '/?thread=42');
-    assert.equal((await fetchBoard('/api/board/openapi.json')).status, 200);
-    assert.equal((await fetchBoard('/api/board/me')).status, 401);
-    assert.equal((await fetchBoard('/api/board/me', { headers: browser })).status, 401);
-    assert.equal((await fetchBoard('/api/board/me', { headers: bearer(other) })).status, 403);
-    assert.equal((await fetchBoard('/api/board/me', { headers: bearer(admin) })).status, 200);
-    assert.equal((await fetchBoard('/board/me', { headers: bearer(admin) })).status, 403);
-    assert.equal((await fetchBoard('/board/me', { headers: { ...browser, 'sec-fetch-site': 'same-site' } })).status, 403);
+    assert.equal((await fetchChat('/api/chat/openapi.json')).status, 200);
+    assert.equal((await fetchChat('/api/chat/me')).status, 401);
+    assert.equal((await fetchChat('/api/chat/me', { headers: browser })).status, 401);
+    assert.equal((await fetchChat('/api/chat/me', { headers: bearer(other) })).status, 403);
+    assert.equal((await fetchChat('/api/chat/me', { headers: bearer(admin) })).status, 200);
+    assert.equal((await fetchChat('/chat/me', { headers: bearer(admin) })).status, 403);
+    assert.equal((await fetchChat('/chat/me', { headers: { ...browser, 'sec-fetch-site': 'same-site' } })).status, 403);
 });
 
-test('Google PKCE preserves a board link and keeps the session in HTTP-only cookies', async () => {
-    const begin = await fetchBoard('/auth/google?next=%2F%3Fthread%3D42');
+test('Google PKCE preserves a chat link and keeps the session in HTTP-only cookies', async () => {
+    const begin = await fetchChat('/auth/google?next=%2F%3Fthread%3D42');
     const provider = new URL(begin.headers.get('location'));
     assert.equal(provider.searchParams.get('provider'), 'google');
     assert.equal(provider.searchParams.get('redirect_to'), origin + '/auth/callback');
     pkceChallenge = provider.searchParams.get('code_challenge');
     assert.ok(pkceChallenge);
     const cookie = begin.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
-    const missing = await fetchBoard('/auth/callback?code=synthetic-code');
+    const missing = await fetchChat('/auth/callback?code=synthetic-code');
     assert.match(missing.headers.get('location'), /error=sign-in/);
-    const callback = await fetchBoard('/auth/callback?code=synthetic-code', { headers: { cookie } });
-    assert.equal(callback.headers.get('location'), origin + '/?thread=42');
-    assert.equal(callback.headers.getSetCookie().filter(value => value.includes('HttpOnly')).length, 4);
+    for (const pkceCookies of [cookie, cookie.replaceAll('cc-chat-', 'cc-board-')]) {
+        const callback = await fetchChat('/auth/callback?code=synthetic-code', { headers: { cookie: pkceCookies } });
+        assert.equal(callback.headers.get('location'), origin + '/?thread=42');
+        const cookies = callback.headers.getSetCookie();
+        for (const prefix of ['cc-chat-', 'cc-board-']) {
+            for (const name of ['verifier', 'next']) {
+                assert.ok(cookies.some(value => value.startsWith(prefix + name + '=;') && value.includes('Max-Age=0')));
+            }
+        }
+        assert.ok(cookies.some(value => value.startsWith('cc-chat-access=' + member)));
+        assert.ok(cookies.every(value => value.includes('Path=/') && value.includes('HttpOnly') && value.includes('SameSite=Lax')));
+    }
 
-    const page = await fetchBoard('/', { headers: browser });
+    const page = await fetchChat('/', { headers: browser });
     const html = await page.text();
     assert.equal(page.status, 200);
     assert.match(html, /<title>Cozy Chat/);
     assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
-    assert.equal((await fetchBoard('/chat-assets/chat-test.js')).status, 200);
-    assert.equal((await fetchBoard('/chat-assets/missing.js')).status, 404);
+    assert.equal((await fetchChat('/chat-assets/chat-test.js')).status, 200);
+    assert.equal((await fetchChat('/chat-assets/missing.js')).status, 404);
 
-    const external = await fetchBoard('/auth/google?next=%2F%09%2Fevil.example');
-    const nextCookie = external.headers.getSetCookie().find(value => value.startsWith('cc-board-next='));
-    assert.match(nextCookie, /^cc-board-next=%2F;/);
+    const external = await fetchChat('/auth/google?next=%2F%09%2Fevil.example');
+    const nextCookie = external.headers.getSetCookie().find(value => value.startsWith('cc-chat-next='));
+    assert.match(nextCookie, /^cc-chat-next=%2F;/);
 
-    assert.equal((await fetchBoard('/auth/sign-out', { method: 'POST', headers: browser })).status, 403);
-    const logout = await fetchBoard('/auth/sign-out', { method: 'POST', headers: { ...browser, origin } });
+    assert.equal((await fetchChat('/auth/sign-out', { method: 'POST', headers: browser })).status, 403);
+    const logout = await fetchChat('/auth/sign-out', { method: 'POST', headers: { ...browser, origin } });
     assert.equal(logout.status, 303);
-    assert.ok(logout.headers.getSetCookie().every(value => value.includes('Max-Age=0')));
+    const cleared = logout.headers.getSetCookie();
+    for (const prefix of ['cc-chat-', 'cc-board-']) {
+        for (const name of ['access', 'refresh', 'verifier', 'next']) {
+            assert.ok(cleared.some(value => value.startsWith(prefix + name + '=;') && value.includes('Max-Age=0')));
+        }
+    }
 });
 
 test('parallel UI requests share one refresh', async () => {
     const headers = { ...browser, cookie: `cc-board-access=${expired}; cc-board-refresh=refresh-me` };
-    const results = await Promise.all([fetchBoard('/board/me', { headers }), fetchBoard('/board/channels', { headers })]);
+    const results = await Promise.all([fetchChat('/chat/me', { headers }), fetchChat('/board/channels', { headers })]);
     for (const result of results) {
         assert.equal(result.status, 200);
-        assert.equal(result.headers.getSetCookie().length, 2);
+        assert.deepEqual(result.headers.getSetCookie().map(value => value.split('=')[0]), ['cc-chat-access', 'cc-chat-refresh']);
     }
     assert.equal(refreshRequests, 1);
 });
 
+test('bearer and browser compatibility aliases share the canonical route guards', async () => {
+    const message = { channel: 'general', text: 'Rollout compatibility' };
+    for (const prefix of ['/api/chat', '/api/board']) {
+        for (const suffix of ['', '/', '/openapi.json']) {
+            const canonical = await fetchChat('/api/chat' + suffix);
+            const response = await fetchChat(prefix + suffix);
+            assert.equal(response.status, canonical.status);
+            assert.equal(await response.text(), await canonical.text());
+        }
+        assert.equal((await fetchChat(prefix + '/me', { headers: browser })).status, 401);
+        assert.equal((await fetchChat(prefix + '/messages', post(bearer(agent), message))).status, 201);
+        assert.equal((await fetchChat(prefix + '/webhooks', post(bearer(member), {}))).status, 403);
+    }
+    const cookie = `cc-board-access=${member}`;
+    assert.equal((await fetchChat('/board/me', { headers: { ...browser, cookie } })).status, 200);
+    assert.equal((await fetchChat('/board/me', { headers: { ...browser, cookie: cookie + '; cc-chat-access=' } })).status, 401);
+    assert.equal((await fetchChat('/board/messages', post({ cookie, origin }, message))).status, 403);
+    assert.equal((await fetchChat('/board/messages', post({ ...browser, cookie, origin: 'https://other.example' }, message))).status, 403);
+    assert.equal((await fetchChat('/board/messages', post({ ...browser, cookie, origin }, message))).status, 201);
+});
+
+test('Chat settings fall back to legacy configuration and honor explicit access clears', () => {
+    const hash = 'a'.repeat(64);
+    const legacy = {
+        BOARD_ORIGIN: 'https://legacy.example',
+        BOARD_DATA_DIR: '/legacy/data',
+        BOARD_WEB_DIR: '/legacy/web',
+        BOARD_MEMBER_EMAILS: 'legacy@example.test',
+        BOARD_AGENT_KEYS: 'legacy:' + hash,
+        SUPABASE_URL: 'https://supabase.example',
+        SUPABASE_PUBLISHABLE_KEY: 'synthetic-key',
+        COMMONS_API_ORIGIN: 'https://api.example',
+    };
+    const old = readConfig(legacy);
+    assert.equal(old.origin, legacy.BOARD_ORIGIN);
+    assert.equal(old.dataDir, legacy.BOARD_DATA_DIR);
+    assert.equal(old.webDir, legacy.BOARD_WEB_DIR);
+    assert.deepEqual([...old.members], ['legacy@example.test']);
+    assert.equal(old.agentKeys.get(hash), 'legacy');
+
+    const current = {
+        ...legacy,
+        CHAT_ORIGIN: 'https://chat.example',
+        CHAT_DATA_DIR: '/chat/data',
+        CHAT_WEB_DIR: '/chat/web',
+        CHAT_MEMBER_EMAILS: 'chat@example.test',
+        CHAT_AGENT_KEYS: 'chat:' + hash,
+    };
+    const configured = readConfig(current);
+    assert.equal(configured.origin, current.CHAT_ORIGIN);
+    assert.equal(configured.dataDir, current.CHAT_DATA_DIR);
+    assert.equal(configured.webDir, current.CHAT_WEB_DIR);
+    assert.deepEqual([...configured.members], ['chat@example.test']);
+    assert.equal(configured.agentKeys.get(hash), 'chat');
+
+    const cleared = readConfig({
+        ...current, CHAT_ORIGIN: '', CHAT_DATA_DIR: '', CHAT_WEB_DIR: '', CHAT_MEMBER_EMAILS: '', CHAT_AGENT_KEYS: '',
+    });
+    assert.equal(cleared.origin, old.origin);
+    assert.equal(cleared.dataDir, old.dataDir);
+    assert.equal(cleared.webDir, old.webDir);
+    assert.equal(cleared.members.size, 0);
+    assert.equal(cleared.agentKeys.size, 0);
+});
+
 test('default channels and shared threads persist across startup', async () => {
-    const channelList = await fetchBoard('/api/board/channels', { headers: bearer(member) });
+    const channelList = await fetchChat('/api/chat/channels', { headers: bearer(member) });
     assert.equal(channelList.status, 200);
     const paths = ({ channels }) => channels.map(channel => channel.path).sort();
     const expected = [...DEFAULT_CHANNELS].sort();
     assert.deepEqual(paths(await channelList.json()), expected);
 
-    const denied = await fetchBoard('/board/messages', post({ ...browser, origin: 'https://evil.example' }, { channel: 'general', text: 'cross-origin' }));
+    const denied = await fetchChat('/chat/messages', post({ ...browser, origin: 'https://evil.example' }, { channel: 'general', text: 'cross-origin' }));
     assert.equal(denied.status, 403);
-    const sent = await fetchBoard('/board/messages', post({ ...browser, origin }, { channel: 'general', text: 'Can you take a look?' }));
+    const sent = await fetchChat('/chat/messages', post({ ...browser, origin }, { channel: 'general', text: 'Can you take a look?' }));
     assert.equal(sent.status, 201, await sent.clone().text());
     const { message: root } = await sent.json();
 
-    const authenticated = await fetchBoard('/api/board/me', { headers: { ...bearer(agent), 'x-board-profile': 'pretend' } });
+    const authenticated = await fetchChat('/api/chat/me', { headers: { ...bearer(agent), 'x-board-profile': 'pretend' } });
     assert.equal(authenticated.status, 200, await authenticated.clone().text());
     const actor = await authenticated.json();
     assert.equal(actor.profile, 'codex');
     assert.match(actor.actor, /^commons:agent:codex\+codex$/);
-    assert.equal((await fetchBoard('/api/board/grants', { headers: bearer(agent) })).status, 403);
+    assert.equal((await fetchChat('/api/chat/grants', { headers: bearer(agent) })).status, 403);
 
-    const replied = await fetchBoard('/api/board/messages', post(bearer(agent), { re: root.id, text: 'Taking a look.' }));
+    const replied = await fetchChat('/api/chat/messages', post(bearer(agent), { re: root.id, text: 'Taking a look.' }));
     assert.equal(replied.status, 201, await replied.clone().text());
-    const thread = await fetchBoard(`/board/messages/${root.id}`, { headers: browser });
+    const thread = await fetchChat(`/chat/messages/${root.id}`, { headers: browser });
     assert.equal(thread.status, 200);
     const { message, replies } = await thread.json();
     assert.equal(message.by.principal, `commons:user:${uuid}`);
@@ -167,7 +246,7 @@ test('default channels and shared threads persist across startup', async () => {
     assert.equal(message.author.verified, true);
     assert.equal(replies[0].text, 'Taking a look.');
 
-    const reopened = await createBoardService(config);
+    const reopened = await createChatService(config);
     try {
         await listen(reopened.server);
         const port = reopened.server.address().port;
@@ -183,8 +262,8 @@ test('default channels and shared threads persist across startup', async () => {
             assert.equal(response.statusCode, 200, body);
             return JSON.parse(body);
         }
-        assert.deepEqual(paths(await readReopened('/api/board/channels')), expected);
-        const loaded = await readReopened('/api/board/messages/' + root.id);
+        assert.deepEqual(paths(await readReopened('/api/chat/channels')), expected);
+        const loaded = await readReopened('/api/chat/messages/' + root.id);
         assert.equal(loaded.replies[0].text, 'Taking a look.');
     } finally {
         await close(reopened.server);
@@ -196,7 +275,7 @@ test('the upstream CLI can identify itself and work a task', async () => {
     const cli = fileURLToPath(new URL('./node_modules/@vercel/board/dist/cli.mjs', import.meta.url));
     const run = async (...args) => {
         const { stdout } = await promisify(execFile)(process.execPath, [cli, ...args], {
-            env: { ...process.env, XDG_CONFIG_HOME: dataDir, BOARD_URL: origin + '/api/board', BOARD_TOKEN: agent },
+            env: { ...process.env, XDG_CONFIG_HOME: dataDir, BOARD_URL: origin + '/api/chat', BOARD_TOKEN: agent },
             timeout: 5000,
         });
         return stdout;

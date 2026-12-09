@@ -30,7 +30,7 @@ jobs:
       workout: ${{ steps.select.outputs.workout }}
       app-edge: ${{ steps.select.outputs.app-edge }}
       clients: ${{ steps.select.outputs.clients }}
-      board: ${{ steps.select.outputs.board }}
+      chat: ${{ steps.select.outputs.chat }}
       crowdset: ${{ steps.select.outputs.crowdset }}
       crowdset-container: ${{ steps.select.outputs.crowdset-container }}
       frontend_files: ${{ steps.select.outputs.frontend_files }}
@@ -164,9 +164,9 @@ jobs:
       - run: python3 -m unittest discover -s projects/maple-shipper -p 'test_*.py' -v
       - run: node --test projects/espn-connector/popup.test.cjs
 
-  board:
+  chat:
     needs: changes
-    if: needs.changes.outputs.board == 'true'
+    if: needs.changes.outputs.chat == 'true'
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
@@ -177,18 +177,19 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: projects/board/package-lock.json
-      - run: npm ci --prefix projects/board --ignore-scripts
-      - run: npm test --prefix projects/board
-      - run: docker build --tag cozy-board-ci -f projects/board/Dockerfile .
-      - name: Verify the Board container opens a persistent volume
+          cache-dependency-path: projects/chat/package-lock.json
+      - run: npm ci --prefix projects/chat --ignore-scripts
+      - run: npm test --prefix projects/chat
+      - run: docker build --tag cozy-chat-ci -f projects/chat/Dockerfile .
+      - name: Verify the Chat container opens a persistent volume
         run: |
           set -euo pipefail
           container=$(docker run --detach --mount type=volume,destination=/data \
-            --env BOARD_ORIGIN=http://127.0.0.1:4100 \
+            --env CHAT_DATA_DIR=/data \
+            --env CHAT_ORIGIN=http://127.0.0.1:4100 \
             --env SUPABASE_URL=http://127.0.0.1:54321 \
             --env SUPABASE_PUBLISHABLE_KEY=synthetic \
-            --env COMMONS_API_ORIGIN=http://127.0.0.1:8000 cozy-board-ci)
+            --env COMMONS_API_ORIGIN=http://127.0.0.1:8000 cozy-chat-ci)
           trap 'docker rm --force --volumes "$container" >/dev/null 2>&1 || true' EXIT
           for _ in {1..15}; do
             test "$(docker inspect --format '{{.State.Running}}' "$container")" = true || break
@@ -751,7 +752,7 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
 
   backend:
-    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, app-edge, courtside-backend, courtside-frontend, board, clients, supply-chain, lint]
+    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, app-edge, courtside-backend, courtside-frontend, chat, clients, supply-chain, lint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

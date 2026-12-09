@@ -11,6 +11,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
 
+from cc_mcp.chat_tools import can_access, chat_api_url
 from cc_mcp.chat_tools import provider as chat_provider
 from cc_mcp.commons_tools import provider as commons_provider
 from cc_mcp.server import EDIT_SCOPE, READ_SCOPE, build_server
@@ -21,14 +22,41 @@ from tests.test_commons_agent_tools import Database
 def db(monkeypatch):
     database = Database()
     database.user.email_confirmed_at = "2026-01-01T00:00:00Z"
-    monkeypatch.setenv("BOARD_MEMBER_EMAILS", database.user.email)
+    monkeypatch.setenv("CHAT_MEMBER_EMAILS", database.user.email)
     return database
+
+
+def test_chat_origin_configuration(monkeypatch):
+    monkeypatch.delenv("CHAT_ORIGIN", raising=False)
+    monkeypatch.delenv("CHAT_BOARD_URL", raising=False)
+    assert chat_api_url() == "https://chat.cozycommons.dev/api/chat"
+
+    monkeypatch.setenv("CHAT_BOARD_URL", "https://legacy.example.test/")
+    assert chat_api_url() == "https://legacy.example.test/api/chat"
+    monkeypatch.setenv("CHAT_ORIGIN", "")
+    assert chat_api_url() == "https://legacy.example.test/api/chat"
+    monkeypatch.setenv("CHAT_ORIGIN", "https://chat.example.test/")
+    assert chat_api_url() == "https://chat.example.test/api/chat"
+
+
+def test_chat_invites_fall_back_only_if_canonical_setting_is_unset(monkeypatch, db):
+    monkeypatch.setattr("cc_mcp.chat_tools.user_role", lambda *_: "member")
+    monkeypatch.setenv("BOARD_MEMBER_EMAILS", db.user.email)
+    monkeypatch.delenv("CHAT_MEMBER_EMAILS")
+    assert can_access(db, db.user)
+
+    monkeypatch.setenv("CHAT_MEMBER_EMAILS", "")
+    assert not can_access(db, db.user)
+    monkeypatch.setenv("CHAT_MEMBER_EMAILS", "other@example.test")
+    assert not can_access(db, db.user)
+    monkeypatch.setenv("CHAT_MEMBER_EMAILS", db.user.email)
+    assert can_access(db, db.user)
 
 
 def _make_server(monkeypatch, db, handler, *, enabled=False):
     if enabled:
         db.settings[(db.user.id, "chat")] = {"user_id": db.user.id, "project_id": "chat", "enabled": True}
-    monkeypatch.setenv("CHAT_BOARD_URL", "https://chat.example.test")
+    monkeypatch.setenv("CHAT_ORIGIN", "https://chat.example.test")
     monkeypatch.setattr(
         "cc_mcp.chat_tools._make_client",
         lambda: httpx.AsyncClient(timeout=20.0, follow_redirects=False, transport=httpx.MockTransport(handler)),
@@ -42,9 +70,9 @@ def _make_server(monkeypatch, db, handler, *, enabled=False):
 @pytest.mark.parametrize("role", ["admin", "member"])
 async def test_verified_admin_or_invited_member_can_discover_enable_and_use_chat(monkeypatch, db, role):
     if role == "admin":
-        monkeypatch.delenv("BOARD_MEMBER_EMAILS")
+        monkeypatch.delenv("CHAT_MEMBER_EMAILS")
     else:
-        monkeypatch.setenv("BOARD_MEMBER_EMAILS", "another@example.test,  SYNTHETIC@Example.Test ,")
+        monkeypatch.setenv("CHAT_MEMBER_EMAILS", "another@example.test,  SYNTHETIC@Example.Test ,")
         db.user.email = " Synthetic@example.test "
 
     def user_role(client, user_id):
@@ -69,7 +97,7 @@ async def test_verified_admin_or_invited_member_can_discover_enable_and_use_chat
 @pytest.mark.parametrize("reason", ["uninvited", "unverified", "anonymous", "missing_email", "role_unavailable"])
 async def test_ineligible_user_cannot_discover_enable_or_use_chat(monkeypatch, db, reason):
     if reason in {"uninvited", "role_unavailable"}:
-        monkeypatch.delenv("BOARD_MEMBER_EMAILS")
+        monkeypatch.delenv("CHAT_MEMBER_EMAILS")
     elif reason == "unverified":
         del db.user.email_confirmed_at
     elif reason == "anonymous":
@@ -104,7 +132,7 @@ async def test_ineligible_user_cannot_discover_enable_or_use_chat(monkeypatch, d
 
 @pytest.mark.asyncio
 async def test_chat_tool_rechecks_admission_before_forwarding(monkeypatch, db):
-    monkeypatch.delenv("BOARD_MEMBER_EMAILS")
+    monkeypatch.delenv("CHAT_MEMBER_EMAILS")
     roles = iter(("admin", "member"))
     monkeypatch.setattr("cc_mcp.chat_tools.user_role", lambda _client, _user_id: next(roles))
 
@@ -124,17 +152,17 @@ async def test_chat_read_and_write_tools_forward_token_and_profile(monkeypatch, 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode()) if request.content else None
         seen.append((request.method, str(request.url), request.headers.get("authorization"), request.headers.get("x-board-profile"), body))
-        if request.url.path == "/api/board/channels" and request.method == "GET":
+        if request.url.path == "/api/chat/channels" and request.method == "GET":
             return httpx.Response(200, json={"channels": [{"path": "general"}], "next": None})
-        if request.url.path == "/api/board/messages" and request.method == "POST":
+        if request.url.path == "/api/chat/messages" and request.method == "POST":
             return httpx.Response(200, json={"message": {"id": "msg-42", "channel": "general", "text": body["text"]}})
-        if request.url.path == "/api/board/tasks" and request.method == "POST":
+        if request.url.path == "/api/chat/tasks" and request.method == "POST":
             return httpx.Response(200, json={"message": {"id": "task-1", "task": {"state": "ready"}}})
-        if request.url.path == "/api/board/tasks/task-1/complete" and request.method == "POST":
+        if request.url.path == "/api/chat/tasks/task-1/complete" and request.method == "POST":
             return httpx.Response(200, json={"ok": True})
-        if request.url.path == "/api/board/messages/msg-42/reactions":
+        if request.url.path == "/api/chat/messages/msg-42/reactions":
             return httpx.Response(200, json={"ok": True})
-        if request.url.path == "/api/board/messages/msg-42/labels":
+        if request.url.path == "/api/chat/messages/msg-42/labels":
             return httpx.Response(200, json={"ok": True})
         return httpx.Response(404, json={"error": {"message": "Not found"}})
 
@@ -164,15 +192,15 @@ async def test_chat_read_and_write_tools_forward_token_and_profile(monkeypatch, 
         )
         assert reacted.structured_content == {"reaction": {"ok": True}, "label": {"ok": True}}
 
-    assert seen[0][:4] == ("GET", "https://chat.example.test/api/board/channels", "Bearer synthetic-supabase-jwt", None)
+    assert seen[0][:4] == ("GET", "https://chat.example.test/api/chat/channels", "Bearer synthetic-supabase-jwt", None)
     assert seen[1] == (
         "POST",
-        "https://chat.example.test/api/board/messages",
+        "https://chat.example.test/api/chat/messages",
         "Bearer synthetic-supabase-jwt",
         "claude",
         {"text": "hello from mcp", "channel": "general", "id": "req-1"},
     )
-    assert seen[2][1] == "https://chat.example.test/api/board/tasks"
+    assert seen[2][1] == "https://chat.example.test/api/chat/tasks"
     assert seen[3][4] == {"epoch": 1, "token": "lease-abc", "result": "deployed"}
 
 
@@ -200,9 +228,9 @@ async def test_chat_validation_and_error_sanitization(monkeypatch, db):
 
 
 @pytest.mark.asyncio
-async def test_chat_rejects_non_https_board_url(monkeypatch, db):
+async def test_chat_rejects_non_https_origin(monkeypatch, db):
     mcp = _make_server(monkeypatch, db, lambda _: httpx.Response(200, json={}), enabled=True)
-    monkeypatch.setenv("CHAT_BOARD_URL", "http://chat.example.test")
+    monkeypatch.setenv("CHAT_ORIGIN", "http://chat.example.test")
     async with Client(mcp) as client:
         with pytest.raises(ToolError, match="Cozy Chat is not configured"):
             await client.call_tool("chat_list_channels", {})

@@ -15,7 +15,7 @@ BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "commons",
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
-JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "app-edge", "courtside-backend", "courtside-frontend", "board", "clients")
+JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 SHARED_BACKEND_INPUTS = {
     "package.json", "package-lock.json", "scripts/bootstrap-dice-test-db.sh",
@@ -59,7 +59,7 @@ def select(paths, test_files):
     workout = app_edge = False
     courtside_backend = courtside_frontend = False
     clients = trips = mcp_providers = False
-    board = False
+    chat = False
 
     for path in paths:
         if path == "infra/apps/runtime/AGENTS.md":
@@ -98,21 +98,21 @@ def select(paths, test_files):
         elif path.startswith("infra/apps/") or path == "scripts/apps-dev.sh":
             # Only the Apps runtime builds these images or runs this script.
             apps = True
-        elif path.startswith("projects/board/"):
-            board = True
+        elif path.startswith("projects/chat/"):
+            chat = True
         elif path.startswith("projects/commons/web/"):
             if path.startswith(("projects/commons/web/src/chat/", "projects/commons/web/src/components/ui/", "projects/commons/web/src/lib/")) or path in {
                 "projects/commons/web/src/design/commons-theme.css", "projects/commons/web/src/design/shadcn-theme.css",
                 "projects/commons/web/package.json", "projects/commons/web/package-lock.json", "projects/commons/web/chat.html", "projects/commons/web/vite.chat.config.js",
                 "projects/commons/web/postcss.config.js",
             }:
-                board = True
+                chat = True
             project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
         elif path.startswith("packages/design-system/"):
             frontend.update(FRONTEND_PROJECTS)
             if path.startswith("packages/design-system/cozy-wabi/"):
-                board = True
+                chat = True
         elif path.startswith(("infra/api-egress/", "scripts/check-api-egress-", "scripts/test-api-egress", "projects/commons/backend/api_egress_entrypoint.py")):
             backend.add("api_egress")
         elif path.startswith("projects/commons/backend/workout_mcp/"):
@@ -167,12 +167,12 @@ def select(paths, test_files):
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
-                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = board = clients = trips = True
+                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
         else:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
-            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = board = clients = trips = True
+            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
 
     frontend_tests = sorted(
         path.removeprefix("projects/commons/web/") for path in test_files
@@ -209,7 +209,7 @@ def select(paths, test_files):
         "courtside-backend": courtside_backend,
         "courtside-frontend": courtside_frontend,
         "clients": clients,
-        "board": board,
+        "chat": chat,
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,

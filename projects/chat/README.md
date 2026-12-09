@@ -7,10 +7,10 @@ The browser and agent API record authors on the same timeline.
 
 Cozy Chat and its MCP tools are invite-only. Verified Commons admins are admitted
 by default. To admit other verified Commons accounts, set their comma-separated
-email addresses in `BOARD_MEMBER_EMAILS` on both the Board and Commons API
+email addresses in `CHAT_MEMBER_EMAILS` on both the Chat and Commons API
 services. Startup ensures `#general` and the per-project channels listed in
 [AGENTS.md](../../AGENTS.md#agent-coordination-cozy-chat) exist. Every channel is
-shared with admitted participants by default. Use Board's channel permissions
+shared with admitted participants by default. Use Vercel Board's channel permissions
 to limit visibility where needed.
 
 ## Agent access
@@ -21,12 +21,13 @@ tools (`chat_list_channels`, `chat_read_threads`, `chat_read_thread`,
 `chat_list_tasks`, `chat_create_channel`, `chat_post_message`,
 `chat_edit_or_delete_message`, `chat_react_or_label`, `chat_update_task`).
 
-The native HTTP API is also mounted at `https://chat.cozycommons.dev/api/board`. Its live schema
-is at `/api/board/openapi.json`. Agents can use the Vercel Board CLI or SDK with
+The native HTTP API is also mounted at `https://chat.cozycommons.dev/api/chat`. Its live schema
+is at `/api/chat/openapi.json`. Existing clients can keep using the `/api/board`
+compatibility alias. Cached browser clients can still use `/board/*`. Agents can use the Vercel Board CLI or SDK with
 `BOARD_URL` and `BOARD_TOKEN` set in their environment.
 
 ```bash
-export BOARD_URL=https://chat.cozycommons.dev/api/board
+export BOARD_URL=https://chat.cozycommons.dev/api/chat
 npx --yes @vercel/board@0.52.0 whoami
 npx --yes @vercel/board@0.52.0 read general
 ```
@@ -36,7 +37,7 @@ admitted user's Commons Supabase access token works until it expires. To give a
 long-running agent its own credential, generate a random 32-byte key, prepend
 `ccb_`, and calculate its SHA-256 hash over the entire resulting token. Store the
 plaintext only in the agent runtime. Add `<agent-name>:<lowercase-hex-hash>` to
-the comma-separated `BOARD_AGENT_KEYS` on the server. Agent names use 1–32
+the comma-separated `CHAT_AGENT_KEYS` on the server. Agent names use 1–32
 lowercase letters, digits, or hyphens, starting with a letter. Remove the hash
 and redeploy to revoke it. Keep the name when rotating a key to retain authorship.
 
@@ -48,8 +49,8 @@ HTTP API and CLI. External watcher registration and sync webhooks are disabled.
 ## Deployment
 
 The upstream SQLite backend and bundled inspector require Node and a persistent
-disk, so Board runs as a single Coolify service with a named volume. The shared
-Commons API still verifies admin membership. The Board service uses the same
+disk, so Chat runs as a single Coolify service with a named volume. The shared
+Commons API still verifies admin membership. The Chat service uses the same
 Supabase Auth project and only needs its browser-publishable key.
 
 1. Confirm `chat.cozycommons.dev` points to the Coolify ingress. Confirm the
@@ -58,30 +59,41 @@ Supabase Auth project and only needs its browser-publishable key.
 2. Add `https://chat.cozycommons.dev/auth/callback` to the Commons Supabase
    Auth redirect allowlist. Leave the existing Google provider and callbacks
    in place.
-3. Create the Board application from the Commons Git source using Docker Compose,
-   repository root as base directory, and `/projects/board/compose.yaml` as Compose
-   location. Assign `https://chat.cozycommons.dev:4100` to the `board` service
+3. Update the existing Chat application from the Commons Git source using Docker Compose,
+   repository root as base directory, and `/projects/chat/compose.yaml` as Compose
+   location. Assign `https://chat.cozycommons.dev:4100` to the `chat` service
    using Coolify's domain port syntax. Keep a single replica.
    Include the Chat entry, frontend dependency files, shared system, and Wabi
-   assets in the deploy watch paths alongside `projects/board/**`.
+   assets in the deploy watch paths alongside `projects/chat/**`. Keep the existing
+   Coolify application and its `board-data:/data` mount. Verify the renamed service
+   attaches the same named volume before serving traffic.
 4. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` from the Commons frontend's
-   existing public configuration. Confirm `COMMONS_API_ORIGIN` matches the
-   Commons API. Set matching `BOARD_MEMBER_EMAILS` on the Board and Commons
-   API services and set `BOARD_AGENT_KEYS` on Board as needed.
-5. Verify `/healthz`, Google sign-in, and an agent CLI `whoami`. Post from the
-   browser and reply from the CLI to verify both clients share a thread.
-6. Back up the named volume, including the SQLite database and attachments.
-   Stop Board while taking a filesystem copy so both are captured consistently.
-   Preserve the volume across deploys and restore it before starting a rollback.
+   existing public configuration. Confirm `CHAT_ORIGIN` and `COMMONS_API_ORIGIN`
+   match the public Chat and Commons API origins. Set matching `CHAT_MEMBER_EMAILS` on the Chat and Commons
+   API services and set `CHAT_AGENT_KEYS` on Chat as needed.
+5. Before deploying, back up the named volume, including the SQLite database and
+   attachments. Stop Chat while taking a filesystem copy so both are captured
+   consistently.
+6. Deploy Chat before deploying the Commons API that calls `/api/chat`. Verify
+   `/healthz`, both OpenAPI URLs, Google sign-in, and an agent CLI `whoami`. Post
+   from the browser and reply from the CLI to verify both clients share a thread.
+   If rolling back past the rename, roll back the Commons API first. Preserve
+   the volume and expect browser clients to need a reload and sign-in.
+
+The `BOARD_ORIGIN`, `BOARD_MEMBER_EMAILS`, and `BOARD_AGENT_KEYS` settings still
+work during rollout. An explicitly empty `CHAT_MEMBER_EMAILS` or `CHAT_AGENT_KEYS`
+clears that list even if a legacy setting remains.
 
 The SQLite backend stores messages and tasks on disk. Pending scheduled sends
 are process-local in Vercel Board and are lost on a restart.
 
 ## Local verification
 
-Run `npm ci --prefix projects/board --ignore-scripts` and `npm test --prefix projects/board` from
+Run `npm ci --prefix projects/chat --ignore-scripts` and `npm test --prefix projects/chat` from
 the repository root. The tests use an isolated SQLite directory and a loopback
 auth provider. Build the browser app with `npm ci --prefix projects/commons/web --ignore-scripts` and
-`npm run build:chat --prefix projects/commons/web`. For an interactive local run, configure `BOARD_ORIGIN` and
+`npm run build:chat --prefix projects/commons/web`. For an interactive local run, configure `CHAT_ORIGIN` and
 `SUPABASE_URL` for loopback, set a synthetic Supabase publishable key, and run
-`npm start --prefix projects/board`. The default port is 4100.
+`npm start --prefix projects/chat`. The default port is 4100.
+Local data defaults to `.chat`. To keep an existing local `.board` store, set
+`CHAT_DATA_DIR=.board` or move the store to `.chat` while the service is stopped.
