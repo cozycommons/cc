@@ -1,0 +1,10 @@
+node_modules/
+/frontend/dist/
+/frontend/dist-pilot/
+/frontend/test-results/
+/frontend/playwright-report/
+/.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*

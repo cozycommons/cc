@@ -1,0 +1,140 @@
+/* Workout app styling, using tokens from the Jason Keung design system
+   (.agents/skills/jason-keung-design/tokens/). Scoped under .jk-workout so
+   it doesn't affect any other route in this app. */
+
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600&family=DM+Mono:wght@400;500&family=Karla:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
+
+.jk-workout {
+  --ink-950: #02020A;
+  --paper-50: #F9F4EC;
+  --neutral-900: #131019;
+  --neutral-800: #211D28;
+  --neutral-700: #3A3542;
+  --neutral-600: #58525C;
+  --neutral-500: #7A7480;
+  --neutral-400: #A39CA0;
+  --neutral-300: #C9C0B4;
+  --neutral-200: #E2D9C8;
+  --neutral-100: #EEE7D8;
+  --neutral-50: #FBF8F1;
+
+  --accent-moss: #4F7942;
+  --accent-moss-deep: #34532A;
+  --accent-clay: #B0512E;
+  --accent-clay-deep: #82391E;
+  --accent-sky: #5C82B0;
+  --accent-sky-deep: #3E5E85;
+  --accent-gold: #E3AE3F;
+  --accent-gold-deep: #B5820C;
+  --accent-berry: #9C3B3B;
+  --accent-blossom: #E2A0C4;
+  --accent-blossom-deep: #B8679A;
+
+  --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --font-mono: 'DM Mono', 'IBM Plex Mono', monospace;
+  --font-body: 'Karla', 'Helvetica Neue', sans-serif;
+
+  --shadow-sm: 0 2px 6px rgba(2, 2, 10, 0.08);
+  --shadow-md: 0 8px 24px rgba(2, 2, 10, 0.10);
+
+  font-family: var(--font-body);
+}
+
+.jk-workout .jk-display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.jk-workout .jk-mono {
+  font-family: var(--font-mono);
+}
+
+.jk-workout .jk-mono-label {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Jaycee mode — goes all-in on pink. Every accent, neutral, ink and paper
+   token is replaced with a saturated pink ramp. Set via the Profile tab's
+   "Jaycee mode" switch. */
+.jk-workout.jaycee-mode {
+  --accent-blossom: #EC4899;
+  --accent-blossom-deep: #BE185D;
+
+  --accent-moss: var(--accent-blossom);
+  --accent-moss-deep: var(--accent-blossom-deep);
+  --accent-clay: var(--accent-blossom);
+  --accent-clay-deep: var(--accent-blossom-deep);
+  --accent-sky: var(--accent-blossom);
+  --accent-sky-deep: var(--accent-blossom-deep);
+  --accent-gold: var(--accent-blossom);
+  --accent-gold-deep: var(--accent-blossom-deep);
+  --accent-berry: var(--accent-blossom-deep);
+
+  --ink-950: #500724;
+  --paper-50: #FFF0F7;
+  --neutral-900: #4A0D2E;
+  --neutral-800: #6B1439;
+  --neutral-700: #86275A;
+  --neutral-600: #A13D74;
+  --neutral-500: #C06293;
+  --neutral-400: #DD8DB4;
+  --neutral-300: #F0B8D2;
+  --neutral-200: #F9D3E6;
+  --neutral-100: #FCE4F0;
+  --neutral-50: #FFF5FA;
+}
+
+.jk-workout.jaycee-mode [class*="rgba(79,121,66,"],
+.jk-workout.jaycee-mode [class*="rgba(130,57,30,"],
+.jk-workout.jaycee-mode [class*="rgba(92,130,176,"] {
+  background-color: rgba(236, 72, 153, 0.18) !important;
+  border-color: rgba(236, 72, 153, 0.45) !important;
+}
+
+.jk-workout.jaycee-mode [class*="rgba(156,59,59,"] {
+  background-color: rgba(190, 24, 93, 0.14) !important;
+  border-color: rgba(190, 24, 93, 0.5) !important;
+  color: var(--accent-blossom-deep) !important;
+}
+
+/* Dark mode — flips the ink/paper/neutral ramp (accents stay put, same as
+   the rest of the design system's dark-mode convention). Set via the
+   Profile tab's "Dark mode" switch, which toggles data-theme="dark". */
+.jk-workout[data-theme='dark'] {
+  --ink-950: #F7F1E6;
+  --paper-50: #02020A;
+  --neutral-900: #FBF8F1;
+  --neutral-800: #EEE7D8;
+  --neutral-700: #E2D9C8;
+  --neutral-600: #C9C0B4;
+  --neutral-500: #A39CA0;
+  --neutral-400: #7A7480;
+  --neutral-300: #58525C;
+  --neutral-200: #3A3542;
+  --neutral-100: #211D28;
+  --neutral-50: #131019;
+
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+/* Jaycee mode + dark mode together — a dark, saturated pink palette
+   instead of two competing overrides fighting over the same tokens. */
+.jk-workout.jaycee-mode[data-theme='dark'] {
+  --ink-950: #FFF0F7;
+  --paper-50: #26041A;
+  --neutral-900: #FFF5FA;
+  --neutral-800: #FCE4F0;
+  --neutral-700: #F9D3E6;
+  --neutral-600: #F0B8D2;
+  --neutral-500: #DD8DB4;
+  --neutral-400: #A13D74;
+  --neutral-300: #86275A;
+  --neutral-200: #6B1439;
+  --neutral-100: #4A0D2E;
+  --neutral-50: #3B0A25;
+}

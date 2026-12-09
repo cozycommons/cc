@@ -65,6 +65,12 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
         self.assertFalse(ci.select(["projects/commons/backend/bikes/wait.py"], TEST_FILES)["apps"])
 
+    def test_worker_paths_select_only_the_worker_suite(self):
+        for path in ["projects/workout/src/worker.ts", "infra/apps/edge/wrangler.jsonc"]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["app-workers"])
+
     def test_compute_dependencies_and_test_only_changes(self):
         for path in ["projects/commons/backend/compute/worker.py", "projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"]:
             with self.subTest(path=path):

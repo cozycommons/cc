@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cc-app-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // At cutover, enable the exact host route:
+  // "routes": [{ "pattern": "workout.cozycommons.dev/*", "zone_name": "cozycommons.dev" }],
+  "services": [
+    { "binding": "WORKOUT", "service": "workout" }
+  ],
+  "vars": {
+    "APPS_MANAGER_URL": "https://apps.cozycommons.dev",
+    "APPS_DOMAIN": "cozycommons.dev"
+  }
+  // Set APPS_EDGE_AUTH_SECRET via npx wrangler secret put APPS_EDGE_AUTH_SECRET.
+}
