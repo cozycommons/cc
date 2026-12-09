@@ -1,484 +1,163 @@
 import importlib
 import json
+import os
+import sqlite3
 import sys
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app_runtime.core import digest
+OWNER = "10000000-0000-4000-8000-000000000001"
+CONTRIBUTOR = "10000000-0000-4000-8000-000000000002"
+ADMIN = "10000000-0000-4000-8000-000000000003"
+CALLER = "c" * 64
+EDGE = "e" * 64
 
 
-class FakeRuntime:
-    def __init__(self):
-        self.fail_reload = False
-        self.files = {}
-
-    def reconcile_proxy_networks(self, records):
-        pass
-
-    def create(self, record, token):
-        self.created = record["name"]
-
-    def prepare_archive(self):
-        return "sha256:synthetic"
-
-    def status(self, name):
-        return "running"
-
-    def reload_proxy(self):
-        if self.fail_reload:
-            raise RuntimeError("proxy unavailable")
-
-    def file(self, name, path, content=None):
-        if content is not None:
-            self.files[(name, path)] = content
-        return self.files.get((name, path), "")
+def headers(token="owner"):
+    return {"Authorization": f"Bearer {token}", "X-Commons-Apps-Caller": CALLER}
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    from app_runtime import docker_runtime
-    from app_runtime.backups import Backups
+def manager(tmp_path, monkeypatch):
+    def start(legacy_row=None):
+        for key, value in {
+            "APPS_MODE": "hosted",
+            "APPS_DOMAIN": "cozycommons.dev",
+            "APPS_SUPABASE_URL": "https://project.supabase.co",
+            "APPS_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_test",
+            "APPS_MCP_OAUTH_CLIENT_ID": "20000000-0000-4000-8000-000000000001",
+            "APPS_MANAGER_CALLER_SECRET": CALLER,
+            "APPS_EDGE_AUTH_SECRET": EDGE,
+            "APPS_STATE": str(tmp_path),
+        }.items():
+            monkeypatch.setenv(key, value)
+        if legacy_row:
+            with sqlite3.connect(tmp_path / "registry.sqlite3") as db:
+                db.execute("CREATE TABLE apps (name TEXT PRIMARY KEY, body TEXT NOT NULL)")
+                db.execute("INSERT INTO apps VALUES (?, ?)", ("workout", json.dumps(legacy_row)))
+        sys.modules.pop("app_runtime.api", None)
+        api = importlib.import_module("app_runtime.api")
+        monkeypatch.setattr(api.hosted_auth, "user", {"owner": OWNER, "contributor": CONTRIBUTOR, "admin": ADMIN}.get)
+        monkeypatch.setattr(api.hosted_auth, "can_create", lambda token, user: token == "admin" and user == ADMIN)
+        return TestClient(api.app, base_url="https://apps.cozycommons.dev"), api
 
-    # Tests that exercise scheduled backups call tick explicitly.
-    monkeypatch.setattr(Backups, "run", lambda self, stop: None)
-
-    fake = FakeRuntime()
-    monkeypatch.setattr(docker_runtime, "Runtime", lambda: fake)
-    users = tmp_path / "users.json"
-    users.write_text(
-        json.dumps(
-            {
-                "owner": "owner-key",
-                "friend": "friend-key",
-                "viewer": "viewer-key",
-                "outsider": "outsider-key",
-            }
-        )
-    )
-    monkeypatch.setenv("APPS_RUNTIME", "docker")
-    monkeypatch.setenv("APPS_USERS", str(users))
-    monkeypatch.setenv("APPS_CREATORS", "owner")
-    monkeypatch.setenv("APPS_STATE", str(tmp_path))
-    monkeypatch.setenv("APPS_PROXY_CONFIG", str(tmp_path / "Caddyfile"))
-    sys.modules.pop("app_runtime.api", None)
-    api = importlib.import_module("app_runtime.api")
-    api.store.put(
-        {
-            "name": "trip",
-            "status": "running",
-            "next_backup_at": api.time.time() + api.INTERVAL,
-            "members": {"owner": "owner", "friend": "contributor", "viewer": "viewer"},
-            "routes": {},
-            "app_token_hash": digest("app-key"),
-        }
-    )
-    with TestClient(api.app, raise_server_exceptions=False) as client:
-        yield client, api, fake
+    yield start
+    api = sys.modules.pop("app_runtime.api", None)
+    if api is not None:
+        api.store.db.close()
 
 
-def headers(user):
-    return {"Authorization": "Bearer " + user + "-key"}
+@pytest.mark.parametrize("stale", [False, True])
+def test_hosted_startup_ignores_retired_environment(manager, monkeypatch, tmp_path, stale):
+    retired = {
+        "APPS_RUNTIME": "boat",
+        "BOAT_API_KEY": "synthetic",
+        "BOAT_API_URL": "invalid",
+        "APPS_BOAT_INBOUND": "invalid",
+        "APPS_BOAT_BINDINGS": "invalid",
+        "APPS_BACKUP_BUCKET": "invalid",
+        "APPS_PROXY_CONFIG": str(tmp_path / "unexpected-config"),
+        "APPS_RUNTIME_IMAGE": "invalid",
+    }
+    for key in set(os.environ) | retired.keys():
+        if key in retired or key.startswith(("BOAT_", "APPS_BOAT_", "APPS_BACKUP_")):
+            monkeypatch.delenv(key, raising=False)
+    if stale:
+        for key, value in retired.items():
+            monkeypatch.setenv(key, value)
+    client, _ = manager()
+    with client:
+        assert client.get("/health").json() == {"status": "ok", "mode": "hosted"}
+        assert client.get("/health", headers={"Host": "127.0.0.1:9000"}).status_code == 404
+        assert client.get("/api/apps", headers=headers()).json() == []
+    assert not (tmp_path / "unexpected-config").exists()
 
 
-def test_membership_and_private_public_transitions(client):
-    c, _, _ = client
-    assert c.get("/api/apps").status_code == 401
-    assert c.get("/api/apps", headers=headers("outsider")).json() == []
-    result = c.get("/api/apps", headers=headers("friend"))
-    assert "app_token_hash" not in result.text
-    path = "/api/apps/trip/routes/default"
-    assert (
-        c.put(path, json={"port": 3000}, headers=headers("viewer")).status_code == 403
-    )
-    assert (
-        c.put(path, json={"port": 3000}, headers=headers("friend")).status_code == 200
-    )
-    assert c.get("/authorize/trip/default").status_code == 401
-    # A private route admits contributors until it is published for viewers.
-    assert (
-        c.get("/authorize/trip/default", headers=headers("viewer")).status_code == 403
-    )
-    assert (
-        c.get("/authorize/trip/default", headers=headers("friend")).status_code == 204
-    )
-    assert (
-        c.put(path, json={"port": 3000, "viewers": True}, headers=headers("friend")).status_code
-        == 200
-    )
-    assert (
-        c.get("/authorize/trip/default", headers=headers("viewer")).status_code == 204
-    )
-    assert (
-        c.get("/authorize/trip/default", headers=headers("outsider")).status_code == 404
-    )
-    assert (
-        c.put(
-            path, json={"port": 3000, "public": True}, headers=headers("friend")
-        ).status_code
-        == 200
-    )
-    assert c.get("/authorize/trip/default").status_code == 204
-    assert c.delete(path, headers=headers("friend")).status_code == 200
-    assert c.get("/authorize/trip/default").status_code == 404
-
-
-def test_scoped_app_token_cannot_administer_platform(client):
-    c, _, _ = client
-    token = headers("app")
-    assert c.post("/api/apps", json={"name": "evil"}, headers=token).status_code == 403
-    assert (
-        c.post("/api/apps/trip/exec", json={"command": "id"}, headers=token).status_code
-        == 403
-    )
-    assert (
-        c.put(
-            "/api/apps/trip/members/outsider",
-            json={"role": "contributor"},
-            headers=token,
-        ).status_code
-        == 403
-    )
-    assert (
-        c.put(
-            "/api/apps/other/routes/default", json={"port": 3000}, headers=token
-        ).status_code
-        == 403
-    )
-    assert (
-        c.put(
-            "/api/apps/trip/routes/default", json={"port": 3000}, headers=token
-        ).status_code
-        == 200
-    )
-
-
-def test_revocation_and_invalid_role(client):
-    c, _, _ = client
-    path = "/api/apps/trip/members/viewer"
-    assert (
-        c.put(path, json={"role": "contributor"}, headers=headers("friend")).status_code
-        == 403
-    )
-    assert (
-        c.put(path, json={"role": "owner"}, headers=headers("owner")).status_code == 422
-    )
-    assert (
-        c.put(path, json={"role": "none"}, headers=headers("owner")).status_code == 200
-    )
-    assert c.get("/api/apps", headers=headers("viewer")).json() == []
-
-
-def test_failed_publish_rolls_back_registry(client):
-    c, api, fake = client
-    fake.fail_reload = True
-    assert (
-        c.put(
-            "/api/apps/trip/routes/default",
-            json={"port": 3000, "public": True},
-            headers=headers("friend"),
-        ).status_code
-        == 503
-    )
-    assert not api.store.get("trip")["routes"]
-    assert c.get("/authorize/trip/default").status_code == 404
-
-
-def test_viewer_cannot_read_files_or_jobs(client):
-    c, _, _ = client
-    for path in ["/api/apps/trip/file?path=/workspace/a", "/api/apps/trip/jobs/job"]:
-        assert c.get(path, headers=headers("viewer")).status_code == 403
-    assert (
-        c.post(
-            "/api/apps/trip/exec", json={"command": "id"}, headers=headers("viewer")
-        ).status_code
-        == 403
-    )
-
-
-def test_invalid_input_and_restore_confirmation(client):
-    c, _, _ = client
-    assert (
-        c.put(
-            "/api/apps/trip/routes/default", json={"port": 0}, headers=headers("owner")
-        ).status_code
-        == 422
-    )
-    assert (
-        c.post(
-            "/api/apps/trip/exec",
-            json={"command": "sleep 9999", "timeout": 9999},
-            headers=headers("owner"),
-        ).status_code
-        == 422
-    )
-    assert (
-        c.post(
-            "/api/apps/trip/backups/" + "a" * 32 + "/restore",
-            json={},
-            headers=headers("owner"),
-        ).status_code
-        == 422
-    )
-
-
-def test_cross_origin_mutation_denied(client):
-    c, _, _ = client
-    assert (
-        c.post(
-            "/api/apps/trip/lifecycle/stop",
-            headers={**headers("owner"), "Origin": "http://trip.localhost:8090"},
-        ).status_code
-        == 403
-    )
-
-
-def test_unicode_output_is_bounded_in_bytes(client):
-    _, api, fake = client
-
-    def run(name, command, timeout, on_output, job_id=None):
-        on_output("🌿" * 40000)
-        return 0
-
-    fake.run = run
-    job = {
-        "id": "unicode",
-        "app": "trip",
+@pytest.mark.parametrize("runtime", [None, "boat", "worker", "cloudflare"])
+def test_legacy_rows_preserve_data_and_authorize_workout(manager, runtime):
+    original = {
+        "name": "workout",
+        "members": {OWNER: "owner"},
+        "routes": {"default": {"port": 3000, "public": False, "viewers": False, "custom": "keep"}},
         "status": "running",
-        "output": "",
-        "bytes_seen": 0,
-        "truncated": False,
+        "service_command": "start",
+        "allocation_key": "existing",
+        "port": 3001,
     }
-    api.store.put(job, "jobs")
-    api.execute_job(job, "test", 10)
-    saved = api.store.get("unicode", "jobs")
-    assert saved["truncated"]
-    assert len(saved["output"].encode()) <= 65536
-    assert saved["exit_code"] == 0
+    if runtime:
+        original["runtime"] = runtime
+        original["sandbox_id"] = "existing"
+    c, api = manager(original)
+    assert api.store.get("workout") == original
+    assert api.store.all() == [original]
+    assert c.get("/api/apps", headers=headers()).json()[0]["status"] == "running"
+    edge_request = {"host": "workout.cozycommons.dev", "method": "GET", "path": "/api/workout",
+                    "authorization": "Bearer owner", "apps_caller": CALLER}
 
+    def authorize():
+        return c.post("/api/internal/edge/authorize", headers={"X-Commons-Edge-Auth": EDGE}, json=edge_request)
 
-def test_creation_requires_platform_permission(client):
-    c, _, fake = client
-    for user in ["friend", "viewer", "outsider"]:
-        assert (
-            c.post(
-                "/api/apps", json={"name": "new-app"}, headers=headers(user)
-            ).status_code
-            == 403
-        )
-    result = c.post("/api/apps", json={"name": "new-app"}, headers=headers("owner"))
-    assert result.status_code == 201
-    assert fake.created == "new-app"
-    assert result.json()["repository"] == {
-        "kind": "local",
-        "initial_path": "/workspace",
-        "default_branch": "main",
+    assert authorize().json() == {
+        "action": "allow", "role": "owner", "user_id": OWNER, "public_route": False, "caller": "mcp",
     }
-    assert "db_password" not in result.text
-    assert "db_password" not in client[1].store.get("new-app")
-    assert (
-        c.post(
-            "/api/apps", json={"name": "new-app"}, headers=headers("owner")
-        ).status_code
-        == 409
-    )
-
-
-def test_backup_inventory_is_owner_only(client):
-    c, api, _ = client
-    for user in ["friend", "viewer"]:
-        assert c.get("/api/apps/trip/backups", headers=headers(user)).status_code == 403
-    assert c.get("/api/apps/trip/backups", headers=headers("outsider")).status_code == 404
-    assert c.get("/api/apps/trip/backups", headers=headers("app")).status_code == 403
-    result = c.get("/api/apps/trip/backups", headers=headers("owner"))
-    assert result.status_code == 200
-    assert result.json()["backups"] == []
-    assert result.json()["next_backup_at"] is not None
-    assert result.json()["remote_prune_enabled"] is False
-
-
-def test_legacy_database_restore_and_recreate_fail_before_mutation(client):
-    c, api, _ = client
-    backup_id = "a" * 32
-    folder = api.state / "backups" / backup_id
-    folder.mkdir(parents=True)
-    (folder / "manifest.json").write_text(json.dumps({"id": backup_id, "app": "trip", "created": 1}))
-    response = c.post(f"/api/apps/trip/backups/{backup_id}/restore",
-                      json={"confirm_replace_data": True, "idempotency_key": "restore-key"}, headers=headers("owner"))
-    assert response.status_code == 409
-    assert api.store.get("trip")["status"] == "running"
-    record = api.store.get("trip")
-    record["db_password"] = "legacy-test-only"
-    api.store.put(record)
-    assert c.post("/api/apps/trip/lifecycle/recreate", headers=headers("owner")).status_code == 409
-    assert api.store.get("trip")["status"] == "running"
-
-
-def test_restore_selects_owned_directory_and_rejects_symlinks(client, tmp_path):
-    from unittest.mock import MagicMock
-
-    c, api, fake = client
-    backup_id = "b" * 32
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    manifest = {"app": "trip", "id": backup_id, "format": "workspace-v1"}
-    (outside / "manifest.json").write_text(json.dumps(manifest))
-    root = api.state / "backups"
-    root.mkdir()
-    folder = root / backup_id
-    folder.symlink_to(outside, target_is_directory=True)
-    fake.archive = MagicMock()
-    fake.container = MagicMock()
-    path = f"/api/apps/trip/backups/{backup_id}/restore"
-    args = {"json": {"confirm_replace_data": True, "idempotency_key": "restore-key"}, "headers": headers("owner")}
-    assert c.post(path, **args).status_code == 404
-    fake.archive.assert_not_called()
-    fake.container.assert_not_called()
-    folder.unlink()
-    folder.mkdir()
-    (folder / "manifest.json").symlink_to(outside / "manifest.json")
-    assert c.post(path, **args).status_code == 404
-    fake.archive.assert_not_called()
-    args["json"]["idempotency_key"] = "valid-restore"
-    (folder / "manifest.json").unlink()
-    (folder / "manifest.json").write_text(json.dumps(manifest))
-    assert c.post(path, **args).status_code == 200
-    fake.archive.assert_called_once_with("trip", backup_id, restore=True, image="sha256:synthetic")
-    fake.container.return_value.stop.assert_called_once_with(timeout=10)
-    fake.container.return_value.start.assert_called_once()
-
-
-@pytest.mark.parametrize('automatic', [False, True])
-def test_backup_does_not_block_other_apps_or_lose_same_app_updates(client, automatic):
-    from concurrent.futures import ThreadPoolExecutor
-    import threading
-    from unittest.mock import MagicMock
-
-    c, api, fake = client
-    entered, release = threading.Event(), threading.Event()
-    fake.container = MagicMock()
-
-    def archive(*args, **kwargs):
-        entered.set()
-        assert release.wait(5), 'test did not release backup'
-
-    fake.archive = archive
-    other = api.store.get('trip')
-    other.update(name='other', routes={'default': {'port': 3000, 'public': True}})
-    api.store.put(other)
-    if automatic:
-        record = api.store.get('trip')
-        record['next_backup_at'] = 0
-        api.store.put(record)
-
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        snapshot = pool.submit(api.backups.tick) if automatic else pool.submit(
-            c.post, '/api/apps/trip/backups', json={'idempotency_key': 'backup-key'}, headers=headers('owner'))
-        try:
-            assert entered.wait(2)
-            authorization = pool.submit(c.get, '/authorize/other/default')
-            assert authorization.result(timeout=2).status_code == 204
-            membership = pool.submit(c.put, '/api/apps/trip/members/viewer',
-                                     json={'role': 'contributor'}, headers=headers('owner'))
-            # Reads remain available while this app is marked unavailable.
-            assert api.store.get('trip')['status'] == 'maintenance'
-        finally:
-            release.set()
-        result = snapshot.result(timeout=2)
-        if not automatic:
-            assert result.status_code == 201
-        assert membership.result(timeout=2).status_code == 200
-    assert api.store.get('trip')['members']['viewer'] == 'contributor'
-    assert api.store.get('trip')['status'] == 'running'
-
-
-def test_remote_backup_inventory_and_restore_remain_owner_only(client, monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import MagicMock
-
-    c, api, fake = client
-    backup_id = "c" * 32
-    manifest = {
-        "id": backup_id,
-        "app": "trip",
-        "created": 100.0,
-        "kind": "automatic",
-        "format": "workspace-v1",
+    assert c.put(f"/api/apps/workout/members/{CONTRIBUTOR}", headers=headers(), json={"role": "viewer"}).status_code == 200
+    assert c.put("/api/apps/workout/routes/default", headers=headers(), json={"viewers": True}).status_code == 200
+    assert c.patch("/api/apps/workout", headers=headers(), json={"maintenance": True}).status_code == 200
+    assert authorize().status_code == 503
+    assert c.patch("/api/apps/workout", headers=headers(), json={"maintenance": False}).status_code == 200
+    assert authorize().json()["action"] == "allow"
+    assert api.store.get("workout") == {
+        **original,
+        "members": {OWNER: "owner", CONTRIBUTOR: "viewer"},
+        "routes": {"default": {**original["routes"]["default"], "viewers": True}},
+        "maintenance": False,
     }
 
-    class Offsite:
-        settings = SimpleNamespace(remote_retain=7, prune_enabled=False)
 
-        def __init__(self):
-            self.downloads = []
+def test_worker_registration_and_role_changes(manager):
+    c, _ = manager()
+    path = "/api/apps/workout"
+    assert c.post("/api/apps", headers=headers(), json={"name": "workout"}).status_code == 403
+    registered = c.post("/api/apps", headers=headers("admin"), json={"name": "workout", "viewers": True})
+    assert registered.status_code == 201
+    assert registered.json() == {
+        "name": "workout",
+        "repository": None,
+        "runtime": "cloudflare",
+        "status": "active",
+        "maintenance": False,
+        "role": "owner",
+        "routes": {"default": {"public": False, "viewers": True, "url": "https://workout.cozycommons.dev"}},
+    }
+    assert c.post("/api/apps", headers=headers("admin"), json={"name": "workout"}).status_code == 409
+    assert c.get("/api/apps", headers=headers("contributor")).json() == []
+    member_path = f"{path}/members/{CONTRIBUTOR}"
+    assert c.put(member_path, headers=headers("admin"), json={"role": "contributor"}).status_code == 200
+    assert c.get("/api/apps", headers=headers("contributor")).json()[0]["role"] == "contributor"
+    assert c.put(member_path, headers=headers("contributor"), json={"role": "viewer"}).status_code == 403
+    assert c.delete(member_path, headers=headers("contributor")).status_code == 403
+    assert c.put(f"{path}/members/AAAAAAAA-0000-4000-8000-000000000002", headers=headers("admin"), json={"role": "viewer"}).status_code == 422
+    assert c.delete(f"{path}/members/{CONTRIBUTOR.replace('-', '')}", headers=headers("admin")).status_code == 422
+    assert c.put(member_path, headers=headers("admin"), json={"role": "owner"}).status_code == 422
+    assert c.put(f"{path}/members/{ADMIN}", headers=headers("admin"), json={"role": "viewer"}).status_code == 409
+    assert c.delete(f"{path}/members/{ADMIN}", headers=headers("admin")).status_code == 409
 
-        def list(self, name):
-            assert name == "trip"
-            return [manifest]
-
-        def download(self, name, remote_id, destination):
-            self.downloads.append((name, remote_id))
-            destination.mkdir(parents=True)
-            (destination / "workspace.tgz").write_bytes(b"verified-synthetic-archive")
-            (destination / "registry.json").write_text('{"format":"apps-registry-v1","apps":[]}')
-            (destination / "manifest.json").write_text(json.dumps(manifest))
-            return manifest
-
-    offsite = Offsite()
-    monkeypatch.setattr(api, "offsite", offsite)
-    monkeypatch.setattr(api, "offsite_settings", offsite.settings)
-    assert c.get("/api/apps/trip/backups", headers=headers("friend")).status_code == 403
-    owner_inventory = c.get("/api/apps/trip/backups", headers=headers("owner"))
-    assert owner_inventory.status_code == 200
-    assert owner_inventory.json()["backups"] == [
-        {**manifest, "remote_status": "complete", "remote_only": True}
-    ]
-
-    restore_url = f"/api/apps/trip/backups/{backup_id}/restore"
-    payload = {"confirm_replace_data": True, "idempotency_key": "remote-restore"}
-    assert c.post(restore_url, json=payload, headers=headers("friend")).status_code == 403
-    fake.archive = MagicMock()
-    fake.container = MagicMock()
-    result = c.post(restore_url, json=payload, headers=headers("owner"))
-    assert result.status_code == 200
-    assert offsite.downloads == [("trip", backup_id)]
-    fake.archive.assert_called_once_with("trip", backup_id, restore=True, image="sha256:synthetic")
-    fake.container.return_value.stop.assert_called_once_with(timeout=10)
-    fake.container.return_value.start.assert_called_once()
+    route_path = f"{path}/routes/default"
+    assert c.put(route_path, headers=headers("contributor"), json={"public": True}).status_code == 403
+    assert c.delete(route_path, headers=headers("contributor")).status_code == 403
+    assert c.put(route_path, headers=headers("admin"), json={"public": True}).json()["routes"]["default"]["public"]
+    assert c.delete(route_path, headers=headers("admin")).json()["routes"] == {}
+    assert c.delete(member_path, headers=headers("admin")).json() == {"members": {ADMIN: "owner"}}
+    assert c.get("/api/apps", headers=headers("contributor")).json() == []
 
 
-def test_restore_missing_helper_leaves_live_app_and_snapshot_unchanged(client):
-    from unittest.mock import MagicMock
-    c, api, fake = client
-    backup_id = 'e' * 32
-    folder = api.state / 'backups' / backup_id
-    folder.mkdir(parents=True)
-    manifest = {'app': 'trip', 'id': backup_id, 'format': 'workspace-v1'}
-    (folder / 'manifest.json').write_text(json.dumps(manifest))
-    (folder / 'workspace.tgz').write_bytes(b'preserve-this-backup')
-    fake.container = MagicMock()
-    fake.archive = MagicMock()
-    fake.prepare_archive = MagicMock(side_effect=RuntimeError('private daemon details'))
-    response = c.post(f'/api/apps/trip/backups/{backup_id}/restore',
-        json={'confirm_replace_data': True, 'idempotency_key': 'missing-helper'}, headers=headers('owner'))
-    assert response.status_code == 503
-    assert 'private daemon' not in response.text
-    assert api.store.get('trip')['status'] == 'running'
-    fake.container.assert_not_called()
-    fake.archive.assert_not_called()
-    assert (folder / 'workspace.tgz').read_bytes() == b'preserve-this-backup'
-
-
-def test_restore_missing_helper_skips_offsite_download(client, monkeypatch):
-    from unittest.mock import MagicMock
-    c, api, fake = client
-    offsite = MagicMock()
-    monkeypatch.setattr(api, 'offsite', offsite)
-    fake.container = MagicMock()
-    fake.prepare_archive = MagicMock(side_effect=RuntimeError('missing image'))
-    response = c.post(f'/api/apps/trip/backups/{"f" * 32}/restore',
-        json={'confirm_replace_data': True, 'idempotency_key': 'missing-helper-remote'}, headers=headers('owner'))
-    assert response.status_code == 503
-    offsite.download.assert_not_called()
-    fake.container.assert_not_called()
-    assert not (api.state / 'backups' / ('f' * 32)).exists()
+def test_worker_maintenance_requires_owner_or_current_commons_admin(manager):
+    record = {"name": "workout", "members": {OWNER: "owner", CONTRIBUTOR: "contributor"}, "routes": {},
+              "status": "maintenance"}
+    c, _ = manager(record)
+    path = "/api/apps/workout"
+    assert c.patch(path, headers=headers("contributor"), json={"maintenance": True}).status_code == 403
+    assert c.patch(path, headers=headers(), json={"maintenance": "true"}).status_code == 422
+    assert c.patch(path, headers=headers("admin"), json={"maintenance": True}).json()["status"] == "maintenance"
+    assert c.patch(path, headers=headers(), json={"maintenance": False}).json()["status"] == "active"

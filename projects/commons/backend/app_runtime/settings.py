@@ -9,23 +9,17 @@ from dataclasses import dataclass
 class Settings:
     hosted: bool = False
     domain: str = 'localhost'
-    prefix: str = 'cc-apps-local-'
-    image: str = 'cc-apps-runtime:local'
     supabase_url: str = ''
     publishable_key: str = ''
     mcp_client_id: str = ''
     caller_secret: str = ''
-    runtime: str = 'mock'
     edge_auth_secret: str = ''
 
     @classmethod
     def load(cls):
         mode = os.environ.get('APPS_MODE', 'local')
-        runtime = os.environ.get('APPS_RUNTIME', 'boat' if mode == 'hosted' else 'mock')
-        if runtime not in {'boat', 'mock'} and not (mode == 'local' and runtime == 'docker'):
-            raise ValueError('APPS_RUNTIME must be boat or mock (legacy Docker is local only)')
         if mode == 'local':
-            return cls(runtime=runtime)
+            return cls()
         if mode != 'hosted':
             raise ValueError('APPS_MODE must be local or hosted')
         domain = os.environ.get('APPS_DOMAIN', '')
@@ -46,8 +40,8 @@ class Settings:
         caller = os.environ.get('APPS_MANAGER_CALLER_SECRET', '')
         if not re.fullmatch(r'[A-Za-z0-9+/=_-]{32,256}', caller):
             raise ValueError('APPS_MANAGER_CALLER_SECRET must be a random secret of at least 32 characters')
-        return cls(True, domain, 'cc-apps-hosted-', supabase_url=url, publishable_key=key,
-                   mcp_client_id=client_id, caller_secret=caller, runtime=runtime,
+        return cls(hosted=True, domain=domain, supabase_url=url, publishable_key=key,
+                   mcp_client_id=client_id, caller_secret=caller,
                    edge_auth_secret=os.environ.get('APPS_EDGE_AUTH_SECRET', ''))
 
     @property

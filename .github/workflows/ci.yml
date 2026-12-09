@@ -319,25 +319,24 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: projects/commons/backend/app_runtime/requirements.txt
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
-      - run: scripts/apps-dev.sh setup
+          cache-dependency-path: |
+            projects/commons/backend/app_runtime/requirements.txt
+            projects/commons/backend/app_runtime/tests/requirements.txt
+      - run: pip install --require-hashes --only-binary=:all: -r projects/commons/backend/app_runtime/requirements.txt -r projects/commons/backend/app_runtime/tests/requirements.txt
+      - run: python -m pytest app_runtime/tests -q
+        working-directory: projects/commons/backend
+      - name: Validate hosted Compose
+        run: docker compose --project-directory . -f infra/apps/hosted/compose.yaml config --quiet
         env:
-          APPS_DOCKER_GHA_CACHE: "1"
-      - run: APPS_DOCKER_TESTS=1 PYTHONPATH=projects/commons/backend .apps-dev/venv/bin/python -m pytest projects/commons/backend/app_runtime/tests -q
-      - run: scripts/apps-dev.sh start
-      - name: Wait for manager
-        run: curl --fail --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8091/health
-      - run: scripts/apps-dev.sh smoke
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: apps-runtime-evidence
-          path: .apps-dev/smoke-result.json
-          if-no-files-found: ignore
-      - run: scripts/apps-dev.sh stop
-        if: always()
+          APPS_DOMAIN: cozycommons.dev
+          APPS_SUPABASE_URL: https://synthetic.supabase.co
+          APPS_SUPABASE_PUBLISHABLE_KEY: sb_publishable_synthetic
+          APPS_MCP_OAUTH_CLIENT_ID: 00000000-0000-0000-0000-000000000000
+          APPS_MANAGER_CALLER_SECRET: synthetic-manager-caller-secret-only
+          APPS_EDGE_AUTH_SECRET: synthetic-edge-auth-secret-only
+      - run: docker build -f infra/apps/Dockerfile -t cc-apps-manager:test .
+      - run: docker build -f infra/apps/hosted/Dockerfile.proxy -t cc-apps-proxy:test .
+      - run: docker run --rm -e APPS_DOMAIN=cozycommons.dev cc-apps-proxy:test caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   workout:
     needs: changes

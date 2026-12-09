@@ -19,6 +19,7 @@ A monorepo for community projects amongst our friends.
 - **[Sous vide](docs/cozy-sous-vide.md)** — bath time for any steak, and what a hotter bath saves.
 - **[Cozy Chefs](docs/cozy-chefs.md)** — oven roasts and reverse sears: when to pull, and how far the rest carries it.
 - **[Courtside](docs/cozy-courtside.md)** — a self-hosted fantasy basketball lab: backtest data, forecasts and a guarded autopilot.
+- **[Workout](projects/workout/README.md)** — workout planning, active sessions, and exercise history.
 
 ## Layout
 
@@ -42,3 +43,6 @@ Environment variables are configured per application in Coolify. The backend run
 database migrations before starting. Crowdset has a separate hosted service.
 See the [deployment guide](docs/deployment.md) and
 [Crowdset hosting setup](docs/crowdset/README.md#hosted-test-configuration) for details.
+
+The [Apps portal](docs/apps/README.md) provides sign-in and access management for
+Cloudflare-hosted apps, including Workout.

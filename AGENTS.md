@@ -16,7 +16,10 @@ define a separate repository or make a feature WSL-specific.
 - `projects/commons/backend/chefs/`: Cozy Chefs (`docs/cozy-chefs.md`), kitchen planners beyond the bath. `roast.py` plans reverse sear and oven roasts on the sous vide heat model, and fits an oven's coefficient to probe logs; `store.py` keeps a signed-in cook's logged cooks (`chefs_cooks`, migration 0099); `routes.py` serves `/chefs/roast/plan`, `/chefs/roast/tune` and `/chefs/cooks`. Frontend at `/chefs`, `/chefs/sousvide` and `/chefs/roast`.
 - `projects/` also holds Chat (`projects/chat/`), Courtside, Workout, Maple Shipper, and the ESPN Connector.
 - `packages/design-system/` contains shared design styles and explorations.
-- `infra/apps/` and `infra/api-egress/` contain deployment configuration.
+- `projects/commons/backend/app_runtime/` is the [Apps registry and auth service](docs/apps/README.md).
+  The portal runs behind the Caddy configuration in `infra/apps/hosted/`, and
+  `infra/apps/edge/` connects authorized traffic to private Cloudflare Workers.
+- `infra/api-egress/` configures egress for the shared Commons backend.
 - `infra/supabase/`: isolated local Supabase configuration and project seed data.
 - `scripts/`: shared development plus project-specific migration and verification tooling.
 - `docs/`: product contracts and operational guidance.

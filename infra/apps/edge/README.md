@@ -13,7 +13,7 @@ Set the same random `APPS_EDGE_AUTH_SECRET` on the hosted manager process and
 the edge Worker. Set the Worker copy from this directory using
 `npx wrangler secret put APPS_EDGE_AUTH_SECRET`. Keep it out of `vars`. The
 manager endpoint returns 404 while its copy is unset. The public route in
-`wrangler.jsonc` is commented out until cutover. It maps `workout.cozycommons.dev` to the private
+`wrangler.jsonc` maps `workout.cozycommons.dev` to the private
 `workout` Worker via the `WORKOUT` binding. The edge returns 404 for
 `/_admin/*` before contacting the manager or calling the app binding.
 

@@ -1,6 +1,8 @@
+import sqlite3
+
 import pytest
 
-from app_runtime.core import Store, allowed, hostname, proxy_config, slug
+from app_runtime.core import Store, allowed, hostname, route_for_host, slug
 
 
 @pytest.mark.parametrize(
@@ -33,7 +35,7 @@ def test_hosts_cannot_collide():
     assert len(hostname("a" * 30, "b" * 30).split(".")[0]) <= 63
 
 
-def test_permissions_and_app_capability():
+def test_member_permissions():
     app = {
         "name": "trip",
         "members": {"alice": "owner", "bob": "contributor", "eve": "viewer"},
@@ -42,32 +44,35 @@ def test_permissions_and_app_capability():
     assert not allowed(app, "bob", "owner")
     assert not allowed(app, "eve", "contributor")
     assert not allowed(app, "stranger")
-    assert allowed(app, "app:trip", "contributor")
-    assert not allowed(app, "app:trip", "owner")
-    assert not allowed(app, "app:other")
-
-
-def test_every_route_authorizes_and_strips_platform_credentials():
-    config = proxy_config(
-        [
-            {
-                "name": "trip",
-                "routes": {
-                    "default": {"port": 3000, "public": True},
-                    "map": {"port": 8080, "public": False},
-                },
-            }
-        ]
-    )
-    assert config.count("forward_auth manager:9000") == 2
-    assert config.count("header_up -Authorization") == 2
-    assert config.count("header_up -Upgrade") == 2
-    assert config.count("header_up -Connection") == 2
-    assert "cc-apps-local-trip:8080" in config
-    assert "admin localhost:2019" in config
 
 
 def test_registry_survives_reopen(tmp_path):
     path = tmp_path / "db.sqlite3"
     Store(path).put({"name": "trip", "members": {"alice": "owner"}})
     assert Store(path).get("trip")["members"] == {"alice": "owner"}
+
+
+def test_store_only_creates_apps_table_and_preserves_existing_tables(tmp_path):
+    path = tmp_path / "registry.sqlite3"
+    Store(path).db.close()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall() == [("apps",)]
+        db.execute("CREATE TABLE jobs (body TEXT NOT NULL)")
+        db.execute("INSERT INTO jobs VALUES ('historical job')")
+    store = Store(path)
+    store.put({"name": "trip", "members": {}})
+    assert store.db.execute("SELECT body FROM jobs").fetchall() == [("historical job",)]
+
+
+def test_route_lookup_only_matches_canonical_published_hosts(tmp_path):
+    from app_runtime.settings import Settings
+
+    store = Store(tmp_path / "registry.sqlite3")
+    record = {"name": "trip", "routes": {"default": {"public": False}, "map": {"public": True}}}
+    store.put(record)
+    settings = Settings()
+    assert route_for_host(store, "trip.localhost", settings) == (record, record["routes"]["default"])
+    assert route_for_host(store, "trip--map.localhost", settings) == (record, record["routes"]["map"])
+    for host in ("trip--default.localhost", "trip--missing.localhost", "trip.localhost:8090",
+                 "trip.localhost.example.test", "trip.evil.localhost", "TRIP.localhost", "apps.localhost"):
+        assert route_for_host(store, host, settings) is None

@@ -15,7 +15,10 @@ from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
+
+from .core import route_for_host
 
 SESSION = '__Host-commons-session'
 LOGIN = '__Host-commons-login'
@@ -23,6 +26,12 @@ EDGE_AUTH = 'x-commons-edge-auth'
 EDGE_HOST = 'x-commons-edge-host'
 CALLER = 'x-commons-apps-caller'
 CALLER_REJECTED = 'Apps caller not recognized'
+PRIVATE_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "frame-ancestors 'self'",
+}
 BROWSER_HEADERS = {
     'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
@@ -181,7 +190,6 @@ class HostedAuth:
             host = edge_hosts[0]
         if host == self.settings.portal:
             return host
-        from .core import route_for_host
         if route_for_host(self.store, host, self.settings):
             return host
         raise HTTPException(400, 'Unknown app host')
@@ -223,7 +231,7 @@ class HostedAuth:
         referer = request.headers.get('referer')
         if referer is not None:
             return self.app_of(referer) == app
-        # Read-only navigation must work without browser metadata. Proxy
+        # Read-only navigation must work without browser metadata. Edge
         # response isolation blocks sibling apps from reading these responses.
         # Never extend this fallback to mutations or WebSocket handshakes.
         method = request.scope.get('method')
@@ -236,20 +244,32 @@ class HostedAuth:
         return entry if entry and entry['host'] == host and self.families.get(entry['family']) else None
 
     def identify(self, request):
-        header = request.headers.get('authorization', '')
-        if header.startswith('Bearer '):
-            # Agent bearers arrive only through the Commons backend. Requiring
-            # its shared secret keeps a user token leaked elsewhere (such as a
-            # frontend session) from reaching shell or membership APIs.
-            caller = request.headers.get(CALLER, '').encode()
-            if not secrets.compare_digest(caller, self.settings.caller_secret.encode()):
-                raise HTTPException(401, CALLER_REJECTED)
-            return self.user(header[7:])
-        # Browser cookies never authorize shell, membership or lifecycle APIs.
-        if request.url.path == '/':
-            entry = self.session(request)
-            return self.user(entry['token']) if entry else None
-        return None
+        headers = request.headers.getlist('authorization')
+        if len(headers) != 1 or not headers[0].startswith('Bearer '):
+            return None
+        callers = request.headers.getlist(CALLER)
+        secret = self.settings.caller_secret
+        if not secret or len(callers) != 1 or not secrets.compare_digest(callers[0].encode(), secret.encode()):
+            raise HTTPException(401, CALLER_REJECTED)
+        return self.user(headers[0][7:])
+
+    def browser_user(self, request, session):
+        who = self.user(session['token']) if session else None
+        return who if who and self.session(request) is session else None
+
+    async def portal_form(self, request):
+        if request.headers.getlist('origin') != [self.settings.url(self.settings.portal)]:
+            raise HTTPException(403, 'Origin denied')
+        session = self.session(request)
+        if not session or session['host'] != self.settings.portal:
+            raise HTTPException(401, 'Sign in to Cozy Commons Apps')
+        fields = await form_fields(request)
+        if not secrets.compare_digest(fields.get('csrf', '').encode(), session['csrf'].encode()):
+            raise HTTPException(403, 'Invalid form token')
+        who = await run_in_threadpool(self.browser_user, request, session)
+        if not who:
+            raise HTTPException(401, 'Sign in to Cozy Commons Apps')
+        return who, fields
 
     def install(self, app):
         @app.get('/_commons/login')

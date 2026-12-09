@@ -7,7 +7,6 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 
-from app_runtime.core import hostname, proxy_config
 from app_runtime.hosted_auth import HostedAuth, LOGIN, SESSION
 from app_runtime.settings import Settings
 
@@ -24,27 +23,21 @@ def hosted(tmp_path, monkeypatch):
                        'APPS_SUPABASE_URL': 'https://project.supabase.co',
                        'APPS_SUPABASE_PUBLISHABLE_KEY': 'sb_publishable_test',
                        'APPS_MCP_OAUTH_CLIENT_ID': '20000000-0000-4000-8000-000000000001',
-                       'APPS_RUNTIME': 'mock',
                        'APPS_MANAGER_CALLER_SECRET': CALLER,
-                       'APPS_CREATORS': OWNER, 'APPS_STATE': str(tmp_path),
-                       'APPS_PROXY_CONFIG': str(tmp_path / 'Caddyfile')}.items():
+                       'APPS_STATE': str(tmp_path)}.items():
         monkeypatch.setenv(key, value)
     sys.modules.pop('app_runtime.api', None)
     api = importlib.import_module('app_runtime.api')
-    monkeypatch.setattr(api, 'reload_caddy', lambda config: None)
     monkeypatch.setattr(api.hosted_auth, 'user', lambda token: {'owner-token': OWNER, 'viewer-token': VIEWER, 'other-token': OTHER}.get(token))
     monkeypatch.setattr(api.hosted_auth, 'can_create', lambda token, user_id: token == 'owner-token' and user_id == OWNER)
-    # A current browser opening the app directly; tests override these to
-    # model requests another page started.
-    navigation = {'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate'}
-    with TestClient(api.app, base_url='https://apps.example.test', follow_redirects=False, headers=navigation) as c:
-        created = c.post('/api/apps', json={'name': 'trip'}, headers=bearer())
+    with TestClient(api.app, base_url='https://apps.example.test', follow_redirects=False) as c:
+        created = c.post('/api/apps', json={'name': 'trip', 'viewers': True}, headers=bearer())
         assert created.status_code == 201, created.text
         record = api.store.get('trip')
         record['members'][VIEWER] = 'viewer'
-        record['routes']['default']['viewers'] = True
         api.store.put(record)
         yield c, api
+    api.store.db.close()
     sys.modules.pop('app_runtime.api', None)
 
 
@@ -116,7 +109,7 @@ def test_mode_validation_and_no_local_fallback(monkeypatch):
         Settings.load()
 
 
-def test_creator_roles_and_cookie_cannot_execute(hosted):
+def test_creator_roles_and_cookies_cannot_manage_apis(hosted):
     c, api = hosted
     assert c.post('/api/apps', json={'name': 'new'}, headers=bearer('viewer-token')).status_code == 403
     assert c.post('/api/apps', json={'name': 'new'}, headers=bearer()).status_code == 201
@@ -130,54 +123,60 @@ def test_creator_roles_and_cookie_cannot_execute(hosted):
     assert directory.status_code == 200
     assert 'Your Commons user ID' in directory.text
     assert '<h2>trip</h2>' in directory.text
-    assert 'Open App' in directory.text
-    assert 'Steward instruction' in directory.text
-    assert 'Connect an agent' not in directory.text
+    assert 'https://trip.example.test' in directory.text
+    assert 'Manage members' in directory.text
+    assert 'Manage routes' in directory.text
+    assert 'Connect an agent' in directory.text
     assert 'href="/favicon.svg"' in directory.text
     assert c.post('/api/apps', json={'name': 'oops'}).status_code == 401
     assert c.post('/api/apps', json={'name': 'oops'}, headers={**bearer(), 'Origin': 'https://trip.example.test'}).status_code == 403
 
-def test_portal_forms_require_host_bound_session_origin_and_csrf(hosted):
-    c, api = hosted
-    path = '/apps/trip/steward'
-    key = api.hosted_auth.new_session('apps.example.test', 'owner-token')
-    csrf = api.hosted_auth.sessions.get(key)['csrf']
-    data = {'action': 'ask', 'instruction': 'Set the welcome message', 'key': 'once', 'csrf': csrf}
-    session_header = {'Cookie': f'{SESSION}={key}'}
-    assert c.post(path, headers=session_header, data=data).status_code == 403
-    assert c.post(path, headers={**session_header, 'Origin': 'https://trip.example.test'}, data=data).status_code == 403
-    headers = {**session_header, 'Origin': 'https://apps.example.test'}
+@pytest.mark.parametrize(('action', 'fields'), [
+    ('members', {'user_id': OTHER, 'role': 'contributor'}),
+    ('routes', {'service': 'web', 'action': 'save', 'public': 'on'}),
+])
+def test_portal_forms_require_owner_host_bound_session_origin_and_csrf(edge, action, fields):
+    c, api = edge
+    auth = api.hosted_auth
+    path = f'/apps/trip/{action}'
+
+    def form(host, token):
+        key = auth.new_session(host, token)
+        return {'Cookie': f'{SESSION}={key}'}, {**fields, 'csrf': auth.sessions.get(key)['csrf']}
+
+    snapshot = api.store.get('trip')
+    cookie, data = form(api.settings.portal, 'owner-token')
+    portal_origin = {'Origin': 'https://apps.example.test'}
+    headers = {**cookie, **portal_origin}
+    assert c.post(path, headers=cookie, data=data).status_code == 403
+    assert c.post(path, headers={**cookie, 'Origin': 'https://trip.example.test'}, data=data).status_code == 403
+    assert c.post(path, headers=[*headers.items(), *portal_origin.items()], data=data).status_code == 403
     assert c.post(path, headers=headers, data={**data, 'csrf': 'wrong'}).status_code == 403
-    assert api.steward.history('trip') == []
+    app_cookie, app_data = form(TRIP_HOST, 'owner-token')
+    assert c.post(path, headers={**app_cookie, **portal_origin}, data=app_data).status_code == 401
+    viewer, viewer_data = form(api.settings.portal, 'viewer-token')
+    assert c.post(path, headers={**viewer, **portal_origin}, data=viewer_data).status_code == 403
+    assert 'Manage routes' not in c.get('/', headers=viewer).text
+    assert 'Manage members' not in c.get('/', headers=viewer).text
+    assert api.store.get('trip') == snapshot
+
     assert c.post(path, headers=headers, data=data).status_code == 303
-    assert 'Set the welcome message' in c.get('/', headers=session_header).text
-    c.post('/_commons/logout', headers=headers, data={'csrf': csrf})
+    saved = api.store.get('trip')
+    if action == 'routes':
+        assert saved['routes']['web'] == {'public': True, 'viewers': False}
+        assert c.post(path, headers=headers, data={**data, 'action': 'remove'}).status_code == 303
+        assert 'web' not in api.store.get('trip')['routes']
+    else:
+        assert saved['members'][OTHER] == 'contributor'
+    assert c.post('/_commons/logout', headers=headers, data={'csrf': 'wrong'}).status_code == 403
+    assert c.post('/_commons/logout', headers=headers, data={'csrf': data['csrf']}).status_code == 204
     assert c.post(path, headers=headers, data=data).status_code == 401
 
 
-def test_private_routes_revalidate_membership_and_host(hosted):
-    c, api = hosted
+def test_browser_ticket_host_state_origin_and_replay(edge):
+    c, api = edge
     host = 'trip.example.test'
-    path = '/api/apps'
-    assert c.get(path, headers={'Host': host}).status_code == 303
-    assert c.get(path, headers={**bearer(), 'Host': 'apps.example.test'}).json()[0]['name'] == 'trip'
-    assert c.get(path, headers={**bearer('other-token'), 'Host': host}).status_code == 303
-    key = api.hosted_auth.new_session(host, 'viewer-token')
-    headers = {'Host': host, 'Cookie': f'{SESSION}={key}; app_pref=blue; {LOGIN}=private'}
-    response = c.get(path, headers=headers)
-    assert response.status_code == 200 and 'Hello from Cozy Commons' in response.text
-    record = api.store.get('trip'); record['members'].pop(VIEWER); api.store.put(record)
-    assert c.get(path, headers=headers).status_code == 404
-    record['routes']['default']['public'] = True; api.store.put(record)
-    assert c.get(path, headers={'Host': host}).status_code == 200
-    record['routes'] = {}; api.store.put(record)
-    assert c.get(path, headers=headers).status_code == 404
-
-
-def test_browser_ticket_host_state_origin_and_replay(hosted):
-    c, api = hosted
-    host = 'trip.example.test'
-    started = c.get('/_commons/login', headers={'Host': host})
+    started = c.get('/_commons/login', headers=relay_headers(host))
     state = started.cookies[LOGIN]
     assert 'Secure' in started.headers['set-cookie'] and 'HttpOnly' in started.headers['set-cookie']
     assert 'Domain=' not in started.headers['set-cookie']
@@ -187,7 +186,7 @@ def test_browser_ticket_host_state_origin_and_replay(hosted):
     assert response.status_code == 303
     ticket = parse_qs(urlsplit(response.headers['location']).query)['code'][0]
     assert 'owner-token' not in response.headers['location']
-    headers = {'Host': host, 'Origin': 'https://' + host, 'Cookie': f'{LOGIN}={state}'}
+    headers = {**relay_headers(host), 'Cookie': f'{LOGIN}={state}'}
     installed = c.get('/_commons/complete', params={'code': ticket}, headers=headers)
     assert installed.status_code == 303
     assert c.get('/_commons/complete', params={'code': ticket}, headers=headers).status_code == 401
@@ -195,15 +194,15 @@ def test_browser_ticket_host_state_origin_and_replay(hosted):
     anonymous_portal = c.get('/', headers={'Cookie': f'{SESSION}={app_session}'})
     assert anonymous_portal.status_code == 200
     assert 'Connect an agent' in anonymous_portal.text
-    assert c.get('/hello', headers={'Host': host, 'Cookie': f'{SESSION}={app_session}'}).status_code == 200
+    assert edge_check(c, host=host, cookie=f'{SESSION}={app_session}').json()['action'] == 'allow'
     assert c.get('/_commons/login', headers={'Host': 'evil.test', 'X-Forwarded-Host': host}).status_code == 404
 
 
 @pytest.mark.parametrize("fetch_metadata", [True, False])
-def test_fresh_app_sign_in_returns_to_requested_app(hosted, monkeypatch, fetch_metadata):
-    c, api = hosted
+def test_fresh_app_sign_in_returns_to_requested_app(edge, monkeypatch, fetch_metadata):
+    c, api = edge
     host = 'trip.example.test'
-    app_login = c.get('/_commons/login', headers={'Host': host})
+    app_login = c.get('/_commons/login', headers=relay_headers(host))
     app_state = app_login.cookies[LOGIN]
     central_authorize = c.get(urlsplit(app_login.headers['location']).path + '?' +
                                urlsplit(app_login.headers['location']).query,
@@ -229,17 +228,14 @@ def test_fresh_app_sign_in_returns_to_requested_app(hosted, monkeypatch, fetch_m
                     headers={'Host': 'apps.example.test', 'Cookie': f'{SESSION}={central_session}'})
     assert resumed.status_code == 303
     assert urlsplit(resumed.headers['location']).path == '/_commons/complete'
-    if not fetch_metadata:
-        c.headers.pop('sec-fetch-site')
-        c.headers.pop('sec-fetch-mode')
-    app_session = c.get(resumed.headers['location'], headers={
-        'Host': host, 'Cookie': f'{LOGIN}={app_state}',
+    complete = urlsplit(resumed.headers['location'])
+    app_session = c.get(complete.path + '?' + complete.query, headers={
+        **relay_headers(host), 'Cookie': f'{LOGIN}={app_state}',
     })
     assert app_session.status_code == 303
     assert app_session.headers['location'] == '/'
-    assert c.get('/hello', headers={
-        'Host': host, 'Cookie': f'{SESSION}={app_session.cookies[SESSION]}',
-    }).status_code == 200
+    metadata = {'sec_fetch_site': 'none', 'sec_fetch_mode': 'navigate'} if fetch_metadata else {}
+    assert edge_check(c, host=host, cookie=f'{SESSION}={app_session.cookies[SESSION]}', **metadata).json()['action'] == 'allow'
     assert api.hosted_auth.pending.get(app_state) is None
 
 
@@ -250,9 +246,9 @@ def test_app_sign_in_rejects_invalid_continuation(hosted, app_state):
     assert response.status_code == 400
 
 
-def test_expired_app_continuation_falls_back_to_directory(hosted, monkeypatch):
-    c, api = hosted
-    app_login = c.get('/_commons/login', headers={'Host': 'trip.example.test'})
+def test_expired_app_continuation_falls_back_to_directory(edge, monkeypatch):
+    c, api = edge
+    app_login = c.get('/_commons/login', headers=relay_headers())
     app_state = app_login.cookies[LOGIN]
     central_authorize = c.get(urlsplit(app_login.headers['location']).path + '?' +
                                urlsplit(app_login.headers['location']).query,
@@ -274,10 +270,10 @@ def test_expired_app_continuation_falls_back_to_directory(hosted, monkeypatch):
     assert callback.headers['location'] == '/'
 
 
-def test_ticket_requires_browser_nonce(hosted):
-    c, api = hosted
+def test_ticket_requires_browser_nonce(edge):
+    c, api = edge
     ticket = api.hosted_auth.tickets.put({'host': 'trip.example.test', 'state': 'secret', 'token': 'owner-token'}, 60)
-    assert c.get('/_commons/complete', params={'code': ticket}, headers={'Host': 'trip.example.test'}).status_code == 401
+    assert c.get('/_commons/complete', params={'code': ticket}, headers=relay_headers()).status_code == 401
 
 
 def test_pkce_callback_requires_matching_browser_and_discards_refresh(hosted, monkeypatch):
@@ -303,36 +299,22 @@ def test_pkce_callback_requires_matching_browser_and_discards_refresh(hosted, mo
     assert c.get('/_commons/callback?code=code').status_code == 400
 
 
-def test_expired_or_revoked_supabase_identity_fails_closed(hosted, monkeypatch):
-    c, api = hosted
+def test_expired_or_revoked_supabase_identity_fails_closed(edge, monkeypatch):
+    c, api = edge
     key = api.hosted_auth.new_session('trip.example.test', 'owner-token')
     monkeypatch.setattr(api.hosted_auth, 'user', lambda _: None)
-    assert c.get('/hello', headers={'Host': 'trip.example.test', 'Cookie': f'{SESSION}={key}'}).status_code == 303
+    assert edge_check(c, cookie=f'{SESSION}={key}').json()['action'] == 'redirect'
 
 
-def test_hosted_proxy_configuration(hosted):
-    c, api = hosted
-    config = proxy_config(api.store.all(), api.settings)
-    assert 'trip.example.test {' in config
-    assert 'auto_https off' not in config
-    assert 'apps.example.test {' in config
-    assert 'admin unix//proxy-admin/caddy.sock' in config
-    assert 'reverse_proxy manager:9000' in config
-    assert 'header_up Host {http.request.host}' in config
-    assert 'localhost:2019' not in config
-    assert 'localhost:8090' not in config
-    assert hostname('trip', 'map', api.settings) == 'trip--map.example.test'
-
-
-def test_central_logout_revokes_children_even_when_issuance_races(hosted, monkeypatch):
+def test_central_logout_revokes_children_even_when_issuance_races(edge, monkeypatch):
     import concurrent.futures
     import threading
-    c, api = hosted
+    c, api = edge
     auth = api.hosted_auth
     central = auth.new_session('apps.example.test', 'owner-token')
     family = auth.sessions.get(central)['family']
     child = auth.new_session('trip.example.test', 'owner-token', family)
-    start = c.get('/_commons/login', headers={'Host': 'trip.example.test'})
+    start = c.get('/_commons/login', headers=relay_headers())
     state = start.cookies[LOGIN]
     paused, resume = threading.Event(), threading.Event()
     def slow_user(token):
@@ -353,8 +335,8 @@ def test_central_logout_revokes_children_even_when_issuance_races(hosted, monkey
     if result.status_code == 303:
         ticket = parse_qs(urlsplit(result.headers['location']).query)['code'][0]
         assert c.get('/_commons/complete', params={'code': ticket}, headers={
-            'Host': 'trip.example.test', 'Origin': 'https://trip.example.test', 'Cookie': f'{LOGIN}={state}'}).status_code == 401
-    assert c.get('/hello', headers={'Host': 'trip.example.test', 'Cookie': f'{SESSION}={child}'}).status_code == 303
+            **relay_headers(), 'Cookie': f'{LOGIN}={state}'}).status_code == 401
+    assert edge_check(c, cookie=f'{SESSION}={child}').json()['action'] == 'redirect'
 
 
 def test_login_budget_bounds_unauthenticated_pending_state(hosted):
@@ -369,11 +351,11 @@ def test_login_budget_bounds_unauthenticated_pending_state(hosted):
     assert len(api.hosted_auth.pending.entries) == 2
 
 
-def test_validation_never_echoes_commands(hosted):
-    c, api = hosted
-    response = c.post('/api/apps/trip/steward', headers=bearer(), json={'instruction': 'synthetic-sensitive-command'})
+def test_validation_never_echoes_input(hosted):
+    c, _ = hosted
+    response = c.patch('/api/apps/trip', headers=bearer(), json={'maintenance': 'sensitive-input'})
     assert response.status_code == 422
-    assert 'synthetic-sensitive-command' not in response.text
+    assert 'sensitive-input' not in response.text
     assert '"input"' not in response.text
 
 
@@ -450,8 +432,8 @@ def test_app_cookie_cannot_log_out_central_family(hosted):
     assert auth.sessions.get(central) and auth.sessions.get(child)
 
 
-def test_private_request_validates_identity_once(hosted, monkeypatch):
-    c, api = hosted
+def test_private_request_validates_identity_once(edge, monkeypatch):
+    c, api = edge
     calls = []
     def user(token):
         calls.append(token)
@@ -459,7 +441,7 @@ def test_private_request_validates_identity_once(hosted, monkeypatch):
     monkeypatch.setattr(api.hosted_auth, 'user', user)
     key = api.hosted_auth.new_session('trip.example.test', 'owner-token')
     for _ in range(2):
-        assert c.get('/hello', headers={'Cookie': f'{SESSION}={key}', 'Host': 'trip.example.test'}).status_code == 200
+        assert edge_check(c, cookie=f'{SESSION}={key}').json()['action'] == 'allow'
     assert calls == ['owner-token', 'owner-token']
 
 
@@ -474,98 +456,74 @@ def test_bearer_needs_backend_caller_secret(hosted):
                  headers={'Authorization': 'Bearer app-key'}).status_code == 401
 
 
-def test_private_routes_default_to_contributors(hosted):
-    c, api = hosted
+def test_private_routes_default_to_contributors(edge):
+    c, api = edge
     host = 'trip--dev.example.test'
     record = api.store.get('trip'); record['members'][OTHER] = 'contributor'
     record['routes']['dev'] = {'port': 5173, 'public': False}; api.store.put(record)
     def status(token):
         key = api.hosted_auth.new_session(host, token)
-        return c.get('/hello', headers={'Host': host, 'Cookie': f'{SESSION}={key}'}).status_code
-    assert status('viewer-token') == 403
-    assert status('other-token') == 200
-    assert status('owner-token') == 200
+        return edge_check(c, host=host, cookie=f'{SESSION}={key}').json()['action']
+    assert status('viewer-token') == 'deny'
+    assert status('other-token') == 'allow'
+    assert status('owner-token') == 'allow'
     assert c.put('/api/apps/trip/routes/dev', json={'port': 5173, 'viewers': True}, headers=bearer()).status_code == 200
-    assert status('viewer-token') == 200
+    assert status('viewer-token') == 'allow'
 
 
-def test_another_apps_page_cannot_use_a_members_cookie(hosted):
-    c, api = hosted
+def test_another_apps_page_cannot_use_a_members_cookie(edge):
+    c, api = edge
     host = 'trip.example.test'
     key = api.hosted_auth.new_session(host, 'viewer-token')
-    base = {'Host': host, 'Cookie': f'{SESSION}={key}'}
-    for name in ('sec-fetch-site', 'sec-fetch-mode'):
-        c.headers.pop(name)
     def status(**headers):
-        return c.get('/hello', headers={**base, **headers}).status_code
-    assert status(Origin='https://evil.example.test') == 403
-    assert status(Origin='https://evil--trip.example.test') == 403
-    assert status(Origin='https://trip.evil.example.test') == 403
-    assert status(Origin='http://trip.example.test') == 403
-    assert status(Origin='null') == 403
-    assert status(**{'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'script'}) == 403
-    assert status(**{'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'cors'}) == 403
+        fields = {name.lower().replace('-', '_'): value for name, value in headers.items()}
+        return edge_check(c, host=host, cookie=f'{SESSION}={key}', **fields).json()['action']
+    assert status(Origin='https://evil.example.test') == 'deny'
+    assert status(Origin='https://evil--trip.example.test') == 'deny'
+    assert status(Origin='https://trip.evil.example.test') == 'deny'
+    assert status(Origin='http://trip.example.test') == 'deny'
+    assert status(Origin='null') == 'deny'
+    assert status(**{'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'script'}) == 'deny'
+    assert status(**{'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'cors'}) == 'deny'
     framed = {'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'iframe'}
-    assert status(**framed, Referer='https://evil.example.test/') == 403
-    assert status(**framed) == 403
-    assert status(**framed, Referer='https://trip--api.example.test/') == 200
+    assert status(**framed, Referer='https://evil.example.test/') == 'deny'
+    assert status(**framed) == 'deny'
+    assert status(**framed, Referer='https://trip--api.example.test/') == 'allow'
     # Without Fetch Metadata, missing-context safe reads rely on response isolation.
-    assert status() == 200
-    assert status(Referer='https://evil.example.test/page') == 403
-    assert status(Referer='https://trip.example.test/page') == 200
+    assert status() == 'allow'
+    assert status(Referer='https://evil.example.test/page') == 'deny'
+    assert status(Referer='https://trip.example.test/page') == 'allow'
     # Same app, own services, same-origin requests and plain navigations work.
-    assert status(Origin='https://trip.example.test') == 200
-    assert status(Origin='https://trip--api.example.test') == 200
-    assert status(**{'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors'}) == 200
-    assert status(**{'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'navigate'}) == 200
-    assert status(**{'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate'}) == 200
+    assert status(Origin='https://trip.example.test') == 'allow'
+    assert status(Origin='https://trip--api.example.test') == 'allow'
+    assert status(**{'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors'}) == 'allow'
+    assert status(**{'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'navigate'}) == 'allow'
+    assert status(**{'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate'}) == 'allow'
     # Public routes carry no member identity, so they need no origin check.
     record = api.store.get('trip'); record['routes']['default']['public'] = True; api.store.put(record)
-    assert status(Origin='https://evil.example.test') == 200
+    assert status(Origin='https://evil.example.test') == 'allow'
 
 
 @pytest.mark.parametrize('method', ['POST', 'PUT', 'DELETE', 'PATCH'])
-def test_legacy_browser_fallback_never_authorizes_mutations(hosted, method):
-    c, api = hosted
-    for header in ('sec-fetch-site', 'sec-fetch-mode'):
-        c.headers.pop(header)
-    key = api.hosted_auth.new_session('trip.example.test', 'owner-token')
-    response = c.request(method, '/hello', headers={
-        'Host': 'trip.example.test', 'Cookie': f'{SESSION}={key}',
-        'X-Commons-Request-Method': 'GET',
-    })
-    assert response.status_code == 403
+def test_legacy_browser_fallback_never_authorizes_mutations(edge, method):
+    c, api = edge
+    key = api.hosted_auth.new_session(TRIP_HOST, 'owner-token')
+    assert edge_check(c, method=method, cookie=f'{SESSION}={key}').json()['status'] == 403
 
 
-def test_legacy_browser_fallback_requires_origin_for_websocket(hosted):
-    from starlette.websockets import WebSocketDisconnect
-
-    c, api = hosted
-    for header in ('sec-fetch-site', 'sec-fetch-mode'):
-        c.headers.pop(header)
-    key = api.hosted_auth.new_session('trip.example.test', 'owner-token')
-    headers = {'Host': 'trip.example.test', 'Cookie': f'{SESSION}={key}'}
-    with pytest.raises(WebSocketDisconnect) as error, c.websocket_connect('/socket', headers=headers):
-        pass
-    assert error.value.code == 1008
-
-
-def test_private_proxy_isolation(hosted):
-    c, api = hosted
-    host = 'trip.example.test'
-    key = api.hosted_auth.new_session(host, 'owner-token')
-    headers = {'Host': host, 'Cookie': f'{SESSION}={key}'}
-    private = c.get('/hello', headers=headers)
-    assert private.headers['cross-origin-resource-policy'] == 'same-origin'
-    assert private.headers['cache-control'] == 'private, no-store'
-    assert "frame-ancestors 'self'" in private.headers.get_list('content-security-policy')
-    record = api.store.get('trip'); record['routes']['default']['public'] = True; api.store.put(record)
-    assert 'cross-origin-resource-policy' not in c.get('/hello', headers=headers).headers
+def test_legacy_browser_fallback_requires_origin_for_websocket(edge):
+    c, api = edge
+    key = api.hosted_auth.new_session(TRIP_HOST, 'owner-token')
+    assert edge_check(c, upgrade='websocket', cookie=f'{SESSION}={key}').json()['status'] == 403
 
 
 EDGE_SECRET = 'e' * 64
 EDGE_PATH = '/api/internal/edge/authorize'
 TRIP_HOST = 'trip.example.test'
+
+
+def relay_headers(host=TRIP_HOST):
+    return {'X-Commons-Edge-Host': host, 'X-Commons-Edge-Auth': EDGE_SECRET}
 
 
 @pytest.fixture
@@ -673,7 +631,7 @@ def test_edge_relay_requires_trusted_app_host(edge):
     trusted = {**headers, 'X-Commons-Edge-Auth': EDGE_SECRET}
     for bad_host in ('unknown.example.test', 'apps.example.test', 'trip.example.test:443'):
         assert c.get('/_commons/login', headers={**trusted, 'X-Commons-Edge-Host': bad_host}).status_code == 400
-    assert c.get('/_commons/login', headers={**trusted, 'Host': TRIP_HOST}).status_code == 400
+    assert c.get('/_commons/login', headers={**trusted, 'Host': TRIP_HOST}).status_code == 404
     duplicate = [*trusted.items(), ('X-Commons-Edge-Host', TRIP_HOST)]
     assert c.get('/_commons/login', headers=duplicate).status_code == 400
 
@@ -713,11 +671,12 @@ def test_edge_relay_completes_host_bound_ticket_and_logout(edge):
     assert edge_check(c, cookie=session_cookie).json()['action'] == 'redirect'
 
 
-def test_edge_blocks_maintenance_apps(edge):
+@pytest.mark.parametrize('maintenance', [{'status': 'maintenance'}, {'maintenance': True}])
+def test_edge_blocks_maintenance_apps(edge, maintenance):
     c, api = edge
     owner_cookie = f'{SESSION}={api.hosted_auth.new_session(TRIP_HOST, "owner-token")}'
     record = api.store.get('trip')
-    record['status'] = 'maintenance'
+    record.update(maintenance)
     api.store.put(record)
 
     private_res = edge_check(c, cookie=owner_cookie)

@@ -6,6 +6,8 @@ instructions below cover the shared pair; Crowdset's separate application is
 documented in [its deployment instructions](crowdset/README.md#hosted-test-configuration).
 Cozy Chat runs separately because the upstream Node service owns a persistent
 SQLite database and attachment volume. See [Chat deployment](../projects/chat/README.md#deployment).
+The [Apps control plane](apps/HOSTING.md) deploys separately in Coolify.
+Workout and the Apps edge ingress deploy as Cloudflare Workers.
 
 Dice remains available at `/dice`. The existing `jasonkeung.com/dice` deployment
 remains separate during migration.

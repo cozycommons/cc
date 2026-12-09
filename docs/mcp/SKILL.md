@@ -19,13 +19,11 @@ the user to reconnect the connector. `disable_project` hides a project's tools
 and keeps its data. Trips, Floor Planner, Beli, Resy, Partiful and ESPN are on this connector; other
 projects may direct you elsewhere. Use `whoami` to check the signed-in identity.
 
-## Apps
+## Workout
 
-Use `list_apps` to find the app, then submit changes with `ask_app` and a unique
-`idempotency_key`. Retry after a connection error with the same instruction and
-key. Use `app_status` to follow the request ID. Submissions require contributor
-access and `commons:edit`. Only contributors and owners receive request history.
-See the [Apps Steward contract](../apps/MCP.md) for all five tools.
+Enable the Workout project to read and manage activities, exercises, and active
+sessions. Workout tools use the caller's Commons identity to reach their
+account at `workout.cozycommons.dev`.
 
 ## Arcade (verified admins)
 
