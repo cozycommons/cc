@@ -57,6 +57,7 @@ def client(tmp_path, monkeypatch):
         )
     )
     monkeypatch.setenv("APPS_RUNTIME", "docker")
+    monkeypatch.setenv("APPS_EDGE_MANIFEST", "")
     monkeypatch.setenv("APPS_USERS", str(users))
     monkeypatch.setenv("APPS_CREATORS", "owner")
     monkeypatch.setenv("APPS_STATE", str(tmp_path))

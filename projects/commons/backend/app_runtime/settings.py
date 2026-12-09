@@ -1,6 +1,7 @@
 """Explicit hosted settings; local defaults remain loopback-only."""
 import os
 import re
+from pathlib import Path
 from uuid import UUID
 from dataclasses import dataclass
 
@@ -17,6 +18,7 @@ class Settings:
     caller_secret: str = ''
     runtime: str = 'mock'
     edge_auth_secret: str = ''
+    edge_manifest: Path | None = None
 
     @classmethod
     def load(cls):
@@ -24,8 +26,15 @@ class Settings:
         runtime = os.environ.get('APPS_RUNTIME', 'boat' if mode == 'hosted' else 'mock')
         if runtime not in {'boat', 'mock'} and not (mode == 'local' and runtime == 'docker'):
             raise ValueError('APPS_RUNTIME must be boat or mock (legacy Docker is local only)')
+        configured_manifest = os.environ.get('APPS_EDGE_MANIFEST')
+        default_manifest = Path('/app/edge_apps.json')
+        edge_manifest = None
+        if configured_manifest:
+            edge_manifest = Path(configured_manifest)
+        elif configured_manifest is None and default_manifest.exists():
+            edge_manifest = default_manifest
         if mode == 'local':
-            return cls(runtime=runtime)
+            return cls(runtime=runtime, edge_manifest=edge_manifest)
         if mode != 'hosted':
             raise ValueError('APPS_MODE must be local or hosted')
         domain = os.environ.get('APPS_DOMAIN', '')
@@ -48,7 +57,7 @@ class Settings:
             raise ValueError('APPS_MANAGER_CALLER_SECRET must be a random secret of at least 32 characters')
         return cls(True, domain, 'cc-apps-hosted-', supabase_url=url, publishable_key=key,
                    mcp_client_id=client_id, caller_secret=caller, runtime=runtime,
-                   edge_auth_secret=os.environ.get('APPS_EDGE_AUTH_SECRET', ''))
+                   edge_auth_secret=os.environ.get('APPS_EDGE_AUTH_SECRET', ''), edge_manifest=edge_manifest)
 
     @property
     def portal(self):

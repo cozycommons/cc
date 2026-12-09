@@ -79,6 +79,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
         self.assertFalse(ci.select(["projects/commons/backend/bikes/wait.py"], TEST_FILES)["apps"])
 
+    def test_edge_manifest_selects_manager_and_edge_jobs(self):
+        plan = ci.select(["infra/apps/edge/apps.json"], TEST_FILES)
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps", "app-edge"])
+
     def test_worker_and_client_paths_select_only_their_own_jobs(self):
         for path, job in [
             ("projects/workout/src/worker.ts", "workout"),

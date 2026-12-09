@@ -93,6 +93,7 @@ def select(paths, test_files):
             workout = True
         elif path.startswith("infra/apps/edge/"):
             app_edge = True
+            apps |= path == "infra/apps/edge/apps.json"
         elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/")):
             clients = True
         elif path.startswith("infra/apps/") or path == "scripts/apps-dev.sh":

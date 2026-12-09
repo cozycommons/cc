@@ -6,10 +6,15 @@ app registry, published-route visibility, membership, and host-bound sessions.
 See [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md)
 for when and how to add a new Cozy App behind this ingress.
 
-Each app needs one Service Binding in `wrangler.jsonc` and one exact hostname
-entry in `src/index.ts`. Before enabling the corresponding exact Cloudflare
-route, publish the hostname in the manager registry and ensure the destination
-Worker has no public routes, workers.dev URL, or preview URLs.
+Declare each app in [`apps.json`](apps.json) and add a matching service binding
+and `custom_domain: true` hostname route in [`wrangler.jsonc`](wrangler.jsonc).
+The app Worker must have no public routes, workers.dev URL, or preview URLs.
+Give its package `build:frontend` and `deploy:check` scripts. On merge to
+`main`, the [deployment workflow](../../../.github/workflows/deploy-workers.yml)
+deploys selected app Workers before the ingress Worker. Cloudflare provisions
+DNS and TLS for custom domains. Deploy `Cozy Commons Apps Pilot` in Coolify to
+register the app at `apps.cozycommons.dev` from the bundled manifest on startup.
+The registry preserves invited members when reconciling visibility.
 
 Set the same random `APPS_EDGE_AUTH_SECRET` on the hosted manager process and
 the edge Worker. Set the Worker copy from this directory using

@@ -7,7 +7,8 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 
-from app_runtime.core import hostname, proxy_config
+from app_runtime.core import Store, hostname, proxy_config
+from app_runtime.edge_apps import reconcile_edge_apps
 from app_runtime.hosted_auth import HostedAuth, LOGIN, SESSION
 from app_runtime.settings import Settings
 
@@ -18,7 +19,8 @@ CALLER = 'c' * 64
 
 
 @pytest.fixture
-def hosted(tmp_path, monkeypatch):
+def hosted_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPS_EDGE_MANIFEST", "")
     monkeypatch.delenv('APPS_EDGE_AUTH_SECRET', raising=False)
     for key, value in {'APPS_MODE': 'hosted', 'APPS_DOMAIN': 'example.test',
                        'APPS_SUPABASE_URL': 'https://project.supabase.co',
@@ -34,6 +36,13 @@ def hosted(tmp_path, monkeypatch):
     monkeypatch.setattr(api, 'reload_caddy', lambda config: None)
     monkeypatch.setattr(api.hosted_auth, 'user', lambda token: {'owner-token': OWNER, 'viewer-token': VIEWER, 'other-token': OTHER}.get(token))
     monkeypatch.setattr(api.hosted_auth, 'can_create', lambda token, user_id: token == 'owner-token' and user_id == OWNER)
+    yield api
+    sys.modules.pop('app_runtime.api', None)
+
+
+@pytest.fixture
+def hosted(hosted_api):
+    api = hosted_api
     # A current browser opening the app directly; tests override these to
     # model requests another page started.
     navigation = {'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate'}
@@ -45,7 +54,6 @@ def hosted(tmp_path, monkeypatch):
         record['routes']['default']['viewers'] = True
         api.store.put(record)
         yield c, api
-    sys.modules.pop('app_runtime.api', None)
 
 
 def bearer(token='owner-token'):
@@ -778,3 +786,102 @@ def test_edge_mcp_rechecks_route_policy_and_marks_only_the_verified_caller(edge)
     record['status'] = 'maintenance'
     api.store.put(record)
     assert edge_check(c, **credentials).status_code == 503
+
+def write_edge_manifest(path, *entries):
+    path.write_text(json.dumps({"apps": entries}))
+    return path
+
+
+def configure_edge_manifest(api, monkeypatch, path):
+    monkeypatch.setenv("APPS_EDGE_MANIFEST", str(path))
+    monkeypatch.setenv("APPS_EDGE_AUTH_SECRET", EDGE_SECRET)
+    settings = Settings.load()
+    monkeypatch.setattr(api, "settings", settings)
+    monkeypatch.setattr(api.hosted_auth, "settings", settings)
+
+
+@pytest.mark.parametrize("visibility", ["contributors", "members", "public"])
+def test_edge_manifest_registers_and_authorizes(hosted_api, tmp_path, monkeypatch, visibility):
+    api = hosted_api
+    path = write_edge_manifest(tmp_path / "manifest.json", {
+        "slug": "trip", "owner": OWNER, "visibility": visibility,
+    })
+    configure_edge_manifest(api, monkeypatch, path)
+    with TestClient(api.app, base_url="https://apps.example.test") as c:
+        record = api.store.get("trip")
+        assert record["owner"] == OWNER
+        assert record["members"] == {OWNER: "owner"}
+        assert record["runtime"] == "edge"
+        assert record["status"] == "running"
+        assert record["created_at"] <= record["updated_at"]
+        assert record["routes"] == {"default": {
+            "port": 443, "public": visibility == "public", "viewers": visibility != "contributors",
+        }}
+        if visibility == "public":
+            assert edge_check(c).json() == {
+                "action": "allow", "role": "public", "user_id": None, "public_route": True,
+            }
+        else:
+            assert edge_check(c).json()["action"] == "redirect"
+            session = api.hosted_auth.new_session(TRIP_HOST, "owner-token")
+            assert edge_check(c, cookie=f"{SESSION}={session}").json() == {
+                "action": "allow", "role": "owner", "user_id": OWNER, "public_route": False,
+            }
+
+
+def test_edge_manifest_updates_existing_app_with_steward(hosted_api, tmp_path, monkeypatch):
+    api = hosted_api
+    assert api.steward is not None
+    api.store.put({
+        "name": "trip", "owner": OWNER, "runtime": "edge", "status": "maintenance",
+        "members": {VIEWER: "viewer", OTHER: "contributor"},
+        "routes": {"default": {"port": 443, "public": True, "viewers": True}},
+        "created_at": 123,
+    })
+    path = write_edge_manifest(tmp_path / "manifest.json", {
+        "slug": "trip", "owner": OWNER, "visibility": "members",
+    })
+    configure_edge_manifest(api, monkeypatch, path)
+    with TestClient(api.app, base_url="https://apps.example.test") as c:
+        record = api.store.get("trip")
+        assert "sandbox_id" not in record
+        assert record["members"] == {OWNER: "owner", VIEWER: "viewer", OTHER: "contributor"}
+        assert record["routes"]["default"] == {"port": 443, "public": False, "viewers": True}
+        assert record["status"] == "running"
+        assert record["created_at"] == 123
+        assert c.get("/api/apps/trip/status", headers=bearer()).json()["status"] == "running"
+        assert edge_check(c).json()["action"] == "redirect"
+        session = api.hosted_auth.new_session(TRIP_HOST, "viewer-token")
+        assert edge_check(c, cookie=f"{SESSION}={session}").json() == {
+            "action": "allow", "role": "viewer", "user_id": VIEWER, "public_route": False,
+        }
+        reconcile_edge_apps(api.store, path)
+        assert api.store.get("trip") == record
+
+
+@pytest.mark.parametrize("entry", [
+    None,
+    {"slug": "apps"},
+    {"slug": "Not-A-Slug"},
+    {"owner": "not-a-uuid"},
+    {"visibility": "private"},
+    {"visibility": []},
+    {"slug": "trip"},
+])
+def test_edge_manifest_validates_all_entries_before_writing(tmp_path, entry):
+    store = Store(tmp_path / "registry.sqlite3")
+    valid = {"slug": "trip", "owner": OWNER, "visibility": "members"}
+    invalid = {**valid, "slug": "invalid", **entry} if entry is not None else None
+    manifest = write_edge_manifest(tmp_path / "manifest.json", valid, invalid)
+    with pytest.raises(ValueError, match="Invalid edge app manifest entry at index 1"):
+        reconcile_edge_apps(store, manifest)
+    assert store.all() == []
+
+
+def test_invalid_edge_manifest_prevents_hosted_startup(hosted_api, tmp_path, monkeypatch):
+    manifest = write_edge_manifest(tmp_path / "manifest.json", {"slug": "trip"})
+    configure_edge_manifest(hosted_api, monkeypatch, manifest)
+    with pytest.raises(ValueError, match="Invalid edge app manifest entry"):
+        with TestClient(hosted_api.app, base_url="https://apps.example.test"):
+            pytest.fail("Started with an invalid manifest")
+    assert hosted_api.store.all() == []

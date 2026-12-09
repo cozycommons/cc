@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
+import { parseConfigFileTextToJson } from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "./index";
+import { parseManifest } from "./manifest";
 
 const host = "workout.cozycommons.dev";
 const appUrl = `https://${host}`;
@@ -309,4 +313,27 @@ describe("MCP caller authorization", () => {
       expect(binding).toHaveBeenCalledOnce();
     },
   );
+});
+
+function readWrangler(url: URL) {
+  const { config, error } = parseConfigFileTextToJson(url.pathname, readFileSync(url, "utf8"));
+  expect(error).toBeUndefined();
+  return config;
+}
+
+it("matches every declared Cozy App to its private Worker, service binding and edge route", () => {
+  const manifest: unknown = JSON.parse(readFileSync(new URL("../apps.json", import.meta.url), "utf8"));
+  const apps = parseManifest(manifest);
+  const edge = readWrangler(new URL("../wrangler.jsonc", import.meta.url));
+  for (const app of apps) {
+    expect(edge.services).toContainEqual({ binding: app.binding, service: app.slug });
+    expect(edge.routes).toEqual(expect.arrayContaining([
+      expect.toSatisfy((route: { pattern: string; custom_domain?: boolean; zone_name?: string }) =>
+        (route.pattern === app.host && route.custom_domain === true) ||
+        (route.pattern === `${app.host}/*` && route.zone_name === "cozycommons.dev")
+      ),
+    ]));
+    expect(readWrangler(new URL(`../../../../${app.project_dir}/wrangler.jsonc`, import.meta.url)))
+      .toMatchObject({ name: app.slug, workers_dev: false, preview_urls: false });
+  }
 });

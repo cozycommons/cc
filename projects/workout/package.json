@@ -6,6 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "deploy:check": "npm run typecheck && npx vitest run && node --test frontend/src/workout/sessionModel.test.js && npm run test:interactions && npm run build:frontend",
     "build:frontend": "cd frontend && vite build",
     "build": "npm run build:frontend && wrangler deploy --dry-run",
     "dev": "npm run build:frontend && wrangler dev",

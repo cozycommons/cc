@@ -34,6 +34,7 @@ from .changes_page import render_changes_page
 from .portal_assets import router as portal_assets_router
 from .portal_content import landing_page, router as portal_content_router
 from .settings import Settings
+from .edge_apps import reconcile_edge_apps
 from request_validation import install as install_validation
 from .hosted_auth import HostedAuth, BROWSER_HEADERS, form_fields
 from .boat_client import BoatError, LocalMockBoatClient, RealBoatClient, PORT, wait_machine
@@ -96,10 +97,14 @@ def write_proxy_config():
 
 @asynccontextmanager
 async def lifespan(app):
+    if settings.edge_manifest is not None:
+        reconcile_edge_apps(store, settings.edge_manifest)
     if steward:
         raw_bindings = os.getenv("APPS_BOAT_BINDINGS", "").strip()
         bindings = json.loads(raw_bindings) if raw_bindings else {}
         for record in store.all():
+            if record.get("runtime") == "edge":
+                continue
             changed = False
             status = record["status"]
             binding = bindings.get(record["name"]) if isinstance(bindings, dict) else None
@@ -435,10 +440,11 @@ def ready(record):
 
 def public_record(record, who):
     status = record["status"]
-    if runtime and status in {"running", "stopped"}:
-        status = runtime.status(record["name"])
-    elif steward and not record.get("sandbox_id"):
-        status = "maintenance"
+    if record.get("runtime") != "edge":
+        if runtime and status in {"running", "stopped"}:
+            status = runtime.status(record["name"])
+        elif steward and not record.get("sandbox_id"):
+            status = "maintenance"
     return {
         "name": record["name"],
         "repository": record.get("repository"),
