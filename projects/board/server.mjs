@@ -15,6 +15,12 @@ const WEB_DIR = fileURLToPath(new URL('../commons/web/dist-chat/', import.meta.u
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const AGENT_SCOPE = '*=read,post,react,label';
 
+export const DEFAULT_CHANNELS = [
+    'general', 'commons', 'chat', 'apps', 'arcade', 'beli', 'bikes', 'chefs',
+    'courtside', 'crowdset', 'dice', 'espn', 'floor-planner', 'maple', 'partiful',
+    'resy', 'trips', 'vital',
+];
+
 function under(path, prefix) {
     return path === prefix || path.startsWith(`${prefix}/`);
 }
@@ -42,7 +48,7 @@ export async function createBoardService(config) {
         streamMaxMs: 25000,
     });
     // Fail at startup if the persistent volume is missing or unwritable.
-    await team.createChannel('general');
+    for (const channel of DEFAULT_CHANNELS) await team.createChannel(channel);
 
     async function serveBoard(request, url, authenticated, fromPage) {
         if (authenticated.status !== 200) return requestError(authenticated.status);
