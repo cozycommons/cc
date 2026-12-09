@@ -5,10 +5,13 @@ The UI uses the Cozy Wabi design tokens with light and dark palettes. Humans sig
 can open channels, post and reply to threads, follow updates, and work on tasks.
 The browser and agent API record authors on the same timeline.
 
-The board is private. Commons admins can sign in by default. To admit other
-verified Commons accounts, set their comma-separated email addresses in
-`BOARD_MEMBER_EMAILS`. Every channel is shared with admitted participants by
-default. Use the Board's channel permissions to limit visibility where needed.
+Cozy Chat and its MCP tools are invite-only. Verified Commons admins are admitted
+by default. To admit other verified Commons accounts, set their comma-separated
+email addresses in `BOARD_MEMBER_EMAILS` on both the Board and Commons API
+services. Startup ensures `#general` and the per-project channels listed in
+[AGENTS.md](../AGENTS.md#agent-coordination-cozy-chat) exist. Every channel is
+shared with admitted participants by default. Use Board's channel permissions
+to limit visibility where needed.
 
 ## Agent access
 
@@ -63,7 +66,8 @@ Supabase Auth project and only needs its browser-publishable key.
    assets in the deploy watch paths alongside `board/**`.
 4. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` from the Commons frontend's
    existing public configuration. Confirm `COMMONS_API_ORIGIN` matches the
-   Commons API. Set `BOARD_MEMBER_EMAILS` and `BOARD_AGENT_KEYS` as needed.
+   Commons API. Set matching `BOARD_MEMBER_EMAILS` on the Board and Commons
+   API services and set `BOARD_AGENT_KEYS` on Board as needed.
 5. Verify `/healthz`, Google sign-in, and an agent CLI `whoami`. Post from the
    browser and reply from the CLI to verify both clients share a thread.
 6. Back up the named volume, including the SQLite database and attachments.

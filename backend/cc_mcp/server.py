@@ -89,10 +89,18 @@ class ToolProvider:
     status: Callable[[Any, Any], dict] | None = None
     link: AccountLink | None = None
     legacy_scopes: Mapping[str, Access] = field(default_factory=dict)
+    can_access: Callable[[Any, Any], bool] | None = None
 
     @property
     def display_name(self):
         return self.title or self.name
+
+    def allows(self, client, user) -> bool:
+        return self.can_access is None or self.can_access(client, user)
+
+    def require_access(self, client, user) -> None:
+        if not self.allows(client, user):
+            raise ToolError(f"{self.display_name} is currently invite-only.")
 
 
 # One resolved user per request token: the middleware and the tool share it.
@@ -166,20 +174,21 @@ class ProjectAccessMiddleware(Middleware):
         self.context = context
         self.tools = tools
 
-    async def _states(self, access, providers):
-        user = await self.context.signed_in_user(access)
-        return await run_in_threadpool(
-            projects.project_states, self.context.service_client, user, providers, False
-        )
+    def _visible_projects(self, user):
+        client = self.context.service_client
+        providers = [p for p in self.context.providers if p.allows(client, user)]
+        states = projects.project_states(client, user, [p for p in providers if p.name != COMMONS], with_status=False)
+        return {p.name for p in providers if p.name == COMMONS or states[p.name]["enabled"]}
 
     async def on_list_tools(self, context, call_next):
         tools = await call_next(context)
-        visible = {COMMONS}
+        commons = self.context.provider(COMMONS)
+        visible = {COMMONS} if commons and commons.can_access is None else set()
         access = get_access_token()
         if access is not None:
             try:
-                states = await self._states(access, [p for p in self.context.providers if p.name != COMMONS])
-                visible |= {name for name, state in states.items() if state["enabled"]}
+                user = await self.context.signed_in_user(access)
+                visible |= await run_in_threadpool(self._visible_projects, user)
             except ToolError:
                 pass
 
@@ -200,8 +209,14 @@ class ProjectAccessMiddleware(Middleware):
             raise ToolError(f"Unknown tool {context.message.name!r}. Call list_projects to see available tools.")
         provider, level = entry
         access = check_access(get_access_token(), provider, level)
+        if provider.name == COMMONS and provider.can_access is None:
+            return await call_next(context)
+        client = self.context.service_client
+        user = await self.context.signed_in_user(access)
+        await run_in_threadpool(provider.require_access, client, user)
         if provider.name != COMMONS:
-            state = (await self._states(access, [provider]))[provider.name]
+            states = await run_in_threadpool(projects.project_states, client, user, [provider], with_status=False)
+            state = states[provider.name]
             if not state["enabled"]:
                 raise ToolError(
                     f"{provider.display_name} is not enabled; call enable_project('{provider.name}')."

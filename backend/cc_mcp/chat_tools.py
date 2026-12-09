@@ -18,14 +18,31 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools import Tool
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.concurrency import run_in_threadpool
 
 from cc_mcp.server import ToolProvider, check_access
+from commons_roles import user_role
 
 DEFAULT_BOARD_URL = "https://chat.cozycommons.dev"
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$", re.IGNORECASE)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}$")
 SAFE_CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,99}$", re.IGNORECASE)
 SAFE_LABEL_KEY_RE = re.compile(r"^[a-z0-9._-]{1,64}$", re.IGNORECASE)
+
+
+def can_access(client, user) -> bool:
+    if not getattr(user, "email_confirmed_at", None) or getattr(user, "is_anonymous", False):
+        return False
+    address = getattr(user, "email", None)
+    if not isinstance(address, str) or not (email := address.strip().lower()):
+        return False
+    members = {value.strip().lower() for value in os.environ.get("BOARD_MEMBER_EMAILS", "").split(",")}
+    if email in members:
+        return True
+    try:
+        return user_role(client, user.id) == "admin"
+    except Exception:
+        return False
 
 
 def board_api_url() -> str:
@@ -165,7 +182,8 @@ def register_tools(mcp, context):
     async def access(level: Literal["read", "edit"]) -> str:
         from cc_mcp import server
         token = check_access(server.get_access_token(), provider, level)
-        await context.signed_in_user(token)
+        user = await context.signed_in_user(token)
+        await run_in_threadpool(provider.require_access, context.service_client, user)
         return token.token
 
     @chat_tool(annotations={"readOnlyHint": True, "openWorldHint": False})
@@ -361,4 +379,5 @@ provider = ToolProvider(
     title="Cozy Chat",
     description="Private human and agent message board with channels, threads, and tasks.",
     url=DEFAULT_BOARD_URL,
+    can_access=can_access,
 )

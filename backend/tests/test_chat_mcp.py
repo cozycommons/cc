@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
@@ -16,21 +17,108 @@ from cc_mcp.server import EDIT_SCOPE, READ_SCOPE, build_server
 from tests.test_commons_agent_tools import Database
 
 
-def _make_server(monkeypatch, handler, *, scopes=(READ_SCOPE, EDIT_SCOPE), enabled=True):
-    db = Database()
-    db.settings[(db.user.id, "chat")] = {"user_id": db.user.id, "project_id": "chat", "enabled": enabled}
+@pytest.fixture
+def db(monkeypatch):
+    database = Database()
+    database.user.email_confirmed_at = "2026-01-01T00:00:00Z"
+    monkeypatch.setenv("BOARD_MEMBER_EMAILS", database.user.email)
+    return database
+
+
+def _make_server(monkeypatch, db, handler, *, enabled=False):
+    if enabled:
+        db.settings[(db.user.id, "chat")] = {"user_id": db.user.id, "project_id": "chat", "enabled": True}
     monkeypatch.setenv("CHAT_BOARD_URL", "https://chat.example.test")
     monkeypatch.setattr(
         "cc_mcp.chat_tools._make_client",
         lambda: httpx.AsyncClient(timeout=20.0, follow_redirects=False, transport=httpx.MockTransport(handler)),
     )
-    token = AccessToken(token="synthetic-supabase-jwt", client_id="claude", scopes=list(scopes))
+    token = AccessToken(token="synthetic-supabase-jwt", client_id="claude", scopes=[READ_SCOPE, EDIT_SCOPE])
     monkeypatch.setattr("cc_mcp.server.get_access_token", lambda: token)
     return build_server(db, (commons_provider, chat_provider))
 
 
 @pytest.mark.asyncio
-async def test_chat_read_and_write_tools_forward_token_and_profile(monkeypatch):
+@pytest.mark.parametrize("role", ["admin", "member"])
+async def test_verified_admin_or_invited_member_can_discover_enable_and_use_chat(monkeypatch, db, role):
+    if role == "admin":
+        monkeypatch.delenv("BOARD_MEMBER_EMAILS")
+    else:
+        monkeypatch.setenv("BOARD_MEMBER_EMAILS", "another@example.test,  SYNTHETIC@Example.Test ,")
+        db.user.email = " Synthetic@example.test "
+
+    def user_role(client, user_id):
+        assert client is db and user_id == db.user.id
+        return role
+
+    monkeypatch.setattr("cc_mcp.chat_tools.user_role", user_role)
+    mcp = _make_server(monkeypatch, db, lambda _: httpx.Response(200, json={"channels": []}))
+    async with Client(mcp) as client:
+        listing = (await client.call_tool("list_projects", {})).structured_content
+        chat = next(project for project in listing["projects"] if project["id"] == "chat")
+        assert chat["enabled"] is False
+        result = await client.call_tool("enable_project", {"project_id": "chat"})
+        assert result.structured_content["enabled"] is True
+        assert db.settings[(db.user.id, "chat")]["enabled"] is True
+        assert set(chat_provider.tools) <= {tool.name for tool in await client.list_tools()}
+        result = await client.call_tool("chat_list_channels", {})
+        assert result.structured_content == {"channels": []}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["uninvited", "unverified", "anonymous", "missing_email", "role_unavailable"])
+async def test_ineligible_user_cannot_discover_enable_or_use_chat(monkeypatch, db, reason):
+    if reason in {"uninvited", "role_unavailable"}:
+        monkeypatch.delenv("BOARD_MEMBER_EMAILS")
+    elif reason == "unverified":
+        del db.user.email_confirmed_at
+    elif reason == "anonymous":
+        db.user.is_anonymous = True
+    else:
+        db.user.email = " "
+
+    def user_role(_client, _user_id):
+        if reason == "role_unavailable":
+            raise HTTPException(503)
+        return "member" if reason == "uninvited" else "admin"
+
+    def unexpected_request(_request):
+        pytest.fail("A denied Chat tool made an outbound request")
+
+    monkeypatch.setattr("cc_mcp.chat_tools.user_role", user_role)
+    mcp = _make_server(monkeypatch, db, unexpected_request)
+    async with Client(mcp) as client:
+        listing = (await client.call_tool("list_projects", {})).structured_content
+        assert "chat" not in {project["id"] for project in listing["projects"]}
+        with pytest.raises(ToolError, match=r"Cozy Chat is currently invite-only\."):
+            await client.call_tool("enable_project", {"project_id": "chat"})
+        assert not db.settings
+
+        db.settings[(db.user.id, "chat")] = {"user_id": db.user.id, "project_id": "chat", "enabled": True}
+        assert not any(tool.name.startswith("chat_") for tool in await client.list_tools())
+        with pytest.raises(ToolError, match=r"Cozy Chat is currently invite-only\."):
+            await client.call_tool("chat_list_channels", {})
+        with pytest.raises(ToolError, match=r"Cozy Chat is currently invite-only\."):
+            await client.call_tool("chat_post_message", {"channel": "general", "text": "hello"})
+
+
+@pytest.mark.asyncio
+async def test_chat_tool_rechecks_admission_before_forwarding(monkeypatch, db):
+    monkeypatch.delenv("BOARD_MEMBER_EMAILS")
+    roles = iter(("admin", "member"))
+    monkeypatch.setattr("cc_mcp.chat_tools.user_role", lambda _client, _user_id: next(roles))
+
+    def unexpected_request(_request):
+        pytest.fail("A denied Chat tool made an outbound request")
+
+    mcp = _make_server(monkeypatch, db, unexpected_request, enabled=True)
+    async with Client(mcp) as client:
+        with pytest.raises(ToolError, match=r"Cozy Chat is currently invite-only\."):
+            await client.call_tool("chat_list_channels", {})
+
+
+@pytest.mark.asyncio
+async def test_chat_read_and_write_tools_forward_token_and_profile(monkeypatch, db):
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -50,7 +138,7 @@ async def test_chat_read_and_write_tools_forward_token_and_profile(monkeypatch):
             return httpx.Response(200, json={"ok": True})
         return httpx.Response(404, json={"error": {"message": "Not found"}})
 
-    mcp = _make_server(monkeypatch, handler)
+    mcp = _make_server(monkeypatch, db, handler, enabled=True)
     async with Client(mcp) as client:
         channels = await client.call_tool("chat_list_channels", {})
         assert channels.structured_content == {"channels": [{"path": "general"}], "next": None}
@@ -89,11 +177,11 @@ async def test_chat_read_and_write_tools_forward_token_and_profile(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_chat_validation_and_error_sanitization(monkeypatch):
+async def test_chat_validation_and_error_sanitization(monkeypatch, db):
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="internal secret stack trace https://internal-host")
 
-    mcp = _make_server(monkeypatch, handler)
+    mcp = _make_server(monkeypatch, db, handler, enabled=True)
     async with Client(mcp) as client:
         with pytest.raises(ToolError, match="exactly one of channel or reply_to"):
             await client.call_tool("chat_post_message", {"text": "missing target"})
@@ -112,8 +200,8 @@ async def test_chat_validation_and_error_sanitization(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_chat_rejects_non_https_board_url(monkeypatch):
-    mcp = _make_server(monkeypatch, lambda _r: httpx.Response(200, json={}))
+async def test_chat_rejects_non_https_board_url(monkeypatch, db):
+    mcp = _make_server(monkeypatch, db, lambda _: httpx.Response(200, json={}), enabled=True)
     monkeypatch.setenv("CHAT_BOARD_URL", "http://chat.example.test")
     async with Client(mcp) as client:
         with pytest.raises(ToolError, match="Cozy Chat is not configured"):
