@@ -162,3 +162,7 @@ destructive confirmations with `data-agent-confirm`.
   consumers, builds, deployment inputs, and CI selection.
 - [Correct](.agents/skills/correct/SKILL.md) turns recurring mistakes into
   enforced boundaries, lint rules, or regression tests.
+- [No comments](.agents/skills/no-comments/SKILL.md) audits a scoped diff for
+  redundant comments and unsafe suppressions.
+- [TypeScript best practices](.agents/skills/typescript-best-practices/SKILL.md)
+  applies when reading or editing TypeScript.

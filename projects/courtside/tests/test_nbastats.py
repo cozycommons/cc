@@ -296,7 +296,8 @@ def test_espn_success_records_heartbeat_when_another_source_fails(tmp_path, monk
     from espn import reads
     monkeypatch.setenv('COURTSIDE_DATA_DIR', str(tmp_path))
     fetch = Fetchers()
-    monkeypatch.setattr(reads, 'public_json', lambda url, endpoint: fetch.espn(url, endpoint))
+    monkeypatch.setattr(reads, 'public_json', fetch.espn)
+    monkeypatch.setattr(cli, 'fresh_public_json', fetch.espn)
 
     def timeout(*args):
         fetch.nba_calls.append(args[0])

@@ -1864,7 +1864,6 @@ def main():
             from . import pundits
             pundits.init(store.db)
             if args.pundits_command == "poll":
-                from datetime import timedelta
                 from . import pundit_watch
                 if args.jitter > 0 and pundit_watch.in_window(pundits.now_utc()):
                     import random

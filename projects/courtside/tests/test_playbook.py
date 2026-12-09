@@ -1,9 +1,11 @@
 """playbook-v1 on synthetic pools, activity and freezes: no ESPN, credentials or local data."""
 import json
 import sqlite3
+import sys
 from datetime import datetime, timedelta, timezone
 
-from courtside import playbook, saved_evidence
+from courtside import analytics_context, cli, minutes_trend, playbook, saved_evidence
+from courtside.storage import SQLiteStore
 
 T0 = datetime(2026, 11, 2, 18, tzinfo=timezone.utc)
 
@@ -189,3 +191,29 @@ def test_absence_signals_count_pushes_later_and_read_the_raw_comment():
     assert playbook.absence_signals(db, T0 + timedelta(hours=5)) == {7: {'rolled': 2, 'reevaluation_by': '2026-11-08',
                                                                         'detail': None, 'timeline_by': None}}
     assert playbook.absence_signals(db, T0 + timedelta(hours=1, minutes=30))[7]['rolled'] == 1     # As of then.
+
+
+def test_playbook_cli_uses_last_30_days_when_schedule_is_empty(monkeypatch, capsys):
+    store = SQLiteStore()
+    store.save_account({'id': 'a', 'season': 2027, 'league_id': 1, 'espn_s2': '', 'swid': ''})
+    minutes_trend.init(store)
+    playbook.init(store.db)
+    store.close()
+    monkeypatch.setattr(analytics_context, 'cached_schedule', lambda store, season: {})
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return T0
+
+    monkeypatch.setattr(cli, 'datetime', Clock)
+    starts = []
+
+    def rival_adds(db, account_id, season, team, start):
+        starts.append(start)
+        return []
+
+    monkeypatch.setattr(playbook, 'rival_adds', rival_adds)
+    monkeypatch.setattr(sys, 'argv', ['courtside', 'playbook', '--json'])
+    assert cli.main() == 0
+    assert starts == [T0 - timedelta(days=30)] * 2
+    assert 'form_rank' in json.loads(capsys.readouterr().out)

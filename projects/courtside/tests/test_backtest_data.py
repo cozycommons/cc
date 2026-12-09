@@ -15,7 +15,7 @@ def _entry(tag, asset_id, name, body):
             'browser_download_url': f'https://example.test/{tag}/{name}', 'sha256': hashlib.sha256(body).hexdigest()}
 
 
-def test_fetch_lays_out_files_for_clean_and_resumes(tmp_path):
+def test_fetch_lays_out_files_for_clean_and_resumes(tmp_path, archive_disk_space):
     files = [_entry('espn_nba_player_boxscores', 7, 'player_box_2026.parquet', BOX)]
     calls = []
     result = backtest_data.fetch(tmp_path, files, get=lambda url: calls.append(url) or BOX, pause=lambda s: None)
@@ -28,7 +28,7 @@ def test_fetch_lays_out_files_for_clean_and_resumes(tmp_path):
     assert len(calls) == 1
 
 
-def test_a_file_replaced_upstream_is_kept_flagged_and_changes_the_dataset_id(tmp_path):
+def test_a_file_replaced_upstream_is_kept_flagged_and_changes_the_dataset_id(tmp_path, archive_disk_space):
     files = [_entry('espn_nba_player_boxscores', 7, 'player_box_2026.parquet', BOX)]
     result = backtest_data.fetch(tmp_path, files, get=lambda url: NEW_BOX, pause=lambda s: None)
     assert result['drifted'] == ['player_box_2026.parquet']
@@ -37,7 +37,7 @@ def test_a_file_replaced_upstream_is_kept_flagged_and_changes_the_dataset_id(tmp
     assert json.loads(marker.read_text())['sha256'] == hashlib.sha256(NEW_BOX).hexdigest()
 
 
-def test_non_parquet_body_is_refused(tmp_path):
+def test_non_parquet_body_is_refused(tmp_path, archive_disk_space):
     files = [_entry('espn_nba_player_boxscores', 7, 'player_box_2026.parquet', BOX)]
     with pytest.raises(ValueError, match='not a parquet'):
         backtest_data.fetch(tmp_path, files, get=lambda url: b'<html>rate limited</html>', pause=lambda s: None)

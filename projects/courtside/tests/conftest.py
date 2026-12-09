@@ -1,6 +1,7 @@
 """Every test starts with isolated local state, including worker telemetry."""
 import os
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -62,3 +63,10 @@ def offline_player_notes(monkeypatch):
     """whatif's RotoWire notes stay offline; tests that need one stub player_notes.fetch."""
     from courtside import player_notes
     monkeypatch.setattr(player_notes, 'fetch', lambda pid: None)
+
+
+@pytest.fixture
+def archive_disk_space(monkeypatch):
+    from nbastats import archive
+
+    monkeypatch.setattr(archive.shutil, 'disk_usage', lambda path: SimpleNamespace(free=100 * archive.GIB))

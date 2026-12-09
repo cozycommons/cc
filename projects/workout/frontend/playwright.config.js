@@ -1,9 +1,18 @@
-import { existsSync } from 'node:fs';
+import { accessSync, constants } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
 
 const baseURL = 'http://127.0.0.1:5174';
-const systemChrome = '/usr/bin/google-chrome';
-const executablePath = process.env.CHROME_EXECUTABLE ?? (existsSync(systemChrome) ? systemChrome : undefined);
+function findSystemChrome() {
+  const path = '/usr/bin/google-chrome';
+  try {
+    accessSync(path, constants.X_OK);
+    return path;
+  } catch {
+    return undefined;
+  }
+}
+
+const executablePath = process.env.CHROME_EXECUTABLE ?? findSystemChrome();
 
 export default defineConfig({
   testDir: './tests/browser',
