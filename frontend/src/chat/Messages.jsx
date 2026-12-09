@@ -2,22 +2,27 @@ import React, { useRef, useState } from 'react';
 import { Bot, Check, Paperclip, Send, ThumbsUp, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {
-  Avatar, AvatarFallback, AvatarImage, Badge, Button, Checkbox, FieldError, FieldLabel, Textarea,
-} from './ui.jsx';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { Textarea } from '@/components/ui/textarea';
 import { boardRequest } from './board.js';
 
 const timestamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const markdownPlugins = [remarkGfm];
 const markdownComponents = {
   img: ({ src, alt }) => src ? <a href={src} rel="noreferrer">{alt || 'Image'}</a> : null,
 };
 
 export function ChatAvatar({ name, src, agent }) {
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toLocaleUpperCase();
-  return <Avatar aria-hidden="true" size="lg" className={agent ? 'chat-avatar--agent' : undefined}>
-    {src && <AvatarImage src={src} alt="" referrerPolicy="no-referrer" />}
-    <AvatarFallback>{initials}</AvatarFallback>
-  </Avatar>;
+  const [loadedSource, setLoadedSource] = useState(null);
+  return <span aria-hidden="true" className={`chat-avatar${agent ? ' chat-avatar--agent' : ''}`}>
+    {initials}
+    {src && <img key={src} src={src} alt="" referrerPolicy="no-referrer" hidden={src !== loadedSource}
+      onLoad={() => setLoadedSource(src)} onError={() => setLoadedSource(null)} />}
+  </span>;
 }
 
 function TaskBadge({ task }) {
@@ -73,17 +78,17 @@ export function Message({ message, replies, threadHref, onOpen, onEdit, onDelete
         {message.task && <TaskBadge task={message.task} />}
       </div>
       {message.deleted ? <p className="chat-muted">Message deleted.</p>
-        : <div className="chat-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
+        : <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
       {!!message.attachments?.length && !message.deleted && <div className="chat-attachments">
         {message.attachments.map(file => <Button key={file.id} variant="ghost" size="sm" onClick={() => download(file)}><Paperclip size={14} aria-hidden="true" />{file.name}</Button>)}
       </div>}
       {!message.deleted && <div className="chat-message__actions">
-        {threadHref && <Button variant="ghost" size="sm" asChild>
-          <a href={threadHref} onClick={event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-            event.preventDefault();
-            onOpen(event.currentTarget);
-          }}>{replies ? `${replies} ${replies === 1 ? 'reply' : 'replies'}` : 'Open thread'}</a>
+        {threadHref && <Button variant="ghost" size="sm" render={<a href={threadHref} />} onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          onOpen(event.currentTarget);
+        }}>
+          {replies ? `${replies} ${replies === 1 ? 'reply' : 'replies'}` : 'Open thread'}
         </Button>}
         <Button variant="ghost" size="sm" title={reacted ? 'Remove thumbs up' : 'React with thumbs up'} aria-label={reacted ? 'Remove thumbs up' : 'React with thumbs up'} aria-pressed={reacted} onClick={toggleReaction}>
           <ThumbsUp size={15} aria-hidden="true" />{stars.length || null}
@@ -104,7 +109,7 @@ export function Composer({ target, label, allowTasks, onPosted, profile }) {
   const id = useRef(null);
   const filePicker = useRef(null);
   const attachButton = useRef(null);
-  const taskId = React.useId();
+  const errorId = React.useId();
   const busy = useRef(false);
   const uploaded = useRef(new Map());
 
@@ -159,8 +164,8 @@ export function Composer({ target, label, allowTasks, onPosted, profile }) {
   }
 
   return <form className="chat-composer" onSubmit={submit}>
-    <Textarea rows={3} aria-label={label} name="message" placeholder={label + '…'} value={text}
-      onChange={event => changeText(event.target.value)} maxLength={10000} readOnly={pending} onKeyDown={event => {
+    <Textarea rows={3} aria-label={label} name="message" placeholder={label + '…'} value={text} aria-describedby={error ? errorId : undefined}
+      onValueChange={changeText} maxLength={10000} readOnly={pending} onKeyDown={event => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
           event.preventDefault();
           event.currentTarget.form.requestSubmit();
@@ -170,23 +175,25 @@ export function Composer({ target, label, allowTasks, onPosted, profile }) {
     {files.length > 0 && <ul className="chat-attachments" aria-label="Attachments">
       {files.map((file, index) => <li className="chat-file" key={index}>
         <span>{file.name}</span>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label={`Remove ${file.name}`} disabled={pending} onClick={() => {
+        <Button type="button" size="icon" className="size-7 p-0" variant="ghost" aria-label={`Remove ${file.name}`} disabled={pending} onClick={() => {
           changeFiles(files.filter((_, fileIndex) => index !== fileIndex));
           attachButton.current?.focus();
         }}><X aria-hidden="true" /></Button>
       </li>)}
     </ul>}
     <div className="chat-composer__toolbar">
-      <Button ref={attachButton} type="button" variant="ghost" size="icon" aria-label="Attach files" title="Attach files"
+      <Button ref={attachButton} type="button" variant="ghost" size="icon" className="size-9" aria-label="Attach files" title="Attach files"
         onClick={() => filePicker.current?.click()} disabled={pending}><Paperclip aria-hidden="true" /></Button>
-      {allowTasks && <FieldLabel htmlFor={taskId} className="chat-task-toggle">
-        <Checkbox id={taskId} checked={task} disabled={pending} onCheckedChange={checked => { id.current = null; setTask(checked === true); }} />
-        Post as task
-      </FieldLabel>}
+      {allowTasks && <Field>
+        <FieldLabel className="chat-task-toggle inline-flex items-center gap-2">
+          <Checkbox checked={task} disabled={pending} onCheckedChange={checked => { id.current = null; setTask(checked === true); }} />
+          Post as task
+        </FieldLabel>
+      </Field>}
       <Button type="submit" data-agent-confirm="Posts this message to Cozy Chat" disabled={pending || (!text.trim() && !files.length)}>
         <Send aria-hidden="true" />{pending ? 'Sending…' : target.re ? 'Reply' : 'Send'}
       </Button>
     </div>
-    {error && <FieldError>{error}</FieldError>}
+    {error && <p id={errorId} className="chat-error text-sm" role="alert">{error}</p>}
   </form>;
 }

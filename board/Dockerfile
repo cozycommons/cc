@@ -4,6 +4,9 @@ COPY --chmod=644 frontend/package.json frontend/package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY frontend/chat.html frontend/vite.chat.config.js frontend/postcss.config.js ./
 COPY frontend/src/chat ./src/chat
+COPY frontend/src/components/ui ./src/components/ui
+COPY frontend/src/lib ./src/lib
+COPY frontend/src/design/commons-theme.css frontend/src/design/shadcn-theme.css ./src/design/
 COPY design/cozy-wabi/tokens.css /build/design/cozy-wabi/
 RUN npm run build:chat
 

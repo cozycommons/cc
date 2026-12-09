@@ -63,7 +63,8 @@ def select(paths, test_files):
         elif path.startswith("board/"):
             board = True
         elif path.startswith("frontend/"):
-            if path.startswith("frontend/src/chat/") or path in {
+            if path.startswith(("frontend/src/chat/", "frontend/src/components/ui/", "frontend/src/lib/")) or path in {
+                "frontend/src/design/commons-theme.css", "frontend/src/design/shadcn-theme.css",
                 "frontend/package.json", "frontend/package-lock.json", "frontend/chat.html", "frontend/vite.chat.config.js",
                 "frontend/postcss.config.js",
             }:
