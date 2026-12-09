@@ -7,6 +7,14 @@
       "project_dir": "projects/workout",
       "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
       "visibility": "contributors"
+    },
+    {
+      "slug": "ping",
+      "host": "ping.cozycommons.dev",
+      "binding": "PING",
+      "project_dir": "projects/ping",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
     }
   ]
 }
