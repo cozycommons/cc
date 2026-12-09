@@ -24,10 +24,10 @@ if not dest.exists():
     dest.chmod(0o600)
 PY
     python3 -m venv .apps-dev/venv
-    .apps-dev/venv/bin/pip install --require-hashes --only-binary=:all: -r backend/app_runtime/requirements.txt
+    .apps-dev/venv/bin/pip install --require-hashes --only-binary=:all: -r projects/commons/backend/app_runtime/requirements.txt
     .apps-dev/venv/bin/pip download --require-hashes --only-binary=:all: --no-deps \
       --platform any --implementation py --abi none \
-      -r backend/app_runtime/tests/requirements.txt -d .apps-dev/wheels
+      -r projects/commons/backend/app_runtime/tests/requirements.txt -d .apps-dev/wheels
     docker compose --env-file /dev/null -f infra/apps/compose.yaml --profile build build
     ;;
   start)
@@ -64,7 +64,7 @@ PY
   cli|mcp|smoke)
     action="$1"
     shift
-    export PYTHONPATH="$ROOT/backend"
+    export PYTHONPATH="$ROOT/projects/commons/backend"
     export COMMONS_TOKEN
     COMMONS_TOKEN="$(.apps-dev/venv/bin/python -c 'import json,os; print(json.load(open(".apps-dev/users.json"))[os.environ.get("COMMONS_USER","owner")])')"
     case "$action" in

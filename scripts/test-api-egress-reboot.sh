@@ -20,7 +20,7 @@ export EGRESS_MODE=enforce EGRESS_SUPABASE_HOST=synthetic.supabase.co EGRESS_DB_
 printf '%s\n' 'EGRESS_SECRET_SENTINEL=synthetic-$literal-only' > "$API_RUNTIME_FILE"
 chmod 755 "$work"
 chmod 644 "$API_RUNTIME_FILE"
-files=(--project-directory "$ROOT" -p "$project" -f "$ROOT/deploy/api-egress/compose.yaml" -f "$ROOT/deploy/api-egress/test.compose.yaml")
+files=(--project-directory "$ROOT" -p "$project" -f "$ROOT/infra/api-egress/compose.yaml" -f "$ROOT/infra/api-egress/test.compose.yaml")
 cleanup() {
   docker logs "$daemon" > "$work/daemon.log" 2>&1 || true
   docker rm -fv "$daemon" >/dev/null 2>&1 || true

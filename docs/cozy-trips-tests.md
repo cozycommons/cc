@@ -162,7 +162,7 @@ the UI uses the fewest-payments wording only for `fewest`.
 
 Local evidence (CPython 3.12, Node 22):
 
-- New `backend/tests/test_trips_settlement.py`: **208 passed**. An independent
+- New `projects/commons/backend/tests/test_trips_settlement.py`: **208 passed**. An independent
   brute-force debtor/creditor payment-search oracle agrees on **700 random
   cases** (100 seeds, each size 2–8) and **100 shuffled zero-sum subgroup cases**.
   Checks cover conservation, minimum money moved, debtor/creditor direction,
@@ -171,12 +171,12 @@ Local evidence (CPython 3.12, Node 22):
   subset, many tied partitions, powers of two) took **at most 41.2 ms across nine
   samples**. The timing guard requires the fastest of three samples per shape
   below 200 ms to tolerate unrelated CI scheduling pauses.
-- `cd backend && PYTHONPATH=. /path/to/existing/backend/.venv/bin/python -m pytest tests -q`:
+- `cd projects/commons/backend && PYTHONPATH=. /path/to/existing/backend/.venv/bin/python -m pytest tests -q`:
   **956 passed, 47 skipped**. Existing database/Auth integration cases remain
   gated by their opt-in isolated-test configuration; no services were started.
-- `cd frontend && mise exec node@22 -- npx vitest run src/trips`: **94 passed**
+- `cd projects/commons/web && mise exec node@22 -- npx vitest run src/trips`: **94 passed**
   across 14 files, including exact, greedy and missing-field settlement copy.
-- `cd frontend && mise exec node@22 -- npm run lint`: **passed**, zero errors
+- `cd projects/commons/web && mise exec node@22 -- npm run lint`: **passed**, zero errors
   or warnings. `git diff --check` passed.
 
 The shared preview checkout/services, hosted data and production were untouched.
@@ -486,7 +486,7 @@ preview's Supabase remains on 55321/55322. Other projects' services are intact.
 Reproduction for the real Supabase check (after the documented local setup):
 
 ```bash
-TRIPS_INTEGRATION=1 PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests/test_trips.py backend/tests/test_trips_import.py backend/tests/test_trips_profiles.py backend/tests/test_trips_runtime.py -q
+TRIPS_INTEGRATION=1 PYTHONPATH=projects/commons/backend projects/commons/backend/.venv/bin/python -m pytest projects/commons/backend/tests/test_trips.py projects/commons/backend/tests/test_trips_import.py projects/commons/backend/tests/test_trips_profiles.py projects/commons/backend/tests/test_trips_runtime.py -q
 ```
 
 The full backend run requires the repository's allowlisted disposable DB and

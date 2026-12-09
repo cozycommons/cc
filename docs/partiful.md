@@ -2,39 +2,39 @@
 
 Read-only Partiful event access, multi-tenant: every friend onboards with
 their own phone number (Firebase SMS OTP) and reads their own hosted, RSVP'd,
-and invited events. Code: `backend/partiful/`. Routes: `/partiful/*`.
+and invited events. Code: `projects/commons/backend/partiful/`. Routes: `/partiful/*`.
 MCP: `/partiful/mcp`.
 
 Partiful has no public API; this integration uses the reverse-engineered
 Firebase Cloud Functions (`POST https://api.partiful.com/<functionName>`),
-documented in `backend/partiful/partiful_client.py`. If Partiful changes its
+documented in `projects/commons/backend/partiful/partiful_client.py`. If Partiful changes its
 API, the client is the only file that needs updating.
 
 ## Architecture
 
-- `backend/partiful/partiful_client.py` — Partiful API client. One instance =
+- `projects/commons/backend/partiful/partiful_client.py` — Partiful API client. One instance =
   one Partiful account; a short-lived JWT is minted per instance from the
   stored Firebase refresh token (rotated tokens persist back to the account
   row), with one refresh-and-retry on 401/403. 250ms request pacing.
-- `backend/partiful/logic.py` — event assembly across scopes
+- `projects/commons/backend/partiful/logic.py` — event assembly across scopes
   (`all | hosted | rsvps | invited`), date-range filtering, dedupe. Pure
   functions over a `PartifulClient`; no framework code.
-- `backend/partiful/accounts.py` — account store. Firebase refresh tokens
+- `projects/commons/backend/partiful/accounts.py` — account store. Firebase refresh tokens
   encrypted at rest with Fernet (`PARTIFUL_CREDENTIALS_KEY`); API tokens
   stored as sha256 hashes.
-- `backend/partiful/routes.py` — FastAPI router (`/partiful/onboard/start`,
+- `projects/commons/backend/partiful/routes.py` — FastAPI router (`/partiful/onboard/start`,
   `/partiful/onboard/verify`, `/partiful/me`, `/partiful/events`,
   `/partiful/events/{event_id}`).
-- `backend/partiful/mcp_server.py` — MCP tools (`list_events`, `get_event`)
+- `projects/commons/backend/partiful/mcp_server.py` — MCP tools (`list_events`, `get_event`)
   mounted at `/partiful/mcp`. Tools take the caller's personal API token, so
   one server serves every user.
-- `backend/partiful/agent_tools.py` — the same reads on the shared Cozy
+- `projects/commons/backend/partiful/agent_tools.py` — the same reads on the shared Cozy
   Commons connector at `/mcp` (`get_partiful_events`), with the account resolved
   from the signed-in Commons user once they connect Partiful at
   https://cozycommons.dev/account#partiful (migration
   `0019_beli_partiful_account_owner.sql`). See
   [docs/mcp/README.md](mcp/README.md#partiful).
-- `backend/migrations/0003_beli_partiful_accounts.sql` — the
+- `projects/commons/backend/migrations/0003_beli_partiful_accounts.sql` — the
   `partiful_accounts` table (registered in the shared app-schema "beli"
   family in `migration_runner.py`; contract version bumped to 3).
 

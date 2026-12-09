@@ -10,7 +10,7 @@ re-enable switch.
 
 ## How it works
 
-`backend/espn/scheduler.py`, invoked as `python -m espn.scheduler`
+`projects/commons/backend/espn/scheduler.py`, invoked as `python -m espn.scheduler`
 in the backend container:
 
 - **Hourly tick, all due-logic in code.** Two slots a day,
@@ -57,7 +57,7 @@ in the backend container:
 ## Coolify setup (one-time)
 
 On the **production backend application** (the one built from
-`backend/Dockerfile`):
+`projects/commons/backend/Dockerfile`):
 
 1. Open **Scheduled Tasks** → **Create**.
 2. **Name:** `espn-lineup-scheduler`

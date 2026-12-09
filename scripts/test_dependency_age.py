@@ -94,7 +94,7 @@ class CooldownTests(unittest.TestCase):
             age.check_python(path)
 
     def test_npm_change_selection(self):
-        for paths, expected in [('docs/readme.md\n', False), ('frontend/package-lock.json\n', True),
+        for paths, expected in [('docs/readme.md\n', False), ('projects/commons/web/package-lock.json\n', True),
                                 ('dependency-age-exceptions.json\n', True), ('package-lock.json\n', True)]:
             with patch.object(age.subprocess, 'check_output', return_value=paths):
                 self.assertEqual(age.npm_changed('base'), expected)

@@ -27,9 +27,9 @@ install_dependencies() {
   cd "$repo_dir"
   resolve_npm
   "${npm_command[@]}" ci
-  cd "$repo_dir/frontend"
+  cd "$repo_dir/projects/commons/web"
   "${npm_command[@]}" ci
-  "$repo_dir/backend/start-local-python.sh" --setup-only
+  "$repo_dir/projects/commons/backend/start-local-python.sh" --setup-only
 }
 
 show_doctor() {
@@ -88,7 +88,7 @@ show_doctor() {
 
 run_verification() {
   resolve_npm
-  cd "$repo_dir/frontend"
+  cd "$repo_dir/projects/commons/web"
   "${npm_command[@]}" test -- --run
   "${npm_command[@]}" run lint
   "${npm_command[@]}" run build:check
@@ -96,10 +96,10 @@ run_verification() {
   "$repo_dir/scripts/check-dice-migration-contract.sh"
   "$repo_dir/scripts/check-floor-planner-migration-contract.sh"
   "$repo_dir/scripts/check-cc-mcp-migration-contract.sh"
-  bash -n "$repo_dir"/scripts/*.sh "$repo_dir"/backend/*.sh
-  if [[ -x "$repo_dir/backend/.venv/bin/python" ]]; then
-    PYTHONPATH="$repo_dir/backend" \
-      "$repo_dir/backend/.venv/bin/python" -m pytest "$repo_dir/backend/tests" -q
+  bash -n "$repo_dir"/scripts/*.sh "$repo_dir"/projects/commons/backend/*.sh
+  if [[ -x "$repo_dir/projects/commons/backend/.venv/bin/python" ]]; then
+    PYTHONPATH="$repo_dir/projects/commons/backend" \
+      "$repo_dir/projects/commons/backend/.venv/bin/python" -m pytest "$repo_dir/projects/commons/backend/tests" -q
   else
     printf 'Backend virtualenv is missing. Run scripts/dice-dev.sh install first.\n' >&2
     return 1
@@ -125,7 +125,7 @@ resolve_npm() {
 }
 
 require_local_supabase() {
-  if ! "${supabase_command[@]}" status --workdir "$repo_dir" >/dev/null 2>&1; then
+  if ! "${supabase_command[@]}" status >/dev/null 2>&1; then
     printf 'Local Supabase is not running. Run scripts/dice-dev.sh setup first.\n' >&2
     exit 1
   fi
@@ -186,7 +186,7 @@ show_status() {
   local failed=false
   local backend_port="${DICE_BACKEND_PORT:-8000}"
   local frontend_port="${DICE_FRONTEND_PORT:-8080}"
-  if "${supabase_command[@]}" status --workdir "$repo_dir" >/dev/null 2>&1; then
+  if "${supabase_command[@]}" status >/dev/null 2>&1; then
     printf 'Supabase: ready\n'
   else
     printf 'Supabase: stopped\n'
@@ -225,7 +225,7 @@ EOF
     exit 1
   fi
 
-  cd "$repo_dir/frontend"
+  cd "$repo_dir/projects/commons/web"
   resolve_npm
   if [[ ! -d node_modules ]]; then
     "${npm_command[@]}" ci
@@ -270,7 +270,7 @@ case "${1:-}" in
     show_status
     ;;
   stop)
-    exec "${supabase_command[@]}" stop --workdir "$repo_dir"
+    exec "${supabase_command[@]}" stop
     ;;
   production)
     run_production

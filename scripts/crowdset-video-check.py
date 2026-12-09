@@ -10,7 +10,7 @@ import tempfile
 import time
 import wave
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'projects/commons/backend'))
 import imageio_ffmpeg
 from crowdset import video
 from crowdset.limits import Limits

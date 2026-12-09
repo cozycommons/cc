@@ -17,7 +17,7 @@ cleanup_test_database() {
 }
 
 run_source_checks() {
-  local backend_python="${BACKEND_VENV_DIR:-$repo_dir/backend/.venv}/bin/python"
+  local backend_python="${BACKEND_VENV_DIR:-$repo_dir/projects/commons/backend/.venv}/bin/python"
   if [[ ! -x "$backend_python" ]]; then
     printf 'Backend Python is missing: %s\nRun scripts/dice-dev.sh setup first, or set BACKEND_VENV_DIR to an absolute prepared virtualenv.\n' "$backend_python" >&2
     return 1
@@ -29,7 +29,7 @@ run_source_checks() {
   unset DB_URL DICE_TEST_DATABASE
   local supabase_env local_db_url='' bootstrap_output backend_output frontend_output
   local test_db_name="dummi_regression_${UID}_$$"
-  if supabase_env="$("$repo_dir/scripts/dice-supabase.sh" status --workdir "$repo_dir" -o env 2>/dev/null)"; then
+  if supabase_env="$("$repo_dir/scripts/dice-supabase.sh" status -o env 2>/dev/null)"; then
     local_db_url="$(sed -n 's/^DB_URL="\(.*\)"$/\1/p' <<<"$supabase_env")"
     if [[ "$local_db_url" == 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' ]]; then
       psql "$local_db_url" --no-psqlrc --set ON_ERROR_STOP=1 \
@@ -52,12 +52,12 @@ run_source_checks() {
   fi
 
   bash "$repo_dir/scripts/check-dice-migration-contract.sh"
-  if ! backend_output="$("$backend_python" -m pytest "$repo_dir"/backend/tests/test_dice*.py -q 2>&1)"; then
+  if ! backend_output="$("$backend_python" -m pytest "$repo_dir"/projects/commons/backend/tests/test_dice*.py -q 2>&1)"; then
     printf '%s\n' "$backend_output" >&2
     return 1
   fi
   printf 'Backend: %s\n' "$(printf '%s\n' "$backend_output" | tail -1)"
-  if ! frontend_output="$(npm --prefix "$repo_dir/frontend" test -- --run \
+  if ! frontend_output="$(npm --prefix "$repo_dir/projects/commons/web" test -- --run \
       src/dice sandboxConfig.test.js src/runtimeConfig.test.js --reporter=dot 2>&1)"; then
     printf '%s\n' "$frontend_output" >&2
     return 1

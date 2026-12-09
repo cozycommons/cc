@@ -9,7 +9,7 @@ import hashlib
 import os
 from pathlib import Path
 inputs = ('.github/images/crowdset-tests.Dockerfile',
-          'backend/requirements-crowdset.txt', 'backend/crowdset/tests/requirements.txt')
+          'projects/commons/backend/requirements-crowdset.txt', 'projects/commons/backend/crowdset/tests/requirements.txt')
 digest = hashlib.sha256(os.environ['CROWDSET_CI_PLATFORM'].encode() + b'\0')
 for name in inputs:
     digest.update(name.encode() + b'\0' + Path(name).read_bytes() + b'\0')
@@ -56,7 +56,7 @@ print(f"Media test temp directory: {root}; free: {free / 1024 ** 3:.1f} GiB")
 if free < 16 * 1024 ** 3:
     raise SystemExit("Media tests require at least 16 GiB free on their temp filesystem")
 PYTHON
-        python -m pytest backend/crowdset/tests -q -n 2 --dist=worksteal \
+        python -m pytest projects/commons/backend/crowdset/tests -q -n 2 --dist=worksteal \
           --max-worker-restart=0 --durations=15 -p no:cacheprovider --basetemp="$TMPDIR/pytest"
       '
     ;;

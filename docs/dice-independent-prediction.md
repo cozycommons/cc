@@ -15,7 +15,7 @@ player state:
 Appending a future game cannot change earlier rows. Duplicate games, duplicate
 players, incomplete teams, and mixed dataset versions fail closed.
 
-Run the read-only production evaluation from `backend/`:
+Run the read-only production evaluation from `projects/commons/backend/`:
 
 ```bash
 PYTHONPATH=. SUPABASE_URL=... SUPABASE_ANON_KEY=... \

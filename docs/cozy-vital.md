@@ -20,11 +20,11 @@ classes, so it runs higher than the number of people on the walls.
 | Route | Returns |
 | --- | --- |
 | `GET /vital/now` | `people`, `at` (New York time of the fetch) and `typical` for that weekday and hour. The count is cached 60 s per process; a failed fetch returns 503 and later requests fail fast for 30 s. |
-| `GET /vital/week` | The committed `backend/vital/week.json`: `hours[day][hour]` medians, Monday first, with `from`, `to` and `samples`. |
+| `GET /vital/week` | The committed `projects/commons/backend/vital/week.json`: `hours[day][hour]` medians, Monday first, with `from`, `to` and `samples`. |
 
 ## Recording
 
-`python -m vital.recorder` (run from `backend/`) polls that URL every minute (`--interval`)
+`python -m vital.recorder` (run from `projects/commons/backend/`) polls that URL every minute (`--interval`)
 and appends `recorded_at,people` (Unix seconds) to `occupancy.csv` under
 `~/.local/share/cozy-vital` (or `--out`, `COZY_VITAL_DATA`). It uses only the
 standard library. `--once` polls once, for cron. A failed poll prints a line and
@@ -37,7 +37,7 @@ the last 365 days (`--days`), then each day's busiest hour and its quietest open
 hour (the quietest hour with at least a tenth of the peak, so closed hours do not
 count).
 
-`--write` saves the medians to `backend/vital/week.json`, which `/vital/week`
+`--write` saves the medians to `projects/commons/backend/vital/week.json`, which `/vital/week`
 serves. Rebuild and commit it as recordings accumulate.
 
 `--scrape FILE` adds the community scrape at

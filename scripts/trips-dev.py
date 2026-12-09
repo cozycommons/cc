@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dedicated local Trips runtime. Run with backend/.venv/bin/python."""
+"""Dedicated local Trips runtime. Run with projects/commons/backend/.venv/bin/python."""
 import argparse
 import json
 import os
@@ -39,7 +39,7 @@ def local_settings():
 
 def prepare():
     (WORK / 'supabase').mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / 'supabase/trips-local.toml', WORK / 'supabase/config.toml')
+    shutil.copyfile(ROOT / 'infra/supabase/trips-local.toml', WORK / 'supabase/config.toml')
     network = subprocess.run(['docker', 'network', 'inspect', 'cozy-trips-local'],
                              capture_output=True, text=True)
     if network.returncode:
@@ -55,10 +55,10 @@ def prepare():
 
 def migrate_and_seed(settings):
     env = dict(os.environ, SUPABASE_DB_URL=settings['DB_URL'])
-    subprocess.run([sys.executable, str(ROOT / 'backend/migration_runner.py'), '--family', 'all'],
+    subprocess.run([sys.executable, str(ROOT / 'projects/commons/backend/migration_runner.py'), '--family', 'all'],
                    env=env, check=True)
     subprocess.run(['psql', settings['DB_URL'], '-X', '-v', 'ON_ERROR_STOP=1',
-                    '--single-transaction', '--file', str(ROOT / 'supabase/dice-local-table-grants.sql')],
+                    '--single-transaction', '--file', str(ROOT / 'infra/supabase/dice-local-table-grants.sql')],
                    check=True, stdout=subprocess.DEVNULL)
     from supabase import create_client
     admin = create_client(settings['API_URL'], settings['SERVICE_ROLE_KEY'])
@@ -88,7 +88,7 @@ def run(settings, built=False):
                VITE_SUPABASE_ANON_KEY=settings.get('PUBLISHABLE_KEY') or settings['ANON_KEY'])
     if built:
         # Normal production bundle, local data: no synthetic login controls.
-        subprocess.run(['npm', 'run', 'build:check'], cwd=ROOT / 'frontend', env=env, check=True)
+        subprocess.run(['npm', 'run', 'build:check'], cwd=ROOT / 'projects/commons/web', env=env, check=True)
     children = []
     def stop(*_):
         for child in children:
@@ -99,12 +99,12 @@ def run(settings, built=False):
     try:
         children.append(subprocess.Popen([sys.executable, '-m', 'uvicorn', 'trips.local:app',
                                           '--host', '127.0.0.1', '--port', '8011', '--no-proxy-headers'],
-                                         cwd=ROOT / 'backend', env=env))
+                                         cwd=ROOT / 'projects/commons/backend', env=env))
         frontend = (['npm', 'exec', 'vite', '--', 'preview', '--mode', 'development',
                      '--config', 'vite.trips.config.js', '--host', '127.0.0.1', '--port', '8815', '--strictPort']
                     if built else ['npm', 'run', 'dev', '--', '--config', 'vite.trips.config.js'])
         children.append(subprocess.Popen(frontend,
-                                         cwd=ROOT / 'frontend', env=env))
+                                         cwd=ROOT / 'projects/commons/web', env=env))
         print('Cozy Trips: http://localhost:8815/trips (local data; '
               + ('production bundle)' if built else 'synthetic login controls)'), flush=True)
         while all(child.poll() is None for child in children):

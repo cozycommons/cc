@@ -7,8 +7,8 @@ references. No Supabase or Crowdset dependency is required.
 
 ## Declare a job
 
-Copy `backend/compute/example.py` to your project's package, for example
-`backend/documents/compute_jobs.py`. Export a `JOBS` list:
+Copy `projects/commons/backend/compute/example.py` to your project's package, for example
+`projects/commons/backend/documents/compute_jobs.py`. Export a `JOBS` list:
 
 ```python
 from pydantic import BaseModel
@@ -45,7 +45,7 @@ only its installed job types, so an old worker leaves newer jobs queued.
 ## Run a local example
 
 From the repository root, create an environment and install
-`backend/requirements-compute.txt`. In two terminals with that environment active:
+`projects/commons/backend/requirements-compute.txt`. In two terminals with that environment active:
 
 ```sh
 export PYTHONPATH="$PWD/backend"
@@ -116,7 +116,7 @@ claim and finish jobs but cannot submit. Use HTTPS outside loopback.
 ## Crowdset and deployment
 
 Crowdset uses the shared runner through an adapter and declares its resources in
-`backend/crowdset/compute_jobs.py`:
+`projects/commons/backend/crowdset/compute_jobs.py`:
 
 | Workload | CPU | RAM | GPU |
 | --- | --- | --- | --- |
@@ -151,7 +151,7 @@ worker; if the API has not upgraded, the worker waits without taking an unchecke
 claim. The original claim operation remains available for older workers during
 rollout.
 
-`backend/compute/Dockerfile` builds the independent API image; persist `/data`, set
+`projects/commons/backend/compute/Dockerfile` builds the independent API image; persist `/data`, set
 the registry/token environment variables, and route HTTPS to port 8011. It copies
 backend source but installs only compute dependencies; add project-specific
 packages to your derived image if declarations need them. The same image can run
@@ -161,7 +161,7 @@ does not provision Coolify, deploy a service, or modify the PC's live configurat
 ## Validation
 
 ```sh
-PYTHONPATH=backend python -m pytest backend/compute/tests -q
+PYTHONPATH=projects/commons/backend python -m pytest projects/commons/backend/compute/tests -q
 ```
 
 Tests cover a second project's declaration, restart persistence, concurrent claims,

@@ -7,8 +7,8 @@ on:
       - .github/images/crowdset-tests.Dockerfile
       - .github/workflows/ci-images.yml
       - scripts/crowdset-ci-image.sh
-      - backend/requirements-crowdset.txt
-      - backend/crowdset/tests/requirements.txt
+      - projects/commons/backend/requirements-crowdset.txt
+      - projects/commons/backend/crowdset/tests/requirements.txt
   workflow_dispatch:
 
 permissions:

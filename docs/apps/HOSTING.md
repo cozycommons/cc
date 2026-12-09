@@ -28,7 +28,7 @@ the persistent state volume. The shared Commons backend contacts only
   App services must use safe read methods and their own CSRF protection for
   app-owned writes. Contributors are trusted with the app's code and data.
 - **Planned tightening:** Restrict flipping a service route to `public: true`
-  in `PUT /api/apps/{name}/routes/{service}` (`backend/app_runtime/api.py`) to
+  in `PUT /api/apps/{name}/routes/{service}` (`projects/commons/backend/app_runtime/api.py`) to
   the app `owner` only, while still allowing contributors to manage private and
   viewer routes.
 
@@ -381,7 +381,7 @@ handler was configured. Recheck these facts at rollout time.
    its existing workflow. Without the secret, Apps tools report that hosting is
    not configured. Set it on the backend before restarting a manager that
    requires it. The exact Apps
-   host is included in `deploy/api-egress/hosts.txt` for the egress topology;
+   host is included in `infra/api-egress/hosts.txt` for the egress topology;
    do not weaken its policy or independently migrate the backend topology.
 
 The new manager writes its route config before reporting healthy; Caddy waits
