@@ -100,7 +100,7 @@ def legacy_http_edit():
 async def mcp_provision():
     env = {
         **os.environ,
-        "PYTHONPATH": str(ROOT / "backend"),
+        "PYTHONPATH": str(ROOT / "projects/commons/backend"),
         "COMMONS_TOKEN": USERS["owner"],
     }
     params = StdioServerParameters(
