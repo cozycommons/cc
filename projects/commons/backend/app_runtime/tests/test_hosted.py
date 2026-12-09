@@ -89,7 +89,7 @@ def test_public_portal_pages_leave_apps_api_protected(hosted):
 
     connect = c.get('/connect')
     assert connect.status_code == 200
-    assert 'https://api.cozycommons.dev/mcp' in page_links(connect)
+    assert {'https://api.cozycommons.dev/mcp'} <= page_links(connect)
     assert 'sign in to Cozy Commons with Google' in connect.text
     assert 'href="/favicon.svg"' in connect.text
     assert "img-src 'self'" in connect.headers['content-security-policy']
@@ -149,7 +149,7 @@ def test_creator_roles_and_cookies_cannot_manage_apis(hosted):
     assert directory.status_code == 200
     assert 'Your Commons user ID' in directory.text
     assert '<h2>Trip</h2>' in directory.text
-    assert 'https://trip.example.test' in page_links(directory)
+    assert {'https://trip.example.test'} <= page_links(directory)
     assert 'Manage members' in directory.text
     assert 'Route visibility' in directory.text
     assert 'Connect an agent' in directory.text
