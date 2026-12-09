@@ -14,7 +14,7 @@ BACKEND_PROJECTS = ("beli", "bikes", "chefs", "commons", "dice", "espn", "floor_
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
-JOBS = ("frontend-tests", "backend-tests", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "courtside", "board")
+JOBS = ("frontend-tests", "backend-tests", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "app-workers", "courtside", "board")
 SHARED_BACKEND_INPUTS = {
     "package.json", "package-lock.json", "scripts/bootstrap-dice-test-db.sh",
     "scripts/reset-local-dice-db.sh", "scripts/supabase-test-scaffold.sql",
@@ -35,6 +35,7 @@ def select(paths, test_files):
     compute = False
     bikes = False
     apps = False
+    app_workers = False
     courtside = False
     board = False
 
@@ -57,6 +58,8 @@ def select(paths, test_files):
             backend.add("bikes")
         elif path in {".github/images/crowdset-tests.Dockerfile", "scripts/test_crowdset_ci_image.py"} or path.startswith("backend/crowdset/") or path in {"backend/requirements-crowdset.in", "backend/requirements-crowdset.txt"} or path.startswith(("scripts/crowdset-", "scripts/systemd/crowdset-")):
             crowdset = True
+        elif path.startswith(("apps/workout/", "infra/apps/edge/")):
+            app_workers = True
         elif path.startswith("infra/apps/") or path == "scripts/apps-dev.sh":
             # Only the Apps runtime builds these images or runs this script.
             apps = True
@@ -117,12 +120,12 @@ def select(paths, test_files):
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
-                compute = bikes = apps = courtside = board = True
+                compute = bikes = apps = app_workers = courtside = board = True
         else:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
-            compute = bikes = apps = courtside = board = True
+            compute = bikes = apps = app_workers = courtside = board = True
 
     frontend_tests = sorted(
         path.removeprefix("frontend/") for path in test_files
@@ -149,6 +152,7 @@ def select(paths, test_files):
         "compute": compute,
         "bikes": bikes,
         "apps": apps,
+        "app-workers": app_workers,
         "courtside": courtside,
         "board": board,
         # Both deployed frontend images compile the whole shared Vite application.

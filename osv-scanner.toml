@@ -1,5 +1,1 @@
-# Retire this exception with the minimatch 11.0.10 upgrade.
-[[IgnoredVulns]]
-id = "GHSA-3924-r96c-gp9w"
-ignoreUntil = 2026-12-08
-reason = "Reviewed 2026-12-05 by Codex Sol (independent security review). GHSA-3924-r96c-gp9w (CVSS 3.7) affects frontend/package-lock.json minimatch 11.0.8, a development-only ESLint glob matcher. The frontend production image serves built static files and does not include the matcher. Upgrade to 11.0.10 and remove this entry after the release clears cooldown on 2026-12-07T19:39:15.988Z."
+# Repository-wide advisory exceptions are recorded here when needed.

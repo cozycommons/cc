@@ -1,7 +1,7 @@
 import * as z from "zod/mini";
 
 const apps = new Map(Object.entries({
-  "jason-health.cozycommons.dev": { slug: "jason-health", binding: "JASON_HEALTH" },
+  "workout.cozycommons.dev": { slug: "workout", binding: "WORKOUT" },
 } satisfies Record<string, { slug: string; binding: Uppercase<string> }>));
 
 type AppBinding = NonNullable<ReturnType<typeof apps.get>>["binding"];
@@ -170,6 +170,9 @@ function appResponse(response: Response, host: string, publicRoute: boolean) {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/_admin" || url.pathname.startsWith("/_admin/")) {
+      return new Response("Not Found", { status: 404, headers: privateCache });
+    }
     const host = url.hostname.toLowerCase();
     const app = apps.get(host);
     if (!app || !host.endsWith(`.${env.APPS_DOMAIN}`)) {

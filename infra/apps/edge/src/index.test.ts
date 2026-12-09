@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "./index";
 
-const host = "jason-health.cozycommons.dev";
+const host = "workout.cozycommons.dev";
 const appUrl = `https://${host}`;
 const manager = "https://apps.cozycommons.dev";
 const secret = "test-edge-secret";
@@ -12,7 +12,7 @@ const env = {
   APPS_DOMAIN: "cozycommons.dev",
   APPS_MANAGER_URL: manager,
   APPS_EDGE_AUTH_SECRET: secret,
-  JASON_HEALTH: { fetch: binding },
+  WORKOUT: { fetch: binding },
 };
 
 function request(path = "/", init?: RequestInit) {
@@ -34,6 +34,17 @@ describe("edge ingress", () => {
       headers: { Host: host, "X-Forwarded-Host": host, "X-Commons-Edge-Host": host },
     }), env);
     expect(response.status).toBe(404);
+    expect(managerFetch).not.toHaveBeenCalled();
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/_admin/import", "POST"],
+    ["/_admin/export", "GET"],
+  ])("blocks %s before authorization or forwarding", async (path, method) => {
+    const response = await request(path, { method });
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(managerFetch).not.toHaveBeenCalled();
     expect(binding).not.toHaveBeenCalled();
   });

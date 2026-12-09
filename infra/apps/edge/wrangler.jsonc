@@ -6,9 +6,9 @@
   "workers_dev": false,
   "preview_urls": false,
   // At cutover, enable the exact host route:
-  // "routes": [{ "pattern": "jason-health.cozycommons.dev/*", "zone_name": "cozycommons.dev" }],
+  // "routes": [{ "pattern": "workout.cozycommons.dev/*", "zone_name": "cozycommons.dev" }],
   "services": [
-    { "binding": "JASON_HEALTH", "service": "jason-health" }
+    { "binding": "WORKOUT", "service": "workout" }
   ],
   "vars": {
     "APPS_MANAGER_URL": "https://apps.cozycommons.dev",
