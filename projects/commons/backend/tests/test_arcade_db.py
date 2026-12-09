@@ -230,6 +230,9 @@ def test_runs_carry_their_game_and_standing_reads_only_that_game(players):
     # A run without a record does not count towards a standing.
     assert state.standing(alice, "sprint") is None
     assert [run["complete"] for run in state.runs(alice, "sprint")] == [False]
+    # Recent runs lists only finished runs.
+    assert state.runs(alice, "sprint", finished_only=True) == []
+    assert [run["game"] for run in state.runs(alice, finished_only=True)] == ["battle"]
 
 
 def test_standings_keep_bests_and_latest_battle_and_count_each_run_once(players):

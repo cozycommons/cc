@@ -113,11 +113,13 @@ class Store:
                 raise ValueError("Game run unavailable") from None
             raise
 
-    def runs(self, user_id: str, game: str | None = None) -> list[dict]:
+    def runs(self, user_id: str, game: str | None = None, *, finished_only: bool = False) -> list[dict]:
         # has_record is generated from record, so the replay XML never leaves the database here.
         query = self.client.table("arcade_runs").select("id,game,started_at,metrics,has_record")
         if game:
             query = query.eq("game", game)
+        if finished_only:
+            query = query.eq("has_record", True)
         rows = (query.eq("user_id", user_id).order("started_at", desc=True).order("id", desc=True)
                 .limit(30).execute().data)
         # Replay XML stays on the server; history only needs whether a record exists.

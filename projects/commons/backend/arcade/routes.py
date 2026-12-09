@@ -99,7 +99,8 @@ def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=
 def get_runs(game: str | None = None, user=Depends(current_user), state=Depends(store)):
     if game is not None and not controls.GAME_ID.match(game):
         raise HTTPException(400, "Invalid game")
-    return state.runs(str(user.id), game)
+    # A run that was started but never recorded (quit, reload, Retry) is not history.
+    return state.runs(str(user.id), game, finished_only=True)
 
 def controls_for(xml: str) -> dict[str, int]:
     root = wire.parse_xml(xml)

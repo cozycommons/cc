@@ -61,7 +61,6 @@
 .arcade-runs li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;border-top:1px solid;border-top-color:var(--line);font-size:.9rem;font-variant-numeric:tabular-nums}
 .arcade-runs li:first-child{border-top:0}
 .arcade-runs time{flex:none;color:var(--muted);font-size:.78rem}
-.arcade-incomplete span{color:var(--muted)}
 
 .arcade-drawer{position:fixed;z-index:20;inset:0 0 0 auto;width:min(460px,100vw);display:flex;flex-direction:column;gap:20px;padding:20px 22px;overflow:auto;background:#0e1320;border-left:1px solid var(--line);box-shadow:-24px 0 70px #000b}
 .arcade-drawer-head{display:flex;align-items:center;justify-content:space-between}
@@ -297,7 +296,7 @@
 .portal-card-link{display:block;min-height:22px;margin-top:5px;font-size:.73rem;text-decoration:underline}
 .arcade[data-portal] .arcade-lobby-history{padding-top:0}
 .arcade[data-portal] .arcade-lobby-history .arcade-runs{color:#183b5a;background:#f5fafc;border-color:#a4bdcc;border-radius:5px}
-.arcade[data-portal] .arcade-lobby-history :is(h2,p,time,.arcade-incomplete span){color:#29475b}
+.arcade[data-portal] .arcade-lobby-history :is(h2,p,time){color:#29475b}
 .arcade[data-portal] .arcade-lobby-history li{border-color:#d1e1ea}
 
 @media(max-width:655px){
