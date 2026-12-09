@@ -28,7 +28,18 @@ PY
     .apps-dev/venv/bin/pip download --require-hashes --only-binary=:all: --no-deps \
       --platform any --implementation py --abi none \
       -r projects/commons/backend/app_runtime/tests/requirements.txt -d .apps-dev/wheels
-    docker compose --env-file /dev/null -f infra/apps/compose.yaml --profile build build
+    if [ "${APPS_DOCKER_GHA_CACHE:-0}" = 1 ]; then
+      docker buildx build --load \
+        --cache-from=type=gha,scope=apps-manager \
+        --cache-to=type=gha,scope=apps-manager,mode=max \
+        -t cc-apps-local-manager -f infra/apps/Dockerfile .
+      docker buildx build --load \
+        --cache-from=type=gha,scope=apps-runtime \
+        --cache-to=type=gha,scope=apps-runtime,mode=max \
+        -t cc-apps-runtime:local -f infra/apps/runtime/Dockerfile .
+    else
+      docker compose --env-file /dev/null -f infra/apps/compose.yaml --profile build build
+    fi
     ;;
   start)
     docker compose --env-file /dev/null -f infra/apps/compose.yaml up -d manager proxy
