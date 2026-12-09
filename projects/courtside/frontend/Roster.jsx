@@ -8,7 +8,7 @@ import {SectionHead,PlayerChip,Loading,Blocked,number,Capture} from './ui'
 import {statusLabel} from './ui/state.js'
 import {signedFantasy,surname,weekday} from './analytics-format.js'
 import {weekView,gameDays} from './week-grid.js'
-import {rosterRows,healthDetail,roleDetail,position,healthyIR,eyeLines,eyeSwing,lineupView,gameText,slotLabel,todayHealth,playsToday,projectionBasis,weekGames,lineupStory,todayBar,gameLine,proTeam} from './roster-view.js'
+import {rosterRows,healthDetail,roleDetail,position,healthyIR,eyeLines,eyeSwing,lineupView,gameText,slotLabel,todayHealth,playsToday,projectionBasis,weekGames,lineupStory,todayBar,gameLine} from './roster-view.js'
 function Minutes({games,reason='Two cached games needed'}){const rows=games.filter(g=>Number.isFinite(g.minutes));if(rows.length<2)return <span title={reason}>—</span>;const high=Math.max(1,...rows.map(g=>g.minutes));return <svg className="cs-spark" viewBox="0 0 80 24" role="img" aria-label={rows.map(g=>`${g.tipoff?.slice(0,10)||''}: ${g.minutes} minutes`).join(', ')}><polyline points={rows.map((g,i)=>`${i/(rows.length-1)*80},${24-g.minutes/high*22}`).join(' ')} fill="none" stroke="var(--cs-team-home)" strokeWidth="2"/></svg>}
 // The sheet's Role, tier and projections disclosure; its eye-test lines are the sheet's own section.
 export function PlayerDetail({player:p}){const health=healthDetail(p);return <div className="cs-reveal"><b>{health}{healthyIR(p)?' · Healthy IR conflict':''}</b><span>{weekGames(p)}</span><span>{roleDetail(p)}</span><span>{p.tier||'Tier unverified'} · {p.decision_reason}</span><span>ESPN {number(p.projection)} · Courtside {number(p.private_ppg)} · Market {number(p.perceived_ppg)}</span><span>{p.rest_risk?'Back-to-back':'Back-to-back unverified'}</span>{p.v2===null&&<Blocked reason="Projection not captured"/>}<Capture data={{as_of:p.role_observed_at}}/></div>}
@@ -33,7 +33,7 @@ function LineupChange({change:c,high,roster}){const who=r=>r.player||{id:r.name,
  return <li className="cs-lu-change"><p><b>{text}</b><span className={c.locked?'cs-muted':undefined} title="Pregame points today: the start's projection less the sit's; no game or out counts 0">{signedFantasy(c.gain)}</span>{c.locked&&<span className="cs-chip" title="A player in this change is locked; it cannot be made today">Locked</span>}</p>
  <ul>{c.start&&<LineupLine label="Start" player={who(c.start)} detail={`to ${slotLabel(c.start.to)} · ${gameLine(who(c.start))}`} high={high}/>}{c.sit&&<LineupLine label="Sit" player={who(c.sit)} detail={`${slotLabel(c.sit.from)} · ${gameLine(who(c.sit))}`} high={high}/>}</ul></li>}
 // Players with no decision today fold to one strip of headshots; a tap opens the player sheet.
-function IdleStrip({players,roster,radar,eye}){const sheet=usePlayerSheet()
+function IdleStrip({players,roster,radar}){const sheet=usePlayerSheet()
  return <><small className="cs-lu-group">Not playing today · {players.length}</small><div className="cs-lu-strip">{players.map(x=><button key={x.id} className={healthyIR(x)?'cs-conflict':undefined} aria-haspopup="dialog" aria-label={`${x.name} · ${gameLine(x)}`} onClick={e=>sheet?.(x,e.currentTarget)}><PlayerChip player={x} detail={gameLine(x)} bare/><small aria-hidden="true">{surname(x.name,roster)}</small><NeedMark need={needFor(radar,x)} short/></button>)}</div></>}
 const DOT={counted:'Played',sat:'Played, not counted',start:'Expected to start',bench:'Expected to sit',unknown:'Schedule unknown'}
 const Dot=({cell,label})=>cell?<i className={`cs-dot cs-dot--${cell}`} role="img" aria-label={label}/>:null
@@ -84,7 +84,7 @@ export function SwapWeek({sim,adds,drops,today}){const rows=[...adds.map(p=>[p,'
 const GROUPS=[['starting','Starting now'],['bench','Bench now']]
 // Today's lineup: the engine's changes lead as sentences, then who starts, sits and has no game, each with
 // today's points. The full slot table, with ESPN slots and the engine's target for every player, sits behind a disclosure.
-export function Lineup({today,todayError,radar,radarError,breakouts,sim,eye}){
+export function Lineup({today,todayError,radar,radarError,breakouts,sim}){
  const v=lineupView(today,rosterRows(radar,breakouts,false,'',todayHealth(today))),story=lineupStory(v),roster=v.players.map(p=>p.name),basis=projectionBasis(v.players),reason=todayError||today?.error,checking=!today&&!todayError
  // checking: today's ESPN read is still in flight. Its head waits on a skeleton and radar's roster shows dimmed;
  // "unavailable" appears only once the read has failed (owner 2026-11-15: loading must not look like an error).
@@ -97,7 +97,7 @@ export function Lineup({today,todayError,radar,radarError,breakouts,sim,eye}){
   return allLocked(v)||!(story.gain>0)?<div className="cs-sheetrows cs-lu-locked"><SheetRow title="Suggested changes" detail={allLocked(v)?`${n} change${n===1?'':'s'}, all blocked by today's locks`:'None adds points today'} sheetTitle={allLocked(v)?'Lineup engine · locked today':'Lineup engine · no gain today'}>{list}{chain&&<small className="cs-muted cs-lu-moves">Then {chain}</small>}</SheetRow></div>:<><small className="cs-lu-group" title="Net pregame points today across the engine's changes">Lineup changes · {signedFantasy(story.gain)} pts today</small>{list}{chain&&<small className="cs-muted cs-lu-moves" title={`Then ${chain}`}>Plus {story.moves.length} slot shuffle{story.moves.length===1?'':'s'} · All slots shows each</small>}</>})()}
  {GROUPS.map(([key,title])=>story[key].length>0&&<React.Fragment key={key}><small className="cs-lu-group">{title}</small><ul className="cs-lu-list">{story[key].map(p=><LineupLine key={p.id} className={healthyIR(p)||(p.starter&&v.known&&!playsToday(p))?'cs-conflict':undefined} label={slotLabel(p.slot_name)} player={p} high={story.high} need={needFor(radar,p)}/>)}</ul></React.Fragment>)}
  {v.known&&<small className="cs-muted cs-lineup-legend">Bar: today's points, dark once scored, light expected{basis?` (${basis})`:''}{story.starting.some(p=>!playsToday(p))?' · red edge: a starter with no game':''}</small>}
- {story.idle.length>0&&<IdleStrip players={story.idle} roster={roster} radar={radar} eye={eye}/>}
+ {story.idle.length>0&&<IdleStrip players={story.idle} roster={roster} radar={radar}/>}
  <WeekGrid sim={sim} players={v.players} today={today?.date} slots={v.known?v.starters:null} radar={radar}/>
  <div className="cs-sheetrows cs-lu-all"><SheetRow title="All slots" detail="Slot, game, points and minutes" meta={v.players.length}><div className="cs-table-wrap"><table className="cs-table cs-player-table cs-lineup-table"><thead><tr><th>Slot</th><th>Player</th><th>Game</th><th title={`Points today once the game starts; before tip (muted), the lineup engine's ${basis||'projection'}; — with no game or when out`}>Today</th><th title="Per game · Courtside v2 (health-adjusted)">Pts</th><th>Min</th></tr></thead><tbody>{v.players.map((p,i)=><LineupRow key={p.id} player={p} first={i>0&&!p.starter&&v.players[i-1].starter}/>)}</tbody></table></div>{v.known&&<small className="cs-muted cs-lineup-legend">Gray = expected · → = suggested slot</small>}</SheetRow></div></>}</div>
 }

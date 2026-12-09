@@ -108,7 +108,7 @@ export default function TournamentForm({ auth, editMode = false }) {
         const created = await diceApi.createTournament(token, payload);
         navigate(`/dice/tournament/${created.id}`);
       }
-    } catch (err) {
+    } catch {
       setError('Failed to save tournament.');
     } finally {
       setSubmitting(false);

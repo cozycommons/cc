@@ -3,4 +3,4 @@ target-version = "py312"
 extend-exclude = [".venv", ".apps-dev", ".trips-dev", ".dice-dev", ".local", "node_modules", "dist", "dist-chat"]
 
 [tool.ruff.lint]
-select = ["E9", "F63", "F7", "F82"]
+select = ["E9", "E71", "E72", "F5", "F6", "F7", "F82", "F84", "F9"]

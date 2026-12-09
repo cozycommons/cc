@@ -110,7 +110,7 @@ export default function CommentsSection({ gameId, auth }) {
     try {
       await diceApi.deleteComment(token, commentId);
       load();
-    } catch (err) {
+    } catch {
       setError('Failed to delete comment.');
     }
   };

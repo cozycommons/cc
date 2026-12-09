@@ -15,7 +15,7 @@ const text = (value, max = 60) => typeof value === 'string' && value.length > 0 
 const pct = value => finite(value) && value >= 0 && value <= 100;
 const logo = (value, apiUrl) => {
   if (typeof value !== 'string') return null;
-  if (/^https:\/\/g\.espncdn\.com\//.test(value) || /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
+  if (value.startsWith('https://g.espncdn.com/') || /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
   if (apiUrl && /^\/espn\/public\/logos\/[a-f0-9]{64}$/.test(value)) {
     return `${apiUrl.replace(/\/$/, '')}${value}`;
   }

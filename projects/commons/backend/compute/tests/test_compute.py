@@ -43,7 +43,7 @@ def test_restart_dedup_and_project_isolation(queue):
 
 
 def test_concurrent_claim_and_capacity(queue):
-    gpu = queue.submit('alpha', 'alpha.gpu@1', {'text': 'gpu'})
+    queue.submit('alpha', 'alpha.gpu@1', {'text': 'gpu'})
     cpu = queue.submit('beta', 'beta.uppercase@1', {'text': 'cpu'})
     assert claim(queue, capacity=Resources())['id'] == cpu['id']
     assert claim(queue) is None

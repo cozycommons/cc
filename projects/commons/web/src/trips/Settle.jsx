@@ -151,7 +151,7 @@ function paymentRows(group, meId) {
   return [...open, ...paid].sort((a, b) => rank(a) - rank(b));
 }
 
-export function BalancesPanel({ group, me, profile, onVenmo, onRecord, onRemoveRepayment, onEditProfile, onSettle, onUndo, onNudge, request, paymentFlow, onReady, onStart, onCloseOut, onActivity }) {
+export function BalancesPanel({ group, me, profile, onVenmo, onRecord, onRemoveRepayment, onEditProfile, onSettle, onUndo, onNudge, paymentFlow, onReady, onStart, onCloseOut, onActivity }) {
   const localFlow = useVenmoPayment(group);
   const flow = paymentFlow || localFlow;
   const started = group.settle?.started !== false;

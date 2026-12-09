@@ -27,7 +27,7 @@ function isTokenExpired(token) {
 
     const now = Math.floor(Date.now() / 1000); // Current time in seconds
     return now >= exp;
-  } catch (e) {
+  } catch {
     return true; // Malformed token
   }
 }
@@ -67,7 +67,7 @@ class ApiClient {
     const base = await this.apiUrlPromise;
     const url = `${base}${endpoint}`;
     const headers = {
-      ...(options.headers || {}),
+      ...options.headers,
     };
     const config = {
       method,

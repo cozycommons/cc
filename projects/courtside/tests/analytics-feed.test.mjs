@@ -19,8 +19,8 @@ test('shared feed paces polls, avoids overlap and keeps last good snapshot on fa
  off();assert.equal(env.cleared,0);off2();assert.equal(env.cleared,1)
 })
 test('focus/visibility refresh, last-subscriber abort and query isolation',async()=>{
- let calls=0,signal
- const env=fixture(async(url,options)=>{calls++;signal=options.signal;return {ok:true,json:async()=>({calls})}})
+ let calls=0
+ const env=fixture(async()=>{calls++;return {ok:true,json:async()=>({calls})}})
  const feed=createAnalyticsFeed('/api/simulation',env),off=feed.subscribe(()=>{})
  await settle();env.document.visibilityState='hidden';env.document.dispatchEvent(new Event('visibilitychange'));await settle();assert.equal(calls,1)
  env.document.visibilityState='visible';env.document.dispatchEvent(new Event('visibilitychange'));await settle();assert.equal(calls,2)

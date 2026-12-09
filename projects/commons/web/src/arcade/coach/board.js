@@ -4,13 +4,13 @@ export const HEIGHT = 40;
 const FULL = (1 << WIDTH) - 1;
 
 export class Board {
-  constructor(rows = new Array(HEIGHT).fill(0)) {
+  constructor(rows = Array.from({ length: HEIGHT }, () => 0)) {
     this.rows = rows;
   }
 
   /** Rows bottom-up; '.' is empty and any other character is filled. */
   static fromRows(strings) {
-    const rows = new Array(HEIGHT).fill(0);
+    const rows = Array.from({ length: HEIGHT }, () => 0);
     strings.forEach((text, y) => {
       for (let x = 0; x < WIDTH; x++) if (text[x] && text[x] !== '.' && text[x] !== ' ') rows[y] |= 1 << x;
     });
@@ -38,7 +38,7 @@ export class Board {
   }
 
   heights() {
-    const result = new Array(WIDTH).fill(0);
+    const result = Array.from({ length: WIDTH }, () => 0);
     for (let y = HEIGHT - 1; y >= 0; y--) {
       const row = this.rows[y];
       if (!row) continue;

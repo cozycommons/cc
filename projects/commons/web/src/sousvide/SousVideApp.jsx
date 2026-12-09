@@ -1143,7 +1143,7 @@ function loadForm() {
     calibration: load(CALIBRATION_KEY),
   };
 }
-const saveForm = ({ cut, calibration, ...rest }) => save(FORM_KEY, { ...rest, cut: cut.id });
+const saveForm = ({ cut, calibration: _calibration, ...rest }) => save(FORM_KEY, { ...rest, cut: cut.id });
 
 // "2″ bone-in ribeye, 2.94 lb · 130°F": the steak and its target, on one chip.
 export function summary(form) {

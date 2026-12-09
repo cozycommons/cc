@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {playerTags,tagEvidence,pairRow,TAG_MIN} from '../frontend/tag-view.js'
+import {playerTags,tagEvidence,TAG_MIN} from '../frontend/tag-view.js'
 import {poolView} from '../frontend/moves-view.js'
 
 const bench={score:.9,evidence:{team_games:8,blowouts:4,his_blowouts:3,benched:2,q4_close:9,minutes:{close:34,blowout:26},

@@ -1100,7 +1100,7 @@ def text(result):
     lines = [f"{VERSION} · {result['basis']} basis · Radar {result['as_of']} · through {result['through']}"
              f" · effective {result['effective']}",
              f"add {who(result['add'])} · drop {who(result['drop'])}"
-             + (f" · chosen by the engine" if result.get('chosen_by') else '')]
+             + (" · chosen by the engine" if result.get('chosen_by') else '')]
     if result.get('horizon') == 'next_week':
         lines.append(f"Next week · fresh add budget {result['budget'].get('cap')} · conditional pool and health")
         for claim in result.get('assumptions', {}).get('assumed_claims', []):

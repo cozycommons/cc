@@ -343,7 +343,7 @@ def test_capture_keeps_sanitized_eligibility_actuals_gp_schedule_and_null_failur
     assert replay['season_v2']['label'] == assumptions.SEASON_V2_LABEL
     assert store.get_preference('season:fixture') == first
     assert 'season_v2' not in first
-    before = json.dumps(season.report(store, now=now), sort_keys=True)
+    season.report(store, now=now)
     bad_fit = json.loads((folder/'fit-2025.json').read_text())
     bad_fit['noise']['sd_scale'] = 0
     bad_fit['private_sentinel'] = 'PRIVATE VALUE MUST NOT BE LOGGED'

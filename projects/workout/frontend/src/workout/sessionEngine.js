@@ -196,7 +196,6 @@ export function generateSession(
   const orderedCandidates = filteredCandidates
     .map((exercise) => {
       const primaryMuscles = exercise.primaryMuscles || [];
-      const secondaryMuscles = exercise.secondaryMuscles || [];
 
       // 1. Weekly coverage ratio (primary muscles only) - lower is better
       //    This is the dominant sort factor. Single-target exercises get normalized.

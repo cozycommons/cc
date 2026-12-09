@@ -221,7 +221,7 @@ function SupersetPreviewCard({
 export default function SessionBuilder({ onStartSession, profileSettingsVersion = 0 }) {
   const [sessionMode, setSessionMode] = useState("generated");
   const [timeBudget, setTimeBudget] = useState("medium");
-  const [tomorrow, setTomorrow] = useState("lift");
+  const [tomorrow] = useState("lift");
   const [rankedExercises, setRankedExercises] = useState([]);
   const [selectableExercises, setSelectableExercises] = useState([]);
   const [libraryLoading, setLibraryLoading] = useState(true);

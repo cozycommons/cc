@@ -199,7 +199,6 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
     exerciseA1,
     exerciseA2,
     round,
-    totalRounds,
     finished,
     startedAt,
     restStartedAt,

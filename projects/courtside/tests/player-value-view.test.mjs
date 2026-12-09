@@ -17,7 +17,7 @@ test('replay advantage never claims an edge without minutes-trend overlap',()=>{
  const {claim,lines}=edgeLines(card)
  assert.match(claim,/^No edge claimed · insufficient coverage · next look 2026-11-25/)
  assert.ok(lines.some(l=>/Minutes trend · 0 of 150 shared rows · required before any edge/.test(l)))
- assert.ok(lines.some(l=>/^Replay, no credit · vs reconstructed v2 -1\.0 \[-2\.0, -0\.5\]/.test(l)))
+ assert.ok(lines.some(l=>l.startsWith('Replay, no credit · vs reconstructed v2 -1.0 [-2.0, -0.5]')))
  assert.match(edgeLines({...card,edge_claimed:true,status:'ready'}).claim,/registered look/)
  assert.match(edgeLines(null).claim,/Scorecard unavailable/)
  assert.ok(edgeLines({...card,as_of:'2026-11-04T00:00:00Z'}).lines.includes('Report as of 2026-11-04T00:00:00Z'))

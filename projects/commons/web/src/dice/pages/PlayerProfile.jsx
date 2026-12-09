@@ -205,7 +205,7 @@ export default function PlayerProfile({ auth }) {
       setProfile(updated);
       setEditing(false);
       if (isOwnProfile) await refreshProfile();
-    } catch (err) {
+    } catch {
       setError('Failed to save name.');
     } finally {
       setSaving(false);
@@ -269,7 +269,7 @@ export default function PlayerProfile({ auth }) {
       setSmsEnabled(updated.sms_notifications_enabled);
       setSmsSaved(true);
       await refreshProfile();
-    } catch (err) {
+    } catch {
       setSmsError('Failed to save notification settings.');
     } finally {
       setSavingSms(false);

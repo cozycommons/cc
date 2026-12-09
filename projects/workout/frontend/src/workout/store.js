@@ -84,7 +84,7 @@ export function getExerciseOverrides() {
 
 export function setExerciseOverride(exerciseId, patch) {
   const overrides = getExerciseOverrides();
-  overrides[exerciseId] = { ...(overrides[exerciseId] || {}), ...patch };
+  overrides[exerciseId] = { ...overrides[exerciseId], ...patch };
   save(KEYS.exerciseOverrides, overrides);
   return overrides;
 }

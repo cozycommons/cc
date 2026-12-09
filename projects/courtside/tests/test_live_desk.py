@@ -44,7 +44,6 @@ def test_coupled_branches_match_direct_engine_reruns_and_preserve_future_games()
     obs=observed();obs['g']['margin']=8
     r=live_rotation.estimate(p,obs)
     for side in (0,1):
-        pid=side+1
         if side==1:
             continue
         days=deepcopy(p['days']);days[0]['players'][side][0]['p_play']=0

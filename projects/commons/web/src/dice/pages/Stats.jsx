@@ -1,7 +1,7 @@
 import { useDuoLadder } from '../useDuoLadder.js';
 import { isTiedDuo } from '../duoRanks.js';
 import DuoLoadError from '../components/DuoLoadError.jsx';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PlayerAvatar from '../components/PlayerAvatar.jsx';
 import EloDistribution from '../components/EloDistribution.jsx';

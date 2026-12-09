@@ -53,7 +53,6 @@ export function moveRows(data){
 // Both weeks (owner 2026-11-10: a bare "Tue" read as today). Each row carries its date; each group its range
 // and plan total. This week is Radar's saved add path, the same steps Home acts on.
 const dated=d=>`${weekday(d)} ${d.slice(5)}`
-const total=g=>finite(g)?` · ${g>=0?'+':''}${g.toFixed(1)} pts`:''
 export function moveGroups(data){
  const rows=moveRows(data),next=new Map((data?.plan?.steps||[]).map(s=>[`step:${s.add_id}:${s.drop_id}`,s.date]))
  const tw=data?.this_week,nw=data?.week
@@ -61,7 +60,7 @@ export function moveGroups(data){
  const now=(tw?.steps||[]).map(s=>({key:`now:${s.add_id}:${s.drop_id}`,when:dated(s.date),text:`Add ${s.add}, drop ${s.drop}`,chip:s.conditional?'if still there':'today',value:finite(s.gain)?`+${s.gain.toFixed(1)} pts`:null,sanity:sanityChips(s)}))
  const claims=data?.plan?.claims,alone=data?.plan?.gain_free_agents_only
  return [
-  {title:'This week',detail:tw?`${tw.from.slice(5)} – ${tw.through.slice(5)}${keepTotals(tw)}${restRiskTotal(data)}`:null,rows:[...now,...risk],empty:tw?.blocked_reason||'No stream planned this week',skipped:skippedNote(tw)},
+  {title:'This week',detail:tw?`${tw.from.slice(5)} – ${tw.through.slice(5)}${keepTotals(tw)}${restRiskTotal()}`:null,rows:[...now,...risk],empty:tw?.blocked_reason||'No stream planned this week',skipped:skippedNote(tw)},
   {title:'Next week',detail:nw?`${nw.from.slice(5)} – ${nw.through.slice(5)}${keepTotals(data?.plan)}${claims&&finite(alone)?` · free agents only +${alone.toFixed(1)} pts`:''}`:null,rows:rows.filter(r=>!r.key.startsWith('ir:')).map(r=>next.has(r.key)?{...r,when:dated(next.get(r.key))}:r),empty:'No stream planned next week',skipped:skippedNote(data?.plan)},
   {title:'IR',detail:null,rows:rows.filter(r=>r.key.startsWith('ir:')),empty:null},
  ].filter(g=>g.rows.length||g.empty)
@@ -122,7 +121,7 @@ export function restRiskRows(data){
  }
  return [...days].sort(([a],[b])=>a.localeCompare(b)).map(([date,names])=>({key:`rest:${date}`,when:dated(date),text:`Rest risk: ${names.join(', ')}`,chip:'unproven',value:null}))
 }
-export function restRiskTotal(data){
+export function restRiskTotal(){
  return ''
 }
 

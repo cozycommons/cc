@@ -734,7 +734,7 @@ export function splitSupersetGroup(groups, index) {
   const group = groups[index];
   if (group?.kind !== GROUP_KIND.SUPERSET || group.exercises.length < 2) return groups;
   const singles = group.exercises.map((exercise, i) => {
-    const { supersetPairId, ...sourceMeta } = exercise.sourceMeta || {};
+    const { supersetPairId: _supersetPairId, ...sourceMeta } = exercise.sourceMeta || {};
     return {
       ...group,
       id: i === 0 ? group.id : `${group.id}:single:${exercise.id}`,

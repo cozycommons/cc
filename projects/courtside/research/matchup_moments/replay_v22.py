@@ -156,7 +156,7 @@ class MomentsV22(Moments):
 
     def _day22(self, league: League, i: int, d: int, pair, lineups, factor) -> dict:
         t = league.t
-        today, day = t.days[i], t.days[d]
+        day = t.days[d]
         sides = []
         for team in pair:
             candidates = (list(lineups[team].values()) if d == i else

@@ -236,7 +236,7 @@ def test_matchup_shadow_is_prospective_immutable_and_versioned(forecast_setup):
     candidate = {**artifact(), 'account': 'test', 'fitted_at': (stamp-timedelta(days=1)).isoformat()}
     with learned.connect(write=True) as db:
         learned.save_set(db, candidate)
-    before = capture()
+    capture()
     with learned.connect() as db:
         frozen = db.execute('SELECT payload,captured_at FROM matchup_predictions').fetchall()
     assert len(frozen) == 1

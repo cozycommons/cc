@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input';
 import { diceApi } from '../api.js';
 import { useDiceResource } from '../resourceCache.js';
 import LeaderboardRow from '../components/LeaderboardRow.jsx';
-import EloDistribution, { summarizeRatings } from '../components/EloDistribution.jsx';
+import EloDistribution from '../components/EloDistribution.jsx';
 import StatsBackLink from '../components/StatsBackLink.jsx';
 import { rankLeaderboard } from '../leaderboard.js';
 import LoadingRows from '../components/LoadingRows.jsx';
@@ -18,7 +18,6 @@ export default function EloLeaderboard({ auth }) {
   const displayedEntries = normalizedQuery
     ? ranked.filter((profile) => profile.display_name.toLowerCase().includes(normalizedQuery))
     : ranked;
-  const ratingDistribution = summarizeRatings(ranked);
   const eloRange = Math.max(1, ...ranked.filter((profile) => !profile.is_provisional).map((profile) => Math.abs(profile.elo_rating - 1500)));
   const currentUserId = auth?.profile?.user_id || auth?.user?.id;
 

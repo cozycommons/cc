@@ -94,7 +94,7 @@ def test_post_invalidation_and_fresh_context_never_reuses_preview(monkeypatch):
 def test_authenticated_opener_does_not_follow_redirects(monkeypatch):
     # Read the actual implementation, outside the globally injected fake opener.
     import importlib
-    module = importlib.reload(reads)
+    importlib.reload(reads)
     captured = []
     def build(handler):
         assert handler.redirect_request(None, None, 302, '', {}, 'https://other.test/') is None

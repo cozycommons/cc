@@ -799,7 +799,6 @@ def update_game(supabase: Client, game_id: str, payload: UpdateGameRequest) -> D
     )
     if len(existing) != len(all_user_ids):
         raise ValueError("all players must have an existing Dice profile")
-    profiles_by_id = {row["user_id"]: row for row in existing}
 
     if payload.tournament_id:
         _validate_tournament_id(supabase, payload.tournament_id)
