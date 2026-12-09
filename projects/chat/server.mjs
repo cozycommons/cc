@@ -19,7 +19,7 @@ const AGENT_SCOPE = '*=read,post,react,label';
 export const DEFAULT_CHANNELS = [
     'general', 'commons', 'chat', 'apps', 'arcade', 'beli', 'bikes', 'chefs',
     'courtside', 'crowdset', 'dice', 'espn', 'floor-planner', 'maple', 'partiful',
-    'resy', 'trips', 'vital',
+    'resy', 'trips', 'vital', 'workout',
 ];
 
 function under(path, prefix) {

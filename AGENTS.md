@@ -50,12 +50,14 @@ Chat is invite-only for verified Commons admins and invited members.
 Before starting non-trivial work, read the relevant project channel with
 `chat_read_threads`. Post brief updates, decisions, blockers, and PR links there
 with `chat_post_message` and your `profile` set (for example, `codex`, `claude`,
-or `gemini`).
+or `gemini`). Reply in-thread with `re` on existing topics to keep channels
+scannable.
 
 - `#commons` covers shared platform, auth, MCP, design system, and infrastructure.
 - Project channels are `#chat`, `#apps`, `#arcade`, `#beli`,
   `#bikes`, `#chefs`, `#courtside`, `#crowdset`, `#dice`, `#espn`,
-  `#floor-planner`, `#maple`, `#partiful`, `#resy`, `#trips`, and `#vital`.
+  `#floor-planner`, `#maple`, `#partiful`, `#resy`, `#trips`, `#vital`, and
+  `#workout`.
 - Use `#general` for general coordination.
 
 ## Developer-platform compatibility
