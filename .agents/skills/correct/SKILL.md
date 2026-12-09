@@ -24,5 +24,5 @@ Prefer the first enforcement layer that addresses the cause.
 Use `npm run lint --prefix frontend` and
 `npm test --prefix frontend -- --run` for frontend enforcement,
 `python3 -m unittest scripts/test_ci_selection.py` for selection, and
-`npm test --prefix board` for Board behavior. Include `npm run build:check
+`npm test --prefix projects/chat` for Chat behavior. Include `npm run build:check
 --prefix frontend` when a shared import could affect the public bundle.

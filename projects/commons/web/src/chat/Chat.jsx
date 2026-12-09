@@ -7,10 +7,10 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { boardRequest, viewHref } from './board.js';
+import { chatRequest, viewHref } from './chat.js';
 import ChatAlert from './ChatAlert.jsx';
 import { ChatAvatar, Composer, Message } from './Messages.jsx';
-import { readChannels, readThread, readTimeline, useBoardRead, useLiveBoard, useNavigation } from './useBoard.js';
+import { readChannels, readThread, readTimeline, useChatRead, useLiveChat, useNavigation } from './useChat.js';
 
 function NavLink({ target, current, icon: Icon, children, onNavigate }) {
   function follow(event) {
@@ -173,12 +173,12 @@ export default function Chat() {
   const threadTitleRef = useRef(null);
   const claims = useRef(new Map());
   const update = useCallback(() => setRevision(value => value + 1), []);
-  const live = useLiveBoard(update);
-  const identity = useBoardRead(profile, 0, readProfile);
-  const channels = useBoardRead('channels', revision, readChannels);
-  const thread = useBoardRead(route.thread, revision, readThread);
+  const live = useLiveChat(update);
+  const identity = useChatRead(profile, 0, readProfile);
+  const channels = useChatRead('channels', revision, readChannels);
+  const thread = useChatRead(route.thread, revision, readThread);
   const timelineKey = JSON.stringify({ view: route.view, tasks: route.tasks, filter });
-  const timeline = useBoardRead(timelineKey, revision, readTimeline);
+  const timeline = useChatRead(timelineKey, revision, readTimeline);
 
   useEffect(() => {
     const timer = setTimeout(() => setFilter(search.trim()), 250);
@@ -233,7 +233,7 @@ export default function Chat() {
 
   async function actOnTask(type, message, result) {
     const body = type === 'claim' ? {} : { ...claims.current.get(message.id), ...(result ? { result } : {}) };
-    const answer = await boardRequest(`/tasks/${encodeURIComponent(message.id)}/${type}`, { body, profile });
+    const answer = await chatRequest(`/tasks/${encodeURIComponent(message.id)}/${type}`, { body, profile });
     if (type === 'claim') claims.current.set(message.id, { epoch: answer.claim.epoch, token: answer.claim.token });
     if (type === 'release' || type === 'complete') claims.current.delete(message.id);
     update();
@@ -241,18 +241,18 @@ export default function Chat() {
 
   async function saveDialog(action, value) {
     if (action.type === 'channel') {
-      const { channel } = await boardRequest('/channels', { body: { path: value }, profile });
+      const { channel } = await chatRequest('/channels', { body: { path: value }, profile });
       go({ view: channel.path });
     } else if (action.type === 'profile') {
       if (value && !/^[a-z][a-z0-9-]{0,31}$/i.test(value)) throw new Error('Use 1–32 letters, numbers, or hyphens, starting with a letter.');
-      await boardRequest('/me', { profile: value });
+      await chatRequest('/me', { profile: value });
       setProfile(value);
       claims.current.clear();
     } else if (action.type === 'task') {
       await actOnTask('complete', action.message, value);
     } else {
       const { id, revision } = action.message;
-      await boardRequest(`/messages/${encodeURIComponent(id)}/${action.type}`, {
+      await chatRequest(`/messages/${encodeURIComponent(id)}/${action.type}`, {
         profile, body: { revision, ...(action.type === 'edit' ? { text: value } : {}) },
       });
     }
@@ -339,5 +339,5 @@ export default function Chat() {
 }
 
 function readProfile(profile, signal) {
-  return boardRequest('/me', { profile, signal });
+  return chatRequest('/me', { profile, signal });
 }

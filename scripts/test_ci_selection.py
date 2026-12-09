@@ -47,13 +47,13 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select(["projects/courtside/" + path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-backend", "courtside-frontend"])
 
-    def test_board_paths_select_the_board_suite(self):
-        for path in ["projects/board/Dockerfile", "projects/board/compose.yaml", "projects/board/server.mjs", "projects/board/package-lock.json"]:
+    def test_chat_paths_select_the_chat_suite(self):
+        for path in ["projects/chat/Dockerfile", "projects/chat/compose.yaml", "projects/chat/server.mjs", "projects/chat/package-lock.json"]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["board"])
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["chat"])
 
-    def test_board_rebuilds_when_shared_browser_inputs_change(self):
+    def test_chat_rebuilds_when_shared_browser_inputs_change(self):
         for path in [
             "projects/commons/web/src/chat/Chat.jsx", "projects/commons/web/src/components/ui/button.jsx",
             "projects/commons/web/src/lib/utils.js", "projects/commons/web/src/design/commons-theme.css", "projects/commons/web/src/design/shadcn-theme.css",
@@ -62,11 +62,11 @@ class SelectionTests(unittest.TestCase):
             "packages/design-system/cozy-wabi/tokens.css",
         ]:
             with self.subTest(path=path):
-                self.assertTrue(ci.select([path], TEST_FILES)["board"])
+                self.assertTrue(ci.select([path], TEST_FILES)["chat"])
 
-    def test_cozy_wabi_selects_frontend_and_board(self):
+    def test_cozy_wabi_selects_frontend_and_chat(self):
         plan = ci.select(["packages/design-system/cozy-wabi/tokens.css"], TEST_FILES)
-        self.assertTrue(plan["frontend-tests"] and plan["board"])
+        self.assertTrue(plan["frontend-tests"] and plan["chat"])
         self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
 
     def test_apps_runtime_paths_select_the_docker_suite(self):
@@ -197,7 +197,7 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertFalse(any(plan[j] for j in ci.JOBS))
 
-    def test_chat_mcp_pr_366_selects_board_and_mcp_tests_only(self):
+    def test_chat_mcp_pr_366_selects_chat_and_mcp_tests_only(self):
         paths = [
             "AGENTS.md",
             "projects/commons/backend/.env.example",
@@ -207,15 +207,15 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/tests/test_cc_mcp_tool_safety.py",
             "projects/commons/backend/tests/test_chat_mcp.py",
             "projects/commons/backend/tests/test_commons_agent_tools.py",
-            "projects/board/README.md",
-            "projects/board/auth.mjs",
-            "projects/board/server.mjs",
-            "projects/board/server.test.mjs",
+            "projects/chat/README.md",
+            "projects/chat/auth.mjs",
+            "projects/chat/server.mjs",
+            "projects/chat/server.test.mjs",
             "docs/mcp/README.md",
         ]
         root = Path(__file__).resolve().parents[1]
         plan = ci.select(paths, subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"], text=True).split("\0"))
-        self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "backend-container", "board"])
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "backend-container", "chat"])
         self.assertEqual(plan["backend_projects"], ["cc_mcp"])
         names = {Path(path).name for path in plan["backend_files"]}
         self.assertTrue(ci.MCP_PROVIDER_TESTS | {"test_chat_mcp.py", "test_commons_agent_tools.py", "test_cc_mcp.py"} <= names)

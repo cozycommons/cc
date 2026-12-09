@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { boardPath, boardRequest, currentView, listChannels, viewHref } from './board.js';
+import { chatPath, chatRequest, currentView, listChannels, viewHref } from './chat.js';
 
 export function useNavigation() {
   const [route, setRoute] = useState(currentView);
@@ -15,7 +15,7 @@ export function useNavigation() {
   return [route, navigate];
 }
 
-export function useLiveBoard(onUpdate) {
+export function useLiveChat(onUpdate) {
   const [live, setLive] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -23,8 +23,8 @@ export function useLiveBoard(onUpdate) {
     let retry;
     async function follow(cursor) {
       try {
-        const result = await boardRequest(cursor
-          ? boardPath('/events', { after: cursor, wait: 20 })
+        const result = await chatRequest(cursor
+          ? chatPath('/events', { after: cursor, wait: 20 })
           : '/events?last=1', { signal });
         if (signal.aborted) return;
         setLive(true);
@@ -42,7 +42,7 @@ export function useLiveBoard(onUpdate) {
   return live;
 }
 
-export function useBoardRead(key, revision, read) {
+export function useChatRead(key, revision, read) {
   const [state, setState] = useState({ key: null, value: null, error: '' });
   useEffect(() => {
     if (key == null) return;
@@ -57,17 +57,17 @@ export function useBoardRead(key, revision, read) {
 }
 
 export const readChannels = (_, signal) => listChannels(signal);
-export const readThread = (id, signal) => boardRequest('/messages/' + encodeURIComponent(id) + '?limit=100', { signal });
+export const readThread = (id, signal) => chatRequest('/messages/' + encodeURIComponent(id) + '?limit=100', { signal });
 
 export async function readTimeline(key, signal) {
   const query = JSON.parse(key);
   const options = { signal };
   if (query.tasks) {
-    const result = await boardRequest(boardPath('/tasks', { state: query.filter ? 'all' : 'open', limit: 100 }), options);
+    const result = await chatRequest(chatPath('/tasks', { state: query.filter ? 'all' : 'open', limit: 100 }), options);
     return { rows: result.tasks, older: null };
   }
   if (query.view == null && !query.filter) {
-    const result = await boardRequest('/events?last=100', options);
+    const result = await chatRequest('/events?last=100', options);
     const messages = new Map();
     for (const event of result.events) {
       const message = event.message;
@@ -80,7 +80,7 @@ export async function readTimeline(key, signal) {
       older: null,
     };
   }
-  const result = await boardRequest(boardPath('/threads', {
+  const result = await chatRequest(chatPath('/threads', {
     channel: query.view == null ? null : query.view,
     text: query.filter || null,
     limit: 40,

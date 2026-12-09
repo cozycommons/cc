@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
-import { boardRequest } from './board.js';
+import { chatRequest } from './chat.js';
 
 const timestamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const markdownPlugins = [remarkGfm];
@@ -45,7 +45,7 @@ export function Message({ message, replies, threadHref, onOpen, onEdit, onDelete
 
   async function toggleReaction() {
     try {
-      await boardRequest(`/messages/${encodeURIComponent(message.id)}/reactions`, { profile, body: { emoji: 'thumbs_up', remove: reacted } });
+      await chatRequest(`/messages/${encodeURIComponent(message.id)}/reactions`, { profile, body: { emoji: 'thumbs_up', remove: reacted } });
       setError('');
       onUpdate();
     } catch (error) {
@@ -55,7 +55,7 @@ export function Message({ message, replies, threadHref, onOpen, onEdit, onDelete
 
   async function download(attachment) {
     try {
-      const blob = await boardRequest('/attachments/' + encodeURIComponent(attachment.id), { profile });
+      const blob = await chatRequest('/attachments/' + encodeURIComponent(attachment.id), { profile });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -143,12 +143,12 @@ export function Composer({ target, label, allowTasks, onPosted, profile }) {
       const attachments = [];
       for (const file of files) {
         if (!uploaded.current.has(file)) {
-          const { attachment } = await boardRequest('/attachments', { file, profile });
+          const { attachment } = await chatRequest('/attachments', { file, profile });
           uploaded.current.set(file, attachment.id);
         }
         attachments.push(uploaded.current.get(file));
       }
-      await boardRequest(task ? '/tasks' : '/messages', {
+      await chatRequest(task ? '/tasks' : '/messages', {
         profile, body: { ...target, text: text.trim(), attachments, id: id.current },
       });
       changeText('');

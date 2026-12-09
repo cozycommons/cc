@@ -242,7 +242,7 @@ PROJECTS = [provider for provider in PROVIDERS if provider.name != COMMONS]
 def server(monkeypatch, tmp_path):
     db = Database()
     db.user.email_confirmed_at = '2026-01-01T00:00:00Z'
-    monkeypatch.setenv('BOARD_MEMBER_EMAILS', db.user.email)
+    monkeypatch.setenv('CHAT_MEMBER_EMAILS', db.user.email)
     beli_fakes.install(db, monkeypatch)
     resy_fakes.install(db, monkeypatch)
     partiful_fakes.install(db, monkeypatch)

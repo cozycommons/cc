@@ -12,12 +12,12 @@ RUN npm run build:chat
 
 FROM node:24-bookworm-slim
 WORKDIR /app
-COPY --chmod=644 projects/board/package.json projects/board/package-lock.json ./
+COPY --chmod=644 projects/chat/package.json projects/chat/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-COPY --chmod=644 projects/board/auth.mjs projects/board/server.mjs ./
+COPY --chmod=644 projects/chat/auth.mjs projects/chat/server.mjs ./
 COPY --from=web /repo/projects/commons/web/dist-chat /app/web
 RUN mkdir /data && chown node:node /data
-ENV NODE_ENV=production PORT=4100 BOARD_DATA_DIR=/data BOARD_WEB_DIR=/app/web
+ENV NODE_ENV=production PORT=4100 CHAT_DATA_DIR=/data CHAT_WEB_DIR=/app/web
 USER 1000:1000
 EXPOSE 4100
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

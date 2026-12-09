@@ -1,4 +1,4 @@
-export async function boardRequest(path, { body, signal, file, profile } = {}) {
+export async function chatRequest(path, { body, signal, file, profile } = {}) {
   const headers = new Headers({ 'x-chat-request': '1' });
   if (profile) headers.set('x-board-profile', profile);
   if (file) {
@@ -7,7 +7,7 @@ export async function boardRequest(path, { body, signal, file, profile } = {}) {
   } else if (body !== undefined) {
     headers.set('content-type', 'application/json');
   }
-  const response = await fetch('/board' + path, {
+  const response = await fetch('/chat' + path, {
     method: file || body !== undefined ? 'POST' : 'GET',
     headers,
     body: file || (body === undefined ? undefined : JSON.stringify(body)),
@@ -23,7 +23,7 @@ export async function boardRequest(path, { body, signal, file, profile } = {}) {
   throw new Error(refusal?.error?.message || 'Cozy Chat couldn’t complete the request.');
 }
 
-export function boardPath(path, query) {
+export function chatPath(path, query) {
   return path + '?' + new URLSearchParams(Object.entries(query).filter(([, value]) => value != null));
 }
 
@@ -44,7 +44,7 @@ export async function listChannels(signal) {
   const all = [];
   let after;
   do {
-    const result = await boardRequest(boardPath('/channels', { after }), { signal });
+    const result = await chatRequest(chatPath('/channels', { after }), { signal });
     all.push(...result.channels);
     after = result.next;
   } while (after);

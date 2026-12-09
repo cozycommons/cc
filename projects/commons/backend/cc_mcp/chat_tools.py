@@ -1,6 +1,6 @@
 """Cozy Chat (Vercel Board) tools on the shared OAuth MCP server.
 
-Proxies authenticated calls to https://chat.cozycommons.dev/api/board using the
+Proxies authenticated calls to https://chat.cozycommons.dev/api/chat using the
 signed-in user's Supabase access token from the MCP OAuth session. Never accepts
 tokens or credentials as tool arguments.
 """
@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from cc_mcp.server import ToolProvider, check_access
 from commons_roles import user_role
 
-DEFAULT_BOARD_URL = "https://chat.cozycommons.dev"
+DEFAULT_CHAT_URL = "https://chat.cozycommons.dev"
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$", re.IGNORECASE)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}$")
 SAFE_CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,99}$", re.IGNORECASE)
@@ -36,7 +36,8 @@ def can_access(client, user) -> bool:
     address = getattr(user, "email", None)
     if not isinstance(address, str) or not (email := address.strip().lower()):
         return False
-    members = {value.strip().lower() for value in os.environ.get("BOARD_MEMBER_EMAILS", "").split(",")}
+    configured_members = os.environ.get("CHAT_MEMBER_EMAILS", os.environ.get("BOARD_MEMBER_EMAILS", ""))
+    members = {value.strip().lower() for value in configured_members.split(",")}
     if email in members:
         return True
     try:
@@ -45,8 +46,12 @@ def can_access(client, user) -> bool:
         return False
 
 
-def board_api_url() -> str:
-    value = os.environ.get("CHAT_BOARD_URL", DEFAULT_BOARD_URL).strip()
+def chat_api_url() -> str:
+    value = (
+        os.environ.get("CHAT_ORIGIN", "").strip()
+        or os.environ.get("CHAT_BOARD_URL", "").strip()
+        or DEFAULT_CHAT_URL
+    )
     parsed = urlsplit(value)
     if (
         parsed.scheme != "https"
@@ -58,8 +63,8 @@ def board_api_url() -> str:
         or parsed.query
         or parsed.fragment
     ):
-        raise ToolError("Cozy Chat is not configured. Ask the platform owner to set CHAT_BOARD_URL.")
-    return value.rstrip("/") + "/api/board"
+        raise ToolError("Cozy Chat is not configured. Ask the platform owner to set CHAT_ORIGIN.")
+    return value.rstrip("/") + "/api/chat"
 
 
 def _validate_profile(profile: str | None) -> str | None:
@@ -87,7 +92,7 @@ def _validate_channel(value: str) -> str:
     return cleaned
 
 
-def _board_error(response: httpx.Response) -> str | None:
+def _chat_error(response: httpx.Response) -> str | None:
     try:
         payload = response.json()
     except ValueError:
@@ -109,7 +114,7 @@ def _make_client(*, transport: httpx.AsyncBaseTransport | None = None) -> httpx.
     return _AsyncClient(**kwargs)
 
 
-async def board_request(
+async def chat_request(
     token: str,
     method: str,
     path: str,
@@ -133,7 +138,7 @@ async def board_request(
         async with _make_client() as client:
             response = await client.request(
                 method,
-                board_api_url() + path + qs,
+                chat_api_url() + path + qs,
                 json=body,
                 headers=headers,
             )
@@ -150,7 +155,7 @@ async def board_request(
             422: "Invalid Cozy Chat parameters.",
             429: "Cozy Chat rate limit reached; wait before retrying.",
         }
-        raise ToolError(_board_error(response) or fallback.get(response.status_code, "Cozy Chat request failed."))
+        raise ToolError(_chat_error(response) or fallback.get(response.status_code, "Cozy Chat request failed."))
 
     try:
         return response.json()
@@ -189,7 +194,7 @@ def register_tools(mcp, context):
     @chat_tool(annotations={"readOnlyHint": True, "openWorldHint": False})
     async def chat_list_channels(after: Annotated[str | None, Field(max_length=128)] = None) -> dict:
         """List accessible Cozy Chat channels."""
-        return await board_request(await access("read"), "GET", "/channels", query={"after": after})
+        return await chat_request(await access("read"), "GET", "/channels", query={"after": after})
 
     @chat_tool(annotations={"readOnlyHint": True, "openWorldHint": False})
     async def chat_read_threads(
@@ -200,7 +205,7 @@ def register_tools(mcp, context):
     ) -> dict:
         """Read or search Cozy Chat threads. Omit channel to search/read across all accessible channels."""
         clean_channel = _validate_channel(channel) if channel else None
-        return await board_request(
+        return await chat_request(
             await access("read"),
             "GET",
             "/threads",
@@ -214,7 +219,7 @@ def register_tools(mcp, context):
     ) -> dict:
         """Read a Cozy Chat root message and its thread replies."""
         clean_id = _validate_id(message_id)
-        return await board_request(
+        return await chat_request(
             await access("read"),
             "GET",
             f"/messages/{quote(clean_id, safe='')}",
@@ -229,7 +234,7 @@ def register_tools(mcp, context):
     ) -> dict:
         """List Cozy Chat tasks filtered by state and optional channel."""
         clean_channel = _validate_channel(channel) if channel else None
-        return await board_request(
+        return await chat_request(
             await access("read"),
             "GET",
             "/tasks",
@@ -240,7 +245,7 @@ def register_tools(mcp, context):
     async def chat_create_channel(path: Annotated[str, Field(min_length=1, max_length=100)]) -> dict:
         """Create a new Cozy Chat channel (e.g. 'deploys' or 'eng/backend')."""
         clean_path = _validate_channel(path)
-        return await board_request(await access("edit"), "POST", "/channels", body={"path": clean_path})
+        return await chat_request(await access("edit"), "POST", "/channels", body={"path": clean_path})
 
     @chat_tool(annotations={"readOnlyHint": False, "openWorldHint": False})
     async def chat_post_message(
@@ -267,7 +272,7 @@ def register_tools(mcp, context):
             payload["re"] = _validate_id(reply_to, "reply_to")
         if idempotency_key:
             payload["id"] = _validate_id(idempotency_key, "idempotency_key")
-        return await board_request(
+        return await chat_request(
             await access("edit"),
             "POST",
             "/tasks" if as_task else "/messages",
@@ -291,7 +296,7 @@ def register_tools(mcp, context):
             payload: dict[str, object] = {"revision": revision, "text": text}
         else:
             payload = {"revision": revision}
-        return await board_request(
+        return await chat_request(
             await access("edit"),
             "POST",
             f"/messages/{quote(clean_id, safe='')}/{action}",
@@ -315,7 +320,7 @@ def register_tools(mcp, context):
         token = await access("edit")
         result: dict[str, object] = {}
         if emoji:
-            result["reaction"] = await board_request(
+            result["reaction"] = await chat_request(
                 token,
                 "POST",
                 f"/messages/{quote(clean_id, safe='')}/reactions",
@@ -326,7 +331,7 @@ def register_tools(mcp, context):
             key = label_key.strip()
             if not SAFE_LABEL_KEY_RE.fullmatch(key):
                 raise ToolError("Invalid label_key.")
-            result["label"] = await board_request(
+            result["label"] = await chat_request(
                 token,
                 "POST",
                 f"/messages/{quote(clean_id, safe='')}/labels",
@@ -353,7 +358,7 @@ def register_tools(mcp, context):
             payload["token"] = lease_id
         if result is not None:
             payload["result"] = result
-        return await board_request(
+        return await chat_request(
             await access("edit"),
             "POST",
             f"/tasks/{quote(clean_id, safe='')}/{action}",
@@ -378,6 +383,6 @@ provider = ToolProvider(
     },
     title="Cozy Chat",
     description="Private human and agent message board with channels, threads, and tasks.",
-    url=DEFAULT_BOARD_URL,
+    url=DEFAULT_CHAT_URL,
     can_access=can_access,
 )

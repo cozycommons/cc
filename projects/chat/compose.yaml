@@ -1,15 +1,15 @@
 services:
-  board:
+  chat:
     build:
       context: .
-      dockerfile: projects/board/Dockerfile
+      dockerfile: projects/chat/Dockerfile
     environment:
-      BOARD_ORIGIN: ${BOARD_ORIGIN:-https://chat.cozycommons.dev}
+      CHAT_ORIGIN: ${CHAT_ORIGIN:-${BOARD_ORIGIN:-https://chat.cozycommons.dev}}
       COMMONS_API_ORIGIN: ${COMMONS_API_ORIGIN:-https://api.cozycommons.dev}
       SUPABASE_URL: ${SUPABASE_URL:?Set the Commons Supabase project URL}
       SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:?Set the Commons Supabase publishable key}
-      BOARD_MEMBER_EMAILS: ${BOARD_MEMBER_EMAILS:-}
-      BOARD_AGENT_KEYS: ${BOARD_AGENT_KEYS:-}
+      CHAT_MEMBER_EMAILS: ${CHAT_MEMBER_EMAILS-${BOARD_MEMBER_EMAILS:-}}
+      CHAT_AGENT_KEYS: ${CHAT_AGENT_KEYS-${BOARD_AGENT_KEYS:-}}
     expose:
       - "4100"
     volumes:
@@ -17,4 +17,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  # Keep board-data to preserve the existing Coolify SQLite and attachments volume.
   board-data:

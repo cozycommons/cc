@@ -9,8 +9,9 @@ import { board } from '@vercel/board';
 import { local } from '@vercel/board/backend-local';
 import { createAuth } from './auth.mjs';
 
-const API = '/api/board';
-const BROWSER_API = '/board';
+const API = '/api/chat';
+const API_PREFIXES = [API, '/api/board'];
+const BROWSER_PREFIXES = ['/chat', '/board'];
 const WEB_DIR = fileURLToPath(new URL('../commons/web/dist-chat/', import.meta.url));
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const AGENT_SCOPE = '*=read,post,react,label';
@@ -31,10 +32,10 @@ function failure(status, code, message) {
 
 function requestError(status) {
     if (status === 403) return failure(403, 'forbidden', 'This account does not have access to Cozy Chat.');
-    return failure(401, 'unauthorized', 'Sign in to Cozy Chat or supply a valid Board API token.');
+    return failure(401, 'unauthorized', 'Sign in to Cozy Chat or supply a valid Cozy Chat API token.');
 }
 
-export async function createBoardService(config) {
+export async function createChatService(config) {
     const { origin, dataDir, webDir = WEB_DIR } = config;
     const page = await readFile(join(webDir, 'chat.html'));
     const auth = createAuth(config);
@@ -50,13 +51,12 @@ export async function createBoardService(config) {
     // Fail at startup if the persistent volume is missing or unwritable.
     for (const channel of DEFAULT_CHANNELS) await team.createChannel(channel);
 
-    async function serveBoard(request, url, authenticated, fromPage) {
+    async function serveChat(request, url, authenticated, path) {
         if (authenticated.status !== 200) return requestError(authenticated.status);
 
-        const path = fromPage ? url.pathname.slice(BROWSER_API.length) || '/' : url.pathname.slice(API.length) || '/';
         const decoded = decodeURIComponent(path);
         if (decoded.includes('\\') || decoded.startsWith('//') || decoded.split('/').some(segment => segment === '..' || segment === '.')) {
-            return failure(400, 'bad_path', 'Invalid Board path.');
+            return failure(400, 'bad_path', 'Invalid Chat path.');
         }
         if (request.method !== 'GET' && (under(decoded, '/watchers') || under(decoded, '/webhooks') || decoded === '/wake')) {
             return failure(403, 'forbidden', 'External integrations are disabled.');
@@ -65,7 +65,7 @@ export async function createBoardService(config) {
         const headers = new Headers(request.headers);
         for (const name of ['authorization', 'cookie', 'x-chat-request']) headers.delete(name);
         if (authenticated.agent) {
-            // A dedicated token has one identity and cannot administer the board.
+            // A dedicated token has one identity and cannot administer Cozy Chat.
             if (headers.has('x-board-can') && headers.get('x-board-can') !== AGENT_SCOPE) {
                 return failure(400, 'invalid_scope', 'Dedicated agent tokens use a fixed Board scope.');
             }
@@ -89,15 +89,20 @@ export async function createBoardService(config) {
             return failure(421, 'wrong_host', 'Use the Cozy Chat hostname.');
         }
         const sameOrigin = request.headers.get('origin') === origin;
-        if (under(path, API)) {
-            if (method === 'GET' && [API, API + '/', API + '/openapi.json'].includes(path)) return team.fetch(request);
-            return serveBoard(request, url, await auth.api(request), false);
+        const apiPrefix = API_PREFIXES.find(prefix => under(path, prefix));
+        if (apiPrefix) {
+            const suffix = path.slice(apiPrefix.length);
+            if (method === 'GET' && ['', '/', '/openapi.json'].includes(suffix)) {
+                return team.fetch(new Request(origin + API + suffix + url.search, request));
+            }
+            return serveChat(request, url, await auth.api(request), suffix || '/');
         }
-        if (under(path, BROWSER_API)) {
+        const browserPrefix = BROWSER_PREFIXES.find(prefix => under(path, prefix));
+        if (browserPrefix) {
             const site = request.headers.get('sec-fetch-site');
             if (request.headers.get('x-chat-request') !== '1' || (site && site !== 'same-origin')
                 || (!['GET', 'HEAD'].includes(method) && !sameOrigin)) return requestError(403);
-            return serveBoard(request, url, await auth.browser(request), true);
+            return serveChat(request, url, await auth.browser(request), path.slice(browserPrefix.length) || '/');
         }
         if (path === '/auth/sign-out' && method === 'POST') {
             return sameOrigin ? auth.signOut(request) : requestError(403);
@@ -159,12 +164,12 @@ export async function createBoardService(config) {
             try {
                 response = await route(request);
             } catch (error) {
-                response = error instanceof URIError ? failure(400, 'bad_path', 'Invalid Board path.')
+                response = error instanceof URIError ? failure(400, 'bad_path', 'Invalid Chat path.')
                     : failure(503, 'unavailable', 'Cozy Chat is temporarily unavailable.');
             }
             const headers = Object.fromEntries(response.headers);
             if (response.headers.has('set-cookie')) headers['set-cookie'] = response.headers.getSetCookie();
-            // Attachments and Board responses can contain private content.
+            // Attachments and Chat responses can contain private content.
             if (!new URL(request.url).pathname.startsWith('/chat-assets/') || !response.ok) {
                 headers['cache-control'] = 'private, no-store';
             }
@@ -189,31 +194,34 @@ function readOrigin(value, name) {
     return url.origin;
 }
 
-function readConfig() {
-    const env = process.env;
+function readEnv(env, primary, fallback) {
+    return Object.hasOwn(env, primary) ? env[primary] : env[fallback];
+}
+
+export function readConfig(env = process.env) {
     const agentKeys = new Map();
     const agents = new Set();
-    for (const item of (env.BOARD_AGENT_KEYS ?? '').split(',').map(value => value.trim()).filter(Boolean)) {
+    for (const item of (readEnv(env, 'CHAT_AGENT_KEYS', 'BOARD_AGENT_KEYS') ?? '').split(',').map(value => value.trim()).filter(Boolean)) {
         const [, name, hash] = /^([a-z][a-z0-9-]{0,31}):([a-f0-9]{64})$/.exec(item) ?? [];
-        if (!name || agents.has(name) || agentKeys.has(hash)) throw new Error('Invalid BOARD_AGENT_KEYS entry.');
+        if (!name || agents.has(name) || agentKeys.has(hash)) throw new Error('Invalid CHAT_AGENT_KEYS entry.');
         agentKeys.set(hash, name);
         agents.add(name);
     }
     if (!env.SUPABASE_PUBLISHABLE_KEY) throw new Error('Set SUPABASE_PUBLISHABLE_KEY.');
     return {
-        origin: readOrigin(env.BOARD_ORIGIN, 'BOARD_ORIGIN'),
+        origin: readOrigin(env.CHAT_ORIGIN || env.BOARD_ORIGIN || 'https://chat.cozycommons.dev', 'CHAT_ORIGIN'),
         supabaseUrl: readOrigin(env.SUPABASE_URL, 'SUPABASE_URL'),
         commonsApi: readOrigin(env.COMMONS_API_ORIGIN, 'COMMONS_API_ORIGIN'),
         supabaseKey: env.SUPABASE_PUBLISHABLE_KEY,
-        dataDir: env.BOARD_DATA_DIR || '.board',
-        webDir: env.BOARD_WEB_DIR || WEB_DIR,
-        members: new Set((env.BOARD_MEMBER_EMAILS ?? '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean)),
+        dataDir: env.CHAT_DATA_DIR || env.BOARD_DATA_DIR || '.chat',
+        webDir: env.CHAT_WEB_DIR || env.BOARD_WEB_DIR || WEB_DIR,
+        members: new Set((readEnv(env, 'CHAT_MEMBER_EMAILS', 'BOARD_MEMBER_EMAILS') ?? '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean)),
         agentKeys,
     };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-    const { server, closeStore } = await createBoardService(readConfig());
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const { server, closeStore } = await createChatService(readConfig());
     server.listen(Number(process.env.PORT ?? 4100), '0.0.0.0');
     for (const signal of ['SIGTERM', 'SIGINT']) {
         process.once(signal, () => server.close(async () => {
