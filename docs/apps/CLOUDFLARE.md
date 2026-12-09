@@ -1,0 +1,113 @@
+# Cloudflare Workers + Durable Objects Apps Architecture
+
+Standalone Cozy Commons apps run as private **TypeScript Cloudflare Workers** with **Workers Static Assets** (Vite + React) and **SQLite Durable Objects (DOs)** behind the shared edge ingress Worker ([`infra/apps/edge`](../../infra/apps/edge/README.md)).
+
+[`projects/workout`](../../projects/workout/README.md) (`https://workout.cozycommons.dev`) is the live reference implementation.
+
+## Why use this architecture
+
+- **Zero VPS or Coolify maintenance:** No per-app Docker container, process supervision, reverse-proxy config, or VM memory contention.
+- **No shared Postgres migration coordination:** Each app owns its own SQLite schema inside its Durable Objects, with synchronous ACID transactions (`transactionSync`) and Cloudflare Point-in-Time Recovery bookmarks (`storage.getCurrentBookmark()`).
+- **Strong natural isolation:** Each user, shared resource, or singleton dashboard gets an isolated SQLite database colocated with its compute.
+- **Built-in edge primitives:** Global static asset serving, WebSocket Hibernation for realtime rooms, and DO Alarms for scheduled polling/rollups.
+- **Shared Commons identity & membership:** `cc-app-edge` delegates session, route-visibility, and membership checks to `apps.cozycommons.dev` without duplicating auth logic in each app.
+- **Automatic CI/CD:** Merging to `main` runs typecheck, unit/Miniflare tests, frontend build, and `wrangler deploy` via [`.github/workflows/deploy-workers.yml`](../../.github/workflows/deploy-workers.yml).
+- **First-class agent access:** Apps support both in-browser **WebMCP** (`@ui-sdk/react/agent`) and headless **Remote MCP** through `https://api.cozycommons.dev/mcp` without adding new secrets.
+- **Generous Free plan:** Small friend-group apps fit comfortably inside Cloudflare Workers Free-plan quotas (see [Free-plan budgets](#free-plan-budgets-and-gotchas)).
+
+## When to use it
+
+Choose the runtime that matches the app's data model and workload (see also [Project placement policy](../deployment.md#project-placement-policy)):
+
+| App characteristics | Recommended architecture | Examples |
+| --- | --- | --- |
+| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cloudflare Worker + SQLite DO (`projects/<slug>/`)** | Workout (`1 DO/user`), VITAL (`1 singleton DO`), Trips (`1 DO/trip`), Floor Planner documents (`1 DO/plan`), Arcade live rooms (`1 DO/room`) |
+| Cross-user relational queries across all users (global leaderboards, atomic ELO/ratings), or Commons Account credential linking / OAuth fan-out | **Shared Commons (`projects/commons/`)** | Dice, Beli/IG Logger, Partiful, Resy, Spotify, Venmo |
+| >10 ms CPU compute, Python ML/scientific libraries, large media/native binaries (FFmpeg/GPU), or an upstream non-Worker server | **Separate VPS / Compute (`projects/<slug>/` on Coolify or GPU)** | Crowdset + Compute, Courtside, Sous Vide thermal solver, Cozy Chat |
+
+### Choosing a Durable Object sharding key
+
+Pick the smallest boundary that keeps transactions local to one DO:
+
+1. **1 DO per user (`user:<commons-uuid>`):** Best for personal apps (trackers, logs, preferences, saved cooks). Every query and write stays inside one user's database. Reference: [`projects/workout/src/worker.ts`](../../projects/workout/src/worker.ts).
+2. **1 DO per shared resource (`<resource>:<id>`):** Best for collaborative apps (a trip, a floor plan, a game room). The resource DO is the source of truth for membership, invites, revisions, and atomic writes. Pair it with a thin, repairable user→resource index for "my items" listing and MCP discovery; never let a stale index entry authorize a read.
+3. **1 singleton or regional DO (`singleton` / `region:<id>`):** Best for public dashboards, shared upstream API caches, and bounded time-series with Alarm polling (for example, all VITAL gyms keyed by `gym_id` inside one DO). Keeps cross-item views in a single hop and minimizes Alarm wakeups.
+
+## Request and auth flow
+
+```text
+Browser / Remote MCP
+  │  https://<slug>.cozycommons.dev
+  ▼
+cc-app-edge (infra/apps/edge)
+  ├── /_admin/*  ──► 404 (always blocked at edge)
+  ├── /_commons/* ─► relayed to apps.cozycommons.dev (login/callback)
+  └── all other paths:
+        1. POST https://apps.cozycommons.dev/api/internal/edge/authorize
+           (authenticates with APPS_EDGE_AUTH_SECRET; validates session cookie
+            or Commons MCP bearer + APPS_MANAGER_CALLER_SECRET, membership,
+            maintenance state, and Origin rules)
+        2. Strips all inbound X-Commons-* and auth headers
+        3. Injects trusted headers from the manager decision:
+           - X-Commons-App-User:   <uuid> (private/MCP routes; omitted on public)
+           - X-Commons-App-Role:   owner | contributor | viewer | public
+           - X-Commons-App-Caller: mcp    (only when manager returns caller="mcp")
+        4. Dispatches over a private Cloudflare Service Binding to the app Worker
+  ▼
+Private App Worker (projects/<slug>/)
+  ├── workers_dev: false, preview_urls: false (unreachable except via binding)
+  ├── Serves Vite SPA via env.ASSETS
+  └── Routes API requests to the target SQLite Durable Object
+```
+
+## How to build and ship a new app
+
+Use [`projects/workout`](../../projects/workout/) as the template.
+
+### 1. Scaffold `projects/<slug>/`
+
+- **`wrangler.jsonc`:**
+  - Set `"workers_dev": false` and `"preview_urls": false` so the Worker is private and reachable only through `cc-app-edge`'s Service Binding.
+  - Configure `assets` pointing at `frontend/dist` with `not_found_handling: "single-page-application"`, plus `durable_objects.bindings` and `migrations` using `new_sqlite_classes`.
+- **`src/`:**
+  - Validate `X-Commons-App-User` (UUID) for private routes and fail closed (`401`) if missing or malformed.
+  - Enforce `X-Commons-App-Role === "viewer"` as strictly read-only on all mutating routes (and on write-mode SQL if exposed). Remember that read-only `POST` query endpoints (if any) must be explicitly allowlisted rather than blocking every `POST`.
+  - Keep `/_admin/import` and `/_admin/export` gated behind a Worker secret (`MIGRATION_TOKEN`) and returning `404` when unset or invalid; they are only used locally or over a temporary private entry point during migrations.
+  - Use `crypto.randomUUID()` (never `Math.random()`) for IDs so CodeQL stays green.
+- **`frontend/`:**
+  - Standard Vite + React app following [Cozy Wabi design](../../.agents/skills/cozy-wabi-design/SKILL.md) and [`@ui-sdk/react`](../../.agents/skills/ui-sdk/SKILL.md).
+  - Scope any browser `localStorage` / cached state by the signed-in user ID returned from a lightweight `/api/<slug>/health` (or `/<slug>/health`) check so switching accounts on a shared browser cannot leak or overwrite data.
+- **Tests:**
+  - Worker & DO integration tests in Vitest + Miniflare (`tests/`), covering auth headers, viewer read-only enforcement, DO isolation, and rollback.
+  - Browser regressions in Playwright (`frontend/tests/browser/`).
+
+### 2. Wire `infra/apps/edge` and DNS
+
+1. Add a Service Binding and exact route (`<slug>.cozycommons.dev/*`) to [`infra/apps/edge/wrangler.jsonc`](../../infra/apps/edge/wrangler.jsonc).
+2. Add the exact hostname→binding mapping in [`infra/apps/edge/src/index.ts`](../../infra/apps/edge/src/index.ts) and add coverage in [`infra/apps/edge/src/index.test.ts`](../../infra/apps/edge/src/index.test.ts).
+3. Register the app slug and visibility (`private` or `public`) in the `apps.cozycommons.dev` manager registry, and add a proxied DNS record for `<slug>.cozycommons.dev` in Cloudflare DNS.
+
+### 3. Wire agent access (WebMCP + Remote MCP)
+
+- **In-browser WebMCP:** Register `snapshot`, `act`, and `query` via `@ui-sdk/react/agent` (`createAgent` + `registerTools`) when `document.modelContext` is available, gating destructive controls (`step.confirm`) with `window.confirm`. Reference: [`projects/workout/frontend/src/workout/webmcp.js`](../../projects/workout/frontend/src/workout/webmcp.js) and [`webmcp.spec.js`](../../projects/workout/frontend/tests/browser/webmcp.spec.js).
+- **Headless Remote MCP:**
+  - Add a provider in `projects/commons/backend/<slug>_mcp/agent_tools.py` that calls `https://<slug>.cozycommons.dev` with the signed-in user's Supabase bearer token and `X-Commons-Apps-Caller` (`APPS_MANAGER_CALLER_SECRET`) — no new secrets required.
+  - Register the provider in [`projects/commons/backend/cc_mcp/registry.py`](../../projects/commons/backend/cc_mcp/registry.py), update the project inventory in [`projects/commons/backend/tests/test_commons_agent_tools.py`](../../projects/commons/backend/tests/test_commons_agent_tools.py), and add the exact hostname `<slug>.cozycommons.dev` to [`infra/api-egress/hosts.txt`](../../infra/api-egress/hosts.txt) and [`docs/api-egress.md`](../api-egress.md).
+  - **Direct DO SQL (`POST /api/<slug>/sql`):** Only expose direct SQL on **1-DO-per-user** personal apps (gated strictly on `X-Commons-App-Caller: mcp`), with parameterized queries, row and byte caps (500 rows / 256 KiB), `transactionSync` rollback on error, write-mode defaulting to preview in MCP, and pre-write `storage.getCurrentBookmark()` PITR bookmarks. For **multi-user shared-resource** DOs (where correctness depends on membership, revisions, or receipts), expose domain commands instead of raw SQL writes. Reference: [`projects/workout/src/direct-sql.ts`](../../projects/workout/src/direct-sql.ts).
+
+### 4. Wire CI and auto-deploy
+
+1. Add the app's path triggers and job selection to [`scripts/ci-selection.py`](../../scripts/ci-selection.py) and [`scripts/test_ci_selection.py`](../../scripts/test_ci_selection.py).
+2. Add a PR CI job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (use `ubuntu-24.04` if running Playwright Chromium).
+3. Add the app's path filter, build/test step, and `npx wrangler deploy` step to [`.github/workflows/deploy-workers.yml`](../../.github/workflows/deploy-workers.yml) so every merge to `main` deploys automatically.
+
+## Free-plan budgets and gotchas
+
+Keep these limits in mind before choosing Workers Free:
+
+- **10 ms CPU time per request:** Network I/O wait does not count, but JS/Wasm CPU work does. Avoid heavy solvers, large decompression, or image rendering on the Worker (run light solvers in the browser or keep heavy jobs on VPS/compute).
+- **3 MiB gzipped Worker bundle:** Check `npx wrangler deploy --dry-run` in CI; static frontend assets in `env.ASSETS` do not count toward the Worker script bundle limit.
+- **100,000 requests/day and 5 GB account SQLite storage:** Plentiful for personal and friend-group apps, but watch high-frequency WebSocket message rates (e.g., 60 msg/s multiplayer games) and unbounded log tables.
+- **One active Alarm slot per DO:** Calling `storage.setAlarm(ts)` overwrites any existing pending alarm on that DO. If one DO needs multiple schedules, store `next_run_at` rows in SQLite, set the alarm to `MIN(next_run_at)`, and reschedule inside `alarm()`.
+- **Public routes omit `X-Commons-App-User` today:** `cc-app-edge` currently forwards `X-Commons-App-Role: public` without a user UUID on public routes. Apps needing both anonymous public viewing and signed-in editing on the same host require extending `/api/internal/edge/authorize` with optional identity first.
+- **`Cozy Commons Apps Pilot` redeploys:** `projects/<slug>/**`, `infra/apps/edge/**`, and `projects/commons/backend/**` all auto-deploy on merge to `main`. If a change modifies `projects/commons/backend/app_runtime/` auth behavior on `apps.cozycommons.dev`, redeploy `Cozy Commons Apps Pilot` in Coolify after merge.
