@@ -142,7 +142,7 @@ def app_card(record, csrf):
     routes = record["routes"]
     links = []
     for service, route in routes.items():
-        visibility = "Public" if route.get("public") else "Members" if route.get("viewers") else "Private"
+        visibility = "Public" if route.get("public") else "Private"
         label = f"Open {title}" if service == "default" else f"Open {escape(service)}"
         links.append(f"""
         <li class="cluster">
@@ -191,15 +191,16 @@ def owner_forms(path, members, routes, csrf):
         {csrf_field}
         <label class="field">Commons user ID <input name="user_id" required maxlength="36" size="36" spellcheck="false"></label>
         <label class="field">Role <select name="role">
-          <option value="viewer">Viewer</option>
+          <option value="member">Member</option>
           <option value="contributor">Contributor</option>
+          <option value="owner">Owner</option>
         </select></label>
         <button>Add member</button>
       </form>
     </details>
     <details>
       <summary>Route visibility</summary>
-      <p class="muted">Private routes are open to owners and contributors. Allow viewers for member access, or make a route public.</p>
+      <p class="muted">Private routes require an assigned role. Public routes allow anonymous access.</p>
       {"".join(route_forms)}
     </details>
     """
@@ -218,7 +219,6 @@ def route_form(path, csrf_field, service="", route=None):
         buttons = ('<button name="action" value="save">Save visibility</button>'
                    '<button class="danger" name="action" value="remove">Remove route</button>')
     public = "checked" if route.get("public") else ""
-    viewers = "checked" if route.get("viewers") else ""
     return f"""
     <form method="post" action="{path}/routes">
       {csrf_field}
@@ -227,7 +227,6 @@ def route_form(path, csrf_field, service="", route=None):
         {service_field}
         <div class="cluster">
           <label class="choice"><input type="checkbox" name="public" {public}> Public</label>
-          <label class="choice"><input type="checkbox" name="viewers" {viewers}> Allow viewers</label>
           {buttons}
         </div>
       </fieldset>

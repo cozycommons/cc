@@ -33,8 +33,8 @@ beforeAll(async () => {
 
 afterAll(async () => { await runtime?.dispose(); });
 
-function request(path: string, method = "GET") {
-  return runtime.dispatchFetch(new URL(path, "https://ping.test"), { method });
+function request(path: string, method = "GET", headers?: Record<string, string>) {
+  return runtime.dispatchFetch(new URL(path, "https://ping.test"), { method, headers });
 }
 
 test("reports the Worker health", async () => {
@@ -46,15 +46,27 @@ test("reports the Worker health", async () => {
 test("persists increments and the latest ISO timestamp across requests", async () => {
   const initial = await request("/api/ping");
   expect(initial.status).toBe(200);
-  expect(await initial.json()).toEqual({ count: 0, last_ping_at: null });
+  expect(await initial.json()).toEqual({ count: 0, last_ping_at: null, user_id: null, role: null });
 
   for (const count of [1, 2]) {
     const response = await request("/api/ping", "POST");
     expect(response.status).toBe(200);
     const state = await response.json();
     expect(state).toEqual({ count, last_ping_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) });
-    expect(await (await request("/api/ping")).json()).toEqual(state);
+    if (typeof state !== "object" || state === null) throw new Error("Expected ping state");
+    expect(await (await request("/api/ping")).json()).toEqual({ ...state, user_id: null, role: null });
   }
+});
+
+test("reports the identity forwarded by ingress", async () => {
+  const user = "10000000-0000-4000-8000-000000000001";
+  const authenticated = await request("/api/ping", "GET", {
+    "X-Commons-App-User": user,
+    "X-Commons-App-Role": "owner",
+  });
+  expect(await authenticated.json()).toMatchObject({ user_id: user, role: "owner" });
+  const anonymous = await request("/api/ping", "GET", { "X-Commons-App-Role": "public" });
+  expect(await anonymous.json()).toMatchObject({ user_id: null, role: "public" });
 });
 
 test("rejects unsupported methods", async () => {

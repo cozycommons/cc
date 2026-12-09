@@ -24,7 +24,7 @@ const decisionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("deny"), status: z.literal([401, 403]), detail: z.string() }),
   z.object({
     action: z.literal("allow"),
-    role: z.enum(["owner", "contributor", "viewer", "public"]),
+    role: z.enum(["owner", "contributor", "member", "public"]),
     user_id: z.nullable(z.uuid()),
     public_route: z.boolean(),
     caller: z.optional(z.enum(["browser", "mcp"])),
@@ -119,7 +119,7 @@ async function authorize(request: Request, url: URL, manager: URL, secret: strin
   const decision = decisionSchema.safeParse(body);
   if (!decision.success) return null;
   if (decision.data.action === "allow" && decision.data.caller === "mcp" &&
-      (!authorization || !appsCaller || decision.data.public_route)) return null;
+      (!authorization || !appsCaller || decision.data.user_id === null)) return null;
   return decision.data;
 }
 
@@ -148,7 +148,7 @@ function filterSetCookie(cookie: string, host: string): string | null {
   return kept.join(";");
 }
 
-function appResponse(response: Response, host: string, publicRoute: boolean) {
+function appResponse(response: Response, host: string, cacheablePublic: boolean) {
   const cookies = response.headers.getSetCookie();
   const appCookies: string[] = [];
   let cookiesChanged = false;
@@ -161,19 +161,36 @@ function appResponse(response: Response, host: string, publicRoute: boolean) {
       appCookies.push(filtered);
     }
   }
-  if (publicRoute && !cookiesChanged) return response;
   const outgoing = new Response(response.body, response);
   if (cookiesChanged) {
     outgoing.headers.delete("set-cookie");
     for (const cookie of appCookies) outgoing.headers.append("set-cookie", cookie);
   }
-  if (!publicRoute) {
+  if (cacheablePublic) {
+    const vary = new Map<string, string>();
+    for (const token of (outgoing.headers.get("Vary") ?? "").split(",")) {
+      const field = token.trim();
+      if (field && !vary.has(field.toLowerCase())) vary.set(field.toLowerCase(), field);
+    }
+    if (!vary.has("*")) {
+      for (const field of ["Cookie", "Authorization"]) {
+        if (!vary.has(field.toLowerCase())) vary.set(field.toLowerCase(), field);
+      }
+      outgoing.headers.set("Vary", [...vary.values()].join(", "));
+    }
+  } else {
     outgoing.headers.set("Cache-Control", privateCache["Cache-Control"]);
     outgoing.headers.set("Cross-Origin-Resource-Policy", "same-origin");
     outgoing.headers.set("Referrer-Policy", "no-referrer");
     outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
-    outgoing.headers.delete("Access-Control-Allow-Origin");
-    outgoing.headers.delete("Access-Control-Allow-Credentials");
+    for (const header of ["CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "Surrogate-Control"]) {
+      outgoing.headers.delete(header);
+    }
+    const corsHeaders: string[] = [];
+    for (const header of outgoing.headers.keys()) {
+      if (header.startsWith("access-control-")) corsHeaders.push(header);
+    }
+    for (const header of corsHeaders) outgoing.headers.delete(header);
   }
   return outgoing;
 }
@@ -209,9 +226,8 @@ export default {
         case "deny":
           return new Response(decision.detail, { status: decision.status, headers: privateCache });
         case "allow": {
-          if (decision.public_route
-            ? decision.role !== "public" || decision.user_id !== null
-            : decision.role === "public" || decision.user_id === null) return unavailable();
+          const anonymous = decision.role === "public";
+          if (anonymous !== (decision.user_id === null) || (anonymous && !decision.public_route)) return unavailable();
           const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
           headers.set("host", url.host);
           headers.set("X-Commons-App-Role", decision.role);
@@ -221,7 +237,8 @@ export default {
           const service = env[app.binding];
           if (!service || typeof service === "string") return unavailable();
           const response = await service.fetch(forwarded);
-          return appResponse(response, host, decision.public_route);
+          const cacheablePublic = decision.public_route && decision.user_id === null;
+          return appResponse(response, host, cacheablePublic);
         }
       }
     } catch {

@@ -39,3 +39,8 @@
   .admin-users td { border:0; white-space:normal; }
   .admin-users td:first-child { grid-column:1/-1; min-width:0; }
 }
+
+.admin-app { margin-top:20px; }
+.admin-app td:first-child { white-space:normal; overflow-wrap:anywhere; }
+.admin-app .cc-badge { white-space:normal; }
+.admin-app .admin-controls .cc-select { max-width:100%; }

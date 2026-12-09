@@ -109,3 +109,72 @@ def test_user_management_requires_live_admin_and_valid_input(api):
     app.state.analytics_supabase.rpc.return_value.execute.side_effect = RuntimeError('private connection details')
     failure=client.get('/admin/session',headers=headers)
     assert failure.status_code == 503 and 'private connection' not in failure.text
+
+
+def test_cozy_apps_proxy_requires_admin_and_enriches_accounts(api, monkeypatch):
+    from admin import routes
+
+    client, app, user = api
+    headers = {'Authorization': 'Bearer valid'}
+    assert client.get('/admin/apps').status_code == 401
+    rpc = app.state.analytics_supabase.rpc
+    rpc.return_value.execute.return_value.data = 'member'
+    assert client.get('/admin/apps', headers=headers).status_code == 403
+    rpc.return_value.execute.return_value.data = 'admin'
+    monkeypatch.delenv('APPS_MANAGER_CALLER_SECRET', raising=False)
+    assert client.get('/admin/apps', headers=headers).status_code == 503
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 'test-caller')
+    monkeypatch.delenv('APPS_MANAGER_URL', raising=False)
+    account = {'user_id': user.id, 'display_name': 'Admin', 'email': user.email}
+    rpc.return_value.execute.side_effect = [
+        SimpleNamespace(data='admin'), SimpleNamespace(data=[account]),
+    ]
+    other = str(uuid4())
+    missing = str(uuid4())
+    auth_admin = app.state.analytics_supabase.auth.admin
+    def resolve(user_id):
+        if user_id == other:
+            return SimpleNamespace(user=SimpleNamespace(
+                id=other, email='other@example.test', user_metadata={'display_name': 'Other'},
+            ))
+        raise RuntimeError('account unavailable')
+    auth_admin.get_user_by_id.side_effect = resolve
+    edge_app = {'name': 'workout', 'owner': user.id,
+                'members': {user.id: 'owner', other: 'member', missing: 'member'}}
+    upstream = MagicMock()
+    upstream.__enter__.return_value.request.return_value.json.return_value = {'apps': [edge_app]}
+    upstream.__enter__.return_value.request.return_value.status_code = 200
+    monkeypatch.setattr(routes.httpx, 'Client', lambda **kwargs: upstream)
+    response = client.get('/admin/apps', headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {'apps': [{**edge_app, 'accounts': {
+        user.id: {'display_name': 'Admin', 'email': user.email},
+        other: {'display_name': 'Other', 'email': 'other@example.test'},
+    }}]}
+    upstream.__enter__.return_value.request.assert_called_once_with(
+        'GET', 'https://apps.cozycommons.dev/api/internal/admin/apps', json=None,
+        headers={**headers, 'X-Commons-Apps-Caller': 'test-caller'},
+    )
+
+
+def test_cozy_apps_proxy_validates_membership_updates(api, monkeypatch):
+    from admin import routes
+
+    client, _, user = api
+    headers = {'Authorization': 'Bearer valid'}
+    forward = MagicMock(return_value={'members': {user.id: 'member'}})
+    monkeypatch.setattr(routes, 'apps_manager_request', forward)
+    for slug, user_id, payload in [
+        ('bad--slug', user.id, {'role': 'member'}),
+        ('workout-', user.id, {'role': 'member'}),
+        ('workout', 'invalid', {'role': 'member'}),
+        ('workout', user.id, {'role': 'viewer'}),
+        ('workout', user.id, {'role': 'owner', 'extra': True}),
+    ]:
+        response = client.put(f'/admin/apps/{slug}/members/{user_id}', headers=headers, json=payload)
+        assert response.status_code == 422
+    forward.assert_not_called()
+    response = client.put(f'/admin/apps/cozy-app/members/{user.id}', headers=headers, json={'role': 'member'})
+    assert response.status_code == 200
+    assert response.json() == {'members': {user.id: 'member'}}
+    assert forward.call_args.args[1:] == ('PUT', 'member', {'name': 'cozy-app', 'user_id': user.id, 'role': 'member'})

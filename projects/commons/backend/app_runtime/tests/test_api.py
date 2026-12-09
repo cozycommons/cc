@@ -40,7 +40,7 @@ def manager(tmp_path, monkeypatch):
         sys.modules.pop("app_runtime.api", None)
         api = importlib.import_module("app_runtime.api")
         monkeypatch.setattr(api.hosted_auth, "user", {"owner": OWNER, "contributor": CONTRIBUTOR, "admin": ADMIN}.get)
-        monkeypatch.setattr(api.hosted_auth, "can_create", lambda token, user: token == "admin" and user == ADMIN)
+        monkeypatch.setattr(api.hosted_auth, "is_admin", lambda token, user: token == "admin" and user == ADMIN)
         return TestClient(api.app, base_url="https://apps.cozycommons.dev"), api
 
     yield start
@@ -102,7 +102,7 @@ def test_legacy_rows_preserve_data_and_authorize_workout(manager, runtime):
     assert authorize().json() == {
         "action": "allow", "role": "owner", "user_id": OWNER, "public_route": False, "caller": "mcp",
     }
-    assert c.put(f"/api/apps/workout/members/{CONTRIBUTOR}", headers=headers(), json={"role": "viewer"}).status_code == 200
+    assert c.put(f"/api/apps/workout/members/{CONTRIBUTOR}", headers=headers(), json={"role": "member"}).status_code == 200
     assert c.put("/api/apps/workout/routes/default", headers=headers(), json={"viewers": True}).status_code == 200
     assert c.patch("/api/apps/workout", headers=headers(), json={"maintenance": True}).status_code == 200
     assert authorize().status_code == 503
@@ -110,7 +110,7 @@ def test_legacy_rows_preserve_data_and_authorize_workout(manager, runtime):
     assert authorize().json()["action"] == "allow"
     assert api.store.get("workout") == {
         **original,
-        "members": {OWNER: "owner", CONTRIBUTOR: "viewer"},
+        "members": {OWNER: "owner", CONTRIBUTOR: "member"},
         "routes": {"default": {**original["routes"]["default"], "viewers": True}},
         "maintenance": False,
     }
@@ -136,13 +136,13 @@ def test_worker_registration_and_role_changes(manager):
     member_path = f"{path}/members/{CONTRIBUTOR}"
     assert c.put(member_path, headers=headers("admin"), json={"role": "contributor"}).status_code == 200
     assert c.get("/api/apps", headers=headers("contributor")).json()[0]["role"] == "contributor"
-    assert c.put(member_path, headers=headers("contributor"), json={"role": "viewer"}).status_code == 403
+    assert c.put(member_path, headers=headers("contributor"), json={"role": "member"}).status_code == 403
     assert c.delete(member_path, headers=headers("contributor")).status_code == 403
-    assert c.put(f"{path}/members/AAAAAAAA-0000-4000-8000-000000000002", headers=headers("admin"), json={"role": "viewer"}).status_code == 422
+    assert c.put(f"{path}/members/AAAAAAAA-0000-4000-8000-000000000002", headers=headers("admin"), json={"role": "member"}).status_code == 422
     assert c.delete(f"{path}/members/{CONTRIBUTOR.replace('-', '')}", headers=headers("admin")).status_code == 422
-    assert c.put(member_path, headers=headers("admin"), json={"role": "owner"}).status_code == 422
-    assert c.put(f"{path}/members/{ADMIN}", headers=headers("admin"), json={"role": "viewer"}).status_code == 409
-    assert c.delete(f"{path}/members/{ADMIN}", headers=headers("admin")).status_code == 409
+    assert c.put(member_path, headers=headers("admin"), json={"role": "bogus"}).status_code == 422
+    assert c.put(f"{path}/members/{ADMIN}", headers=headers("admin"), json={"role": "member"}).status_code == 400
+    assert c.delete(f"{path}/members/{ADMIN}", headers=headers("admin")).status_code == 400
 
     route_path = f"{path}/routes/default"
     assert c.put(route_path, headers=headers("contributor"), json={"public": True}).status_code == 403

@@ -154,8 +154,8 @@ class HostedAuth:
         finally:
             self.auth_slots.release()
 
-    def can_create(self, token, user_id):
-        # Reuse the authoritative Commons admin check on every allocation.
+    def is_admin(self, token, user_id):
+        # Check Commons admin status on every privileged operation.
         # No service-role key or cached role/UUID allowlist enters the manager.
         self.auth_budget.take()
         if not self.auth_slots.acquire(blocking=False):

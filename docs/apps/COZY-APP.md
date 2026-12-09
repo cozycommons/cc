@@ -49,8 +49,8 @@ cc-app-edge (infra/apps/edge)
             maintenance state, and Origin rules)
         2. Strips all inbound X-Commons-* and auth headers
         3. Injects trusted headers from the manager decision:
-           - X-Commons-App-User:   <uuid> (private/MCP routes; omitted on public)
-           - X-Commons-App-Role:   owner | contributor | viewer | public
+           - X-Commons-App-User:   <uuid> (verified browser sessions and Remote MCP callers)
+           - X-Commons-App-Role:   owner | contributor | member | public
            - X-Commons-App-Caller: mcp    (only when manager returns caller="mcp")
         4. Dispatches over a private Cloudflare Service Binding to the app Worker
   ▼
@@ -71,14 +71,14 @@ Use [`projects/workout`](../../projects/workout/) as the template.
   - Configure `assets` pointing at `frontend/dist` with `not_found_handling: "single-page-application"`, plus `durable_objects.bindings` and `migrations` using `new_sqlite_classes`.
 - **`src/`:**
   - Validate `X-Commons-App-User` (UUID) for private routes and fail closed (`401`) if missing or malformed.
-  - Enforce `X-Commons-App-Role === "viewer"` as strictly read-only on all mutating routes (and on write-mode SQL if exposed). Remember that read-only `POST` query endpoints (if any) must be explicitly allowlisted rather than blocking every `POST`.
+  - Allow members to use the app and save their own data. Keep builder features gated to contributors or owners and role management gated to owners.
   - Keep `/_admin/import` and `/_admin/export` gated behind a Worker secret (`MIGRATION_TOKEN`) and returning `404` when unset or invalid; they are only used locally or over a temporary private entry point during migrations.
   - Use `crypto.randomUUID()` (never `Math.random()`) for IDs so CodeQL stays green.
 - **`frontend/`:**
   - Standard Vite + React app following [Cozy Wabi design](../../.agents/skills/cozy-wabi-design/SKILL.md) and [`@ui-sdk/react`](../../.agents/skills/ui-sdk/SKILL.md).
   - Scope any browser `localStorage` / cached state by the signed-in user ID returned from a lightweight `/api/<slug>/health` (or `/<slug>/health`) check so switching accounts on a shared browser cannot leak or overwrite data.
 - **Tests:**
-  - Worker & DO integration tests in Vitest + Miniflare (`tests/`), covering auth headers, viewer read-only enforcement, DO isolation, and rollback.
+  - Worker & DO integration tests in Vitest + Miniflare (`tests/`), covering auth headers, member writes, DO isolation, and rollback.
   - Browser regressions in Playwright (`frontend/tests/browser/`).
 
 ### 2. Declare the app and its Cloudflare route
@@ -88,9 +88,21 @@ Use [`projects/workout`](../../projects/workout/) as the template.
 
 | Visibility | Access |
 | --- | --- |
-| `contributors` | Owners and contributors |
-| `members` | Owners, contributors, and invited viewers |
-| `public` | Anonymous access |
+| `private` | Explicitly assigned owners, contributors, and members. Signed-in users without an assignment receive 403. |
+| `public` | Anonymous visitors can view. Verified signed-in Commons users are automatically members unless explicitly assigned a higher role. |
+
+Members can use the app and save their own data. Contributors are trusted app
+builders and editors. Owners have full access and manage roles. Commons admins
+can manage explicit assignments in `/admin` → **Cozy Apps**. The manifest owner
+retains ownership.
+
+Public routes accept anonymous browser requests, including POST. With a live
+session, the manager verifies the user and enforces the same-app check, including for mutations and WebSockets. An
+invalid or revoked session falls back to anonymous access while the route stays
+public. The Worker receives `X-Commons-App-User` for verified users and
+`X-Commons-App-Role` for every request. Anonymous visitors receive role `public` and no user ID. Verified Remote MCP callers receive the same default member role and explicit role overrides as signed-in browser users.
+Authenticated responses are private, non-cacheable, and isolated to the app
+origin. Anonymous responses retain the app's cache policy.
 
 ### 3. Wire agent access (WebMCP + Remote MCP)
 
@@ -103,8 +115,9 @@ Use [`projects/workout`](../../projects/workout/) as the template.
 ### 4. Build and deploy
 
 1. In the app's `package.json`, provide `build:frontend` and `deploy:check`. The latter runs typecheck, app tests, and `npm run build:frontend`.
-2. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
-3. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. See [Apps hosting](HOSTING.md) for the control-plane release checks and default route visibility behavior.
+2. The [PR CI workflow](../../.github/workflows/ci.yml) reads the manifest and runs `deploy:check` and a credential-free Wrangler dry run in the `cozy-apps` job. Workout has a dedicated job with Playwright checks.
+3. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
+4. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. See [Apps hosting](HOSTING.md) for the control-plane release checks and default route visibility behavior.
 
 ## Free-plan budgets and gotchas
 
@@ -114,4 +127,3 @@ Keep these limits in mind before choosing Workers Free:
 - **3 MiB gzipped Worker bundle:** Check `npx wrangler deploy --dry-run` in CI; static frontend assets in `env.ASSETS` do not count toward the Worker script bundle limit.
 - **100,000 requests/day and 5 GB account SQLite storage:** Plentiful for personal and friend-group apps, but watch high-frequency WebSocket message rates (e.g., 60 msg/s multiplayer games) and unbounded log tables.
 - **One active Alarm slot per DO:** Calling `storage.setAlarm(ts)` overwrites any existing pending alarm on that DO. If one DO needs multiple schedules, store `next_run_at` rows in SQLite, set the alarm to `MIN(next_run_at)`, and reschedule inside `alarm()`.
-- **Public routes omit `X-Commons-App-User` today:** `cc-app-edge` currently forwards `X-Commons-App-Role: public` without a user UUID on public routes. Apps needing both anonymous public viewing and signed-in editing on the same host require extending `/api/internal/edge/authorize` with optional identity first.

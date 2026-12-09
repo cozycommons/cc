@@ -12,6 +12,8 @@ beforeEach(() => {
   adminRequest.mockReset();
   adminRequest.mockImplementation(async (path) => {
     if (path === '/session') return { id: 'admin' };
+    if (path === '/apps') return { apps: [] };
+    if (path === '/users?offset=0') return { users: [] };
     if (path === '/queries') return [];
     if (path === '/catalog') return { views: [] };
     if (path === '/query') return { columns: ['events'], rows: [{ events: 42 }], truncated: false };
@@ -84,4 +86,10 @@ it('keeps existing chart data visible while refreshing', async () => {
   expect(screen.getByText('[{"users":12}]')).toBeInTheDocument();
   finishRefresh({ rows: [{ users: 13 }] });
   expect(await screen.findByText('[{"users":13}]')).toBeInTheDocument();
+});
+
+it('opens Cozy Apps from the admin section selector', async () => {
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('radio', { name: 'Cozy Apps' }));
+  expect(await screen.findByText('No Cozy Apps found')).toBeInTheDocument();
 });

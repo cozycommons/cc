@@ -36,7 +36,7 @@ def hosted_api(tmp_path, monkeypatch):
     sys.modules.pop('app_runtime.api', None)
     api = importlib.import_module('app_runtime.api')
     monkeypatch.setattr(api.hosted_auth, 'user', lambda token: {'owner-token': OWNER, 'viewer-token': VIEWER, 'other-token': OTHER}.get(token))
-    monkeypatch.setattr(api.hosted_auth, 'can_create', lambda token, user_id: token == 'owner-token' and user_id == OWNER)
+    monkeypatch.setattr(api.hosted_auth, 'is_admin', lambda token, user_id: token == 'owner-token' and user_id == OWNER)
     yield api
     api.store.db.close()
     sys.modules.pop('app_runtime.api', None)
@@ -442,12 +442,12 @@ def test_creator_permission_tracks_live_commons_admin_check(hosted, monkeypatch)
         assert kwargs['headers'] == {'Authorization': 'Bearer owner-token'}
         return AdminResponse()
     monkeypatch.setattr('httpx.Client.get', get)
-    assert auth.can_create('owner-token', OWNER)
+    assert auth.is_admin('owner-token', OWNER)
     current['admin'] = False
-    assert not auth.can_create('owner-token', OWNER)
+    assert not auth.is_admin('owner-token', OWNER)
     current['admin'] = True
     current['id'] = OTHER
-    assert not auth.can_create('owner-token', OWNER)
+    assert not auth.is_admin('owner-token', OWNER)
 
 
 def test_app_cookie_cannot_log_out_central_family(hosted):
@@ -486,7 +486,7 @@ def test_bearer_needs_backend_caller_secret(hosted):
                  headers={'Authorization': 'Bearer app-key'}).status_code == 401
 
 
-def test_private_routes_default_to_contributors(edge):
+def test_private_routes_allow_assigned_members(edge):
     c, api = edge
     host = 'trip--dev.example.test'
     record = api.store.get('trip'); record['members'][OTHER] = 'contributor'
@@ -494,7 +494,7 @@ def test_private_routes_default_to_contributors(edge):
     def status(token):
         key = api.hosted_auth.new_session(host, token)
         return edge_check(c, host=host, cookie=f'{SESSION}={key}').json()['action']
-    assert status('viewer-token') == 'deny'
+    assert status('viewer-token') == 'allow'
     assert status('other-token') == 'allow'
     assert status('owner-token') == 'allow'
     assert c.put('/api/apps/trip/routes/dev', json={'port': 5173, 'viewers': True}, headers=bearer()).status_code == 200
@@ -529,9 +529,8 @@ def test_another_apps_page_cannot_use_a_members_cookie(edge):
     assert status(**{'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors'}) == 'allow'
     assert status(**{'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'navigate'}) == 'allow'
     assert status(**{'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate'}) == 'allow'
-    # Public routes carry no member identity, so they need no origin check.
     record = api.store.get('trip'); record['routes']['default']['public'] = True; api.store.put(record)
-    assert status(Origin='https://evil.example.test') == 'allow'
+    assert status(Origin='https://evil.example.test') == 'deny'
 
 
 @pytest.mark.parametrize('method', ['POST', 'PUT', 'DELETE', 'PATCH'])
@@ -591,8 +590,8 @@ def test_edge_secret_required_before_parsing_body(edge):
     assert c.post(EDGE_PATH, headers={'X-Commons-Edge-Auth': EDGE_SECRET}, content='{').status_code == 422
 
 
-def test_edge_sign_in_and_public_route(edge):
-    c, api = edge
+def test_edge_private_route_requires_sign_in(edge):
+    c, _ = edge
     redirect = edge_check(c)
     assert redirect.json() == {'action': 'redirect', 'location': '/_commons/login'}
     assert redirect.headers['cache-control'] == 'no-store'
@@ -600,12 +599,87 @@ def test_edge_sign_in_and_public_route(edge):
     assert edge_check(c, upgrade='websocket', origin=f'https://{TRIP_HOST}').json()['status'] == 401
     assert edge_check(c, host='unknown.example.test').json()['status'] == 403
 
+
+@pytest.fixture
+def public_edge(edge):
+    _, api = edge
     record = api.store.get('trip')
     record['routes']['default']['public'] = True
     api.store.put(record)
-    assert edge_check(c, method='POST', origin='https://sibling.example.test').json() == {
+    return edge
+
+
+@pytest.mark.parametrize('method', ['GET', 'POST'])
+def test_public_edge_allows_anonymous_requests(public_edge, method):
+    c, _ = public_edge
+    assert edge_check(c, method=method, origin='https://sibling.example.test').json() == {
         'action': 'allow', 'role': 'public', 'user_id': None, 'public_route': True,
     }
+
+
+@pytest.mark.parametrize(('token', 'role', 'who'), [
+    ('other-token', 'member', OTHER),
+    ('owner-token', 'owner', OWNER),
+    ('viewer-token', 'member', VIEWER),
+    ('expired-token', 'public', None),
+])
+def test_public_edge_browser_identity(public_edge, token, role, who):
+    c, api = public_edge
+    session = api.hosted_auth.new_session(TRIP_HOST, token)
+    response = edge_check(c, cookie=f'{SESSION}={session}', method='POST', origin=f'https://{TRIP_HOST}')
+    assert response.json() == {
+        'action': 'allow', 'role': role, 'user_id': who, 'public_route': True,
+    }
+
+
+@pytest.mark.parametrize('fields', [{'method': 'POST'}, {'upgrade': 'websocket'}])
+@pytest.mark.parametrize('token', ['owner-token', 'expired-token'])
+def test_public_edge_only_checks_origin_for_verified_sessions(public_edge, fields, token):
+    c, api = public_edge
+    session = api.hosted_auth.new_session(TRIP_HOST, token)
+    response = edge_check(c, cookie=f'{SESSION}={session}', origin='https://sibling.example.test', **fields)
+    if token == 'owner-token':
+        assert response.json() == {'action': 'deny', 'status': 403, 'detail': 'Origin denied'}
+    else:
+        assert response.json() == {'action': 'allow', 'role': 'public', 'user_id': None, 'public_route': True}
+
+
+@pytest.mark.parametrize('make_private', [False, True])
+def test_public_edge_rechecks_session_and_visibility(public_edge, monkeypatch, make_private):
+    c, api = public_edge
+    auth = api.hosted_auth
+    session = auth.new_session(TRIP_HOST, 'owner-token')
+
+    def revoke(_token):
+        auth.sessions.get(session, consume=True)
+        if make_private:
+            record = api.store.get('trip')
+            record['routes']['default']['public'] = False
+            api.store.put(record)
+        return OWNER
+
+    monkeypatch.setattr(auth, 'user', revoke)
+    decision = edge_check(c, cookie=f'{SESSION}={session}').json()
+    if make_private:
+        assert decision == {'action': 'redirect', 'location': '/_commons/login'}
+    else:
+        assert decision == {'action': 'allow', 'role': 'public', 'user_id': None, 'public_route': True}
+
+
+@pytest.mark.parametrize(('token', 'role', 'who'), [
+    ('other-token', 'member', OTHER),
+    ('owner-token', 'owner', OWNER),
+])
+def test_public_edge_allows_verified_mcp_callers(public_edge, token, role, who):
+    c, api = public_edge
+    credentials = {'apps_caller': CALLER, 'authorization': f'Bearer {token}'}
+    assert edge_check(c, method='POST', **credentials).json() == {
+        'action': 'allow', 'role': role, 'user_id': who, 'public_route': True, 'caller': 'mcp',
+    }
+    record = api.store.get('trip')
+    record['status'] = 'maintenance'
+    api.store.put(record)
+    assert edge_check(c, **credentials).status_code == 503
 
 
 def test_edge_membership_and_origin_checks(edge):
@@ -617,7 +691,7 @@ def test_edge_membership_and_origin_checks(edge):
     portal_cookie = f'{SESSION}={auth.new_session(api.settings.portal, "owner-token")}'
 
     assert edge_check(c, cookie=viewer_cookie).json() == {
-        'action': 'allow', 'role': 'viewer', 'user_id': VIEWER, 'public_route': False,
+        'action': 'allow', 'role': 'member', 'user_id': VIEWER, 'public_route': False,
     }
     assert edge_check(c, cookie=owner_cookie, method='POST', origin=f'https://{TRIP_HOST}').json() == {
         'action': 'allow', 'role': 'owner', 'user_id': OWNER, 'public_route': False,
@@ -636,7 +710,7 @@ def test_edge_membership_and_origin_checks(edge):
     record = api.store.get('trip')
     record['routes']['default']['viewers'] = False
     api.store.put(record)
-    assert edge_check(c, cookie=viewer_cookie).json()['status'] == 403
+    assert edge_check(c, cookie=viewer_cookie).json()['role'] == 'member'
 
 
 def test_edge_revalidates_route_membership_after_user_lookup(edge, monkeypatch):
@@ -751,7 +825,7 @@ def test_edge_mcp_rechecks_route_policy_and_marks_only_the_verified_caller(edge)
     c, api = edge
     credentials = {'apps_caller': CALLER, 'authorization': 'Bearer viewer-token'}
     assert edge_check(c, method='POST', **credentials).json() == {
-        'action': 'allow', 'role': 'viewer', 'user_id': VIEWER, 'public_route': False, 'caller': 'mcp',
+        'action': 'allow', 'role': 'member', 'user_id': VIEWER, 'public_route': False, 'caller': 'mcp',
     }
     session = api.hosted_auth.new_session(TRIP_HOST, 'owner-token')
     assert edge_check(c, authorization=credentials['authorization'], cookie=f'{SESSION}={session}').json() == {
@@ -762,7 +836,7 @@ def test_edge_mcp_rechecks_route_policy_and_marks_only_the_verified_caller(edge)
     record = api.store.get('trip')
     record['routes']['default']['viewers'] = False
     api.store.put(record)
-    assert edge_check(c, **credentials).json()['status'] == 403
+    assert edge_check(c, **credentials).json()['role'] == 'member'
 
     record['routes']['default']['viewers'] = True
     record['status'] = 'maintenance'
@@ -770,7 +844,7 @@ def test_edge_mcp_rechecks_route_policy_and_marks_only_the_verified_caller(edge)
     assert edge_check(c, **credentials).status_code == 503
 
 
-def edge_entry(slug="trip", visibility="members"):
+def edge_entry(slug="trip", visibility="private"):
     return {
         "slug": slug, "host": f"{slug}.cozycommons.dev", "binding": slug.upper().replace("-", "_"),
         "project_dir": f"projects/{slug}", "owner": OWNER, "visibility": visibility,
@@ -790,7 +864,7 @@ def configure_edge_manifest(api, monkeypatch, path):
     monkeypatch.setattr(api.hosted_auth, "settings", settings)
 
 
-@pytest.mark.parametrize("visibility", ["contributors", "members", "public"])
+@pytest.mark.parametrize("visibility", ["private", "public"])
 def test_edge_manifest_registers_and_authorizes(hosted_api, tmp_path, monkeypatch, visibility):
     api = hosted_api
     path = write_edge_manifest(tmp_path / "manifest.json", edge_entry(visibility=visibility))
@@ -803,7 +877,7 @@ def test_edge_manifest_registers_and_authorizes(hosted_api, tmp_path, monkeypatc
         assert record["status"] == "running"
         assert record["created_at"] <= record["updated_at"]
         assert record["routes"] == {"default": {
-            "port": 443, "public": visibility == "public", "viewers": visibility != "contributors",
+            "port": 443, "public": visibility == "public", "viewers": True,
         }}
         if visibility == "public":
             assert edge_check(c).json() == {
@@ -817,7 +891,7 @@ def test_edge_manifest_registers_and_authorizes(hosted_api, tmp_path, monkeypatc
             }
 
 
-@pytest.mark.parametrize("runtime", [None, "edge"])
+@pytest.mark.parametrize("runtime", ["cloudflare", "edge"])
 def test_edge_manifest_updates_existing_app(hosted_api, tmp_path, monkeypatch, runtime):
     api = hosted_api
     existing = {
@@ -826,8 +900,7 @@ def test_edge_manifest_updates_existing_app(hosted_api, tmp_path, monkeypatch, r
         "routes": {"default": {"port": 443, "public": True, "viewers": True}},
         "created_at": 123,
     }
-    if runtime is not None:
-        existing["runtime"] = runtime
+    existing["runtime"] = runtime
     api.store.put(existing)
     path = write_edge_manifest(tmp_path / "manifest.json", edge_entry("workout"))
     configure_edge_manifest(api, monkeypatch, path)
@@ -835,7 +908,7 @@ def test_edge_manifest_updates_existing_app(hosted_api, tmp_path, monkeypatch, r
         record = api.store.get("workout")
         assert record["runtime"] == "edge"
         assert "sandbox_id" not in record
-        assert record["members"] == {OWNER: "owner", VIEWER: "viewer", OTHER: "contributor"}
+        assert record["members"] == {OWNER: "owner", VIEWER: "member", OTHER: "contributor"}
         assert record["routes"]["default"] == {"port": 443, "public": False, "viewers": True}
         assert record["status"] == "running"
         assert record["created_at"] == 123
@@ -844,7 +917,7 @@ def test_edge_manifest_updates_existing_app(hosted_api, tmp_path, monkeypatch, r
         assert edge_check(c, host=host).json()["action"] == "redirect"
         session = api.hosted_auth.new_session(host, "viewer-token")
         assert edge_check(c, host=host, cookie=f"{SESSION}={session}").json() == {
-            "action": "allow", "role": "viewer", "user_id": VIEWER, "public_route": False,
+            "action": "allow", "role": "member", "user_id": VIEWER, "public_route": False,
         }
         reconcile_edge_apps(api.store, path)
         assert api.store.get("workout") == record
@@ -860,7 +933,8 @@ def test_edge_manifest_updates_existing_app(hosted_api, tmp_path, monkeypatch, r
     {"project_dir": "projects/other"},
     {"slug": "Not-A-Slug"},
     {"owner": "not-a-uuid"},
-    {"visibility": "private"},
+    {"visibility": "members"},
+    {"visibility": "contributors"},
     {"visibility": []},
     {"slug": "trip"},
 ])
@@ -884,14 +958,17 @@ def test_invalid_edge_manifest_prevents_hosted_startup(hosted_api, tmp_path, mon
 
 
 @pytest.mark.parametrize(("overrides", "error"), [
+    ({}, "Refusing to convert"),
+    ({"runtime": "edge", "sandbox_id": "sandbox"}, "Refusing to convert"),
+    ({"runtime": "cloudflare", "sandbox_id": "sandbox"}, "Refusing to convert"),
     ({"runtime": "boat"}, "Refusing to convert"),
     ({"runtime": "docker"}, "Refusing to convert"),
     ({"sandbox_id": "sandbox"}, "Refusing to convert"),
     ({"allocation_key": "allocation"}, "Refusing to convert"),
     ({"routes": {"default": {"port": 3000}}}, "Refusing to convert"),
     ({"runtime": "edge", "owner": OTHER}, "Conflicting owner"),
-    ({"runtime": "edge", "members": {OWNER: "owner", OTHER: "owner"}}, "Conflicting owner"),
-    ({"owner": None, "members": {OTHER: "owner"}}, "Conflicting owner"),
+    ({"runtime": "edge", "members": {OTHER: "owner"}}, "Conflicting owner"),
+    ({"runtime": "cloudflare", "owner": None, "members": {OTHER: "owner"}}, "Conflicting owner"),
 ])
 def test_edge_registry_collision_leaves_all_records_unchanged(tmp_path, overrides, error):
     store = Store(tmp_path / "registry.sqlite3")
@@ -1037,7 +1114,7 @@ def test_reconcile_upgrades_legacy_cloudflare_workout_record(tmp_path):
         "binding": "WORKOUT",
         "project_dir": "projects/workout",
         "owner": owner,
-        "visibility": "contributors",
+        "visibility": "private",
     }]}))
     reconcile_edge_apps(store, manifest)
     upgraded = store.get("workout")
@@ -1045,4 +1122,44 @@ def test_reconcile_upgrades_legacy_cloudflare_workout_record(tmp_path):
     assert upgraded["status"] == "running"
     assert "allocation_key" not in upgraded
     assert upgraded["members"] == {owner: "owner", friend: "contributor"}
-    assert upgraded["routes"]["default"] == {"port": 443, "public": False, "viewers": False}
+    assert upgraded["routes"]["default"] == {"port": 443, "public": False, "viewers": True}
+
+
+def test_public_edge_mcp_grants_default_membership(public_edge):
+    c, _ = public_edge
+    assert edge_check(c, apps_caller=CALLER, authorization='Bearer other-token').json() == {
+        'action': 'allow', 'role': 'member', 'user_id': OTHER, 'public_route': True, 'caller': 'mcp',
+    }
+
+
+def test_internal_admin_app_roles(edge, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    c, api = edge
+    manifest = write_edge_manifest(tmp_path / 'apps.json', edge_entry())
+    reconcile_edge_apps(api.store, manifest)
+    path = '/api/internal/admin/apps'
+    credentials = bearer('owner-token')
+    assert c.get(path, headers={'Authorization': 'Bearer owner-token'}).status_code == 403
+    assert c.get(path, headers={**credentials, 'X-Commons-Apps-Caller': 'wrong'}).status_code == 403
+    assert c.get(path, headers={**credentials, 'Authorization': 'Bearer invalid'}).status_code == 401
+    assert c.get(path, headers=bearer('other-token')).status_code == 403
+    assert c.get(path, headers=credentials).json()['apps'][0] == {
+        'name': 'trip', 'url': f'https://{TRIP_HOST}', 'owner': OWNER,
+        'visibility': 'private', 'status': 'running', 'members': {OWNER: 'owner', VIEWER: 'member'},
+    }
+    member_path = path + '/member'
+    assert c.put(member_path, headers=bearer('other-token'), json={'name': 'trip', 'user_id': OTHER, 'role': 'owner'}).status_code == 403
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OTHER, 'role': 'owner'}).json()['members'][OTHER] == 'owner'
+    reconcile_edge_apps(api.store, manifest)
+    assert api.store.get('trip')['members'][OTHER] == 'owner'
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OWNER, 'role': 'member'}).status_code == 400
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OTHER, 'role': 'none'}).status_code == 200
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': VIEWER, 'role': 'viewer'}).status_code == 422
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': 'invalid', 'role': 'member'}).status_code == 422
+    record = api.store.get('trip')
+    record['routes'].pop('default')
+    api.store.put(record)
+    assert c.get(path, headers=credentials).json()['apps'][0]['visibility'] == 'private'
+    monkeypatch.setattr(api, 'settings', replace(api.settings, caller_secret=''))
+    assert c.get(path, headers=credentials).status_code == 404

@@ -25,7 +25,7 @@ RESERVED_HOSTS = {
     "localhost",
     "default",
 }
-ROLES = {"viewer": 1, "contributor": 2, "owner": 3}
+ROLES = {"member": 1, "contributor": 2, "owner": 3}
 
 
 def slug(value: str) -> str:
@@ -89,11 +89,15 @@ class Store:
             )
 
 
+def canonical_role(role):
+    return "member" if role == "viewer" else role
+
+
 def role_for(record, identity):
-    return record["members"].get(identity)
+    return canonical_role(record.get("members", {}).get(identity))
 
 
-def allowed(record, identity, required="viewer"):
+def allowed(record, identity, required="member"):
     return ROLES.get(role_for(record, identity), 0) >= ROLES[required]
 
 

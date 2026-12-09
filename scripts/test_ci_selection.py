@@ -86,7 +86,32 @@ class SelectionTests(unittest.TestCase):
 
     def test_edge_manifest_selects_manager_and_edge_jobs(self):
         plan = ci.select(["infra/apps/edge/apps.json"], TEST_FILES)
-        self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps", "app-edge"])
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps", "cozy-apps", "app-edge"])
+        self.assertEqual(plan["cozy_app_dirs"], ["projects/ping"])
+
+    def test_cozy_app_changes_select_only_that_app_and_wrangler_parity(self):
+        for path, jobs in [
+            ("src/worker.ts", ["cozy-apps"]),
+            ("wrangler.jsonc", ["cozy-apps", "app-edge"]),
+        ]:
+            with self.subTest(path=path):
+                plan = ci.select([f"projects/ping/{path}"], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
+                self.assertEqual(plan["cozy_app_dirs"], ["projects/ping"])
+
+    def test_cozy_app_selection_reads_new_manifest_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "apps.json"
+            manifest.write_text(json.dumps({"apps": [
+                {"slug": slug, "project_dir": f"projects/{slug}"}
+                for slug in ("workout", "ping", "new-app")
+            ]}))
+            with patch.object(ci, "COZY_APP_MANIFEST", manifest):
+                plan = ci.select(["projects/new-app/src/worker.ts"], TEST_FILES)
+                self.assertEqual(plan["cozy_app_dirs"], ["projects/new-app"])
+                for path in (".github/workflows/ci.yml", "unmapped-config"):
+                    plan = ci.select([path], TEST_FILES)
+                    self.assertEqual(plan["cozy_app_dirs"], ["projects/new-app", "projects/ping"])
 
     def test_project_wrangler_config_selects_edge_parity(self):
         plan = ci.select(["projects/workout/wrangler.jsonc"], TEST_FILES)
@@ -469,6 +494,7 @@ class DiffTests(unittest.TestCase):
 
     def test_plan_and_gate_commands_use_github_output_format(self):
         self.write("projects/commons/web/src/dice/App.test.jsx")
+        self.write("projects/ping/src/worker.ts")
         head = self.commit()
         event_path = self.root / "event.json"
         event_path.write_text(json.dumps({"before": self.base, "after": head}))
@@ -482,6 +508,8 @@ class DiffTests(unittest.TestCase):
         outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
         self.assertEqual(outputs["frontend-tests"], "true")
         self.assertEqual(outputs["backend-tests"], "false")
+        self.assertEqual(outputs["cozy-apps"], "true")
+        self.assertEqual(json.loads(outputs["cozy_app_dirs"]), ["projects/ping"])
         self.assertEqual(json.loads(outputs["frontend_files"]), ["src/dice/App.test.jsx"])
         self.assertIn("Frontend projects: dice", summary_path.read_text())
         env["CI_NEEDS"] = json.dumps({"changes": {"result": "success", "outputs": outputs},

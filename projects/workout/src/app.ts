@@ -64,12 +64,12 @@ const methods: Record<string, string> = {
   '/activity/run': 'POST', '/calendar/month': 'POST', '/calendar/weekly-summary': 'POST',
 };
 
-const viewerReadPosts = new Set(['/calendar/month', '/calendar/weekly-summary', '/session/preview', '/session/swap/alternatives']);
+const legacyViewerReadPosts = new Set(['/calendar/month', '/calendar/weekly-summary', '/session/preview', '/session/swap/alternatives']);
 
-function isViewerReadOnlyBlocked(request: Request, relativePath: string) {
+function isLegacyViewerWrite(request: Request, relativePath: string) {
   if (request.headers.get('X-Commons-App-Role') !== 'viewer') return false;
   if (request.method === 'GET' || request.method === 'HEAD') return false;
-  return !(request.method === 'POST' && viewerReadPosts.has(relativePath));
+  return !(request.method === 'POST' && legacyViewerReadPosts.has(relativePath));
 }
 
 export class WorkoutApp {
@@ -107,7 +107,7 @@ export class WorkoutApp {
           this.previews.clear();
         }));
       }
-      if (isViewerReadOnlyBlocked(request, relative)) {
+      if (isLegacyViewerWrite(request, relative)) {
         throw new schemas.ApiError(403, 'Viewer access is read-only');
       }
       return await this.workout(request, relative, url.searchParams, repo);

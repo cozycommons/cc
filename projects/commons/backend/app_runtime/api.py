@@ -18,7 +18,7 @@ from starlette.requests import HTTPConnection
 from request_validation import install as install_validation
 
 from . import portal
-from .core import Store, allowed, hostname, in_maintenance, role_for, route_for_host, service_name, slug
+from .core import Store, allowed, canonical_role, hostname, in_maintenance, role_for, route_for_host, service_name, slug
 from .edge_apps import reconcile_edge_apps
 from .hosted_auth import BROWSER_HEADERS, PRIVATE_HEADERS, HostedAuth
 from .portal_assets import router as portal_assets_router
@@ -55,21 +55,25 @@ async def authorize_app_request(request, host):
     current, published = route_for_host(store, host, settings) or (None, None)
     if not current:
         raise HTTPException(404, "App not available")
-    if published.get("public"):
-        return current, published, None
-    if not hosted_auth.same_app(request, current["name"]):
-        raise HTTPException(403, "Open this app directly to use its sign-in")
+    public = published.get("public", False)
     entry = hosted_auth.session(request)
+    if public and not entry:
+        return current, published, None
+    if not public and not hosted_auth.same_app(request, current["name"]):
+        raise HTTPException(403, "Open this app directly to use its sign-in")
     who = await run_in_threadpool(hosted_auth.browser_user, request, entry)
-    if not who:
-        if request.scope["type"] == "http" and request.scope["method"] in {"GET", "HEAD"}:
-            raise HTTPException(303)
-        raise HTTPException(401, "Sign in to Cozy Commons Apps")
     current, published = route_for_host(store, host, settings) or (None, None)
-    if not current or not published.get("public") and not allowed(
-        current, who, "viewer" if published.get("viewers") else "contributor"
-    ):
-        raise HTTPException(403 if current and allowed(current, who) else 404, "App not available")
+    if not current:
+        raise HTTPException(404, "App not available")
+    if public and who and not hosted_auth.same_app(request, current["name"]):
+        raise HTTPException(403, "Origin denied")
+    if not published.get("public"):
+        if not who:
+            if request.scope["type"] == "http" and request.scope["method"] in {"GET", "HEAD"}:
+                raise HTTPException(303)
+            raise HTTPException(401, "Sign in to Cozy Commons Apps")
+        if not allowed(current, who):
+            raise HTTPException(404, "App not available")
     return current, published, who
 
 
@@ -121,12 +125,12 @@ async def edge_authorize(browser: EdgeRequest):
             if not who:
                 raise HTTPException(401, "Sign in to Cozy Commons Apps")
             record, route = route_for_host(store, browser.host, settings) or (None, None)
-            if not record or not allowed(record, who, "viewer" if route.get("viewers") else "contributor"):
+            if not record or (not route.get("public") and not allowed(record, who)):
                 raise HTTPException(403, "App not available")
             if in_maintenance(record):
                 raise HTTPException(503, "App is under maintenance")
-            return {"action": "allow", "role": role_for(record, who), "user_id": who,
-                    "public_route": False, "caller": "mcp"}
+            return {"action": "allow", "role": role_for(record, who) or "member", "user_id": who,
+                    "public_route": route.get("public", False), "caller": "mcp"}
         record, route, who = await authorize_app_request(browser.browser_request(), browser.host)
     except HTTPException as exc:
         if exc.status_code == 303:
@@ -136,9 +140,8 @@ async def edge_authorize(browser: EdgeRequest):
         raise
     if in_maintenance(record):
         raise HTTPException(503, "App is under maintenance")
-    public = route.get("public", False)
-    return {"action": "allow", "role": "public" if public else role_for(record, who),
-            "user_id": None if public else who, "public_route": public}
+    return {"action": "allow", "role": (role_for(record, who) or "member") if who else "public",
+            "user_id": who, "public_route": route.get("public", False)}
 
 
 @app.middleware("http")
@@ -203,11 +206,11 @@ def identity(request: Request):
 
 def is_admin(request, who):
     if hosted_auth:
-        return hosted_auth.can_create(request.headers["authorization"][7:], who)
+        return hosted_auth.is_admin(request.headers["authorization"][7:], who)
     return who in creators
 
 
-def authorized(name, who, required="viewer"):
+def authorized(name, who, required="member"):
     record = store.get(name)
     if not record or not allowed(record, who):
         raise HTTPException(404, "App not found")
@@ -311,7 +314,7 @@ def set_maintenance(name: str, body: Maintenance, request: Request, who=Depends(
 class Member(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    role: Literal["viewer", "contributor", "none"]
+    role: Literal["owner", "contributor", "member", "none"]
 
 
 def change_member(name, user_id, role, who):
@@ -323,14 +326,7 @@ def change_member(name, user_id, role, who):
             known = False
         if not known:
             raise HTTPException(422, "Choose a canonical user UUID" if settings.hosted else "Choose a known local user")
-        if record["members"].get(user_id) == "owner":
-            raise HTTPException(409, "Owner transfer is not supported")
-        if role == "none":
-            record["members"].pop(user_id, None)
-        else:
-            record["members"][user_id] = role
-        store.put(record)
-    return {"members": record["members"]}
+        return {"members": update_app_member(record, user_id, role)}
 
 
 @app.put("/api/apps/{name}/members/{user_id}")
@@ -341,6 +337,79 @@ def member(name: str, user_id: str, body: Member, who=Depends(identity)):
 @app.delete("/api/apps/{name}/members/{user_id}")
 def remove_member(name: str, user_id: str, who=Depends(identity)):
     return change_member(name, user_id, "none", who)
+
+
+def canonical_members(record):
+    return {user: canonical_role(role) for user, role in record.get("members", {}).items()}
+
+
+def update_app_member(record, user, role):
+    members = canonical_members(record)
+    if role != "owner":
+        if record.get("runtime") == "edge" and user == record.get("owner"):
+            raise HTTPException(400, "The manifest owner must retain ownership.")
+        if members.get(user) == "owner" and list(members.values()).count("owner") == 1:
+            raise HTTPException(400, "The app must retain at least one owner.")
+    if role == "none":
+        members.pop(user, None)
+    else:
+        members[user] = role
+    record["members"] = members
+    store.put(record)
+    return members
+
+
+def require_admin_app_caller(request: Request):
+    secret = settings.caller_secret
+    if not secret:
+        raise HTTPException(404, "Not found")
+    callers = request.headers.getlist("X-Commons-Apps-Caller")
+    if len(callers) != 1 or not hmac.compare_digest(callers[0].encode(), secret.encode()):
+        raise HTTPException(403, "Apps caller not recognized")
+    credentials = request.headers.getlist("Authorization")
+    if len(credentials) != 1 or not credentials[0].startswith("Bearer ") or not credentials[0][7:].strip():
+        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+    token = credentials[0][7:]
+    who = hosted_auth.user(token) if hosted_auth else None
+    if not who:
+        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+    if not hosted_auth.is_admin(token, who):
+        raise HTTPException(403, "Only Commons admins may manage app roles")
+
+
+@app.get("/api/internal/admin/apps", include_in_schema=False, dependencies=[Depends(require_admin_app_caller)])
+def admin_edge_apps():
+    apps = []
+    for record in store.all():
+        if record.get("runtime") != "edge":
+            continue
+        route = record.get("routes", {}).get("default") or {}
+        apps.append({
+            "name": record["name"],
+            "url": settings.url(hostname(record["name"], "default", settings)),
+            "visibility": "public" if route.get("public") else "private",
+            "status": "maintenance" if in_maintenance(record) else record.get("status", "active"),
+            "owner": record["owner"],
+            "members": canonical_members(record),
+        })
+    return {"apps": apps}
+
+
+class AdminMemberUpdate(Member):
+    name: str
+    user_id: UUID
+
+
+@app.put("/api/internal/admin/apps/member", include_in_schema=False,
+         dependencies=[Depends(require_admin_app_caller)])
+def admin_edge_app_member(body: AdminMemberUpdate):
+    name = slug(body.name)
+    with store.app_lock(name), store.lock:
+        record = store.get(name)
+        if not record or record.get("runtime") != "edge":
+            raise HTTPException(404, "App not found")
+        members = update_app_member(record, str(body.user_id), body.role)
+        return {"name": name, "owner": record["owner"], "members": members}
 
 
 class Route(RouteFlags):
@@ -376,12 +445,7 @@ def browser_apps(who):
         if allowed(record, who):
             view = public_record(record, who)
             if allowed(record, who, "owner"):
-                view["members"] = record["members"]
-            else:
-                view["routes"] = {
-                    service: route for service, route in view["routes"].items()
-                    if route.get("public") or route.get("viewers") or allowed(record, who, "contributor")
-                }
+                view["members"] = canonical_members(record)
             views.append(view)
     return views
 
@@ -405,8 +469,8 @@ async def portal_form(request: Request):
 async def portal_member(name: str, form=Depends(portal_form)):
     who, fields = form
     role = fields.get("role")
-    if role not in {"viewer", "contributor", "none"}:
-        raise HTTPException(422, "Choose viewer, contributor, or none")
+    if role not in {"owner", "contributor", "member", "none"}:
+        raise HTTPException(422, "Choose owner, contributor, member, or none")
     await run_in_threadpool(change_member, name, fields.get("user_id", ""), role, who)
     return RedirectResponse("/", status_code=303)
 
@@ -417,7 +481,7 @@ async def portal_route(name: str, form=Depends(portal_form)):
     service = fields.get("service", "")
     action = fields.get("action")
     if action == "save":
-        route = Route(public=fields.get("public") == "on", viewers=fields.get("viewers") == "on")
+        route = Route(public=fields.get("public") == "on")
         await run_in_threadpool(expose, name, service, route, who)
     elif action == "remove":
         await run_in_threadpool(unexpose, name, service, who)

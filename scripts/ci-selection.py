@@ -15,7 +15,8 @@ BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "commons",
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
-JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients")
+JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients")
+COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 SHARED_BACKEND_INPUTS = {
     "package.json", "package-lock.json", "scripts/bootstrap-dice-test-db.sh",
@@ -51,6 +52,15 @@ def backend_test_project(path):
 
 
 def select(paths, test_files):
+    manifest = json.loads((Path(__file__).resolve().parents[1] / COZY_APP_MANIFEST).read_text())
+    cozy_apps = set()
+    for app in manifest["apps"]:
+        slug, directory = app["slug"], app["project_dir"]
+        if not re.fullmatch(r"[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}", slug) or directory != f"projects/{slug}":
+            raise ValueError(f"Invalid Cozy App project directory: {directory!r}")
+        if slug != "workout":
+            cozy_apps.add(directory)
+    cozy_app_dirs = set()
     frontend, backend = set(), set()
     crowdset = False
     compute = False
@@ -62,6 +72,8 @@ def select(paths, test_files):
     chat = False
 
     for path in paths:
+        app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
+        cozy_app_dirs.update(app_dirs)
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
             continue
         if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
@@ -93,7 +105,9 @@ def select(paths, test_files):
             workout = True
         elif path.startswith("infra/apps/edge/"):
             app_edge = True
-            apps |= path == "infra/apps/edge/apps.json"
+            if path == COZY_APP_MANIFEST.as_posix():
+                apps = True
+                cozy_app_dirs.update(cozy_apps)
         elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/")):
             clients = True
         elif path.startswith("infra/apps/"):
@@ -168,11 +182,13 @@ def select(paths, test_files):
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
                 compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
-        else:
+                cozy_app_dirs.update(cozy_apps)
+        elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
             compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
+            cozy_app_dirs.update(cozy_apps)
 
     frontend_tests = sorted(
         path.removeprefix("projects/commons/web/") for path in test_files
@@ -205,6 +221,8 @@ def select(paths, test_files):
         "bikes": bikes,
         "apps": apps,
         "workout": workout,
+        "cozy-apps": bool(cozy_app_dirs),
+        "cozy_app_dirs": sorted(cozy_app_dirs),
         "app-edge": app_edge,
         "courtside-backend": courtside_backend,
         "courtside-frontend": courtside_frontend,

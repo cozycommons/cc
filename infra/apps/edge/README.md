@@ -10,11 +10,14 @@ manager operations.
 Declare each app in [`apps.json`](apps.json) and add a matching service binding
 and `custom_domain: true` hostname route in [`wrangler.jsonc`](wrangler.jsonc).
 The app Worker must have no public routes, workers.dev URL, or preview URLs.
-Give its package `build:frontend` and `deploy:check` scripts. On merge to
+Give its package `build:frontend` and `deploy:check` scripts. [PR CI](../../../.github/workflows/ci.yml)
+uses the manifest to select non-Workout apps for `cozy-apps`, which runs
+`deploy:check` and a credential-free Wrangler dry run. Workout runs a
+dedicated job with Playwright checks. On merge to
 `main`, the [deployment workflow](../../../.github/workflows/deploy-workers.yml)
 deploys selected app Workers before the ingress Worker. Cloudflare provisions
-DNS and TLS for custom domains. Deploy `Cozy Commons Apps Pilot` in Coolify to
-register the app at `apps.cozycommons.dev` from the bundled manifest on startup.
+DNS and TLS for custom domains. Configure `Cozy Commons Apps Pilot` in Coolify to auto-deploy from
+`main` and register the app at `apps.cozycommons.dev` from the bundled manifest on startup.
 The registry preserves invited members when reconciling visibility.
 
 Set the same random `APPS_EDGE_AUTH_SECRET` on the hosted manager process and
@@ -25,9 +28,20 @@ manager endpoint returns 404 while its copy is unset. The active route in
 Worker via the `WORKOUT` binding. The edge returns 404 for `/_admin/*` before
 contacting the manager or calling the app binding.
 
-Private routes forward the authorized membership role and Commons user ID.
-Public routes forward role `public` and omit the user ID. Authenticated Commons
-Remote MCP requests also receive `X-Commons-App-Caller: mcp` only when the
+`private` admits explicitly assigned owners, contributors, and members.
+`public` allows anonymous visitors with role `public` and no user ID. A verified
+same-app browser session or authenticated Remote MCP request receives the
+Commons user ID and defaults to `member` unless explicitly assigned a higher role.
+Members can use the app and save their own data. Contributors are trusted
+builders and editors. Owners have full access and manage roles. Commons admins
+manage explicit assignments in `/admin` → **Cozy Apps**, with the manifest owner
+retaining ownership.
+
+A stale session can fall back to anonymous
+access, and a live session must pass the manager's same-app check, including
+for mutations and WebSockets. The edge preserves app cache policy for anonymous
+public responses and enforces private, no-store caching and same-origin
+isolation for authenticated responses. Remote MCP requests also receive `X-Commons-App-Caller: mcp` only when the
 manager validates both the Supabase bearer token and `APPS_MANAGER_CALLER_SECRET`.
 The manager receives the browser metadata needed for its existing Origin and
 cross-app checks. Only platform login and session cookies travel to the manager,

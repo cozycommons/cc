@@ -107,6 +107,9 @@ describe("edge ingress", () => {
       const response = await request();
       expect(response.status).toBe(503);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.has("cdn-cache-control")).toBe(false);
+      expect(response.headers.has("cloudflare-cdn-cache-control")).toBe(false);
+      expect(response.headers.has("surrogate-control")).toBe(false);
       expect(binding).not.toHaveBeenCalled();
     },
   );
@@ -233,6 +236,9 @@ describe("edge ingress", () => {
         const response = await request(path, { headers: { Cookie: cookie } });
         expect(response.status).toBe(400);
         expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.has("cdn-cache-control")).toBe(false);
+      expect(response.headers.has("cloudflare-cdn-cache-control")).toBe(false);
+      expect(response.headers.has("surrogate-control")).toBe(false);
       }
     }
     expect(managerFetch).not.toHaveBeenCalled();
@@ -252,17 +258,101 @@ describe("edge ingress", () => {
     expect(response.headers.getSetCookie()).toEqual(["theme=dark; Path=/"]);
   });
 
-  it("preserves public cache policy and omits the user header", async () => {
-    managerFetch.mockResolvedValue(Response.json({ action: "allow", role: "public", user_id: null, public_route: true }));
+  it.each([
+    { method: "GET", cookie: null },
+    { method: "POST", cookie: null },
+    { method: "GET", cookie: "__Host-commons-session=expired" },
+  ])("preserves anonymous public caching for %j", async ({ method, cookie }) => {
+    managerFetch.mockImplementation(async (input, init) => {
+      expect(await new Request(input, init).json()).toMatchObject({ method, cookie });
+      return Response.json({ action: "allow", role: "public", user_id: null, public_route: true });
+    });
     binding.mockImplementation(async (forwarded) => {
+      expect(forwarded.method).toBe(method);
       expect(forwarded.headers.get("x-commons-app-role")).toBe("public");
       expect(forwarded.headers.has("x-commons-app-user")).toBe(false);
-      return new Response("ok", { headers: { "Cache-Control": "public, max-age=60" } });
+      expect(forwarded.headers.has("cookie")).toBe(false);
+      return new Response("ok", { headers: {
+        "Cache-Control": "public, max-age=60",
+        "Vary": "Accept-Encoding, Cookie, cookie",
+      } });
     });
-    const response = await request("/", { headers: { "X-Commons-App-User": "spoof" } });
+    const headers = new Headers({ "X-Commons-App-User": "spoof" });
+    if (cookie) headers.set("Cookie", cookie);
+    const response = await request("/", { method, headers });
     expect(response.status).toBe(200);
+    expect(response.headers.has("location")).toBe(false);
     expect(response.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(response.headers.get("vary")).toBe("Accept-Encoding, Cookie, Authorization");
     expect(response.headers.has("cross-origin-resource-policy")).toBe(false);
+  });
+
+  it("preserves wildcard Vary on anonymous public responses", async () => {
+    managerFetch.mockResolvedValue(Response.json({ action: "allow", role: "public", user_id: null, public_route: true }));
+    binding.mockResolvedValue(new Response("ok", { headers: { Vary: "*" } }));
+    expect((await request("/")).headers.get("vary")).toBe("*");
+  });
+
+  it.each(["owner", "contributor", "member"])(
+    "forwards public-route sessions with role %s and isolates the response", async (role) => {
+      managerFetch.mockResolvedValue(Response.json({ ...allow, public_route: true, role }));
+      binding.mockImplementation(async (forwarded) => {
+        expect(forwarded.headers.get("x-commons-app-role")).toBe(role);
+        expect(forwarded.headers.get("x-commons-app-user")).toBe(user);
+        expect(forwarded.headers.has("cookie")).toBe(false);
+        return new Response("signed in", { headers: {
+          "Cache-Control": "public, max-age=60",
+          "CDN-Cache-Control": "public, max-age=300",
+          "Cloudflare-CDN-Cache-Control": "max-age=300",
+          "Surrogate-Control": "max-age=300",
+          "Cross-Origin-Resource-Policy": "cross-origin",
+          "Referrer-Policy": "unsafe-url",
+          "Access-Control-Allow-Origin": "https://sibling.cozycommons.dev",
+          "Access-Control-Allow-Credentials": "true",
+        } });
+      });
+      const response = await request("/", { headers: { Cookie: "__Host-commons-session=valid" } });
+      expect(await response.text()).toBe("signed in");
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.has("cdn-cache-control")).toBe(false);
+      expect(response.headers.has("cloudflare-cdn-cache-control")).toBe(false);
+      expect(response.headers.has("surrogate-control")).toBe(false);
+      expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+      expect(response.headers.has("access-control-allow-origin")).toBe(false);
+      expect(response.headers.has("access-control-allow-credentials")).toBe(false);
+    },
+  );
+
+  it.each([
+    { method: "POST", upgrade: null },
+    { method: "GET", upgrade: "websocket" },
+  ])("honors the manager's public-route Origin denial for %j", async ({ method, upgrade }) => {
+    const origin = "https://sibling.cozycommons.dev";
+    const cookie = "__Host-commons-session=valid";
+    managerFetch.mockImplementation(async (input, init) => {
+      expect(await new Request(input, init).json()).toMatchObject({ method, upgrade, origin, cookie });
+      return Response.json({ action: "deny", status: 403, detail: "Origin denied" });
+    });
+    const headers = new Headers({ Origin: origin, Cookie: cookie });
+    if (upgrade) headers.set("Upgrade", upgrade);
+    const response = await request("/", { method, headers });
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe("Origin denied");
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...allow, public_route: true, user_id: null },
+    { ...allow, public_route: true, role: "public" },
+    { ...allow, role: "public" },
+    { ...allow, user_id: null },
+  ])("fails closed on inconsistent allow decisions %j", async (decision) => {
+    managerFetch.mockResolvedValue(Response.json(decision));
+    const response = await request();
+    expect(response.status).toBe(503);
+    expect(binding).not.toHaveBeenCalled();
   });
 });
 
@@ -291,6 +381,32 @@ describe("MCP caller authorization", () => {
     });
     expect(response.status).toBe(200);
     expect(binding).toHaveBeenCalledOnce();
+  });
+
+  it.each(["member", "owner"])("forwards authenticated public-route MCP callers with role %s", async (role) => {
+    managerFetch.mockResolvedValue(Response.json({ ...allow, role, public_route: true, caller: "mcp" }));
+    binding.mockImplementation(async (forwarded) => {
+      expect(forwarded.headers.get("x-commons-app-caller")).toBe("mcp");
+      expect(forwarded.headers.get("x-commons-app-user")).toBe(user);
+      expect(forwarded.headers.get("x-commons-app-role")).toBe(role);
+      return Response.json({});
+    });
+    const response = await request("/", {
+      headers: { Authorization: "Bearer user-token", "X-Commons-Apps-Caller": "mcp-secret" },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("rejects a public-route MCP decision without an identity", async () => {
+    managerFetch.mockResolvedValue(Response.json({
+      ...allow, user_id: null, role: "public", public_route: true, caller: "mcp",
+    }));
+    const response = await request("/", {
+      headers: { Authorization: "Bearer user-token", "X-Commons-Apps-Caller": "mcp-secret" },
+    });
+    expect(response.status).toBe(503);
+    expect(binding).not.toHaveBeenCalled();
   });
 
   it.each<Record<string, string>>([{ Authorization: "Bearer user-token" }, { "X-Commons-Apps-Caller": "mcp-secret" }, {}])(
@@ -355,7 +471,7 @@ it("matches the declared Cozy Apps, private Workers, service bindings and edge r
 
 const workout = {
   slug: "workout", host, binding: "WORKOUT", project_dir: "projects/workout",
-  owner: user, visibility: "members",
+  owner: user, visibility: "private",
 };
 
 it.each(["route", "routes"])("rejects a private Worker with %s", (key) => {
@@ -384,7 +500,7 @@ it.each(["cc-app-edge", "api", "www", "chat", "admin", "apps"])("rejects reserve
 
 it.each([
   { slug: "bad--slug" }, { host: "WORKOUT.cozycommons.dev" }, { project_dir: "projects/other" },
-  { binding: "workout" }, { owner: "invalid" }, { visibility: "private" },
+  { binding: "workout" }, { owner: "invalid" }, { visibility: "members" }, { visibility: "contributors" },
 ])("rejects invalid manifest fields %j", (invalid) => {
   expect(() => parseManifest({ apps: [{ ...workout, ...invalid }] })).toThrow();
 });

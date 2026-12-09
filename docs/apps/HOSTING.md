@@ -58,11 +58,11 @@ the portal's host-bound session cookie, exact Origin, and CSRF token.
 | Method and path | Access and request |
 | --- | --- |
 | `GET /api/apps` | Lists apps the caller belongs to. |
-| `POST /api/apps` | Commons admin. Supply `name` and optional boolean `public`, `viewers`, and `maintenance`. Registers the default route and makes the caller its owner. |
+| `POST /api/apps` | Commons admin. Supply `name` and optional boolean `public` and `maintenance`. Registers the default route and makes the caller its owner. |
 | `PATCH /api/apps/{name}` | Owner or Commons admin. Supply a boolean `maintenance`. |
-| `PUT /api/apps/{name}/members/{user_id}` | Owner. Supply `role` as `viewer`, `contributor`, or `none`. Use a canonical UUID. |
+| `PUT /api/apps/{name}/members/{user_id}` | Owner. Supply `role` as `owner`, `contributor`, `member`, or `none`. Use a canonical UUID. |
 | `DELETE /api/apps/{name}/members/{user_id}` | Owner. Removes access. Ownership cannot be transferred through the membership endpoint. |
-| `PUT /api/apps/{name}/routes/{service}` | Owner. Supply boolean `public` and `viewers` as needed. Both default to false. Omit the port for Worker routes. |
+| `PUT /api/apps/{name}/routes/{service}` | Owner. Set `public` to allow anonymous access. It defaults to false. Omit the port for Worker routes. |
 | `DELETE /api/apps/{name}/routes/{service}` | Owner. Removes the route from the registry. |
 
 The default service for an app named `workout` maps to
