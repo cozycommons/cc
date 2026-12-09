@@ -1148,15 +1148,15 @@ def test_internal_admin_app_roles(edge, tmp_path, monkeypatch):
         'name': 'trip', 'url': f'https://{TRIP_HOST}', 'owner': OWNER,
         'visibility': 'private', 'status': 'running', 'members': {OWNER: 'owner', VIEWER: 'member'},
     }
-    members = path + '/trip/members/'
-    assert c.put(members + OTHER, headers=bearer('other-token'), json={'role': 'owner'}).status_code == 403
-    assert c.put(members + OTHER, headers=credentials, json={'role': 'owner'}).json()['members'][OTHER] == 'owner'
+    member_path = path + '/member'
+    assert c.put(member_path, headers=bearer('other-token'), json={'name': 'trip', 'user_id': OTHER, 'role': 'owner'}).status_code == 403
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OTHER, 'role': 'owner'}).json()['members'][OTHER] == 'owner'
     reconcile_edge_apps(api.store, manifest)
     assert api.store.get('trip')['members'][OTHER] == 'owner'
-    assert c.put(members + OWNER, headers=credentials, json={'role': 'member'}).status_code == 400
-    assert c.put(members + OTHER, headers=credentials, json={'role': 'none'}).status_code == 200
-    assert c.put(members + VIEWER, headers=credentials, json={'role': 'viewer'}).status_code == 422
-    assert c.put(members + 'invalid', headers=credentials, json={'role': 'member'}).status_code == 422
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OWNER, 'role': 'member'}).status_code == 400
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OTHER, 'role': 'none'}).status_code == 200
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': VIEWER, 'role': 'viewer'}).status_code == 422
+    assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': 'invalid', 'role': 'member'}).status_code == 422
     record = api.store.get('trip')
     record['routes'].pop('default')
     api.store.put(record)

@@ -169,10 +169,17 @@ class AppRoleChange(BaseModel):
     role: Literal['owner', 'contributor', 'member', 'none']
 
 
-def apps_manager_request(request, method, path, payload=None):
+APPS_MANAGER_ENDPOINTS = {
+    'apps': '/api/internal/admin/apps',
+    'member': '/api/internal/admin/apps/member',
+}
+
+
+def apps_manager_request(request, method, endpoint, payload=None):
     unavailable = 'Cozy Apps is temporarily unavailable.'
     secret = os.environ.get('APPS_MANAGER_CALLER_SECRET')
     url = os.environ.get('APPS_MANAGER_URL', 'https://apps.cozycommons.dev')
+    target_path = APPS_MANAGER_ENDPOINTS[endpoint]
     try:
         parsed = urlsplit(url)
         if (not secret or parsed.scheme != 'https' or parsed.hostname != 'apps.cozycommons.dev'
@@ -181,7 +188,7 @@ def apps_manager_request(request, method, path, payload=None):
                 or parsed.query or parsed.fragment):
             raise HTTPException(503, unavailable)
         with httpx.Client(timeout=15, follow_redirects=False) as client:
-            response = client.request(method, url.rstrip('/') + '/api/internal/admin/apps' + path,
+            response = client.request(method, url.rstrip('/') + target_path,
                                       json=payload, headers={
                                           'Authorization': request.headers['Authorization'],
                                           'X-Commons-Apps-Caller': secret,
@@ -200,7 +207,7 @@ def apps_manager_request(request, method, path, payload=None):
 
 @router.get('/apps')
 def list_apps(request: Request, user=Depends(require_admin)):
-    data = apps_manager_request(request, 'GET', '')
+    data = apps_manager_request(request, 'GET', 'apps')
     accounts = users(request, user=user)['users']
     labels = {row['user_id']: {'display_name': row['display_name'], 'email': row['email']} for row in accounts}
     auth_admin = request.app.state.analytics_supabase.auth.admin
@@ -229,4 +236,7 @@ def change_app_role(
     request: Request,
     user=Depends(require_admin),
 ):
-    return apps_manager_request(request, 'PUT', f'/{slug}/members/{user_id}', payload.model_dump())
+    return apps_manager_request(
+        request, 'PUT', 'member',
+        {'name': slug, 'user_id': str(user_id), 'role': payload.role},
+    )

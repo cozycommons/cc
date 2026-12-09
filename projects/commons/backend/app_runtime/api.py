@@ -395,15 +395,20 @@ def admin_edge_apps():
     return {"apps": apps}
 
 
-@app.put("/api/internal/admin/apps/{name}/members/{user_id}", include_in_schema=False,
+class AdminMemberUpdate(Member):
+    name: str
+    user_id: UUID
+
+
+@app.put("/api/internal/admin/apps/member", include_in_schema=False,
          dependencies=[Depends(require_admin_app_caller)])
-def admin_edge_app_member(name: str, user_id: UUID, body: Member):
-    name = slug(name)
+def admin_edge_app_member(body: AdminMemberUpdate):
+    name = slug(body.name)
     with store.app_lock(name), store.lock:
         record = store.get(name)
         if not record or record.get("runtime") != "edge":
             raise HTTPException(404, "App not found")
-        members = update_app_member(record, str(user_id), body.role)
+        members = update_app_member(record, str(body.user_id), body.role)
         return {"name": name, "owner": record["owner"], "members": members}
 
 

@@ -177,4 +177,4 @@ def test_cozy_apps_proxy_validates_membership_updates(api, monkeypatch):
     response = client.put(f'/admin/apps/cozy-app/members/{user.id}', headers=headers, json={'role': 'member'})
     assert response.status_code == 200
     assert response.json() == {'members': {user.id: 'member'}}
-    assert forward.call_args.args[1:] == ('PUT', f'/cozy-app/members/{user.id}', {'role': 'member'})
+    assert forward.call_args.args[1:] == ('PUT', 'member', {'name': 'cozy-app', 'user_id': user.id, 'role': 'member'})
