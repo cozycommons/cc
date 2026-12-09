@@ -45,7 +45,7 @@ test('only Moves’ first trade row makes a Trade chip; a later row is context u
  const chip=verdict(3),held=verdict(2),target=verdict(201)
  assert.equal(chip.verdict,'Trade chip');assert.match(chip.why[0],/^Give Chip for Target, \+12\.6 pts\/wk \(Courtside\) · Rivals$/)
  assert.equal(chip.link.target,rowId.trade({partner_team_id:20,give:[{id:3}],get:[{id:201}]}));assert.match(chip.caveat,/not an order/)
- assert.equal(held.verdict,'Hold');assert.ok(held.why.some(w=>/^Give Hold for Else, \+4\.1/.test(w)))
+ assert.equal(held.verdict,'Hold');assert.ok(held.why.some(w=>w.startsWith('Give Hold for Else, +4.1')))
  assert.equal(target.verdict,'Trade target');assert.match(target.why[0],/^Get Target for Chip/)
 })
 test('injury beats the hold list and shows the forecast return date',()=>{
@@ -123,5 +123,5 @@ test('a gated trade or declined offer is context, never a Trade chip or target',
  const chip=verdict(3,gated);assert.notEqual(chip.verdict,'Trade chip');assert.ok(chip.why.some(w=>/· Blocked/.test(w)))
  assert.equal(verdict(201,gated).verdict,'No move')
  const offer=feeds();offer.trades={horizon:{},incoming_offers:[{id:9,partner_team_id:20,give:[{id:3,name:'Cal Chip'}],get:[{id:201,name:'Ray Target'}],private_gain:-5,verdict:'decline'}]}
- const v=verdict(3,offer);assert.notEqual(v.verdict,'Trade chip');assert.ok(v.why.some(w=>/^Pending offer: Give Chip for Target, -5\.0 pts\/wk \(Courtside\) · Decline/.test(w)))
+ const v=verdict(3,offer);assert.notEqual(v.verdict,'Trade chip');assert.ok(v.why.some(w=>w.startsWith('Pending offer: Give Chip for Target, -5.0 pts/wk (Courtside) · Decline')))
 })

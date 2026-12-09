@@ -1,11 +1,4 @@
 {
   "categories": { "correctness": "error" },
-  "rules": {
-    "no-unused-vars": "off",
-    "unicorn/no-new-array": "off",
-    "unicorn/no-useless-fallback-in-spread": "off",
-    "unicorn/no-useless-spread": "off",
-    "unicorn/prefer-string-starts-ends-with": "off"
-  },
   "ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/dist-chat/**", "**/dist-pilot/**"]
 }

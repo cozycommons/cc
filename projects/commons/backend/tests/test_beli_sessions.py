@@ -141,7 +141,7 @@ def test_a_rotated_refresh_token_is_kept(mock_beli):
 def test_api_calls_for_one_account_run_in_parallel(mock_beli, monkeypatch):
     client = accounts.make_client_for_account(account())
     client.ensure_access_token()
-    inside, release = threading.Barrier(2, timeout=5), threading.Event()
+    inside = threading.Barrier(2, timeout=5)
     original = client._request
     def slow_request(host, path, *rest):
         if path == '/api/user/logged-in/':

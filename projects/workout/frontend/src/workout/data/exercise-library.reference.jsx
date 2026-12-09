@@ -802,12 +802,6 @@ export default function ExerciseLibrary() {
     return list;
   }, [selectedPattern, selectedEquipment, sortBy, searchQuery]);
 
-  const stats = useMemo(() => {
-    const patterns = {};
-    EXERCISES.forEach(e => { patterns[e.pattern] = (patterns[e.pattern] || 0) + 1; });
-    return patterns;
-  }, []);
-
   return (
     <div style={{
       minHeight: "100vh",

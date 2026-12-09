@@ -437,8 +437,8 @@ def test_an_add_landing_mid_run_is_picked_up_by_the_retry():
 # -- injury states -------------------------------------------------------------------------------
 
 def test_day_to_day_starter_keeps_his_start():
-    client, tips = StatefulClient(_payload(roster(star_status="DAY_TO_DAY"),
-                                           {PERIOD: dated({1: at(16), 2: at(16), 5: at(19)})})), None
+    client = StatefulClient(_payload(roster(star_status="DAY_TO_DAY"),
+                                     {PERIOD: dated({1: at(16), 2: at(16), 5: at(19)})}))
     simulate(client, {1: at(16), 2: at(16), 5: at(19)}, until=at(16))
     assert STAR in starting(client) and SUB not in starting(client)
 

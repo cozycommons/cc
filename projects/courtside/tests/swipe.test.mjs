@@ -46,7 +46,7 @@ test('a sideways table keeps the swipe it scrolled and hands one off at its edge
 })
 
 test('touch scrubs the chart only after a still hold',()=>{
- let fire=null,cancelled=0;const scrubbed=[],clock={schedule:(f,ms)=>{assert.equal(ms,HOLD_MS);fire=f;return 1},cancel:()=>{cancelled++;fire=null}}
+ let fire=null;const scrubbed=[],clock={schedule:(f,ms)=>{assert.equal(ms,HOLD_MS);fire=f;return 1},cancel:()=>{fire=null}}
  const hold=holdScrub(x=>scrubbed.push(x),clock)
  hold.down(100,50);assert.equal(hold.move(130,52),false);assert.equal(fire,null);assert.ok(!hold.held)
  hold.down(100,50);assert.equal(hold.move(104,53),false);fire();assert.ok(hold.held);assert.deepEqual(scrubbed,[100])

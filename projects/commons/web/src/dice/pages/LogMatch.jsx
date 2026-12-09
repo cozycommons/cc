@@ -178,7 +178,7 @@ export default function LogMatch({ auth, editMode = false }) {
         if (tournamentId && scheduledMatchId) {
           try {
             await diceApi.deleteScheduledMatch(token, tournamentId, scheduledMatchId);
-          } catch (err) {
+          } catch {
             // Best effort: the game is already logged; a stale scheduled
             // entry left behind isn't worth failing the whole submission.
           }
@@ -186,7 +186,7 @@ export default function LogMatch({ auth, editMode = false }) {
         } else if (tournamentId && bracketSlot) {
           try {
             await diceApi.resolveBracketMatch(token, tournamentId, bracketSlot, created.id);
-          } catch (err) {
+          } catch {
             // Best effort: the game is already logged; the bracket just
             // won't advance automatically if this call fails.
           }

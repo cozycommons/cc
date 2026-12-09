@@ -32,7 +32,7 @@ export function gamesLeft(days=[]) {
   return days.filter(d=>d.state==='projected'||d.state==='live'&&!pair(d.actual)).reduce((sum,d)=>sum.map((v,i)=>v!==null&&Number.isFinite(d.games?.[i])?v+d.games[i]:null),[0,0])
 }
 // you: Home's own matchup, where side 0 reads "You" instead of the team's full name.
-export function forecastRead({teams,scores,totals,chance,days=[],you=false}) {
+export function forecastRead({teams,scores,totals,days=[],you=false}) {
   if(days.length&&days.every(d=>d.state==='final')&&pair(scores))return scores[0]===scores[1]?`Final · tied ${Math.round(scores[0])}–${Math.round(scores[1])}`:`Final · ${teams[scores[0]>scores[1]?0:1].name} wins`
   const margin=pair(totals)?Math.round(totals[0]-totals[1]):null
   const finish=margin===null?'Projection unavailable':margin===0?'Projected to finish even':`Projected: ${you&&margin>0?'You':teams[margin>0?0:1].name} by ${Math.abs(margin)}`

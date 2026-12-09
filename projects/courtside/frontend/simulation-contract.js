@@ -23,7 +23,7 @@ export function contractErrors(data, {requireAdditions = true} = {}) {
         if (!num(p.expected) || !num(p.actual)) fail(at, `left_out ${p.name}: expected/actual must be numbers or null`)
       })
     })
-    ;(day.players || []).forEach((rows, s) => rows.forEach(p => {
+    ;(day.players || []).forEach(rows => rows.forEach(p => {
       if (!num(p.lab_expected ?? null)) fail(at, `${p.name}: lab_expected must be a number or null`)
       if ((p.lab_expected == null) !== (p.lab_captured_at == null)) fail(at, `${p.name}: lab_captured_at must accompany lab_expected`)
     }))

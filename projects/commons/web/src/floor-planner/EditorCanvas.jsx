@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   clampZoom, createId, elementBounds, elementFromEndpoints, fitViewport,
   formatInches, lineEndpoints, moveElement, resizeRectFromCorner, rotateVector,
-  roundInch, screenToWorld, snapElement, snapPoint,
+  screenToWorld, snapElement, snapPoint,
 } from './geometry';
 import { FURNITURE_CATALOG } from './initialScene';
 
@@ -32,7 +32,6 @@ export default function EditorCanvas({ scene, setScene, tool, setTool, selectedI
   const pinch = useRef(null);
   const previousFitSignal = useRef(fitSignal);
   const [viewport, setViewport] = useState(scene.viewport ?? { x: 0, y: 0, zoom: 1 });
-  const selected = scene.elements.find((element) => element.id === selectedId);
 
   const commitViewport = (next) => {
     setViewport(next);

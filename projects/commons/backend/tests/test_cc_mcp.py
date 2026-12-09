@@ -661,7 +661,7 @@ async def test_disconnect_revokes_only_that_connection(monkeypatch):
     import httpx
     import fastmcp.server.auth.oauth_proxy.proxy as oauth_proxy_module
 
-    index = MemoryIndex().install(monkeypatch)
+    MemoryIndex().install(monkeypatch)
     monkeypatch.setattr(oauth_proxy_module, "AsyncOAuth2Client", FakeUpstream)
     root, agent = account_app(monkeypatch)
     signed_in = {"Authorization": "Bearer session-a"}

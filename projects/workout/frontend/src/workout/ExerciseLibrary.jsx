@@ -45,12 +45,12 @@ function FilterChip({ label, active, onClick }) {
 }
 
 function mergePreferenceOverrides(baseOverrides, preferences) {
-  const merged = { ...(baseOverrides || {}) };
+  const merged = { ...baseOverrides };
   for (const pref of preferences || []) {
     const exerciseId = pref?.exercise_id;
     if (!exerciseId) continue;
     merged[exerciseId] = {
-      ...(merged[exerciseId] || {}),
+      ...merged[exerciseId],
       isEnabled: pref.is_enabled !== false,
     };
   }

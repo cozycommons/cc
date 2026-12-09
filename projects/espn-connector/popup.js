@@ -7,7 +7,7 @@ function decodeVal(v) {
   let value = v || "";
   try {
     value = decodeURIComponent(value);
-  } catch (e) {
+  } catch {
     /* keep the raw value */
   }
   return value.trim() || null;
@@ -209,7 +209,7 @@ document.getElementById("copy").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(token);
     flash("Copied ✓");
-  } catch (e) {
+  } catch {
     // Clipboard API unavailable (focus/permission): select the token text so
     // Cmd+C / Ctrl+C works, and try the legacy copy command first.
     const range = document.createRange();
@@ -220,7 +220,7 @@ document.getElementById("copy").addEventListener("click", async () => {
     let ok = false;
     try {
       ok = document.execCommand("copy");
-    } catch (err) {
+    } catch {
       ok = false;
     }
     flash(ok ? "Copied ✓" : "Token selected — press Cmd+C / Ctrl+C");

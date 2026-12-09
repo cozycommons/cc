@@ -38,7 +38,7 @@ export function limboView(l){
  const curves=l.curves||{pooled:l.curve}
  const shown=CURVES.map(([k,label])=>series(curves[k],k,label)).filter(Boolean)
  const lead=shown[0]||null
- const rows=POINTS.map(([k,name])=>({key:k,name,bars:shown.map(s=>({curve:s.key,...(s.rows.find(r=>r.key===k)||{})}))
+ const rows=POINTS.map(([k,name])=>({key:k,name,bars:shown.map(s=>({curve:s.key,...s.rows.find(r=>r.key===k)}))
   .filter(b=>Number.isFinite(b.p))})).filter(r=>r.bars.length)
  const verdict=l.verdict==='unknown'?'unknown: no value or replacement saved':l.slot==='ir'?'hold while in IR':l.verdict
  const alt=l.alternative

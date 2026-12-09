@@ -9,7 +9,7 @@ export const safeUrl=url=>/^https:\/\/(www\.)?(tiktok\.com|youtube\.com|youtu\.b
 export function takeLines(takes=[]){
  const rank=t=>t.where==='ours'?0:t.where==='opponent'?1:t.where==='available'?2:3
  return [...takes].sort((a,b)=>rank(a)-rank(b)).map((t,i)=>({key:`${i}:${t.player}`,player:t.player,stance:t.stance,
-  where:WHERE[t.where]||null,fragile:t.fragile,reason:/^Paraphrase withheld/.test(t.reason||'')?null:t.reason||null}))
+  where:WHERE[t.where]||null,fragile:t.fragile,reason:String(t.reason||'').startsWith('Paraphrase withheld')?null:t.reason||null}))
 }
 export function feedSummary(data){
  const items=data?.items||[],last=items.map(i=>i.detected_at).filter(Boolean).sort().at(-1)
@@ -43,7 +43,7 @@ export function punditRead(data){
  for(const item of items)for(const t of item.takes||[]){
   const key=`${t.player_id??t.player}|${item.creator}`,at=item.published_at||''
   if(!newest.has(key)||at>newest.get(key).at)newest.set(key,{...t,at,creator:item.creator,listed:item.listed!==false,url:safeUrl(item.url),
-   reason:/^Paraphrase withheld/.test(t.reason||'')?null:t.reason||null})
+   reason:String(t.reason||'').startsWith('Paraphrase withheld')?null:t.reason||null})
  }
  const players=new Map()
  for(const t of newest.values()){

@@ -16,7 +16,8 @@ from urllib.error import HTTPError
 REPOSITORY = 'cozycommons/cc'
 REQUIRED = {'frontend', 'backend', 'crowdset-container', 'crowdset (ubuntu-latest)'}
 GATES = {'changes', 'frontend', 'backend'}
-SELECTIVE_JOBS = {'compute', 'frontend-tests', 'backend-tests', 'trips', 'crowdset',
+SELECTIVE_JOBS = {'compute', 'frontend-tests', 'backend-tests', 'backend-tests (1)',
+                  'backend-tests (2)', 'backend-container', 'trips', 'crowdset',
                   'crowdset (ubuntu-latest)', 'crowdset-container'}
 FILES = {
     'gpu_worker.py': 'projects/commons/backend/crowdset/gpu_worker.py',

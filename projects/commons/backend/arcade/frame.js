@@ -268,7 +268,7 @@ addEventListener('message', async event => {
       unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0};
     // Names are imported from the legacy page into the private package.
     for (const [name, kind] of trusted ? Object.entries(launch.callbacks) : []) {
-      window[name] = (...args) => {
+      window[name] = () => {
         if (kind === 'result') finish();
         if (kind === 'error') { status.textContent = 'The game could not continue.'; send('arcade-error'); }
       };

@@ -32,7 +32,7 @@ test('pool puts free agents and our weakest on one scale, sorted by autopilot va
  const names=v.rows.map(r=>r.player.name)
  // The number is the dot: Steady Guy's 28 outranks High Upside's 22 however wide his range; 9 is not a candidate.
  assert.equal(names[0],'Our High');assert.ok(!names.includes('Our Top'));assert.ok(names.indexOf('Steady Guy')<names.indexOf('High Upside'))
- assert.deepEqual(v.rows.map(r=>r.value),[...v.rows.map(r=>r.value)].sort((a,b)=>b-a))
+ assert.deepEqual(v.rows.map(r=>r.value),v.rows.map(r=>r.value).sort((a,b)=>b-a))
  assert.ok(!names.includes('Not In Pool'))
  assert.deepEqual(v.rows.filter(r=>r.ours).map(r=>r.player.name).sort(),['Our High','Our Low','Our Mid'])
  const hi=v.rows.find(r=>r.player.id===1),thin=v.rows.find(r=>r.player.id===3)
@@ -154,7 +154,7 @@ test('back-to-back second nights mark plan days, pool tags and the Games axis, n
  const v=permutations(r,sim,{eye,now:NOW}),plan=v.cards.find(c=>c.key==='plan')
  assert.deepEqual(plan.days.map(d=>d.b2b),[[],['Steady Guy']])
  const steady=poolView(r,{eye,simulation:sim}).rows.find(x=>x.player.id===2)
- assert.ok(steady.tags.some(t=>t.key==='b2b'&&/^B2B /.test(t.text)));assert.equal(steady.mark?.key==='b2b',false)
+ assert.ok(steady.tags.some(t=>t.key==='b2b'&&t.text.startsWith('B2B ')));assert.equal(steady.mark?.key==='b2b',false)
  assert.equal(steady.value,poolView(r,{eye}).rows.find(x=>x.player.id===2).value)
  const card={...r.available.find(p=>p.id===2),schedule_context:{matchup_remaining:{games:2},next_week:{games:3}}}
  assert.equal(playerAxes(card,{radar:r,simulation:sim}).find(a=>a.key==='games').text,'2 left + 3 next wk · 1 b2b')

@@ -181,7 +181,7 @@ function ScheduledMatchForm({ tournamentId, enrolledPlayers, token, editingMatch
         ? await diceApi.updateScheduledMatch(token, tournamentId, editingMatch.id, payload)
         : await diceApi.addScheduledMatch(token, tournamentId, payload);
       onSaved(updated);
-    } catch (err) {
+    } catch {
       setError('Failed to save match.');
     } finally {
       setSubmitting(false);
@@ -277,7 +277,7 @@ function BracketTeamsForm({ tournamentId, finalists, bracket, token, onSaved, on
       };
       const updated = await diceApi.setBracketTeams(token, tournamentId, payload);
       onSaved(updated);
-    } catch (err) {
+    } catch {
       setError('Failed to save teams.');
     } finally {
       setSubmitting(false);
@@ -394,7 +394,7 @@ export default function TournamentDetail({ auth }) {
         ? await diceApi.unenrollFromTournament(token, tournamentId)
         : await diceApi.enrollInTournament(token, tournamentId);
       setTournament(updated);
-    } catch (err) {
+    } catch {
       setError('Failed to update enrollment.');
     } finally {
       setBusy(false);
@@ -409,7 +409,7 @@ export default function TournamentDetail({ auth }) {
       const updated = await diceApi.enrollInTournament(token, tournamentId, profile.user_id);
       setTournament(updated);
       setAddingPlayer(false);
-    } catch (err) {
+    } catch {
       setError('Failed to add player.');
     } finally {
       setBusy(false);
@@ -423,7 +423,7 @@ export default function TournamentDetail({ auth }) {
     try {
       const updated = await diceApi.deleteScheduledMatch(token, tournamentId, matchId);
       setTournament(updated);
-    } catch (err) {
+    } catch {
       setError('Failed to delete match.');
     } finally {
       setBusy(false);
@@ -437,7 +437,7 @@ export default function TournamentDetail({ auth }) {
     try {
       await diceApi.deleteTournament(token, tournamentId);
       navigate('/dice/tournaments');
-    } catch (err) {
+    } catch {
       setError('Failed to delete tournament.');
       setBusy(false);
     }
@@ -477,7 +477,7 @@ export default function TournamentDetail({ auth }) {
       const updated = await diceApi.addFinalist(token, tournamentId, profile.user_id);
       setTournament(updated);
       setAddingFinalist(false);
-    } catch (err) {
+    } catch {
       setError('Failed to add finalist.');
     } finally {
       setFinalistBusy(false);
@@ -490,7 +490,7 @@ export default function TournamentDetail({ auth }) {
     try {
       const updated = await diceApi.removeFinalist(token, tournamentId, userId);
       setTournament(updated);
-    } catch (err) {
+    } catch {
       setError('Failed to remove finalist.');
     } finally {
       setFinalistBusy(false);

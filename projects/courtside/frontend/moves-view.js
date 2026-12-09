@@ -116,7 +116,7 @@ function flags(players,radar,eye,breakouts){
 // alternatives the planners already priced (more adds on add-path's curve, schedule-swap-v2's best other
 // swaps). With none priced, the best one-for-one on the shared scale shows per game, so a hold still shows
 // what it turned down. The recommended card is the plan when it gains, else hold.
-export function permutations(radar,simulation,{eye,breakouts,autopilot,now=Date.now()}={}){
+export function permutations(radar,simulation,{eye,breakouts,now=Date.now()}={}){
  const plan=planView(radar,simulation,now),left=plan.budget?.remaining,today=radar?.date
  if(plan.reason)return {reason:plan.reason,cards:[],left:left??null}
  const base=(radar.add_plan?.baseline?.days||[]).filter(d=>!today||d.date>=today),dates=base.map(d=>d.date)

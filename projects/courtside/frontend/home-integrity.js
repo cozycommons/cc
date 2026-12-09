@@ -1,5 +1,5 @@
 // Read-only Home diagnostics, using the same selection and freshness contracts as the cards.
-import {overdue,feedTime} from './ui/state.js'
+import {overdue} from './ui/state.js'
 import {streamRows,streamSection,CLOSED} from './home-view.js'
 import {blunderRows,waiverView} from './radar-view.js'
 import {tradeMoveRows,tradeGate,packageId,tradeOddsScope,tradeDrivers} from './trades-view.js'

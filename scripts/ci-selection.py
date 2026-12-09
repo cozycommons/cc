@@ -2,6 +2,7 @@
 """Select project suites from a GitHub event's complete git diff."""
 
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -10,11 +11,11 @@ import subprocess
 
 
 FRONTEND_PROJECTS = ("bikes", "chefs", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide", "vital")
-BACKEND_PROJECTS = ("beli", "bikes", "cc_mcp", "chefs", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips", "vital")
+BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips", "vital")
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
-JOBS = ("frontend-tests", "backend-tests", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "app-edge", "courtside-backend", "courtside-frontend", "board", "clients")
+JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "app-edge", "courtside-backend", "courtside-frontend", "board", "clients")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 SHARED_BACKEND_INPUTS = {
     "package.json", "package-lock.json", "scripts/bootstrap-dice-test-db.sh",
@@ -44,7 +45,7 @@ MCP_PROVIDER_TESTS = {
 
 def backend_test_project(path):
     name = Path(path).name
-    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools")):
+    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_workout_mcp")):
         return "cc_mcp"
     return next((p for p in BACKEND_PROJECTS if name == f"test_{p}.py" or name.startswith(f"test_{p}_")), None)
 
@@ -112,6 +113,10 @@ def select(paths, test_files):
             frontend.update(FRONTEND_PROJECTS)
             if path.startswith("packages/design-system/cozy-wabi/"):
                 board = True
+        elif path.startswith(("infra/api-egress/", "scripts/check-api-egress-", "scripts/test-api-egress", "projects/commons/backend/api_egress_entrypoint.py")):
+            backend.add("api_egress")
+        elif path.startswith("projects/commons/backend/workout_mcp/"):
+            backend.add("cc_mcp")
         elif path.startswith("projects/commons/backend/ig_logger/"):
             backend.add("beli")
         elif path.startswith("projects/commons/backend/tests/test_") and backend_test_project(path):
@@ -178,11 +183,12 @@ def select(paths, test_files):
             or any(path.startswith(f"projects/commons/web/src/{p}/") for p in frontend)
         )
     )
+    shared_backend_tests = bool(backend - {"api_egress"})
     backend_tests = sorted(
         path for path in test_files
         if path.startswith("projects/commons/backend/tests/") and re.search(r"(^test_.*|.*_test)\.py$", Path(path).name)
         and backend and (
-            backend_test_project(path) is None or backend_test_project(path) in backend
+            (shared_backend_tests and backend_test_project(path) is None) or backend_test_project(path) in backend
             or (mcp_providers and Path(path).name in MCP_PROVIDER_TESTS)
         )
     )
@@ -192,6 +198,7 @@ def select(paths, test_files):
     return {
         "frontend-tests": bool(frontend),
         "backend-tests": bool(backend),
+        "backend-container": bool(backend),
         "trips": trips,
         "crowdset": crowdset,
         "compute": compute,
@@ -250,20 +257,40 @@ def check_gate(needs, jobs, required_jobs=()):
         print(f"{job}: {actual}")
 
 
-def courtside_shard(root, shard):
-    if shard not in (1, 2):
-        raise ValueError(f"Unknown Courtside shard: {shard}")
+def balanced_shard(root, files, shard, shards):
+    if not 1 <= shard <= shards:
+        raise ValueError(f"Invalid shard {shard} of {shards}")
+    weighted_files = [(root.joinpath(path).stat().st_size, path) for path in files]
+    assignments = [[] for _ in range(shards)]
+    loads = [0] * shards
+    for size, path in sorted(weighted_files, key=lambda item: (-item[0], item[1])):
+        index = min(range(shards), key=lambda i: (loads[i], len(assignments[i]), i))
+        assignments[index].append(path)
+        loads[index] += size
+    if Counter(path for group in assignments for path in group) != Counter(set(files)):
+        raise ValueError("Shards must cover each selected test file exactly once")
+    return sorted(assignments[shard - 1])
+
+
+def courtside_shard(root, shard, shards=3):
     deferred_file = root / ".train-deferred"
     deferred = set(deferred_file.read_text().splitlines()) if deferred_file.exists() else set()
-    tests = sorted(path.relative_to(root).as_posix() for path in (root / "tests").rglob("test_*.py"))
-    return [path for path in tests if path not in deferred][shard - 1::2]
+    tests = [path.relative_to(root).as_posix() for path in (root / "tests").rglob("test_*.py")]
+    return balanced_shard(root, [path for path in tests if path not in deferred], shard, shards)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("plan", "run", "gate", "courtside-shard"))
     parser.add_argument("target", nargs="?", choices=("frontend", "backend"))
+    parser.add_argument("--shard", type=int)
+    parser.add_argument("--shards", type=int)
     args = parser.parse_args()
+    sharding = args.shard is not None or args.shards is not None
+    if sharding and (args.shard is None or args.shards is None):
+        parser.error("--shard and --shards must be used together")
+    if sharding and not (args.command == "courtside-shard" or (args.command, args.target) == ("run", "backend")):
+        parser.error("shard options only apply to backend tests")
     if args.command == "plan":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         paths = changed_paths(os.environ["GITHUB_EVENT_NAME"], event)
@@ -286,11 +313,17 @@ def main():
         if args.target == "frontend":
             subprocess.run(["npm", "test", "--", *files], cwd="projects/commons/web", check=True)
         elif args.target == "backend":
+            if sharding:
+                files = balanced_shard(Path.cwd(), files, args.shard, args.shards)
+                if not files:
+                    print(f"No tests selected for backend shard {args.shard} of {args.shards}")
+                    return
             subprocess.run(["projects/commons/backend/.venv/bin/python", "-m", "pytest", *files, "-q", "--durations=20"], check=True)
         else:
             parser.error("run requires a target")
     elif args.command == "courtside-shard":
-        files = courtside_shard(Path.cwd(), int(os.environ["CI_SHARD"]))
+        shard = args.shard if sharding else int(os.environ["CI_SHARD"])
+        files = courtside_shard(Path.cwd(), shard, args.shards if sharding else 3)
         if not files:
             raise ValueError("Selected Courtside shard has no test files")
         subprocess.run(["python", "-m", "pytest", "-q", "--durations=20", "-p", "no:cacheprovider", *files], check=True)

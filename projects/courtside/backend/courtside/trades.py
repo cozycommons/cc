@@ -284,7 +284,6 @@ def find_candidates(payload, ours, value, policy, *, pair_limit=PAIR_LIMIT, priv
            sum(days for playing, days in value.slates.items() if _player(e).get('proTeamId') in playing)/value.weeks
            for pid, e in value.entries.items()}
     our_loss = {pid: private_baseline[ours]-ranking_value.value(our_ids-{pid}) for pid in outgoing}
-    public_loss = {pid: baseline[ours]-value.value(our_ids-{pid}) for pid in outgoing}
     rows, searched = [], {}
     rank = _edge_rank if private_value is not None else _rank
     for tid, their_ids in teams.items():
@@ -294,7 +293,6 @@ def find_candidates(payload, ours, value, policy, *, pair_limit=PAIR_LIMIT, priv
                         if not lenses or not decision_policy.thin_minutes(lenses[pid]))
         their_loss = {pid: market_baseline[tid]-market_value.value(their_ids-{pid}) for pid in theirs}
         our_add = {pid: ranking_value.value(our_ids | {pid})-private_baseline[ours] for pid in theirs}
-        public_add = {pid: value.value(our_ids | {pid})-baseline[ours] for pid in theirs}
         their_public_loss = {pid: baseline[tid]-value.value(their_ids-{pid}) for pid in theirs}
         their_public_add = {pid: value.value(their_ids | {pid})-baseline[tid] for pid in outgoing}
         their_add = {pid: market_value.value(their_ids | {pid})-market_baseline[tid] for pid in outgoing}
@@ -311,7 +309,6 @@ def find_candidates(payload, ours, value, policy, *, pair_limit=PAIR_LIMIT, priv
                     continue
                 our_est = sum(our_add[p] for p in get)-sum(our_loss[p] for p in give)
                 their_est = sum(their_add[p] for p in give)-sum(their_loss[p] for p in get)
-                public_est = sum(public_add[p] for p in get)-sum(public_loss[p] for p in give)
                 their_public_est = sum(their_public_add[p] for p in give)-sum(their_public_loss[p] for p in get)
                 doubles.append((our_est > MIN_GAIN and their_est >= MIN_GAIN
                                 and (private_value is None or their_public_est >= 0),
