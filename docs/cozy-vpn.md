@@ -43,8 +43,8 @@ data-plane gateway warrants a **separate runtime** on the existing OVH VPS.
 
 | Component | Placement | Responsibility |
 | --- | --- | --- |
-| Portal UI (`/vpn`) | Shared React frontend (`frontend/`) | Sign in via Supabase Auth, view exit-node status, mint/revoke proxy tokens, generate WireGuard configs/QR codes, copy `HTTPS_PROXY` snippets. |
-| Control API (`/vpn/*`) | Shared FastAPI backend (`backend/vpn/`) | Enforce Commons auth & VPN grants, store hashed proxy tokens and WireGuard public keys in Supabase PostgreSQL, expose a narrow internal verification/sync endpoint for the gateway. |
+| Portal UI (`/vpn`) | Shared React frontend (`projects/commons/web/`) | Sign in via Supabase Auth, view exit-node status, mint/revoke proxy tokens, generate WireGuard configs/QR codes, copy `HTTPS_PROXY` snippets. |
+| Control API (`/vpn/*`) | Shared FastAPI backend (`projects/commons/backend/vpn/`) | Enforce Commons auth & VPN grants, store hashed proxy tokens and WireGuard public keys in Supabase PostgreSQL, expose a narrow internal verification/sync endpoint for the gateway. |
 | Data-plane gateway (`cozy-vpn-gateway`) | Separate container on the existing OVH VPS (Coolify service) | Terminate TLS proxy connections (`proxy.cozycommons.dev`) and WireGuard UDP tunnels, validate credentials, enforce private-IP/port/rate limits, and forward egress strictly through the home Tailscale exit node. |
 | Home exit node | Existing home machine on Tailscale | Advertises exit-node capability (`autogroup:internet` only) with host firewall rules dropping LAN-bound forwarded traffic. |
 
@@ -175,7 +175,7 @@ sequence) with `enable row level security` and
      bodies (`docs/security.md`).
 5. **Frontend CSP & domain routing:**
    - Redirecting `vpn.cozycommons.dev` → `cozycommons.dev/vpn` avoids adding a
-     new frontend origin to `CORS_EXTRA_ORIGINS` or `frontend/csp.js`
+     new frontend origin to `CORS_EXTRA_ORIGINS` or `projects/commons/web/csp.js`
      (`docs/frontend-csp.md`). `proxy.cozycommons.dev` is a proxy endpoint only,
      not a browser origin.
 
@@ -186,9 +186,9 @@ sequence) with `enable row level security` and
 - Build `cozy-vpn-gateway` as a small Go service using `tailscale.com/tsnet`
   (embedded Tailscale client configured with the home exit node) + TLS
   HTTP `CONNECT` / SOCKS5 proxy + private-IP/DNS-rebinding dialer guard.
-- Add `backend/vpn/` routes and migrations (`vpn_grants`, `vpn_proxy_tokens`,
+- Add `projects/commons/backend/vpn/` routes and migrations (`vpn_grants`, `vpn_proxy_tokens`,
   `vpn_audit_events`).
-- Add `/vpn` UI in `frontend/` to mint/revoke tokens, display live exit-node
+- Add `/vpn` UI in `projects/commons/web/` to mint/revoke tokens, display live exit-node
   reachability, and show copy-paste snippets for `curl`, Python/Node
   (`HTTPS_PROXY`), Playwright, and browser proxy setup.
 - Deploy `cozy-vpn-gateway` as a separate Coolify service on the existing OVH

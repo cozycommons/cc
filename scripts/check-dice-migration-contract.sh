@@ -2,13 +2,13 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-contract="$(tr -d '[:space:]' < "$repo_dir/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION")"
+contract="$(tr -d '[:space:]' < "$repo_dir/projects/commons/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION")"
 [[ "$contract" =~ ^[0-9]+$ ]] || {
   echo "Invalid Dice schema contract version: $contract" >&2
   exit 1
 }
 
-latest="$(find "$repo_dir/backend/migrations" -maxdepth 1 -type f \
+latest="$(find "$repo_dir/projects/commons/backend/migrations" -maxdepth 1 -type f \
   \( -name '[0-9][0-9][0-9][0-9]_dice_*.sql' -o -name '[0-9][0-9][0-9][0-9]_analytics_*.sql' \) -exec basename {} \; \
   | sed -E 's/^([0-9]{4}).*/\1/' | sort -n | tail -1)"
 [[ "$latest" =~ ^[0-9]{4}$ ]] || {
@@ -30,9 +30,9 @@ while IFS= read -r migration; do
       exit 1
       ;;
   esac
-done < <(find "$repo_dir/backend/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]_*.sql' | sort)
+done < <(find "$repo_dir/projects/commons/backend/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]_*.sql' | sort)
 
-duplicates="$(find "$repo_dir/backend/migrations" -maxdepth 1 -type f \
+duplicates="$(find "$repo_dir/projects/commons/backend/migrations" -maxdepth 1 -type f \
   -name '[0-9][0-9][0-9][0-9]_*.sql' -exec basename {} \; \
   | cut -c1-4 | sort | uniq -d)"
 [[ -z "$duplicates" ]] || {

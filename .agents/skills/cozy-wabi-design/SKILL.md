@@ -14,16 +14,16 @@ messages, and actionable status text.
 
 ## Materials and components
 
-- Read the [Cozy Wabi tokens](../../../design/cozy-wabi/tokens.css) and use the
+- Read the [Cozy Wabi tokens](../../../packages/design-system/cozy-wabi/tokens.css) and use the
   paper, ink, and accent roles supplied by
-  [commons-theme.css](../../../frontend/src/design/commons-theme.css).
+  [commons-theme.css](../../../projects/commons/web/src/design/commons-theme.css).
   Use the theme's serif for headings, sans for UI copy, and mono for code.
   Follow its established radii, paper shadows, inset wells, and pressed keys.
 - Use the `/design` gallery to compare semantic roles and component states.
   Apply `.commons-theme` and use semantic classes such as `bg-card`,
   `text-muted-foreground`, and `ring-ring`. Check system theme and explicit
   light and dark overrides. Keep the same tokens in overlays.
-- Keep [shared UI](../../../frontend/src/components/ui/) strictly on
+- Keep [shared UI](../../../projects/commons/web/src/components/ui/) strictly on
   `@ui-sdk/react` for interactive controls, with standard shadcn `badge`,
   `card`, and `skeleton` as visual primitives. Import shared controls from
   `@/components/ui/*`. Keep custom widgets and one-off variants inside the
@@ -32,10 +32,10 @@ messages, and actionable status text.
 - Follow the [UI SDK skill](../ui-sdk/SKILL.md). Read the installed React
   `docs/llms.txt` and the relevant component pages. Compose with `render`
   and style the documented data attributes.
-- Both [the public CSS entry](../../../frontend/src/index.css) and
-  [Chat's standalone entry](../../../frontend/src/chat/chat.css) start with
+- Both [the public CSS entry](../../../projects/commons/web/src/index.css) and
+  [Chat's standalone entry](../../../projects/commons/web/src/chat/chat.css) start with
   `@layer ui-sdk;` and import
-  [shadcn-theme.css](../../../frontend/src/design/shadcn-theme.css) for SDK state
+  [shadcn-theme.css](../../../projects/commons/web/src/design/shadcn-theme.css) for SDK state
   variants. Chat also imports the shared Commons theme and explicitly scans
   its own source and `../components/ui` for Tailwind utilities.
 

@@ -1,0 +1,297 @@
+/* Movie compatibility is confined to this frame and its installed package. */
+const status = document.querySelector('#status');
+// Allowed embedding origins are supplied by the server, not by any message.
+const parents = __PARENT_ORIGINS__;
+// Until a Commons page launches the game, a message is delivered only if the
+// parent is one of the allowed origins; afterwards only to that page's origin.
+const ancestor = location.ancestorOrigins?.[0];
+let commons = parents.includes(ancestor) ? ancestor : null;
+const send = (type, extra = {}) => {for (const origin of commons ? [commons] : parents) parent.postMessage({type, ...extra}, origin);};
+let started = false;
+let finished = false;
+// Extra keys and gamepad buttons press the key the game already uses for that
+// action. The launch carries the resolved bindings (projects/commons/backend/arcade/controls.py).
+// Registered before Ruffle loads so the capture listener runs first.
+const bindInput = ({targets, keys, buttons}) => {
+  let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
+  let player = null;
+  const held = new Map(); // action -> set of physical, remapped, pad and touch sources
+  const native = new Map(Object.entries(targets).map(([action, key]) => [key.code, action]));
+  const deepestFocus = () => {
+    let element = document.activeElement;
+    while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+    return element || document.body;
+  };
+  const transition = (type, action, source, repeat) => {
+    const sources = held.get(action);
+    if (type === 'keydown') {
+      if (repeat) return Boolean(sources?.has(source)); // A key held across blur cannot re-arm itself.
+      if (sources?.has(source)) return false;
+      if (sources) {
+        sources.add(source);
+        return false;
+      }
+      held.set(action, new Set([source]));
+      return true;
+    }
+    if (!sources?.delete(source) || sources.size) return false;
+    held.delete(action);
+    return true;
+  };
+  const dispatch = (type, action, repeat = false) => {
+    const target = targets[action];
+    const event = new KeyboardEvent(type, {code: target.code, key: target.key, bubbles: true,
+      cancelable: true, composed: true, repeat});
+    // KeyboardEvent ignores keyCode/which in its init dictionary; Flash games read them.
+    for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => target.key_code});
+    (gameTarget?.isConnected ? gameTarget : deepestFocus()).dispatchEvent(event);
+  };
+  const press = (type, action, source, repeat = false) => {
+    if (transition(type, action, source, repeat)) dispatch(type, action, repeat);
+  };
+  for (const type of ['keydown', 'keyup']) {
+    addEventListener(type, event => {
+      if (!event.isTrusted) return;
+      gameTarget = event.composedPath()[0];
+      const source = 'key:' + event.code;
+      const direct = native.get(event.code);
+      if (direct && transition(type, direct, source, event.repeat)) return; // Keep the normal native fast path.
+      const action = keys[event.code];
+      if (!direct && !action) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (action) press(type, action, source, event.repeat);
+    }, true);
+  }
+  // The parent sends actions, never raw DOM input or an arbitrary key code.
+  // A held touch is one game keydown; the movie owns DAS/ARR timing.
+  let touchReady = false;
+  addEventListener('message', event => {
+    const {type, action, down} = event.data || {};
+    if (!touchReady || finished || event.source !== parent || event.origin !== commons ||
+        type !== 'arcade-touch' || typeof action !== 'string' ||
+        typeof down !== 'boolean' || !Object.hasOwn(targets, action)) return;
+    if (down) {
+      if (!document.hasFocus() || document.activeElement !== player) {
+        player.focus({preventScroll: true});
+        const target = deepestFocus();
+        if (target !== document.body) gameTarget = target;
+      }
+    }
+    press(down ? 'keydown' : 'keyup', action, 'touch:' + action);
+  });
+  // A key released while another window has focus never reports its keyup here.
+  // Release held actions on blur, or the stuck count swallows every later press.
+  addEventListener('blur', () => {
+    for (const action of held.keys()) dispatch('keyup', action);
+    held.clear();
+  });
+  const enableTouch = host => {
+    player = host;
+    const target = deepestFocus();
+    if (target !== document.body) gameTarget = target;
+    touchReady = true;
+  };
+  if (!Object.keys(buttons).length || !navigator.getGamepads) return enableTouch;
+  // The left stick doubles as the d-pad (standard buttons 12-15).
+  const stick = (pad, axis, sign) => sign * (pad.axes[axis] || 0) > 0.5;
+  const pressed = pad => button => pad.buttons[button]?.pressed ||
+    (button === 12 && stick(pad, 1, -1)) || (button === 13 && stick(pad, 1, 1)) ||
+    (button === 14 && stick(pad, 0, -1)) || (button === 15 && stick(pad, 0, 1));
+  const down = new Set(); // "pad:button" currently held
+  let gamepadFrame = null;
+  const poll = () => {
+    const now = new Set();
+    let connected = false;
+    for (const pad of navigator.getGamepads()) {
+      if (!pad?.connected) continue;
+      connected = true;
+      const isDown = pressed(pad);
+      for (const button of Object.keys(buttons)) if (isDown(Number(button))) now.add(pad.index + ':' + button);
+    }
+    for (const id of now) if (!down.has(id)) press('keydown', buttons[id.split(':')[1]], 'pad:' + id);
+    for (const id of down) if (!now.has(id)) press('keyup', buttons[id.split(':')[1]], 'pad:' + id);
+    down.clear(); for (const id of now) down.add(id);
+    gamepadFrame = connected ? requestAnimationFrame(poll) : null;
+  };
+  addEventListener('gamepadconnected', () => {
+    if (gamepadFrame === null) gamepadFrame = requestAnimationFrame(poll);
+  });
+  poll();
+  return enableTouch;
+};
+const finish = () => {if (!finished) {finished = true; send('arcade-result');}};
+// The player runtime belongs to the package version, so it loads only once the
+// launch names that version, never from whatever version is active.
+function loadPlayer(src, pinnedSource) {
+  if (!pinnedSource) {
+    const existing = window.RufflePlayer?.newest?.();
+    if (existing) return Promise.resolve(existing);
+  }
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = () => {
+      // Ruffle's extension can win newest() even after our script loads. Only
+      // the package's self-hosted source is the build the launch was tested with.
+      const source = pinnedSource ? window.RufflePlayer?.sources?.local : window.RufflePlayer?.newest?.();
+      if (source) resolve(source);
+      else reject(new Error('Ruffle did not register a player'));
+    };
+    script.onerror = reject;
+    document.head.append(script);
+  });
+}
+// This entry point is called only by the pinned, no-eval Practice player.
+function bindPractice(player) {
+  let serial = 0;
+  let live = null;
+  let starting = false;
+  window.arcadePracticeCall = (name, args) => {
+    if (name === 'blocksCoachEnabled') return true;
+    if (name !== 'blocksCoachEvent') return;
+    const event = args?.[0];
+    if (event?.type === 'spawn' && Number.isSafeInteger(event.seq)) {
+      live = {serial: ++serial, seq: event.seq};
+      send('arcade-coach-spawn', {serial, board: event.board, current: event.piece,
+        hold: event.hold, queue: event.next, canHold: !event.after_hold});
+    } else if (['layout', 'lock', 'end'].includes(event?.type)) {
+      live = null;
+      send('arcade-coach-clear');
+    }
+  };
+  addEventListener('message', event => {
+    if (event.origin !== commons || event.source !== parent) return;
+    const {type, serial: id, ghosts} = event.data || {};
+    if (type === 'arcade-practice-start' && !live && !starting && !finished) {
+      starting = true;
+      player.focus({preventScroll: true});
+      const target = player.shadowRoot?.activeElement || player;
+      const enter = kind => {
+        const key = new KeyboardEvent(kind, {key: 'Enter', code: 'Enter', bubbles: true, composed: true});
+        for (const field of ['keyCode', 'which']) Object.defineProperty(key, field, {value: 13});
+        target.dispatchEvent(key);
+      };
+      enter('keydown');
+      setTimeout(() => {enter('keyup'); starting = false;}, 90);
+    }
+    if (type === 'arcade-coach-plan' && live && live.serial === id && Array.isArray(ghosts)) {
+      player.ruffle().callExternalInterface('as3_coachOverlay', {
+        v: 1, seq: live.seq, layers: [{id: 'plan', until: 'lock', items: ghosts.slice(0, 2)}],
+      });
+    }
+  });
+}
+
+// Enable the movie's own timed input queue only for the opponent in unranked Battle.
+function bindBattlePractice(player) {
+  let pending;
+  let serial = 0;
+  const actionsAllowed = new Set(['L', 'R', 'DL', 'DR', 'CW', 'CCW', 'SD', 'HD', 'HOLD']);
+  window.arcadePracticeCall = (name, args) => {
+    const event = args?.[0];
+    if (name === 'blocksCoachBot' && event?.v === 1 && event.input === 1 && event.players === 2) return [1];
+    if (name !== 'blocksCoachEvent' || event?.player !== 1) return;
+    if (event.type === 'spawn' && !event.after_hold && Number.isSafeInteger(event.seq)) {
+      pending = {serial: ++serial, seq: event.seq};
+      send('arcade-bot-spawn', {serial, spawn: event});
+    } else if (event.type === 'lock' || event.type === 'end') {
+      pending = null;
+    }
+  };
+  addEventListener('message', event => {
+    if (finished || event.origin !== commons || event.source !== parent) return;
+    const {type, serial: id, actions, delay, pace} = event.data || {};
+    if (type !== 'arcade-bot-input' || !pending || id !== pending.serial ||
+        !Array.isArray(actions) || actions.length > 32 || actions.at(-1) !== 'HD' ||
+        !actions.every(action => actionsAllowed.has(action)) ||
+        !Number.isInteger(delay) || delay < 0 || delay > 1400 ||
+        !Number.isInteger(pace) || pace < 20 || pace > 110) return;
+    const {seq} = pending;
+    pending = null;
+    const result = player.ruffle().callExternalInterface('as3_coachInput', {
+      v: 1, player: 1, seq, actions, delay_ms: delay, pace_ms: pace, deadline_ms: 1500,
+    });
+    if (result?.ok) send('arcade-bot-in-play');
+  });
+}
+
+addEventListener('message', async event => {
+  if (event.source !== parent || event.origin === 'null' || started || event.data?.type !== 'arcade-launch') return;
+  if (!parents.includes(event.origin)) return;
+  started = true; commons = event.origin;
+  const {launch, settings} = event.data;
+  try {
+    const shelled = launch.trusted === true && launch.game === 'blocks-shell';
+    if (shelled) document.body.dataset.shell = '';
+    const enableTouch = bindInput(shelled ? {...launch.input, keys: {}} : launch.input);
+    // The launch names the pinned package version; its runtime, assets and game API live under it.
+    const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
+    const practicing = launch.trusted === true && launch.game === 'practice';
+    const battlePractice = launch.trusted === true && launch.game === 'battle-practice';
+    const pinnedPractice = practicing || battlePractice;
+    const runtime = await loadPlayer(base + '/player/' + (pinnedPractice ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled);
+    const player = runtime.createPlayer();
+    // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
+    // Observe the successful record acknowledgement without reading protocol bodies.
+    const fetch = window.fetch.bind(window);
+    const recorded = new Set();
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (response.ok && response.url === base + '/compat/api' && response.headers.get('X-Arcade-Run') === 'finished') {
+        if (!shelled) finish();
+        else {
+          const run = response.headers.get('X-Arcade-Run-Id');
+          if (run && !recorded.has(run)) {
+            // No finished latch in the shell: it can Retry or change mode.
+            recorded.add(run);
+            send('arcade-result', {run});
+          }
+        }
+      }
+      return response;
+    };
+    const rules = Object.entries(launch.origins).map(([origin, alias]) => [
+      new RegExp('^https?://' + origin.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '/'),
+      base + '/assets/' + alias + '/'
+    ]);
+    for (const origin of [...Object.keys(launch.origins), ...(launch.api_hosts || [])]) {
+      rules.unshift([new RegExp('^https?://' + origin.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '/api(?:[?].*)?$'), base + '/compat/api']);
+    }
+    // Untrusted movies get no ExternalInterface (Ruffle installs it only with script
+    // access and full networking) and no URL navigation. URLLoader, sockets and
+    // loads stay available, fenced by this frame's connect-src.
+    const trusted = launch.trusted === true;
+    player.config = {publicPath: base + '/player/', autoplay: 'on', splashScreen: false,
+      contextMenu: 'off', openUrlMode: 'deny', urlRewriteRules: rules,
+      ...(!shelled && launch.frame_rate ? {frameRate: launch.frame_rate} : {}),
+      allowScriptAccess: trusted, allowNetworking: trusted ? 'all' : 'internal',
+      unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0};
+    // Names are imported from the legacy page into the private package.
+    for (const [name, kind] of trusted ? Object.entries(launch.callbacks) : []) {
+      window[name] = (...args) => {
+        if (kind === 'result') finish();
+        if (kind === 'error') { status.textContent = 'The game could not continue.'; send('arcade-error'); }
+      };
+    }
+    if (practicing) bindPractice(player);
+    if (battlePractice) bindBattlePractice(player);
+    document.querySelector('#game').append(player);
+    await player.ruffle().load({url: base + '/assets/' + launch.entry,
+      // Ruffle hands an object's values to the movie as they are. The original page
+      // URL-encoded them for Flash's own decoding; doing that here garbles them.
+      parameters: {...(shelled ? {startMode: launch.shell_mode} : {}),
+        sessionId: launch.session, sessionToken: '', loginId: '1',
+        startParam: 'play', isForceLogin: 'true', isDemo: '', ip: '', externalId: launch.session,
+        channelId: '0', timestamp: '0', numGamesToPlayAd: '0', isPrerollEnabled: 'false',
+        isAnalyticsEnabled: 'false', apiUrl: base + '/compat/api', showChallenge: '0',
+        prerollId: '-1', foeUserIds: '', blockedToByUserIds: '', theGamePath: ''}});
+    status.textContent = '';
+    player.focus({preventScroll: true});
+    enableTouch(player);
+    send('arcade-input-ready');
+  } catch {
+    status.textContent = 'Unable to load the game package.';
+    send('arcade-error');
+  }
+});
+addEventListener('load', () => send('arcade-ready'));

@@ -1,10 +1,10 @@
 .DS_Store
-backend/.venv/
-backend/.env.local
-frontend/.env.local
-frontend/public/config.json
-frontend/dist/
-frontend/dist-chat/
+projects/commons/backend/.venv/
+projects/commons/backend/.env.local
+projects/commons/web/.env.local
+projects/commons/web/public/config.json
+projects/commons/web/dist/
+projects/commons/web/dist-chat/
 node_modules/
 __pycache__/
 *.py[cod]

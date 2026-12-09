@@ -18,7 +18,7 @@ movie is safe, and nothing here treats it as one.
 
 ## What exists
 
-`backend/arcade/toolchain/` is a working local prototype:
+`projects/commons/backend/arcade/toolchain/` is a working local prototype:
 
 | File | Role |
 | --- | --- |
@@ -109,7 +109,7 @@ deployed by this change.
 
 ### Relation to Commons Apps
 
-Commons Apps (`docs/apps`, `backend/app_runtime`) also runs containers: a
+Commons Apps (`docs/apps`, `projects/commons/backend/app_runtime`) also runs containers: a
 manager holds the Docker socket and keeps one long-lived container per app,
 with a persistent workspace, root inside it, network egress and CPU, memory
 and pid caps. Its own design calls it a trusted-contributor prototype, not
@@ -205,8 +205,8 @@ arcade-1nv.3.
 ## Running it locally
 
 ```sh
-docker build -t cc-arcade-toolchain:dev backend/arcade/toolchain
-cd backend && python -m pytest tests/test_arcade_toolchain.py -v
+docker build -t cc-arcade-toolchain:dev projects/commons/backend/arcade/toolchain
+cd projects/commons/backend && python -m pytest tests/test_arcade_toolchain.py -v
 ```
 
 The suite covers the header gate, output parsing (traversal, links, devices,

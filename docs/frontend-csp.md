@@ -3,7 +3,7 @@
 The shared nginx frontend enforces CSP immediately. Production route loads and
 synthetic credential/OAuth flows are checked under nginx before opening the PR;
 Report-Only would leave password exfiltration channels open. This policy applies
-to `frontend/Dockerfile`, not the separate Crowdset Python static-file server or
+to `projects/commons/web/Dockerfile`, not the separate Crowdset Python static-file server or
 the legacy `jasonkeung.com` deployment.
 
 ## Production origin inventory
@@ -86,12 +86,12 @@ template directory and removed from the image's public asset directory.
 Use synthetic HTTPS service names to avoid production calls. Build with
 `VITE_API_URL=https://api.example.test`,
 `VITE_SUPABASE_URL=https://auth.example.test`, and a placeholder publishable key.
-Serve `frontend/dist` with `nginx:stable-alpine`, mounting the generated
+Serve `projects/commons/web/dist` with `nginx:stable-alpine`, mounting the generated
 `dist/nginx.conf` at `/etc/nginx/templates/default.conf.template` and substituting
 only `$PORT`, as the Dockerfile does. Use a loopback published port, such as
 `127.0.0.1:8096:80`. On Colima, keep bind-mount sources beneath `$HOME`.
 
-Run `frontend/e2e/csp.mjs` with Node from the repository root.
+Run `projects/commons/web/e2e/csp.mjs` with Node from the repository root.
 `CSP_QA_URL` defaults to `http://127.0.0.1:8096` and rejects non-loopback hosts.
 `CSP_QA_MODULES` can point to a temporary package.json with Playwright installed;
 the harness uses the locally installed Chrome in headless mode. Results are

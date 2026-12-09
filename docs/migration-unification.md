@@ -55,7 +55,7 @@ or replay the old migration chain against existing data.
 
 ## Schema equality
 
-`backend/schema_catalog_v1.sql` installs a session-local catalog reader. Migration
+`projects/commons/backend/schema_catalog_v1.sql` installs a session-local catalog reader. Migration
 0084 and the test harness share this versioned format. It compares application
 objects in `public` and `analytics`, including the non-Dice project tables and
 their permissions in the full post-release comparison.

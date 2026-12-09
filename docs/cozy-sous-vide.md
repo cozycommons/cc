@@ -85,7 +85,7 @@ steak a boost up to +3 °C costs nothing the sear does not already cost.
 
 ## Model
 
-`backend/sousvide/model.py` solves transient heat conduction,
+`projects/commons/backend/sousvide/model.py` solves transient heat conduction,
 ρc ∂T/∂t = ∇·(k∇T), with heat entering through the surface as
 h(T_outside − T_surface). It stays one-dimensional and stdlib-only because
 conduction is linear:
@@ -126,8 +126,8 @@ beside the code that uses it.
 
 ## What the experiments found
 
-Scripts are in `backend/sousvide/experiments/`, their output in
-`experiments/results/`. Run one from `backend/` with
+Scripts are in `projects/commons/backend/sousvide/experiments/`, their output in
+`experiments/results/`. Run one from `projects/commons/backend/` with
 `python -m sousvide.experiments.ribeye` (also `finite_size`, `bone`, `cut_fat`,
 `shortcut_map`, `sear`, `calibration`). They are stdlib-only. `solver2d.py` is a
 2-D solver with per-element k and ρc, used only here.
@@ -464,7 +464,7 @@ shows the reading, logs one a minute into the same log (the fit's 600-reading
 limit covers ten hours), shows the pull banner and rings once, three beeps and a
 buzz, when it reaches the pull temperature. While connected the page holds a
 screen wake lock, because a phone that sleeps drops Bluetooth and the page. The
-readings arrive as events (`frontend/src/sousvide/probe.js`, an external store),
+readings arrive as events (`projects/commons/web/src/sousvide/probe.js`, an external store),
 so nothing polls. Two sources:
 
 - **Bluetooth, on the public site.** Web Bluetooth talks to the probe directly,
@@ -481,15 +481,15 @@ so nothing polls. Two sources:
 ### Self-hosting
 
 `python -m sousvide.selfhost` serves the page, the planner and the bridge
-(`backend/sousvide/bridge.py`) on one port. It adds
+(`projects/commons/backend/sousvide/bridge.py`) on one port. It adds
 `<meta name="sousvide-bridge">` to the page it serves, which is how the page
 knows to offer **Use the home thermometer**; the public API never mounts the
 bridge.
 
 ```sh
-cd frontend && VITE_API_URL=dice-sandbox:same-origin VITE_SUPABASE_URL=dice-sandbox:same-origin \
-  VITE_SUPABASE_ANON_KEY=selfhost npm run build
-cd backend && python -m sousvide.selfhost --dist ../frontend/dist   # 127.0.0.1:8790
+(cd projects/commons/web && VITE_API_URL=dice-sandbox:same-origin VITE_SUPABASE_URL=dice-sandbox:same-origin \
+  VITE_SUPABASE_ANON_KEY=selfhost npm run build)
+cd projects/commons/backend && python -m sousvide.selfhost --dist ../web/dist   # 127.0.0.1:8790
 tailscale serve --bg 8790   # reach it from the tailnet over HTTPS
 ```
 

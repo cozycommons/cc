@@ -15,7 +15,7 @@ Prove changed behavior through the real mobile interface without using productio
 
 ## Launch and diagnose
 
-Run from the repository root in Ubuntu WSL.
+Run from the repository root in Ubuntu WSL. The web app is in `projects/commons/web`, the API is in `projects/commons/backend`, and the Dice Supabase config is in `infra/supabase`.
 
 1. Run `scripts/dice-browser-qa.sh status`.
 2. If Supabase is ready and the task owns the free frontend/backend ports, run `scripts/dice-browser-qa.sh start`.

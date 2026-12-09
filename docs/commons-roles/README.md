@@ -73,8 +73,8 @@ UI's last-admin safeguard; audit UUIDs remain after deletion.
 
 ## Validation
 
-`RUN_ANALYTICS_DB_TESTS=1 PYTHONPATH=backend python -m pytest
-backend/tests/test_commons_roles_db.py -q` creates and drops its own database on
+`RUN_ANALYTICS_DB_TESTS=1 PYTHONPATH=projects/commons/backend python -m pytest
+projects/commons/backend/tests/test_commons_roles_db.py -q` creates and drops its own database on
 the local Supabase PostgreSQL port. It never loads dotenv or uses hosted data.
 CI uses its disposable PostgreSQL service instead. API and frontend tests cover
 access failures and role management; SQL tests cover real transactions and RLS.

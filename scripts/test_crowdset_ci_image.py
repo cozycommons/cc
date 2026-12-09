@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = ('.github/images/crowdset-tests.Dockerfile',
-          'backend/requirements-crowdset.txt', 'backend/crowdset/tests/requirements.txt')
+          'projects/commons/backend/requirements-crowdset.txt', 'projects/commons/backend/crowdset/tests/requirements.txt')
 
 
 class ImageTests(unittest.TestCase):

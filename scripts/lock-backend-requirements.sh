@@ -11,8 +11,8 @@ if [[ "$#" -ne 0 && "$#" -ne 2 ]]; then
   exit 1
 fi
 cd "$repo_dir"
-in_path="${1:-backend/requirements.in}"
-out_path="${2:-backend/requirements.txt}"
+in_path="${1:-projects/commons/backend/requirements.in}"
+out_path="${2:-projects/commons/backend/requirements.txt}"
 in_file="$in_path"
 out_file="$out_path"
 overrides="$(python3 scripts/check-dependency-age.py "$in_file")"

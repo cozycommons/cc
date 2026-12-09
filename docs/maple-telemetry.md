@@ -8,9 +8,9 @@ second producer on the same account model.
 
 ## Layout
 
-- `backend/maple/` — accounts (tokens), run logic, REST routes, MCP server.
+- `projects/commons/backend/maple/` — accounts (tokens), run logic, REST routes, MCP server.
 - Routes under `/telemetry`; MCP at `/telemetry/mcp` (streamable HTTP).
-- `clients/maple-shipper/` — the stdlib-only Python shipper that runs on
+- `projects/maple-shipper/` — the stdlib-only Python shipper that runs on
   the player's Mac (launchd agent) and POSTs log lines as they change.
   It lives in this repo so ingest-contract changes land atomically with
   the client that implements them.
@@ -37,8 +37,8 @@ entries exactly as the overlay writes them in `exp_log.json`, plus the
 file's top-level `install` id on each entry. A run's identity is its key
 (producer, install, date, map, level, party, class); the `run_id` is a
 sha256 over that key, computed identically by the shipper
-(`clients/maple-shipper/shipper.py`) and the backend
-(`backend/maple/logic.py`). Entries keep growing while a player stays on
+(`projects/maple-shipper/shipper.py`) and the backend
+(`projects/commons/backend/maple/logic.py`). Entries keep growing while a player stays on
 a map, so ingest **upserts** on `(user_id, run_id)`: re-posting a line
 replaces its totals instead of duplicating it. Rows are validated
 independently; the response is `{"accepted": [run_id...], "rejected":
@@ -65,4 +65,4 @@ The shipper checkpoints a fingerprint of every server-confirmed line in
 a local `checkpoint.json` and advances it only on acceptance
 (store-and-forward). First run backfills the entire existing
 `exp_log.json` history. Install and token steps:
-`clients/maple-shipper/README.md`.
+`projects/maple-shipper/README.md`.

@@ -67,7 +67,7 @@ is_ready() {
 }
 show_status() {
   local supabase=stopped backend=stopped frontend=stopped feature=unknown failed=false
-  if "$repo_dir/scripts/dice-supabase.sh" status --workdir "$repo_dir" >/dev/null 2>&1; then supabase=ready; else failed=true; fi
+  if "$repo_dir/scripts/dice-supabase.sh" status >/dev/null 2>&1; then supabase=ready; else failed=true; fi
   if curl -fsS "$backend_url/health" >/dev/null 2>&1; then backend=ready; else failed=true; fi
   if curl -fsS "$frontend_url/dice/live" >/dev/null 2>&1; then frontend=ready; else failed=true; fi
   if [[ "$backend" == ready ]] && curl -fsS "$backend_url/openapi.json" | grep -q '"/dice/live/games"'; then feature=available; else failed=true; fi
@@ -77,7 +77,7 @@ show_status() {
 }
 verify_feature_e2e() {
   local supabase_env anon_key token features games
-  supabase_env="$("$repo_dir/scripts/dice-supabase.sh" status --workdir "$repo_dir" -o env)"
+  supabase_env="$("$repo_dir/scripts/dice-supabase.sh" status -o env)"
   anon_key="$(sed -n 's/^PUBLISHABLE_KEY="\(.*\)"$/\1/p' <<<"$supabase_env")"
   [[ -n "$anon_key" ]] || { printf 'Could not read the local Supabase publishable key.\n' >&2; return 1; }
   token="$(curl -fsS 'http://127.0.0.1:54321/auth/v1/token?grant_type=password' \
@@ -93,7 +93,7 @@ verify_feature_e2e() {
 start_stack() {
   command -v curl >/dev/null || { printf 'Missing required command: curl\n' >&2; exit 1; }
   command -v python3 >/dev/null || { printf 'Missing required command: python3\n' >&2; exit 1; }
-  if ! "$repo_dir/scripts/dice-supabase.sh" status --workdir "$repo_dir" >/dev/null 2>&1; then
+  if ! "$repo_dir/scripts/dice-supabase.sh" status >/dev/null 2>&1; then
     printf 'Local Supabase is not running. Run scripts/dice-dev.sh setup once; this command will not reset it.\n' >&2
     exit 1
   fi

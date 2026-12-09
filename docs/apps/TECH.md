@@ -12,7 +12,7 @@ shared FastAPI API and does not mount Docker access into that existing service.
 
 ## Proposed changes
 
-- `backend/app_runtime`: a single-process FastAPI runtime manager, Docker driver,
+- `projects/commons/backend/app_runtime`: a single-process FastAPI runtime manager, Docker driver,
   SQLite registry, CLI and stdio MCP adapter. SQLite holds platform metadata,
   not app data. The manager alone receives Docker access.
 - `infra/apps`: reproducible Docker Compose manager and Caddy,
@@ -125,7 +125,7 @@ Opt-in acceptance tests use isolated local Docker containers with no published
 ports or production data:
 
 ```bash
-cd backend
+cd projects/commons/backend
 APPS_DOCKER_TESTS=1 python -m pytest app_runtime/tests/test_docker_ergonomics.py -q
 ```
 

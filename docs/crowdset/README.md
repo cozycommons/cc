@@ -18,7 +18,7 @@ bash scripts/crowdset-dev.sh run
 In a second terminal, from the repository root:
 
 ```bash
-cd frontend
+cd projects/commons/web
 npm ci
 VITE_API_URL=http://127.0.0.1:8000 \
 VITE_SUPABASE_URL=http://127.0.0.1:54321 \
@@ -62,11 +62,11 @@ Decoded working files use float32 samples so decoder/downmix peaks above full sc
 From the repository root:
 
 ```bash
-.crowdset-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r backend/crowdset/tests/requirements.txt
-PYTHONPATH=backend .crowdset-venv/bin/python -m pytest backend/crowdset/tests -q
+.crowdset-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r projects/commons/backend/crowdset/tests/requirements.txt
+PYTHONPATH=projects/commons/backend .crowdset-venv/bin/python -m pytest projects/commons/backend/crowdset/tests -q
 ```
 
-Frontend checks (from `frontend/`):
+Frontend checks (from `projects/commons/web/`):
 
 ```bash
 npm test -- --run
@@ -93,7 +93,7 @@ Separate future work: capture-time assistance; social-link ingestion (Instagram 
 
 ## Hosted test configuration
 
-The user authorized deploying on the existing Cozy Commons Coolify server. Deploy this as a separate application from reviewed commits on `main`, using root context and `backend/crowdset/Dockerfile`, port 8010. It packages the frontend with `/crowdset/` asset paths and serves the API from the same origin. Do not redeploy the existing backend or run its release/migration hooks for this application.
+The user authorized deploying on the existing Cozy Commons Coolify server. Deploy this as a separate application from reviewed commits on `main`, using root context and `projects/commons/backend/crowdset/Dockerfile`, port 8010. It packages the frontend with `/crowdset/` asset paths and serves the API from the same origin. Do not redeploy the existing backend or run its release/migration hooks for this application.
 
 Runtime settings:
 
@@ -158,4 +158,4 @@ Adding a contained recording may leave the selected cut unchanged: the current s
 
 Canonical routes and assets use `/crowdset`; Python uses `crowdset`, settings use `CROWDSET_*`, and developer commands use `scripts/crowdset-*`. Old `/crowd-set` page links redirect with query/fragment preserved. Old API/media URLs remain authenticated aliases so open tabs keep working. Existing `CROWD_SET_*` runtime settings are accepted as fallbacks; new settings take precedence. The existing private R2 bucket and Docker volume retain their physical names and bytes. Existing local `.crowd-set` data is reused when `.crowdset` does not exist. No media or R2 ledger migration is needed.
 
-Coolify must use `/backend/crowdset/Dockerfile` and route both exact prefixes to the same service at priority 100. Add `https://cozycommons.dev/crowdset` to the Supabase OAuth redirect allowlist while retaining the old entry. Deploy Crowdset before the main frontend home-page update. Keep both app configurations pinned to reviewed `main` commits; do not redeploy the shared backend.
+Coolify must use `/projects/commons/backend/crowdset/Dockerfile` and route both exact prefixes to the same service at priority 100. Add `https://cozycommons.dev/crowdset` to the Supabase OAuth redirect allowlist while retaining the old entry. Deploy Crowdset before the main frontend home-page update. Keep both app configurations pinned to reviewed `main` commits; do not redeploy the shared backend.

@@ -1,7 +1,7 @@
 # Courtside
 
-Courtside (`courtside/`) is a self-hosted fantasy basketball lab for one ESPN points league per install. Its
-guide is [courtside/README.md](../courtside/README.md).
+Courtside (`projects/courtside/`) is a self-hosted fantasy basketball lab for one ESPN points league per install. Its
+guide is [projects/courtside/README.md](../projects/courtside/README.md).
 
 ## Why it is its own runtime
 
@@ -12,10 +12,10 @@ tests and hash-locked `requirements.txt` keeps those writes and that state out o
 
 ## CI
 
-Changes under `courtside/` run only the `courtside` job (Python 3.14, `courtside/requirements.txt`; the
-frontend tests once `courtside/frontend/` exists). It is part of the required backend gate.
+Changes under `projects/courtside/` run only the `courtside` job (Python 3.14, `projects/courtside/requirements.txt`; the
+frontend tests once `projects/courtside/frontend/` exists). It is part of the required backend gate.
 
-## Relation to `backend/espn/`
+## Relation to `projects/commons/backend/espn/`
 
-Courtside carries its own ESPN client in `courtside/backend/espn/`, which started as a copy of `backend/espn/`.
+Courtside carries its own ESPN client in `projects/courtside/backend/espn/`, which started as a copy of `projects/commons/backend/espn/`.
 Generic fixes flow both ways as separate PRs; merging the two clients is planned, not started.

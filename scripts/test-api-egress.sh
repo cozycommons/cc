@@ -24,7 +24,7 @@ chmod 755 "$runtime_dir"
 chmod 644 "$API_RUNTIME_FILE" # Synthetic only; production file is owned by API UID, mode 0400.
 export EGRESS_SUPABASE_HOST=synthetic.supabase.co EGRESS_DB_HOST=synthetic.pooler.supabase.com
 project="cc-egress-smoke-$$"
-files=(--project-directory "$ROOT" -p "$project" -f "$ROOT/deploy/api-egress/compose.yaml" -f "$ROOT/deploy/api-egress/test.compose.yaml")
+files=(--project-directory "$ROOT" -p "$project" -f "$ROOT/infra/api-egress/compose.yaml" -f "$ROOT/infra/api-egress/test.compose.yaml")
 logs=$(mktemp -d "${TMPDIR:-/tmp}/cc-egress-smoke.XXXXXX")
 capture="$project-capture"
 cleanup() {
@@ -40,7 +40,7 @@ cleanup() {
 }
 trap cleanup EXIT
 # This helper cannot read API_RUNTIME_FILE; Docker's daemon must bind it.
-compose --project-directory "$ROOT" -f "$ROOT/deploy/api-egress/compose.yaml" config --format json |
+compose --project-directory "$ROOT" -f "$ROOT/infra/api-egress/compose.yaml" config --format json |
   python3 scripts/check-api-egress-compose.py "$ROOT"
 compose "${files[@]}" config --quiet
 compose "${files[@]}" up -d --build --wait --wait-timeout 120

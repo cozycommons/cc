@@ -42,71 +42,71 @@ def select(paths, test_files):
     for path in paths:
         if path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
             continue
-        if path.startswith("courtside/"):
+        if path.startswith("projects/courtside/"):
             # A self-contained app with its own tests and lockfile; nothing else imports it.
             courtside = True
-        elif path.startswith("backend/compute/") or path in {"backend/requirements-compute.in", "backend/requirements-compute.txt"}:
+        elif path.startswith("projects/commons/backend/compute/") or path in {"projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"}:
             compute = True
-            if not path.startswith("backend/compute/tests/"):
+            if not path.startswith("projects/commons/backend/compute/tests/"):
                 crowdset = True
-        elif path.startswith(("backend/bikes/tests/", "backend/bikes/ingest.py", "backend/bikes/basemap.py", "backend/bikes/weather_history.py")) or path in {"backend/requirements-bikes.in", "backend/requirements-bikes.txt"}:
+        elif path.startswith(("projects/commons/backend/bikes/tests/", "projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py")) or path in {"projects/commons/backend/requirements-bikes.in", "projects/commons/backend/requirements-bikes.txt"}:
             # The offline ingest has its own DuckDB lockfile; main:app does not import it.
             bikes = True
-        elif path == "backend/bikes/model.py":
+        elif path == "projects/commons/backend/bikes/model.py":
             # Builds the model offline; the API reads its output path.
             bikes = True
             backend.add("bikes")
-        elif path in {".github/images/crowdset-tests.Dockerfile", "scripts/test_crowdset_ci_image.py"} or path.startswith("backend/crowdset/") or path in {"backend/requirements-crowdset.in", "backend/requirements-crowdset.txt"} or path.startswith(("scripts/crowdset-", "scripts/systemd/crowdset-")):
+        elif path in {".github/images/crowdset-tests.Dockerfile", "scripts/test_crowdset_ci_image.py"} or path.startswith("projects/commons/backend/crowdset/") or path in {"projects/commons/backend/requirements-crowdset.in", "projects/commons/backend/requirements-crowdset.txt"} or path.startswith(("scripts/crowdset-", "scripts/systemd/crowdset-")):
             crowdset = True
-        elif path.startswith(("apps/workout/", "infra/apps/edge/")):
+        elif path.startswith(("projects/workout/", "infra/apps/edge/")):
             app_workers = True
         elif path.startswith("infra/apps/") or path == "scripts/apps-dev.sh":
             # Only the Apps runtime builds these images or runs this script.
             apps = True
-        elif path.startswith("board/"):
+        elif path.startswith("projects/board/"):
             board = True
-        elif path.startswith("frontend/"):
-            if path.startswith(("frontend/src/chat/", "frontend/src/components/ui/", "frontend/src/lib/")) or path in {
-                "frontend/src/design/commons-theme.css", "frontend/src/design/shadcn-theme.css",
-                "frontend/package.json", "frontend/package-lock.json", "frontend/chat.html", "frontend/vite.chat.config.js",
-                "frontend/postcss.config.js",
+        elif path.startswith("projects/commons/web/"):
+            if path.startswith(("projects/commons/web/src/chat/", "projects/commons/web/src/components/ui/", "projects/commons/web/src/lib/")) or path in {
+                "projects/commons/web/src/design/commons-theme.css", "projects/commons/web/src/design/shadcn-theme.css",
+                "projects/commons/web/package.json", "projects/commons/web/package-lock.json", "projects/commons/web/chat.html", "projects/commons/web/vite.chat.config.js",
+                "projects/commons/web/postcss.config.js",
             }:
                 board = True
-            project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"frontend/src/{p}/", f"frontend/public/{p}/"))), None)
+            project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
-        elif path.startswith("design/"):
+        elif path.startswith("packages/design-system/"):
             frontend.update(FRONTEND_PROJECTS)
-            if path.startswith("design/cozy-wabi/"):
+            if path.startswith("packages/design-system/cozy-wabi/"):
                 board = True
-        elif path.startswith("backend/ig_logger/"):
+        elif path.startswith("projects/commons/backend/ig_logger/"):
             backend.add("beli")
-        elif path.startswith("backend/tests/test_") and backend_test_project(path):
+        elif path.startswith("projects/commons/backend/tests/test_") and backend_test_project(path):
             backend.add(backend_test_project(path))
-        elif path.startswith("backend/"):
-            project = next((p for p in BACKEND_PROJECTS if path.startswith(f"backend/{p}/")), None)
-            if path.startswith("backend/app_runtime/"):
+        elif path.startswith("projects/commons/backend/"):
+            project = next((p for p in BACKEND_PROJECTS if path.startswith(f"projects/commons/backend/{p}/")), None)
+            if path.startswith("projects/commons/backend/app_runtime/"):
                 # The shared connector imports its agent tools, so every
                 # backend suite runs as well as the Docker runtime checks.
                 apps = True
                 backend.update(BACKEND_PROJECTS)
             elif project:
                 backend.update({project, *DEPENDENTS.get(project, ())})
-                if path in {"backend/dice/routes.py", "backend/dice/repository.py", "backend/dice/schemas.py"}:
+                if path in {"projects/commons/backend/dice/routes.py", "projects/commons/backend/dice/repository.py", "projects/commons/backend/dice/schemas.py"}:
                     backend.add("trips")
-            elif path.startswith(("backend/dice_", "backend/jobs/dice_", "backend/scripts/dice_")):
+            elif path.startswith(("projects/commons/backend/dice_", "projects/commons/backend/jobs/dice_", "projects/commons/backend/scripts/dice_")):
                 backend.add("dice")
-            elif path.startswith("backend/jobs/espn_"):
+            elif path.startswith("projects/commons/backend/jobs/espn_"):
                 backend.add("espn")
-            elif path.startswith("backend/migrations/") and "dice" in path.lower():
+            elif path.startswith("projects/commons/backend/migrations/") and "dice" in path.lower():
                 # Trips reads canonical display fields from dice_profiles.
                 backend.update({"dice", "trips"})
-            elif path.startswith("backend/migrations/") and "beli" in path.lower():
+            elif path.startswith("projects/commons/backend/migrations/") and "beli" in path.lower():
                 backend.update(INTEGRATIONS)
             else:
                 backend.update(BACKEND_PROJECTS)
         elif path in SHARED_BACKEND_INPUTS:
             backend.update(BACKEND_PROJECTS)
-        elif path.startswith(("scripts/", "supabase/")):
+        elif path.startswith(("scripts/", "infra/supabase/")):
             name = Path(path).name
             if "floor-planner" in name:
                 backend.add("floor_planner")
@@ -116,7 +116,7 @@ def select(paths, test_files):
                 backend.add("dice")
             elif "commons" in name:
                 backend.add("commons")
-            elif path.startswith("supabase/"):
+            elif path.startswith("infra/supabase/"):
                 backend.update(BACKEND_PROJECTS)
             else:
                 frontend.update(FRONTEND_PROJECTS)
@@ -129,17 +129,17 @@ def select(paths, test_files):
             compute = bikes = apps = app_workers = courtside = board = True
 
     frontend_tests = sorted(
-        path.removeprefix("frontend/") for path in test_files
-        if path.startswith("frontend/") and not path.startswith("frontend/e2e/")
+        path.removeprefix("projects/commons/web/") for path in test_files
+        if path.startswith("projects/commons/web/") and not path.startswith("projects/commons/web/e2e/")
         and re.search(r"\.(test|spec)\.[cm]?[jt]sx?$", path)
         and frontend and (
-            not any(path.startswith(f"frontend/src/{p}/") for p in FRONTEND_PROJECTS)
-            or any(path.startswith(f"frontend/src/{p}/") for p in frontend)
+            not any(path.startswith(f"projects/commons/web/src/{p}/") for p in FRONTEND_PROJECTS)
+            or any(path.startswith(f"projects/commons/web/src/{p}/") for p in frontend)
         )
     )
     backend_tests = sorted(
         path for path in test_files
-        if path.startswith("backend/tests/") and re.search(r"(^test_.*|.*_test)\.py$", Path(path).name)
+        if path.startswith("projects/commons/backend/tests/") and re.search(r"(^test_.*|.*_test)\.py$", Path(path).name)
         and backend and (backend_test_project(path) is None or backend_test_project(path) in backend)
     )
     for selected, tests, label in ((frontend, frontend_tests, "frontend"), (backend, backend_tests, "backend")):
@@ -228,9 +228,9 @@ def main():
         if not isinstance(files, list) or not files or not all(isinstance(p, str) and not p.startswith("-") for p in files):
             raise ValueError("Expected a nonempty list of selected test paths")
         if args.target == "frontend":
-            subprocess.run(["npm", "test", "--", *files], cwd="frontend", check=True)
+            subprocess.run(["npm", "test", "--", *files], cwd="projects/commons/web", check=True)
         elif args.target == "backend":
-            subprocess.run(["backend/.venv/bin/python", "-m", "pytest", *files, "-q"], check=True)
+            subprocess.run(["projects/commons/backend/.venv/bin/python", "-m", "pytest", *files, "-q"], check=True)
         else:
             parser.error("run requires a target")
     elif args.command == "gate":

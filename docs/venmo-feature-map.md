@@ -30,10 +30,10 @@ phone was not tested.
 
 Use Node 22 and the repository backend virtualenv.
 
-- `cd backend && DICE_TEST_DATABASE=1 DICE_REQUIRE_DATABASE_TESTS=1 DB_URL="$LOCAL_DICE_TEST_DB_URL" .venv/bin/python -m pytest tests -q`: **1,389 passed, 11 skipped**. The database was an allowlisted disposable loopback database, bootstrapped with `scripts/bootstrap-dice-test-db.sh`.
-- `cd frontend && npm test -- --run --maxWorkers=1 --testTimeout=30000`: **593 passed across 75 files**; the serial setting avoids contention on the development machine.
-- `cd frontend && npm run lint`: passed.
-- `cd frontend && npm run build:check`, with synthetic loopback build configuration: passed, including the 500 KiB chunk budget.
+- `cd projects/commons/backend && DICE_TEST_DATABASE=1 DICE_REQUIRE_DATABASE_TESTS=1 DB_URL="$LOCAL_DICE_TEST_DB_URL" .venv/bin/python -m pytest tests -q`: **1,389 passed, 11 skipped**. The database was an allowlisted disposable loopback database, bootstrapped with `scripts/bootstrap-dice-test-db.sh`.
+- `cd projects/commons/web && npm test -- --run --maxWorkers=1 --testTimeout=30000`: **593 passed across 75 files**; the serial setting avoids contention on the development machine.
+- `cd projects/commons/web && npm run lint`: passed.
+- `cd projects/commons/web && npm run build:check`, with synthetic loopback build configuration: passed, including the 500 KiB chunk budget.
 - `scripts/check-dice-migration-contract.sh` and `scripts/check-commons-migration-contract.sh`: passed.
 
 The 11 skips are nine opt-in Trips integration tests and two tests requiring the

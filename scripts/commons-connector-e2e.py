@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real DCR + PKCE + Streamable HTTP exercise, exclusively on loopback Supabase.
 
-Run with backend/.venv/bin/python. Requires the configured loopback app and OAuth
+Run with projects/commons/backend/.venv/bin/python. Requires the configured loopback app and OAuth
 client described in docs/mcp/README.md. Approve consent in the opened browser
 using a synthetic local account with --interactive. By default consent is unattended.
 Tokens stay in memory; never print credentials.
@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit, urljoin
 from uuid import uuid4
 import webbrowser
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'projects/commons/backend'))
 
 
 def loopback(value):
@@ -531,7 +531,7 @@ async def exercise(args):
                 parsed = urlsplit(url)
                 if parsed.path == '/oauth/consent':
                     authorization_id = parse_qs(parsed.query)['authorization_id'][0]
-                    # Same API and user session as frontend/src/auth/OAuthConsent.jsx.
+                    # Same API and user session as projects/commons/web/src/auth/OAuthConsent.jsx.
                     headers = {'apikey': os.environ['LOCAL_SUPABASE_SERVICE_ROLE_KEY'],
                                'Authorization': 'Bearer ' + user_token, 'Origin': 'http://localhost:8080'}
                     assert re.fullmatch(r'[A-Za-z0-9_-]{1,128}', authorization_id), 'Invalid authorization ID'

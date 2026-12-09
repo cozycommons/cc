@@ -26,7 +26,7 @@ export VITE_SUPABASE_ANON_KEY="$PUBLISHABLE_KEY"
 export VITE_DICE_LOCAL_HARNESS=true
 export VITE_LOCAL_DICE_EMAIL=referee@dice.local
 export VITE_LOCAL_DICE_PASSWORD=local-dice-password
-cd frontend
+cd projects/commons/web
 if command -v npm >/dev/null 2>&1; then
   exec npm run dev -- --host 0.0.0.0 --port "$frontend_port"
 fi

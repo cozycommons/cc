@@ -202,7 +202,7 @@ After starting the platform again, explicitly start any apps you want running.
 ## Checks
 
 ```bash
-PYTHONPATH=backend .apps-dev/venv/bin/python -m pytest backend/app_runtime/tests -q
+PYTHONPATH=projects/commons/backend .apps-dev/venv/bin/python -m pytest projects/commons/backend/app_runtime/tests -q
 scripts/apps-dev.sh smoke
 ```
 

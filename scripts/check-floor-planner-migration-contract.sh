@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-migration_dir="$repo_dir/backend/floor_planner/migrations"
+migration_dir="$repo_dir/projects/commons/backend/floor_planner/migrations"
 contract="$(tr -d '[:space:]' < "$migration_dir/FLOOR_PLANNER_SCHEMA_CONTRACT_VERSION")"
 
 [[ "$contract" =~ ^[0-9]+$ ]] || {
@@ -36,7 +36,7 @@ fi
   echo 'Floor Planner schema contract SQL is missing.' >&2
   exit 1
 }
-grep -q 'floor_planner' "$repo_dir/backend/migration_runner.py" || {
+grep -q 'floor_planner' "$repo_dir/projects/commons/backend/migration_runner.py" || {
   echo 'Migration runner does not declare the Floor Planner family.' >&2
   exit 1
 }

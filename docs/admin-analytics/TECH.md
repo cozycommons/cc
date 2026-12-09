@@ -5,26 +5,26 @@ operational limits: [README.md](README.md).
 
 ## Components
 
-- `backend/analytics.py`: legacy `/track/pageview` plus bounded, versioned
+- `projects/commons/backend/analytics.py`: legacy `/track/pageview` plus bounded, versioned
   `/track/events`. New identity comes from live Supabase Auth, not unsigned JWTs.
   New metrics exclude all legacy rows.
-- `frontend/src/analytics/RouteAnalytics.jsx`: route entry, navigation, auth
+- `projects/commons/web/src/analytics/RouteAnalytics.jsx`: route entry, navigation, auth
   transitions, visible-page heartbeat, and visibility return. Its shared event
   helper serializes session rotation with Web Locks when available. Session IDs
   use localStorage and a 30-minute rolling inactivity expiry. Storage denial
   falls back to tab memory; browsers without Web Locks have best-effort cross-tab
   concurrency. New event IDs deduplicate retries at the database, although this
   client makes only one delivery attempt.
-- `backend/admin/routes.py`: live Auth plus the application-owned Commons role table;
+- `projects/commons/backend/admin/routes.py`: live Auth plus the application-owned Commons role table;
   query CRUD with revisions, catalog, draft and saved execution. No product
   mutations or admin self-enrollment. API errors are sanitized.
-- `backend/admin/query.py`: scoped SQL AST validation using pglast, safe
+- `projects/commons/backend/admin/query.py`: scoped SQL AST validation using pglast, safe
   functions/types/operators, approved views, AST parameter substitution, dedicated
   reader connection, read-only transaction, statement/lock deadlines, total
   execution cancellation, concurrency limits, and bounded streaming results.
   It rejects nested-CTE catalog escapes and nonrecursive CTE self-reference
   fallthrough. Parameters inside string literals are not rewritten.
-- `frontend/src/admin/`: authenticated workspace, filters, saved-query editor,
+- `projects/commons/web/src/admin/`: authenticated workspace, filters, saved-query editor,
   accessible results tables, SVG line/bar rendering, and response invalidation.
   Native SVG avoids adding admin chart dependencies to Fantasy's shared chart
   bundle. Auth and analytics route code are loaded asynchronously.

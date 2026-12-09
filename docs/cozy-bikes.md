@@ -19,8 +19,8 @@ it or install DuckDB.
 
 ```sh
 python3 -m venv ~/.venvs/cozy-bikes
-~/.venvs/cozy-bikes/bin/pip install --require-hashes --only-binary=:all: -r backend/requirements-bikes.txt
-cd backend && ~/.venvs/cozy-bikes/bin/python -m bikes.ingest --dry-run   # what would download
+~/.venvs/cozy-bikes/bin/pip install --require-hashes --only-binary=:all: -r projects/commons/backend/requirements-bikes.txt
+cd projects/commons/backend && ~/.venvs/cozy-bikes/bin/python -m bikes.ingest --dry-run   # what would download
 ~/.venvs/cozy-bikes/bin/python -m bikes.ingest                           # everything
 ~/.venvs/cozy-bikes/bin/python -m bikes.ingest --from 2024-01 --system nyc
 ```
@@ -36,7 +36,7 @@ directory past the limit. Peak disk is the Parquet plus the largest archive
 
 An unknown CSV column or an unparseable start or end time stops the run with the
 file name and a sample value. Nothing is dropped silently. Teach `SOURCE_NAMES`
-or `TIMESTAMP_FORMATS` in `backend/bikes/ingest.py` the new shape, then rerun.
+or `TIMESTAMP_FORMATS` in `projects/commons/backend/bikes/ingest.py` the new shape, then rerun.
 
 ## Layout
 
@@ -209,7 +209,7 @@ selected: answers link it as `map_url`.
 `/bikes/places?q=` finds addresses ("123 w 14th st", "37-10 30th st queens"),
 streets and named places ("barclays center", "moma") without a geocoding
 service: what people type stays on our server, and there is no new outbound
-host. `backend/bikes/places.tsv.gz` (2.9 MB) holds 460,000 OpenStreetMap
+host. `projects/commons/backend/bikes/places.tsv.gz` (2.9 MB) holds 460,000 OpenStreetMap
 addresses on 4,600 streets and 50,000 places within about a kilometer of a
 station, built by `python -m bikes.places` (bikes venv, about 4 minutes) from
 the basemap's BBBike extract. The API loads it on first search (about 40 MB, a
@@ -223,7 +223,7 @@ basemap.
 ### Street basemap
 
 The map draws OpenStreetMap streets, bike lanes, parks and filled water (harbor,
-Hudson, East River, lakes) and street names from tiles in `backend/bikes/map/`
+Hudson, East River, lakes) and street names from tiles in `projects/commons/backend/bikes/map/`
 (2,074 tiles, 8.1 MB). The API serves them at `/bikes/map/{name}.json` (gzipped, cached a day)
 to the page, and draws the same tiles into `/bikes/map.png`; only our own
 origins see where you look. There is no map library or CSP change.
@@ -241,7 +241,7 @@ credited under the map.
 ## For agents
 
 Everything is public and read only, so an agent needs no connector or sign-in:
-`GET /bikes/agents.txt` is a one-page guide (`backend/bikes/agents.txt`), and
+`GET /bikes/agents.txt` is a one-page guide (`projects/commons/backend/bikes/agents.txt`), and
 `/openapi.json` has the schemas. `/bikes/stations?q=` searches live stations by
 cross streets (street words folded: "west 31st street" finds "W 31 St"), and
 `/bikes/stations/{id}` gives live counts plus the chance a bike, e-bike or dock
@@ -371,7 +371,7 @@ for the Siri shortcut.
 
 At a full dock a slot opens when someone takes a bike out, so the expected wait
 is `60 / departures per hour` for that station, weekday or weekend, hour, and
-season. `python -m bikes.model` (bikes venv) builds `backend/bikes/wait_model.json`
+season. `python -m bikes.model` (bikes venv) builds `projects/commons/backend/bikes/wait_model.json`
 from the last 12 published months:
 
 - per GBFS `short_name`, mean departures (`stations`) and arrivals (`arrivals`)
@@ -399,7 +399,7 @@ shortcuts that already use it.
 
 ## Explorer
 
-`/bikes` also loads `frontend/public/bikes/explore.json`, written by the same
+`/bikes` also loads `projects/commons/web/public/bikes/explore.json`, written by the same
 `bikes.model` run (559 KB, 203 KB gzipped by nginx): every station's name, mean
 departure location and 48-slot profile from the model window, plus trips per month
 for every ingested year. It draws each dock as a dot colored by departures per hour,
