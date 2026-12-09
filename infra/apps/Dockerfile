@@ -6,5 +6,4 @@ RUN --mount=type=secret,id=proxy_ca \
 COPY projects/commons/backend/app_runtime /app/app_runtime
 COPY infra/apps/edge/apps.json /app/edge_apps.json
 COPY projects/commons/backend/request_validation.py /app/request_validation.py
-COPY projects/commons/backend/mcp_sdk_validation.py /app/mcp_sdk_validation.py
 CMD ["uvicorn", "app_runtime.api:app", "--host", "0.0.0.0", "--port", "9000"]

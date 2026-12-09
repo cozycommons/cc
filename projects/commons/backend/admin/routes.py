@@ -203,6 +203,18 @@ def list_apps(request: Request, user=Depends(require_admin)):
     data = apps_manager_request(request, 'GET', '')
     accounts = users(request, user=user)['users']
     labels = {row['user_id']: {'display_name': row['display_name'], 'email': row['email']} for row in accounts}
+    auth_admin = request.app.state.analytics_supabase.auth.admin
+    assigned = {user_id for app in data['apps'] for user_id in app['members']}
+    for user_id in sorted(assigned - labels.keys()):
+        try:
+            account = auth_admin.get_user_by_id(user_id).user
+            if account and str(account.id) == user_id:
+                metadata = account.user_metadata or {}
+                display_name = next((name.strip() for key in ('display_name', 'full_name', 'name')
+                                     if isinstance(name := metadata.get(key), str) and name.strip()), None)
+                labels[user_id] = {'display_name': display_name, 'email': account.email}
+        except Exception:
+            continue
     return {'apps': [
         {**app, 'accounts': {user_id: labels[user_id] for user_id in app['members'] if user_id in labels}}
         for app in data['apps']

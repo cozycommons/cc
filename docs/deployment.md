@@ -10,6 +10,8 @@ pair; Crowdset's separate application is documented in
 [its deployment instructions](crowdset/README.md#hosted-test-configuration).
 Cozy Chat runs separately because the upstream Node service owns a persistent
 SQLite database and attachment volume. See [Chat deployment](../projects/chat/README.md#deployment).
+The [Apps control plane](apps/HOSTING.md) deploys separately in Coolify.
+Workout and the Apps edge ingress deploy as Cloudflare Workers.
 
 Dice remains available at `/dice`. The existing `jasonkeung.com/dice` deployment
 remains separate during migration.
@@ -85,7 +87,10 @@ ingress Worker ([`infra/apps/edge`](../infra/apps/edge/README.md)) deploy
 automatically on push to `main` via
 [`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
 using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-Manual redeploys are available via **Actions → Deploy Cloudflare Workers**.
+The workflow selects apps from [the manifest](../infra/apps/edge/apps.json).
+For a manual redeploy, choose `all`, `edge`, or an app slug in **Actions →
+Deploy Cloudflare Workers**. Release the Apps manager from the same revision
+so it reconciles the bundled manifest on startup. See [Apps hosting](apps/HOSTING.md).
 
 ## Coolify resources
 

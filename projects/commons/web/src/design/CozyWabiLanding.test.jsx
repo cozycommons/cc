@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 import CozyWabiLanding from './CozyWabiLanding.jsx';
 
 describe('home shelf', () => {
-  it('links every project, Bikes included', () => {
+  it('links the home projects and Cozy Apps directory', () => {
     render(<MemoryRouter><CozyWabiLanding /></MemoryRouter>);
+    const apps = screen.getByRole('link', { name: 'Open Cozy Apps directory' });
+    expect(apps.getAttribute('href')).toBe('https://apps.cozycommons.dev');
     const links = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
     for (const path of ['/dice', '/crowdset', '/fantasy', '/trips', '/bikes', '/floor-planner']) expect(links).toContain(path);
   });

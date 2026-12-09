@@ -256,7 +256,7 @@ def repayment_args(db, **overrides):
 
 
 EXPECTED_PROJECTS = {
-    'apps', 'arcade', 'trips', 'floor-planner', 'workout', 'dice',
+    'arcade', 'trips', 'floor-planner', 'workout', 'dice',
     'beli', 'resy', 'partiful', 'espn', 'fantasy', 'crowdset', 'design',
 }
 

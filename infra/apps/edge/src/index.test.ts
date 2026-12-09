@@ -107,6 +107,9 @@ describe("edge ingress", () => {
       const response = await request();
       expect(response.status).toBe(503);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.has("cdn-cache-control")).toBe(false);
+      expect(response.headers.has("cloudflare-cdn-cache-control")).toBe(false);
+      expect(response.headers.has("surrogate-control")).toBe(false);
       expect(binding).not.toHaveBeenCalled();
     },
   );
@@ -233,6 +236,9 @@ describe("edge ingress", () => {
         const response = await request(path, { headers: { Cookie: cookie } });
         expect(response.status).toBe(400);
         expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.has("cdn-cache-control")).toBe(false);
+      expect(response.headers.has("cloudflare-cdn-cache-control")).toBe(false);
+      expect(response.headers.has("surrogate-control")).toBe(false);
       }
     }
     expect(managerFetch).not.toHaveBeenCalled();
@@ -266,7 +272,10 @@ describe("edge ingress", () => {
       expect(forwarded.headers.get("x-commons-app-role")).toBe("public");
       expect(forwarded.headers.has("x-commons-app-user")).toBe(false);
       expect(forwarded.headers.has("cookie")).toBe(false);
-      return new Response("ok", { headers: { "Cache-Control": "public, max-age=60" } });
+      return new Response("ok", { headers: {
+        "Cache-Control": "public, max-age=60",
+        "Vary": "Accept-Encoding, Cookie, cookie",
+      } });
     });
     const headers = new Headers({ "X-Commons-App-User": "spoof" });
     if (cookie) headers.set("Cookie", cookie);
@@ -274,7 +283,14 @@ describe("edge ingress", () => {
     expect(response.status).toBe(200);
     expect(response.headers.has("location")).toBe(false);
     expect(response.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(response.headers.get("vary")).toBe("Accept-Encoding, Cookie, Authorization");
     expect(response.headers.has("cross-origin-resource-policy")).toBe(false);
+  });
+
+  it("preserves wildcard Vary on anonymous public responses", async () => {
+    managerFetch.mockResolvedValue(Response.json({ action: "allow", role: "public", user_id: null, public_route: true }));
+    binding.mockResolvedValue(new Response("ok", { headers: { Vary: "*" } }));
+    expect((await request("/")).headers.get("vary")).toBe("*");
   });
 
   it.each(["owner", "contributor", "member"])(
@@ -286,6 +302,9 @@ describe("edge ingress", () => {
         expect(forwarded.headers.has("cookie")).toBe(false);
         return new Response("signed in", { headers: {
           "Cache-Control": "public, max-age=60",
+          "CDN-Cache-Control": "public, max-age=300",
+          "Cloudflare-CDN-Cache-Control": "max-age=300",
+          "Surrogate-Control": "max-age=300",
           "Cross-Origin-Resource-Policy": "cross-origin",
           "Referrer-Policy": "unsafe-url",
           "Access-Control-Allow-Origin": "https://sibling.cozycommons.dev",
@@ -295,6 +314,9 @@ describe("edge ingress", () => {
       const response = await request("/", { headers: { Cookie: "__Host-commons-session=valid" } });
       expect(await response.text()).toBe("signed in");
       expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.has("cdn-cache-control")).toBe(false);
+      expect(response.headers.has("cloudflare-cdn-cache-control")).toBe(false);
+      expect(response.headers.has("surrogate-control")).toBe(false);
       expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
       expect(response.headers.get("referrer-policy")).toBe("no-referrer");
       expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");

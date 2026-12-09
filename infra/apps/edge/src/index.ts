@@ -161,19 +161,34 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean)
       appCookies.push(filtered);
     }
   }
-  if (cacheablePublic && !cookiesChanged) return response;
   const outgoing = new Response(response.body, response);
   if (cookiesChanged) {
     outgoing.headers.delete("set-cookie");
     for (const cookie of appCookies) outgoing.headers.append("set-cookie", cookie);
   }
-  if (!cacheablePublic) {
+  if (cacheablePublic) {
+    const vary = new Map<string, string>();
+    for (const token of (outgoing.headers.get("Vary") ?? "").split(",")) {
+      const field = token.trim();
+      if (field && !vary.has(field.toLowerCase())) vary.set(field.toLowerCase(), field);
+    }
+    if (!vary.has("*")) {
+      for (const field of ["Cookie", "Authorization"]) {
+        if (!vary.has(field.toLowerCase())) vary.set(field.toLowerCase(), field);
+      }
+      outgoing.headers.set("Vary", [...vary.values()].join(", "));
+    }
+  } else {
     outgoing.headers.set("Cache-Control", privateCache["Cache-Control"]);
     outgoing.headers.set("Cross-Origin-Resource-Policy", "same-origin");
     outgoing.headers.set("Referrer-Policy", "no-referrer");
     outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
-    outgoing.headers.delete("Access-Control-Allow-Origin");
-    outgoing.headers.delete("Access-Control-Allow-Credentials");
+    for (const header of ["CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "Surrogate-Control"]) {
+      outgoing.headers.delete(header);
+    }
+    for (const header of [...outgoing.headers.keys()]) {
+      if (header.startsWith("access-control-")) outgoing.headers.delete(header);
+    }
   }
   return outgoing;
 }

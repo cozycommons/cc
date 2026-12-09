@@ -13,7 +13,7 @@ from fastmcp.tools import Tool
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
-from app_runtime.agent_tools import caller_secret
+from cc_mcp.apps_auth import caller_secret
 from cc_mcp.server import ToolProvider, check_access
 
 WORKOUT_URL = "https://workout.cozycommons.dev"

@@ -130,7 +130,17 @@ def test_cozy_apps_proxy_requires_admin_and_enriches_accounts(api, monkeypatch):
         SimpleNamespace(data='admin'), SimpleNamespace(data=[account]),
     ]
     other = str(uuid4())
-    edge_app = {'name': 'workout', 'owner': user.id, 'members': {user.id: 'owner', other: 'member'}}
+    missing = str(uuid4())
+    auth_admin = app.state.analytics_supabase.auth.admin
+    def resolve(user_id):
+        if user_id == other:
+            return SimpleNamespace(user=SimpleNamespace(
+                id=other, email='other@example.test', user_metadata={'display_name': 'Other'},
+            ))
+        raise RuntimeError('account unavailable')
+    auth_admin.get_user_by_id.side_effect = resolve
+    edge_app = {'name': 'workout', 'owner': user.id,
+                'members': {user.id: 'owner', other: 'member', missing: 'member'}}
     upstream = MagicMock()
     upstream.__enter__.return_value.request.return_value.json.return_value = {'apps': [edge_app]}
     upstream.__enter__.return_value.request.return_value.status_code = 200
@@ -139,6 +149,7 @@ def test_cozy_apps_proxy_requires_admin_and_enriches_accounts(api, monkeypatch):
     assert response.status_code == 200
     assert response.json() == {'apps': [{**edge_app, 'accounts': {
         user.id: {'display_name': 'Admin', 'email': user.email},
+        other: {'display_name': 'Other', 'email': 'other@example.test'},
     }}]}
     upstream.__enter__.return_value.request.assert_called_once_with(
         'GET', 'https://apps.cozycommons.dev/api/internal/admin/apps', json=None,

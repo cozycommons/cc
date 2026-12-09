@@ -20,6 +20,7 @@ A monorepo for community projects amongst our friends.
 - **[Cozy Chefs](docs/cozy-chefs.md)** — oven roasts and reverse sears: when to pull, and how far the rest carries it.
 - **[Workout](projects/workout/README.md)** — personal lifting, run, and Muay Thai tracker built as a [Cozy App](docs/apps/COZY-APP.md) (Cloudflare Workers + SQLite Durable Objects).
 - **[Courtside](docs/cozy-courtside.md)** — a self-hosted fantasy basketball lab: backtest data, forecasts and a guarded autopilot.
+- **[Workout](projects/workout/README.md)** — workout planning, active sessions, and exercise history.
 
 ## Layout
 
@@ -34,9 +35,10 @@ A monorepo for community projects amongst our friends.
 
 ## Deployment
 
-Standalone Cozy Apps (`projects/workout`, `infra/apps/edge`) deploy
-automatically on merge to `main` via `.github/workflows/deploy-workers.yml`
-(see the [Cozy Apps architecture guide](docs/apps/COZY-APP.md)).
+The [Cozy App manifest](infra/apps/edge/apps.json) drives Cloudflare Worker
+deployments from `main`. See [Cozy Apps architecture](docs/apps/COZY-APP.md)
+for app development and [Apps hosting](docs/apps/HOSTING.md) for the
+Coolify control plane.
 
 Coolify builds from `cozycommons/cc` on `main`, with separate Dockerfile applications
 for the shared frontend (`projects/commons/web/Dockerfile`, port 80) and backend
@@ -47,3 +49,6 @@ Environment variables are configured per application in Coolify. The backend run
 database migrations before starting. Crowdset has a separate hosted service.
 See the [deployment guide](docs/deployment.md) and
 [Crowdset hosting setup](docs/crowdset/README.md#hosted-test-configuration) for details.
+
+The [Apps portal](docs/apps/README.md) provides sign-in and access management for
+Cloudflare-hosted apps, including Workout.

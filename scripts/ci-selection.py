@@ -38,7 +38,7 @@ COURTSIDE_CONTRACT_INPUTS = {
     "frontend/home-integrity.js", "frontend/simulation-contract.js", "scripts/check-simulation-contract.mjs",
 }
 MCP_PROVIDER_TESTS = {
-    "test_apps_mcp_protocol.py", "test_beli_agent_tools.py", "test_espn_agent_tools.py",
+    "test_beli_agent_tools.py", "test_espn_agent_tools.py",
     "test_floor_planner_agent_integration.py", "test_mcp_validation.py",
     "test_partiful_agent_tools.py", "test_resy_agent_tools.py",
 }
@@ -74,8 +74,6 @@ def select(paths, test_files):
     for path in paths:
         app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
         cozy_app_dirs.update(app_dirs)
-        if path == "infra/apps/runtime/AGENTS.md":
-            apps = True
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
             continue
         if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
@@ -112,8 +110,7 @@ def select(paths, test_files):
                 cozy_app_dirs.update(cozy_apps)
         elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/")):
             clients = True
-        elif path.startswith("infra/apps/") or path == "scripts/apps-dev.sh":
-            # Only the Apps runtime builds these images or runs this script.
+        elif path.startswith("infra/apps/"):
             apps = True
         elif path.startswith("projects/chat/"):
             chat = True
@@ -143,8 +140,8 @@ def select(paths, test_files):
         elif path.startswith("projects/commons/backend/"):
             project = next((p for p in BACKEND_PROJECTS if path.startswith(f"projects/commons/backend/{p}/")), None)
             if path.startswith("projects/commons/backend/app_runtime/"):
-                # The shared connector imports its agent tools, so every
-                # backend suite runs as well as the Docker runtime checks.
+                apps = True
+            elif path == "projects/commons/backend/request_validation.py":
                 apps = True
                 backend.update(BACKEND_PROJECTS)
             elif project:

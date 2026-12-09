@@ -4,7 +4,8 @@ This Worker serves explicitly listed app hosts and sends authorized requests to
 private Cloudflare Workers through Service Bindings. The manager still owns the
 app registry, published-route visibility, membership, and host-bound sessions.
 See [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md)
-for when and how to add a new Cozy App behind this ingress.
+for app development and [Apps hosting](../../../docs/apps/HOSTING.md) for
+manager operations.
 
 Declare each app in [`apps.json`](apps.json) and add a matching service binding
 and `custom_domain: true` hostname route in [`wrangler.jsonc`](wrangler.jsonc).

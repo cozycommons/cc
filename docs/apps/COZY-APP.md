@@ -6,7 +6,7 @@
 
 ## Why build a Cozy App
 
-- **Zero VPS or Coolify maintenance:** No per-app Docker container, process supervision, reverse-proxy config, or VM memory contention.
+- **Managed runtime:** Cloudflare runs the app Worker, serves its assets, and hosts its Durable Objects. The [Apps manager](HOSTING.md) provides shared sign-in and access policy.
 - **No shared Postgres migration coordination:** Each app owns its own SQLite schema inside its Durable Objects, with synchronous ACID transactions (`transactionSync`) and Cloudflare Point-in-Time Recovery bookmarks (`storage.getCurrentBookmark()`).
 - **Strong natural isolation:** Each user, shared resource, or singleton dashboard gets an isolated SQLite database colocated with its compute.
 - **Built-in edge primitives:** Global static asset serving, WebSocket Hibernation for realtime rooms, and DO Alarms for scheduled polling/rollups.
@@ -117,7 +117,7 @@ origin. Anonymous responses retain the app's cache policy.
 1. In the app's `package.json`, provide `build:frontend` and `deploy:check`. The latter runs typecheck, app tests, and `npm run build:frontend`.
 2. The [PR CI workflow](../../.github/workflows/ci.yml) reads the manifest and runs `deploy:check` and a credential-free Wrangler dry run in the `cozy-apps` job. Workout has a dedicated job with Playwright checks.
 3. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
-4. Configure `Cozy Commons Apps Pilot` in Coolify to auto-deploy from `main`. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. This flow needs no Cloudflare dashboard setup or VPS registration commands.
+4. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. See [Apps hosting](HOSTING.md) for the control-plane release checks and default route visibility behavior.
 
 ## Free-plan budgets and gotchas
 

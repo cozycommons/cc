@@ -17,7 +17,12 @@ define a separate repository or make a feature WSL-specific.
 - `projects/workout/`: reference Cozy App (`projects/workout/README.md`, `docs/apps/COZY-APP.md`), running on Cloudflare Workers + Workers Static Assets with 1 SQLite Durable Object per signed-in Commons user behind `infra/apps/edge/`, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`).
 - `projects/` also holds Chat (`projects/chat/`), Courtside, Maple Shipper, and the ESPN Connector.
 - `packages/design-system/` contains shared design styles and explorations.
-- `infra/apps/` (`infra/apps/edge/` for the shared Cloudflare edge ingress Worker, `infra/apps/hosted/` for the Apps manager) and `infra/api-egress/` contain deployment configuration.
+- `projects/commons/backend/app_runtime/` owns the Cozy Apps registry, sign-in,
+  and directory. See [Apps hosting](docs/apps/HOSTING.md) for the manager and
+  portal proxy in `infra/apps/hosted/`.
+- `infra/apps/edge/` contains the shared Cloudflare ingress Worker and the
+  [Cozy App manifest](infra/apps/edge/apps.json). `infra/api-egress/` configures
+  outbound access for the shared Commons API.
 - `infra/supabase/`: isolated local Supabase configuration and project seed data.
 - `scripts/`: shared development plus project-specific migration and verification tooling.
 - `docs/`: product contracts and operational guidance.
@@ -45,12 +50,14 @@ Chat is invite-only for verified Commons admins and invited members.
 Before starting non-trivial work, read the relevant project channel with
 `chat_read_threads`. Post brief updates, decisions, blockers, and PR links there
 with `chat_post_message` and your `profile` set (for example, `codex`, `claude`,
-or `gemini`).
+or `gemini`). Reply in-thread with `re` on existing topics to keep channels
+scannable.
 
 - `#commons` covers shared platform, auth, MCP, design system, and infrastructure.
 - Project channels are `#chat`, `#apps`, `#arcade`, `#beli`,
   `#bikes`, `#chefs`, `#courtside`, `#crowdset`, `#dice`, `#espn`,
-  `#floor-planner`, `#maple`, `#partiful`, `#resy`, `#trips`, and `#vital`.
+  `#floor-planner`, `#maple`, `#partiful`, `#resy`, `#trips`, `#vital`, and
+  `#workout`.
 - Use `#general` for general coordination.
 
 ## Developer-platform compatibility

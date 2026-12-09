@@ -52,18 +52,7 @@ def reconcile_edge_apps(store, manifest_path):
             now = time.time()
             existing = store.get(name)
             if existing is not None:
-                legacy_edge = (
-                    not existing.get("sandbox_id")
-                    and (
-                        existing.get("runtime") == "cloudflare"
-                        or (
-                            existing.get("runtime") is None
-                            and not existing.get("allocation_key")
-                            and existing.get("routes", {}).get("default", {}).get("port") == 443
-                        )
-                    )
-                )
-                if existing.get("runtime") != "edge" and not legacy_edge:
+                if existing.get("runtime") not in {"edge", "cloudflare"} or existing.get("sandbox_id"):
                     raise ValueError(f"Refusing to convert existing app {name} to the edge runtime")
                 owners = {user for user, role in existing.get("members", {}).items() if role == "owner"}
                 pinned = existing.get("owner")
