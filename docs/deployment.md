@@ -1,9 +1,9 @@
 # Cozy Commons deployment
 
-Cozy Commons runs standalone apps on **Cloudflare Workers + SQLite Durable
-Objects** behind `infra/apps/edge` (auto-deployed from `main` via
+Cozy Commons runs standalone **Cozy Apps** (Cloudflare Workers + SQLite Durable
+Objects behind `infra/apps/edge`, auto-deployed from `main` via
 [`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml);
-see [Cloudflare apps architecture](apps/CLOUDFLARE.md)), plus a shared static
+see [Cozy Apps architecture](apps/COZY-APP.md)), plus a shared static
 frontend and FastAPI backend on Coolify and separate VPS services where
 projects need them. The Coolify resource instructions below cover the shared
 pair; Crowdset's separate application is documented in
@@ -17,10 +17,11 @@ remains separate during migration.
 ## Project placement policy
 
 New standalone TS/JS + React apps with isolated state (per-user, per-resource,
-or singleton) default to the **Cloudflare Workers + SQLite Durable Objects**
-architecture ([`docs/apps/CLOUDFLARE.md`](apps/CLOUDFLARE.md)), avoiding new
-Coolify containers and shared Postgres migrations while reusing Commons auth,
-WebMCP, Remote MCP, and automatic `wrangler deploy` CI/CD.
+or singleton) default to the **Cozy App** architecture
+([`docs/apps/COZY-APP.md`](apps/COZY-APP.md), built on Cloudflare Workers +
+SQLite Durable Objects), avoiding new Coolify containers and shared Postgres
+migrations while reusing Commons auth, WebMCP, Remote MCP, and automatic
+`wrangler deploy` CI/CD.
 
 Features that need cross-user relational queries across all users or Commons
 Account credential linking default to the shared frontend and FastAPI API.
@@ -36,11 +37,11 @@ or changing its current routing, frontend packaging, storage or worker setup.
 
 | Project needs | Default placement |
 | --- | --- |
-| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cloudflare Worker + SQLite DO** (`projects/<slug>/` behind `infra/apps/edge`; see [Cloudflare apps](apps/CLOUDFLARE.md)) |
+| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App** (`projects/<slug>/` behind `infra/apps/edge`; see [Cozy Apps](apps/COZY-APP.md)) |
 | Cross-user relational queries across all users (leaderboards, global ratings) or Commons Account OAuth/credential connectors | Shared React frontend and FastAPI API (`projects/commons/`) |
 | Slow or intensive background jobs | Shared frontend/API with a separate worker |
 | >10 ms CPU compute, Python/native dependencies, large media/persistent host storage, special hardware, or an upstream non-Worker server | Separate VPS/Coolify runtime for the workload that needs those properties |
-| Independent releases because shared deployments cause actual disruption | Consider extracting to a Cloudflare Worker (if eligible) or separate API/worker |
+| Independent releases because shared deployments cause actual disruption | Consider extracting to a Cozy App (if eligible) or separate API/worker |
 
 Project count alone is not a reason to split services. Keep project routes,
 modules, data ownership and tests distinct even when they share a process. Reuse
@@ -75,11 +76,12 @@ but do not keep an unsuitable workload in the shared API solely to avoid resourc
 creation. Provisioning, consolidation and deployment changes remain separate
 implementation work within an explicitly scoped task.
 
-## Cloudflare Workers
+## Cozy Apps
 
-Standalone apps built on the [Cloudflare Workers + SQLite Durable Objects architecture](apps/CLOUDFLARE.md)
-(such as [`projects/workout`](../projects/workout/README.md)) and the shared
-edge ingress Worker ([`infra/apps/edge`](../infra/apps/edge/README.md)) deploy
+Standalone apps built on the [Cozy App architecture](apps/COZY-APP.md)
+(Cloudflare Workers + SQLite Durable Objects, such as
+[`projects/workout`](../projects/workout/README.md)) and the shared edge
+ingress Worker ([`infra/apps/edge`](../infra/apps/edge/README.md)) deploy
 automatically on push to `main` via
 [`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
 using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.

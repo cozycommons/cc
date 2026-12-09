@@ -18,7 +18,7 @@ A monorepo for community projects amongst our friends.
 - **[VITAL occupancy](docs/cozy-vital.md)** — how busy VITAL Brooklyn is now, and when it's quiet.
 - **[Sous vide](docs/cozy-sous-vide.md)** — bath time for any steak, and what a hotter bath saves.
 - **[Cozy Chefs](docs/cozy-chefs.md)** — oven roasts and reverse sears: when to pull, and how far the rest carries it.
-- **[Workout](projects/workout/README.md)** — personal lifting, run, and Muay Thai tracker running on Cloudflare Workers + SQLite Durable Objects ([architecture guide](docs/apps/CLOUDFLARE.md)).
+- **[Workout](projects/workout/README.md)** — personal lifting, run, and Muay Thai tracker built as a [Cozy App](docs/apps/COZY-APP.md) (Cloudflare Workers + SQLite Durable Objects).
 - **[Courtside](docs/cozy-courtside.md)** — a self-hosted fantasy basketball lab: backtest data, forecasts and a guarded autopilot.
 
 ## Layout
@@ -34,10 +34,9 @@ A monorepo for community projects amongst our friends.
 
 ## Deployment
 
-Standalone Cloudflare Workers + Durable Objects apps (`projects/workout`,
-`infra/apps/edge`) deploy automatically on merge to `main` via
-`.github/workflows/deploy-workers.yml` (see the
-[Cloudflare apps architecture guide](docs/apps/CLOUDFLARE.md)).
+Standalone Cozy Apps (`projects/workout`, `infra/apps/edge`) deploy
+automatically on merge to `main` via `.github/workflows/deploy-workers.yml`
+(see the [Cozy Apps architecture guide](docs/apps/COZY-APP.md)).
 
 Coolify builds from `cozycommons/cc` on `main`, with separate Dockerfile applications
 for the shared frontend (`projects/commons/web/Dockerfile`, port 80) and backend

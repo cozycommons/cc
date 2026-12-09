@@ -1,7 +1,7 @@
 # Cozy Commons apps: software shaped by its community
 
-Status: **Cloudflare Workers + SQLite Durable Objects apps are live in production**
-(see [Cloudflare apps architecture](CLOUDFLARE.md) and [`projects/workout`](../../projects/workout/README.md)).
+Status: **Cozy Apps (Cloudflare Workers + SQLite Durable Objects) are live in production**
+(see [Cozy Apps architecture](COZY-APP.md) and [`projects/workout`](../../projects/workout/README.md)).
 This directory also retains the earlier container/Boat prototype docs:
 [the local walkthrough](PROTOTYPE.md), [product contract](PRODUCT.md),
 [technical design](TECH.md) and [hosted setup](HOSTING.md). Optional

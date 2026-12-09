@@ -1,10 +1,10 @@
-# Cloudflare Workers + Durable Objects Apps Architecture
+# Cozy Apps Architecture
 
-Standalone Cozy Commons apps run as private **TypeScript Cloudflare Workers** with **Workers Static Assets** (Vite + React) and **SQLite Durable Objects (DOs)** behind the shared edge ingress Worker ([`infra/apps/edge`](../../infra/apps/edge/README.md)).
+**Cozy Apps** are standalone Cozy Commons apps that run as private TypeScript Cloudflare Workers with Workers Static Assets (Vite + React) and SQLite Durable Objects (DOs) behind the shared edge ingress Worker ([`infra/apps/edge`](../../infra/apps/edge/README.md)).
 
-[`projects/workout`](../../projects/workout/README.md) (`https://workout.cozycommons.dev`) is the live reference implementation.
+[`projects/workout`](../../projects/workout/README.md) (`https://workout.cozycommons.dev`) is the live reference Cozy App.
 
-## Why use this architecture
+## Why build a Cozy App
 
 - **Zero VPS or Coolify maintenance:** No per-app Docker container, process supervision, reverse-proxy config, or VM memory contention.
 - **No shared Postgres migration coordination:** Each app owns its own SQLite schema inside its Durable Objects, with synchronous ACID transactions (`transactionSync`) and Cloudflare Point-in-Time Recovery bookmarks (`storage.getCurrentBookmark()`).
@@ -21,7 +21,7 @@ Choose the runtime that matches the app's data model and workload (see also [Pro
 
 | App characteristics | Recommended architecture | Examples |
 | --- | --- | --- |
-| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cloudflare Worker + SQLite DO (`projects/<slug>/`)** | Workout (`1 DO/user`), VITAL (`1 singleton DO`), Trips (`1 DO/trip`), Floor Planner documents (`1 DO/plan`), Arcade live rooms (`1 DO/room`) |
+| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App (`projects/<slug>/`)** — Cloudflare Worker + SQLite DO | Workout (`1 DO/user`), VITAL (`1 singleton DO`), Trips (`1 DO/trip`), Floor Planner documents (`1 DO/plan`), Arcade live rooms (`1 DO/room`) |
 | Cross-user relational queries across all users (global leaderboards, atomic ELO/ratings), or Commons Account credential linking / OAuth fan-out | **Shared Commons (`projects/commons/`)** | Dice, Beli/IG Logger, Partiful, Resy, Spotify, Venmo |
 | >10 ms CPU compute, Python ML/scientific libraries, large media/native binaries (FFmpeg/GPU), or an upstream non-Worker server | **Separate VPS / Compute (`projects/<slug>/` on Coolify or GPU)** | Crowdset + Compute, Courtside, Sous Vide thermal solver, Cozy Chat |
 
@@ -60,7 +60,7 @@ Private App Worker (projects/<slug>/)
   └── Routes API requests to the target SQLite Durable Object
 ```
 
-## How to build and ship a new app
+## How to build and ship a new Cozy App
 
 Use [`projects/workout`](../../projects/workout/) as the template.
 
