@@ -53,10 +53,15 @@ def reconcile_edge_apps(store, manifest_path):
             existing = store.get(name)
             if existing is not None:
                 legacy_edge = (
-                    existing.get("runtime") is None
-                    and not existing.get("sandbox_id")
-                    and not existing.get("allocation_key")
-                    and existing.get("routes", {}).get("default", {}).get("port") == 443
+                    not existing.get("sandbox_id")
+                    and (
+                        existing.get("runtime") == "cloudflare"
+                        or (
+                            existing.get("runtime") is None
+                            and not existing.get("allocation_key")
+                            and existing.get("routes", {}).get("default", {}).get("port") == 443
+                        )
+                    )
                 )
                 if existing.get("runtime") != "edge" and not legacy_edge:
                     raise ValueError(f"Refusing to convert existing app {name} to the edge runtime")
@@ -66,6 +71,7 @@ def reconcile_edge_apps(store, manifest_path):
                 if owners - {owner}:
                     raise ValueError(f"Conflicting owner for edge app {name}")
             record = dict(existing) if existing is not None else {"name": name, "members": {}, "routes": {}, "created_at": now}
+            record.pop("allocation_key", None)
             record["members"] = {**record.get("members", {}), owner: "owner"}
             record["routes"] = {
                 **record.get("routes", {}),

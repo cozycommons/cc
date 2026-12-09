@@ -1015,3 +1015,34 @@ def test_directory_empty_state_and_portal_sign_out(hosted):
     assert response.status_code == 303
     assert response.headers["location"] == "/"
     assert "/_commons/login" in page_links(client.get("/"))
+
+
+def test_reconcile_upgrades_legacy_cloudflare_workout_record(tmp_path):
+    store = Store(tmp_path / "registry.sqlite3")
+    owner = "51b9ec82-a8a8-4ca8-8a4a-764fc437112b"
+    friend = "11111111-1111-4111-8111-111111111111"
+    store.put({
+        "name": "workout",
+        "status": "running",
+        "runtime": "cloudflare",
+        "worker": "workout",
+        "allocation_key": "cf-worker-workout",
+        "members": {owner: "owner", friend: "contributor"},
+        "routes": {"default": {"port": 8080, "public": False, "viewers": False}},
+    })
+    manifest = tmp_path / "apps.json"
+    manifest.write_text(json.dumps({"apps": [{
+        "slug": "workout",
+        "host": "workout.cozycommons.dev",
+        "binding": "WORKOUT",
+        "project_dir": "projects/workout",
+        "owner": owner,
+        "visibility": "contributors",
+    }]}))
+    reconcile_edge_apps(store, manifest)
+    upgraded = store.get("workout")
+    assert upgraded["runtime"] == "edge"
+    assert upgraded["status"] == "running"
+    assert "allocation_key" not in upgraded
+    assert upgraded["members"] == {owner: "owner", friend: "contributor"}
+    assert upgraded["routes"]["default"] == {"port": 443, "public": False, "viewers": False}

@@ -1,0 +1,35 @@
+:root {
+  background: #f6f1e8;
+  color: #2b231c;
+  font: 1rem/1.55 "Trebuchet MS", sans-serif;
+}
+
+body { margin: 0; padding: 2rem 1rem; }
+main {
+  max-width: 22rem;
+  margin: 8vh auto;
+  padding: clamp(1.25rem, 5vw, 2rem);
+  background: #fffaf1;
+  border: 1px solid #ded5c7;
+  border-radius: 0.75rem;
+}
+
+h1 { margin: 0; font: 2rem/1.1 Georgia, serif; }
+dl { margin: 1.5rem 0; }
+dt { color: #64584c; }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+.count { margin-bottom: 1rem; font: 3rem/1.1 Georgia, serif; }
+
+button {
+  background: #39513a;
+  color: #fffaf1;
+  border: 0;
+  border-radius: 0.4rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible { outline: 2px solid #39513a; outline-offset: 3px; }
+button:disabled { opacity: 0.65; cursor: wait; }

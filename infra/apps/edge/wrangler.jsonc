@@ -6,10 +6,12 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    { "pattern": "workout.cozycommons.dev/*", "zone_name": "cozycommons.dev" }
+    { "pattern": "workout.cozycommons.dev/*", "zone_name": "cozycommons.dev" },
+    { "pattern": "ping.cozycommons.dev", "custom_domain": true }
   ],
   "services": [
-    { "binding": "WORKOUT", "service": "workout" }
+    { "binding": "WORKOUT", "service": "workout" },
+    { "binding": "PING", "service": "ping" }
   ],
   "vars": {
     "APPS_MANAGER_URL": "https://apps.cozycommons.dev",
