@@ -49,7 +49,7 @@ cc-app-edge (infra/apps/edge)
             maintenance state, and Origin rules)
         2. Strips all inbound X-Commons-* and auth headers
         3. Injects trusted headers from the manager decision:
-           - X-Commons-App-User:   <uuid> (private/MCP routes; omitted on public)
+           - X-Commons-App-User:   <uuid> (verified browser sessions and Remote MCP callers)
            - X-Commons-App-Role:   owner | contributor | viewer | public
            - X-Commons-App-Caller: mcp    (only when manager returns caller="mcp")
         4. Dispatches over a private Cloudflare Service Binding to the app Worker
@@ -90,7 +90,16 @@ Use [`projects/workout`](../../projects/workout/) as the template.
 | --- | --- |
 | `contributors` | Owners and contributors |
 | `members` | Owners, contributors, and invited viewers |
-| `public` | Anonymous access |
+| `public` | Anonymous access with optional Commons identity |
+
+Public routes accept anonymous browser requests, including POST. With a live
+session, the manager checks the request's origin and verifies the user. An
+invalid or revoked session falls back to anonymous access while the route stays
+public. The Worker receives `X-Commons-App-User` for verified users and
+`X-Commons-App-Role` for every request. Signed-in non-members have role
+`public`. Verified Remote MCP callers can also access public routes.
+Authenticated responses are private, non-cacheable, and isolated to the app
+origin. Anonymous responses retain the app's cache policy.
 
 ### 3. Wire agent access (WebMCP + Remote MCP)
 
@@ -103,8 +112,9 @@ Use [`projects/workout`](../../projects/workout/) as the template.
 ### 4. Build and deploy
 
 1. In the app's `package.json`, provide `build:frontend` and `deploy:check`. The latter runs typecheck, app tests, and `npm run build:frontend`.
-2. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
-3. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. This flow needs no Cloudflare dashboard setup or VPS registration commands.
+2. The [PR CI workflow](../../.github/workflows/ci.yml) reads the manifest and runs `deploy:check` and a credential-free Wrangler dry run in the `cozy-apps` job. Workout has a dedicated job with Playwright checks.
+3. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
+4. Configure `Cozy Commons Apps Pilot` in Coolify to auto-deploy from `main`. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. This flow needs no Cloudflare dashboard setup or VPS registration commands.
 
 ## Free-plan budgets and gotchas
 
@@ -114,4 +124,3 @@ Keep these limits in mind before choosing Workers Free:
 - **3 MiB gzipped Worker bundle:** Check `npx wrangler deploy --dry-run` in CI; static frontend assets in `env.ASSETS` do not count toward the Worker script bundle limit.
 - **100,000 requests/day and 5 GB account SQLite storage:** Plentiful for personal and friend-group apps, but watch high-frequency WebSocket message rates (e.g., 60 msg/s multiplayer games) and unbounded log tables.
 - **One active Alarm slot per DO:** Calling `storage.setAlarm(ts)` overwrites any existing pending alarm on that DO. If one DO needs multiple schedules, store `next_run_at` rows in SQLite, set the alarm to `MIN(next_run_at)`, and reschedule inside `alarm()`.
-- **Public routes omit `X-Commons-App-User` today:** `cc-app-edge` currently forwards `X-Commons-App-Role: public` without a user UUID on public routes. Apps needing both anonymous public viewing and signed-in editing on the same host require extending `/api/internal/edge/authorize` with optional identity first.

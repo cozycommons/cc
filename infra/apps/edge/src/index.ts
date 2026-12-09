@@ -119,7 +119,7 @@ async function authorize(request: Request, url: URL, manager: URL, secret: strin
   const decision = decisionSchema.safeParse(body);
   if (!decision.success) return null;
   if (decision.data.action === "allow" && decision.data.caller === "mcp" &&
-      (!authorization || !appsCaller || decision.data.public_route)) return null;
+      (!authorization || !appsCaller || decision.data.user_id === null)) return null;
   return decision.data;
 }
 
@@ -148,7 +148,7 @@ function filterSetCookie(cookie: string, host: string): string | null {
   return kept.join(";");
 }
 
-function appResponse(response: Response, host: string, publicRoute: boolean) {
+function appResponse(response: Response, host: string, cacheablePublic: boolean) {
   const cookies = response.headers.getSetCookie();
   const appCookies: string[] = [];
   let cookiesChanged = false;
@@ -161,13 +161,13 @@ function appResponse(response: Response, host: string, publicRoute: boolean) {
       appCookies.push(filtered);
     }
   }
-  if (publicRoute && !cookiesChanged) return response;
+  if (cacheablePublic && !cookiesChanged) return response;
   const outgoing = new Response(response.body, response);
   if (cookiesChanged) {
     outgoing.headers.delete("set-cookie");
     for (const cookie of appCookies) outgoing.headers.append("set-cookie", cookie);
   }
-  if (!publicRoute) {
+  if (!cacheablePublic) {
     outgoing.headers.set("Cache-Control", privateCache["Cache-Control"]);
     outgoing.headers.set("Cross-Origin-Resource-Policy", "same-origin");
     outgoing.headers.set("Referrer-Policy", "no-referrer");
@@ -210,7 +210,7 @@ export default {
           return new Response(decision.detail, { status: decision.status, headers: privateCache });
         case "allow": {
           if (decision.public_route
-            ? decision.role !== "public" || decision.user_id !== null
+            ? decision.user_id === null && decision.role !== "public"
             : decision.role === "public" || decision.user_id === null) return unavailable();
           const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
           headers.set("host", url.host);
@@ -221,7 +221,8 @@ export default {
           const service = env[app.binding];
           if (!service || typeof service === "string") return unavailable();
           const response = await service.fetch(forwarded);
-          return appResponse(response, host, decision.public_route);
+          const cacheablePublic = decision.public_route && decision.user_id === null;
+          return appResponse(response, host, cacheablePublic);
         }
       }
     } catch {

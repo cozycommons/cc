@@ -20,6 +20,7 @@ Read [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md) before d
 
 - Keep `"workers_dev": false` and `"preview_urls": false` in `wrangler.jsonc`. Reach the app only via a Service Binding from [`infra/apps/edge`](../../../infra/apps/edge/README.md).
 - Trust `X-Commons-App-User`, `X-Commons-App-Role`, and `X-Commons-App-Caller` only behind `cc-app-edge` (which strips inbound `X-Commons-*` and auth headers). Fail closed on missing/invalid user UUIDs for private routes.
+- Public routes accept anonymous requests and forward optional verified browser or Remote MCP identity. Anonymous requests and signed-in non-members have role `public`. Use the trusted user header to distinguish them. The ingress applies private, no-store caching and same-origin isolation to authenticated responses.
 - Enforce `X-Commons-App-Role === "viewer"` as strictly read-only on mutations and write SQL (explicitly allowlist any read-only `POST` query routes).
 - Gate `/_admin/import` and `/_admin/export` on `MIGRATION_TOKEN` (return `404` when unset/invalid) and rely on `cc-app-edge` blocking `/_admin/*` before auth.
 - Use `crypto.randomUUID()`, never `Math.random()`, for IDs.
@@ -31,4 +32,5 @@ Read [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md) before d
 - Expose direct DO SQL (`POST /api/<slug>/sql`) only on 1-DO-per-user personal apps, gated on `X-Commons-App-Caller: mcp`, with parameterized queries, row + byte caps, `transactionSync`, preview-by-default writes, and pre-write `storage.getCurrentBookmark()` PITR bookmarks. Use domain commands instead of raw SQL writes on multi-user shared DOs.
 - Add `build:frontend` and `deploy:check` scripts. Have `deploy:check` run typecheck, app tests, and the frontend build. Verify the app with `npm run deploy:check` and `env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID npx wrangler deploy --dry-run`.
 - Declare the slug, host, binding, project directory, owner UUID, and visibility (`contributors`, `members`, or `public`) in [`apps.json`](../../../infra/apps/edge/apps.json). Add the matching service binding and `custom_domain: true` route in [`wrangler.jsonc`](../../../infra/apps/edge/wrangler.jsonc).
-- Merge to `main` for [automatic Worker deployment](../../../.github/workflows/deploy-workers.yml) and Cloudflare DNS/TLS provisioning. Deploy `Cozy Commons Apps Pilot` in Coolify to register the app automatically at `apps.cozycommons.dev`.
+- [PR CI](../../../.github/workflows/ci.yml) discovers non-Workout apps from the manifest and runs `deploy:check` and a credential-free Wrangler dry run in `cozy-apps`. Workout runs its own Playwright job.
+- Merge to `main` for [automatic Worker deployment](../../../.github/workflows/deploy-workers.yml) and Cloudflare DNS/TLS provisioning. Configure `Cozy Commons Apps Pilot` in Coolify to auto-deploy from `main` and reconcile the app at `apps.cozycommons.dev` on startup.

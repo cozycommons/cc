@@ -615,8 +615,8 @@ def test_edge_secret_required_before_parsing_body(edge):
     assert c.post(EDGE_PATH, headers={'X-Commons-Edge-Auth': EDGE_SECRET}, content='{').status_code == 422
 
 
-def test_edge_sign_in_and_public_route(edge):
-    c, api = edge
+def test_edge_private_route_requires_sign_in(edge):
+    c, _ = edge
     redirect = edge_check(c)
     assert redirect.json() == {'action': 'redirect', 'location': '/_commons/login'}
     assert redirect.headers['cache-control'] == 'no-store'
@@ -624,12 +624,88 @@ def test_edge_sign_in_and_public_route(edge):
     assert edge_check(c, upgrade='websocket', origin=f'https://{TRIP_HOST}').json()['status'] == 401
     assert edge_check(c, host='unknown.example.test').json()['status'] == 403
 
+
+@pytest.fixture
+def public_edge(edge):
+    _, api = edge
     record = api.store.get('trip')
     record['routes']['default']['public'] = True
     api.store.put(record)
-    assert edge_check(c, method='POST', origin='https://sibling.example.test').json() == {
+    return edge
+
+
+@pytest.mark.parametrize('method', ['GET', 'POST'])
+def test_public_edge_allows_anonymous_requests(public_edge, method):
+    c, _ = public_edge
+    assert edge_check(c, method=method, origin='https://sibling.example.test').json() == {
         'action': 'allow', 'role': 'public', 'user_id': None, 'public_route': True,
     }
+
+
+@pytest.mark.parametrize(('token', 'role', 'who'), [
+    ('other-token', 'public', OTHER),
+    ('owner-token', 'owner', OWNER),
+    ('viewer-token', 'viewer', VIEWER),
+    ('expired-token', 'public', None),
+])
+def test_public_edge_browser_identity(public_edge, token, role, who):
+    c, api = public_edge
+    session = api.hosted_auth.new_session(TRIP_HOST, token)
+    response = edge_check(c, cookie=f'{SESSION}={session}', method='POST', origin=f'https://{TRIP_HOST}')
+    assert response.json() == {
+        'action': 'allow', 'role': role, 'user_id': who, 'public_route': True,
+    }
+
+
+@pytest.mark.parametrize('fields', [{'method': 'POST'}, {'upgrade': 'websocket'}])
+def test_public_edge_rejects_cross_origin_session_before_verification(public_edge, monkeypatch, fields):
+    c, api = public_edge
+    session = api.hosted_auth.new_session(TRIP_HOST, 'owner-token')
+
+    def unexpected_lookup(_token):
+        pytest.fail('Cross-origin request reached user verification')
+
+    monkeypatch.setattr(api.hosted_auth, 'user', unexpected_lookup)
+    response = edge_check(c, cookie=f'{SESSION}={session}', origin='https://sibling.example.test', **fields)
+    assert response.json() == {'action': 'deny', 'status': 403, 'detail': 'Origin denied'}
+
+
+@pytest.mark.parametrize('make_private', [False, True])
+def test_public_edge_rechecks_session_and_visibility(public_edge, monkeypatch, make_private):
+    c, api = public_edge
+    auth = api.hosted_auth
+    session = auth.new_session(TRIP_HOST, 'owner-token')
+
+    def revoke(_token):
+        auth.sessions.get(session, consume=True)
+        if make_private:
+            record = api.store.get('trip')
+            record['routes']['default']['public'] = False
+            api.store.put(record)
+        return OWNER
+
+    monkeypatch.setattr(auth, 'user', revoke)
+    decision = edge_check(c, cookie=f'{SESSION}={session}').json()
+    if make_private:
+        assert decision == {'action': 'redirect', 'location': '/_commons/login'}
+    else:
+        assert decision == {'action': 'allow', 'role': 'public', 'user_id': None, 'public_route': True}
+
+
+@pytest.mark.parametrize(('token', 'role', 'who'), [
+    ('other-token', 'public', OTHER),
+    ('owner-token', 'owner', OWNER),
+])
+def test_public_edge_allows_verified_mcp_callers(public_edge, token, role, who):
+    c, api = public_edge
+    credentials = {'apps_caller': CALLER, 'authorization': f'Bearer {token}'}
+    assert edge_check(c, method='POST', **credentials).json() == {
+        'action': 'allow', 'role': role, 'user_id': who, 'public_route': True, 'caller': 'mcp',
+    }
+    record = api.store.get('trip')
+    record['status'] = 'maintenance'
+    api.store.put(record)
+    assert edge_check(c, **credentials).status_code == 503
 
 
 def test_edge_membership_and_origin_checks(edge):

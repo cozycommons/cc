@@ -168,27 +168,32 @@ async def authorize_app_request(request, host, *, edge=False):
     if not current or (current.get("runtime") == "edge") != edge:
         raise HTTPException(404, "App not available")
     who = None
-    if not published["public"]:
-        if hosted_auth:
-            if not hosted_auth.same_app(request, current["name"]):
-                raise HTTPException(403, "Open this app directly to use its sign-in")
-            entry = hosted_auth.session(request)
-            cached_entry, who = getattr(request.state, "verified_app_session", (None, None))
-            if entry and entry is not cached_entry:
-                who = await run_in_threadpool(hosted_auth.user, entry["token"])
-                request.state.verified_app_session = entry, who
-            if not who or not entry or hosted_auth.session(request) is not entry:
-                if request.scope["type"] == "http" and request.scope["method"] in {"GET", "HEAD"}:
-                    raise HTTPException(303, "", {**BROWSER_HEADERS, "Location": "/_commons/login"})
-                raise HTTPException(401, "Sign in to Cozy Commons Apps")
-        else:
-            who = _identify(request)
-        # Re-read after the potentially slow upstream auth check.
-        current, published = route_for_host(store, host, settings) or (None, None)
-        if not current or (current.get("runtime") == "edge") != edge:
-            raise HTTPException(404, "App not available")
-        if not published["public"] and not allowed(current, who, "viewer" if published.get("viewers") else "contributor"):
-            raise HTTPException(403 if current and allowed(current, who) else 404, "App not available")
+    public = published["public"]
+    entry = hosted_auth.session(request) if hosted_auth and (edge or not public) else None
+    if public and not entry:
+        return current, published, who
+    if hosted_auth:
+        if not hosted_auth.same_app(request, current["name"]):
+            raise HTTPException(403, "Origin denied" if public else "Open this app directly to use its sign-in")
+        cached_entry, who = getattr(request.state, "verified_app_session", (None, None))
+        if entry and entry is not cached_entry:
+            who = await run_in_threadpool(hosted_auth.user, entry["token"])
+            request.state.verified_app_session = entry, who
+        if not entry or hosted_auth.session(request) is not entry:
+            who = None
+    else:
+        who = _identify(request)
+
+    # Re-read after the potentially slow upstream auth check.
+    current, published = route_for_host(store, host, settings) or (None, None)
+    if not current or (current.get("runtime") == "edge") != edge:
+        raise HTTPException(404, "App not available")
+    if hosted_auth and not who and (not public or not published["public"]):
+        if request.scope["type"] == "http" and request.scope["method"] in {"GET", "HEAD"}:
+            raise HTTPException(303, "", {**BROWSER_HEADERS, "Location": "/_commons/login"})
+        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+    if not published["public"] and not allowed(current, who, "viewer" if published.get("viewers") else "contributor"):
+        raise HTTPException(403 if allowed(current, who) else 404, "App not available")
     return current, published, who
 
 
@@ -241,12 +246,12 @@ async def edge_authorize(browser: EdgeRequest):
                 raise HTTPException(401, "Sign in to Cozy Commons Apps")
             record, route = route_for_host(store, browser.host, settings) or (None, None)
             if (not record or record.get("runtime") != "edge"
-                    or not allowed(record, who, "viewer" if route.get("viewers") else "contributor")):
+                    or (not route["public"] and not allowed(record, who, "viewer" if route.get("viewers") else "contributor"))):
                 raise HTTPException(403, "App not available")
             if record["status"] == "maintenance":
                 raise HTTPException(503, "App is under maintenance")
-            return {"action": "allow", "role": role_for(record, who), "user_id": who,
-                    "public_route": False, "caller": "mcp"}
+            return {"action": "allow", "role": role_for(record, who) or "public", "user_id": who,
+                    "public_route": route["public"], "caller": "mcp"}
         record, route, who = await authorize_app_request(browser.browser_request(), browser.host, edge=True)
     except HTTPException as exc:
         if exc.status_code == 303:
@@ -256,9 +261,8 @@ async def edge_authorize(browser: EdgeRequest):
         raise
     if record["status"] == "maintenance":
         raise HTTPException(503, "App is under maintenance")
-    public = route["public"]
-    return {"action": "allow", "role": "public" if public else role_for(record, who),
-            "user_id": None if public else who, "public_route": public}
+    return {"action": "allow", "role": role_for(record, who) or "public",
+            "user_id": who, "public_route": route["public"]}
 
 
 class AppHostIngress:

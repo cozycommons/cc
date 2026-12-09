@@ -53,7 +53,14 @@ export default {
     }
 
     const ping = env.PING.get(env.PING.idFromName("singleton"));
-    const state = request.method === "GET" ? await ping.read() : await ping.ping();
-    return Response.json(state, { headers: { "Cache-Control": "no-store" } });
+    const headers = { "Cache-Control": "no-store" };
+    if (request.method === "GET") {
+      return Response.json({
+        ...await ping.read(),
+        user_id: request.headers.get("X-Commons-App-User"),
+        role: request.headers.get("X-Commons-App-Role"),
+      }, { headers });
+    }
+    return Response.json(await ping.ping(), { headers });
   },
 } satisfies ExportedHandler<Env>;

@@ -28,6 +28,8 @@ jobs:
       courtside-frontend: ${{ steps.select.outputs.courtside-frontend }}
       apps: ${{ steps.select.outputs.apps }}
       workout: ${{ steps.select.outputs.workout }}
+      cozy-apps: ${{ steps.select.outputs.cozy-apps }}
+      cozy-app-dirs: ${{ steps.select.outputs.cozy_app_dirs }}
       app-edge: ${{ steps.select.outputs.app-edge }}
       clients: ${{ steps.select.outputs.clients }}
       chat: ${{ steps.select.outputs.chat }}
@@ -365,6 +367,28 @@ jobs:
           npm run typecheck
           npm test
           npm run build
+
+  cozy-apps:
+    needs: changes
+    if: needs.changes.outputs.cozy-apps == 'true'
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify selected Cozy Apps
+        env:
+          COZY_APP_DIRS: ${{ needs.changes.outputs.cozy-app-dirs }}
+        run: |
+          project_dirs=$(python3 -c 'import json, os; print(*json.loads(os.environ["COZY_APP_DIRS"]), sep="\n")')
+          while IFS= read -r project_dir; do
+            (cd -- "$project_dir" && npm ci --ignore-scripts && npm run deploy:check && env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID npx wrangler deploy --dry-run)
+          done <<< "$project_dirs"
 
   app-edge:
     needs: changes
@@ -752,7 +776,7 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
 
   backend:
-    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, app-edge, courtside-backend, courtside-frontend, chat, clients, supply-chain, lint]
+    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, courtside-backend, courtside-frontend, chat, clients, supply-chain, lint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
