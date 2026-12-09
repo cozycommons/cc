@@ -50,7 +50,7 @@ export default function DataShowcase() {
             Numbers, with context.
           </h2>
         </div>
-        <p className="text-sm text-muted-foreground">Sample data · interactive specimens</p>
+        <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">Sample data · interactive specimens</p>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
@@ -69,7 +69,7 @@ export default function DataShowcase() {
               onChange={setPeriod}
             />
             <div className="flex items-baseline gap-2">
-              <strong className="font-serif text-3xl font-semibold text-foreground">
+              <strong className="commons-tabular font-serif text-3xl font-semibold text-foreground">
                 {played}
                 <span className="text-lg font-normal text-muted-foreground">
                   {" "}
@@ -85,7 +85,7 @@ export default function DataShowcase() {
               leftLabel={`${played} played`}
               rightLabel={`${remaining} remaining`}
             />
-            <p className="text-sm text-muted-foreground">
+            <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
               One selection changes the view. Labels keep the bar readable without relying on color.
             </p>
           </CardContent>
@@ -133,7 +133,7 @@ export default function DataShowcase() {
                 <p className="text-xs">$24.00 per person. All four shares are included.</p>
               </DataRow>
             </div>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
               A summary stays visible while its supporting details open underneath.
             </p>
           </CardContent>
@@ -151,7 +151,7 @@ export default function DataShowcase() {
           <CardContent className="grid gap-6 md:grid-cols-2 md:items-center">
             <div className="space-y-3">
               <CardTitle className="text-lg">Keep your place.</CardTitle>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
                 Keep the last result during a refresh. Use a skeleton for the first load.
               </p>
               <Button variant="secondary" disabled={loading} onClick={refresh}>
@@ -169,7 +169,7 @@ export default function DataShowcase() {
             <div className="rounded-xl border border-border bg-background/70 p-4">
               <div className="mb-3 flex items-center justify-between text-sm">
                 <span className="text-muted-foreground">Weekly activity</span>
-                <strong className="font-mono text-foreground">24 games</strong>
+                <strong className="commons-tabular font-mono text-foreground">24 games</strong>
               </div>
               <div aria-busy={loading}>
                 {loading ? (
@@ -188,7 +188,7 @@ export default function DataShowcase() {
                     ].map((bar, index) => (
                       <div key={`${bar.day}-${index}`} className="flex flex-1 flex-col items-center gap-1.5">
                         <div
-                          className="w-full max-w-10 rounded-t-md bg-primary/85"
+                          className="w-full max-w-10 rounded-t-md bg-[var(--chart-1)]"
                           style={{ height: `${bar.value * 9}px` }}
                         />
                         <span className="font-mono text-xs text-muted-foreground">{bar.day}</span>

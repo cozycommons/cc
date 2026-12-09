@@ -19,7 +19,7 @@ function SelectTrigger({ className, children, ...props }) {
     <SdkSelectTrigger
       data-slot="select-trigger"
       className={cn(
-        "flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 py-1.5 text-base text-foreground shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
+        "flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 py-1.5 text-base text-foreground shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
         className
       )}
       {...props}

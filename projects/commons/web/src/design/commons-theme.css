@@ -5,25 +5,26 @@
 .commons-theme {
   color-scheme: light;
   --radius: 0.5rem;
-  --background: var(--paper);
+  --background: var(--surface-canvas);
   --foreground: var(--ink);
-  --card: var(--paper-light);
+  --card: var(--surface-raised);
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: var(--moss-dark);
+  --primary: var(--moss-700);
   --primary-foreground: var(--paper-light);
-  --secondary: var(--clay-light);
+  --secondary: var(--paper);
   --secondary-foreground: var(--espresso);
-  --muted: #e2d5bc;
-  --muted-foreground: #635346;
-  --accent: #d8dec9;
-  --accent-foreground: #394535;
+  --muted: var(--paper);
+  --muted-foreground: var(--neutral-600);
+  --accent: var(--moss-100);
+  --accent-foreground: var(--moss-800);
   --destructive: #923b30;
+  --destructive-foreground: var(--paper-light);
   --border: var(--line);
-  --input: #8a765e;
-  --ring: #854729;
-  --chart-1: var(--moss);
+  --input: var(--neutral-500);
+  --ring: var(--moss-700);
+  --chart-1: var(--moss-500);
   --chart-2: var(--clay);
   --chart-3: var(--walnut);
   --chart-4: var(--blue-dusk);
@@ -36,9 +37,11 @@
   --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
-  --commons-primary-hover: #53624f;
+  --commons-primary-hover: var(--moss-600);
+  --commons-primary-active: var(--moss-800);
   --commons-heading: var(--espresso);
-  --commons-well: #eee3ce;
+  --commons-well: var(--surface-recessed);
+  --commons-track: var(--surface-track);
   --commons-paper-shadow: var(--paper-shadow);
   --commons-key-shadow: var(--key-shadow);
   --commons-key-pressed: var(--key-shadow-pressed);
@@ -49,37 +52,42 @@
   background: var(--background);
   color: var(--foreground);
   font-family: var(--sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
   min-height: 100vh;
 }
 
 .commons-theme[data-theme="dark"] {
   color-scheme: dark;
-  --background: var(--espresso);
+  --background: var(--neutral-900);
   --foreground: var(--paper-light);
-  --card: #372b25;
+  --card: var(--neutral-800);
   --card-foreground: var(--paper-light);
-  --popover: #372b25;
+  --popover: var(--card);
   --popover-foreground: var(--paper-light);
-  --muted: #43342c;
+  --muted: var(--neutral-700);
   --muted-foreground: #cbb9a2;
-  --primary: #b5c39f;
-  --primary-foreground: #292f24;
-  --secondary: #9d5c3b;
+  --primary: var(--moss-300);
+  --primary-foreground: var(--moss-900);
+  --secondary: var(--neutral-700);
   --secondary-foreground: var(--paper-light);
   --accent: #424d3c;
   --accent-foreground: #e1e8d3;
   --destructive: #f7a18e;
+  --destructive-foreground: var(--espresso);
   --border: rgb(242 234 219 / 24%);
   --input: #9c846f;
-  --ring: var(--butter);
+  --ring: var(--moss-300);
   --chart-1: var(--primary);
   --chart-2: var(--clay-light);
   --chart-3: #cca587;
   --chart-4: #a6bdc2;
   --chart-5: var(--butter);
-  --commons-primary-hover: #c8d2b8;
+  --commons-primary-hover: var(--moss-200);
+  --commons-primary-active: var(--moss-400);
   --commons-heading: var(--paper-light);
-  --commons-well: #2e231f;
+  --commons-well: var(--neutral-950);
+  --commons-track: #524037;
   --commons-paper-shadow: 0 12px 25px rgb(21 15 12 / 25%), 0 2px 3px rgb(21 15 12 / 25%);
   --commons-key-shadow: 0 3px 0 rgb(21 15 12 / 40%), inset 0 1px 0 rgb(255 242 216 / 26%);
   --commons-key-pressed: inset 2px 3px 5px rgb(21 15 12 / 25%);
@@ -91,32 +99,35 @@
 @media (prefers-color-scheme: dark) {
   .commons-theme:not([data-theme="light"]) {
     color-scheme: dark;
-    --background: var(--espresso);
+    --background: var(--neutral-900);
     --foreground: var(--paper-light);
-    --card: #372b25;
+    --card: var(--neutral-800);
     --card-foreground: var(--paper-light);
-    --popover: #372b25;
+    --popover: var(--card);
     --popover-foreground: var(--paper-light);
-    --muted: #43342c;
+    --muted: var(--neutral-700);
     --muted-foreground: #cbb9a2;
-    --primary: #b5c39f;
-    --primary-foreground: #292f24;
-    --secondary: #9d5c3b;
+    --primary: var(--moss-300);
+    --primary-foreground: var(--moss-900);
+    --secondary: var(--neutral-700);
     --secondary-foreground: var(--paper-light);
     --accent: #424d3c;
     --accent-foreground: #e1e8d3;
     --destructive: #f7a18e;
+    --destructive-foreground: var(--espresso);
     --border: rgb(242 234 219 / 24%);
     --input: #9c846f;
-    --ring: var(--butter);
+    --ring: var(--moss-300);
     --chart-1: var(--primary);
     --chart-2: var(--clay-light);
     --chart-3: #cca587;
     --chart-4: #a6bdc2;
     --chart-5: var(--butter);
-    --commons-primary-hover: #c8d2b8;
+    --commons-primary-hover: var(--moss-200);
+    --commons-primary-active: var(--moss-400);
     --commons-heading: var(--paper-light);
-    --commons-well: #2e231f;
+    --commons-well: var(--neutral-950);
+    --commons-track: #524037;
     --commons-paper-shadow: 0 12px 25px rgb(21 15 12 / 25%), 0 2px 3px rgb(21 15 12 / 25%);
     --commons-key-shadow: 0 3px 0 rgb(21 15 12 / 40%), inset 0 1px 0 rgb(255 242 216 / 26%);
     --commons-key-pressed: inset 2px 3px 5px rgb(21 15 12 / 25%);
@@ -129,6 +140,18 @@
 .commons-theme :where(h1, h2, h3, h4, [data-slot="card-title"], [data-slot="dialog-title"]) {
   color: var(--commons-heading);
   font-family: var(--serif);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-heading);
+  text-wrap: balance;
+}
+
+.commons-theme .commons-prose {
+  max-inline-size: var(--measure-prose);
+  text-wrap: pretty;
+}
+
+.commons-theme .commons-tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 .commons-theme :where(code, kbd) {
@@ -198,6 +221,10 @@
   .commons-theme [data-slot="button"][data-variant="default"]:not(:disabled, [aria-disabled="true"]):hover {
     background-color: var(--commons-primary-hover);
   }
+}
+
+.commons-theme [data-slot="button"][data-variant="default"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: var(--commons-primary-active);
 }
 
 @media (prefers-reduced-motion: reduce) {

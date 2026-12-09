@@ -316,8 +316,8 @@ export default function DesignIndex() {
             <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">
               Cozy Commons Design System
             </h1>
-            <p className="text-base leading-relaxed text-muted-foreground">
-              Tactile paper-and-ink Cozy Wabi styling layered on shadcn semantic tokens and{" "}
+            <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
+              Warm paper surfaces, espresso ink, and Moss controls use shadcn semantic tokens and{" "}
               <code className="text-sm text-foreground">@ui-sdk/react</code> behaviors—keyboard
               accessible for people and directly operable by browser agents via WebMCP.
             </p>
@@ -364,7 +364,7 @@ export default function DesignIndex() {
             <h2 id="components-title" className="text-3xl font-semibold tracking-tight">
               Components
             </h2>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
               Every control below is a shared primitive in{" "}
               <code className="text-xs text-foreground">projects/commons/web/src/components/ui/</code> backed by{" "}
               <code className="text-xs text-foreground">@ui-sdk/react</code>.
@@ -397,7 +397,7 @@ export default function DesignIndex() {
                 <div className="grid min-w-0 gap-6 md:grid-cols-[minmax(11rem,0.28fr)_minmax(0,0.72fr)]">
                   <div className="min-w-0 space-y-1.5">
                     <h3 className="text-xl font-semibold">{title}</h3>
-                    <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
+                    <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">{description}</p>
                   </div>
                   <Demo toaster={toaster} />
                 </div>
