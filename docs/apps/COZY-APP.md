@@ -81,11 +81,16 @@ Use [`projects/workout`](../../projects/workout/) as the template.
   - Worker & DO integration tests in Vitest + Miniflare (`tests/`), covering auth headers, viewer read-only enforcement, DO isolation, and rollback.
   - Browser regressions in Playwright (`frontend/tests/browser/`).
 
-### 2. Wire `infra/apps/edge` and DNS
+### 2. Declare the app and its Cloudflare route
 
-1. Add a Service Binding and exact route (`<slug>.cozycommons.dev/*`) to [`infra/apps/edge/wrangler.jsonc`](../../infra/apps/edge/wrangler.jsonc).
-2. Add the exact hostname→binding mapping in [`infra/apps/edge/src/index.ts`](../../infra/apps/edge/src/index.ts) and add coverage in [`infra/apps/edge/src/index.test.ts`](../../infra/apps/edge/src/index.test.ts).
-3. Register the app slug and visibility (`private` or `public`) in the `apps.cozycommons.dev` manager registry, and add a proxied DNS record for `<slug>.cozycommons.dev` in Cloudflare DNS.
+1. Add an entry to [`infra/apps/edge/apps.json`](../../infra/apps/edge/apps.json) with `slug`, `host` (`<slug>.cozycommons.dev`), `binding` (an uppercase Worker binding), `project_dir` (`projects/<slug>`), `owner` (the Commons user UUID), and `visibility`.
+2. In [`infra/apps/edge/wrangler.jsonc`](../../infra/apps/edge/wrangler.jsonc), add a service binding such as `{ "binding": "MY_APP", "service": "my-app" }` and a route such as `{ "pattern": "my-app.cozycommons.dev", "custom_domain": true }`. Cloudflare provisions DNS and TLS on deployment. Workout retains its existing zone route.
+
+| Visibility | Access |
+| --- | --- |
+| `contributors` | Owners and contributors |
+| `members` | Owners, contributors, and invited viewers |
+| `public` | Anonymous access |
 
 ### 3. Wire agent access (WebMCP + Remote MCP)
 
@@ -95,11 +100,11 @@ Use [`projects/workout`](../../projects/workout/) as the template.
   - Register the provider in [`projects/commons/backend/cc_mcp/registry.py`](../../projects/commons/backend/cc_mcp/registry.py), update the project inventory in [`projects/commons/backend/tests/test_commons_agent_tools.py`](../../projects/commons/backend/tests/test_commons_agent_tools.py), and add the exact hostname `<slug>.cozycommons.dev` to [`infra/api-egress/hosts.txt`](../../infra/api-egress/hosts.txt) and [`docs/api-egress.md`](../api-egress.md).
   - **Direct DO SQL (`POST /api/<slug>/sql`):** Only expose direct SQL on **1-DO-per-user** personal apps (gated strictly on `X-Commons-App-Caller: mcp`), with parameterized queries, row and byte caps (500 rows / 256 KiB), `transactionSync` rollback on error, write-mode defaulting to preview in MCP, and pre-write `storage.getCurrentBookmark()` PITR bookmarks. For **multi-user shared-resource** DOs (where correctness depends on membership, revisions, or receipts), expose domain commands instead of raw SQL writes. Reference: [`projects/workout/src/direct-sql.ts`](../../projects/workout/src/direct-sql.ts).
 
-### 4. Wire CI and auto-deploy
+### 4. Build and deploy
 
-1. Add the app's path triggers and job selection to [`scripts/ci-selection.py`](../../scripts/ci-selection.py) and [`scripts/test_ci_selection.py`](../../scripts/test_ci_selection.py).
-2. Add a PR CI job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (use `ubuntu-24.04` if running Playwright Chromium).
-3. Add the app's path filter, build/test step, and `npx wrangler deploy` step to [`.github/workflows/deploy-workers.yml`](../../.github/workflows/deploy-workers.yml) so every merge to `main` deploys automatically.
+1. In the app's `package.json`, provide `build:frontend` and `deploy:check`. The latter runs typecheck, app tests, and `npm run build:frontend`.
+2. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
+3. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. This flow needs no Cloudflare dashboard setup or VPS registration commands.
 
 ## Free-plan budgets and gotchas
 
@@ -110,4 +115,3 @@ Keep these limits in mind before choosing Workers Free:
 - **100,000 requests/day and 5 GB account SQLite storage:** Plentiful for personal and friend-group apps, but watch high-frequency WebSocket message rates (e.g., 60 msg/s multiplayer games) and unbounded log tables.
 - **One active Alarm slot per DO:** Calling `storage.setAlarm(ts)` overwrites any existing pending alarm on that DO. If one DO needs multiple schedules, store `next_run_at` rows in SQLite, set the alarm to `MIN(next_run_at)`, and reschedule inside `alarm()`.
 - **Public routes omit `X-Commons-App-User` today:** `cc-app-edge` currently forwards `X-Commons-App-Role: public` without a user UUID on public routes. Apps needing both anonymous public viewing and signed-in editing on the same host require extending `/api/internal/edge/authorize` with optional identity first.
-- **`Cozy Commons Apps Pilot` redeploys:** `projects/<slug>/**`, `infra/apps/edge/**`, and `projects/commons/backend/**` all auto-deploy on merge to `main`. If a change modifies `projects/commons/backend/app_runtime/` auth behavior on `apps.cozycommons.dev`, redeploy `Cozy Commons Apps Pilot` in Coolify after merge.

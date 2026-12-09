@@ -79,6 +79,28 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
         self.assertFalse(ci.select(["projects/commons/backend/bikes/wait.py"], TEST_FILES)["apps"])
 
+    def test_edge_manifest_selects_manager_and_edge_jobs(self):
+        plan = ci.select(["infra/apps/edge/apps.json"], TEST_FILES)
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps", "app-edge"])
+
+    def test_project_wrangler_config_selects_edge_parity(self):
+        plan = ci.select(["projects/workout/wrangler.jsonc"], TEST_FILES)
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["workout", "app-edge"])
+        plan = ci.select(["projects/chat/wrangler.jsonc"], TEST_FILES)
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["app-edge", "chat"])
+
+    def test_worker_deploy_checks_edge_parity_before_deploy(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/deploy-workers.yml").read_text()
+        steps = workflow.split("\n      - name: ")
+        parity = next(step for step in steps if step.startswith("Build and verify cc-app-edge Worker\n"))
+        self.assertIn("if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true'", parity)
+        self.assertIn("working-directory: infra/apps/edge", parity)
+        self.assertIn("npm run typecheck", parity)
+        self.assertIn("npm test", parity)
+        for name in ("Deploy Cozy App Workers", "Deploy cc-app-edge Worker"):
+            deploy = next(step for step in steps if step.startswith(name + "\n"))
+            self.assertLess(steps.index(parity), steps.index(deploy))
+
     def test_worker_and_client_paths_select_only_their_own_jobs(self):
         for path, job in [
             ("projects/workout/src/worker.ts", "workout"),

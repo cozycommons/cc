@@ -238,3 +238,13 @@ def test_scheduler_tick_interval(setup, monkeypatch, setting, seconds):
     stop.wait.side_effect = lambda _: event.set()
     backups.run(stop)
     stop.wait.assert_called_once_with(seconds)
+
+
+def test_scheduler_skips_edge_apps(setup):
+    backups, clock = setup
+    record = {"name": "workout", "status": "running", "runtime": "edge", "next_backup_at": clock[0]}
+    backups.store.put(record)
+    backups.tick()
+    assert backups.store.get("workout") == record
+    assert backups.list("workout") == []
+    assert backups.runtime.stops == []

@@ -4,19 +4,15 @@ on:
   push:
     branches: [main]
     paths:
-      - projects/workout/**
+      - projects/**
       - infra/apps/edge/**
       - .github/workflows/deploy-workers.yml
   workflow_dispatch:
     inputs:
       target:
-        description: Which Cloudflare Workers to deploy
-        type: choice
+        description: Target to deploy (all, edge, or a Cozy App slug)
+        type: string
         default: all
-        options:
-          - all
-          - workout
-          - edge
 
 permissions:
   contents: read
@@ -36,7 +32,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Determine Workers to deploy
         id: select
@@ -47,61 +43,100 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          workout=false
-          edge=false
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            if [ "$INPUT_TARGET" = "all" ] || [ "$INPUT_TARGET" = "workout" ]; then workout=true; fi
-            if [ "$INPUT_TARGET" = "all" ] || [ "$INPUT_TARGET" = "edge" ]; then edge=true; fi
-          else
-            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-              changed=$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")
-            else
-              changed=$(git diff-tree --no-commit-id --name-only -r "$HEAD_SHA")
-            fi
-            if printf '%s\n' "$changed" | grep -qE '^projects/workout/|^\.github/workflows/deploy-workers\.yml$'; then
-              workout=true
-            fi
-            if printf '%s\n' "$changed" | grep -qE '^infra/apps/edge/|^\.github/workflows/deploy-workers\.yml$'; then
-              edge=true
-            fi
-          fi
-          echo "workout=$workout" >> "$GITHUB_OUTPUT"
-          echo "edge=$edge" >> "$GITHUB_OUTPUT"
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          manifest_path = "infra/apps/edge/apps.json"
+          workflow_path = ".github/workflows/deploy-workers.yml"
+          apps = json.loads(Path(manifest_path).read_text())["apps"]
+          projects = {}
+          for app in apps:
+              slug = app["slug"]
+              directory = app["project_dir"]
+              if (not re.fullmatch(r"[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}", slug)
+                      or slug in projects or slug in {"all", "edge"}
+                      or directory != f"projects/{slug}"):
+                  raise SystemExit(f"Invalid deployment target: {slug!r}")
+              projects[slug] = directory
+
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              target = os.environ["INPUT_TARGET"] or "all"
+              if target not in {"all", "edge"} and target not in projects:
+                  raise SystemExit(f"Unknown deployment target: {target!r}")
+              selected = list(projects.values()) if target == "all" else (
+                  [] if target == "edge" else [projects[target]]
+              )
+              edge = target in {"all", "edge"}
+          else:
+              before, head = os.environ["BEFORE_SHA"], os.environ["HEAD_SHA"]
+              diff = subprocess.run(
+                  ["git", "diff", "--name-only", "--no-renames", "-z", before, head, "--"],
+                  capture_output=True,
+              )
+              changed = os.fsdecode(diff.stdout).split("\0")
+              deploy_all = diff.returncode != 0 or workflow_path in changed
+              new_slugs = set()
+              if not deploy_all and manifest_path in changed:
+                  exists = subprocess.run(
+                      ["git", "cat-file", "-e", f"{before}:{manifest_path}"],
+                      capture_output=True,
+                  ).returncode == 0
+                  previous = (
+                      json.loads(subprocess.check_output(["git", "show", f"{before}:{manifest_path}"]))["apps"]
+                      if exists else []
+                  )
+                  new_slugs = {app["slug"] for app in apps} - {app["slug"] for app in previous}
+              selected = [
+                  directory for slug, directory in projects.items()
+                  if deploy_all or slug in new_slugs or any(path.startswith(directory + "/") for path in changed)
+              ]
+              edge = deploy_all or any(path.startswith("infra/apps/edge/") for path in changed)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"projects={json.dumps(selected)}", file=output)
+              print(f"edge={str(edge).lower()}", file=output)
+          PYTHON
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true'
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            projects/workout/package-lock.json
-            infra/apps/edge/package-lock.json
-
-      - name: Build and verify workout Worker
-        if: steps.select.outputs.workout == 'true'
-        working-directory: projects/workout
-        run: |
-          npm ci --ignore-scripts
-          npm run typecheck
-          npx vitest run
-          node --test frontend/src/workout/sessionModel.test.js
-          npm run test:interactions
-          npm run build:frontend
-
-      - name: Deploy workout Worker
-        if: steps.select.outputs.workout == 'true'
-        working-directory: projects/workout
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy
 
       - name: Build and verify cc-app-edge Worker
-        if: steps.select.outputs.edge == 'true'
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true'
         working-directory: infra/apps/edge
         run: |
           npm ci --ignore-scripts
           npm run typecheck
           npm test
+
+      - name: Build and verify Cozy App Workers
+        if: steps.select.outputs.projects != '[]'
+        env:
+          PROJECTS: ${{ steps.select.outputs.projects }}
+        run: |
+          set -euo pipefail
+          directories=$(jq -r '.[]' <<< "$PROJECTS")
+          while IFS= read -r project_dir; do
+            (cd "$project_dir" && npm ci --ignore-scripts && npm run deploy:check)
+          done <<< "$directories"
+
+      - name: Deploy Cozy App Workers
+        if: steps.select.outputs.projects != '[]'
+        env:
+          PROJECTS: ${{ steps.select.outputs.projects }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          directories=$(jq -r '.[]' <<< "$PROJECTS")
+          while IFS= read -r project_dir; do
+            (cd "$project_dir" && npx wrangler deploy)
+          done <<< "$directories"
 
       - name: Deploy cc-app-edge Worker
         if: steps.select.outputs.edge == 'true'

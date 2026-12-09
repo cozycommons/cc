@@ -1,15 +1,16 @@
 import * as z from "zod/mini";
 
-const apps = new Map(Object.entries({
-  "workout.cozycommons.dev": { slug: "workout", binding: "WORKOUT" },
-} satisfies Record<string, { slug: string; binding: Uppercase<string> }>));
+import manifest from "../apps.json";
+import { parseManifest } from "./manifest";
 
-type AppBinding = NonNullable<ReturnType<typeof apps.get>>["binding"];
+const apps = new Map(parseManifest(manifest).map((app) => [app.host, app]));
+
 type Env = {
   APPS_MANAGER_URL: string;
   APPS_DOMAIN: string;
   APPS_EDGE_AUTH_SECRET: string;
-} & Record<AppBinding, Pick<Fetcher, "fetch">>;
+  [binding: string]: string | Pick<Fetcher, "fetch"> | undefined;
+};
 
 const edgeAuth = "X-Commons-Edge-Auth";
 const edgeHost = "X-Commons-Edge-Host";
@@ -217,7 +218,9 @@ export default {
           if (decision.caller === "mcp") headers.set("X-Commons-App-Caller", "mcp");
           if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
           const forwarded = new Request(request, { headers, redirect: "manual" });
-          const response = await env[app.binding].fetch(forwarded);
+          const service = env[app.binding];
+          if (!service || typeof service === "string") return unavailable();
+          const response = await service.fetch(forwarded);
           return appResponse(response, host, decision.public_route);
         }
       }

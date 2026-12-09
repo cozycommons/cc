@@ -14,7 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app_runtime.boat_client import BoatError
 from app_runtime.hosted_auth import SESSION
-from app_runtime.tests.test_hosted import OTHER, VIEWER, bearer, hosted
+from app_runtime.tests.test_hosted import OTHER, VIEWER, bearer, hosted, hosted_api
 
 
 def wait_history(client, request_id, status):
