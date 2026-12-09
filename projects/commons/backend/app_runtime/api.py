@@ -163,9 +163,9 @@ if runtime:
             store.put(old_job, "jobs")
 
 
-async def authorize_app_request(request, host):
+async def authorize_app_request(request, host, *, edge=False):
     current, published = route_for_host(store, host, settings) or (None, None)
-    if not current:
+    if not current or (current.get("runtime") == "edge") != edge:
         raise HTTPException(404, "App not available")
     who = None
     if not published["public"]:
@@ -185,8 +185,9 @@ async def authorize_app_request(request, host):
             who = _identify(request)
         # Re-read after the potentially slow upstream auth check.
         current, published = route_for_host(store, host, settings) or (None, None)
-        if (not current or not published["public"]
-                and not allowed(current, who, "viewer" if published.get("viewers") else "contributor")):
+        if not current or (current.get("runtime") == "edge") != edge:
+            raise HTTPException(404, "App not available")
+        if not published["public"] and not allowed(current, who, "viewer" if published.get("viewers") else "contributor"):
             raise HTTPException(403 if current and allowed(current, who) else 404, "App not available")
     return current, published, who
 
@@ -239,13 +240,14 @@ async def edge_authorize(browser: EdgeRequest):
             if not who:
                 raise HTTPException(401, "Sign in to Cozy Commons Apps")
             record, route = route_for_host(store, browser.host, settings) or (None, None)
-            if not record or not allowed(record, who, "viewer" if route.get("viewers") else "contributor"):
+            if (not record or record.get("runtime") != "edge"
+                    or not allowed(record, who, "viewer" if route.get("viewers") else "contributor")):
                 raise HTTPException(403, "App not available")
             if record["status"] == "maintenance":
                 raise HTTPException(503, "App is under maintenance")
             return {"action": "allow", "role": role_for(record, who), "user_id": who,
                     "public_route": False, "caller": "mcp"}
-        record, route, who = await authorize_app_request(browser.browser_request(), browser.host)
+        record, route, who = await authorize_app_request(browser.browser_request(), browser.host, edge=True)
     except HTTPException as exc:
         if exc.status_code == 303:
             return {"action": "redirect", "location": exc.headers["Location"]}
@@ -275,9 +277,9 @@ class AppHostIngress:
         found = route_for_host(store, host, settings)
         ws = scope["type"] == "websocket"
         request = WebSocket(scope, receive, send) if ws else Request(scope, receive)
-        if not found:
+        if not found or found[0].get("runtime") == "edge":
             local_health = (
-                scope.get("path") == "/health" and request.client
+                not found and scope.get("path") == "/health" and request.client
                 and request.client.host in {"127.0.0.1", "::1"}
             )
             local_portal = not settings.hosted and (

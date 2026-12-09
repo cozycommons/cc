@@ -107,7 +107,7 @@ jobs:
           node-version: 24
 
       - name: Build and verify cc-app-edge Worker
-        if: steps.select.outputs.edge == 'true'
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true'
         working-directory: infra/apps/edge
         run: |
           npm ci --ignore-scripts

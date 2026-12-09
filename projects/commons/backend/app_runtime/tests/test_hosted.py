@@ -1,6 +1,8 @@
 import importlib
 import json
+import sqlite3
 import sys
+from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from uuid import UUID
 
@@ -583,6 +585,8 @@ def edge(hosted, monkeypatch):
     settings = Settings.load()
     monkeypatch.setattr(api, 'settings', settings)
     monkeypatch.setattr(api.hosted_auth, 'settings', settings)
+    record = api.store.get("trip")
+    api.store.put({**record, "runtime": "edge"})
     return c, api
 
 
@@ -681,7 +685,7 @@ def test_edge_relay_requires_trusted_app_host(edge):
     trusted = {**headers, 'X-Commons-Edge-Auth': EDGE_SECRET}
     for bad_host in ('unknown.example.test', 'apps.example.test', 'trip.example.test:443'):
         assert c.get('/_commons/login', headers={**trusted, 'X-Commons-Edge-Host': bad_host}).status_code == 400
-    assert c.get('/_commons/login', headers={**trusted, 'Host': TRIP_HOST}).status_code == 400
+    assert c.get('/_commons/login', headers={**trusted, 'Host': TRIP_HOST}).status_code == 404
     duplicate = [*trusted.items(), ('X-Commons-Edge-Host', TRIP_HOST)]
     assert c.get('/_commons/login', headers=duplicate).status_code == 400
 
@@ -787,6 +791,13 @@ def test_edge_mcp_rechecks_route_policy_and_marks_only_the_verified_caller(edge)
     api.store.put(record)
     assert edge_check(c, **credentials).status_code == 503
 
+def edge_entry(slug="trip", visibility="members"):
+    return {
+        "slug": slug, "host": f"{slug}.cozycommons.dev", "binding": slug.upper().replace("-", "_"),
+        "project_dir": f"projects/{slug}", "owner": OWNER, "visibility": visibility,
+    }
+
+
 def write_edge_manifest(path, *entries):
     path.write_text(json.dumps({"apps": entries}))
     return path
@@ -803,9 +814,7 @@ def configure_edge_manifest(api, monkeypatch, path):
 @pytest.mark.parametrize("visibility", ["contributors", "members", "public"])
 def test_edge_manifest_registers_and_authorizes(hosted_api, tmp_path, monkeypatch, visibility):
     api = hosted_api
-    path = write_edge_manifest(tmp_path / "manifest.json", {
-        "slug": "trip", "owner": OWNER, "visibility": visibility,
-    })
+    path = write_edge_manifest(tmp_path / "manifest.json", edge_entry(visibility=visibility))
     configure_edge_manifest(api, monkeypatch, path)
     with TestClient(api.app, base_url="https://apps.example.test") as c:
         record = api.store.get("trip")
@@ -829,39 +838,48 @@ def test_edge_manifest_registers_and_authorizes(hosted_api, tmp_path, monkeypatc
             }
 
 
-def test_edge_manifest_updates_existing_app_with_steward(hosted_api, tmp_path, monkeypatch):
+@pytest.mark.parametrize("runtime", [None, "edge"])
+def test_edge_manifest_updates_existing_app_with_steward(hosted_api, tmp_path, monkeypatch, runtime):
     api = hosted_api
     assert api.steward is not None
-    api.store.put({
-        "name": "trip", "owner": OWNER, "runtime": "edge", "status": "maintenance",
+    existing = {
+        "name": "workout", "owner": OWNER, "status": "maintenance",
         "members": {VIEWER: "viewer", OTHER: "contributor"},
         "routes": {"default": {"port": 443, "public": True, "viewers": True}},
         "created_at": 123,
-    })
-    path = write_edge_manifest(tmp_path / "manifest.json", {
-        "slug": "trip", "owner": OWNER, "visibility": "members",
-    })
+    }
+    if runtime is not None:
+        existing["runtime"] = runtime
+    api.store.put(existing)
+    path = write_edge_manifest(tmp_path / "manifest.json", edge_entry("workout"))
     configure_edge_manifest(api, monkeypatch, path)
     with TestClient(api.app, base_url="https://apps.example.test") as c:
-        record = api.store.get("trip")
+        record = api.store.get("workout")
+        assert record["runtime"] == "edge"
         assert "sandbox_id" not in record
         assert record["members"] == {OWNER: "owner", VIEWER: "viewer", OTHER: "contributor"}
         assert record["routes"]["default"] == {"port": 443, "public": False, "viewers": True}
         assert record["status"] == "running"
         assert record["created_at"] == 123
-        assert c.get("/api/apps/trip/status", headers=bearer()).json()["status"] == "running"
-        assert edge_check(c).json()["action"] == "redirect"
-        session = api.hosted_auth.new_session(TRIP_HOST, "viewer-token")
-        assert edge_check(c, cookie=f"{SESSION}={session}").json() == {
+        assert c.get("/api/apps/workout/status", headers=bearer()).json()["status"] == "running"
+        host = "workout.example.test"
+        assert edge_check(c, host=host).json()["action"] == "redirect"
+        session = api.hosted_auth.new_session(host, "viewer-token")
+        assert edge_check(c, host=host, cookie=f"{SESSION}={session}").json() == {
             "action": "allow", "role": "viewer", "user_id": VIEWER, "public_route": False,
         }
         reconcile_edge_apps(api.store, path)
-        assert api.store.get("trip") == record
+        assert api.store.get("workout") == record
 
 
 @pytest.mark.parametrize("entry", [
     None,
     {"slug": "apps"},
+    {"slug": "cc-app-edge"},
+    {"host": "INVALID.cozycommons.dev"},
+    {"binding": "invalid"},
+    {"binding": "TRIP"},
+    {"project_dir": "projects/other"},
     {"slug": "Not-A-Slug"},
     {"owner": "not-a-uuid"},
     {"visibility": "private"},
@@ -870,8 +888,8 @@ def test_edge_manifest_updates_existing_app_with_steward(hosted_api, tmp_path, m
 ])
 def test_edge_manifest_validates_all_entries_before_writing(tmp_path, entry):
     store = Store(tmp_path / "registry.sqlite3")
-    valid = {"slug": "trip", "owner": OWNER, "visibility": "members"}
-    invalid = {**valid, "slug": "invalid", **entry} if entry is not None else None
+    valid = edge_entry()
+    invalid = {**edge_entry(entry.get("slug", "invalid")), **entry} if entry is not None else None
     manifest = write_edge_manifest(tmp_path / "manifest.json", valid, invalid)
     with pytest.raises(ValueError, match="Invalid edge app manifest entry at index 1"):
         reconcile_edge_apps(store, manifest)
@@ -885,3 +903,83 @@ def test_invalid_edge_manifest_prevents_hosted_startup(hosted_api, tmp_path, mon
         with TestClient(hosted_api.app, base_url="https://apps.example.test"):
             pytest.fail("Started with an invalid manifest")
     assert hosted_api.store.all() == []
+
+
+
+@pytest.mark.parametrize(("overrides", "error"), [
+    ({"runtime": "boat"}, "Refusing to convert"),
+    ({"runtime": "docker"}, "Refusing to convert"),
+    ({"sandbox_id": "sandbox"}, "Refusing to convert"),
+    ({"allocation_key": "allocation"}, "Refusing to convert"),
+    ({"routes": {"default": {"port": 3000}}}, "Refusing to convert"),
+    ({"runtime": "edge", "owner": OTHER}, "Conflicting owner"),
+    ({"runtime": "edge", "members": {OWNER: "owner", OTHER: "owner"}}, "Conflicting owner"),
+    ({"owner": None, "members": {OTHER: "owner"}}, "Conflicting owner"),
+])
+def test_edge_registry_collision_leaves_all_records_unchanged(tmp_path, overrides, error):
+    store = Store(tmp_path / "registry.sqlite3")
+    existing = {
+        "name": "workout", "owner": OWNER, "members": {OWNER: "owner"},
+        "routes": {"default": {"port": 443}}, **overrides,
+    }
+    store.put(existing)
+    manifest = write_edge_manifest(tmp_path / "manifest.json", edge_entry(), edge_entry("workout"))
+    with pytest.raises(ValueError, match=error):
+        reconcile_edge_apps(store, manifest)
+    assert store.all() == [existing]
+
+
+def test_edge_registry_write_failure_rolls_back_batch(tmp_path):
+    store = Store(tmp_path / "registry.sqlite3")
+    store.db.execute("""
+        CREATE TRIGGER reject_workout BEFORE INSERT ON apps WHEN NEW.name = 'workout'
+        BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+    """)
+    manifest = write_edge_manifest(tmp_path / "manifest.json", edge_entry(), edge_entry("workout"))
+    with pytest.raises(sqlite3.IntegrityError, match="test write failure"):
+        reconcile_edge_apps(store, manifest)
+    assert store.all() == []
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_hosted_startup_requires_readable_default_manifest(hosted_api, monkeypatch, error):
+    monkeypatch.delenv("APPS_EDGE_MANIFEST")
+    settings = Settings.load()
+    assert settings.edge_manifest == Path("/app/edge_apps.json")
+    monkeypatch.setattr(hosted_api, "settings", settings)
+
+    def fail_read(path):
+        assert path == settings.edge_manifest
+        raise error(path)
+
+    monkeypatch.setattr(Path, "read_text", fail_read)
+    with pytest.raises(error):
+        with TestClient(hosted_api.app, base_url="https://apps.example.test"):
+            pytest.fail("Started without a readable manifest")
+
+
+def test_edge_app_uses_only_edge_ingress_and_is_preserved_in_registry_export(edge):
+    c, api = edge
+    assert TRIP_HOST not in proxy_config(api.store.all(), api.settings)
+    record = api.store.get("trip")
+    record["routes"]["default"]["port"] = 443
+    api.store.put(record)
+    session = api.hosted_auth.new_session(TRIP_HOST, "owner-token")
+    headers = {"Cookie": f"{SESSION}={session}"}
+    for path in ("/dashboard", "/_commons/login"):
+        assert c.get(f"https://{TRIP_HOST}{path}", headers=headers).status_code == 404
+    assert c.get("/_commons/login", headers={
+        "X-Commons-Edge-Auth": EDGE_SECRET, "X-Commons-Edge-Host": TRIP_HOST,
+    }).status_code == 307
+    assert edge_check(c, cookie=headers["Cookie"]).json()["action"] == "allow"
+    exported, = api.store.backup_registry("today")["apps"]
+    assert exported["runtime"] == "edge"
+    assert exported["routes"]["default"] == record["routes"]["default"]
+
+
+def test_edge_authorize_rejects_boat_routes(edge):
+    c, api = edge
+    record = api.store.get("trip")
+    api.store.put({**record, "runtime": "boat"})
+    assert edge_check(c).json()["status"] == 403
+    assert edge_check(c, apps_caller=CALLER, authorization="Bearer owner-token").json()["status"] == 403

@@ -321,19 +321,77 @@ function readWrangler(url: URL) {
   return config;
 }
 
-it("matches every declared Cozy App to its private Worker, service binding and edge route", () => {
+
+function expectEdgeParity(apps: ReturnType<typeof parseManifest>, config: unknown) {
+  expect(config).toMatchObject({
+    workers_dev: false,
+    preview_urls: false,
+    services: expect.arrayContaining(apps.map((app) => ({ binding: app.binding, service: app.slug }))),
+    routes: expect.arrayContaining(apps.map((app) =>
+      expect.toSatisfy((route: { pattern: string; custom_domain?: boolean; zone_name?: string } | null) =>
+        (route?.pattern === app.host && route.custom_domain === true) ||
+        (route?.pattern === `${app.host}/*` && route.zone_name === "cozycommons.dev" && route.custom_domain !== true)
+      ),
+    )),
+  });
+  expect(config).toHaveProperty("services.length", apps.length);
+  expect(config).toHaveProperty("routes.length", apps.length);
+}
+
+function expectPrivateWorker(slug: string, config: unknown) {
+  expect(config).toMatchObject({ name: slug, workers_dev: false, preview_urls: false });
+  expect(config).not.toHaveProperty("route");
+  expect(config).not.toHaveProperty("routes");
+}
+
+it("matches the declared Cozy Apps, private Workers, service bindings and edge routes", () => {
   const manifest: unknown = JSON.parse(readFileSync(new URL("../apps.json", import.meta.url), "utf8"));
   const apps = parseManifest(manifest);
-  const edge = readWrangler(new URL("../wrangler.jsonc", import.meta.url));
+  expectEdgeParity(apps, readWrangler(new URL("../wrangler.jsonc", import.meta.url)));
   for (const app of apps) {
-    expect(edge.services).toContainEqual({ binding: app.binding, service: app.slug });
-    expect(edge.routes).toEqual(expect.arrayContaining([
-      expect.toSatisfy((route: { pattern: string; custom_domain?: boolean; zone_name?: string }) =>
-        (route.pattern === app.host && route.custom_domain === true) ||
-        (route.pattern === `${app.host}/*` && route.zone_name === "cozycommons.dev")
-      ),
-    ]));
-    expect(readWrangler(new URL(`../../../../${app.project_dir}/wrangler.jsonc`, import.meta.url)))
-      .toMatchObject({ name: app.slug, workers_dev: false, preview_urls: false });
+    expectPrivateWorker(app.slug, readWrangler(new URL(`../../../../${app.project_dir}/wrangler.jsonc`, import.meta.url)));
   }
+});
+
+const workout = {
+  slug: "workout", host, binding: "WORKOUT", project_dir: "projects/workout",
+  owner: user, visibility: "members",
+};
+
+it.each(["route", "routes"])("rejects a private Worker with %s", (key) => {
+  expect(() => expectPrivateWorker("workout", {
+    name: "workout", workers_dev: false, preview_urls: false, [key]: [],
+  })).toThrow();
+});
+
+it.each([
+  { services: [{ binding: "STALE", service: "stale" }] },
+  { routes: [{ pattern: "stale.cozycommons.dev", custom_domain: true }] },
+])("rejects stale edge configuration %j", (stale) => {
+  expect(() => expectEdgeParity(parseManifest({ apps: [workout] }), {
+    workers_dev: false,
+    preview_urls: false,
+    services: [{ binding: "WORKOUT", service: "workout" }, ...(stale.services ?? [])],
+    routes: [{ pattern: host, custom_domain: true }, ...(stale.routes ?? [])],
+  })).toThrow();
+});
+
+it.each(["cc-app-edge", "api", "www", "chat", "admin", "apps"])("rejects reserved slug %s", (slug) => {
+  expect(() => parseManifest({ apps: [{
+    ...workout, slug, host: `${slug}.cozycommons.dev`, project_dir: `projects/${slug}`,
+  }] })).toThrow(/Reserved Cozy App slug/);
+});
+
+it.each([
+  { slug: "bad--slug" }, { host: "WORKOUT.cozycommons.dev" }, { project_dir: "projects/other" },
+  { binding: "workout" }, { owner: "invalid" }, { visibility: "private" },
+])("rejects invalid manifest fields %j", (invalid) => {
+  expect(() => parseManifest({ apps: [{ ...workout, ...invalid }] })).toThrow();
+});
+
+it("rejects duplicate slugs, hosts and bindings", () => {
+  expect(() => parseManifest({ apps: [workout, workout] })).toThrow(/Duplicate Cozy App slug/);
+  expect(() => parseManifest({ apps: [workout, {
+    ...workout, slug: "second", host: "second.cozycommons.dev", project_dir: "projects/second",
+  }] })).toThrow(/Duplicate Cozy App binding/);
 });

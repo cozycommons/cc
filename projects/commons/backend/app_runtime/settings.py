@@ -31,7 +31,7 @@ class Settings:
         edge_manifest = None
         if configured_manifest:
             edge_manifest = Path(configured_manifest)
-        elif configured_manifest is None and default_manifest.exists():
+        elif configured_manifest is None and (mode == "hosted" or default_manifest.exists()):
             edge_manifest = default_manifest
         if mode == 'local':
             return cls(runtime=runtime, edge_manifest=edge_manifest)

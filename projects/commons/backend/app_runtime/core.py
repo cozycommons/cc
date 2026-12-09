@@ -129,6 +129,14 @@ class Store:
                 (record[key], json.dumps(record)),
             )
             self.db.commit()
+
+    def put_apps(self, records):
+        with self.lock, self.db:
+            self.db.executemany(
+                "INSERT OR REPLACE INTO apps VALUES (?,?)",
+                ((record["name"], json.dumps(record)) for record in records),
+            )
+
     def backup_registry(self, created):
         """Return a consistent, allow-listed registry export without secrets or job data."""
         with self.lock:
@@ -147,13 +155,14 @@ class Store:
                     if isinstance(user, str) and role in ROLES
                 }
                 owners = [user for user, role in members.items() if role == "owner"]
+                edge = record.get("runtime") == "edge"
                 routes = {}
                 for service, route in record.get("routes", {}).items():
                     service_name(service)
                     port = route.get("port")
                     if (
                         type(port) is int
-                        and 1024 <= port <= 65535
+                        and (1024 <= port <= 65535 or (edge and service == "default" and port == 443))
                         and type(route.get("public")) is bool
                         and type(route.get("viewers", False)) is bool
                     ):
@@ -168,6 +177,7 @@ class Store:
                         "owner": owners[0] if len(owners) == 1 else None,
                         "members": members,
                         "routes": routes,
+                        **({"runtime": "edge"} if edge else {}),
                     }
                 )
             except (KeyError, TypeError, ValueError, AttributeError):
@@ -203,6 +213,7 @@ CAPABILITY_ROUTE = [
 
 
 def proxy_config(records, settings=None):
+    records = (record for record in records if record.get("runtime") != "edge")
     if settings and (settings.hosted or settings.runtime != "docker"):
         return hosted_proxy_config(records, settings)
     lines = [

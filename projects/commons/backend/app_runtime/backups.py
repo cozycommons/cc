@@ -133,6 +133,8 @@ class Backups:
                 break
             with self.store.app_lock(entry["name"]):
                 record = self.store.get(entry["name"])
+                if record is None or record.get("runtime") == "edge":
+                    continue
                 try:
                     if "db_password" in record:
                         record["backup_error"] = "Legacy managed database requires migration to sandbox storage; old backups retained"
