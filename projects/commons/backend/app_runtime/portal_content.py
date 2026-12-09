@@ -1,163 +1,123 @@
-"""Public onboarding content for the Cozy Commons Apps portal."""
+"""Public onboarding content for the Cozy Apps portal."""
+
+from html import escape
 
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, PlainTextResponse
+
+from .portal import page
 
 router = APIRouter()
 
 MCP_ENDPOINT = "https://api.cozycommons.dev/mcp"
 OAUTH_METADATA = "https://api.cozycommons.dev/.well-known/oauth-authorization-server"
 RESOURCE_METADATA = "https://api.cozycommons.dev/.well-known/oauth-protected-resource/mcp"
+TRANSPORT = "Use Streamable HTTP and OAuth with PKCE and dynamic client registration."
 
-AGENT_SETUP = f"""Cozy Commons agent setup
+STEPS = (
+    "Add the endpoint to your MCP client and choose OAuth. Ask before changing persistent client settings.",
+    "In the browser, sign in to Cozy Commons with Google and review and approve the requested permissions.",
+    'Call `list_projects`, then `enable_project("workout")` if Workout is off. Start with `workout_overview`.',
+)
+PERMISSIONS = (
+    "`commons:read` allows reading data you can access. `commons:edit` allows tools to make changes.",
+    "Workout keeps each Commons user's data in a separate SQLite Durable Object. Tools operate within the signed-in user's access.",
+    "Preview changes where supported and ask for confirmation before committing writes. Keep passwords, sign-in codes, tokens, and client secrets out of agent chat.",
+)
+CLIENTS = (
+    ("Claude web/Desktop", "Open Customize → Connectors → Add custom connector. Add the endpoint with OAuth."),
+    (
+        "Claude Code",
+        f"Run `claude mcp add --transport http cozy-commons {MCP_ENDPOINT}`. "
+        "In Claude Code run `/mcp`, select cozy-commons, and choose Authenticate.",
+    ),
+    (
+        "Codex CLI",
+        f"Run `codex mcp add cozy-commons --url {MCP_ENDPOINT}`, then `codex mcp login cozy-commons`.",
+    ),
+    ("Codex desktop", "In Settings → MCP servers, add the endpoint and choose Authenticate."),
+    ("ChatGPT web", "Use a workspace with custom MCP servers enabled. Add the endpoint with OAuth and install it."),
+)
+METADATA = (
+    ("OAuth server metadata", OAUTH_METADATA),
+    ("Protected resource metadata", RESOURCE_METADATA),
+)
 
-MCP endpoint: {MCP_ENDPOINT}
-Transport: Streamable HTTP
-Authentication: OAuth authorization code with PKCE and dynamic client registration
-OAuth server metadata: {OAUTH_METADATA}
-Protected resource metadata: {RESOURCE_METADATA}
 
-If you can configure this user's MCP client, add the endpoint with OAuth and ask
-before changing persistent client settings. Otherwise, show the matching manual
-steps below. The user must complete browser sign-in and approve consent; never
-request or enter their credentials.
+def text_setup():
+    lines = [
+        f"MCP endpoint: {MCP_ENDPOINT}",
+        TRANSPORT,
+        *(f"{label}: {url}" for label, url in METADATA),
+        "",
+        "Connection steps",
+        *(f"{i}. {step}" for i, step in enumerate(STEPS, start=1)),
+        "",
+        "Permissions and data",
+        *PERMISSIONS,
+        "",
+        "Client setup",
+        *(f"- {client}: {instructions}" for client, instructions in CLIENTS),
+    ]
+    return "\n".join(lines).replace("`", "") + "\n"
 
-Permissions:
-- commons:read allows reading data the signed-in user can access.
-- commons:edit allows tools to make changes.
 
-Client setup:
-- Claude web/Desktop: Customize → Connectors → Add custom connector. Paste the
-  endpoint and authorize with OAuth. Team and Enterprise may require an owner to
-  add it first; users connect individually.
-  https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
-- Claude Code: claude mcp add --transport http cozy-commons {MCP_ENDPOINT}
-  Start Claude Code, run /mcp, select cozy-commons, and choose Authenticate.
-  Sign in in the browser and review and approve the requested permissions.
-  https://code.claude.com/docs/en/mcp
-- Codex CLI: codex mcp add cozy-commons --url {MCP_ENDPOINT}
-  Then run codex mcp login cozy-commons. Sign in in the browser and review and
-  approve the requested permissions.
-  https://developers.openai.com/codex/extend/mcp
-- ChatGPT web: On Business, Enterprise, or Edu, use Plugins → Add custom MCP
-  server, configure OAuth, review the warning, create the plugin, and install it.
-  Workspace permissions may require an administrator. Developer Mode is not
-  required in the current Plugins flow.
-  https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
-  ChatGPT's persistent OAuth renewal compatibility is not confirmed yet.
-- Codex desktop: Settings → MCP servers → Add server. Save and restart, then
-  choose Authenticate for OAuth.
-  https://developers.openai.com/codex/extend/mcp
-
-Never share passwords, sign-in codes, access tokens, or client secrets in agent
-chat. Add only the official endpoint above.
-"""
-
-LLMS = f"""# Cozy Commons Apps
-
-Public agent onboarding:
-- https://apps.cozycommons.dev/connect
-- Plain-text setup: https://apps.cozycommons.dev/agent-setup.txt
-
-MCP endpoint: {MCP_ENDPOINT}
-Transport: Streamable HTTP
-OAuth server metadata: {OAUTH_METADATA}
-Protected resource metadata: {RESOURCE_METADATA}
-"""
+def inline_code(text):
+    parts = [escape(part, quote=False) for part in text.split("`")]
+    return "".join(part if i % 2 == 0 else f"<code>{part}</code>" for i, part in enumerate(parts))
 
 
 def landing_page() -> str:
-    return """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Cozy Commons Apps sign-in and agent setup">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="alternate" type="text/plain" href="/llms.txt">
-  <title>Apps · Cozy Commons</title>
-  <style>
-    body { margin: 0; background: #f7f6f1; color: #292b26; font: 16px/1.6 system-ui, sans-serif; }
-    main { box-sizing: border-box; max-width: 680px; margin: 64px auto; padding: 0 24px; }
-    h1 { margin: 0 0 24px; font-size: 32px; line-height: 1.2; }
-    nav { display: flex; flex-wrap: wrap; gap: 20px; }
-    a { color: #375c49; text-underline-offset: 3px; }
-    @media (max-width: 640px) { main { margin-top: 40px; } }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>Cozy Commons Apps</h1>
-    <nav aria-label="Apps">
-      <a href="/connect">Connect an agent</a>
-      <a href="/_commons/login">Sign in with Google</a>
-    </nav>
-  </main>
-</body>
-</html>"""
+    return page("Cozy Apps", """
+    <section class="card">
+      <h2>Sign in to your apps</h2>
+      <p>Cozy Apps run on Cloudflare Workers with SQLite Durable Objects and use Cozy Commons sign-in.</p>
+      <div class="cluster actions">
+        <a class="button" href="/_commons/login">Sign in with Google</a>
+        <a class="button secondary" href="/connect">Connect an agent</a>
+      </div>
+    </section>
+    """)
 
 
 @router.get("/connect", response_class=HTMLResponse)
 def connect_page():
-    return """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Connect an agent to Cozy Commons Apps">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="alternate" type="text/plain" href="/llms.txt">
-  <title>Connect an agent · Cozy Commons Apps</title>
-  <style>
-    body { margin: 0; background: #f7f6f1; color: #292b26; font: 15px/1.6 system-ui, sans-serif; }
-    main { box-sizing: border-box; max-width: 760px; margin: 48px auto; padding: 0 24px; }
-    h1 { margin: 0 0 24px; font-size: 32px; line-height: 1.2; }
-    h2 { margin: 0 0 8px; font-size: 18px; }
-    section { padding: 24px 0; border-top: 1px solid #d9d6ce; }
-    p { margin: 10px 0; }
-    code { overflow-wrap: anywhere; }
-    a { color: #375c49; text-underline-offset: 3px; }
-    ul { padding-left: 22px; }
-    li { margin: 14px 0; }
-    @media (max-width: 640px) { main { margin-top: 32px; } }
-  </style>
-</head>
-<body>
-  <main>
-    <p><a href="/">Apps</a></p>
-    <h1>Connect an agent</h1>
-    <section>
-      <h2>MCP endpoint</h2>
-      <p><code>https://api.cozycommons.dev/mcp</code></p>
-      <p>Use a remote MCP client that supports Streamable HTTP and OAuth.</p>
-    </section>
-    <section>
-      <h2>Client setup</h2>
-      <ul>
-        <li>Claude web/Desktop: Customize → Connectors → Add custom connector. Paste the URL and authorize with OAuth. Team and Enterprise may require an owner to add it first. <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Claude guide</a></li>
-        <li>Claude Code: run <code>claude mcp add --transport http cozy-commons https://api.cozycommons.dev/mcp</code>, then start Claude Code and run <code>/mcp</code>. Select <code>cozy-commons</code>, choose Authenticate, then sign in and review the requested permissions in your browser. <a href="https://code.claude.com/docs/en/mcp">Claude Code guide</a></li>
-        <li>Codex CLI: run <code>codex mcp add cozy-commons --url https://api.cozycommons.dev/mcp</code>, then <code>codex mcp login cozy-commons</code>. Sign in and review the requested permissions in your browser. <a href="https://developers.openai.com/codex/extend/mcp">Codex guide</a></li>
-        <li>Codex desktop: Settings → MCP servers → Add server. Save and restart, then choose Authenticate. Sign in and review the requested permissions in your browser. <a href="https://developers.openai.com/codex/extend/mcp">Codex guide</a></li>
-        <li>ChatGPT web: On Business, Enterprise, or Edu, use Plugins → Add custom MCP server, choose OAuth, review the warning, create the plugin, and install it. Workspace permissions may require an administrator; Developer Mode is not required in the current Plugins flow. Persistent OAuth renewal compatibility is not confirmed yet. <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt">ChatGPT guide</a></li>
-      </ul>
-      <p>Other clients need Streamable HTTP and OAuth with PKCE and dynamic client registration. <a href="/agent-setup.txt">Plain-text setup guide</a></p>
-    </section>
-    <section>
-      <h2>Sign in and consent</h2>
-      <p>When your client opens a browser, sign in to Cozy Commons with Google if prompted. Review the application name and requested permissions on the Cozy Commons consent page. Allow only if you trust the agent and agree to the access; otherwise deny.</p>
-      <p><code>commons:read</code> allows reading data you can access. <code>commons:edit</code> allows tools to make changes.</p>
-      <p>Never share passwords, sign-in codes, access tokens, or client secrets in agent chat. Add only the official endpoint above.</p>
-    </section>
-  </main>
-</body>
-</html>"""
+    steps = "".join(f"<li>{inline_code(step)}</li>" for step in STEPS)
+    permissions = "".join(f"<p>{inline_code(paragraph)}</p>" for paragraph in PERMISSIONS)
+    clients = "".join(f"<li><strong>{client}</strong> {inline_code(instructions)}</li>"
+                      for client, instructions in CLIENTS)
+    metadata = "".join(f'<li><a href="{url}">{label}</a></li>' for label, url in METADATA)
+    return page("Connect an agent", f"""
+    <div class="stack">
+      <section class="card">
+        <h2>MCP endpoint</h2>
+        <p class="endpoint"><code><a href="{MCP_ENDPOINT}">{MCP_ENDPOINT}</a></code></p>
+        <p>{TRANSPORT}</p>
+        <ol class="steps">{steps}</ol>
+      </section>
+      <section class="card">
+        <h2>Permissions and data</h2>
+        {permissions}
+      </section>
+      <section class="card">
+        <h2>Client setup</h2>
+        <ul class="steps">{clients}</ul>
+        <ul class="steps">{metadata}<li><a href="/agent-setup.txt">Plain-text setup guide</a></li></ul>
+      </section>
+    </div>
+    """, nav='<nav aria-label="Apps"><a href="/">Cozy Apps</a></nav>')
 
 
 @router.get("/agent-setup.txt", response_class=PlainTextResponse)
 def agent_setup():
-    return PlainTextResponse(AGENT_SETUP)
+    return "Cozy Apps agent setup\n\n" + text_setup()
 
 
 @router.get("/llms.txt", response_class=PlainTextResponse)
 def llms():
-    return PlainTextResponse(LLMS)
+    return (
+        "# Cozy Apps\n\n"
+        "Browser setup: https://apps.cozycommons.dev/connect\n"
+        "Plain-text setup: https://apps.cozycommons.dev/agent-setup.txt\n\n"
+        + text_setup()
+    )

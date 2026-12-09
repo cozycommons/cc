@@ -4,6 +4,7 @@ from xml.etree import ElementTree
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app_runtime.portal import dashboard
 from app_runtime.portal_assets import FAVICON, router
 
 
@@ -27,3 +28,18 @@ def test_portal_favicon_is_public_and_has_svg_content_type():
         assert head.status_code == 200
         assert head.headers["content-type"] == "image/svg+xml"
         assert head.content == b""
+
+
+def test_dashboard_uses_canonical_favicon_and_escapes_legacy_labels():
+    html = dashboard([{
+        "name": "workout",
+        "status": "<script>",
+        "role": "owner",
+        "members": {"alice": "owner"},
+        "routes": {"default": {"url": "https://workout.cozycommons.dev"}},
+    }], "csrf-token", "alice")
+    assert 'href="/favicon.svg"' in html
+    assert '<script>' not in html and '&lt;script&gt;' in html
+    assert 'href="https://workout.cozycommons.dev"' in html
+    assert 'action="/apps/workout/members"' in html
+    assert 'action="/apps/workout/routes"' in html

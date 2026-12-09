@@ -69,12 +69,17 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(plan["frontend-tests"] and plan["chat"])
         self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
 
-    def test_apps_runtime_paths_select_the_docker_suite(self):
-        for path in ["infra/apps/runtime/commons.py", "infra/apps/runtime/AGENTS.md", "infra/apps/hosted/compose.yaml", "scripts/apps-dev.sh"]:
+    def test_apps_control_plane_paths_select_the_apps_job(self):
+        for path in [
+            "infra/apps/Dockerfile",
+            "infra/apps/hosted/Caddyfile",
+            "infra/apps/hosted/compose.yaml",
+            "projects/commons/backend/app_runtime/api.py",
+        ]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps"])
-        plan = ci.select(["projects/commons/backend/app_runtime/api.py"], TEST_FILES)
+        plan = ci.select(["projects/commons/backend/request_validation.py"], TEST_FILES)
         self.assertTrue(plan["apps"] and plan["backend-tests"])
         self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
         self.assertFalse(ci.select(["projects/commons/backend/bikes/wait.py"], TEST_FILES)["apps"])
@@ -287,7 +292,7 @@ class SelectionTests(unittest.TestCase):
         ])
 
     def test_workout_mcp_changes_run_mcp_tests(self):
-        for path in ["workout_mcp/agent_tools.py", "tests/test_workout_mcp.py"]:
+        for path in ["workout_mcp/agent_tools.py", "tests/test_workout_mcp.py", "cc_mcp/apps_auth.py"]:
             with self.subTest(path=path):
                 plan = ci.select(["projects/commons/backend/" + path], TEST_FILES)
                 self.assertEqual(plan["backend_projects"], ["cc_mcp"])

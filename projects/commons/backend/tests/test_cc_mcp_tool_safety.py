@@ -102,14 +102,6 @@ ESPN_PROPOSE = {'kind': 'roster_edit', 'add_player_id': espn_fakes.FREE_AGENT, '
 RESY_BOOK = {'venue_id': resy_fakes.VENUE_ID, 'date': resy_fakes.day(), 'desired_time': '19:00',
              'idempotency_key': 'book-1'}
 
-def apps_foreign(db, monkeypatch):
-    # The HTTP transport reaches the real manager authorization code; see the
-    # fixture below. No app belongs to this caller.
-    return {'set_app_member': {'app': 'foreign', 'user': str(uuid4()), 'role': 'viewer'},
-            'ask_app': {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'},
-            'app_status': {'app': 'foreign'}}
-
-
 
 def chat_foreign(_db, monkeypatch):
     import httpx
@@ -170,14 +162,6 @@ FIXTURES = {
             'chat_post_message': 'Board enforces channel post permissions from the caller token',
         },
     ),
-    'apps': Fixture(
-        args=lambda db: {'list_apps': {}, 'create_app': {'name': 'fresh'},
-                         'set_app_member': {'app': 'foreign', 'user': str(uuid4()), 'role': 'viewer'},
-                         'ask_app': {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'},
-                         'app_status': {'app': 'foreign'}},
-        foreign=apps_foreign, foreign_error='App not found',
-        no_resource={'list_apps': 'lists only caller memberships',
-                     'create_app': 'allocates new unique slug, subject to creator permission'}),
     COMMONS: Fixture(
         args=lambda db: {'whoami': {}, 'list_projects': {}, 'enable_project': {'project_id': 'trips'},
                          'disable_project': {'project_id': 'trips'}},
@@ -239,7 +223,7 @@ PROJECTS = [provider for provider in PROVIDERS if provider.name != COMMONS]
 
 
 @pytest.fixture
-def server(monkeypatch, tmp_path):
+def server(monkeypatch):
     db = Database()
     db.user.email_confirmed_at = '2026-01-01T00:00:00Z'
     monkeypatch.setenv('CHAT_MEMBER_EMAILS', db.user.email)
@@ -249,31 +233,6 @@ def server(monkeypatch, tmp_path):
     espn_fakes.install(db, monkeypatch)
     for provider in PROJECTS:
         db.settings[(db.user.id, provider.name)] = {'user_id': db.user.id, 'project_id': provider.name, 'enabled': True}
-    # In-process HTTP to the actual manager: prove authorization across the
-    # OAuth bridge, rather than mocking the ownership decision.
-    import importlib
-    import sys
-    import httpx
-    for key, value in {'APPS_MODE': 'hosted', 'APPS_DOMAIN': 'cozycommons.dev',
-                       'APPS_SUPABASE_URL': 'https://project.supabase.co',
-                       'APPS_SUPABASE_PUBLISHABLE_KEY': 'sb_publishable_test',
-                       'APPS_MCP_OAUTH_CLIENT_ID': '20000000-0000-4000-8000-000000000001',
-                       'APPS_RUNTIME': 'mock', 'APPS_CREATORS': db.user.id,
-                       'APPS_STATE': str(tmp_path), 'APPS_PROXY_CONFIG': str(tmp_path / 'Caddyfile'),
-                       'APPS_MANAGER_URL': 'https://apps.cozycommons.dev',
-                       'APPS_MANAGER_CALLER_SECRET': 'c' * 64}.items():
-        monkeypatch.setenv(key, value)
-    sys.modules.pop('app_runtime.api', None)
-    manager = importlib.import_module('app_runtime.api')
-    monkeypatch.setattr(manager.hosted_auth, 'user', lambda token: db.user.id if token == 'synthetic' else None)
-    monkeypatch.setattr(manager.hosted_auth, 'can_create', lambda token, user_id: user_id == db.user.id)
-    from app_runtime.core import digest
-    manager.store.put({'name': 'foreign', 'status': 'running', 'members': {str(uuid4()): 'owner'},
-                       'routes': {}, 'app_token_hash': digest('private')})
-    real_client = httpx.AsyncClient
-    def manager_client(**kwargs):
-        return real_client(**kwargs, transport=httpx.ASGITransport(app=manager.app))
-    monkeypatch.setattr('app_runtime.agent_tools.httpx.AsyncClient', manager_client)
     holder = SimpleNamespace(token=AccessToken(token='synthetic', client_id='test', scopes=[READ_SCOPE, EDIT_SCOPE]))
     monkeypatch.setattr('cc_mcp.server.get_access_token', lambda: holder.token)
     mcp = build_server(db, PROVIDERS)
@@ -483,23 +442,3 @@ def test_mounted_servers_are_rejected():
     rogue = ToolProvider('rogue', mount, tools={})
     with pytest.raises(AgentConfigError, match='mounted'):
         build_server(SimpleNamespace(), (*PROVIDERS, rogue))
-
-
-@pytest.mark.asyncio
-async def test_steward_submission_rechecks_membership_on_each_call(server):
-    arguments = {'app': 'foreign', 'instruction': 'Update welcome', 'idempotency_key': 'once'}
-    for _ in range(2):
-        with pytest.raises(ToolError, match='App not found'):
-            await server.call('ask_app', arguments)
-    server.holder.token.scopes[:] = [READ_SCOPE]
-    with pytest.raises(ToolError, match=EDIT_SCOPE):
-        await server.call('ask_app', arguments)
-
-
-@pytest.mark.asyncio
-async def test_apps_read_scope_allows_status_only(server):
-    server.holder.token.scopes[:] = [READ_SCOPE]
-    assert 'app_status' in await server.listed()
-    assert 'ask_app' not in await server.listed()
-    with pytest.raises(ToolError, match='App not found'):
-        await server.call('app_status', {'app': 'foreign'})
