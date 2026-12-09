@@ -9,5 +9,6 @@ from ig_logger.sinks.beli.agent_tools import provider as beli
 from partiful.agent_tools import provider as partiful
 from resy.agent_tools import provider as resy
 from trips.agent_tools import provider as trips
+from workout_mcp.agent_tools import provider as workout
 
-PROVIDERS = (commons, apps_steward, chat, trips, floor_planner, arcade, beli, resy, partiful, espn)
+PROVIDERS = (commons, apps_steward, chat, trips, floor_planner, arcade, beli, resy, partiful, espn, workout)

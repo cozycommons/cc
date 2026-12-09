@@ -26,6 +26,7 @@ const decisionSchema = z.discriminatedUnion("action", [
     role: z.enum(["owner", "contributor", "viewer", "public"]),
     user_id: z.nullable(z.uuid()),
     public_route: z.boolean(),
+    caller: z.optional(z.enum(["browser", "mcp"])),
   }),
 ]);
 
@@ -88,10 +89,16 @@ async function relay(request: Request, url: URL, manager: URL, secret: string) {
 }
 
 async function authorize(request: Request, url: URL, manager: URL, secret: string) {
+  const authorization = request.headers.get("authorization");
+  const appsCaller = request.headers.get("x-commons-apps-caller");
+  const credentials = authorization !== null && appsCaller !== null
+    ? { authorization, apps_caller: appsCaller }
+    : {};
   const response = await fetch(new URL("/api/internal/edge/authorize", manager), {
     method: "POST",
     headers: { [edgeAuth]: secret, "Content-Type": "application/json" },
     body: JSON.stringify({
+      ...credentials,
       host: url.hostname.toLowerCase(),
       method: request.method,
       path: url.pathname,
@@ -109,7 +116,10 @@ async function authorize(request: Request, url: URL, manager: URL, secret: strin
   if (!response.ok) return null;
   const body: unknown = await response.json();
   const decision = decisionSchema.safeParse(body);
-  return decision.success ? decision.data : null;
+  if (!decision.success) return null;
+  if (decision.data.action === "allow" && decision.data.caller === "mcp" &&
+      (!authorization || !appsCaller || decision.data.public_route)) return null;
+  return decision.data;
 }
 
 function safeRedirect(location: string, app: URL, manager: URL) {
@@ -204,6 +214,7 @@ export default {
           const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
           headers.set("host", url.host);
           headers.set("X-Commons-App-Role", decision.role);
+          if (decision.caller === "mcp") headers.set("X-Commons-App-Caller", "mcp");
           if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
           const forwarded = new Request(request, { headers, redirect: "manual" });
           const response = await env[app.binding].fetch(forwarded);

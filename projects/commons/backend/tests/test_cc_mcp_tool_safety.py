@@ -129,6 +129,25 @@ def chat_foreign(_db, monkeypatch):
 
 
 FIXTURES = {
+    'workout': Fixture(
+        args=lambda db: {
+            'workout_overview': {},
+            'workout_exercises': {},
+            'workout_activity_log': {},
+            'workout_log_activity': {'activity_type': 'run', 'entry': {
+                'date': '2026-12-09', 'distance': 3, 'duration_minutes': 30,
+            }},
+            'workout_update_activity': {'action': 'delete', 'activity_id': 'example'},
+            'workout_manage_exercise': {'action': 'create', 'exercise': {'name': 'Example'}},
+            'workout_active_session': {'action': 'get'},
+            'workout_sql': {'sql': 'SELECT 1'},
+        },
+        no_resource={
+            name: 'The signed-in bearer determines the sole Durable Object, including for supplied record IDs and SQL.'
+            for name in ('workout_overview', 'workout_exercises', 'workout_activity_log', 'workout_log_activity',
+                         'workout_update_activity', 'workout_manage_exercise', 'workout_active_session', 'workout_sql')
+        },
+    ),
     'chat': Fixture(
         args=lambda db: {
             'chat_list_channels': {},

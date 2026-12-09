@@ -1,0 +1,6 @@
+import { createAgent, registerTools } from '@ui-sdk/react/agent';
+
+export function registerWorkoutTools() {
+  const agent = createAgent();
+  return registerTools(agent, { allow: (step) => !step.confirm || window.confirm(step.confirm) });
+}

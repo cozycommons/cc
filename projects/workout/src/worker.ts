@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { WorkoutApp } from './app';
+import { directSqlExecutor } from './direct-sql';
 import { route } from './routing';
 import { json, workoutSchema, workoutIndexes } from './storage';
 
@@ -22,7 +23,7 @@ export class WorkoutAppDO extends DurableObject<Env> {
         return storage.sql.exec<T>(sql, ...bindings).toArray();
       },
       transaction: callback => storage.transactionSync(callback),
-    }, env.MIGRATION_TOKEN);
+    }, env.MIGRATION_TOKEN, Date.now, directSqlExecutor(ctx));
   }
 
   fetch(request: Request) {

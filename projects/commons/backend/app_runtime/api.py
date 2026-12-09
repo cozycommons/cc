@@ -200,6 +200,8 @@ class EdgeRequest(BaseModel):
     sec_fetch_mode: str | None = None
     sec_fetch_dest: str | None = None
     upgrade: str | None = None
+    authorization: str | None = None
+    apps_caller: str | None = None
 
     def browser_request(self) -> HTTPConnection:
         headers = {
@@ -221,6 +223,23 @@ class EdgeRequest(BaseModel):
 @app.post(EDGE_AUTHORIZE_PATH, include_in_schema=False)
 async def edge_authorize(browser: EdgeRequest):
     try:
+        if browser.apps_caller is not None:
+            secret = settings.caller_secret
+            if not secret or not hmac.compare_digest(browser.apps_caller.encode(), secret.encode()):
+                raise HTTPException(403, "Apps caller not recognized")
+            authorization = browser.authorization or ""
+            if not authorization.startswith("Bearer ") or not authorization[7:].strip():
+                raise HTTPException(401, "Sign in to Cozy Commons Apps")
+            who = await run_in_threadpool(hosted_auth.user, authorization[7:])
+            if not who:
+                raise HTTPException(401, "Sign in to Cozy Commons Apps")
+            record, route = route_for_host(store, browser.host, settings) or (None, None)
+            if not record or not allowed(record, who, "viewer" if route.get("viewers") else "contributor"):
+                raise HTTPException(403, "App not available")
+            if record["status"] == "maintenance":
+                raise HTTPException(503, "App is under maintenance")
+            return {"action": "allow", "role": role_for(record, who), "user_id": who,
+                    "public_route": False, "caller": "mcp"}
         record, route, who = await authorize_app_request(browser.browser_request(), browser.host)
     except HTTPException as exc:
         if exc.status_code == 303:

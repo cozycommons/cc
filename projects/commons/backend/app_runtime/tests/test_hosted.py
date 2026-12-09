@@ -729,3 +729,52 @@ def test_edge_blocks_maintenance_apps(edge):
     public_res = edge_check(c)
     assert public_res.status_code == 503
     assert public_res.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize(('credential', 'token', 'status'), [
+    ('invalid', 'Bearer owner-token', 403),
+    ('', 'Bearer owner-token', 403),
+    (CALLER, None, 401),
+    (CALLER, 'Basic owner-token', 401),
+    (CALLER, 'Bearer ', 401),
+    (CALLER, 'Bearer unknown-token', 401),
+    (CALLER, 'Bearer other-token', 403),
+])
+def test_edge_mcp_refuses_invalid_credentials_and_nonmembers(edge, credential, token, status):
+    c, api = edge
+    session = api.hosted_auth.new_session(TRIP_HOST, 'owner-token')
+    response = edge_check(c, apps_caller=credential, authorization=token, cookie=f'{SESSION}={session}')
+    assert response.json()['action'] == 'deny'
+    assert response.json()['status'] == status
+
+
+def test_edge_mcp_requires_configured_caller_secret(edge, monkeypatch):
+    from dataclasses import replace
+
+    c, api = edge
+    monkeypatch.setattr(api, 'settings', replace(api.settings, caller_secret=''))
+    response = edge_check(c, apps_caller=CALLER, authorization='Bearer owner-token')
+    assert response.json()['status'] == 403
+
+
+def test_edge_mcp_rechecks_route_policy_and_marks_only_the_verified_caller(edge):
+    c, api = edge
+    credentials = {'apps_caller': CALLER, 'authorization': 'Bearer viewer-token'}
+    assert edge_check(c, method='POST', **credentials).json() == {
+        'action': 'allow', 'role': 'viewer', 'user_id': VIEWER, 'public_route': False, 'caller': 'mcp',
+    }
+    session = api.hosted_auth.new_session(TRIP_HOST, 'owner-token')
+    assert edge_check(c, authorization=credentials['authorization'], cookie=f'{SESSION}={session}').json() == {
+        'action': 'allow', 'role': 'owner', 'user_id': OWNER, 'public_route': False,
+    }
+    assert edge_check(c, authorization=credentials['authorization']).json()['action'] == 'redirect'
+
+    record = api.store.get('trip')
+    record['routes']['default']['viewers'] = False
+    api.store.put(record)
+    assert edge_check(c, **credentials).json()['status'] == 403
+
+    record['routes']['default']['viewers'] = True
+    record['status'] = 'maintenance'
+    api.store.put(record)
+    assert edge_check(c, **credentials).status_code == 503

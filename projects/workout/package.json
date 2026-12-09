@@ -13,7 +13,7 @@
     "test": "vitest run && node --test frontend/src/workout/sessionModel.test.js && npm run test:interactions && npm run test:search",
     "migrate:sqlite": "node scripts/migrate-sqlite.mjs",
     "test:interactions": "cd frontend && node tests/run-interactions.mjs",
-    "test:search": "cd frontend && vite build --config vite.pilot.config.js && playwright test sessionSearch.spec.js",
+    "test:search": "cd frontend && vite build --config vite.pilot.config.js && playwright test sessionSearch.spec.js webmcp.spec.js",
     "test:browser": "cd frontend && vite build --config vite.pilot.config.js && playwright test"
   },
   "dependencies": {
