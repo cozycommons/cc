@@ -1,6 +1,10 @@
+@layer ui-sdk;
+
 @import "tailwindcss" source(none);
-@import "@cozy/design-system/cozy-wabi/tokens.css";
+@import "../design/shadcn-theme.css";
+@import "../design/commons-theme.css";
 @source "./";
+@source "../components/ui";
 
 @theme inline {
   --color-background: var(--background);
@@ -23,108 +27,13 @@
   --color-ring: var(--ring);
 }
 
-/* Cozy Wabi semantic color roles for Cozy Chat. */
-.commons-theme {
-  color-scheme: light;
-  --radius: .5rem;
-  --background: var(--paper);
-  --foreground: var(--ink);
-  --card: var(--paper-light);
-  --card-foreground: var(--foreground);
-  --popover: var(--card);
-  --popover-foreground: var(--foreground);
-  --primary: var(--moss-dark);
-  --primary-foreground: var(--paper-light);
-  --secondary: var(--clay-light);
-  --secondary-foreground: var(--espresso);
-  --muted: #e2d5bc;
-  --muted-foreground: #635346;
-  --accent: #d8dec9;
-  --accent-foreground: #394535;
-  --destructive: #923b30;
-  --border: var(--line);
-  --input: #8a765e;
-  --ring: #854729;
-  --commons-primary-hover: #53624f;
-  --commons-heading: var(--espresso);
-  --commons-well: #eee3ce;
-  --commons-paper-shadow: var(--paper-shadow);
-  --commons-key-shadow: var(--key-shadow);
-  --commons-key-pressed: var(--key-shadow-pressed);
-  --commons-well-shadow: var(--inset-shadow);
-  --commons-lamplight: rgb(211 145 85 / 18%);
-}
-
-@media (prefers-color-scheme: dark) {
-  .commons-theme {
-    color-scheme: dark;
-    --background: var(--espresso);
-    --foreground: var(--paper-light);
-    --card: #372b25;
-    --muted: #43342c;
-    --muted-foreground: #cbb9a2;
-    --primary: #b5c39f;
-    --primary-foreground: #292f24;
-    --accent: #424d3c;
-    --accent-foreground: #e1e8d3;
-    --destructive: #f7a18e;
-    --border: rgb(242 234 219 / 24%);
-    --input: #9c846f;
-    --ring: var(--butter);
-    --commons-primary-hover: #c8d2b8;
-    --commons-heading: var(--paper-light);
-    --commons-well: #2e231f;
-    --commons-paper-shadow: 0 12px 25px rgb(21 15 12 / 25%), 0 2px 3px rgb(21 15 12 / 25%);
-    --commons-key-shadow: 0 3px 0 rgb(21 15 12 / 40%), inset 0 1px 0 rgb(255 242 216 / 26%);
-    --commons-key-pressed: inset 2px 3px 5px rgb(21 15 12 / 25%);
-    --commons-well-shadow: inset 2px 2px 5px rgb(21 15 12 / 38%);
-    --commons-lamplight: rgb(211 145 85 / 10%);
-  }
-}
-
 .commons-theme,
 .commons-theme body,
 .commons-theme #root { overflow-x: clip; }
-.commons-theme body { background: var(--background); color: var(--foreground); font-family: var(--sans); }
-.commons-theme :where(h1, h2, h3, h4, [data-slot="card-title"], [data-slot="dialog-title"]) {
-  color: var(--commons-heading);
-  font-family: var(--serif);
-}
-.commons-theme :where(code, kbd) { font-family: var(--mono); }
-.commons-theme :is(button, a, label) { touch-action: manipulation; }
 .commons-theme :is(button, a, input, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
-.commons-theme :where([data-slot="card"], [data-slot="alert"], [data-slot="dialog-content"]) {
-  border-radius: var(--radius-card);
-  box-shadow: var(--commons-paper-shadow);
-}
-.commons-theme :where([data-slot="input"], [data-slot="textarea"]) {
-  border-radius: var(--radius-small);
-}
-.commons-theme :where([data-slot="input"], [data-slot="textarea"]):enabled {
-  background-color: var(--commons-well);
-  box-shadow: var(--commons-well-shadow);
-}
-.commons-theme :where(button, a)[data-variant][data-size] {
-  border-radius: var(--radius-button);
-}
-.commons-theme :where(button, a)[data-variant="outline"]:not(:focus-visible) {
-  border-color: var(--input);
-}
-.commons-theme :where(button, a)[data-size]:is([data-variant="default"], [data-variant="secondary"]):not(:disabled, [aria-disabled="true"]) {
-  box-shadow: var(--commons-key-shadow);
-}
-.commons-theme :where(button, a)[data-size]:is([data-variant="default"], [data-variant="secondary"]):not(:disabled, [aria-disabled="true"]):active {
-  box-shadow: var(--commons-key-pressed);
-}
-@media (hover: hover) {
-  .commons-theme :where(button, a)[data-size][data-variant="default"]:not(:disabled, [aria-disabled="true"]):hover {
-    background-color: var(--commons-primary-hover);
-  }
-}
-
 body.cozy-chat { min-width: 320px; line-height: 1.48; }
 .chat-layout {
   --chat-panel: #faf7f0;
@@ -134,8 +43,9 @@ body.cozy-chat { min-width: 320px; line-height: 1.48; }
   min-height: 0;
   overflow: hidden;
 }
+.commons-theme[data-theme="dark"] .chat-layout { --chat-panel: var(--card); }
 @media (prefers-color-scheme: dark) {
-  .chat-layout { --chat-panel: var(--card); }
+  .commons-theme:not([data-theme="light"]) .chat-layout { --chat-panel: var(--card); }
 }
 
 .chat-layout--thread { grid-template-columns: 238px minmax(0, 1fr) minmax(320px, 34vw); }
@@ -180,7 +90,11 @@ body.cozy-chat { min-width: 320px; line-height: 1.48; }
 .chat-brand__name { display: block; font: 700 1.44rem/1.12 var(--serif); }
 .chat-brand a { color: var(--muted-foreground); font-size: .83rem; }
 .chat-brand a:hover, .chat-home-link:hover { text-decoration: underline; }
-.chat-sidebar__panel[data-state="open"] { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.chat-sidebar__panel[data-slot="collapsible-panel"][data-open] { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.chat-sidebar [data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
 .chat-nav { display: flex; flex-direction: column; min-height: 0; gap: 4px; padding: 14px 12px; overflow: auto; overscroll-behavior: contain; }
 .chat-nav__link { flex-shrink: 0; justify-content: flex-start; gap: 10px; width: 100%; }
 .chat-nav__link span { overflow: hidden; text-overflow: ellipsis; }
@@ -240,7 +154,23 @@ body.cozy-chat { min-width: 320px; line-height: 1.48; }
   padding: 17px clamp(14px, 2.5vw, 34px) 13px;
   border-bottom: 1px solid var(--border);
 }
-.chat-avatar--agent [data-slot="avatar-fallback"] { background: var(--accent); color: var(--accent-foreground); }
+.chat-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: .875rem;
+  font-weight: 600;
+  user-select: none;
+}
+.chat-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.chat-avatar--agent { background: var(--accent); color: var(--accent-foreground); }
 .chat-message__content { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .chat-message__byline { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; margin-bottom: .3rem; }
 .chat-message__byline strong { font-weight: 700; }
@@ -291,6 +221,8 @@ body.cozy-chat { min-width: 320px; line-height: 1.48; }
 .chat-file span { min-width: 0; }
 .chat-attachments:not(:empty) { margin-block: .4rem; }
 .chat-dialog { max-height: calc(100dvh - 2rem); overflow: auto; overscroll-behavior: contain; }
+.chat-dialog__delete { background: var(--destructive); color: var(--primary-foreground); }
+.chat-dialog__delete:hover:not(:disabled) { opacity: .9; }
 
 .chat-login {
   display: grid;
@@ -299,12 +231,22 @@ body.cozy-chat { min-width: 320px; line-height: 1.48; }
   padding: 1rem;
   background: radial-gradient(circle at 20% 10%, var(--commons-lamplight), var(--background) 60%);
 }
-.chat-login__card { width: min(100%, 27rem); --card-spacing: clamp(1.25rem, 5vw, 2rem); }
+.chat-login__card { width: min(100%, 27rem); padding-block: clamp(1.25rem, 5vw, 2rem); }
+.chat-login__error {
+  width: 100%;
+  padding: .75rem 1rem;
+  border: 1px solid var(--destructive);
+  border-radius: var(--radius-card);
+  color: var(--destructive);
+  font-size: .875rem;
+}
 .chat-home-link { color: var(--muted-foreground); font-size: .875rem; }
 .chat-login__card h1 { font-size: 2.4rem; line-height: 1.1; }
 
 @media (pointer: coarse) {
-  .cozy-chat button[data-size^="icon"],
+  .cozy-chat [data-slot="button"],
+  .chat-dialog [data-slot="button"],
+  .chat-login [data-slot="button"],
   .chat-message__actions :is(button, a),
   .chat-attachments button,
   .chat-task-actions button { min-height: 44px; min-width: 44px; }

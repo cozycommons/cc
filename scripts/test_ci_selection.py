@@ -43,9 +43,11 @@ class SelectionTests(unittest.TestCase):
 
     def test_board_rebuilds_when_shared_browser_inputs_change(self):
         for path in [
-            "projects/commons/web/src/chat/Chat.jsx", "projects/commons/web/src/chat/ui.jsx",
+            "projects/commons/web/src/chat/Chat.jsx", "projects/commons/web/src/components/ui/button.jsx",
+            "projects/commons/web/src/lib/utils.js", "projects/commons/web/src/design/commons-theme.css", "projects/commons/web/src/design/shadcn-theme.css",
             "projects/commons/web/postcss.config.js", "projects/commons/web/chat.html",
             "projects/commons/web/vite.chat.config.js", "projects/commons/web/package-lock.json",
+            "packages/design-system/cozy-wabi/tokens.css",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(ci.select([path], TEST_FILES)["board"])

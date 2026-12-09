@@ -121,11 +121,27 @@ best-effort recommendation.
 Follow Jason's design preferences in `docs/crowdset/DESIGN.md`. That document also
 records the current Crowdset feature scope.
 
-For Cozy Commons React interfaces, use the Cozy Wabi theme (`.commons-theme` in
-`projects/commons/web/src/design/commons-theme.css`) with the shared shadcn + `@ui-sdk/react`
-primitives in `projects/commons/web/src/components/ui/`. Before building or changing UI with
-`@ui-sdk/react`, follow `.agents/skills/ui-sdk/SKILL.md` and read
-`projects/commons/web/node_modules/@ui-sdk/react/docs/llms.txt`. Register page agent tools
-with `registerPageAgent()` from `projects/commons/web/src/components/ui/agent.js` and custom
-WebMCP tools with `useWebMCP` from `use-webmcp-tool`; mark sensitive fields with
-`data-agent-secret` and destructive confirmations with `data-agent-confirm`.
+For Cozy Commons React interfaces, follow
+[Cozy Wabi design](.agents/skills/cozy-wabi-design/SKILL.md) and use
+`.commons-theme` from `projects/commons/web/src/design/commons-theme.css`. Shared
+`projects/commons/web/src/components/ui/` contains `@ui-sdk/react` wrappers and standard
+shadcn visual primitives (`badge`, `card`, `skeleton`). Import interactive
+controls from `@/components/ui/*`. If shared controls do not cover a project's
+needs, keep hand-rolled widgets and one-off variants inside that project's
+directory and style them with semantic theme tokens. Reuse existing shared
+interactive primitives instead of duplicating them locally.
+
+Before building or changing UI with `@ui-sdk/react`, follow
+[the UI SDK skill](.agents/skills/ui-sdk/SKILL.md) and read the installed
+`projects/commons/web/node_modules/@ui-sdk/react/docs/llms.txt` and component docs. Register
+page agent tools with `registerPageAgent()` from
+`projects/commons/web/src/components/ui/agent.js` and custom WebMCP tools with `useWebMCP`
+from `use-webmcp-tool`. Mark sensitive fields with `data-agent-secret` and
+destructive confirmations with `data-agent-confirm`.
+
+## Engineering skills
+
+- [Blast radius](.agents/skills/blast-radius/SKILL.md) traces changes across
+  consumers, builds, deployment inputs, and CI selection.
+- [Correct](.agents/skills/correct/SKILL.md) turns recurring mistakes into
+  enforced boundaries, lint rules, or regression tests.

@@ -66,7 +66,8 @@ def select(paths, test_files):
         elif path.startswith("projects/board/"):
             board = True
         elif path.startswith("projects/commons/web/"):
-            if path.startswith("projects/commons/web/src/chat/") or path in {
+            if path.startswith(("projects/commons/web/src/chat/", "projects/commons/web/src/components/ui/", "projects/commons/web/src/lib/")) or path in {
+                "projects/commons/web/src/design/commons-theme.css", "projects/commons/web/src/design/shadcn-theme.css",
                 "projects/commons/web/package.json", "projects/commons/web/package-lock.json", "projects/commons/web/chat.html", "projects/commons/web/vite.chat.config.js",
                 "projects/commons/web/postcss.config.js",
             }:

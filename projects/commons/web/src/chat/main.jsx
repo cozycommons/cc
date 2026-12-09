@@ -1,6 +1,8 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Alert, AlertDescription, Button, Card, CardContent, CardHeader, CardTitle } from './ui.jsx';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import ChatAlert from './ChatAlert.jsx';
 import './chat.css';
 import Chat from './Chat.jsx';
 
@@ -16,10 +18,10 @@ function SignIn() {
         <CardTitle><h1 translate="no">Cozy Chat</h1></CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-4">
-        {error && <Alert variant="destructive" role="alert">
-          <AlertDescription>{error === 'access' ? 'This Commons account doesn’t have access to Cozy Chat.' : 'Sign-in expired. Please try again.'}</AlertDescription>
-        </Alert>}
-        <Button asChild><a href={href}>Continue with Google</a></Button>
+        {error && <ChatAlert className="chat-login__error">
+          {error === 'access' ? 'This Commons account doesn’t have access to Cozy Chat.' : 'Sign-in expired. Please try again.'}
+        </ChatAlert>}
+        <Button render={<a href={href} />}>Continue with Google</Button>
       </CardContent>
     </Card>
   </main>;
