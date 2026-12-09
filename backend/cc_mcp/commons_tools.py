@@ -56,6 +56,7 @@ def catalog_entry(project):
 
 
 def project_listing(client, user, providers):
+    providers = [provider for provider in providers if provider.allows(client, user)]
     states = projects.project_states(client, user, providers)
     results = []
     for provider in providers:
@@ -89,8 +90,7 @@ def register_tools(mcp, context):
             raise ToolError(f'{known.name} is not on this connector yet. Use {known.url} with its api_token for now.')
         if known:
             raise ToolError(f'{known.name} has no agent tools yet. Open {known.url}.')
-        ids = ', '.join(p.name for p in context.providers if p.name != COMMONS)
-        raise ToolError(f"Unknown project '{project_id}'. Use one of: {ids}. Call list_projects for details.")
+        raise ToolError(f"Unknown project '{project_id}'. Call list_projects for available projects.")
 
     async def user():
         return await context.signed_in_user(context.need_scope())
@@ -115,6 +115,7 @@ def register_tools(mcp, context):
         """Add a project's tools to this connector for you, and return them with any one-time setup step."""
         signed_in = await user()
         provider = project(project_id)
+        await run_in_threadpool(provider.require_access, context.service_client, signed_in)
         await run_in_threadpool(projects.set_enabled, context.service_client, signed_in.id, provider.name, True)
         state = (await run_in_threadpool(projects.project_states, context.service_client, signed_in, [provider]))[provider.name]
         tools = {tool.name: tool for tool in await mcp.local_provider.list_tools()}

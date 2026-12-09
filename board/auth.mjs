@@ -68,9 +68,8 @@ export function createAuth({ origin, supabaseUrl, supabaseKey, commonsApi, membe
             if ([400, 401, 403, 422].includes(error.status)) return { status: 401 };
             throw error;
         }
-        if (!user || user.is_anonymous || !user.email || !user.email_confirmed_at) return { status: 403 };
-
-        const email = user.email.toLowerCase();
+        const email = user?.email?.trim().toLowerCase();
+        if (!email || user.is_anonymous || !user.email_confirmed_at) return { status: 403 };
         if (!members.has(email)) {
             const response = await fetch(`${commonsApi}/admin/session`, {
                 headers: { authorization: `Bearer ${token}` },

@@ -35,6 +35,11 @@ To disconnect, open Connected agents on [your account](https://cozycommons.dev/a
 (`/account#agents`) and choose Disconnect; that connection's access and refresh
 tokens stop working on the next request. Also remove the connector in the agent.
 
+Cozy Chat is invite-only. Verified Commons admins and verified accounts in
+`BOARD_MEMBER_EMAILS` can discover and enable it with `enable_project("chat")`.
+Cozy Chat seeds `#general` and per-project channels at startup. See
+[Cozy Chat](../../board/README.md) for admission and channel details.
+
 ## Connection and deployment
 
 The deployment endpoint is `https://api.cozycommons.dev/mcp`.
@@ -69,6 +74,8 @@ The API needs these deployment settings:
 - `CC_MCP_STORAGE_ENCRYPTION_KEY`: a Fernet key for encrypting
   upstream OAuth state before it is written to Postgres.
 - `SUPABASE_URL`: the existing Supabase project URL.
+- `BOARD_MEMBER_EMAILS` holds optional comma-separated Cozy Chat invites. Set the
+  same list on the API and Board services so both admit the same members.
 
 If any required setting is missing or invalid, the main API still starts and
 Cozy Commons MCP requests return `503` with an explicit unavailable message.
@@ -182,6 +189,9 @@ read-only token cannot call any edit tool); a disabled project's tool is hidden
 and refused; a pre-commons token for another project is refused; another user's
 resource is refused. None of these changes the scope set, so existing
 connections keep working and see the new project in `list_projects`.
+
+Invite-only providers can supply a synchronous `can_access(service_client, user)`
+predicate. It controls discovery, enablement, tool listing, and tool calls.
 
 Checklist:
 

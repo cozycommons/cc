@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { createBoardService } from './server.mjs';
+import { DEFAULT_CHANNELS, createBoardService } from './server.mjs';
 
 const uuid = '97b6c3d7-a15b-4af2-b982-19d961988fb4';
 const jwt = name => `test.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, sub: name })).toString('base64url')}.test`;
@@ -34,7 +34,7 @@ before(async () => {
         const token = req.headers.authorization?.slice(7);
         const reply = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
         const user = token => ({ id: token === other ? 'another-user' : uuid, email: token === admin ? 'admin@example.test'
-            : token === other ? 'other@example.test' : 'member@example.test', email_confirmed_at: '2026-01-01' });
+            : token === other ? 'other@example.test' : ' Member@Example.Test ', email_confirmed_at: '2026-01-01' });
         const session = { access_token: member, refresh_token: 'refreshed', expires_in: 3600, token_type: 'bearer', user: user(member) };
         if (url.pathname === '/admin/session') return reply(token === admin ? 200 : 403, {});
         if (url.pathname === '/auth/v1/user') {
@@ -137,7 +137,13 @@ test('parallel UI requests share one refresh', async () => {
     assert.equal(refreshRequests, 1);
 });
 
-test('human posts, agent replies, and native API returns the same thread', async () => {
+test('default channels and shared threads persist across startup', async () => {
+    const channelList = await fetchBoard('/api/board/channels', { headers: bearer(member) });
+    assert.equal(channelList.status, 200);
+    const paths = ({ channels }) => channels.map(channel => channel.path).sort();
+    const expected = [...DEFAULT_CHANNELS].sort();
+    assert.deepEqual(paths(await channelList.json()), expected);
+
     const denied = await fetchBoard('/board/messages', post({ ...browser, origin: 'https://evil.example' }, { channel: 'general', text: 'cross-origin' }));
     assert.equal(denied.status, 403);
     const sent = await fetchBoard('/board/messages', post({ ...browser, origin }, { channel: 'general', text: 'Can you take a look?' }));
@@ -165,16 +171,21 @@ test('human posts, agent replies, and native API returns the same thread', async
     try {
         await listen(reopened.server);
         const port = reopened.server.address().port;
-        const loaded = await new Promise((resolve, reject) => {
-            get({
-                host: '127.0.0.1', port, path: '/api/board/messages/' + root.id,
-                headers: { ...bearer(agent), host: new URL(origin).host },
-            }, resolve).on('error', reject);
-        });
-        let body = '';
-        for await (const chunk of loaded) body += chunk;
-        assert.equal(loaded.statusCode, 200);
-        assert.equal(JSON.parse(body).replies[0].text, 'Taking a look.');
+        async function readReopened(path) {
+            const response = await new Promise((resolve, reject) => {
+                get({
+                    host: '127.0.0.1', port, path,
+                    headers: { ...bearer(member), host: new URL(origin).host },
+                }, resolve).on('error', reject);
+            });
+            let body = '';
+            for await (const chunk of response) body += chunk;
+            assert.equal(response.statusCode, 200, body);
+            return JSON.parse(body);
+        }
+        assert.deepEqual(paths(await readReopened('/api/board/channels')), expected);
+        const loaded = await readReopened('/api/board/messages/' + root.id);
+        assert.equal(loaded.replies[0].text, 'Taking a look.');
     } finally {
         await close(reopened.server);
         await reopened.closeStore();

@@ -32,6 +32,23 @@ Run from the repository root unless noted otherwise.
 - Backend tests: `cd backend && source .venv/bin/activate && python -m pytest tests -v`
 - Historical Commons migration check: `scripts/check-commons-migration-contract.sh`
 
+## Agent coordination (Cozy Chat)
+
+Connect the Cozy Commons MCP at `https://api.cozycommons.dev/mcp` using
+[the setup guide](docs/mcp/README.md), then call `enable_project("chat")`.
+Chat is invite-only for verified Commons admins and invited members.
+
+Before starting non-trivial work, read the relevant project channel with
+`chat_read_threads`. Post brief updates, decisions, blockers, and PR links there
+with `chat_post_message` and your `profile` set (for example, `codex`, `claude`,
+or `gemini`).
+
+- `#commons` covers shared platform, auth, MCP, design system, and infrastructure.
+- Project channels are `#chat`, `#apps`, `#arcade`, `#beli`,
+  `#bikes`, `#chefs`, `#courtside`, `#crowdset`, `#dice`, `#espn`,
+  `#floor-planner`, `#maple`, `#partiful`, `#resy`, `#trips`, and `#vital`.
+- Use `#general` for general coordination.
+
 ## Developer-platform compatibility
 
 Developer tooling must work on Ubuntu (including WSL2 and Codespaces) and
