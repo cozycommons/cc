@@ -1,11 +1,11 @@
 # Cozy Commons apps: software shaped by its community
 
-Status: **local prototype plus a deployed hosted Apps pilot.** Optional
-Supabase Storage backups are inactive until their private bucket, scoped
-identity, manager settings and synthetic restore are verified. See [the local
-walkthrough](PROTOTYPE.md), [product contract](PRODUCT.md), [technical
-design](TECH.md) and [hosted setup](HOSTING.md). The hosted pilot is for
-synthetic data; moving existing apps or production data remains out of scope.
+Status: **Cloudflare Workers + SQLite Durable Objects apps are live in production**
+(see [Cloudflare apps architecture](CLOUDFLARE.md) and [`projects/workout`](../../projects/workout/README.md)).
+This directory also retains the earlier container/Boat prototype docs:
+[the local walkthrough](PROTOTYPE.md), [product contract](PRODUCT.md),
+[technical design](TECH.md) and [hosted setup](HOSTING.md). Optional
+Supabase Storage backups for the container pilot remain inactive until verified.
 
 See [the agent-agnostic box tool contract](MCP.md) for shell jobs, precision file
 operations and compatibility behavior.

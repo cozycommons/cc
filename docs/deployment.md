@@ -1,9 +1,13 @@
 # Cozy Commons deployment
 
-Cozy Commons has a shared static frontend and FastAPI backend deployed from this
-monorepo, plus separate services where projects need them. The Coolify resource
-instructions below cover the shared pair; Crowdset's separate application is
-documented in [its deployment instructions](crowdset/README.md#hosted-test-configuration).
+Cozy Commons runs standalone apps on **Cloudflare Workers + SQLite Durable
+Objects** behind `infra/apps/edge` (auto-deployed from `main` via
+[`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml);
+see [Cloudflare apps architecture](apps/CLOUDFLARE.md)), plus a shared static
+frontend and FastAPI backend on Coolify and separate VPS services where
+projects need them. The Coolify resource instructions below cover the shared
+pair; Crowdset's separate application is documented in
+[its deployment instructions](crowdset/README.md#hosted-test-configuration).
 Cozy Chat runs separately because the upstream Node service owns a persistent
 SQLite database and attachment volume. See [Chat deployment](../projects/chat/README.md#deployment).
 
@@ -12,10 +16,17 @@ remains separate during migration.
 
 ## Project placement policy
 
-New projects use the shared frontend and API unless their workload, state,
-dependencies or release needs justify a separate runtime. Background work can
-be separated independently. Creating a separate service should follow a standard,
-repeatable workflow.
+New standalone TS/JS + React apps with isolated state (per-user, per-resource,
+or singleton) default to the **Cloudflare Workers + SQLite Durable Objects**
+architecture ([`docs/apps/CLOUDFLARE.md`](apps/CLOUDFLARE.md)), avoiding new
+Coolify containers and shared Postgres migrations while reusing Commons auth,
+WebMCP, Remote MCP, and automatic `wrangler deploy` CI/CD.
+
+Features that need cross-user relational queries across all users or Commons
+Account credential linking default to the shared frontend and FastAPI API.
+Heavy CPU, Python/native dependencies, or persistent host volumes justify a
+separate VPS runtime or background worker. Creating any separate service should
+follow a standard, repeatable workflow.
 
 This is the default for future project decisions, not a migration plan for
 existing deployments. In particular, it does not require consolidating Crowdset
@@ -25,10 +36,11 @@ or changing its current routing, frontend packaging, storage or worker setup.
 
 | Project needs | Default placement |
 | --- | --- |
-| Pages and ordinary database/API operations | Shared React frontend and FastAPI API |
+| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cloudflare Worker + SQLite DO** (`projects/<slug>/` behind `infra/apps/edge`; see [Cloudflare apps](apps/CLOUDFLARE.md)) |
+| Cross-user relational queries across all users (leaderboards, global ratings) or Commons Account OAuth/credential connectors | Shared React frontend and FastAPI API (`projects/commons/`) |
 | Slow or intensive background jobs | Shared frontend/API with a separate worker |
-| Incompatible or substantial dependencies, persistent local state with exclusive ownership, special hardware, or a different process lifecycle | Separate the runtime that needs those properties |
-| Independent releases because shared deployments cause actual disruption | Consider extracting the affected API or worker |
+| >10 ms CPU compute, Python/native dependencies, large media/persistent host storage, special hardware, or an upstream non-Worker server | Separate VPS/Coolify runtime for the workload that needs those properties |
+| Independent releases because shared deployments cause actual disruption | Consider extracting to a Cloudflare Worker (if eligible) or separate API/worker |
 
 Project count alone is not a reason to split services. Keep project routes,
 modules, data ownership and tests distinct even when they share a process. Reuse
@@ -62,6 +74,16 @@ provisioning workflow already exists. Avoid a new bespoke setup for every projec
 but do not keep an unsuitable workload in the shared API solely to avoid resource
 creation. Provisioning, consolidation and deployment changes remain separate
 implementation work within an explicitly scoped task.
+
+## Cloudflare Workers
+
+Standalone apps built on the [Cloudflare Workers + SQLite Durable Objects architecture](apps/CLOUDFLARE.md)
+(such as [`projects/workout`](../projects/workout/README.md)) and the shared
+edge ingress Worker ([`infra/apps/edge`](../infra/apps/edge/README.md)) deploy
+automatically on push to `main` via
+[`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
+using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+Manual redeploys are available via **Actions → Deploy Cloudflare Workers**.
 
 ## Coolify resources
 
