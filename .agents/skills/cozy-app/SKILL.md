@@ -1,15 +1,15 @@
 ---
-name: cloudflare-app
-description: Design, build, migrate, or review standalone Cozy Commons apps on Cloudflare Workers, Workers Static Assets, SQLite Durable Objects, and cc-app-edge.
+name: cozy-app
+description: Design, build, migrate, or review standalone Cozy Apps (Cloudflare Workers, Workers Static Assets, SQLite Durable Objects, and cc-app-edge).
 ---
 
-# Cloudflare Workers + Durable Objects apps
+# Cozy Apps
 
-Read [the Cloudflare apps architecture guide](../../../docs/apps/CLOUDFLARE.md) before designing or wiring a standalone Cozy Commons app, and use [`projects/workout`](../../../projects/workout/README.md) as the reference implementation.
+Read [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md) before designing or wiring a standalone Cozy App, and use [`projects/workout`](../../../projects/workout/README.md) as the reference implementation.
 
 ## Placement and sharding
 
-- Prefer a private Cloudflare Worker + SQLite Durable Object (`projects/<slug>/`) for new standalone TS/JS + React apps that fit the Workers Free plan (10 ms CPU/req, 3 MiB gzip bundle, 100k req/day) and have an isolated data boundary.
+- Prefer a **Cozy App** (`projects/<slug>/`, private Cloudflare Worker + SQLite Durable Object) for new standalone TS/JS + React apps that fit the Workers Free plan (10 ms CPU/req, 3 MiB gzip bundle, 100k req/day) and have an isolated data boundary.
 - Pick the smallest DO boundary that keeps writes atomic:
   - **1 DO per user (`user:<uuid>`):** personal trackers, logs, settings.
   - **1 DO per shared resource (`<resource>:<id>`):** collaborative documents, trips, rooms (with a thin, repairable user→resource index; the resource DO remains the auth source of truth).

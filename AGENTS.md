@@ -14,7 +14,7 @@ define a separate repository or make a feature WSL-specific.
 - `projects/commons/backend/vital/`: VITAL Brooklyn occupancy (`docs/cozy-vital.md`). `feed.py` reads the live headcount; `routes.py` serves `/vital/now` and `/vital/week` from it and the committed `week.json`; `recorder.py` logs the count (stdlib only); `busy.py` reports and writes the median by weekday and hour. Frontend at `/vital`.
 - `projects/commons/backend/sousvide/`: sous vide steak planner (`docs/cozy-sous-vide.md`). `model.py` solves heat conduction through the steak (stdlib only); `calibrate.py` fits its constants to a probe log or to many finished cooks; `routes.py` serves `/sousvide/plan`, `/sousvide/calibrate`, `/sousvide/tune` and the cook's calendar alarm `/sousvide/alarm.ics`; `bridge.py` and `selfhost.py` are the self-hosted home server (page, planner and live probe readings on one port), never mounted by the public API; `experiments/` holds the offline 2-D solver and sweeps behind the planner's rules (stdlib only, not imported by the API). Frontend at `/chefs/sousvide`, part of Cozy Chefs; `/sousvide` redirects there.
 - `projects/commons/backend/chefs/`: Cozy Chefs (`docs/cozy-chefs.md`), kitchen planners beyond the bath. `roast.py` plans reverse sear and oven roasts on the sous vide heat model, and fits an oven's coefficient to probe logs; `store.py` keeps a signed-in cook's logged cooks (`chefs_cooks`, migration 0099); `routes.py` serves `/chefs/roast/plan`, `/chefs/roast/tune` and `/chefs/cooks`. Frontend at `/chefs`, `/chefs/sousvide` and `/chefs/roast`.
-- `projects/workout/`: reference Cloudflare Workers + SQLite Durable Objects app (`projects/workout/README.md`, `docs/apps/CLOUDFLARE.md`), serving the React SPA via Workers Static Assets and 1 SQLite DO per signed-in Commons user behind `infra/apps/edge/`, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`).
+- `projects/workout/`: reference Cozy App (`projects/workout/README.md`, `docs/apps/COZY-APP.md`), running on Cloudflare Workers + Workers Static Assets with 1 SQLite Durable Object per signed-in Commons user behind `infra/apps/edge/`, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`).
 - `projects/` also holds Chat (`projects/chat/`), Courtside, Maple Shipper, and the ESPN Connector.
 - `packages/design-system/` contains shared design styles and explorations.
 - `infra/apps/` (`infra/apps/edge/` for the shared Cloudflare edge ingress Worker, `infra/apps/hosted/` for the Apps manager) and `infra/api-egress/` contain deployment configuration.
@@ -64,12 +64,12 @@ Windows-path syntax to repository scripts or documented developer commands.
 ## Project service boundaries
 
 - **Standalone user-facing apps (TS/JS + React with isolated state)** default to
-  the **Cloudflare Workers + SQLite Durable Objects** architecture under
-  `projects/<slug>/`, fronted by `infra/apps/edge/` (`<slug>.cozycommons.dev`)
+  the **Cozy App** architecture (Cloudflare Workers + SQLite Durable Objects)
+  under `projects/<slug>/`, fronted by `infra/apps/edge/` (`<slug>.cozycommons.dev`)
   and auto-deployed on merge via `.github/workflows/deploy-workers.yml`. Use
   this whenever the app fits Workers Free-plan budgets (≤10 ms CPU/req, ≤3 MiB
   gzipped Worker bundle) and has a clean DO boundary (1 DO per user, 1 DO per
-  shared resource, or 1 singleton/regional DO). See `docs/apps/CLOUDFLARE.md`
+  shared resource, or 1 singleton/regional DO). See `docs/apps/COZY-APP.md`
   and `projects/workout/` for the blueprint, benefits, and WebMCP + Remote MCP
   patterns.
 - **Shared relational features and Commons Account connectors** (cross-user
@@ -172,9 +172,9 @@ destructive confirmations with `data-agent-confirm`.
 
 ## Engineering skills
 
-- [Cloudflare app](.agents/skills/cloudflare-app/SKILL.md) guides building,
-  migrating, and reviewing standalone Cloudflare Workers + SQLite Durable
-  Objects apps behind `infra/apps/edge/`.
+- [Cozy app](.agents/skills/cozy-app/SKILL.md) guides building, migrating, and
+  reviewing standalone Cozy Apps (Cloudflare Workers + SQLite Durable Objects
+  behind `infra/apps/edge/`).
 - [Blast radius](.agents/skills/blast-radius/SKILL.md) traces changes across
   consumers, builds, deployment inputs, and CI selection.
 - [Correct](.agents/skills/correct/SKILL.md) turns recurring mistakes into
