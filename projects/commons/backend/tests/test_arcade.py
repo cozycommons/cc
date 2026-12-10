@@ -328,6 +328,20 @@ def test_battle_record_is_summarised_and_signals_the_finished_run():
     assert token not in saved["record"]
 
 
+@pytest.mark.parametrize("fields, expected", [
+    ("<MatchType>timed</MatchType><TimeInMS>120000</TimeInMS>", {"match_type": "timed", "elapsed_ms": 120000}),
+    ("<MatchType>last-one-standing</MatchType><TimeInMS>95310</TimeInMS>",
+     {"match_type": "last-one-standing", "elapsed_ms": 95310}),
+    ("", {}),  # an older record
+    ("<MatchType>sudden</MatchType>", {}),
+    ("<BattleGameRecord><MatchType>timed</MatchType></BattleGameRecord>", {}),  # only a direct child counts
+])
+def test_battle_record_keeps_its_match_type_and_duration(fields, expected):
+    root = wire.parse_xml(f"<CreateBattleBucketGameRecordRQ><WonGame>true</WonGame>{fields}</CreateBattleBucketGameRecordRQ>")
+    metrics, _ = wire.metrics_and_record(root)
+    assert metrics == {"won": True, **expected}
+
+
 def test_a_game_without_a_protocol_adapter_gets_a_client_error():
     from arcade.routes import game_reply
     from fastapi import HTTPException
@@ -434,6 +448,8 @@ def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
     result = client.post("/arcade/guest/sessions", json={"game": "battle"})
     assert result.status_code == 200
     launch_data = result.json()
+    # The movie treats a session id starting "g." as a guest (see test_guest_sessions_are_told_apart...).
+    assert launch_data["session"].startswith(guest.PREFIX)
     assert launch_data["frame_rate"] == 60
     assert launch_data["input"]["targets"]["hard"]["code"] == "Space"
     for path in ("profile", "runs", "controls", "package"):
@@ -463,6 +479,37 @@ def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
     wrong_version = Package(tmp_path, digest="b" * 64)
     app.dependency_overrides[pinned] = lambda: wrong_version
     assert movie("GameInitBattleRQ").status_code == 409
+
+
+def test_guest_sessions_are_told_apart_from_signed_in_ones_by_prefix():
+    """The movie's contract: a session id starting "g." is a guest, and a signed-in
+    session id never contains a dot, in the token or the encrypted form it is handed."""
+    from arcade.store import Store
+    class Client:
+        def table(self, name):
+            return self
+        def insert(self, row):
+            return self
+        def execute(self):
+            return None
+    assert guest.launch("battle", "a" * 64)["token"].startswith("g.")
+    for _ in range(200):
+        token = Store(Client()).launch("alice")["token"]
+        assert "." not in token
+        assert "." not in wire.encrypt(token, b"test-package-key")
+
+
+def test_new_accounts_keep_the_ladder_step_and_show_it_on_the_20_ms_grid():
+    from arcade.routes import get_handling
+    saved = wire.parse_xml(DEFAULT_XML)
+    assert (saved.findtext("CurDas"), saved.findtext("CurArr")) == ("9001", "9007")
+    state = Profiles()
+    assert get_handling(SimpleNamespace(id="alice"), state) == {"das_ms": 200, "arr_ms": 40}
+    # The movie's own values win; without them the ladder rounds half up, as Math.round does.
+    native = "<UserSettings><CurDas>9001</CurDas><CurArr>9007</CurArr><DasMs>180</DasMs><ArrMs>0</ArrMs></UserSettings>"
+    assert wire.handling(DEFAULTS, native) == {"das_ms": 180, "arr_ms": 0}
+    assert wire.handling({**DEFAULTS, "das_ms": 133, "arr_ms": 50}, DEFAULT_XML) == {"das_ms": 140, "arr_ms": 60}
+    assert wire.handling({**DEFAULTS, "das_ms": 150, "arr_ms": 7}, None) == {"das_ms": 160, "arr_ms": 0}
 
 
 def test_guest_capability_expires_without_storing_a_session(monkeypatch):
@@ -607,7 +654,7 @@ def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path)
             if path == "sessions":
                 assert state.game == wire.SHELL
             else:
-                assert guest.session(wire.decrypt(payload["session"], b"test-package-key"))["game"] == wire.SHELL
+                assert guest.session(payload["session"])["game"] == wire.SHELL
         assert client.post("/arcade/" + path, json={"game": wire.SHELL}).status_code == 404
 
 
@@ -657,7 +704,7 @@ def test_shell_catalog_keeps_verified_hosted_practice_on_its_own_version(tmp_pat
         root = payload["root"]
         assert root == f"/arcade/v/{archived.digest}"
         assert client.get(root + "/player/" + practice.PLAYER).content == b"before;" + practice.LOOKUP + b";after"
-        token = wire.decrypt(payload["session"], b"different-test-key")
+        token = payload["session"]
         assert guest.session(token)["package_digest"] == archived.digest
         assert client.post("/arcade/sessions", json={"game": mode}).status_code == 400
 

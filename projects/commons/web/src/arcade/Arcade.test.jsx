@@ -196,6 +196,28 @@ it('picks a game from the catalog and launches that game with its own controls a
  expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
 });
 
+it('shows a Battle run’s match type, and none for an older record',async()=>{
+ shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0,60]}]};
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.split('?')[0].endsWith('/runs')?{ok:true,json:async()=>[
+  {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing'}},
+  {id:'r2',game:'battle',started_at:1,complete:true,metrics:{won:false,kos:1}}]}:base(url,options));
+ renderArcade('/arcade?game=battle');
+ await screen.findByText(/^Last one standing · Won · 2 KOs/);
+ expect(screen.getByText(/^Lost · 1 KOs/)).toBeInTheDocument();
+});
+
+it('shows the shell’s handling in Settings from the game’s own values',async()=>{
+ shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0],shell:true}]};
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.endsWith('/handling')
+  ?{ok:true,json:async()=>({das_ms:200,arr_ms:40})}:base(url,options));
+ renderArcade('/arcade?game=battle');
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
+ expect(await screen.findByText('DAS 200 ms · ARR 40 ms')).toBeInTheDocument();
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+});
+
 it('enables touch only after the named player frame is ready and sends scoped actions', async()=>{
  const base=fetch.getMockImplementation();
  fetch.mockImplementation(async(url,options={})=>url.endsWith('/sessions')

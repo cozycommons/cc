@@ -10,10 +10,12 @@ import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
 import './arcade.css';
 
 // What each game's run history shows; games without an entry show only the date.
+// A Battle record's match type; records from before the game sent it have none.
+const MATCH_TYPES = {timed: 'Timed', 'last-one-standing': 'Last one standing'};
 const SUMMARIES = {
   sprint: run => <>{run.metrics.lines ?? 0} / 40 lines{run.metrics.elapsed_ms != null && <> · {(run.metrics.elapsed_ms / 1000).toFixed(1)} s</>}</>,
   marathon: run => <>{run.metrics.score ?? 0} points · level {run.metrics.level ?? 1} · {run.metrics.lines ?? 0} lines</>,
-  battle: run => <>{run.metrics.won ? 'Won' : run.metrics.tied ? 'Tied' : 'Lost'}{run.metrics.kos != null && <> · {run.metrics.kos} KOs</>}{run.metrics.rank != null && <> · rank {run.metrics.rank}</>}</>,
+  battle: run => <>{MATCH_TYPES[run.metrics.match_type] && <>{MATCH_TYPES[run.metrics.match_type]} · </>}{run.metrics.won ? 'Won' : run.metrics.tied ? 'Tied' : 'Lost'}{run.metrics.kos != null && <> · {run.metrics.kos} KOs</>}{run.metrics.rank != null && <> · rank {run.metrics.rank}</>}</>,
 };
 const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements', 'battle-practice': 'Classic solid garbage against a bot'};
 
@@ -38,6 +40,7 @@ export default function Arcade() {
   const [settings, setSettings] = useState(null);
   const [photo, setPhoto] = useState(null);
   const [controls, setControls] = useState(null);
+  const [handling, setHandling] = useState(null);
   const [runs, setRuns] = useState([]);
   const [error, setError] = useState('');
   const [launch, setLaunch] = useState(null);
@@ -123,7 +126,7 @@ export default function Arcade() {
       const nextOwner = value?.user.id ?? null;
       if (owner.current !== nextOwner) {
         owner.current = nextOwner;
-        setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setPhoto(null);
+        setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setHandling(null); setPhoto(null);
         setRuns([]); setBundle(null); setFinished(false);
         setError(''); setPanel(false); setSaved(false);
       }
@@ -154,6 +157,14 @@ export default function Arcade() {
     }).catch(() => { /* Play still works when the profile photo is unavailable. */ });
     return () => { cancelled = true; };
   }, [session?.user.id]);
+  // The shell's movies own DAS and ARR; the drawer shows what they play, read when it opens.
+  useEffect(() => {
+    if (!session || !panel || !shellSelection) return;
+    let cancelled = false;
+    request('handling').then(value => {if (!cancelled) setHandling(value);})
+      .catch(() => { /* The game's own Settings still show it. */ });
+    return () => {cancelled = true;};
+  }, [panel, shellSelection, session?.user.id]);
   // Controls and history belong to the selected game.
   useEffect(() => {
     if (!session || unranked) return;
@@ -421,6 +432,7 @@ export default function Arcade() {
         {!shell && !unranked && session && settings && panel && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <section className="arcade-settings" aria-label="Handling">
+            {shellSelection && handling && <p>DAS {handling.das_ms} ms · ARR {handling.arr_ms} ms</p>}
             {!shellSelection && <>
               <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
               <label>ARR <select value={settings.arr_ms} onChange={e => update('arr_ms', Number(e.target.value))}>{[50,35,17,7,0].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>

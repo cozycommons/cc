@@ -79,6 +79,12 @@ class Settings(BaseModel):
 def get_profile(user=Depends(current_user), state=Depends(store)):
     return state.profile(str(user.id))["settings"]
 
+@router.get("/handling")
+def get_handling(user=Depends(current_user), state=Depends(store)):
+    """Read-only: the handling the shell's movies play, which their own Settings edit."""
+    profile = state.profile(str(user.id))
+    return wire.handling(profile["settings"], profile["legacy_settings"])
+
 @router.put("/profile")
 def save_profile(payload: Settings, user=Depends(current_user), state=Depends(store)):
     problem = controls.validate(payload.controls)
@@ -220,7 +226,8 @@ def launch_guest(choice: LaunchRequest, request: Request, bundle=Depends(package
     game_id = choice.game
     if mode := shell_mode(bundle, game_id):
         session = guest.launch(wire.SHELL, bundle.digest)
-        return shell_payload(bundle, mode, session, {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML})
+        return guest_session(shell_payload(bundle, mode, session,
+                                           {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}), session)
     if game_id in practice.MODES:
         entry = hosted_practice(request, bundle, game_id)
         if entry is None:
@@ -234,7 +241,14 @@ def launch_guest(choice: LaunchRequest, request: Request, bundle=Depends(package
     frame_rate = 60 if 60 in game["frame_rates"] else 0
     session = guest.launch(game_id, bundle.digest)
     profile = {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}
-    return launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin)
+    return guest_session(launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin), session)
+
+
+def guest_session(payload: dict, session: dict) -> dict:
+    """A guest movie holds its capability as issued, not encrypted: the movie treats a
+    session id starting with guest.PREFIX as a guest and makes no account writes. The
+    compat API takes either form."""
+    return {**payload, "session": session["token"]}
 
 
 # Bytes under a version digest never change, so browsers keep them between launches.

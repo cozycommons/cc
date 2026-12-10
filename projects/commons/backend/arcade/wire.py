@@ -32,6 +32,8 @@ METRICS = {"Score": "score", "TimeInMS": "elapsed_ms", "LinesCleared": "lines",
            "Level": "level", "KOs": "kos", "GarbageLinesSent": "garbage_sent",
            "CurrentRank": "rank", "CurrentHalfStar": "half_stars"}
 OUTCOMES = {"WonGame": "won", "WonByKO": "won_by_ko", "TiedGame": "tied"}
+# A Battle record's MatchType (absent in records from before the movie sent it).
+MATCH_TYPES = {"timed", "last-one-standing"}
 # Battle's standing for a player with no saved Battle: rank 1, two stars.
 FIRST_BATTLE = {"rank": 1, "half_stars": 4}
 SHELL = "blocks-shell"
@@ -121,7 +123,26 @@ def metrics_and_record(root: ET.Element) -> tuple[dict, str]:
     for child in root:
         if child.tag in OUTCOMES and child.text in {"true", "false"}:
             metrics[OUTCOMES[child.tag]] = child.text == "true"
+    if (match_type := root.findtext("MatchType")) in MATCH_TYPES:
+        metrics["match_type"] = match_type
     return metrics, ET.tostring(root, encoding="unicode")
+
+
+def grid_ms(value: int) -> int:
+    """Half up to the 20 ms grid, as the movie's Math.round puts handling on it."""
+    return (value + 10) // 20 * 20
+
+
+def handling(settings: dict, legacy_settings: str | None) -> dict:
+    """The DAS and ARR the movie plays and its Settings show: the player's own DasMs and
+    ArrMs, or without them the ladder step (CurDas/CurArr) on the 20 ms grid, so a new
+    account's 9001/9007 is 200/40."""
+    saved = parse_xml(legacy_settings) if legacy_settings else None
+    result = {}
+    for native, name in (("DasMs", "das_ms"), ("ArrMs", "arr_ms")):
+        value = saved.findtext(".//" + native) if saved is not None else None
+        result[name] = grid_ms(int(value) if value and value.isdecimal() else settings[name])
+    return result
 
 
 def standing(game: str, row: dict | None) -> str:
