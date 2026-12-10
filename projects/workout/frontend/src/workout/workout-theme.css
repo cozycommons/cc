@@ -1,23 +1,23 @@
-/* Workout app styling, using tokens from the Jason Keung design system
-   (.agents/skills/jason-keung-design/tokens/). Scoped under .jk-workout so
-   it doesn't affect any other route in this app. */
-
 @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600&family=DM+Mono:wght@400;500&family=Karla:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
 
-.jk-workout {
-  --ink-950: #02020A;
-  --paper-50: #F9F4EC;
-  --neutral-900: #131019;
-  --neutral-800: #211D28;
-  --neutral-700: #3A3542;
-  --neutral-600: #58525C;
-  --neutral-500: #7A7480;
-  --neutral-400: #A39CA0;
-  --neutral-300: #C9C0B4;
-  --neutral-200: #E2D9C8;
-  --neutral-100: #EEE7D8;
-  --neutral-50: #FBF8F1;
-
+:root,
+.jk-workout:where([data-theme='light']) {
+  color-scheme: light;
+  --surface-page: #F9F4EC;
+  --surface-card: #FFFFFF;
+  --surface-sunken: #EEE7D8;
+  --surface-subtle: #FBF8F1;
+  --surface-strong: #02020A;
+  --surface-strong-hover: #211D28;
+  --text-on-strong: #F9F4EC;
+  --text-primary: #02020A;
+  --text-secondary: #58525C;
+  --text-tertiary: #6B6570;
+  --muted-text: #58525C;
+  --border-subtle: #E2D9C8;
+  --border-default: #C9C0B4;
+  --control-border: #8C8173;
+  --focus-ring: #3E5E85;
   --accent-moss: #4F7942;
   --accent-moss-deep: #34532A;
   --accent-clay: #B0512E;
@@ -25,116 +25,240 @@
   --accent-sky: #5C82B0;
   --accent-sky-deep: #3E5E85;
   --accent-gold: #E3AE3F;
-  --accent-gold-deep: #B5820C;
+  --accent-gold-deep: #735213;
   --accent-berry: #9C3B3B;
   --accent-blossom: #E2A0C4;
   --accent-blossom-deep: #B8679A;
+  --accent-text: #34532A;
+  --info-text: #3E5E85;
+  --warning-text: #735213;
+  --danger-text: #9C3B3B;
+  --danger-hover: #823030;
+  --shadow-sm: 0 2px 6px rgb(2 2 10 / 0.08);
+  --shadow-md: 0 8px 24px rgb(2 2 10 / 0.10);
+  --shadow-lg: 0 16px 48px rgb(2 2 10 / 0.18);
+  --backdrop: rgb(2 2 10 / 0.44);
+}
 
-  --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
-  --font-mono: 'DM Mono', 'IBM Plex Mono', monospace;
-  --font-body: 'Karla', 'Helvetica Neue', sans-serif;
+:root[data-theme='dark'],
+.jk-workout[data-theme='dark'] {
+  color-scheme: dark;
+  --surface-page: #02020A;
+  --surface-card: #131019;
+  --surface-sunken: #211D28;
+  --surface-subtle: #181420;
+  --surface-strong: #F9F4EC;
+  --surface-strong-hover: #E2D9C8;
+  --text-on-strong: #02020A;
+  --text-primary: #F9F4EC;
+  --text-secondary: #C9C0B4;
+  --text-tertiary: #A39CA0;
+  --muted-text: #B4ACB0;
+  --border-subtle: #2F2A38;
+  --border-default: #484252;
+  --control-border: #77717D;
+  --focus-ring: #A7C9F0;
+  --accent-moss: #7FB069;
+  --accent-moss-deep: #AFD49B;
+  --accent-clay: #D9815E;
+  --accent-clay-deep: #F2A58A;
+  --accent-sky: #7EA6D6;
+  --accent-sky-deep: #A7C9F0;
+  --accent-gold: #E3AE3F;
+  --accent-gold-deep: #F5CD79;
+  --accent-berry: #F2A5A5;
+  --accent-blossom: #E2A0C4;
+  --accent-blossom-deep: #F5BDDE;
+  --accent-text: #AFD49B;
+  --info-text: #A7C9F0;
+  --warning-text: #F5CD79;
+  --danger-text: #F2A5A5;
+  --danger-hover: #FFD0D0;
+  --shadow-sm: 0 2px 6px rgb(0 0 0 / 0.40);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.45);
+  --shadow-lg: 0 16px 48px rgb(0 0 0 / 0.60);
+  --backdrop: rgb(2 2 10 / 0.72);
+}
 
-  --shadow-sm: 0 2px 6px rgba(2, 2, 10, 0.08);
-  --shadow-md: 0 8px 24px rgba(2, 2, 10, 0.10);
+:root[data-palette='jaycee'],
+.jk-workout.jaycee-mode {
+  color-scheme: light;
+  --surface-page: #FCEEF6;
+  --surface-card: #FFFFFF;
+  --surface-sunken: #F6DEEE;
+  --surface-subtle: #FDF5FA;
+  --surface-strong: #2A1330;
+  --surface-strong-hover: #3D1D45;
+  --text-on-strong: #FCEEF6;
+  --text-primary: #2A1330;
+  --text-secondary: #684464;
+  --text-tertiary: #74516F;
+  --muted-text: #684464;
+  --border-subtle: #EED2E6;
+  --border-default: #DFB5D5;
+  --control-border: #9E6591;
+  --focus-ring: #B01062;
+  --accent-moss: #E31C79;
+  --accent-moss-deep: #B01062;
+  --accent-clay: #9D5FD1;
+  --accent-clay-deep: #723F9C;
+  --accent-sky: #5576C4;
+  --accent-sky-deep: #3B5799;
+  --accent-gold: #D97706;
+  --accent-gold-deep: #87325C;
+  --accent-berry: #A81155;
+  --accent-blossom: #E31C79;
+  --accent-blossom-deep: #B01062;
+  --accent-text: #9A0C53;
+  --info-text: #3B5799;
+  --warning-text: #87325C;
+  --danger-text: #A81155;
+  --danger-hover: #820D43;
+  --shadow-sm: 0 2px 6px rgb(42 19 48 / 0.08);
+  --shadow-md: 0 8px 24px rgb(42 19 48 / 0.10);
+  --shadow-lg: 0 16px 48px rgb(42 19 48 / 0.18);
+  --backdrop: rgb(42 19 48 / 0.44);
+}
 
+:root[data-palette='jaycee'][data-theme='dark'],
+.jk-workout.jaycee-mode[data-theme='dark'] {
+  color-scheme: dark;
+  --surface-page: #1C0716;
+  --surface-card: #2A0D22;
+  --surface-sunken: #3A1530;
+  --surface-subtle: #240A1D;
+  --surface-strong: #FCEEF6;
+  --surface-strong-hover: #F3CFE6;
+  --text-on-strong: #2A1330;
+  --text-primary: #FCEEF6;
+  --text-secondary: #E6BDD8;
+  --text-tertiary: #CFA0C0;
+  --muted-text: #D7AAC9;
+  --border-subtle: #4D1E40;
+  --border-default: #6C2F5B;
+  --control-border: #A86493;
+  --focus-ring: #F5A0D4;
+  --accent-moss: #F0529C;
+  --accent-moss-deep: #FF85C0;
+  --accent-clay: #C084FC;
+  --accent-clay-deep: #DCB5FF;
+  --accent-sky: #93B4FF;
+  --accent-sky-deep: #A7C2FF;
+  --accent-gold: #F5A74F;
+  --accent-gold-deep: #F9B4D0;
+  --accent-berry: #FF87A8;
+  --accent-blossom: #F0529C;
+  --accent-blossom-deep: #FF85C0;
+  --accent-text: #FF85C0;
+  --info-text: #A7C2FF;
+  --warning-text: #F9B4D0;
+  --danger-text: #FF9EBF;
+  --danger-hover: #FFC2D7;
+  --backdrop: rgb(28 7 22 / 0.76);
+  --shadow-sm: 0 2px 6px rgb(0 0 0 / 0.40);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.45);
+  --shadow-lg: 0 16px 48px rgb(0 0 0 / 0.60);
+}
+
+:root,
+.jk-workout {
+  --status-success-bg: color-mix(in srgb, var(--accent-moss) 12%, var(--surface-card));
+  --status-success-border: color-mix(in srgb, var(--accent-moss) 36%, var(--surface-card));
+  --status-info-bg: color-mix(in srgb, var(--accent-sky) 13%, var(--surface-card));
+  --status-info-border: color-mix(in srgb, var(--accent-sky) 36%, var(--surface-card));
+  --status-warning-bg: color-mix(in srgb, var(--accent-gold) 18%, var(--surface-card));
+  --status-warning-border: color-mix(in srgb, var(--accent-gold) 45%, var(--surface-card));
+  --status-danger-bg: color-mix(in srgb, var(--accent-berry) 11%, var(--surface-card));
+  --status-danger-border: color-mix(in srgb, var(--accent-berry) 35%, var(--surface-card));
+  --activity-lift: var(--accent-sky);
+  --activity-mt: var(--accent-clay);
+  --activity-run: var(--accent-moss);
+
+  --workout-font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --workout-font-body: 'Karla', 'Helvetica Neue', sans-serif;
+  --workout-font-mono: 'DM Mono', 'IBM Plex Mono', monospace;
+  --font-display: var(--workout-font-display);
+  --font-body: var(--workout-font-body);
+  --font-mono: var(--workout-font-mono);
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+  --ease-standard: cubic-bezier(0.2, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+
+  --background: var(--surface-page);
+  --foreground: var(--text-primary);
+  --card: var(--surface-card);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface-card);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--surface-strong);
+  --primary-foreground: var(--text-on-strong);
+  --secondary: var(--surface-sunken);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--surface-sunken);
+  --muted-foreground: var(--muted-text);
+  --accent: var(--status-success-bg);
+  --accent-foreground: var(--accent-text);
+  --destructive: var(--accent-berry);
+  --destructive-foreground: var(--text-on-strong);
+  --border: var(--border-default);
+  --input: var(--control-border);
+  --ring: var(--focus-ring);
+}
+
+.jk-workout {
   font-family: var(--font-body);
 }
 
-.jk-workout .jk-display {
+.jk-display {
   font-family: var(--font-display);
   text-transform: uppercase;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
-.jk-workout .jk-mono {
+.jk-mono,
+.jk-mono-label {
   font-family: var(--font-mono);
 }
 
-.jk-workout .jk-mono-label {
-  font-family: var(--font-mono);
+.jk-mono-label {
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 
-/* Jaycee mode — goes all-in on pink. Every accent, neutral, ink and paper
-   token is replaced with a saturated pink ramp. Set via the Profile tab's
-   "Jaycee mode" switch. */
-.jk-workout.jaycee-mode {
-  --accent-blossom: #EC4899;
-  --accent-blossom-deep: #BE185D;
-
-  --accent-moss: var(--accent-blossom);
-  --accent-moss-deep: var(--accent-blossom-deep);
-  --accent-clay: var(--accent-blossom);
-  --accent-clay-deep: var(--accent-blossom-deep);
-  --accent-sky: var(--accent-blossom);
-  --accent-sky-deep: var(--accent-blossom-deep);
-  --accent-gold: var(--accent-blossom);
-  --accent-gold-deep: var(--accent-blossom-deep);
-  --accent-berry: var(--accent-blossom-deep);
-
-  --ink-950: #500724;
-  --paper-50: #FFF0F7;
-  --neutral-900: #4A0D2E;
-  --neutral-800: #6B1439;
-  --neutral-700: #86275A;
-  --neutral-600: #A13D74;
-  --neutral-500: #C06293;
-  --neutral-400: #DD8DB4;
-  --neutral-300: #F0B8D2;
-  --neutral-200: #F9D3E6;
-  --neutral-100: #FCE4F0;
-  --neutral-50: #FFF5FA;
+.jk-tabular {
+  font-variant-numeric: tabular-nums;
 }
 
-.jk-workout.jaycee-mode [class*="rgba(79,121,66,"],
-.jk-workout.jaycee-mode [class*="rgba(130,57,30,"],
-.jk-workout.jaycee-mode [class*="rgba(92,130,176,"] {
-  background-color: rgba(236, 72, 153, 0.18) !important;
-  border-color: rgba(236, 72, 153, 0.45) !important;
+.jk-skip-link {
+  position: fixed;
+  inset-block-start: max(0.75rem, env(safe-area-inset-top));
+  inset-inline-start: 0.75rem;
+  z-index: 50;
+  transform: translateY(calc(-100% - max(0.75rem, env(safe-area-inset-top))));
+  border-radius: var(--radius-md);
+  background: var(--surface-strong);
+  color: var(--text-on-strong);
+  padding: 0.625rem 0.875rem;
 }
 
-.jk-workout.jaycee-mode [class*="rgba(156,59,59,"] {
-  background-color: rgba(190, 24, 93, 0.14) !important;
-  border-color: rgba(190, 24, 93, 0.5) !important;
-  color: var(--accent-blossom-deep) !important;
+.jk-skip-link:focus {
+  transform: none;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
-/* Dark mode — flips the ink/paper/neutral ramp (accents stay put, same as
-   the rest of the design system's dark-mode convention). Set via the
-   Profile tab's "Dark mode" switch, which toggles data-theme="dark". */
-.jk-workout[data-theme='dark'] {
-  --ink-950: #F7F1E6;
-  --paper-50: #02020A;
-  --neutral-900: #FBF8F1;
-  --neutral-800: #EEE7D8;
-  --neutral-700: #E2D9C8;
-  --neutral-600: #C9C0B4;
-  --neutral-500: #A39CA0;
-  --neutral-400: #7A7480;
-  --neutral-300: #58525C;
-  --neutral-200: #3A3542;
-  --neutral-100: #211D28;
-  --neutral-50: #131019;
-
-  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
-}
-
-/* Jaycee mode + dark mode together — a dark, saturated pink palette
-   instead of two competing overrides fighting over the same tokens. */
-.jk-workout.jaycee-mode[data-theme='dark'] {
-  --ink-950: #FFF0F7;
-  --paper-50: #26041A;
-  --neutral-900: #FFF5FA;
-  --neutral-800: #FCE4F0;
-  --neutral-700: #F9D3E6;
-  --neutral-600: #F0B8D2;
-  --neutral-500: #DD8DB4;
-  --neutral-400: #A13D74;
-  --neutral-300: #86275A;
-  --neutral-200: #6B1439;
-  --neutral-100: #4A0D2E;
-  --neutral-50: #3B0A25;
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  .jk-workout {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    scroll-behavior: auto;
+  }
 }

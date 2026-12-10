@@ -2,9 +2,13 @@ import {test,expect} from '@playwright/test';
 import {MOCK_SESSION} from '../../src/workout/constants.js';
 test.setTimeout(90000);
 test.use({timezoneId:'America/New_York'});
-const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
+const now=new Date();
+const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).map(part=>[part.type,part.value]));
 const snapshotKey = 'workout:00000000-0000-4000-8000-000000000001:currentSession';
 const today=`${parts.year}-${parts.month}-${parts.day}`;
+const todayLabel=new Intl.DateTimeFormat('en-US',{
+ timeZone:'America/New_York',weekday:'long',month:'long',day:'numeric',year:'numeric',
+}).format(now);
 async function mountApp(page){
  const counts={completed:0,deleted:0};let deleted=false;
  await page.addInitScript(({key,session})=>localStorage.setItem(key,JSON.stringify(session)),{key:snapshotKey,session:MOCK_SESSION});
@@ -35,12 +39,25 @@ async function mountApp(page){
 async function deleteRunAndRestoreFocus(page){
  const calendar=page.getByRole('button',{name:/Calendar$/});
  await calendar.click();
- await page.getByRole('button',{name:String(Number(today.slice(-2))),exact:true}).click();
- page.once('dialog',dialog=>dialog.accept());
- await page.getByRole('button',{name:'Delete',exact:true}).click();
+ const todayButton=page.getByRole('button').and(page.locator('[aria-current="date"]'));
+ await expect(todayButton).toHaveAccessibleName(`${todayLabel} — Run`);
+ await todayButton.click();
+ const deleteTrigger=page.getByRole('button',{name:'Delete',exact:true});
+ await deleteTrigger.click();
+ const confirmation=page.getByRole('alertdialog',{name:'Delete activity?'});
+ await expect(confirmation.getByRole('button',{name:'Cancel',exact:true})).toBeFocused();
+ await confirmation.getByRole('button',{name:'Cancel',exact:true}).click();
+ await expect(deleteTrigger).toBeFocused();
+ await deleteTrigger.click();
+ const refused=await page.evaluate(()=>window.pilotAgent.act({
+  steps:[{ref:'Delete activity',action:'press'}],
+ }));
+ expect(refused.ok).toBe(false);
+ await confirmation.getByRole('button',{name:'Delete activity',exact:true}).click();
  await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));});
  await expect(calendar).toHaveAttribute('aria-current','page');
  await expect(page.getByText('Rest day — no activity logged.')).toBeVisible();
+ await expect(todayButton).toBeFocused();
  await expect(page.getByRole('heading',{name:'Done.',exact:true})).not.toBeVisible();
 }
 test('deleting a run after completion keeps Calendar selected and never saves the workout again',async({page})=>{

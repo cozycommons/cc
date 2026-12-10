@@ -11,9 +11,23 @@ import {
   logRun,
   deleteActivity,
 } from './api';
-import { Button } from '../components/jk/Button';
-import { Tag } from '../components/jk/Tag';
-import { StatusMessage } from '../components/jk/StatusMessage';
+import { ChevronDown, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from '../components/ui/alert-dialog.jsx';
+import { Badge } from '../components/ui/badge.jsx';
+import { Button, IconButton } from '../components/ui/button.jsx';
+import { Card, CardTitle } from '../components/ui/card.jsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.jsx';
+import { Field, Select, TextInput } from '../components/ui/input.jsx';
+import { Progress } from '../components/ui/progress.jsx';
+import { SegmentedControl, SegmentedControlItem } from '../components/ui/segmented-control.jsx';
+import { StatusMessage } from '../components/ui/status-message.jsx';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = [
@@ -22,9 +36,9 @@ const MONTHS = [
 ];
 
 const ACTIVITY_STYLE = {
-  lift: 'bg-[var(--accent-sky)]',
-  mt: 'bg-[var(--accent-clay)]',
-  run: 'bg-[var(--accent-moss)]',
+  lift: 'w-2.5 bg-[var(--activity-lift)]',
+  mt: 'w-1.5 rotate-45 bg-[var(--activity-mt)]',
+  run: 'w-1.5 rounded-full bg-[var(--activity-run)]',
 };
 
 const ACTIVITY_LABEL = {
@@ -32,6 +46,13 @@ const ACTIVITY_LABEL = {
   mt: 'Muay Thai',
   run: 'Run',
 };
+
+const DAY_FORMAT = new Intl.DateTimeFormat('en-US', {
+  weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+});
+const ACTIVITY_DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
+  month: 'long', day: 'numeric', year: 'numeric',
+});
 
 const WEEKLY_SET_TARGETS = DEFAULT_WEEKLY_SET_TARGETS;
 const WEEKLY_MUSCLE_GROUPS = Object.keys(WEEKLY_SET_TARGETS);
@@ -296,117 +317,88 @@ function toUiActivity(entry) {
   };
 }
 
-function DayCell({ day, activities, isToday, isSelected, onSelect }) {
-  if (!day) {
-    return <div className="h-12" />;
-  }
+function ActivityMarker({ type }) {
+  return <span aria-hidden="true" className={`inline-block h-1.5 shrink-0 ${ACTIVITY_STYLE[type]}`} />;
+}
 
-  const activityTypes = [...new Set(activities.map((item) => item.type))];
+function DayCell({ date, activities, isToday, isSelected, onSelect, selectedDayRef }) {
+  if (!date) return <div aria-hidden="true" />;
+  const day = date.getDate();
+  const activityTypes = [...new Set(activities.map((item) => item.type).filter((type) => ACTIVITY_LABEL[type]))];
+  const activitySummary = activityTypes.map((type) => ACTIVITY_LABEL[type]).join(', ');
+  const dateLabel = DAY_FORMAT.format(date);
 
   return (
-    <button
-      type="button"
+    <Button
+      ref={isSelected ? selectedDayRef : undefined}
+      variant={isSelected ? 'primary' : 'secondary'}
+      className={`relative min-w-0 px-0! tabular-nums ${isToday && !isSelected ? 'border-primary font-bold' : ''}`}
+      aria-label={activitySummary ? `${dateLabel} — ${activitySummary}` : dateLabel}
+      aria-current={isToday ? 'date' : undefined}
+      aria-pressed={isSelected}
       onClick={() => onSelect(day)}
-      className={`h-12 rounded-[8px] border px-1.5 py-1 text-left cursor-pointer transition focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)] ${
-        isSelected
-          ? 'border-[var(--ink-950)] bg-[var(--neutral-100)]'
-          : isToday
-            ? 'border-[var(--neutral-300)] bg-[var(--paper-50)]'
-            : 'border-[var(--neutral-200)] bg-[var(--neutral-50)] hover:bg-[var(--paper-50)]'
-      }`}
     >
-      <div className="text-[12px] leading-none text-[var(--neutral-700)]">{day}</div>
-      <div className="mt-1 flex gap-1">
-        {activityTypes.map((type) => (
-          <span key={type} className={`h-1.5 w-1.5 rounded-full ${ACTIVITY_STYLE[type]}`} />
-        ))}
-      </div>
-    </button>
+      {day}
+      {activityTypes.length > 0 && (
+        <span className="absolute inset-x-0 bottom-1 flex justify-center gap-1">
+          {activityTypes.map((type) => <ActivityMarker key={type} type={type} />)}
+        </span>
+      )}
+    </Button>
   );
 }
 
-function DayDetail({ activities, onDelete, onEdit }) {
-  if (!activities.length) {
-    return <div className="rounded-[14px] border border-dashed border-[var(--neutral-300)] p-3 text-[13px] text-[var(--neutral-500)]">Rest day — no activity logged.</div>;
+function ActivityCard({ item, onDelete, onEdit, editDisabled }) {
+  const workingSets = item.completedSets.filter((entry) => !entry.isRestSet);
+  const tonnageByUnit = new Map();
+  for (const entry of workingSets) {
+    if (entry.weight > 0 && entry.reps > 0) {
+      tonnageByUnit.set(entry.weightUnit, (tonnageByUnit.get(entry.weightUnit) ?? 0) + entry.weight * entry.reps);
+    }
   }
+  const metrics = [
+    item.duration ? `${item.duration} min` : null,
+    item.type === 'run' && item.distance
+      ? `${item.distance} ${['km', 'kilometers'].includes(item.distanceUnit) ? 'km' : 'mi'}`
+      : null,
+    item.type === 'mt' ? item.sessionType : null,
+    workingSets.length ? `${workingSets.length} ${workingSets.length === 1 ? 'set' : 'sets'}` : null,
+    ...Array.from(tonnageByUnit, ([unit, total]) => `${total.toLocaleString('en-US')} ${unit} total`),
+  ].filter(Boolean);
 
   return (
-    <div className="space-y-2">
-      {activities.map((item, idx) => (
-        <ActivityCard key={item.id || idx} item={item} onDelete={onDelete} onEdit={onEdit} />
-      ))}
-    </div>
-  );
-}
-
-function ActivityCard({ item, onDelete, onEdit }) {
-  const handleDelete = async () => {
-    if (!confirm('Delete this activity?')) return;
-    await onDelete(item.id);
-  };
-
-  const canEdit = item.type === 'lift' && typeof onEdit === 'function' && !!item.sessionId;
-
-  return (
-    <div className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className={`h-2 w-2 rounded-full ${ACTIVITY_STYLE[item.type]}`} />
-          <span className="text-[14px] font-medium">{ACTIVITY_LABEL[item.type]}</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => onEdit(item)}
-              className="h-6 px-2 rounded-[8px] border border-[var(--neutral-300)] text-[11px] text-[var(--neutral-700)] cursor-pointer"
-            >
-              Edit
-            </button>
+    <Card className="gap-2 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Badge><ActivityMarker type={item.type} />{ACTIVITY_LABEL[item.type] || 'Activity'}</Badge>
+        <div className="flex gap-1">
+          {item.type === 'lift' && item.sessionId && (
+            <Button variant="ghost" disabled={editDisabled} onClick={() => onEdit(item)}>Edit</Button>
           )}
-          <button
-            type="button"
-            onClick={handleDelete}
-            className="h-6 px-2 rounded-[8px] border border-[var(--neutral-300)] text-[11px] text-[var(--accent-berry)] cursor-pointer"
+          <Button
+            variant="ghost"
+            className="text-[color:var(--danger-text)]"
+            onClick={(event) => onDelete(item, event.currentTarget)}
           >
             Delete
-          </button>
+          </Button>
         </div>
       </div>
-      {item.type === 'lift' && (
-        <>
-          <p className="mt-1 text-[12px] text-[var(--neutral-500)]">
-            {item.duration ? `~${Math.round(item.duration)} min` : 'Lift session logged'}
-          </p>
-          {!!item.completedSets?.length && (
-            <div className="mt-2 space-y-1.5">
-              {groupSetsByExercise(item.completedSets).map((exercise) => (
-                <div key={`${item.id}-${exercise.exerciseId}`}>
-                  <p className="text-[12px] font-medium text-[var(--neutral-700)]">{exercise.exerciseName}</p>
-                  <div className="space-y-0.5">
-                    {toExerciseSetLines(exercise.sets).map((line, lineIndex) => (
-                      <p key={`${exercise.exerciseId}-line-${lineIndex}`} className="text-[11px] text-[var(--neutral-500)]">
-                        {line}
-                      </p>
-                    ))}
-                  </div>
-                </div>
-              ))}
+      {metrics.length > 0 && (
+        <p className="jk-mono text-xs tabular-nums text-muted-foreground">{metrics.join(' · ')}</p>
+      )}
+      {item.completedSets.length > 0 && (
+        <div className="grid gap-2">
+          {groupSetsByExercise(item.completedSets).map((exercise) => (
+            <div key={exercise.exerciseId}>
+              <p className="text-sm font-semibold">{exercise.exerciseName}</p>
+              <ul className="jk-mono grid gap-0.5 text-xs tabular-nums text-muted-foreground">
+                {toExerciseSetLines(exercise.sets).map((line, index) => <li key={index}>{line}</li>)}
+              </ul>
             </div>
-          )}
-        </>
+          ))}
+        </div>
       )}
-      {item.type === 'mt' && (
-        <p className="mt-1 text-[12px] text-[var(--neutral-500)]">
-          {item.duration ? `${item.duration} min` : ''}{item.sessionType ? ` · ${item.sessionType}` : ''}
-        </p>
-      )}
-      {item.type === 'run' && (
-        <p className="mt-1 text-[12px] text-[var(--neutral-500)]">
-          {item.distance ? `${item.distance} ${item.distanceUnit === 'km' || item.distanceUnit === 'kilometers' ? 'km' : 'mi'}` : ''}{item.duration ? ` · ${item.duration} min` : ''}
-        </p>
-      )}
-    </div>
+    </Card>
   );
 }
 
@@ -442,56 +434,65 @@ function WeeklyMuscleCoverage({ weeklyMuscleGroups }) {
   });
 
   return (
-    <div className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-3">
-      <p className="text-[13px] font-medium">Weekly Muscle Coverage</p>
-      <div className="mt-2 space-y-1.5">
+    <Card className="gap-2 p-3">
+      <CardTitle>Weekly volume</CardTitle>
+      <div className="grid gap-1">
         {groups.map((group) => {
-          const sets = Number(group.sets_logged || 0);
-          const target = Number(group.weekly_target ?? WEEKLY_SET_TARGETS[group.muscle_group] ?? 0);
-          const pct = target > 0 ? Math.min(100, (sets / target) * 100) : 0;
-          const exerciseBreakdown = group.exercise_set_breakdown || [];
+          const logged = Math.max(0, group.sets_logged || 0);
+          const target = Math.max(0, group.weekly_target || 0);
+          const breakdown = group.exercise_set_breakdown;
+          const values = (
+            <>
+              <span className="text-left">{group.muscle_group}</span>
+              <span className="jk-mono ml-auto text-xs tabular-nums text-muted-foreground">{logged} / {target}</span>
+            </>
+          );
           return (
-            <div key={group.muscle_group} className="grid grid-cols-[110px_1fr_42px] items-center gap-2">
-              <span className="text-[11px] text-[var(--neutral-600)]">{group.muscle_group}</span>
-              <div className="relative group">
-                <div
-                  tabIndex={0}
-                  role="progressbar"
-                  aria-label={`${group.muscle_group} weekly set coverage`}
-                  aria-valuemin={0}
-                  aria-valuemax={target}
-                  aria-valuenow={Math.min(sets, target)}
-                  aria-valuetext={`${sets} of ${target} sets`}
-                  className="h-1.5 rounded-full bg-[var(--neutral-200)] overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-[var(--neutral-300)]"
+            <Collapsible key={group.muscle_group} className="border-t border-border pb-2">
+              {breakdown.length > 0 ? (
+                <CollapsibleTrigger
+                  className="group w-full justify-start gap-2 px-1"
+                  aria-label={`Exercise breakdown for ${group.muscle_group}`}
                 >
-                  <div
-                    className={`h-full ${sets < target ? 'bg-[var(--accent-gold-deep)]' : 'bg-[var(--accent-moss)]'}`}
-                    style={{
-                      width: `${pct}%`,
-                      transition: 'width 250ms ease-out',
-                    }}
-                  />
-                </div>
-                {!!exerciseBreakdown.length && (
-                  <div className="pointer-events-none absolute left-0 top-full z-10 mt-1 min-w-[180px] max-w-[260px] rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] p-2 opacity-0 shadow-[var(--shadow-sm)] transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
-                    <p className="jk-mono-label text-[10px] text-[var(--neutral-500)]">{group.muscle_group}</p>
-                    <ul className="mt-1 space-y-1">
-                      {exerciseBreakdown.map((exercise) => (
-                        <li key={`${group.muscle_group}-${exercise.exercise_id}`} className="flex items-center justify-between gap-3 text-[11px]">
-                          <span className="text-[var(--neutral-700)]">{exercise.exercise_name}</span>
-                          <span className="text-[var(--neutral-600)]">{exercise.sets_logged} set{exercise.sets_logged === 1 ? '' : 's'}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-              <span className="text-[10px] text-right text-[var(--neutral-600)]">{sets}/{target}</span>
-            </div>
+                  {values}
+                  <ChevronDown size={16} className="transition-transform group-data-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
+                </CollapsibleTrigger>
+              ) : (
+                <div className="flex min-h-11 items-center gap-2 px-1 text-sm font-semibold">{values}</div>
+              )}
+              <Progress
+                value={Math.min(logged, target)}
+                max={Math.max(1, target)}
+                aria-label={`${group.muscle_group} weekly set coverage`}
+                getValueLabel={() => `${logged} of ${target} sets`}
+              />
+              {breakdown.length > 0 && (
+                <CollapsibleContent>
+                  <ul className="mt-2 grid gap-1 rounded-[var(--radius-md)] bg-muted p-2 text-sm">
+                    {breakdown.map((exercise) => (
+                      <li key={exercise.exercise_id} className="flex justify-between gap-2">
+                        <span>{exercise.exercise_name}</span>
+                        <span className="jk-mono shrink-0 text-xs tabular-nums text-muted-foreground">
+                          {exercise.sets_logged} {exercise.sets_logged === 1 ? 'set' : 'sets'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </CollapsibleContent>
+              )}
+            </Collapsible>
           );
         })}
       </div>
-    </div>
+    </Card>
+  );
+}
+
+function LogInput({ label, onValueChange, ...props }) {
+  return (
+    <Field label={label} className="min-w-0 content-start">
+      <TextInput className="tabular-nums" onValueChange={onValueChange} {...props} />
+    </Field>
   );
 }
 
@@ -514,20 +515,23 @@ export default function Calendar() {
   const [runDistance, setRunDistance] = useState('');
   const [runDuration, setRunDuration] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const [editError, setEditError] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteError, setDeleteError] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const deleteTriggerRef = useRef(null);
+  const selectedDayRef = useRef(null);
+  const deletedRef = useRef(false);
   const [monthActivitiesByKey, setMonthActivitiesByKey] = useState({});
-  const [activityLog, setActivityLog] = useState([]);
+  const [activityLog, setActivityLog] = useState(null);
   const [weeklyMuscleGroups, setWeeklyMuscleGroups] = useState([]);
   const [loadingMonth, setLoadingMonth] = useState(false);
-  const [loadingDetails, setLoadingDetails] = useState(false);
   const [savingLog, setSavingLog] = useState(false);
   const [calendarError, setCalendarError] = useState(null);
   const [detailsError, setDetailsError] = useState(null);
   const [weeklyError, setWeeklyError] = useState(null);
   const [logError, setLogError] = useState(null);
   const prevWeeklyReferenceDateRef = useRef(null);
-  const activityLogLoadedMonthKeyRef = useRef(null);
-  const prevDetailsRefreshRef = useRef(0);
+  const loadedDetailsRef = useRef(null);
   const currentMonthKey = useMemo(() => calendarMonthKey(viewYear, viewMonth), [viewYear, viewMonth]);
   const monthActivitiesByDay = useMemo(
     () => monthActivitiesByKey[currentMonthKey] || {},
@@ -543,37 +547,11 @@ export default function Calendar() {
       .sort((a, b) => a.name.localeCompare(b.name))
   ), [exerciseLibrary]);
 
-  const loadActivityDetails = useCallback(async ({ forceRefresh = false } = {}) => {
-    if (!forceRefresh && activityLogLoadedMonthKeyRef.current === currentMonthKey) return;
-    setLoadingDetails(true);
-    setDetailsError(null);
-    const { startDate, endDate } = getMonthDateRangeIso(viewYear, viewMonth);
-    try {
-      const activityResponse = await listActivityLog({
-        startDate,
-        endDate,
-        limit: null,
-        forceRefresh,
-      });
-      setActivityLog((activityResponse || []).map(toUiActivity));
-      activityLogLoadedMonthKeyRef.current = currentMonthKey;
-    } catch (error) {
-      setDetailsError(error?.message || 'Failed to load activity details.');
-      if (forceRefresh || activityLogLoadedMonthKeyRef.current !== currentMonthKey) {
-        setActivityLog([]);
-      }
-      activityLogLoadedMonthKeyRef.current = null;
-    } finally {
-      setLoadingDetails(false);
-    }
-  }, [currentMonthKey, viewMonth, viewYear]);
-
   useEffect(() => {
     let cancelled = false;
 
     async function loadMonthData() {
-      const hasCachedMonth = Object.prototype.hasOwnProperty.call(monthActivitiesByKey, currentMonthKey);
-      setLoadingMonth(!hasCachedMonth);
+      setLoadingMonth(true);
       setCalendarError(null);
       try {
         const monthResponse = await getCalendarMonth(viewYear, viewMonth + 1);
@@ -607,24 +585,53 @@ export default function Calendar() {
     return () => {
       cancelled = true;
     };
-  }, [currentMonthKey, refresh, viewMonth, viewYear]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentMonthKey, refresh, viewMonth, viewYear]);
+
+  const hasSelectedDay = selectedDay !== null;
 
   useEffect(() => {
-    const forceRefresh = prevDetailsRefreshRef.current !== refresh;
-    prevDetailsRefreshRef.current = refresh;
-    if (typeof window === 'undefined') {
-      loadActivityDetails({ forceRefresh });
-      return undefined;
-    }
-    const load = () => loadActivityDetails({ forceRefresh });
-    if ('requestIdleCallback' in window) {
-      const id = window.requestIdleCallback(load, { timeout: 1200 });
-      return () => window.cancelIdleCallback?.(id);
+    const loaded = loadedDetailsRef.current;
+    if (loaded?.key === currentMonthKey && loaded.refresh === refresh) return;
+    let cancelled = false;
+    setDetailsError(null);
+
+    async function loadActivityDetails() {
+      const { startDate, endDate } = getMonthDateRangeIso(viewYear, viewMonth);
+      try {
+        const response = await listActivityLog({
+          startDate,
+          endDate,
+          limit: null,
+          forceRefresh: refresh !== (loaded?.refresh ?? 0),
+        });
+        if (cancelled) return;
+        loadedDetailsRef.current = { key: currentMonthKey, refresh };
+        setActivityLog({ key: currentMonthKey, entries: (response || []).map(toUiActivity) });
+      } catch (error) {
+        if (cancelled) return;
+        setDetailsError(error?.message || 'Failed to load activity details.');
+      }
     }
 
-    const id = window.setTimeout(load, 250);
-    return () => window.clearTimeout(id);
-  }, [currentMonthKey, loadActivityDetails, refresh]);
+    if (hasSelectedDay) {
+      void loadActivityDetails();
+      return () => { cancelled = true; };
+    }
+
+    if ('requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(loadActivityDetails, { timeout: 1200 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback(id);
+      };
+    }
+
+    const id = window.setTimeout(loadActivityDetails, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(id);
+    };
+  }, [currentMonthKey, hasSelectedDay, refresh, viewMonth, viewYear]);
 
   const weeklyReferenceDate = useMemo(() => {
     const fallbackDay = selectedDay || (viewYear === today.getFullYear() && viewMonth === today.getMonth() ? today.getDate() : 1);
@@ -670,18 +677,41 @@ export default function Calendar() {
   for (let i = 0; i < firstDay; i += 1) cells.push(null);
   for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
 
-  const selectedActivities = useMemo(() => {
-    if (!selectedDay || !selectedDateKey) return [];
-    const detailed = activityLog.filter((item) => item.date === selectedDateKey);
-    if (detailed.length) return detailed;
-    return monthActivitiesByDay[selectedDay] || [];
-  }, [selectedDay, selectedDateKey, activityLog, monthActivitiesByDay]);
+  const hasActivityDetails = activityLog?.key === currentMonthKey;
+  const selectedActivities = hasActivityDetails
+    ? activityLog.entries.filter((item) => item.date === selectedDateKey)
+    : [];
 
-  useEffect(() => {
-    if (selectedDay && activityLogLoadedMonthKeyRef.current !== currentMonthKey) {
-      loadActivityDetails();
+  const requestDelete = (item, trigger) => {
+    deleteTriggerRef.current = trigger;
+    deletedRef.current = false;
+    setDeleteError(null);
+    setDeleteTarget(item);
+  };
+
+  const handleDeleteActivity = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteActivity(deleteTarget.id);
+      deletedRef.current = true;
+      setDeleteTarget(null);
+      setActivityLog((previous) => previous && ({
+        ...previous,
+        entries: previous.entries.filter((item) => item.id !== deleteTarget.id),
+      }));
+      if (editingLift?.id === deleteTarget.id) {
+        resetLiftForm();
+        setLogForm(null);
+      }
+      setRefresh((previous) => previous + 1);
+    } catch (error) {
+      setDeleteError(error?.message || 'Could not delete activity. Try again.');
+    } finally {
+      setDeleting(false);
     }
-  }, [currentMonthKey, loadActivityDetails, selectedDay]);
+  };
 
   useEffect(() => {
     if (logForm !== 'lift' || exerciseLibrary.length) return;
@@ -845,7 +875,7 @@ export default function Calendar() {
 
   useEffect(() => {
     if (editingLift && logForm === 'lift' && liftFormRef.current) {
-      liftFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      liftFormRef.current.scrollIntoView({ block: 'start' });
     }
   }, [editingLift, logForm]);
 
@@ -944,275 +974,250 @@ export default function Calendar() {
     }
   }, [editingLift, liftDate, liftDuration, liftExercises, liftNote, resetLiftForm, selectedDay, today, viewYear, viewMonth]);
 
+  const handleLogFormChange = (mode) => {
+    setLogError(null);
+    if (mode === 'lift') {
+      openNewLiftForm();
+      return;
+    }
+    resetLiftForm();
+    setLogForm(mode);
+  };
+  const displayDate = selectedDay ? new Date(viewYear, viewMonth, selectedDay) : null;
+
   return (
-    <div className="space-y-3">
-      <div {...monthSwipeHandlers}>
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            aria-label="Previous month"
-            onClick={goToPreviousMonth}
-            className="h-7 w-7 rounded-full border border-[var(--neutral-300)] text-[var(--neutral-700)] cursor-pointer hover:bg-[var(--neutral-100)]"
-          >
-            ‹
-          </button>
-          <h2 className="text-[16px] font-semibold">{MONTHS[viewMonth]} {viewYear}</h2>
-          <button
-            type="button"
-            aria-label="Next month"
-            onClick={goToNextMonth}
-            className="h-7 w-7 rounded-full border border-[var(--neutral-300)] text-[var(--neutral-700)] cursor-pointer hover:bg-[var(--neutral-100)]"
-          >
-            ›
-          </button>
-        </div>
-
-        <div className="mt-3 grid grid-cols-7 gap-1">
-          {DAYS.map((label) => (
-            <div key={label} className="text-center text-[10px] uppercase text-[var(--neutral-500)]">{label}</div>
-          ))}
-          {cells.map((day, index) => (
-            <DayCell
-              key={`${String(day)}-${index}`}
-              day={day}
-              activities={day ? monthActivitiesByDay[day] || [] : []}
-              isToday={isCurrentMonth && day === today.getDate()}
-              isSelected={selectedDay === day}
-              onSelect={setSelectedDay}
-            />
-          ))}
-        </div>
-      </div>
-      {loadingMonth && <StatusMessage>Loading calendar…</StatusMessage>}
-      {calendarError && <StatusMessage tone="danger">Failed to load calendar: {calendarError}</StatusMessage>}
-
-      <p className="jk-mono-label text-[11px] text-[var(--neutral-500)]">Log activity</p>
-      <div className="flex gap-2">
-        <Tag
-          className="flex-1"
-          active={logForm === 'lift'}
-          onClick={() => { if (logForm === 'lift') { setLogForm(null); return; } openNewLiftForm(); }}
-        >
-          Lift
-        </Tag>
-        <Tag
-          className="flex-1"
-          active={logForm === 'mt'}
-          onClick={() => { resetLiftForm(); setLogForm((f) => (f === 'mt' ? null : 'mt')); }}
-        >
-          Muay Thai
-        </Tag>
-        <Tag
-          className="flex-1"
-          active={logForm === 'run'}
-          onClick={() => { resetLiftForm(); setLogForm((f) => (f === 'run' ? null : 'run')); }}
-        >
-          Run
-        </Tag>
-      </div>
-
-      {logForm === 'lift' && (
-        <div ref={liftFormRef} className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[13px] font-medium">{editingLift ? 'Edit Lift' : 'Log Lift'}</p>
-            {editingLift && (
-              <button
-                type="button"
-                onClick={() => { resetLiftForm(); setLogForm(null); setLogError(null); }}
-                className="h-6 px-2 rounded-[8px] border border-[var(--neutral-300)] text-[11px] text-[var(--neutral-500)] cursor-pointer"
-              >
-                Cancel
-              </button>
-            )}
+    <div className="grid gap-4 pb-4">
+      <h1 className="jk-display text-[32px] leading-none">Calendar</h1>
+      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,360px)] md:grid-rows-[auto_1fr]">
+        <section className="grid min-w-0 gap-2 md:col-start-1 md:row-start-1" aria-labelledby="calendar-month">
+          <div className="flex items-center justify-between">
+            <IconButton aria-label="Previous month" onClick={goToPreviousMonth}>
+              <ChevronLeft size={20} aria-hidden="true" />
+            </IconButton>
+            <h2 id="calendar-month" className="jk-display text-2xl leading-tight" aria-live="polite">
+              {MONTHS[viewMonth]} {viewYear}
+            </h2>
+            <IconButton aria-label="Next month" onClick={goToNextMonth}>
+              <ChevronRight size={20} aria-hidden="true" />
+            </IconButton>
           </div>
-          <div className="flex gap-2">
-            <input
-              type="date"
-              value={liftDate}
-              onChange={(e) => setLiftDate(e.target.value)}
-              className="min-w-0 h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px]"
-              aria-label="Workout date"
-            />
-            <input
-              type="number"
-              min="1"
-              step="1"
-              inputMode="numeric"
-              placeholder="Duration (min)"
-              value={liftDuration}
-              onChange={(e) => setLiftDuration(e.target.value)}
-              className="flex-1 min-w-0 h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-            />
-          </div>
-          <input
-            type="text"
-            placeholder="Note (optional)"
-            value={liftNote}
-            onChange={(e) => setLiftNote(e.target.value)}
-            className="w-full h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-          />
-          <div className="space-y-2">
-            {liftExercises.map((row, index) => (
-              <div key={row.id} className="rounded-[8px] border border-[var(--neutral-200)] p-2 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[12px] font-medium text-[var(--neutral-700)]">Exercise {index + 1}</p>
-                  <button
-                    type="button"
-                    onClick={() => removeLiftExercise(row.id)}
-                    disabled={liftExercises.length <= 1}
-                    className="h-6 px-2 rounded-[8px] border border-[var(--neutral-300)] text-[11px] text-[var(--neutral-500)] cursor-pointer disabled:opacity-40"
-                  >
-                    Remove
-                  </button>
-                </div>
-                <select
-                  value={row.exerciseId}
-                  onChange={(e) => updateLiftExercise(row.id, 'exerciseId', e.target.value)}
-                  className="w-full h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-2 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-                >
-                  <option value="">{loadingExerciseLibrary ? 'Loading exercises…' : 'Select exercise'}</option>
-                  {exerciseOptions.map((exercise) => (
-                    <option key={exercise.id} value={exercise.id}>{exercise.name}</option>
-                  ))}
-                </select>
-                <div className="space-y-1.5">
-                  {row.sets.map((setEntry, setIndex) => (
-                    <div key={setEntry.id} className="grid grid-cols-[44px_minmax(0,1fr)_minmax(0,1fr)_28px] items-center gap-2">
-                      <span className="text-[11px] text-[var(--neutral-500)]">Set {setIndex + 1}</span>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="1"
-                        placeholder="Reps"
-                        value={setEntry.reps}
-                        onChange={(e) => updateLiftSet(row.id, setEntry.id, 'reps', e.target.value)}
-                        className="w-full min-w-0 h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-                      />
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        min="0"
-                        step="0.5"
-                        placeholder="Weight"
-                        value={setEntry.weight}
-                        onChange={(e) => updateLiftSet(row.id, setEntry.id, 'weight', e.target.value)}
-                        className="w-full min-w-0 h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeLiftSet(row.id, setEntry.id)}
-                        disabled={row.sets.length <= 1}
-                        className="h-8 w-7 rounded-[8px] border border-[var(--neutral-300)] text-[14px] text-[var(--neutral-500)] cursor-pointer disabled:opacity-40"
-                        aria-label={`Remove set ${setIndex + 1}`}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                  <Button variant="secondary" size="sm" className="w-full" onClick={() => addLiftSet(row.id)}>
-                    Add Set
-                  </Button>
-                </div>
-              </div>
+          <div {...monthSwipeHandlers} className="grid grid-cols-7 gap-1">
+            {DAYS.map((label) => (
+              <span key={label} aria-hidden="true" className="jk-mono text-center text-xs text-muted-foreground">{label}</span>
             ))}
-            <Button variant="secondary" size="sm" className="w-full" onClick={addLiftExercise}>
-              Add Exercise
+            {cells.map((day, index) => (
+              <DayCell
+                key={day ?? `empty-${index}`}
+                date={day ? new Date(viewYear, viewMonth, day) : null}
+                activities={monthActivitiesByDay[day] || []}
+                isToday={isCurrentMonth && day === today.getDate()}
+                isSelected={day !== null && selectedDay === day}
+                onSelect={setSelectedDay}
+                selectedDayRef={selectedDayRef}
+              />
+            ))}
+          </div>
+          <ul className="flex flex-wrap justify-center gap-x-4 gap-y-1 py-1 text-xs text-muted-foreground" aria-label="Activity legend">
+            {Object.entries(ACTIVITY_LABEL).map(([type, label]) => (
+              <li key={type} className="flex items-center gap-1.5">
+                <ActivityMarker type={type} />{label}
+              </li>
+            ))}
+          </ul>
+          {loadingMonth && <StatusMessage live>Loading calendar…</StatusMessage>}
+          {calendarError && <StatusMessage tone="danger">Could not load calendar. {calendarError}</StatusMessage>}
+        </section>
+
+        <div className="grid min-w-0 gap-4 md:col-start-2 md:row-span-2 md:row-start-1">
+          <section aria-labelledby="selected-day-heading" className="grid gap-2">
+            <h2 id="selected-day-heading" className="jk-display text-xl">
+              {displayDate ? DAY_FORMAT.format(displayDate) : 'Selected day'}
+            </h2>
+            {!displayDate && <StatusMessage>Select a day to see its activities.</StatusMessage>}
+            {displayDate && (
+              <>
+                {detailsError && <StatusMessage tone="danger">Could not load activity details. {detailsError}</StatusMessage>}
+                {!hasActivityDetails && !detailsError && <StatusMessage live>Loading activity details…</StatusMessage>}
+                {hasActivityDetails && selectedActivities.length === 0 && (
+                  <StatusMessage>Rest day — no activity logged.</StatusMessage>
+                )}
+                {selectedActivities.map((item) => (
+                  <ActivityCard
+                    key={item.id}
+                    item={item}
+                    onEdit={startEditLift}
+                    editDisabled={savingLog}
+                    onDelete={requestDelete}
+                  />
+                ))}
+              </>
+            )}
+          </section>
+
+          <Card className="min-w-0 gap-3 p-3">
+            <CardTitle>Log activity</CardTitle>
+            <SegmentedControl
+              className="w-full [&>input[type=radio]]:hidden"
+              aria-label="Activity type"
+              value={logForm}
+              disabled={savingLog}
+              onValueChange={handleLogFormChange}
+            >
+              {Object.entries(ACTIVITY_LABEL).map(([type, label]) => (
+                <SegmentedControlItem key={type} value={type} className="px-2">{label}</SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+
+            {logForm === 'lift' && (
+              <form ref={liftFormRef} className="grid scroll-mt-3 gap-3" noValidate onSubmit={(event) => {
+                event.preventDefault();
+                if (!savingLog) void handleSaveLift();
+              }}>
+                {editingLift && (
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold">Edit lift</h3>
+                    <Button type="button" variant="ghost" disabled={savingLog} onClick={() => handleLogFormChange(null)}>Cancel</Button>
+                  </div>
+                )}
+                <fieldset disabled={savingLog} className="grid min-w-0 gap-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <LogInput label="Workout date" type="date" value={liftDate} onValueChange={setLiftDate} className="px-2" />
+                    <LogInput label="Duration (min)" type="number" min="1" inputMode="numeric" value={liftDuration} onValueChange={setLiftDuration} />
+                  </div>
+                  <LogInput label="Note (optional)" value={liftNote} onValueChange={setLiftNote} />
+                  {liftExercises.map((row, index) => (
+                    <Card key={row.id} className="min-w-0 gap-2 bg-background p-2">
+                      <div className="flex items-end gap-1">
+                        <Field label={`Exercise ${index + 1}`} className="min-w-0 flex-1">
+                          <Select value={row.exerciseId} onChange={(event) => updateLiftExercise(row.id, 'exerciseId', event.target.value)}>
+                            <option value="">{loadingExerciseLibrary ? 'Loading exercises…' : 'Select exercise'}</option>
+                            {exerciseOptions.map((exercise) => (
+                              <option key={exercise.id} value={exercise.id}>{exercise.name}</option>
+                            ))}
+                          </Select>
+                        </Field>
+                        <IconButton
+                          type="button"
+                          onClick={() => removeLiftExercise(row.id)}
+                          disabled={liftExercises.length <= 1}
+                          aria-label={`Remove exercise ${index + 1}`}
+                          title={`Remove exercise ${index + 1}`}
+                        >
+                          <X size={16} aria-hidden="true" />
+                        </IconButton>
+                      </div>
+                      {row.sets.map((setEntry, setIndex) => (
+                        <fieldset key={setEntry.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-1.5">
+                          <legend className="jk-mono pb-1 text-xs text-muted-foreground">Set {setIndex + 1}</legend>
+                          <LogInput label="Reps" type="number" min="1" inputMode="numeric" value={setEntry.reps}
+                            onValueChange={(value) => updateLiftSet(row.id, setEntry.id, 'reps', value)} />
+                          <LogInput label={`Weight (${row.weightUnit || 'lb'})`} type="number" min="0" step="any" inputMode="decimal" value={setEntry.weight}
+                            onValueChange={(value) => updateLiftSet(row.id, setEntry.id, 'weight', value)} />
+                          <IconButton
+                            type="button"
+                            onClick={() => removeLiftSet(row.id, setEntry.id)}
+                            disabled={row.sets.length <= 1}
+                            aria-label={`Remove set ${setIndex + 1} from exercise ${index + 1}`}
+                            title={`Remove set ${setIndex + 1}`}
+                          >
+                            <X size={16} aria-hidden="true" />
+                          </IconButton>
+                        </fieldset>
+                      ))}
+                      <Button type="button" variant="secondary" onClick={() => addLiftSet(row.id)}>
+                        <Plus size={16} aria-hidden="true" /> Add set
+                      </Button>
+                    </Card>
+                  ))}
+                  <Button type="button" variant="secondary" onClick={addLiftExercise}>
+                    <Plus size={16} aria-hidden="true" /> Add exercise
+                  </Button>
+                </fieldset>
+                {logError && <StatusMessage tone="danger">{logError}</StatusMessage>}
+                <Button type="submit" disabled={savingLog}>
+                  {savingLog ? 'Saving…' : editingLift ? 'Update lift' : 'Save lift'}
+                </Button>
+              </form>
+            )}
+
+            {logForm === 'mt' && (
+              <form className="grid gap-3" noValidate onSubmit={(event) => {
+                event.preventDefault();
+                if (!savingLog) void handleSaveMuayThai();
+              }}>
+                <fieldset disabled={savingLog} className="grid min-w-0 grid-cols-2 gap-2">
+                  <LogInput label="Duration (min)" type="number" min="1" inputMode="numeric" value={mtDuration} onValueChange={setMtDuration} />
+                  <Field label="Session type" className="min-w-0">
+                    <Select value={mtType} onChange={(event) => setMtType(event.target.value)} className="px-2">
+                      <option value="technical">Technical</option>
+                      <option value="sparring">Sparring</option>
+                      <option value="conditioning">Conditioning</option>
+                    </Select>
+                  </Field>
+                </fieldset>
+                {logError && <StatusMessage tone="danger">{logError}</StatusMessage>}
+                <Button type="submit" disabled={savingLog}>{savingLog ? 'Saving…' : 'Save Muay Thai'}</Button>
+              </form>
+            )}
+
+            {logForm === 'run' && (
+              <form className="grid gap-3" noValidate onSubmit={(event) => {
+                event.preventDefault();
+                if (!savingLog) void handleSaveRun();
+              }}>
+                <fieldset disabled={savingLog} className="grid min-w-0 grid-cols-2 gap-2">
+                  <LogInput label="Distance (mi)" type="number" min="0.01" step="any" inputMode="decimal" value={runDistance} onValueChange={setRunDistance} />
+                  <LogInput label="Duration (min)" type="number" min="1" inputMode="numeric" value={runDuration} onValueChange={setRunDuration} />
+                </fieldset>
+                {logError && <StatusMessage tone="danger">{logError}</StatusMessage>}
+                <Button type="submit" disabled={savingLog}>{savingLog ? 'Saving…' : 'Save run'}</Button>
+              </form>
+            )}
+          </Card>
+        </div>
+
+        <section className="grid min-w-0 gap-2 md:col-start-1 md:row-start-2">
+          <WeeklyMuscleCoverage weeklyMuscleGroups={weeklyMuscleGroups} />
+          {weeklyError && <StatusMessage tone="danger">Could not load weekly volume. {weeklyError}</StatusMessage>}
+        </section>
+      </div>
+
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open, details) => {
+          if (open) return;
+          if (deleting) {
+            details.cancel();
+            return;
+          }
+          setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogBackdrop />
+        <AlertDialogContent
+          initialFocus="#cancel-delete-activity"
+          finalFocus={() => deletedRef.current ? selectedDayRef.current : deleteTriggerRef.current}
+        >
+          <AlertDialogTitle>Delete activity?</AlertDialogTitle>
+          {deleteTarget && (
+            <AlertDialogDescription>
+              Delete {ACTIVITY_LABEL[deleteTarget.type] || 'activity'} from {ACTIVITY_DATE_FORMAT.format(new Date(`${deleteTarget.date}T12:00:00`))}? This cannot be undone.
+            </AlertDialogDescription>
+          )}
+          {deleteError && <StatusMessage tone="danger">{deleteError}</StatusMessage>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <AlertDialogClose id="cancel-delete-activity" disabled={deleting}>Cancel</AlertDialogClose>
+            <Button
+              variant="danger-solid"
+              data-agent-confirm="Delete this logged activity?"
+              disabled={deleting}
+              onClick={handleDeleteActivity}
+            >
+              {deleting ? 'Deleting…' : 'Delete activity'}
             </Button>
           </div>
-          <Button disabled={!toPositiveNumber(liftDuration) || savingLog} onClick={handleSaveLift} className="w-full">
-            {savingLog ? 'Saving…' : (editingLift ? 'Update' : 'Save')}
-          </Button>
-        </div>
-      )}
-
-      {logForm === 'mt' && (
-        <div className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-3 space-y-2">
-          <p className="text-[13px] font-medium">Log Muay Thai</p>
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min="1"
-              step="1"
-              inputMode="numeric"
-              placeholder="Duration (min)"
-              value={mtDuration}
-              onChange={(e) => setMtDuration(e.target.value)}
-              className="flex-1 min-w-0 h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-            />
-            <select
-              value={mtType}
-              onChange={(e) => setMtType(e.target.value)}
-              className="min-w-0 h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-2 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-            >
-              <option value="technical">Technical</option>
-              <option value="sparring">Sparring</option>
-              <option value="conditioning">Conditioning</option>
-            </select>
-          </div>
-          <Button disabled={!toPositiveInteger(mtDuration) || savingLog} onClick={handleSaveMuayThai} className="w-full">
-            {savingLog ? 'Saving…' : 'Save'}
-          </Button>
-        </div>
-      )}
-
-      {logForm === 'run' && (
-        <div className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-3 space-y-2">
-          <p className="text-[13px] font-medium">Log Run</p>
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min="0.01"
-              step="0.01"
-              inputMode="decimal"
-              placeholder="Distance (mi)"
-              value={runDistance}
-              onChange={(e) => setRunDistance(e.target.value)}
-              className="flex-1 min-w-0 h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-            />
-            <input
-              type="number"
-              min="1"
-              step="1"
-              inputMode="numeric"
-              placeholder="Duration (min)"
-              value={runDuration}
-              onChange={(e) => setRunDuration(e.target.value)}
-              className="flex-1 min-w-0 h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
-            />
-          </div>
-          <Button disabled={!toPositiveNumber(runDistance) || !toPositiveNumber(runDuration) || savingLog} onClick={handleSaveRun} className="w-full">
-            {savingLog ? 'Saving…' : 'Save'}
-          </Button>
-        </div>
-      )}
-      {logError && <StatusMessage tone="danger">Failed to save activity: {logError}</StatusMessage>}
-
-      {selectedDay && (
-        <div className="space-y-2">
-          <p className="jk-mono-label text-[11px] text-[var(--neutral-500)]">
-            {new Date(viewYear, viewMonth, selectedDay).toLocaleDateString('en-US', { weekday: 'short' })} · {MONTHS[viewMonth]} {selectedDay}
-          </p>
-          {loadingDetails && <StatusMessage>Loading session details…</StatusMessage>}
-          {detailsError && <StatusMessage tone="danger">Failed to load session details: {detailsError}</StatusMessage>}
-          <DayDetail
-            activities={selectedActivities}
-            onEdit={startEditLift}
-            onDelete={async (id) => {
-              setEditError(null);
-              try {
-                await deleteActivity(id);
-                setRefresh((r) => r + 1);
-              } catch (error) {
-                setEditError(error?.message || 'Failed to delete activity');
-              }
-            }}
-          />
-          {editError && <StatusMessage tone="danger">{editError}</StatusMessage>}
-        </div>
-      )}
-
-      <WeeklyMuscleCoverage weeklyMuscleGroups={weeklyMuscleGroups} />
-      {weeklyError && <StatusMessage tone="danger">Failed to load weekly summary: {weeklyError}</StatusMessage>}
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

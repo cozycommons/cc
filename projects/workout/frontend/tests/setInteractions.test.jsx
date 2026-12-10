@@ -4,6 +4,8 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { SetRow } from '../src/workout/components/ExerciseBlock.jsx';
 import { useActiveWorkout } from '../src/workout/hooks/useActiveWorkout.js';
+import { formatClock, formatCountdownClock } from '../src/workout/hooks/useExerciseTimers.js';
+import { INTER_EXERCISE_REST_SECONDS, WORKOUT_STATE } from '../src/workout/constants.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const entry = { id: 's1', setNumber: 1, actualWeight: 50, actualReps: 8, completed: false };
@@ -71,6 +73,192 @@ const session = {
     id: 'curl', name: 'Curl', targetSets: 3, targetReps: 8, targetWeight: 50, restSeconds: 90,
   }] }],
 };
+async function mountTimedWorkout(t, value) {
+  const previousWindow = globalThis.window;
+  const window = new EventTarget();
+  globalThis.window = window;
+
+  let current;
+  const onProgress = t.mock.fn();
+  const onRestComplete = t.mock.fn();
+  function Harness() {
+    current = useActiveWorkout(value, { onProgress, onRestComplete });
+    return null;
+  }
+
+  let tree;
+  t.after(async () => {
+    try {
+      if (tree) await act(() => tree.unmount());
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  });
+  await act(() => { tree = TestRenderer.create(<Harness />); });
+  return { get current() { return current; }, onProgress, onRestComplete, window };
+}
+
+test('returning after a backgrounded rest starts both clocks at the rest deadline without a late cue', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const first = session.groups[0].exercises[0];
+  const value = {
+    ...session,
+    groups: [
+      { id: 'first', kind: 'single', exercises: [{ ...first, targetSets: 1 }] },
+      { id: 'second', kind: 'single', exercises: [{ ...first, id: 'row', name: 'Row' }] },
+    ],
+  };
+  const workout = await mountTimedWorkout(t, value);
+  await act(() => workout.current.markSetDone('curl'));
+
+  const deadline = start + first.restSeconds * 1000;
+  t.mock.timers.setTime(deadline + 120_000);
+  await act(() => {
+    workout.window.dispatchEvent(new Event('pageshow'));
+    workout.window.dispatchEvent(new Event('focus'));
+  });
+
+  const expected = new Date(deadline).toISOString();
+  assert.equal(workout.current.activeExerciseId, 'row');
+  assert.equal(workout.current.groupIndex, 1);
+  assert.equal(workout.current.round, 1);
+  assert.equal(workout.current.restStartedAt, null);
+  const transition = workout.onProgress.mock.calls.find(({ arguments: [snapshot] }) =>
+    snapshot.groupIndex === 1 && snapshot.state === WORKOUT_STATE.DOING_A1);
+  assert.equal(transition.arguments[0].exerciseStartedAt.row, expected);
+  assert.equal(transition.arguments[0].liftStartedAt['row:1'], expected);
+  assert.equal(workout.onRestComplete.mock.callCount(), 0);
+});
+
+test('natural superset rest expiry starts the partner and plays one cue', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const first = session.groups[0].exercises[0];
+  const workout = await mountTimedWorkout(t, {
+    ...session,
+    groups: [{
+      id: 'pair', kind: 'superset', exercises: [first, { ...first, id: 'row', name: 'Row' }],
+    }],
+  });
+  await act(() => workout.current.markSetDone('curl'));
+  const durationMs = INTER_EXERCISE_REST_SECONDS * 1000;
+  await act(() => {
+    t.mock.timers.tick(durationMs);
+    workout.window.dispatchEvent(new Event('pageshow'));
+  });
+
+  const expected = new Date(start + durationMs).toISOString();
+  assert.equal(workout.current.state, WORKOUT_STATE.DOING_A2);
+  assert.equal(workout.current.exerciseStartedAt.row, expected);
+  assert.equal(workout.current.liftStartedAt['row:1'], expected);
+  assert.equal(workout.onRestComplete.mock.callCount(), 1);
+});
+
+test('returning after the final rest records the scheduled rest deadline as finishedAt', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const first = session.groups[0].exercises[0];
+  const workout = await mountTimedWorkout(t, {
+    ...session,
+    groups: [{ id: 'only', kind: 'single', exercises: [{ ...first, targetSets: 1 }] }],
+  });
+  await act(() => workout.current.markSetDone('curl'));
+
+  const deadline = start + first.restSeconds * 1000;
+  t.mock.timers.setTime(deadline + 3_600_000);
+  await act(() => {
+    workout.window.dispatchEvent(new Event('pageshow'));
+  });
+
+  assert.equal(workout.current.finished, true);
+  assert.equal(workout.current.finishedAt, new Date(deadline).toISOString());
+  assert.equal(workout.onRestComplete.mock.callCount(), 0);
+});
+
+test('two rests started in the same millisecond both advance cleanly', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const workout = await mountTimedWorkout(t, session);
+
+  await act(() => workout.current.markSetDone('curl'));
+  await act(() => workout.current.endRest());
+  await act(() => workout.current.markSetDone('curl'));
+  assert.equal(workout.current.state, WORKOUT_STATE.BETWEEN_ROUND_REST);
+
+  await act(() => {
+    t.mock.timers.tick(session.groups[0].exercises[0].restSeconds * 1000);
+  });
+  assert.equal(workout.current.state, WORKOUT_STATE.DOING_A1);
+  assert.equal(workout.current.round, 3);
+});
+
+test('uneven superset uses full round rest once partner has no pending sets', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const first = session.groups[0].exercises[0];
+  const workout = await mountTimedWorkout(t, {
+    ...session,
+    groups: [{
+      id: 'pair',
+      kind: 'superset',
+      exercises: [
+        { ...first, targetSets: 3, restSeconds: 90 },
+        { ...first, id: 'row', name: 'Row', targetSets: 1, restSeconds: 90 },
+      ],
+    }],
+  });
+
+  await act(() => workout.current.markSetDone('curl'));
+  assert.equal(workout.current.state, WORKOUT_STATE.INTER_EXERCISE_REST);
+  await act(() => workout.current.endRest());
+  await act(() => workout.current.markSetDone('row'));
+  assert.equal(workout.current.state, WORKOUT_STATE.BETWEEN_ROUND_REST);
+  await act(() => workout.current.endRest());
+
+  await act(() => workout.current.markSetDone('curl'));
+  assert.equal(workout.current.state, WORKOUT_STATE.BETWEEN_ROUND_REST);
+  assert.equal(workout.current.restDuration, 90);
+});
+
+test('manual End rest starts the next set immediately and blocks a pending timeout', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const workout = await mountTimedWorkout(t, session);
+  await act(() => workout.current.markSetDone('curl'));
+  await act(() => {
+    t.mock.timers.tick(12_000);
+    workout.current.endRest();
+    t.mock.timers.tick(78_000);
+  });
+
+  assert.equal(workout.current.state, WORKOUT_STATE.DOING_A1);
+  assert.equal(workout.current.round, 2);
+  assert.equal(workout.current.restStartedAt, null);
+  assert.equal(workout.current.liftStartedAt['curl:2'], new Date(start + 12_000).toISOString());
+  assert.equal(workout.current.exerciseStartedAt.curl, new Date(start).toISOString());
+  assert.equal(workout.onRestComplete.mock.callCount(), 0);
+});
+
+test('restoring an untouched workout seeds both clocks from its original start', async (t) => {
+  const startedAt = '2026-01-01T10:00:00.000Z';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(startedAt) + 60_000 });
+  const workout = await mountTimedWorkout(t, { ...session, resumeProgress: { startedAt } });
+  const [firstProgress] = workout.onProgress.mock.calls[0].arguments;
+  assert.equal(firstProgress.exerciseStartedAt.curl, startedAt);
+  assert.equal(firstProgress.liftStartedAt['curl:1'], startedAt);
+});
+
+test('countdowns round up while elapsed clocks round down', () => {
+  assert.equal(formatCountdownClock(90), '1:30');
+  assert.equal(formatCountdownClock(89.1), '1:30');
+  assert.equal(formatCountdownClock(0.2), '0:01');
+  assert.equal(formatCountdownClock(0), '0:00');
+  assert.equal(formatCountdownClock(-1), '0:00');
+  assert.equal(formatClock(89.1), '1:29');
+});
+
 test('delete and undo preserve completed values, other edits, and saved progress', async () => {
   let workout, progress, tree;
   const onProgress = value => { progress = value; };

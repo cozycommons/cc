@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActiveWorkoutScreen } from './components/ActiveWorkoutScreen';
 import { SessionCompleteSummary } from './components/SessionCompleteSummary';
-import { StatusMessage } from '../components/jk/StatusMessage';
+import { StatusMessage } from '../components/ui/status-message';
 import {
   clearActiveWorkoutSession,
   saveActiveWorkoutSession,
@@ -143,13 +143,18 @@ export default function ActiveWorkoutFlow({ session, onExit }) {
   const [phase, setPhase] = useState('active');
   const completionRef = useRef(null);
   const [result, setResult] = useState(null);
+  const [syncWarning, setSyncWarning] = useState(false);
+  const [retryingSync, setRetryingSync] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const [latestProgress, setLatestProgress] = useState(null);
+  const lastPayloadRef = useRef(null);
   const saveWorkoutResult = useCallback((workoutResult) => {
     if (!workoutResult) return;
     setSaveError(null);
+    setSyncWarning(false);
     try {
       const payload = toCompletePayload(workoutResult, '', effectiveSession);
+      lastPayloadRef.current = payload;
       const localRecord = toLocalSessionRecord(workoutResult, effectiveSession, payload);
       saveSessionLocal(localRecord);
       saveCompletedSessionSnapshot(payload.session_id, localRecord);
@@ -157,6 +162,7 @@ export default function ActiveWorkoutFlow({ session, onExit }) {
 
       void saveSessionRemote(payload).catch((syncErr) => {
         console.warn('Workout saved locally; remote sync failed.', syncErr);
+        setSyncWarning(true);
       });
       if (payload.session_id) {
         void clearActiveWorkoutSession(payload.session_id).catch((clearErr) => {
@@ -167,6 +173,21 @@ export default function ActiveWorkoutFlow({ session, onExit }) {
       setSaveError(err.message || 'Failed to save workout.');
     }
   }, [effectiveSession]);
+
+  const handleRetrySync = useCallback(async () => {
+    const payload = lastPayloadRef.current;
+    if (!payload || retryingSync) return;
+    setRetryingSync(true);
+    try {
+      await saveSessionRemote(payload);
+      setSyncWarning(false);
+    } catch (syncErr) {
+      console.warn('Retry remote workout save failed.', syncErr);
+      setSyncWarning(true);
+    } finally {
+      setRetryingSync(false);
+    }
+  }, [retryingSync]);
 
   const handleFinish = useCallback((workoutResult) => {
     if (completionRef.current) return;
@@ -190,8 +211,7 @@ export default function ActiveWorkoutFlow({ session, onExit }) {
     });
   }, [phase, effectiveSession, latestProgress]);
 
-  const handleCancel = useCallback(({ skipConfirm = false } = {}) => {
-    if (!skipConfirm && !window.confirm('Discard this workout? Your progress for this session will be lost.')) return;
+  const handleCancel = useCallback(() => {
     clearCurrentSessionSnapshot();
     if (effectiveSession?.id) {
       void clearActiveWorkoutSession(effectiveSession.id).catch((error) => {
@@ -225,7 +245,6 @@ export default function ActiveWorkoutFlow({ session, onExit }) {
       durationLabel: formatDuration(result.startedAt, result.finishedAt),
       totalSets,
       tonnage: Math.round(tonnage),
-      notes: 'Solid pacing. Maintain this setup for another session before adding volume.',
     };
   }, [effectiveSession, result]);
 
@@ -246,9 +265,15 @@ export default function ActiveWorkoutFlow({ session, onExit }) {
 
   return (
     <div>
-      <SessionCompleteSummary summary={summary} onDone={handleDone} />
+      <SessionCompleteSummary
+        summary={summary}
+        syncWarning={syncWarning}
+        retryingSync={retryingSync}
+        onRetrySync={handleRetrySync}
+        onDone={handleDone}
+      />
       {saveError && (
-        <div className="mx-auto max-w-[360px] px-4 pb-6 -mt-2">
+        <div className="mt-3">
           <StatusMessage tone="danger">Failed to save: {saveError}</StatusMessage>
         </div>
       )}
