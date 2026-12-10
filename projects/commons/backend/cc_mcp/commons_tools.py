@@ -1,17 +1,44 @@
-"""Sign-in-only discovery and per-user project enablement on the shared connector."""
+"""Commons discovery, project enablement, and presentation tools."""
 from dataclasses import dataclass
 import logging
+from pathlib import Path
+from typing import Annotated, Any
 
 import mcp.types as mt
-from fastmcp.exceptions import ToolError
+from fastmcp.apps import AppConfig
+from fastmcp.exceptions import ResourceError, ToolError, ValidationError
+from fastmcp.resources import ResourceContent, ResourceResult
+from fastmcp.tools import ToolResult
+from pydantic import WithJsonSchema
 from fastmcp.server.dependencies import get_context
 from starlette.concurrency import run_in_threadpool
 
 from cc_mcp import projects
 from cc_mcp.server import COMMONS, ToolProvider
+from cc_mcp.view_spec import VIEW_RESOURCE_URI, VIEW_SPEC_JSON_SCHEMA, summarize_view_spec, validate_view_spec
 from trips.profiles import stored_profile
 
 logger = logging.getLogger(__name__)
+
+VIEW_MIME_TYPE = "text/html;profile=mcp-app"
+VIEW_RESOURCE_META = {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}}
+VIEW_STATIC_DIR = Path(__file__).resolve().parent
+
+
+def read_view_html():
+    paths = (
+        VIEW_STATIC_DIR / "static" / "view-v1.html",
+        VIEW_STATIC_DIR.parent.parent / "web" / "dist-mcp-app" / "mcp-view.html",
+    )
+    for path in paths:
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError):
+            break
+    raise ResourceError("The Cozy Commons view is currently unavailable.") from None
+
 
 REFRESH_NOTE = ('Sent notifications/tools/list_changed. If the tools do not appear, refresh the tool list '
                 'or reconnect the connector; the setting is already saved.')
@@ -81,6 +108,21 @@ async def notify_tools_changed():
 
 
 def register_tools(mcp, context):
+    @mcp.resource(VIEW_RESOURCE_URI, title="Cozy Commons View", mime_type=VIEW_MIME_TYPE, meta=VIEW_RESOURCE_META)
+    def commons_view() -> ResourceResult:
+        return ResourceResult([ResourceContent(read_view_html(), mime_type=VIEW_MIME_TYPE, meta=VIEW_RESOURCE_META)])
+
+    @mcp.tool(app=AppConfig(resource_uri=VIEW_RESOURCE_URI),
+              annotations={'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False})
+    def render_view(spec: Annotated[Any, WithJsonSchema(VIEW_SPEC_JSON_SCHEMA)]) -> ToolResult:
+        """Present supplied data as a Cozy Wabi view with a plain-text summary. Use strings for exact IDs outside JS safe-integer range."""
+        try:
+            validated = validate_view_spec(spec)
+        except ValueError:
+            raise ValidationError("Invalid Cozy Wabi view spec.") from None
+        return ToolResult(content=[mt.TextContent(type="text", text=summarize_view_spec(validated))],
+                          structured_content={"spec": validated})
+
     def project(project_id):
         provider = context.provider(project_id)
         if provider and provider.name != COMMONS:
@@ -140,6 +182,6 @@ def register_tools(mcp, context):
 
 provider = ToolProvider(COMMONS, register_tools,
                         {'whoami': 'signin', 'list_projects': 'signin',
-                         'enable_project': 'signin', 'disable_project': 'signin'},
+                         'enable_project': 'signin', 'disable_project': 'signin', 'render_view': 'read'},
                         title='Cozy Commons', description='Account, project discovery and project enablement.',
                         url='https://cozycommons.dev/connect')

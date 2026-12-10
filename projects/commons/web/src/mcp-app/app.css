@@ -1,0 +1,46 @@
+@layer ui-sdk;
+
+@import "tailwindcss" source(none);
+@import "@cozy/design-system/cozy-wabi/tokens.css";
+@import "../design/shadcn-theme.css";
+@import "../design/commons-theme.css";
+@import "../json-render/json-render.css";
+@source "./";
+@source "../json-render";
+@source "../components/ui";
+
+@theme inline {
+  --font-serif: var(--serif);
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+.commons-theme.mcp-view {
+  min-height: 0;
+  overflow-wrap: anywhere;
+  padding: clamp(0.75rem, 3vw, 1.25rem);
+}
+
+.mcp-view :is(button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}

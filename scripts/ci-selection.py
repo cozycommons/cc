@@ -44,6 +44,14 @@ MCP_PROVIDER_TESTS = {
 }
 
 
+WEB = "projects/commons/web/"
+SHARED_WEB_DIRS = ("src/json-render/", "src/components/ui/", "src/lib/")
+SHARED_WEB_FILES = {
+    "src/design/commons-theme.css", "src/design/shadcn-theme.css",
+    "package.json", "package-lock.json", "postcss.config.js",
+}
+
+
 def backend_test_project(path):
     name = Path(path).name
     if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_workout_mcp")):
@@ -115,18 +123,19 @@ def select(paths, test_files):
         elif path.startswith("projects/chat/"):
             chat = True
         elif path.startswith("projects/commons/web/"):
-            if path.startswith(("projects/commons/web/src/chat/", "projects/commons/web/src/components/ui/", "projects/commons/web/src/lib/")) or path in {
-                "projects/commons/web/src/design/commons-theme.css", "projects/commons/web/src/design/shadcn-theme.css",
-                "projects/commons/web/package.json", "projects/commons/web/package-lock.json", "projects/commons/web/chat.html", "projects/commons/web/vite.chat.config.js",
-                "projects/commons/web/postcss.config.js",
-            }:
+            relative = path.removeprefix(WEB)
+            shared = relative.startswith(SHARED_WEB_DIRS) or relative in SHARED_WEB_FILES
+            if shared or relative.startswith("src/chat/") or relative in {"chat.html", "vite.chat.config.js"}:
                 chat = True
+            if shared or relative.startswith("src/mcp-app/") or relative in {"mcp-view.html", "vite.mcp-app.config.js"}:
+                backend.add("cc_mcp")
             project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
         elif path.startswith("packages/design-system/"):
             frontend.update(FRONTEND_PROJECTS)
             if path.startswith("packages/design-system/cozy-wabi/"):
                 chat = True
+                backend.add("cc_mcp")
         elif path.startswith(("infra/api-egress/", "scripts/check-api-egress-", "scripts/test-api-egress", "projects/commons/backend/api_egress_entrypoint.py")):
             backend.add("api_egress")
         elif path.startswith("projects/commons/backend/workout_mcp/"):

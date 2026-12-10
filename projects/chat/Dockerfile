@@ -4,6 +4,7 @@ COPY --chmod=644 projects/commons/web/package.json projects/commons/web/package-
 RUN npm ci --ignore-scripts
 COPY projects/commons/web/chat.html projects/commons/web/vite.chat.config.js projects/commons/web/postcss.config.js ./
 COPY projects/commons/web/src/chat ./src/chat
+COPY projects/commons/web/src/json-render ./src/json-render
 COPY projects/commons/web/src/components/ui ./src/components/ui
 COPY projects/commons/web/src/lib ./src/lib
 COPY projects/commons/web/src/design/commons-theme.css projects/commons/web/src/design/shadcn-theme.css ./src/design/

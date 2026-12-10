@@ -497,7 +497,7 @@ async def test_sdk_streamable_http_all_tools_with_proxy_token_and_synthetic_stor
                 async def listed():
                     return {tool.name for tool in (await session.list_tools()).tools}
 
-                commons = {'whoami', 'list_projects', 'enable_project', 'disable_project'}
+                commons = {'whoami', 'list_projects', 'enable_project', 'disable_project', 'render_view'}
                 trips = {'get_trip_overview', 'add_expense', 'record_repayment'}
                 plans = {'list_floor_plans', 'get_floor_plan', 'describe_floor_plan_schema', 'edit_floor_plan'}
                 # Stateless HTTP: filtering runs per request, defaults enable Trips only.

@@ -48,8 +48,9 @@ for (const file of initialFiles) {
 }
 // The required React Router 7 upgrade puts this closure just over 185 KiB.
 // Allow 189 KiB while preserving existing route loading and deferred SDK checks.
-// The extra 1 KiB covers transpiling for the restored iOS 14/15 (Safari 14) target.
-if (totals.js > 190 * 1024 || totals.css > 25 * 1024) {
+// The extra 1 KiB covers transpiling for the restored iOS 14/15 (Safari 14) target,
+// and +3 KiB covers the React 19.2.9 upgrade required by @json-render/react@0.23.2.
+if (totals.js > 193 * 1024 || totals.css > 25 * 1024) {
   throw new Error(`Anonymous Fantasy gzip budget exceeded: ${JSON.stringify(totals)}`);
 }
 console.log(`Anonymous Fantasy static closure passed: gzip-9 JS ${totals.js} bytes; CSS ${totals.css} bytes.`);

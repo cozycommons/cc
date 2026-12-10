@@ -21,7 +21,7 @@ const noTransitionAll = {
 
 export default [
   {
-    ignores: ['dist/**', 'dist-chat/**', 'node_modules/**', 'public/**'],
+    ignores: ['dist/**', 'dist-chat/**', 'dist-mcp-app/**', 'node_modules/**', 'public/**'],
   },
   {
     files: ['**/*.{js,jsx}'],

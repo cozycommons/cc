@@ -164,9 +164,13 @@ FIXTURES = {
     ),
     COMMONS: Fixture(
         args=lambda db: {'whoami': {}, 'list_projects': {}, 'enable_project': {'project_id': 'trips'},
-                         'disable_project': {'project_id': 'trips'}},
-        no_resource={name: 'acts only on the signed-in user' for name in
-                     ('whoami', 'list_projects', 'enable_project', 'disable_project')}),
+                         'disable_project': {'project_id': 'trips'},
+                         'render_view': {'spec': {'root': 'r', 'elements': {'r': {'type': 'Divider', 'props': {}}}}}},
+        no_resource={
+            **dict.fromkeys(('whoami', 'list_projects', 'enable_project', 'disable_project'),
+                            'acts only on the signed-in user'),
+            'render_view': 'renders only the data supplied in the call',
+        }),
     'arcade': Fixture(
         args=lambda db: {'arcade_versions': {}, 'arcade_begin_upload': {},
                          'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
