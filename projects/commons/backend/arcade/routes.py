@@ -64,6 +64,8 @@ def pinned(digest: str, request: Request) -> Package:
 class LaunchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game: str = Field(default=controls.SPRINT, pattern=controls.GAME_ID.pattern)
+    # A join code ("room.invite") from a challenge link; the shell opens on it.
+    room: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}$")
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -146,10 +148,19 @@ SHELL_PRACTICE = "shell-practice"
 ROOMS_SOCKET = {"host": "arcade-rooms.invalid", "port": 443}
 
 
-def with_rooms(request: Request, payload: dict) -> dict:
-    """Signed-in launches learn the rooms address while the relay is on."""
-    rooms = getattr(request.app.state, "arcade_rooms", None) if request is not None else None
-    return {**payload, "rooms": ROOMS_SOCKET} if rooms else payload
+def with_rooms(request: Request, payload: dict, state, user_id: str, profile: dict,
+               choice: LaunchRequest) -> dict:
+    """Signed-in launches learn the rooms address while the relay is on, with what the
+    movie shows the other member (the relay carries no names) and the cabinet a
+    challenge link reopens. The frame turns these into flashvars."""
+    if request is None or not getattr(request.app.state, "arcade_rooms", None):
+        return payload
+    rooms = {**ROOMS_SOCKET, "game": choice.game, "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
+    if name := state.display_name(user_id):
+        rooms["name"] = name
+    if choice.room:
+        rooms["room"] = choice.room
+    return {**payload, "rooms": rooms}
 
 
 def shell_mode(bundle: Package, game_id: str) -> str | None:
@@ -172,13 +183,14 @@ def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> d
 @router.post("/sessions")
 def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store),
            bundle=Depends(package), request: Request = None):
-    game_id = (choice or LaunchRequest()).game
+    choice = choice or LaunchRequest()
+    game_id = choice.game
     if game_id in practice.MODES:
         raise HTTPException(400, "Practice runs are not recorded")
     if mode := shell_mode(bundle, game_id):
         profile = state.profile(str(user.id))
         session = state.launch(str(user.id), wire.SHELL, bundle.digest)
-        return with_rooms(request, shell_payload(bundle, mode, session, profile))
+        return with_rooms(request, shell_payload(bundle, mode, session, profile), state, str(user.id), profile, choice)
     if game_id in {wire.SHELL, SHELL_PRACTICE}:
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
@@ -188,7 +200,8 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
         raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
     trusted, origin = playback(bundle)
     session = state.launch(str(user.id), game_id, bundle.digest)
-    return with_rooms(request, launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin))
+    return with_rooms(request, launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin),
+                      state, str(user.id), profile, choice)
 
 
 def hosted_practice(request: Request, bundle: Package, mode: str) -> tuple[Package, dict] | None:

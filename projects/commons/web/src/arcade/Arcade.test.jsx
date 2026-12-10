@@ -196,6 +196,20 @@ it('picks a game from the catalog and launches that game with its own controls a
  expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
 });
 
+it('sends a challenge link join code with the launch and drops a malformed one',async()=>{
+ shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0],shell:true}]};
+ const code='abcdefghijkl.'+'x-_'.repeat(8);
+ renderArcade('/arcade?game=battle&room='+code);
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.endsWith('/sessions'))).toBe(true));
+ expect(JSON.parse(fetch.mock.calls.find(([url])=>url.endsWith('/sessions'))[1].body)).toEqual({game:'battle',room:code});
+ cleanup(); fetch.mockClear();
+ renderArcade('/arcade?game=battle&room=not a code');
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.endsWith('/sessions'))).toBe(true));
+ expect(JSON.parse(fetch.mock.calls.find(([url])=>url.endsWith('/sessions'))[1].body)).toEqual({game:'battle'});
+});
+
 it('enables touch only after the named player frame is ready and sends scoped actions', async()=>{
  const base=fetch.getMockImplementation();
  fetch.mockImplementation(async(url,options={})=>url.endsWith('/sessions')

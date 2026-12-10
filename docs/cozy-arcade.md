@@ -558,6 +558,17 @@ limits, so a stream client and a text client can share a room.
   movie as the flashvars `roomsHost` and `roomsPort`, and maps exactly that
   pair to `ws(s)://<frame origin>/arcade/rooms/stream`. The name never
   resolves. Guest launches get no rooms.
+- **Who and where.** The launch's `rooms` also carries what the movie shows
+  the other member before a match, since the relay carries no names: `name`
+  (the Commons display name, omitted when there is none) and `avatar` (the
+  player's Arcade tile). It carries `game`, the cabinet id, so a host can share
+  a challenge link, and `room` when the launch asked for one. The frame passes
+  them as the flashvars `playerName`, `playerAvatar`, `roomsLink`
+  (`<Commons origin>/arcade?game=<game>&room={code}`; the movie fills in
+  `{code}`) and `room`. Opening such a link selects that cabinet, and Play
+  sends `{game, room}` to `POST /arcade/sessions`. A join code is
+  `<room id>.<invite>` in URL-safe characters. The page drops a malformed one,
+  the API rejects it, and the code is used once.
 - **Framing.** Every envelope is a uint32 big-endian length N, then N bytes of
   UTF-8 JSON, in both directions. Ruffle sends each `flush()` as one binary
   message and hands the movie each received message as it arrives, so frames
