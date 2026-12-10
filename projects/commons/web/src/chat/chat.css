@@ -3,7 +3,9 @@
 @import "tailwindcss" source(none);
 @import "../design/shadcn-theme.css";
 @import "../design/commons-theme.css";
+@import "../json-render/json-render.css";
 @source "./";
+@source "../json-render";
 @source "../components/ui";
 
 @theme inline {

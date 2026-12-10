@@ -7,11 +7,51 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
+import RenderBoundary from '../json-render/RenderBoundary.jsx';
+import { LIMITS } from '../json-render/limits.js';
 import { chatRequest } from './chat.js';
 
 const timestamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const markdownPlugins = [remarkGfm];
+const CozyView = React.lazy(() => import('../json-render/CozyView.jsx'));
+
+function jsonRenderFence(node) {
+  if (node?.tagName !== 'pre' || node.children.length !== 1) return null;
+  const [code] = node.children;
+  if (code.tagName !== 'code' || !Array.isArray(code.properties.className)
+    || !code.properties.className.includes('language-json-render')
+    || code.children.some(child => child.type !== 'text')) return null;
+  return code.children.map(child => child.value).join('');
+}
+
+function limitJsonRenderFences() {
+  return tree => {
+    let count = 0;
+    function visit(node) {
+      if (count >= LIMITS.maxBlocksPerMessage) return;
+      if (jsonRenderFence(node) !== null) {
+        node.data = { ...node.data, renderCozySpec: true };
+        count += 1;
+      }
+      node.children?.forEach(visit);
+    }
+    visit(tree);
+  };
+}
+
+const rehypePlugins = [limitJsonRenderFences];
+
+function ChatJsonRenderBlock({ raw, fallback }) {
+  return <RenderBoundary key={raw} fallback={fallback}>
+    <React.Suspense fallback={fallback}><CozyView raw={raw} fallback={fallback} /></React.Suspense>
+  </RenderBoundary>;
+}
 const markdownComponents = {
+  pre: ({ node, children }) => {
+    const fallback = <pre>{children}</pre>;
+    const raw = node?.data?.renderCozySpec ? jsonRenderFence(node) : null;
+    return raw === null ? fallback : <ChatJsonRenderBlock raw={raw} fallback={fallback} />;
+  },
   img: ({ src, alt }) => src ? <a href={src} rel="noreferrer">{alt || 'Image'}</a> : null,
 };
 
@@ -78,7 +118,7 @@ export function Message({ message, replies, threadHref, onOpen, onEdit, onDelete
         {message.task && <TaskBadge task={message.task} />}
       </div>
       {message.deleted ? <p className="chat-muted">Message deleted.</p>
-        : <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
+        : <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} rehypePlugins={rehypePlugins} skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
       {!!message.attachments?.length && !message.deleted && <div className="chat-attachments">
         {message.attachments.map(file => <Button key={file.id} variant="ghost" size="sm" onClick={() => download(file)}><Paperclip size={14} aria-hidden="true" />{file.name}</Button>)}
       </div>}
