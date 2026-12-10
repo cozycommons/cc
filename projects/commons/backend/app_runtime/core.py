@@ -5,6 +5,8 @@ import json
 import re
 import sqlite3
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 RESERVED_HOSTS = {
@@ -58,16 +60,38 @@ def digest(token: str) -> str:
 class Store:
     def __init__(self, path: Path):
         self.lock = threading.RLock()
-        self._app_locks = {}
-        self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.execute(
-            "CREATE TABLE IF NOT EXISTS apps (name TEXT PRIMARY KEY, body TEXT NOT NULL)"
-        )
-        self.db.commit()
+        self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        self.db.execute("PRAGMA busy_timeout=5000")
+        self._enable_wal()
+        with self.write_transaction():
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS apps (name TEXT PRIMARY KEY, body TEXT NOT NULL)"
+            )
 
-    def app_lock(self, name):
+    def _enable_wal(self):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                self.db.execute("PRAGMA journal_mode=WAL").fetchone()
+                return
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+
+    @contextmanager
+    def write_transaction(self):
         with self.lock:
-            return self._app_locks.setdefault(name, threading.RLock())
+            if self.db.in_transaction:
+                yield
+                return
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
 
     def all(self):
         with self.lock:
@@ -82,7 +106,7 @@ class Store:
         self.put_apps((record,))
 
     def put_apps(self, records):
-        with self.lock, self.db:
+        with self.write_transaction():
             self.db.executemany(
                 "INSERT INTO apps (name, body) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body",
                 ((record["name"], json.dumps(record)) for record in records),

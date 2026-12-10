@@ -94,6 +94,8 @@ class SelectionTests(unittest.TestCase):
             "infra/apps/hosted/Caddyfile",
             "infra/apps/hosted/compose.yaml",
             "projects/commons/backend/app_runtime/api.py",
+            "scripts/wait-apps-manifest.py",
+            "scripts/test_wait_apps_manifest.py",
         ]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
@@ -150,6 +152,17 @@ class SelectionTests(unittest.TestCase):
         for name in ("Deploy Cozy App Workers", "Deploy cc-app-edge Worker"):
             deploy = next(step for step in steps if step.startswith(name + "\n"))
             self.assertLess(steps.index(parity), steps.index(deploy))
+
+    def test_worker_deploy_waits_for_the_manager_manifest(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/deploy-workers.yml").read_text()
+        steps = workflow.split("\n      - name: ")
+        deploy = next(step for step in steps if step.startswith("Deploy cc-app-edge Worker\n"))
+        wait = steps[steps.index(deploy) - 1]
+        self.assertTrue(wait.startswith("Wait for Apps Pilot manifest reconciliation\n"))
+        condition = "if: steps.select.outputs.edge == 'true'"
+        self.assertIn(condition, wait)
+        self.assertIn(condition, deploy)
+        self.assertIn("python3 scripts/wait-apps-manifest.py --manifest infra/apps/edge/apps.json", wait)
 
     def test_worker_and_client_paths_select_only_their_own_jobs(self):
         for path, job in [

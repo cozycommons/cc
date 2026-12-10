@@ -120,7 +120,7 @@ def select(paths, test_files):
                 cozy_app_dirs.update(cozy_apps)
         elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/")):
             clients = True
-        elif path.startswith("infra/apps/"):
+        elif path.startswith("infra/apps/") or path in {"scripts/wait-apps-manifest.py", "scripts/test_wait_apps_manifest.py"}:
             apps = True
         elif path.startswith("projects/chat/"):
             chat = True
