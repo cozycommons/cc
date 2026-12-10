@@ -8,6 +8,7 @@ VIEW_RESOURCE_URI = "ui://commons/view-v1.html"
 MAX_BYTES = 16_384
 MAX_ELEMENTS = 128
 MAX_DEPTH = 12
+MAX_SAFE_INTEGER = 9_007_199_254_740_991
 INVALID_SPEC = "Invalid Cozy Wabi view spec."
 KEY_PATTERN = r"^(?!\$)(?!(?:__proto__|constructor|prototype)$)"
 
@@ -30,7 +31,7 @@ def _object(properties, *required):
 
 _ID = {"type": "string", "minLength": 1}
 _SHORT_ID = _text(40, 1)
-_NUMBER = {"type": "number"}
+_NUMBER = {"type": "number", "minimum": -MAX_SAFE_INTEGER, "maximum": MAX_SAFE_INTEGER}
 _BOOLEAN = {"type": "boolean"}
 _CELL = {"anyOf": [_text(1000), _NUMBER, _BOOLEAN, {"type": "null"}]}
 _COLUMN = _object({"key": _SHORT_ID, "label": _text(80), "align": _enum("left", "right")}, "key", "label")
@@ -84,7 +85,9 @@ VIEW_SPEC_JSON_SCHEMA = {
         "A presentation-only Cozy Wabi spec, limited to 16,384 UTF-8 bytes and 12 levels of JSON and tree depth. "
         "Elements form one rooted tree with every element referenced once. Tabs need unique IDs and one child "
         "per tab, in order. defaultTab must name a tab. Table column keys must be unique. "
-        "Strings are plain text. Actions, expressions, and URL properties are unavailable."
+        "Strings are plain text. Numbers must stay within JavaScript safe-integer bounds "
+        "(-9007199254740991 to 9007199254740991); use strings for exact identifiers outside that range. "
+        "Actions, expressions, and URL properties are unavailable."
     ),
 }
 
@@ -128,14 +131,14 @@ def _snapshot(spec):
         if value is None or kind is bool:
             spend(5 if value is False else 4)
             return value
-        if kind in (float, int):
-            try:
-                number = float(value)
-            except OverflowError:
-                raise ValueError(INVALID_SPEC) from None
-            _require(math.isfinite(number))
-            spend(len(_number_text(number)))
-            return int(number) if number.is_integer() and abs(number) < 1e21 else number
+        if kind is int:
+            _require(abs(value) <= MAX_SAFE_INTEGER)
+            spend(len(str(value)))
+            return value
+        if kind is float:
+            _require(math.isfinite(value) and abs(value) <= MAX_SAFE_INTEGER)
+            spend(len(_number_text(value)))
+            return int(value) if value.is_integer() else value
 
         _require(depth <= MAX_DEPTH and kind in (list, dict))
         spend(2 + max(0, len(value) - 1))

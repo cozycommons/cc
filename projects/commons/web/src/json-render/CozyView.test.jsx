@@ -6,13 +6,18 @@ import CozyView from './CozyView.jsx';
 
 const chartMock = vi.hoisted(() => ({ fail: false }));
 
-vi.mock('recharts', async importOriginal => ({
-  ...await importOriginal(),
-  ResponsiveContainer: () => {
-    if (chartMock.fail) throw new Error('Chart unavailable');
-    return null;
-  },
-}));
+vi.mock('recharts', async importOriginal => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children, height = 220 }) => {
+      if (chartMock.fail) throw new Error('Chart unavailable');
+      return React.isValidElement(children)
+        ? React.cloneElement(children, { width: 480, height })
+        : null;
+    },
+  };
+});
 
 const text = content => ({ type: 'Text', props: { content } });
 const divider = { type: 'Divider', props: {} };
@@ -72,12 +77,21 @@ it('uses the caller fallback for invalid specs and allows a subsequent valid ren
   expect(screen.getByText('Overview')).toBeVisible();
 });
 
-it('renders a chart caption and accessible data summary', async () => {
-  render(<CozyView spec={{ root: 'chart', elements: { chart: { type: 'BarChart', props: {
-    title: 'Monthly totals', data: [{ label: 'May', value: 12 }], valueLabel: 'Weight', unit: 'kg',
-  } } } }} />);
-  expect(await screen.findByText('Monthly totals')).toBeVisible();
-  expect(within(screen.getByRole('list', { name: 'Weight' })).getByText('May — 12 kg')).toBeInTheDocument();
+it('renders a real bar SVG with Cozy Wabi chart fill across light and dark themes', async () => {
+  const chartSpec = { root: 'chart', elements: { chart: { type: 'BarChart', props: {
+    title: 'Monthly totals', data: [{ label: 'May', value: 12 }, { label: 'Jun', value: 18 }], valueLabel: 'Weight', unit: 'kg',
+  } } } };
+  for (const theme of ['light', 'dark']) {
+    const { container, unmount } = render(<div className="commons-theme" data-theme={theme}><CozyView spec={chartSpec} /></div>);
+    expect(await screen.findByText('Monthly totals')).toBeVisible();
+    expect(within(screen.getByRole('list', { name: 'Weight' })).getByText('May — 12 kg')).toBeInTheDocument();
+    const bars = container.querySelectorAll('.recharts-bar-rectangle path, .recharts-rectangle');
+    expect(bars.length).toBeGreaterThanOrEqual(2);
+    for (const bar of bars) {
+      expect(bar.getAttribute('fill')).toBe('var(--chart-1)');
+    }
+    unmount();
+  }
 });
 
 it('falls back after a chart render failure and recovers after editing the spec', async () => {

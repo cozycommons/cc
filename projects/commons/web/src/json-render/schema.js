@@ -3,14 +3,15 @@ import { LIMITS } from './limits.js';
 
 const string = max => z.string().max(max);
 const id = max => string(max).min(1);
-const cell = z.union([string(1000), z.number().finite(), z.boolean(), z.null()]);
+const safeNumber = z.number().finite().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
+const cell = z.union([string(1000), safeNumber, z.boolean(), z.null()]);
 const column = z.object({
   key: id(40),
   label: string(80),
   align: z.enum(['left', 'right']).optional(),
 }).strict();
 const tab = z.object({ id: id(40), label: string(60) }).strict();
-const point = z.object({ label: string(60), value: z.number().finite() }).strict();
+const point = z.object({ label: string(60), value: safeNumber }).strict();
 
 function component(shape, description, slots = []) {
   return { props: z.object(shape).strict(), description, slots };

@@ -115,7 +115,7 @@ def register_tools(mcp, context):
     @mcp.tool(app=AppConfig(resource_uri=VIEW_RESOURCE_URI),
               annotations={'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False})
     def render_view(spec: Annotated[Any, WithJsonSchema(VIEW_SPEC_JSON_SCHEMA)]) -> ToolResult:
-        """Present supplied data as a Cozy Wabi view with a plain-text summary."""
+        """Present supplied data as a Cozy Wabi view with a plain-text summary. Use strings for exact IDs outside JS safe-integer range."""
         try:
             validated = validate_view_spec(spec)
         except ValueError:

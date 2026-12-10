@@ -9,7 +9,10 @@ const isId = value => typeof value === 'string' && value.length > 0;
 class InvalidSpec extends Error {}
 const fail = message => { throw new InvalidSpec(message); };
 
-function checkRawDepth(json) {
+const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
+const MAX_SAFE_INTEGER_BIGINT = BigInt(MAX_SAFE_INTEGER);
+
+function checkRawJson(json) {
   let quoted = false;
   let depth = 0;
   for (let index = 0; index < json.length; index += 1) {
@@ -19,9 +22,22 @@ function checkRawDepth(json) {
     } else if (char === '"') {
       quoted = !quoted;
     } else if (!quoted) {
-      if (char === '{' || char === '[') depth += 1;
-      if (char === '}' || char === ']') depth -= 1;
-      if (depth > LIMITS.maxDepth) fail('JSON nesting exceeds the depth limit.');
+      if (char === '{' || char === '[') {
+        depth += 1;
+        if (depth > LIMITS.maxDepth) fail('JSON nesting exceeds the depth limit.');
+      } else if (char === '}' || char === ']') {
+        depth -= 1;
+      } else if (char === '-' || (char >= '0' && char <= '9')) {
+        const start = index;
+        while (index + 1 < json.length && /[0-9.eE+-]/.test(json[index + 1])) index += 1;
+        const token = json.slice(start, index + 1);
+        if (/^-?\d+$/.test(token)) {
+          const integer = BigInt(token);
+          if (integer < -MAX_SAFE_INTEGER_BIGINT || integer > MAX_SAFE_INTEGER_BIGINT) {
+            fail('Numeric value exceeds safe integer range.');
+          }
+        }
+      }
     }
   }
 }
@@ -42,7 +58,14 @@ function snapshotJson(value, depth, budget) {
     spendString(value);
     return value;
   }
-  if (value === null || typeof value === 'boolean' || Number.isFinite(value)) {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Math.abs(value) > MAX_SAFE_INTEGER) {
+      fail('Numeric value exceeds safe integer range.');
+    }
+    spend(JSON.stringify(value).length);
+    return value;
+  }
+  if (value === null || typeof value === 'boolean') {
     spend(JSON.stringify(value).length);
     return value;
   }
@@ -121,10 +144,10 @@ export function validateSpec(raw) {
       if (raw.length > LIMITS.maxBytes || encoder.encode(raw).length > LIMITS.maxBytes) {
         fail('Spec exceeds the byte limit.');
       }
-      checkRawDepth(raw);
+      checkRawJson(raw);
       value = JSON.parse(raw);
     }
-    const clean = snapshotJson(value, 1, { bytes: typeof raw === 'string' ? Infinity : LIMITS.maxBytes });
+    const clean = snapshotJson(value, 1, { bytes: LIMITS.maxBytes });
     return { ok: true, spec: sanitize(clean) };
   } catch (error) {
     return { ok: false, error: error instanceof InvalidSpec ? error.message : 'Invalid JSON.' };

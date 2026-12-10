@@ -147,3 +147,41 @@ def test_utf8_byte_budget():
     rows[-1]["name"] += "a"
     with pytest.raises(ValueError, match=INVALID_SPEC):
         validate_view_spec(table)
+
+
+def test_expanded_numeric_table_exceeds_byte_budget():
+    keys = ["a", "b", "c", "d", "e", "f", "g", "h"]
+    table = {"root": "r", "elements": {"r": {"type": "Table", "props": {
+        "columns": [{"key": k, "label": k} for k in keys],
+        "rows": [{k: 1e15 for k in keys} for _ in range(100)],
+    }}}}
+    with pytest.raises(ValueError, match=INVALID_SPEC):
+        validate_view_spec(table)
+
+
+@pytest.mark.asyncio
+async def test_safe_integer_bounds_preserve_exact_ids_and_reject_unsafe(monkeypatch):
+    unsafe = {"root": "r", "elements": {"r": {"type": "Table", "props": {
+        "columns": [{"key": "id", "label": "ID"}],
+        "rows": [{"id": 9007199254740993}],
+    }}}}
+    with pytest.raises(ValueError, match=INVALID_SPEC):
+        validate_view_spec(unsafe)
+    with pytest.raises(ValueError, match=INVALID_SPEC):
+        validate_view_spec({"root": "r", "elements": {"r": {"type": "BarChart", "props": {
+            "data": [{"label": "Huge", "value": 1e20}],
+        }}}})
+
+    safe = {"root": "r", "elements": {"r": {"type": "Table", "props": {
+        "columns": [{"key": "num", "label": "Num"}, {"key": "exact", "label": "Exact"}],
+        "rows": [{"num": 9007199254740991, "exact": "9007199254740993"}],
+    }}}}
+    async with Client(setup_server(monkeypatch, [READ_SCOPE])) as client:
+        result = await client.call_tool("render_view", {"spec": safe})
+        assert result.structured_content == {"spec": safe}
+        assert result.structured_content["spec"]["elements"]["r"]["props"]["rows"][0]["num"] == 9007199254740991
+        [fallback] = result.content
+        assert "9007199254740991 | 9007199254740993" in fallback.text.splitlines()
+        with pytest.raises(ToolError, match="Invalid arguments for tool") as error:
+            await client.call_tool("render_view", {"spec": unsafe})
+        assert "9007199254740993" not in str(error.value)

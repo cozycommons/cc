@@ -101,4 +101,31 @@ describe('Cozy Wabi spec validation', () => {
     expect(validateSpec(input).ok).toBe(false);
     expect(reads).toBe(0);
   });
+
+  it('applies the normalized byte budget equally to string and parsed inputs', () => {
+    const keys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const row = `{${keys.map(k => `"${k}":1e15`).join(',')}}`;
+    const columns = keys.map(key => ({ key, label: key }));
+    const raw = `{"root":"r","elements":{"r":{"type":"Table","props":{"columns":${JSON.stringify(columns)},"rows":[${Array(100).fill(row).join(',')}]}}}}`;
+    expect(raw.length).toBeLessThan(LIMITS.maxBytes);
+    expect(validateSpec(raw).ok).toBe(false);
+    expect(validateSpec(JSON.parse(raw)).ok).toBe(false);
+  });
+
+  it('enforces safe integer precision bounds on both string and parsed specs', () => {
+    const safeRaw = '{"root":"r","elements":{"r":{"type":"Table","props":{"columns":[{"key":"id","label":"ID"}],"rows":[{"id":9007199254740991}]}}}}';
+    const safeResult = validateSpec(safeRaw);
+    expect(safeResult.ok).toBe(true);
+    expect(safeResult.spec.elements.r.props.rows[0].id).toBe(9007199254740991);
+
+    const stringIdRaw = '{"root":"r","elements":{"r":{"type":"Table","props":{"columns":[{"key":"id","label":"ID"}],"rows":[{"id":"9007199254740993"}]}}}}';
+    expect(validateSpec(stringIdRaw).ok).toBe(true);
+
+    for (const unsafe of ['9007199254740992', '9007199254740993', '-9007199254740993', '1e20']) {
+      const unsafeRaw = `{"root":"r","elements":{"r":{"type":"Table","props":{"columns":[{"key":"id","label":"ID"}],"rows":[{"id":${unsafe}}]}}}}`;
+      expect(validateSpec(unsafeRaw).ok).toBe(false);
+    }
+    expect(validateSpec(spec(table([{ id: 9007199254740992 }]))).ok).toBe(false);
+    expect(validateSpec(spec(table([{ id: 1e20 }]))).ok).toBe(false);
+  });
 });
