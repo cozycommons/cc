@@ -49,7 +49,8 @@ export async function fetchLiveCount(fetchImpl = fetch): Promise<number> {
   }, TIMEOUT_MS);
   try {
     return await Promise.race([
-      fetchImpl(FEED_URL, { redirect: "error", signal: controller.signal }).then(parseFeedResponse),
+      // Cloudflare Workers rejects redirect: "error"; manual returns 3xx as !response.ok.
+      fetchImpl(FEED_URL, { redirect: "manual", signal: controller.signal }).then(parseFeedResponse),
       deadline.promise,
     ]);
   } catch {

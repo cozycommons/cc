@@ -182,8 +182,74 @@ describe("Safespace feed", () => {
     const upstream = vi.fn(async () => new Response(" 0\n"));
     expect(await fetchLiveCount(upstream)).toBe(0);
     expect(upstream).toHaveBeenCalledExactlyOnceWith(FEED_URL, {
-      redirect: "error", signal: expect.any(AbortSignal),
+      redirect: "manual", signal: expect.any(AbortSignal),
     });
+    const redirected = vi.fn(async () => new Response(null, {
+      status: 302,
+      headers: { Location: "https://example.com/" },
+    }));
+    await expect(fetchLiveCount(redirected)).rejects.toBeInstanceOf(FeedUnavailableError);
+  });
+
+  test("uses fetch options supported by workerd without throwing a redirect TypeError", async () => {
+    const bundle = await build({
+      stdin: {
+        contents: `
+          import { fetchLiveCount } from "./src/feed.ts";
+          export default {
+            async fetch(_req, env) {
+              const count = await fetchLiveCount((url, init) => env.UPSTREAM.fetch(new Request(url, init)));
+              return Response.json({ count });
+            },
+          };
+        `,
+        resolveDir: process.cwd(),
+        loader: "ts",
+      },
+      bundle: true,
+      format: "esm",
+      write: false,
+    });
+    const runtime = new Miniflare({
+      cf: false,
+      workers: [
+        {
+          config: {
+            name: "probe",
+            compatibilityDate: "2026-12-01",
+            compatibilityFlags: ["nodejs_compat"],
+            manifest: {
+              mainModule: "worker.js",
+              modules: { "worker.js": { type: "esm", contents: bundle.outputFiles[0].text } },
+            },
+            env: { UPSTREAM: { type: "worker", worker: "upstream" } },
+          },
+        },
+        {
+          config: {
+            name: "upstream",
+            compatibilityDate: "2026-12-01",
+            manifest: {
+              mainModule: "upstream.js",
+              modules: {
+                "upstream.js": {
+                  type: "esm",
+                  contents: `export default { fetch() { return new Response("142\\n"); } };`,
+                },
+              },
+            },
+          },
+        },
+      ],
+    });
+    try {
+      await runtime.ready;
+      const response = await runtime.dispatchFetch("https://probe.test/");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ count: 142 });
+    } finally {
+      await runtime.dispose();
+    }
   });
 
   test("rejects a streamed body over 64 bytes even without Content-Length", async () => {
