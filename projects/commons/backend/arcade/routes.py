@@ -141,6 +141,15 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
 
 
 SHELL_PRACTICE = "shell-practice"
+# The address a movie's flash.net.Socket connects to for live rooms. It never
+# resolves: the frame maps it to /arcade/rooms/stream through Ruffle's socketProxy.
+ROOMS_SOCKET = {"host": "arcade-rooms.invalid", "port": 443}
+
+
+def with_rooms(request: Request, payload: dict) -> dict:
+    """Signed-in launches learn the rooms address while the relay is on."""
+    rooms = getattr(request.app.state, "arcade_rooms", None) if request is not None else None
+    return {**payload, "rooms": ROOMS_SOCKET} if rooms else payload
 
 
 def shell_mode(bundle: Package, game_id: str) -> str | None:
@@ -161,14 +170,15 @@ def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> d
 
 
 @router.post("/sessions")
-def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
+def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store),
+           bundle=Depends(package), request: Request = None):
     game_id = (choice or LaunchRequest()).game
     if game_id in practice.MODES:
         raise HTTPException(400, "Practice runs are not recorded")
     if mode := shell_mode(bundle, game_id):
         profile = state.profile(str(user.id))
         session = state.launch(str(user.id), wire.SHELL, bundle.digest)
-        return shell_payload(bundle, mode, session, profile)
+        return with_rooms(request, shell_payload(bundle, mode, session, profile))
     if game_id in {wire.SHELL, SHELL_PRACTICE}:
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
@@ -178,7 +188,7 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
         raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
     trusted, origin = playback(bundle)
     session = state.launch(str(user.id), game_id, bundle.digest)
-    return launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin)
+    return with_rooms(request, launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin))
 
 
 def hosted_practice(request: Request, bundle: Package, mode: str) -> tuple[Package, dict] | None:
@@ -350,11 +360,20 @@ def frame_parents(request: Request) -> list[str]:
     # player origin is never its own parent.
     return origins if player_origin() else [str(request.base_url).rstrip("/"), *origins]
 
+def rooms_stream_url(request: Request) -> str:
+    """The rooms byte stream on the frame's own host (wss, or ws on loopback)."""
+    host = request.headers.get("host", "")
+    loopback = request.url.hostname in {"localhost", "127.0.0.1", "::1"}
+    return ("ws" if loopback else "wss") + "://" + host + "/arcade/rooms/stream"
+
 @router.get("/frame")
 def frame(request: Request):
     origins = frame_parents(request)
+    # 'self' covers a same-origin WebSocket in current browsers; naming the stream
+    # keeps the socket proxy working where 'self' does not match ws(s) schemes.
+    rooms = " " + rooms_stream_url(request) if getattr(request.app.state, "arcade_rooms", None) else ""
     policy = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
-              "connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+              f"connect-src 'self'{rooms}; img-src 'self' data: blob:; media-src 'self' blob:; "
               "object-src 'none'; base-uri 'none'; form-action 'none'; "
               "frame-ancestors " + " ".join(origins))
     return FileResponse(Path(__file__).with_name("frame.html"), headers={
