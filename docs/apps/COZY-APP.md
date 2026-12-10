@@ -121,7 +121,7 @@ origin. Anonymous responses retain the app's cache policy.
 
 ## Local verification & WebMCP review
 
-Run `node scripts/verify-cozy-app.mjs <slug>` from the repository root to launch an isolated local Worker with synthetic identity and fresh SQLite Durable Object state. Use `--state seeded` with the app's optional `scripts/verify.mjs` seed hook, or `--interactive` to drive WebMCP and capture evidence via JSON lines. The harness saves PNGs and diagnostics under the ignored `.cozy-verification/` directory. Open the screenshots and check the WebMCP snapshot and confirmation flow using the [Verify Cozy App skill](../../.agents/skills/verify-cozy-app/SKILL.md). [Harness source](../../scripts/verify-cozy-app.mjs)
+Run `node scripts/verify-cozy-app.mjs <slug>` from the repository root to launch an isolated local Worker with synthetic identity and fresh SQLite Durable Object state. Use `--state seeded` with the app's optional `scripts/verify.mjs` seed hook, or `--interactive` to drive WebMCP and capture evidence via JSON lines. Runner-only Durable Object SQL is available as `sql` in the hooks and as an `--interactive` command for state setup and database assertions. Apps with a direct SQL endpoint support writes through that endpoint. Other apps support read-only inspection once the local database exists and use domain APIs for setup. The harness saves PNGs and diagnostics under the ignored `.cozy-verification/` directory. Open the screenshots and check the WebMCP snapshot and confirmation flow using the [Verify Cozy App skill](../../.agents/skills/verify-cozy-app/SKILL.md). [Harness source](../../scripts/verify-cozy-app.mjs)
 
 ## Free-plan budgets and gotchas
 

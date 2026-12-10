@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import {
-  buildInitScript, createIdentityAdapter, createRequester, loadAppManifest, parseArgs, withoutDotEnv,
+  buildInitScript, createIdentityAdapter, createRequester, createSqlClient, loadAppManifest, parseArgs, withoutDotEnv,
 } from './verify-cozy-app.mjs';
 
 const loopback = '127.0.0.1';
@@ -219,4 +219,159 @@ test('build preload hides dotenv secrets from Vite-style reads and leaves ordina
     ]));
   `], { cwd: directory, env: { NODE_OPTIONS: withoutDotEnv() }, encoding: 'utf8' });
   assert.deepEqual(JSON.parse(result), ['', 'ordinary']);
+});
+
+async function sqlFixture(t, respond) {
+  const persistDir = await mkdtemp(join(tmpdir(), 'cozy-sql-test-'));
+  t.after(() => rm(persistDir, { recursive: true, force: true }));
+  const calls = [];
+  const workerPort = await startServer(t, createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks).toString();
+    const body = raw ? JSON.parse(raw) : null;
+    calls.push({ method: req.method, url: req.url, headers: req.headers, body });
+    respond(req, res, body);
+  }));
+  return { calls, persistDir, workerPort, signal: t.signal };
+}
+
+test('SQL probes the Worker and sends parameterized reads and writes with MCP identity', async (t) => {
+  const fixture = await sqlFixture(t, (_req, res, body) => {
+    if (body.sql === 'SELECT invalid') {
+      res.writeHead(422).end('SQL could not be executed. ' + 'x'.repeat(600) + 'beyond snippet');
+    } else {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        mode: body.mode, rows: [{ value: body.params[0] ?? 1 }],
+      }));
+    }
+  });
+  const client = createSqlClient({ ...fixture, slug: 'my-app', role: 'member' });
+  await client.probe();
+  assert.equal(await client.getMode(), 'direct-sql');
+  assert.deepEqual(await client.sql('SELECT ? AS value', { params: [123] }), {
+    via: 'direct-sql', mode: 'read', rows: [{ value: 123 }],
+  });
+  assert.deepEqual(await client.sql('UPDATE notes SET text = ?', { params: ['hello'], mode: 'write' }), {
+    via: 'direct-sql', mode: 'write', rows: [{ value: 'hello' }],
+  });
+  await assert.rejects(client.sql('SELECT invalid'), {
+    message: 'Direct SQL returned HTTP 422: ' + ('SQL could not be executed. ' + 'x'.repeat(600)).slice(0, 500),
+  });
+  assert.equal(await client.getMode(), 'direct-sql');
+  for (const { method, url, headers } of fixture.calls) {
+    assert.equal(method, 'POST');
+    assert.equal(url, '/api/my-app/sql');
+    assert.equal(headers['content-type'], 'application/json');
+    assert.equal(headers['x-commons-app-caller'], 'mcp');
+    assert.equal(headers['x-commons-app-role'], 'member');
+    assert.equal(headers['x-commons-app-user'], memberId);
+  }
+  assert.deepEqual(fixture.calls.map(({ body }) => body), [
+    { sql: 'SELECT 1 AS ok', params: [], mode: 'read' },
+    { sql: 'SELECT ? AS value', params: [123], mode: 'read' },
+    { sql: 'UPDATE notes SET text = ?', params: ['hello'], mode: 'write' },
+    { sql: 'SELECT invalid', params: [], mode: 'read' },
+  ]);
+});
+
+test('SQL uses the supplied signed-in identity and omits the user header for public requests', async (t) => {
+  const fixture = await sqlFixture(t, (_req, res) => res.writeHead(200).end('{}'));
+  for (const role of ['owner', 'public']) {
+    const client = createSqlClient({ ...fixture, slug: 'ping', role, userId: memberId });
+    await client.probe();
+  }
+  const identities = fixture.calls.map(({ headers }) => [
+    headers['x-commons-app-caller'], headers['x-commons-app-role'], headers['x-commons-app-user'],
+  ]);
+  assert.deepEqual(identities, [['mcp', 'owner', memberId], ['mcp', 'public', undefined]]);
+});
+
+test('SQL validates its inputs and accepts only a 200 probe without following redirects', async (t) => {
+  let status = 200;
+  const fixture = await sqlFixture(t, (_req, res) => res.writeHead(status, { location: '/elsewhere' }).end());
+  const settings = { ...fixture, slug: 'ping', role: 'public' };
+  assert.throws(() => createSqlClient({ ...settings, slug: '../ping' }), /Expected one Cozy App slug/);
+  assert.throws(() => createSqlClient({ ...settings, workerPort: `${fixture.workerPort}@example.invalid` }), /valid local Worker port/);
+  assert.throws(() => createSqlClient({ ...settings, role: 'admin' }), /Unknown Cozy App role/);
+  const client = createSqlClient(settings);
+  await assert.rejects(client.sql(' '), /non-empty SQL query/);
+  await assert.rejects(client.sql(1), /non-empty SQL query/);
+  await assert.rejects(client.sql('SELECT 1', { params: {} }), /params must be an array/);
+  await assert.rejects(client.sql('SELECT 1', { mode: 'other' }), /mode must be read or write/);
+  assert.equal(fixture.calls.length, 0);
+  await client.probe();
+  assert.equal(await client.getMode(), 'direct-sql');
+  for (status of [201, 302, 401, 403, 404, 405]) {
+    await client.probe();
+    assert.equal(await client.getMode(), 'none');
+  }
+  assert.deepEqual(fixture.calls.map(({ url }) => url), Array(7).fill('/api/ping/sql'));
+});
+
+test('SQLite fallback discovers live database paths, selects one, and returns bounded JSON rows', async (t) => {
+  const fixture = await sqlFixture(t, (_req, res) => res.writeHead(404).end());
+  const client = createSqlClient({ ...fixture, slug: 'ping', role: 'public' });
+  await client.probe();
+  assert.equal(await client.getMode(), 'none');
+  await assert.rejects(client.sql('SELECT 1'), /No local Durable Object SQLite database found yet for "ping"/);
+  await assert.rejects(client.sql('UPDATE ping_state SET count = 1', { mode: 'write' }), {
+    message: 'Direct SQL writes are unavailable for "ping" (no /api/ping/sql endpoint); mutate state through domain APIs or seed().',
+  });
+
+  const { DatabaseSync } = await import('node:sqlite');
+  const root = join(fixture.persistDir, 'v3', 'do');
+  const first = join('namespace', 'nested', 'first.sqlite');
+  const other = join('namespace', 'other.sqlite');
+  await mkdir(join(root, 'namespace', 'nested'), { recursive: true });
+  await Promise.all(['-wal', '-shm'].map((suffix) => writeFile(join(root, 'unused.sqlite' + suffix), '')));
+  new DatabaseSync(join(root, 'namespace', 'metadata.sqlite')).close();
+  assert.equal(await client.getMode(), 'none');
+  const db = new DatabaseSync(join(root, first));
+  try {
+    db.exec("CREATE TABLE ping_state (count INTEGER, payload BLOB); INSERT INTO ping_state VALUES (0, x'00FF')");
+  } finally {
+    db.close();
+  }
+
+  assert.equal(await client.getMode(), 'sqlite-readonly');
+  const select = 'SELECT count, payload FROM ping_state WHERE count = ?;  ';
+  const expected = {
+    via: 'sqlite-readonly', mode: 'read', database: first,
+    rows: [{ count: 0, payload: { base64: 'AP8=' } }], row_count: 1, truncated: false,
+  };
+  assert.deepEqual(await client.sql(select, { params: [0] }), expected);
+  assert.deepEqual(await client.sql(select, { params: [1] }), { ...expected, rows: [], row_count: 0 });
+
+  new DatabaseSync(join(root, other)).close();
+  for (const database of [undefined, 'namespace']) {
+    await assert.rejects(client.sql(select, { params: [0], database }), (error) => {
+      assert.match(error.message, /Pass database to select one/);
+      assert.ok(error.message.includes(first));
+      assert.ok(error.message.includes(other));
+      return true;
+    });
+  }
+  await assert.rejects(client.sql(select, { params: [0], database: 'missing' }), /No local Durable Object SQLite database/);
+  assert.deepEqual(await client.sql(select, { params: [0], database: 'first' }), expected);
+
+  for (const limit of [500, 501]) {
+    const result = await client.sql(
+      'WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM seq WHERE n < ?) SELECT n FROM seq ORDER BY n',
+      { params: [limit], database: 'first' },
+    );
+    assert.equal(result.row_count, 500);
+    assert.deepEqual(result.rows, Array.from({ length: 500 }, (_, n) => ({ n: n + 1 })));
+    assert.equal(result.truncated, limit === 501);
+  }
+
+  for (const sql of ['SELECT 1; SELECT 2', 'SELECT 1\0', ';']) {
+    await assert.rejects(client.sql(sql, { database: 'first' }), /Provide one SQL statement/);
+  }
+  for (const sql of ['UPDATE ping_state SET count = 1', 'PRAGMA user_version = 1']) {
+    await assert.rejects(client.sql(sql, { database: 'first' }), /Provide a read-only SQL statement/);
+  }
+  await assert.rejects(client.sql('WITH n AS (SELECT 1) DELETE FROM ping_state', { database: 'first' }));
+  assert.deepEqual(await client.sql(select, { params: [0], database: 'first' }), expected);
+  assert.equal(fixture.calls.length, 1);
 });

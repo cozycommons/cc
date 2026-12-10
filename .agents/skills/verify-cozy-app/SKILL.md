@@ -1,6 +1,6 @@
 ---
 name: verify-cozy-app
-description: Drive a Cozy App in an isolated local Worker and inspect WebMCP tools and screenshots. Use for UI and UX changes, end-to-end user stories, WebMCP audits, and debugging app flows.
+description: Drive a Cozy App in an isolated local Worker with WebMCP, screenshots, and runner-only Durable Object SQL. Use for UI and UX changes, end-to-end user stories, WebMCP audits, and debugging app flows.
 ---
 
 # Verify a Cozy App
@@ -38,17 +38,24 @@ Keep stdin open to receive the ready line. Send one JSON object per line. Each r
 {"id":7,"command":"viewport","width":1440,"height":900}
 {"id":8,"command":"capture","name":"desktop","fullPage":true,"note":"After confirmation"}
 {"id":9,"command":"diagnostics"}
-{"id":10,"command":"close"}
+{"id":10,"command":"sql","sql":"SELECT COUNT(*) AS count FROM workout_rows","params":[],"mode":"read"}
+{"id":11,"command":"sql","sql":"DELETE FROM workout_rows WHERE table_name = ?","params":["example"],"mode":"write"}
+{"id":12,"command":"close"}
 ```
 
 Use refs from the current snapshot and perform any setup actions before the confirmation command. `capture` also accepts `viewport: { width, height }` and keeps that size for later commands. The session stops on `close`, EOF, a termination signal, or 10 minutes without input.
+
+The interactive ready line and one-shot summary report `sqlMode` as `direct-sql` when the Worker accepts the SQL probe, `sqlite-readonly` when a local Durable Object database exists, or `none` when no database has been created yet. Visit the app or make a domain API request to initialize its Durable Object. If several databases exist, pass `database` with a unique substring of the relative path shown in the error.
 
 ## App hooks
 
 Add `projects/<slug>/scripts/verify.mjs` when generic mobile and desktop captures are insufficient.
 
-- Export `async function seed({ request, today, userId, role })` for `--state seeded`. Seed synthetic records through the app's relative API paths and assert response status. `request` returns a Fetch `Response` and accepts `{ method, headers, body }`, including plain JSON objects.
-- Export `async function verify({ driver, request, capture, today, userId, role, state })` to assert user journeys in one-shot mode. Use `driver.page` for Playwright locators, and use `driver.webmcp.waitForTools()`, `tools()`, `snapshot()`, `query(args)`, and `act(steps, { confirm })` for agent flows. Use `driver.goto(path)`, `reload()`, `setViewport(width, height)`, and `diagnostics()` as needed. Throw on a failed assertion or return `{ ok: false }`. Return small JSON-serializable results.
+- Export `async function seed({ request, sql, today, userId, role })` for `--state seeded`. Seed synthetic records through the app's relative API paths or its direct SQL endpoint. `request` returns a Fetch `Response` and accepts `{ method, headers, body }`, including plain JSON objects. Assert domain API response status.
+- Export `async function verify({ driver, request, sql, capture, today, userId, role, state })` to assert user journeys in one-shot mode. Use `driver.page` for Playwright locators, and use `driver.webmcp.waitForTools()`, `tools()`, `snapshot()`, `query(args)`, and `act(steps, { confirm })` for agent flows. Use `driver.goto(path)`, `reload()`, `setViewport(width, height)`, and `diagnostics()` as needed. Throw on a failed assertion or return `{ ok: false }`. Return small JSON-serializable results.
+- Call `await sql(query, { params, mode, database })` to inspect persisted state or run direct SQL writes. The defaults are `params: []` and `mode: 'read'`. The optional `database` selector applies to read-only SQLite inspection.
 - Call `capture(name, { viewport, fullPage, note })` at each review checkpoint. It saves a PNG and JSON with the viewport, WebMCP snapshot, overflow, and diagnostic counts.
+
+SQL runs only from the runner. It sends `X-Commons-App-Caller: mcp` directly to the loopback Worker, and the browser proxy strips that header from incoming requests. Writes go through `/api/<slug>/sql` so Durable Object transactions and cache invalidation stay consistent. Apps without that endpoint support read-only inspection through `node:sqlite`. Use domain APIs to set up or change their state.
 
 Use only loopback, synthetic identities, and disposable data. Browser egress is blocked outside the local test origin and the Worker starts with scrubbed credentials and loopback proxy variables, but apps with custom server-side outbound fetches still depend on host or sandbox network isolation. Keep production credentials and endpoints out of hooks, and never commit `.cozy-verification/` or screenshots containing private data.

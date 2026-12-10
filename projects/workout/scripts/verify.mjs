@@ -64,7 +64,7 @@ export async function seed({ request, today }) {
   }
 }
 
-export async function verify({ driver, request, capture, today, userId, state }) {
+export async function verify({ driver, request, sql, capture, today, userId, state }) {
   const { page, webmcp } = driver;
   assert.ok(userId, 'Workout verification requires a synthetic signed-in user');
   const health = await workoutRequest(request, '/workout/health');
@@ -163,6 +163,10 @@ export async function verify({ driver, request, capture, today, userId, state })
     await page.getByText('Rest day — no activity logged.', { exact: true }).waitFor();
   }
   await page.getByText('Loading calendar…', { exact: true }).waitFor({ state: 'hidden' });
+  const { via, rows } = await sql('SELECT COUNT(*) AS count FROM workout_rows', { mode: 'read' });
+  assert.equal(via, 'direct-sql', 'Workout verification requires the live SQL endpoint');
+  const sqlRowsCount = rows[0].count;
+  if (state === 'seeded') assert.ok(sqlRowsCount > 0, 'Seeded Workout has no persisted rows');
   await capture('04-calendar-mobile-light');
   await driver.setViewport(1440, 900);
   await capture('05-calendar-desktop-light');
@@ -209,5 +213,6 @@ export async function verify({ driver, request, capture, today, userId, state })
     webmcpDiscardRefusalVerified: true,
     webmcpDiscardAcceptVerified: true,
     constrained360Overflow: false,
+    sqlRowsCount,
   };
 }
