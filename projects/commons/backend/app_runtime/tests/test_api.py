@@ -69,7 +69,9 @@ def test_hosted_startup_ignores_retired_environment(manager, monkeypatch, tmp_pa
             monkeypatch.setenv(key, value)
     client, _ = manager()
     with client:
-        assert client.get("/health").json() == {"status": "ok", "mode": "hosted"}
+        response = client.get("/health")
+        assert response.json() == {"ok": True, "status": "ok", "mode": "hosted"}
+        assert response.headers["Cache-Control"] == "no-store"
         assert client.get("/health", headers={"Host": "127.0.0.1:9000"}).status_code == 404
         assert client.get("/api/apps", headers=headers()).json() == []
     assert not (tmp_path / "unexpected-config").exists()

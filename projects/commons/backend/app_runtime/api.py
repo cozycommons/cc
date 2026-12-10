@@ -38,9 +38,7 @@ creators = set(os.environ.get("APPS_CREATORS", "owner").split(","))
 
 @asynccontextmanager
 async def lifespan(app):
-    if settings.edge_apps_manifest is not None:
-        reconcile_edge_apps(store, settings.edge_apps_manifest)
-    yield
+    yield {"manifest_sha256": reconcile_edge_apps(store, settings.edge_apps_manifest)}
 
 
 app = FastAPI(title="Cozy Commons Apps", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -247,8 +245,13 @@ async def invalid(request, exc):
 
 
 @app.get("/health")
-def health():
-    return {"status": "ok", "mode": "hosted" if settings.hosted else "local-prototype"}
+def health(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    payload = {"ok": True, "status": "ok", "mode": "hosted" if settings.hosted else "local-prototype"}
+    manifest_sha256 = getattr(request.state, "manifest_sha256", None)
+    if manifest_sha256 is not None:
+        payload["manifest_sha256"] = manifest_sha256
+    return payload
 
 
 @app.get("/api/apps")
@@ -279,7 +282,7 @@ def create(body: Create, request: Request, who=Depends(identity)):
     if not is_admin(request, who):
         raise HTTPException(403, "Only Commons admins may register apps")
     name = slug(body.name)
-    with store.app_lock(name), store.lock:
+    with store.write_transaction():
         if store.get(name):
             raise HTTPException(409, "App name already allocated")
         record = {
@@ -300,7 +303,7 @@ def set_maintenance(name: str, body: Maintenance, request: Request, who=Depends(
     admin = False
     if not record or not allowed(record, who, "owner"):
         admin = is_admin(request, who)
-    with store.app_lock(name), store.lock:
+    with store.write_transaction():
         record = store.get(name) if admin else authorized(name, who, "owner")
         if not record:
             raise HTTPException(404, "App not found")
@@ -318,7 +321,7 @@ class Member(BaseModel):
 
 
 def change_member(name, user_id, role, who):
-    with store.app_lock(name), store.lock:
+    with store.write_transaction():
         record = authorized(name, who, "owner")
         try:
             known = str(UUID(user_id)) == user_id if settings.hosted else user_id in users
@@ -404,7 +407,7 @@ class AdminMemberUpdate(Member):
          dependencies=[Depends(require_admin_app_caller)])
 def admin_edge_app_member(body: AdminMemberUpdate):
     name = slug(body.name)
-    with store.app_lock(name), store.lock:
+    with store.write_transaction():
         record = store.get(name)
         if not record or record.get("runtime") != "edge":
             raise HTTPException(404, "App not found")
@@ -419,7 +422,7 @@ class Route(RouteFlags):
 @app.put("/api/apps/{name}/routes/{service}")
 def expose(name: str, service: str, body: Route, who=Depends(identity)):
     service_name(service)
-    with store.app_lock(name), store.lock:
+    with store.write_transaction():
         record = authorized(name, who, "owner")
         route = record.setdefault("routes", {}).setdefault(service, {})
         route.update(body.model_dump(exclude={"port"}))
@@ -432,7 +435,7 @@ def expose(name: str, service: str, body: Route, who=Depends(identity)):
 @app.delete("/api/apps/{name}/routes/{service}")
 def unexpose(name: str, service: str, who=Depends(identity)):
     service_name(service)
-    with store.app_lock(name), store.lock:
+    with store.write_transaction():
         record = authorized(name, who, "owner")
         record.get("routes", {}).pop(service, None)
         store.put(record)

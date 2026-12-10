@@ -26,7 +26,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 23
     permissions:
       contents: read
     steps:
@@ -140,6 +140,10 @@ jobs:
           while IFS= read -r project_dir; do
             (cd "$project_dir" && npx wrangler deploy --config wrangler.jsonc)
           done <<< "$directories"
+
+      - name: Wait for Apps Pilot manifest reconciliation
+        if: steps.select.outputs.edge == 'true'
+        run: timeout 480s python3 scripts/wait-apps-manifest.py --manifest infra/apps/edge/apps.json --timeout-seconds 480 --interval-seconds 5
 
       - name: Deploy cc-app-edge Worker
         if: steps.select.outputs.edge == 'true'

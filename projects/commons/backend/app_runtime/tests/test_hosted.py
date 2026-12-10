@@ -1,10 +1,14 @@
+import hashlib
 import importlib
 import json
 import re
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
+from threading import Event
 from urllib.parse import urlsplit, parse_qs
 from uuid import UUID
 
@@ -864,6 +868,53 @@ def configure_edge_manifest(api, monkeypatch, path):
     monkeypatch.setattr(api.hosted_auth, "settings", settings)
 
 
+def test_health_reports_exact_reconciled_manifest_after_owner_route_edit(hosted_api, tmp_path, monkeypatch):
+    path = tmp_path / "apps.json"
+    raw_bytes = json.dumps({"apps": [edge_entry()]}, indent=2).replace("\n", "\r\n").encode() + b"\r\n"
+    path.write_bytes(raw_bytes)
+    configure_edge_manifest(hosted_api, monkeypatch, path)
+    expected = {"ok": True, "status": "ok", "mode": "hosted", "manifest_sha256": hashlib.sha256(raw_bytes).hexdigest()}
+    with TestClient(hosted_api.app, base_url="https://apps.example.test") as c:
+        receipt = c.get("/health")
+        assert receipt.headers["Cache-Control"] == "no-store"
+        assert receipt.json() == expected
+
+        edited = c.put("/api/apps/trip/routes/default", json={"public": True}, headers=bearer())
+        assert edited.status_code == 200
+        assert edited.json()["routes"]["default"]["public"] is True
+        assert c.get("/health").json() == expected
+
+
+def test_reconciliation_serializes_with_registry_updates_from_another_store(tmp_path):
+    path = tmp_path / "registry.sqlite3"
+    writer, reconciler = Store(path), Store(path)
+    manifest = write_edge_manifest(tmp_path / "apps.json", edge_entry())
+    waiting_for_write_lock = Event()
+
+    def trace(statement):
+        if statement == "BEGIN IMMEDIATE":
+            waiting_for_write_lock.set()
+
+    with closing(writer.db), closing(reconciler.db), ThreadPoolExecutor(max_workers=1) as pool:
+        reconcile_edge_apps(writer, manifest)
+        manifest = write_edge_manifest(manifest, edge_entry(visibility="public"))
+        reconciler.db.set_trace_callback(trace)
+        with writer.write_transaction():
+            record = writer.get("trip")
+            record["members"][VIEWER] = "member"
+            record["maintenance"] = True
+            writer.put(record)
+            pending = pool.submit(reconcile_edge_apps, reconciler, manifest)
+            assert waiting_for_write_lock.wait(timeout=3)
+            assert not pending.done()
+
+        assert pending.result(timeout=3) == hashlib.sha256(manifest.read_bytes()).hexdigest()
+        record = writer.get("trip")
+        assert record["members"] == {OWNER: "owner", VIEWER: "member"}
+        assert record["maintenance"] is True
+        assert record["routes"]["default"]["public"] is True
+
+
 @pytest.mark.parametrize("visibility", ["private", "public"])
 def test_edge_manifest_registers_and_authorizes(hosted_api, tmp_path, monkeypatch, visibility):
     api = hosted_api
@@ -1006,7 +1057,7 @@ def test_hosted_startup_requires_readable_default_manifest(hosted_api, monkeypat
         assert path == settings.edge_apps_manifest
         raise error(path)
 
-    monkeypatch.setattr(Path, "read_text", fail_read)
+    monkeypatch.setattr(Path, "read_bytes", fail_read)
     with pytest.raises(error):
         with TestClient(hosted_api.app, base_url="https://apps.example.test"):
             pytest.fail("Started without a readable manifest")

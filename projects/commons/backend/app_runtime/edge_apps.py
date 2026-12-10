@@ -1,5 +1,6 @@
 """Reconcile declared Cloudflare Workers with the Apps registry."""
 
+import hashlib
 import json
 import re
 import time
@@ -10,8 +11,12 @@ from .core import canonical_role, slug
 VISIBILITIES = ("private", "public")
 
 
-def reconcile_edge_apps(store, manifest_path):
-    manifest = json.loads(manifest_path.read_text())
+def reconcile_edge_apps(store, manifest_path) -> str | None:
+    if manifest_path is None:
+        return None
+    raw_bytes = manifest_path.read_bytes()
+    manifest_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    manifest = json.loads(raw_bytes)
     if not isinstance(manifest, dict) or not isinstance(manifest.get("apps"), list):
         raise ValueError("Edge app manifest must contain an apps list")
     declared = {}
@@ -46,7 +51,7 @@ def reconcile_edge_apps(store, manifest_path):
         hosts.add(host)
         bindings.add(binding)
 
-    with store.lock:
+    with store.write_transaction():
         updates = []
         for name, (owner, visibility) in declared.items():
             now = time.time()
@@ -75,3 +80,4 @@ def reconcile_edge_apps(store, manifest_path):
                 record["updated_at"] = now
                 updates.append(record)
         store.put_apps(updates)
+    return manifest_sha256
