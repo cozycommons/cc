@@ -1,15 +1,4 @@
-"""Record how many people are at VITAL Brooklyn, so the quiet hours can be measured.
-
-This polls VITAL Brooklyn's live headcount (feed.py) and appends one row per poll to
-
-    <out>/occupancy.csv
-    recorded_at,people
-
-with recorded_at in Unix seconds. The count covers the whole building (walls,
-roof, patio and classes), not just climbers. Standard library only.
-
-    python -m vital.recorder [--out DIR] [--interval 60] [--once]
-"""
+"""Save VITAL Brooklyn headcounts to a local CSV."""
 import argparse
 from datetime import datetime
 import os
@@ -21,6 +10,7 @@ from .feed import FeedError, fetch
 
 NEW_YORK = ZoneInfo('America/New_York')
 COLUMNS = 'recorded_at,people'
+DATA_DIR = Path(os.environ.get('COZY_VITAL_DATA', Path.home() / '.local/share/cozy-vital'))
 
 
 def record(out, people, now=None):
@@ -29,16 +19,17 @@ def record(out, people, now=None):
     with path.open('a') as file:
         if new:
             file.write(COLUMNS + '\n')
-        file.write(f'{int(now or time.time())},{people}\n')
+        file.write(f'{int(time.time() if now is None else now)},{people}\n')
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--out', type=Path, default=os.environ.get(
-        'COZY_VITAL_DATA', Path.home() / '.local/share/cozy-vital'))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', type=Path, default=DATA_DIR)
     parser.add_argument('--interval', type=float, default=60.0, help='seconds between polls')
     parser.add_argument('--once', action='store_true', help='poll once, for cron')
     args = parser.parse_args(argv)
+    if args.interval <= 0:
+        parser.error('--interval must be positive')
     args.out.mkdir(parents=True, exist_ok=True)
     while True:
         started = time.monotonic()

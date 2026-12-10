@@ -30,7 +30,6 @@ const Fantasy = lazyWithRecovery(() => import('./fantasy/Fantasy.jsx'));
 const FloorPlannerApp = lazyWithRecovery(loadFloorPlannerApp);
 const Connect = lazyWithRecovery(() => import('./connect/Connect.jsx'));
 const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
-const VitalApp = lazyWithRecovery(() => import('./vital/VitalApp.jsx'));
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
 const Account = lazyWithRecovery(() => import('./account/Account.jsx'));
 const OAuthConsent = lazyWithRecovery(() => import('./auth/OAuthConsent.jsx'));
@@ -49,6 +48,15 @@ function PreloadedSupabaseRoute({ load, children }) {
 function LegacyCrowdsetRedirect() {
   const { search, hash } = useLocation();
   return <Navigate replace to={`/crowdset${search}${hash}`} />;
+}
+
+function LegacyVitalRedirect() {
+  const { search } = useLocation();
+  const target = `https://vital.cozycommons.dev${search}`;
+  React.useEffect(() => {
+    window.location.replace(target);
+  }, [target]);
+  return <main><a href={target}>Open VITAL Brooklyn live headcount</a></main>;
 }
 
 // Sous vide is a Cozy Chefs technique; old links keep their screen (#plan, #cooking).
@@ -76,7 +84,7 @@ export default function App() {
           <Route path="/account" element={<React.Suspense fallback={<p>Loading…</p>}><Account /></React.Suspense>} />
           <Route path="/oauth/consent" element={<React.Suspense fallback={<p>Loading connection request…</p>}><SupabaseProvider><OAuthConsent /></SupabaseProvider></React.Suspense>} />
           <Route path="/bikes" element={<React.Suspense fallback={null}><BikesApp /></React.Suspense>} />
-          <Route path="/vital" element={<React.Suspense fallback={null}><VitalApp /></React.Suspense>} />
+          <Route path="/vital" element={<LegacyVitalRedirect />} />
           <Route path="/sousvide" element={<LegacySousVideRedirect />} />
           <Route path="/chefs/*" element={<React.Suspense fallback={null}><ChefsRoutes /></React.Suspense>} />
           <Route path="/fantasy/*" element={<React.Suspense fallback={null}><Fantasy /></React.Suspense>} />

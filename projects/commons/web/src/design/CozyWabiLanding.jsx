@@ -71,14 +71,14 @@ export default function CozyWabiLanding() {
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
-            <Link className="cc-home-project" to="/vital" aria-label="Open VITAL Brooklyn live headcount">
+            <a className="cc-home-project" href="https://vital.cozycommons.dev" aria-label="Open VITAL Brooklyn live headcount">
               <span className="cc-home-project__icon" aria-hidden="true">🧗</span>
               <div className="cc-home-project__body">
                 <h2>VITAL</h2>
                 <p>How busy the Brooklyn gym is now, and when it's quiet.</p>
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
-            </Link>
+            </a>
             <Link className="cc-home-project" to="/chefs" aria-label="Open Cozy Chefs kitchen planners">
               <span className="cc-home-project__icon" aria-hidden="true">🍳</span>
               <div className="cc-home-project__body">

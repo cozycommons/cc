@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import {
-  buildInitScript, createIdentityAdapter, createRequester, createSqlClient, loadAppManifest, parseArgs, withoutDotEnv,
+  buildInitScript, classifyHttpErrors, createIdentityAdapter, createRequester, createSqlClient, diagnosticsPassed,
+  loadAppManifest, parseArgs, validatePreparation, withoutDotEnv,
 } from './verify-cozy-app.mjs';
 
 const loopback = '127.0.0.1';
@@ -45,6 +46,90 @@ test('manifest resolves the real project and defaults to public or member', asyn
   assert.equal(workout.defaultRole, 'member');
   assert.match(workout.projectDir, /\/projects\/workout$/);
   await assert.rejects(loadAppManifest('unknown'), /Unknown Cozy App/);
+});
+
+test('prepare accepts a local Wrangler config and safe vars as spawn arguments', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'cozy-prepare-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const project = join(root, 'project');
+  await mkdir(project);
+  const config = 'wrangler.verify.jsonc';
+  const expectedHttpStatuses = [{ method: 'GET', path: '/api/vital/now', status: 503 }];
+  await writeFile(join(project, config), '{}');
+  await writeFile(join(root, config), '{}');
+  await symlink(join(root, config), join(project, 'escape.jsonc'));
+
+  assert.deepEqual(await validatePreparation(project), { wranglerArgs: [], expectedHttpStatuses: [] });
+  assert.deepEqual(await validatePreparation(project, {
+    wranglerConfig: config, wranglerVars: { VERIFY_FEED_MODE: 'seeded' }, expectedHttpStatuses,
+  }), {
+    wranglerArgs: ['--config', join(project, config), '--var', 'VERIFY_FEED_MODE:seeded'],
+    expectedHttpStatuses: [{ ...expectedHttpStatuses[0], count: 1 }],
+  });
+  const withQuery = { ...expectedHttpStatuses[0], path: '/api/vital/now?mode=empty', count: 2 };
+  assert.deepEqual((await validatePreparation(project, {
+    expectedHttpStatuses: [{ ...withQuery, path: '/api/vital/week/../now?mode=empty' }],
+  })).expectedHttpStatuses, [withQuery]);
+  for (const wranglerConfig of ['../' + config, join(root, config), 'escape.jsonc', 'missing.jsonc']) {
+    await assert.rejects(validatePreparation(project, { wranglerConfig }));
+  }
+  for (const wranglerVars of [{ 'unsafe:key': 'ok' }, { VERIFY_FEED_MODE: 'not ok' }, ['invalid']]) {
+    await assert.rejects(validatePreparation(project, { wranglerVars }), /Wrangler var/i);
+  }
+  await assert.rejects(validatePreparation(project, { expectedHttpStatuses: [
+    { method: 'GET', path: '//example.invalid/api', status: 503 },
+  ] }), /relative path/);
+  for (const entry of [
+    { ...withQuery, path: '/api/vital/now#' },
+    ...[0, -1, 1.5, '2', null].map(count => ({ ...withQuery, count })),
+  ]) await assert.rejects(validatePreparation(project, { expectedHttpStatuses: [entry] }), /HTTP error status/);
+});
+
+test('expected errors require an observed method, origin, path and status and a matching native console error', () => {
+  const origin = 'http://127.0.0.1:8000';
+  const expected = [{ method: 'GET', path: '/api/vital/now', status: 503 }];
+  const error = { method: 'GET', url: origin + '/api/vital/now', status: 503 };
+  const consoleError = {
+    source: 'network', url: error.url,
+    message: 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
+  };
+  const diagnose = (responses, logs, expectations = expected) => ({
+    ...classifyHttpErrors(origin, expectations, responses, logs),
+    pageErrors: [], unexpectedDialogs: [],
+  });
+
+  const accepted = diagnose([error], [consoleError]);
+  assert.deepEqual(accepted.httpErrors, [{ ...error, expected: true }]);
+  assert.deepEqual(accepted.consoleErrors, [{ ...consoleError, expected: true }]);
+  assert.ok(diagnosticsPassed(accepted));
+  assert.deepEqual(diagnose([], []).missingHttpStatuses, expected);
+  assert.equal(diagnosticsPassed(diagnose([], [])), false);
+  for (const response of [
+    { ...error, url: origin + '/api/elsewhere' }, { ...error, method: 'POST' },
+    { ...error, url: 'http://example.invalid/api/vital/now' }, { ...error, status: 404 },
+  ]) assert.equal(diagnosticsPassed(diagnose([error, response], [consoleError])), false);
+  for (const log of [
+    { ...consoleError, message: 'Unrelated console error' },
+    { ...consoleError, url: origin + '/wrong-path' },
+    { ...consoleError, source: 'console' },
+    consoleError,
+  ]) assert.equal(diagnosticsPassed(diagnose([error], [consoleError, log])), false);
+
+  const queryError = { ...error, url: error.url + '?unexpected=1' };
+  const wrongQuery = diagnose([queryError], []);
+  assert.deepEqual(wrongQuery.httpErrors, [{ ...queryError, expected: false }]);
+  assert.deepEqual(wrongQuery.missingHttpStatuses, expected);
+  assert.equal(diagnosticsPassed(wrongQuery), false);
+  assert.ok(diagnosticsPassed(diagnose([queryError], [], [{ ...expected[0], path: '/api/vital/now?unexpected=1' }])));
+
+  const duplicate = diagnose([error, error], [consoleError, consoleError]);
+  assert.deepEqual(duplicate.httpErrors.map(entry => entry.expected), [true, false]);
+  assert.deepEqual(duplicate.consoleErrors.map(entry => entry.expected), [true, false]);
+  assert.equal(diagnosticsPassed(duplicate), false);
+  const twice = [{ ...expected[0], count: 2 }];
+  assert.deepEqual(diagnose([error], [consoleError], twice).missingHttpStatuses, twice);
+  assert.ok(diagnosticsPassed(diagnose([error, error], [consoleError, consoleError], twice)));
+  assert.ok(diagnosticsPassed(diagnose([error, error], [consoleError, consoleError], [...expected, ...expected])));
 });
 
 test('WebMCP init registers executable tools per document and supports unregistering', async () => {

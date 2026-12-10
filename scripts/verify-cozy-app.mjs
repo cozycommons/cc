@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { Console } from 'node:console';
 import { constants } from 'node:fs';
-import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -388,7 +388,88 @@ function inspectOverflow() {
   return { overflowing, viewportWidth: width, scrollWidth, offenders };
 }
 
-export async function createDriver(browser, origin, viewport) {
+function plainObject(value) {
+  return value !== null && typeof value === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value));
+}
+
+export async function validatePreparation(projectDir, options = {}) {
+  if (!plainObject(options)) throw new Error('prepare() must return a plain object');
+  const { wranglerConfig, wranglerVars = {}, expectedHttpStatuses = [] } = options;
+  const wranglerArgs = [];
+  if (wranglerConfig !== undefined) {
+    if (typeof wranglerConfig !== 'string' || wranglerConfig.includes('..') ||
+        !/^[\w.-]+(?:\/[\w.-]+)*$/.test(wranglerConfig)) {
+      throw new Error('Expected a safe relative Wrangler config filename');
+    }
+    const root = await realpath(projectDir);
+    const config = await realpath(path.resolve(root, wranglerConfig));
+    if (!config.startsWith(root + path.sep) || !(await stat(config)).isFile()) {
+      throw new Error('Wrangler config must be a file inside the project directory');
+    }
+    wranglerArgs.push('--config', config);
+  }
+  if (!plainObject(wranglerVars)) throw new Error('Expected Wrangler vars as a plain object');
+  for (const [key, value] of Object.entries(wranglerVars)) {
+    if (!/^[A-Z0-9_]+$/.test(key) || typeof value !== 'string' || !/^[A-Za-z0-9._-]+$/.test(value)) {
+      throw new Error('Expected a safe Wrangler variable name and value');
+    }
+    wranglerArgs.push('--var', `${key}:${value}`);
+  }
+  if (!Array.isArray(expectedHttpStatuses)) throw new Error('Expected HTTP statuses as an array');
+  const expectations = expectedHttpStatuses.map((entry) => {
+    if (!plainObject(entry)) throw new Error('Expected an HTTP status descriptor');
+    const { method, path: pathname, status, count = 1 } = entry;
+    const origin = 'http://127.0.0.1';
+    const url = relativeURL(pathname, origin);
+    if (typeof method !== 'string' || !/^[A-Z]+$/.test(method) ||
+        !Number.isInteger(status) || status < 400 || status > 599 ||
+        !Number.isSafeInteger(count) || count < 1 || pathname.includes('#')) {
+      throw new Error('Expected an HTTP error status with an uppercase method, relative path without a fragment, and positive integer count');
+    }
+    return { method, path: url.pathname + url.search, status, count };
+  });
+  return { wranglerArgs, expectedHttpStatuses: expectations };
+}
+
+export function classifyHttpErrors(origin, expectations, responses, consoleErrors) {
+  const remaining = expectations.map(entry => entry.count ?? 1);
+  const consoleCounts = new Map();
+  const consoleKey = (url, status) => JSON.stringify([url, status]);
+  const httpErrors = responses.map(response => {
+    const url = new URL(response.url);
+    const index = url.origin === origin ? expectations.findIndex((entry, i) =>
+      remaining[i] > 0 && url.pathname + url.search === entry.path &&
+      response.method === entry.method && response.status === entry.status) : -1;
+    const expected = index !== -1;
+    if (expected) {
+      remaining[index] -= 1;
+      const key = consoleKey(response.url, response.status);
+      consoleCounts.set(key, (consoleCounts.get(key) ?? 0) + 1);
+    }
+    return { ...response, expected };
+  });
+  const classifiedConsoleErrors = consoleErrors.map(error => {
+    const status = Number(error.message.match(
+      /^Failed to load resource: the server responded with a status of (\d{3})(?: \([^\r\n]*\))?$/,
+    )?.[1]);
+    const key = consoleKey(error.url, status);
+    const count = consoleCounts.get(key) ?? 0;
+    const expected = error.source === 'network' && count > 0;
+    if (expected) consoleCounts.set(key, count - 1);
+    return { ...error, expected };
+  });
+  const missingHttpStatuses = expectations.filter((_, i) => remaining[i] > 0);
+  return { httpErrors, consoleErrors: classifiedConsoleErrors, missingHttpStatuses };
+}
+
+export function diagnosticsPassed(diagnostics) {
+  return !diagnostics.consoleErrors.some(error => !error.expected) && !diagnostics.pageErrors.length &&
+    !diagnostics.unexpectedDialogs.length && !diagnostics.httpErrors.some(error => !error.expected) &&
+    !diagnostics.missingHttpStatuses.length;
+}
+
+export async function createDriver(browser, origin, viewport, expectedHttpStatuses = []) {
   const context = await browser.newContext({ viewport, serviceWorkers: 'block', timezoneId: 'UTC' });
   context.setDefaultTimeout(10_000);
   context.setDefaultNavigationTimeout(requestTimeout);
@@ -423,8 +504,18 @@ export async function createDriver(browser, origin, viewport) {
       events.httpErrors.push({ url: response.url(), method: response.request().method(), status: response.status() });
     }
   });
+  const session = await context.newCDPSession(page);
+  session.on('Log.entryAdded', ({ entry }) => {
+    if (entry.level === 'error') {
+      events.consoleErrors.push({ message: entry.text, url: entry.url, source: entry.source });
+    }
+  });
+  await session.send('Log.enable');
   page.on('console', (message) => {
-    if (message.type() === 'error') events.consoleErrors.push(message.text());
+    if (!['error', 'assert'].includes(message.type())) return;
+    if (message.args().length || !message.text()) {
+      events.consoleErrors.push({ message: message.text(), url: message.location().url, source: 'console' });
+    }
   });
   page.on('pageerror', (error) => events.pageErrors.push(error.message));
   let expectedDialog;
@@ -515,7 +606,10 @@ export async function createDriver(browser, origin, viewport) {
     reload: () => navigate(() => page.reload({ waitUntil: 'load' })),
     async diagnostics() {
       const overflow = await page.evaluate(inspectOverflow);
-      return { ...structuredClone(events), overflow };
+      return {
+        ...structuredClone(events), overflow,
+        ...classifyHttpErrors(origin, expectedHttpStatuses, events.httpErrors, events.consoleErrors),
+      };
     },
   };
 }
@@ -786,6 +880,8 @@ async function main(args, signal) {
         throw new Error(`Seeded verification requires ${slug}/scripts/verify.mjs to export seed()`);
       }
 
+      const prepareOptions = await abortable(Promise.resolve(verifyModule?.prepare?.({ state, role })), signal);
+      const preparation = await abortable(validatePreparation(projectDir, prepareOptions), signal);
       const env = localEnvironment(tmpDir);
       if (!skipBuild) {
         build = startChild('npm', ['run', 'build:frontend'], projectDir, { ...env, NODE_OPTIONS: withoutDotEnv() });
@@ -802,7 +898,7 @@ async function main(args, signal) {
       worker = startChild(wrangler, [
         'dev', '--ip', loopback, '--port', String(workerPort), '--inspector-port', '0',
         '--persist-to', persistDir, '--local', '--env-file', envFile,
-        '--show-interactive-dev-session=false',
+        '--show-interactive-dev-session=false', ...preparation.wranglerArgs,
       ], projectDir, env);
       await waitForWorker(workerPort, worker, signal);
       sqlClient = createSqlClient({ slug, workerPort, role, userId, persistDir, signal });
@@ -825,7 +921,7 @@ async function main(args, signal) {
         handleSIGINT: false,
         handleSIGTERM: false,
       });
-      driver = await abortable(createDriver(browser, origin, viewport), signal);
+      driver = await abortable(createDriver(browser, origin, viewport, preparation.expectedHttpStatuses), signal);
       const capture = createCapture(driver, evidenceDir, captures);
       await abortable(driver.goto('/'), signal);
       await abortable(driver.webmcp.waitForTools(), signal);
@@ -848,9 +944,7 @@ async function main(args, signal) {
       }
       const webmcpTools = await driver.webmcp.tools();
       const diagnostics = await driver.diagnostics();
-      const ok = !diagnostics.consoleErrors.length && !diagnostics.pageErrors.length &&
-        !diagnostics.unexpectedDialogs.length && !diagnostics.httpErrors.some(({ status }) => status >= 500) &&
-        verifyResult !== false && verifyResult?.ok !== false;
+      const ok = diagnosticsPassed(diagnostics) && verifyResult !== false && verifyResult?.ok !== false;
       const sqlMode = await sqlClient.getMode();
       return { ok, ...base, sqlMode, webmcpRegistered: driver.webmcp.available, webmcpTools, captures, diagnostics, verifyResult };
     } catch (error) {

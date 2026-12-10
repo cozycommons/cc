@@ -256,7 +256,7 @@ def repayment_args(db, **overrides):
 
 
 EXPECTED_PROJECTS = {
-    'arcade', 'trips', 'floor-planner', 'workout', 'dice',
+    'arcade', 'trips', 'floor-planner', 'workout', 'vital', 'dice',
     'beli', 'resy', 'partiful', 'espn', 'fantasy', 'crowdset', 'design',
 }
 
@@ -285,6 +285,11 @@ async def test_whoami_and_extensible_registry_without_feature_scopes(tools):
     assert projects['partiful']['next_step'] == "Call enable_project('partiful') to add its 1 tool."
     assert projects['espn']['on_connector'] is True and projects['espn']['linked'] is False
     assert projects['espn']['next_step'] == "Call enable_project('espn') to add its 5 tools."
+    assert projects['vital']['on_connector'] is True
+    assert projects['vital']['next_step'] == "Call enable_project('vital') to add its 2 tools."
+    assert {t['name']: t['access'] for t in projects['vital']['tools']} == {
+        'vital_now': 'read', 'vital_week': 'read',
+    }
     # Every project with a separate MCP endpoint is now on the connector.
     assert not [p for p in projects.values() if not p['on_connector'] and 'api_token' in p['next_step']]
 

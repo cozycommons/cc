@@ -1,52 +1,60 @@
 # VITAL Brooklyn occupancy
 
-`/vital` shows how many people are at VITAL Brooklyn (221 N 14th St) now,
-against the typical count for this weekday and hour, the quietest hour still
-ahead today, and a week of typical counts by hour.
+[VITAL Brooklyn](https://vital.cozycommons.dev) shows the live headcount at
+221 N 14th St, the typical count for the current hour, and the quietest
+remaining hour today. The live count covers the whole building, including the
+roof, patio, and classes. The Commons home links to the app, and the old
+`/vital` and `/vital/` links redirect there with their query strings.
 
-When is VITAL Brooklyn quiet? Its Brooklyn page shows a live
-headcount from Safespace, which also serves the bare number as plain text:
+## Runtime and API
 
-```
-$ curl https://display.safespace.io/value/live/a7796f34
-191
-```
+The [standalone Cozy App](../projects/vital/README.md) lives in
+`projects/vital/`. The shared `cc-app-edge` Worker routes
+`vital.cozycommons.dev` to the private VITAL Worker. Workers Static Assets
+serves the React dashboard.
 
-Staff say the count covers the whole building, including the roof, patio and
-classes, so it runs higher than the number of people on the walls.
+A singleton SQLite Durable Object, `VitalAppDO`, shares a 60-second cache of
+the Safespace count, backs off for 30 seconds after a failed fetch, and records
+successful refreshes. The bundled weekly baseline stays available during a
+feed outage.
 
-## API
-
-| Route | Returns |
+| Route | Response |
 | --- | --- |
-| `GET /vital/now` | `people`, `at` (New York time of the fetch) and `typical` for that weekday and hour. The count is cached 60 s per process; a failed fetch returns 503 and later requests fail fast for 30 s. |
-| `GET /vital/week` | The committed `projects/commons/backend/vital/week.json`: `hours[day][hour]` medians, Monday first, with `from`, `to` and `samples`. |
+| `GET /api/vital/now` | `people`, `at` (timestamp with New York offset), and `typical` for that weekday and hour. Returns 503 while the live feed is unavailable. |
+| `GET /api/vital/week` | `from`, `to`, `samples`, and the bundled `hours[day][hour]` medians from `projects/vital/src/week.json`. Monday is day 0 and missing medians are `null`. |
 
-## Recording
+Both routes also accept `HEAD`.
 
-`python -m vital.recorder` (run from `projects/commons/backend/`) polls that URL every minute (`--interval`)
-and appends `recorded_at,people` (Unix seconds) to `occupancy.csv` under
-`~/.local/share/cozy-vital` (or `--out`, `COZY_VITAL_DATA`). It uses only the
-standard library. `--once` polls once, for cron. A failed poll prints a line and
-writes nothing, so gaps are missing rows, never zeros.
+## Record counts and rebuild the baseline
 
-## Best time to go
+Run these commands from `projects/vital/`.
 
-`python -m vital.busy` prints the median headcount for each weekday and hour over
-the last 365 days (`--days`), then each day's busiest hour and its quietest open
-hour (the quietest hour with at least a tenth of the peak, so closed hours do not
-count).
+```sh
+python3 -m scripts.recorder --interval 60
+python3 -m scripts.busy --scrape /path/to/community-occupancy.csv --write
+```
 
-`--write` saves the medians to `projects/commons/backend/vital/week.json`, which `/vital/week`
-serves. Rebuild and commit it as recordings accumulate.
+`projects/vital/scripts/recorder.py` appends Unix timestamps and counts to
+`occupancy.csv` in `$COZY_VITAL_DATA` or `~/.local/share/cozy-vital`. Use
+`--once` for a single poll or `--out` for a different directory. Failed polls
+leave gaps in the CSV.
 
-`--scrape FILE` adds the community scrape at
-[dhoogs/brooklyn_vital_occupancy](https://github.com/dhoogs/brooklyn_vital_occupancy),
-which polls the same URL from GitHub Actions and goes back to March 2022. Its
-schedule has thinned to a few samples a day since early 2026, which is why we
-record our own.
+`projects/vital/scripts/busy.py` reports median occupancy by New York weekday
+and hour. It defaults to the last 365 days and requires five samples per cell.
+Use `--data-dir` to read a custom recorder directory, and optionally pass
+`--scrape` to include the
+[community occupancy history](https://github.com/dhoogs/brooklyn_vital_occupancy).
+`--write` updates `src/week.json`. Rebuild and commit that file to publish a
+refreshed baseline.
 
-From that scrape, November 2025 to October 2026: weekdays peak at 7 PM
-(about 300 people) and are quietest before 9 AM (40 to 70) or after 10 PM.
-Midday on a weekday sits near 90. Weekends peak from 1 to 4 PM (about 250) and
-are quiet early morning and after 8 PM.
+## Agent access and local verification
+
+The dashboard registers the WebMCP `snapshot`, `query`, and `act` tools when
+the browser exposes `document.modelContext`. On the Commons Remote MCP
+connector, sign in with read access and call `enable_project("vital")` to use
+`vital_now` and `vital_week`. The `vital_mcp` provider reads the same public
+API through the Apps edge using the verified Commons bearer.
+
+From the repository root, run `node scripts/verify-cozy-app.mjs vital` for the
+isolated outage fixture. Add `--state seeded` to verify the live-count view
+with a deterministic feed.

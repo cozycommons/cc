@@ -121,6 +121,10 @@ def chat_foreign(_db, monkeypatch):
 
 
 FIXTURES = {
+    'vital': Fixture(
+        args=lambda db: {'vital_now': {}, 'vital_week': {}},
+        no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),
+    ),
     'workout': Fixture(
         args=lambda db: {
             'workout_overview': {},

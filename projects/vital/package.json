@@ -1,0 +1,41 @@
+{
+  "name": "vital",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:frontend": "vite build",
+    "deploy:check": "npm run typecheck && npx vitest run && python3 -m unittest scripts/test_busy.py && npm run build:frontend",
+    "build": "npm run build:frontend && npx wrangler deploy --dry-run",
+    "dev": "npm run build:frontend && wrangler dev"
+  },
+  "dependencies": {
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "@ui-sdk/core": "0.1.0-beta.6",
+    "@ui-sdk/react": "0.1.0-beta.6",
+    "lucide-react": "0.539.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261129.1",
+    "@types/react": "19.0.0",
+    "@types/react-dom": "19.0.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261127.1-beta",
+    "typescript": "5.9.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.1",
+    "jsdom": "27.4.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.0"
+    }
+  }
+}
