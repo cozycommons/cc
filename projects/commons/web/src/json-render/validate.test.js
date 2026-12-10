@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cozyCatalog, LIMITS } from './catalog.js';
 import { validateSpec } from './validate.js';
+import fixtures from './fixtures.json';
 
 const element = (type, props = {}, children) => ({ type, props, ...(children && { children }) });
 const spec = (node, others = {}) => ({ root: 'root', elements: { root: node, ...others } });
@@ -16,6 +17,10 @@ const chain = length => ({
 });
 
 describe('Cozy Wabi spec validation', () => {
+  it.each(fixtures)('shares the MCP contract for $name', ({ spec: input, valid }) => {
+    expect(validateSpec(input).ok).toBe(valid);
+  });
+
   it.each([
     element('Card', { title: 'Overview', description: 'Today' }, ['child']),
     element('Stack', { direction: 'horizontal', gap: 'sm', wrap: true }, ['child']),

@@ -6,6 +6,7 @@ artifacts
 projects/commons/backend/.venv
 projects/commons/web/dist
 projects/commons/web/dist-chat
+projects/commons/web/dist-mcp-app
 **/node_modules
 
 # Coolify builds from the repository root; exclude local credentials from images.

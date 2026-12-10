@@ -15,7 +15,7 @@ from uuid import UUID
 
 import jwt
 from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import NotFoundError, ResourceError, ToolError
 from fastmcp.server.auth import AccessToken, JWTVerifier, OAuthProxy, TokenVerifier
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from fastmcp.server.auth.oauth_proxy.models import UpstreamTokenSet
@@ -41,6 +41,7 @@ from mcp_validation import ToolArgumentErrors
 
 from . import connections, oauth_storage, projects
 from .oauth_storage import SupabaseOAuthStore
+from .view_spec import VIEW_RESOURCE_URI
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +202,29 @@ class ProjectAccessMiddleware(Middleware):
             return provider.name in visible
 
         return [tool for tool in tools if tool.name in self.tools and allowed(tool.name)]
+
+    async def _authorize_resource(self, uri):
+        provider = self.context.provider(COMMONS)
+        if uri != VIEW_RESOURCE_URI or provider is None:
+            raise NotFoundError("Unknown resource.")
+        try:
+            access = check_access(get_access_token(), provider, "read")
+            if provider.can_access is not None:
+                user = await self.context.signed_in_user(access)
+                await run_in_threadpool(provider.require_access, self.context.service_client, user)
+        except ToolError as error:
+            raise ResourceError(str(error)) from None
+
+    async def on_list_resources(self, context, call_next):
+        try:
+            await self._authorize_resource(VIEW_RESOURCE_URI)
+        except (NotFoundError, ResourceError):
+            return []
+        return [resource for resource in await call_next(context) if str(resource.uri) == VIEW_RESOURCE_URI]
+
+    async def on_read_resource(self, context, call_next):
+        await self._authorize_resource(str(context.message.uri))
+        return await call_next(context)
 
     async def on_call_tool(self, context, call_next):
         entry = self.tools.get(context.message.name)
@@ -781,7 +805,7 @@ def build_server(service_client, providers: tuple[ToolProvider, ...], *, auth=No
                 f"missing {sorted(set(provider.tools) - registered)}."
             )
         for tool, level in provider.tools.items():
-            allowed = {"signin"} if provider.name == COMMONS else {"read", "edit"}
+            allowed = {"signin", "read"} if provider.name == COMMONS else {"read", "edit"}
             if level not in allowed:
                 raise AgentConfigError(f"Tool {tool} must declare one of {sorted(allowed)}.")
             registry[tool] = (provider, level)

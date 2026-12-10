@@ -34,6 +34,7 @@ function snapshotJson(value, depth, budget) {
 
   function spendString(string) {
     spend(string.length);
+    if (/[\uD800-\uDFFF]/u.test(string)) fail('Expected a well-formed Unicode string.');
     spend(encoder.encode(JSON.stringify(string)).length - string.length);
   }
 

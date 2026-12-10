@@ -35,7 +35,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "lint": "eslint . && node scripts/check-design-system.mjs",
-    "build:chat": "vite build --config vite.chat.config.js"
+    "build:chat": "vite build --config vite.chat.config.js",
+    "build:mcp-app": "vite build --config vite.mcp-app.config.js"
   },
   "browserslist": {
     "production": [

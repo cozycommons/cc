@@ -64,7 +64,8 @@ Supabase Auth project and only needs its browser-publishable key.
    location. Assign `https://chat.cozycommons.dev:4100` to the `chat` service
    using Coolify's domain port syntax. Keep a single replica.
    Include the Chat entry, frontend dependency files, shared system, and Wabi
-   assets in the deploy watch paths alongside `projects/chat/**`. Keep the existing
+   assets in the deploy watch paths alongside `projects/chat/**`. Include
+   `projects/commons/web/src/json-render/**` for the shared renderer. Keep the existing
    Coolify application and its `board-data:/data` mount. Verify the renamed service
    attaches the same named volume before serving traffic.
 4. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` from the Commons frontend's
@@ -97,3 +98,14 @@ auth provider. Build the browser app with `npm ci --prefix projects/commons/web 
 `npm start --prefix projects/chat`. The default port is 4100.
 Local data defaults to `.chat`. To keep an existing local `.board` store, set
 `CHAT_DATA_DIR=.board` or move the store to `.chat` while the service is stopped.
+
+### Inline views
+
+Fence a Cozy Wabi presentation spec with `json-render` in a Chat message
+to show cards, metrics, tables, tabs, and charts inline.
+
+````markdown
+```json-render
+{"root":"total","elements":{"total":{"type":"Metric","props":{"label":"Orders","value":"12"}}}}
+```
+````

@@ -64,9 +64,25 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(ci.select([path], TEST_FILES)["chat"])
 
+    def test_mcp_app_inputs_select_backend_and_container(self):
+        for relative in (
+            "src/mcp-app/main.jsx", "mcp-view.html", "vite.mcp-app.config.js",
+            "src/json-render/registry.jsx", "src/components/ui/tabs.jsx", "src/lib/utils.js",
+            "src/design/commons-theme.css", "src/design/shadcn-theme.css",
+            "package.json", "package-lock.json", "postcss.config.js",
+        ):
+            with self.subTest(relative=relative):
+                plan = ci.select(["projects/commons/web/" + relative], TEST_FILES)
+                self.assertTrue(plan["frontend-tests"] and plan["backend-tests"] and plan["backend-container"])
+                self.assertEqual(plan["backend_projects"], ["cc_mcp"])
+                self.assertIn("projects/commons/backend/tests/test_cc_mcp.py", plan["backend_files"])
+                if relative.startswith("src/json-render/"):
+                    self.assertTrue(plan["chat"])
+
     def test_cozy_wabi_selects_frontend_and_chat(self):
         plan = ci.select(["packages/design-system/cozy-wabi/tokens.css"], TEST_FILES)
-        self.assertTrue(plan["frontend-tests"] and plan["chat"])
+        self.assertTrue(plan["frontend-tests"] and plan["chat"] and plan["backend-container"])
+        self.assertEqual(plan["backend_projects"], ["cc_mcp"])
         self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
 
     def test_apps_control_plane_paths_select_the_apps_job(self):
@@ -219,7 +235,7 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(plan["trips"])
 
     def test_shared_frontend_dependencies_run_all_frontend_tests(self):
-        for path in ["projects/commons/web/package-lock.json", "projects/commons/web/src/contexts/SupabaseContext.jsx", "projects/commons/web/vite.config.js", "projects/commons/web/src/App.jsx", "projects/commons/web/src/new-project/App.jsx", "packages/design-system/dice/App.jsx"]:
+        for path in ["projects/commons/web/src/contexts/SupabaseContext.jsx", "projects/commons/web/vite.config.js", "projects/commons/web/src/App.jsx", "projects/commons/web/src/new-project/App.jsx", "packages/design-system/dice/App.jsx"]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
