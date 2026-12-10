@@ -14,12 +14,24 @@ import { parseArgs as parseNodeArgs } from 'node:util';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const loopback = '127.0.0.1';
-const roles = new Map([
-  ['member', '11111111-1111-4111-8111-111111111111'],
-  ['contributor', '22222222-2222-4222-8222-222222222222'],
-  ['owner', '33333333-3333-4333-8333-333333333333'],
-  ['public', null],
-]);
+function resolveRole(role) {
+  switch (role) {
+    case 'member': return 'member';
+    case 'contributor': return 'contributor';
+    case 'owner': return 'owner';
+    case 'public': return 'public';
+    default: throw new Error('Unknown Cozy App role');
+  }
+}
+
+function syntheticUserId(role) {
+  switch (resolveRole(role)) {
+    case 'member': return '11111111-1111-4111-8111-111111111111';
+    case 'contributor': return '22222222-2222-4222-8222-222222222222';
+    case 'owner': return '33333333-3333-4333-8333-333333333333';
+    case 'public': return null;
+  }
+}
 const coreTools = ['snapshot', 'query', 'act'];
 const redirectBlocked = 'x-cozy-verification-redirect-blocked';
 const requestTimeout = 30_000;
@@ -49,7 +61,7 @@ export function parseArgs(args) {
     throw new Error('Expected one Cozy App slug');
   }
   if (!['empty', 'seeded'].includes(values.state)) throw new Error('State must be empty or seeded');
-  if (values.role !== undefined && !roles.has(values.role)) throw new Error('Unknown Cozy App role');
+  if (values.role !== undefined) resolveRole(values.role);
   if (values.out === '') throw new Error('Output directory must not be empty');
   if (!/^\d+x\d+$/.test(values.viewport)) throw new Error('Viewport must use WxH');
   return {
@@ -75,7 +87,13 @@ export async function loadAppManifest(slug, root = repoRoot) {
   if (!projectDir.startsWith(projectsDir + path.sep)) {
     throw new Error(`Project directory for "${slug}" must be under projects/`);
   }
-  return { ...app, projectDir, defaultRole: app.visibility === 'public' ? 'public' : 'member' };
+  const visibility = app.visibility === 'public' ? 'public' : 'private';
+  return {
+    slug: String(app.slug),
+    visibility,
+    projectDir,
+    defaultRole: visibility === 'public' ? 'public' : 'member',
+  };
 }
 
 function relativeURL(relativePath, origin) {
@@ -116,6 +134,8 @@ function externalRedirect(location, base) {
 }
 
 export function createIdentityAdapter({ targetPort, role, userId, visibility }) {
+  const safeRole = resolveRole(role);
+  const isPrivate = visibility === 'private';
   const localHost = () => `${loopback}:${server.address().port}`;
   function hasLocalHost(request) {
     return request.headers.host === localHost() && request.headersDistinct.host?.length === 1;
@@ -135,7 +155,7 @@ export function createIdentityAdapter({ targetPort, role, userId, visibility }) 
       return deny(outgoing, 400, 'Invalid path');
     }
     if (/^\/+_(admin|commons)(?:\/|$)/.test(pathname)) return deny(outgoing, 404, 'Not Found');
-    if (visibility === 'private' && role === 'public') return deny(outgoing, 403, 'Forbidden');
+    if (isPrivate && safeRole === 'public') return deny(outgoing, 403, 'Forbidden');
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(incoming.method) &&
         incoming.headers.origin !== undefined && incoming.headers.origin !== origin) {
       return deny(outgoing, 403, 'Invalid Origin');
@@ -150,8 +170,8 @@ export function createIdentityAdapter({ targetPort, role, userId, visibility }) 
       }
     }
     headers.host = host;
-    headers['x-commons-app-role'] = role;
-    if (role !== 'public' && userId) headers['x-commons-app-user'] = userId;
+    headers['x-commons-app-role'] = safeRole;
+    if (safeRole !== 'public' && userId) headers['x-commons-app-user'] = userId;
 
     const upstream = httpRequest({
       hostname: loopback, port: targetPort, path: url.pathname + url.search,
@@ -631,8 +651,8 @@ async function main(args, signal) {
   const { slug, state, role: overrideRole, viewport, out, interactive: isInteractive, skipBuild } = parseArgs(args);
   const app = await loadAppManifest(slug);
   const { projectDir, visibility } = app;
-  const role = overrideRole ?? app.defaultRole;
-  const userId = roles.get(role);
+  const role = resolveRole(overrideRole ?? app.defaultRole);
+  const userId = syntheticUserId(role);
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
   const evidenceDir = await makeEvidenceDir(out, slug, now);
