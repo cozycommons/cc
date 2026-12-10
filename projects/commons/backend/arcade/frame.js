@@ -215,6 +215,15 @@ function bindBattlePractice(player) {
   });
 }
 
+// Live rooms: the movie's flash.net.Socket to the launch's rooms address becomes a
+// binary WebSocket to this origin's byte stream. Ruffle does this itself, no eval.
+function roomsProxy(rooms) {
+  if (!rooms) return [];
+  const stream = new URL('/arcade/rooms/stream', location.href);
+  stream.protocol = stream.protocol === 'https:' ? 'wss:' : 'ws:';
+  return [{host: rooms.host, port: rooms.port, proxyUrl: stream.href}];
+}
+
 addEventListener('message', async event => {
   if (event.source !== parent || event.origin === 'null' || started || event.data?.type !== 'arcade-launch') return;
   if (!parents.includes(event.origin)) return;
@@ -261,20 +270,13 @@ addEventListener('message', async event => {
     // access and full networking) and no URL navigation. URLLoader, sockets and
     // loads stay available, fenced by this frame's connect-src.
     const trusted = launch.trusted === true;
+    const rooms = launch.rooms && typeof launch.rooms.host === 'string' && Number.isInteger(launch.rooms.port)
+      ? launch.rooms : null;
     player.config = {publicPath: base + '/player/', autoplay: 'on', splashScreen: false,
       contextMenu: 'off', openUrlMode: 'deny', urlRewriteRules: rules,
       ...(!shelled && launch.frame_rate ? {frameRate: launch.frame_rate} : {}),
       allowScriptAccess: trusted, allowNetworking: trusted ? 'all' : 'internal',
-      unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0};
-    // Live rooms: the movie's flash.net.Socket to the launch's rooms address becomes a
-    // binary WebSocket to this origin's byte stream. Ruffle does this itself, no eval.
-    const rooms = launch.rooms && typeof launch.rooms.host === 'string' && Number.isInteger(launch.rooms.port)
-      ? launch.rooms : null;
-    if (rooms) {
-      const stream = new URL('/arcade/rooms/stream', location.href);
-      stream.protocol = stream.protocol === 'https:' ? 'wss:' : 'ws:';
-      player.config.socketProxy = [{host: rooms.host, port: rooms.port, proxyUrl: stream.href}];
-    }
+      unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0, socketProxy: roomsProxy(rooms)};
     // Names are imported from the legacy page into the private package.
     for (const [name, kind] of trusted ? Object.entries(launch.callbacks) : []) {
       window[name] = () => {

@@ -135,3 +135,37 @@ def test_hostile_fixture_is_a_well_formed_avm1_movie():
     for url in attempts("https://api.example.test").values():
         assert url.encode() + b"\x00\x00_level0\x00\x9a\x01\x00\x80" in movie
     assert b"ExternalInterface" in movie and b"javascript:" in movie
+
+
+def test_signed_launch_learns_the_rooms_address_only_while_rooms_are_on(monkeypatch):
+    from arcade.routes import ROOMS_SOCKET
+    monkeypatch.delenv("ARCADE_PLAYER_ORIGIN", raising=False)
+    user = SimpleNamespace(id="alice")
+    def request(hub):
+        return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(arcade_rooms=hub)))
+    assert "rooms" not in launch(None, user, Profiles(), bundle(True), request(None))
+    assert launch(None, user, Profiles(), bundle(True), request(object()))["rooms"] == ROOMS_SOCKET
+
+
+def test_rooms_stream_is_served_and_allowed_on_the_player_origin(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    from arcade.rooms import launch_keys, sessions
+    monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", PLAYER)
+    app = app_with(PLAYER)
+    app.dependency_overrides[sessions] = lambda: None
+    app.dependency_overrides[launch_keys] = lambda: []
+    client = TestClient(app, base_url=PLAYER)
+    policy = client.get("/arcade/frame").headers["content-security-policy"]
+    assert "connect-src 'self';" in policy  # rooms off: no stream named
+    app.state.arcade_rooms = object()
+    policy = client.get("/arcade/frame").headers["content-security-policy"]
+    assert "connect-src 'self' wss://play.example.test/arcade/rooms/stream;" in policy
+    # The guard passes the stream on the player host (the off relay then refuses it
+    # with its own 4404); the text socket stays a Commons-host route.
+    app.state.arcade_rooms = None
+    for path, code in [("/arcade/rooms/stream", 4404), ("/arcade/rooms/socket", 1008)]:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            # TestClient sends Host: testserver for WebSockets whatever its base_url.
+            with client.websocket_connect(path, headers={"host": "play.example.test"}) as socket:
+                socket.receive_bytes()
+        assert closed.value.code == code, path
