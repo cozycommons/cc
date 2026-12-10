@@ -10,7 +10,7 @@ registerdisney.go.com
 fan.api.espn.com
 cdn.nba.com
 gbfs.lyft.com
-display.safespace.io
+vital.cozycommons.dev
 api.open-meteo.com
 api.partiful.com
 identitytoolkit.googleapis.com

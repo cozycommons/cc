@@ -15,6 +15,14 @@
       "project_dir": "projects/ping",
       "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
       "visibility": "public"
+    },
+    {
+      "slug": "vital",
+      "host": "vital.cozycommons.dev",
+      "binding": "VITAL",
+      "project_dir": "projects/vital",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
     }
   ]
 }
