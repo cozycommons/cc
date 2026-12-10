@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { Console } from 'node:console';
 import { constants } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -35,6 +35,8 @@ function syntheticUserId(role) {
 const coreTools = ['snapshot', 'query', 'act'];
 const redirectBlocked = 'x-cozy-verification-redirect-blocked';
 const requestTimeout = 30_000;
+const appSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const readPragma = /^PRAGMA\s+(?:table_info|index_list|table_list)(?:\s*\(\s*(?:\w+|'(?:[^']|'')*'|"(?:[^"]|"")*")\s*\))?$/i;
 
 function viewportSize(width, height) {
   if (![width, height].every((size) => Number.isSafeInteger(size) && size > 0)) {
@@ -57,7 +59,7 @@ export function parseArgs(args) {
     },
   });
   const [slug] = positionals;
-  if (positionals.length !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+  if (positionals.length !== 1 || !appSlug.test(slug)) {
     throw new Error('Expected one Cozy App slug');
   }
   if (!['empty', 'seeded'].includes(values.state)) throw new Error('State must be empty or seeded');
@@ -538,6 +540,111 @@ export function createRequester(origin, signal) {
   };
 }
 
+async function findSqliteDatabases(root) {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true }).catch((error) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.sqlite') && entry.name !== 'metadata.sqlite')
+    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)))
+    .sort();
+}
+
+async function readSqlite(dbPath, query, params) {
+  let statement = query.trim().replace(/;$/, '').trimEnd();
+  if (!statement || /[;\0]/.test(statement)) throw new Error('Provide one SQL statement');
+  if (/^WITH\b/i.test(statement)) {
+    statement = `SELECT * FROM (\n${statement}\n)`;
+  } else if (!/^(?:SELECT|EXPLAIN\s+(?:QUERY\s+PLAN\s+)?(?:SELECT|WITH|INSERT|UPDATE|DELETE))\b/i.test(statement) &&
+      !readPragma.test(statement)) {
+    throw new Error('Provide a read-only SQL statement');
+  }
+
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = db.prepare(statement).all(...params);
+    const slicedRows = rows.slice(0, 500).map((row) => Object.fromEntries(
+      Object.entries(row).map(([key, value]) => [
+        key, value instanceof Uint8Array ? { base64: Buffer.from(value).toString('base64') } : value,
+      ]),
+    ));
+    return { rows: slicedRows, row_count: slicedRows.length, truncated: rows.length > 500 };
+  } finally {
+    db.close();
+  }
+}
+
+export function createSqlClient({ slug, workerPort, role, userId, persistDir, signal }) {
+  if (typeof slug !== 'string' || !appSlug.test(slug)) throw new Error('Expected one Cozy App slug');
+  if (!Number.isInteger(workerPort) || workerPort < 1 || workerPort > 65535) {
+    throw new Error('Expected a valid local Worker port');
+  }
+  const safeRole = resolveRole(role);
+  const safeUserId = userId ?? syntheticUserId(safeRole);
+  const endpoint = `http://${loopback}:${workerPort}/api/${slug}/sql`;
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Commons-App-Caller': 'mcp',
+    'X-Commons-App-Role': safeRole,
+  };
+  if (safeRole !== 'public' && safeUserId) headers['X-Commons-App-User'] = safeUserId;
+  const databaseRoot = path.join(persistDir, 'v3', 'do');
+  let directSqlAvailable = false;
+
+  function post(sql, params, mode) {
+    const timeout = AbortSignal.timeout(requestTimeout);
+    return fetch(endpoint, {
+      method: 'POST', headers, body: JSON.stringify({ sql, params, mode }), redirect: 'manual',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+  }
+
+  return {
+    async probe() {
+      const response = await post('SELECT 1 AS ok', [], 'read');
+      await response.body?.cancel();
+      directSqlAvailable = response.status === 200;
+    },
+    async sql(query, { params = [], mode = 'read', database } = {}) {
+      if (typeof query !== 'string' || !query.trim()) throw new Error('Expected a non-empty SQL query');
+      if (!Array.isArray(params)) throw new Error('SQL params must be an array');
+      if (mode !== 'read' && mode !== 'write') throw new Error('SQL mode must be read or write');
+      signal?.throwIfAborted();
+      if (directSqlAvailable) {
+        const response = await post(query, params, mode);
+        if (!response.ok) {
+          const snippet = (await response.text()).slice(0, 500);
+          throw new Error(`Direct SQL returned HTTP ${response.status}: ${snippet}`);
+        }
+        return { ...await response.json(), via: 'direct-sql' };
+      }
+
+      if (mode === 'write') {
+        throw new Error(`Direct SQL writes are unavailable for "${slug}" (no /api/${slug}/sql endpoint); mutate state through domain APIs or seed().`);
+      }
+      if (database !== undefined && typeof database !== 'string') throw new Error('SQL database must be a string');
+      const databases = await findSqliteDatabases(databaseRoot);
+      const matches = database === undefined ? databases : databases.filter((entry) => entry.includes(database));
+      if (matches.length === 0) {
+        throw new Error(`No local Durable Object SQLite database found yet for "${slug}"`);
+      }
+      if (matches.length > 1) {
+        throw new Error(`Multiple local Durable Object SQLite databases match for "${slug}". Pass database to select one: ${matches.join(', ')}`);
+      }
+      const [relativePath] = matches;
+      signal?.throwIfAborted();
+      const result = await readSqlite(path.join(databaseRoot, relativePath), query, params);
+      return { via: 'sqlite-readonly', mode: 'read', database: relativePath, ...result };
+    },
+    async getMode() {
+      if (directSqlAvailable) return 'direct-sql';
+      return (await findSqliteDatabases(databaseRoot)).length ? 'sqlite-readonly' : 'none';
+    },
+  };
+}
+
 function createCapture(driver, evidenceDir, captures) {
   return async (name, { viewport, fullPage = false, note } = {}) => {
     const safeName = name.replace(/[^\w.-]+/g, '-').replace(/^\.+/, '').slice(0, 120);
@@ -573,7 +680,7 @@ function print(value) {
   process.stdout.write(JSON.stringify(value) + '\n');
 }
 
-async function interactive({ driver, capture, ready, signal: stopSignal }) {
+async function interactive({ driver, sql, capture, ready, signal: stopSignal }) {
   const reader = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const idle = new AbortController();
   const signal = AbortSignal.any([idle.signal, stopSignal]);
@@ -607,6 +714,11 @@ async function interactive({ driver, capture, ready, signal: stopSignal }) {
             break;
           case 'capture': result = await capture(name, { viewport, fullPage, note }); break;
           case 'diagnostics': result = await driver.diagnostics(); break;
+          case 'sql':
+            result = await sql(command.sql, {
+              params: command.params ?? [], mode: command.mode ?? 'read', database: command.database,
+            });
+            break;
           case 'close': print({ id, ok: true, result: null }); return;
           default: throw new Error('Unknown interactive command');
         }
@@ -659,8 +771,10 @@ async function main(args, signal) {
   const captures = [];
   const base = { slug, state, role, evidenceDir };
   const tmpDir = await mkdtemp('/tmp/cozy-v-');
+  const persistDir = path.join(tmpDir, 'state');
   let build;
   let worker;
+  let sqlClient;
   let proxy;
   let browser;
   let driver;
@@ -687,15 +801,18 @@ async function main(args, signal) {
       signal.throwIfAborted();
       worker = startChild(wrangler, [
         'dev', '--ip', loopback, '--port', String(workerPort), '--inspector-port', '0',
-        '--persist-to', path.join(tmpDir, 'state'), '--local', '--env-file', envFile,
+        '--persist-to', persistDir, '--local', '--env-file', envFile,
         '--show-interactive-dev-session=false',
       ], projectDir, env);
       await waitForWorker(workerPort, worker, signal);
+      sqlClient = createSqlClient({ slug, workerPort, role, userId, persistDir, signal });
+      await sqlClient.probe();
+      const { sql } = sqlClient;
       proxy = createIdentityAdapter({ targetPort: workerPort, role, userId, visibility });
       const proxyPort = await listen(proxy);
       const origin = `http://${loopback}:${proxyPort}`;
       const request = createRequester(origin, signal);
-      if (state === 'seeded') await abortable(verifyModule.seed({ request, today, userId, role }), signal);
+      if (state === 'seeded') await abortable(verifyModule.seed({ request, sql, today, userId, role }), signal);
 
       const chromium = await resolveChromium(projectDir);
       const executablePath = process.env.CHROME_EXECUTABLE ||
@@ -714,15 +831,17 @@ async function main(args, signal) {
       await abortable(driver.webmcp.waitForTools(), signal);
       if (isInteractive) {
         const tools = await driver.webmcp.tools();
+        const sqlMode = await sqlClient.getMode();
         await interactive({
-          driver, capture, signal, ready: { ready: true, ...base, url: origin, webmcpRegistered: driver.webmcp.available, tools },
+          driver, sql, capture, signal,
+          ready: { ready: true, ...base, url: origin, webmcpRegistered: driver.webmcp.available, tools, sqlMode },
         });
         return null;
       }
 
       let verifyResult = null;
       if (typeof verifyModule?.verify === 'function') {
-        verifyResult = await abortable(verifyModule.verify({ driver, request, capture, today, userId, role, state }), signal) ?? null;
+        verifyResult = await abortable(verifyModule.verify({ driver, request, sql, capture, today, userId, role, state }), signal) ?? null;
       } else {
         await abortable(capture('initial'), signal);
         await abortable(capture('desktop', { viewport: { width: 1440, height: 900 } }), signal);
@@ -732,14 +851,16 @@ async function main(args, signal) {
       const ok = !diagnostics.consoleErrors.length && !diagnostics.pageErrors.length &&
         !diagnostics.unexpectedDialogs.length && !diagnostics.httpErrors.some(({ status }) => status >= 500) &&
         verifyResult !== false && verifyResult?.ok !== false;
-      return { ok, ...base, webmcpRegistered: driver.webmcp.available, webmcpTools, captures, diagnostics, verifyResult };
+      const sqlMode = await sqlClient.getMode();
+      return { ok, ...base, sqlMode, webmcpRegistered: driver.webmcp.available, webmcpTools, captures, diagnostics, verifyResult };
     } catch (error) {
       const canInspect = driver && !signal.aborted;
       const inspect = AbortSignal.timeout(2000);
       const webmcpTools = canInspect ? await abortable(driver.webmcp.tools(), inspect).catch(() => []) : [];
       const diagnostics = canInspect ? await abortable(driver.diagnostics(), inspect).catch(() => null) : null;
+      const sqlMode = await sqlClient?.getMode().catch(() => 'none') ?? 'none';
       return {
-        ok: false, ...base, webmcpRegistered: driver?.webmcp.available ?? false, webmcpTools,
+        ok: false, ...base, sqlMode, webmcpRegistered: driver?.webmcp.available ?? false, webmcpTools,
         captures, diagnostics, verifyResult: null, error: error.message,
       };
     }
