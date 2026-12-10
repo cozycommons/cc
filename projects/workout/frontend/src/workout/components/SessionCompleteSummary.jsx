@@ -1,36 +1,44 @@
-import React, { useMemo } from 'react';
-import { Button } from '../../components/jk/Button';
+import React from 'react';
+import { Button } from '../../components/ui/button';
+import { Card } from '../../components/ui/card';
+import { StatusMessage } from '../../components/ui/status-message';
 
-export function SessionCompleteSummary({ summary, onDone }) {
-  const rows = useMemo(() => {
-    if (!summary) return [];
-    return [
-      { label: 'Session', value: summary.title },
-      { label: 'Time', value: summary.durationLabel },
-      { label: 'Sets completed', value: String(summary.totalSets) },
-      { label: 'Total tonnage', value: `${summary.tonnage} lb` },
-    ];
-  }, [summary]);
+export function SessionCompleteSummary({ summary, syncWarning, retryingSync = false, onRetrySync, onDone }) {
+  const rows = summary ? [
+    { label: 'Duration', value: summary.durationLabel },
+    { label: 'Sets completed', value: summary.totalSets },
+    { label: 'Total tonnage', value: `${summary.tonnage?.toLocaleString() ?? 0} lb` },
+  ] : [];
 
   return (
-    <div className="h-[100dvh] bg-[var(--paper-50)] text-[var(--neutral-800)] flex flex-col overflow-hidden">
-      <main className="flex-1 overflow-y-auto p-4 space-y-4">
-        <header className="space-y-1">
-          <h1 className="jk-display text-[44px] leading-none">Done.</h1>
-          <p className="text-[22px] leading-tight text-[var(--neutral-600)]">{summary?.title}</p>
-        </header>
+    <section aria-labelledby="workout-summary-heading" className="space-y-4 py-3">
+      <header className="space-y-1">
+        <h1 id="workout-summary-heading" className="jk-display text-[44px] leading-none">Done.</h1>
+        {summary?.title && <p className="text-lg font-semibold text-muted-foreground">{summary.title}</p>}
+      </header>
 
-        <section className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--paper-50)] p-3 space-y-2">
-          {rows.map((row) => (
-            <div key={row.label} className="flex items-baseline justify-between border-b border-[var(--neutral-200)] pb-2 last:border-0 last:pb-0">
-              <span className="jk-mono-label text-[12px] text-[var(--neutral-500)]">{row.label}</span>
-              <span className="text-[16px] font-medium text-right max-w-[60%]">{row.value}</span>
-            </div>
-          ))}
-        </section>
+      <dl className="grid gap-2 min-[420px]:grid-cols-3">
+        {rows.map(({ label, value }) => (
+          <Card key={label} className="gap-1! p-3!">
+            <dt className="text-sm text-muted-foreground">{label}</dt>
+            <dd className="jk-mono text-lg font-medium tabular-nums">{value}</dd>
+          </Card>
+        ))}
+      </dl>
 
-        <Button onClick={onDone} size="lg" className="w-full">Done</Button>
-      </main>
-    </div>
+      {syncWarning && (
+        <StatusMessage tone="warning" live>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>Saved on this device, but cloud save failed.</span>
+            {onRetrySync && (
+              <Button variant="secondary" size="sm" disabled={retryingSync} onClick={onRetrySync}>
+                {retryingSync ? 'Retrying…' : 'Retry save'}
+              </Button>
+            )}
+          </div>
+        </StatusMessage>
+      )}
+      <Button onClick={onDone} variant="primary" size="lg" className="w-full">Done</Button>
+    </section>
   );
 }

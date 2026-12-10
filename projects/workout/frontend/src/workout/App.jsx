@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, CalendarDays, Dumbbell, UserRound } from "lucide-react";
 import SessionBuilder from "./SessionBuilder";
 import ExerciseLibrary from "./ExerciseLibrary";
 import Calendar from "./Calendar";
@@ -32,23 +33,19 @@ import {
 } from "./sessionModel";
 
 import WorkoutAuthPrompt from "./WorkoutAuthPrompt";
-import { Button } from "../components/jk/Button";
-import { StatusMessage } from "../components/jk/StatusMessage";
+import { Button } from "../components/ui/button";
+import { Card, CardTitle } from "../components/ui/card";
+import { Field, TextInput } from "../components/ui/input";
+import { StatusMessage } from "../components/ui/status-message";
+import { Switch } from "../components/ui/switch";
 import "./workout-theme.css";
 
 const TABS = [
-  { id: "builder", label: "Session" },
-  { id: "library", label: "Library" },
-  { id: "calendar", label: "Calendar" },
-  { id: "profile", label: "Profile" },
+  { id: "builder", label: "Session", Icon: Dumbbell },
+  { id: "library", label: "Library", Icon: BookOpen },
+  { id: "calendar", label: "Calendar", Icon: CalendarDays },
+  { id: "profile", label: "Profile", Icon: UserRound },
 ];
-
-function tabIcon(tabId) {
-  if (tabId === "builder") return "⚡";
-  if (tabId === "calendar") return "🗓️";
-  if (tabId === "library") return "☰";
-  return "👤";
-}
 
 function generateSessionId() {
   return crypto.randomUUID();
@@ -106,49 +103,42 @@ function draftFromSettings(settings) {
 
 function parseDraftSettings(draft) {
   const working = Number(draft.workingTimePerSetSeconds);
-
-  if (!Number.isFinite(working) || working <= 0) {
-    return { value: null, error: "Working time must be a positive number." };
+  const errors = {};
+  if (!Number.isFinite(working) || working < 1) {
+    errors.workingTimePerSetSeconds = "Enter at least 1 second.";
   }
 
   const weeklySetTargets = {};
   for (const muscleGroup of MUSCLE_GROUPS) {
     const target = Number(draft.weeklySetTargets?.[muscleGroup]);
-    if (!Number.isFinite(target) || target <= 0) {
-      return { value: null, error: `${muscleGroup} target must be a positive number.` };
+    if (!Number.isFinite(target) || target < 1) {
+      errors[muscleGroup] = "Enter at least 1 set.";
     }
     weeklySetTargets[muscleGroup] = Math.round(target);
   }
 
   return {
-    value: {
+    value: Object.keys(errors).length ? null : {
       workingTimePerSetSeconds: Math.round(working),
       weeklySetTargets,
     },
-    error: null,
+    errors,
   };
 }
 
-function Switch({ checked, onChange, onColor = "var(--ink-950)", ariaLabel }) {
+function ProfileNumberField({ name, label, value, onValueChange, error }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={ariaLabel}
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="inline-flex items-center gap-2.5 cursor-pointer select-none border-0 bg-transparent p-0"
-    >
-      <span
-        className="relative h-[22px] w-10 shrink-0 rounded-full transition-colors"
-        style={{ background: checked ? onColor : "var(--neutral-300)" }}
-      >
-        <span
-          className="absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white shadow-[var(--shadow-sm)] transition-[left]"
-          style={{ left: checked ? 20 : 2 }}
-        />
-      </span>
-    </button>
+    <Field name={name} label={label} error={error}>
+      <TextInput
+        type="number"
+        inputMode="numeric"
+        min={1}
+        step="any"
+        value={value}
+        onValueChange={onValueChange}
+        className="tabular-nums"
+      />
+    </Field>
   );
 }
 
@@ -168,15 +158,16 @@ function ProfileTab({
   const [draftSettings, setDraftSettings] = useState(() =>
     draftFromSettings(getLocalWorkoutProfileSettings()),
   );
-  const [saveStatus, setSaveStatus] = useState("");
+  const [saveStatus, setSaveStatus] = useState(null);
+  const [attemptedSave, setAttemptedSave] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setDraftSettings(draftFromSettings(getLocalWorkoutProfileSettings()));
-    setSaveStatus("");
   }, [profileSettingsVersion, user?.id]);
 
-  const parsedDraft = useMemo(() => parseDraftSettings(draftSettings), [draftSettings]);
+  const { value, errors } = useMemo(() => parseDraftSettings(draftSettings), [draftSettings]);
+  const visibleErrors = attemptedSave ? errors : {};
 
   const handleMuscleTargetChange = useCallback((muscleGroup, value) => {
     setDraftSettings((prev) => ({
@@ -185,27 +176,34 @@ function ProfileTab({
     }));
   }, []);
 
-  const handleSaveProfileSettings = useCallback(async () => {
-    if (!parsedDraft.value) return;
+  const handleSaveProfileSettings = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaveStatus(null);
+    if (!value) {
+      setAttemptedSave(true);
+      event.currentTarget.elements.namedItem(Object.keys(errors)[0])?.focus();
+      return;
+    }
 
-    const normalized = replaceWorkoutProfileSettings(parsedDraft.value);
+    setAttemptedSave(false);
+    const normalized = replaceWorkoutProfileSettings(value);
     setDraftSettings(draftFromSettings(normalized));
 
     setSaving(true);
-    setSaveStatus("");
     try {
       const response = await updateWorkoutProfileSettingsApi(toApiProfileSettings(normalized));
       const persisted = replaceWorkoutProfileSettings(toLocalProfileSettings(response));
       setDraftSettings(draftFromSettings(persisted));
-      setSaveStatus("Saved to your workout profile.");
+      setSaveStatus({ tone: "success", text: "Saved to your workout profile." });
     } catch (error) {
       console.warn("Workout profile settings saved locally; remote sync failed.", error);
-      setSaveStatus("Saved locally. Cloud sync pending.");
+      setSaveStatus({ tone: "warning", text: "Saved locally. Cloud sync pending." });
     } finally {
       setSaving(false);
       onProfileSettingsSaved();
     }
-  }, [onProfileSettingsSaved, parsedDraft.value]);
+  };
 
   if (authLoading) {
     return <StatusMessage>Checking sign-in…</StatusMessage>;
@@ -221,106 +219,97 @@ function ProfileTab({
 
   return (
     <div className="space-y-3">
-      <div className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-4 flex items-center gap-3">
-        {avatarUrl ? (
-          <img src={avatarUrl} alt="Profile avatar" className="h-14 w-14 rounded-full border border-[var(--neutral-300)]" />
-        ) : (
-          <div className="h-14 w-14 rounded-full border border-[var(--neutral-300)] bg-[var(--neutral-100)] text-[var(--neutral-600)] flex items-center justify-center text-[20px] font-semibold">
-            {displayName.charAt(0).toUpperCase()}
+      <h1 className="jk-display text-[32px] leading-none">Profile</h1>
+      <Card>
+        <div className="flex items-center gap-3">
+          {avatarUrl ? (
+            <img src={avatarUrl} alt="" className="size-14 shrink-0 rounded-full border border-border" />
+          ) : (
+            <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-full border border-border bg-muted text-xl font-semibold">
+              {displayName.charAt(0).toUpperCase()}
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="font-semibold break-words">{displayName}</p>
+            {user.email && user.email !== displayName && (
+              <p className="text-sm break-words text-muted-foreground">{user.email}</p>
+            )}
           </div>
-        )}
-        <div className="min-w-0">
-          <p className="text-[15px] font-semibold text-[var(--neutral-800)] truncate">{displayName}</p>
-          <p className="text-[12px] text-[var(--neutral-600)] truncate">{user.email || "Signed in with Google"}</p>
         </div>
-      </div>
-      <div className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-4 space-y-3">
-        <div>
-          <p className="text-[14px] font-semibold text-[var(--neutral-800)]">Workout profile settings</p>
-          <p className="text-[12px] text-[var(--neutral-600)]">Used for session time estimation and weekly volume targets.</p>
-        </div>
+      </Card>
 
-        <label className="block">
-          <span className="text-[12px] text-[var(--neutral-600)]">Working time per set (seconds)</span>
-          <input
-            type="number"
-            min={1}
+      <Card>
+        <CardTitle>Workout settings</CardTitle>
+        <form noValidate onSubmit={handleSaveProfileSettings} className="grid gap-4">
+          <ProfileNumberField
+            name="workingTimePerSetSeconds"
+            label="Working time per set (seconds)"
             value={draftSettings.workingTimePerSetSeconds}
-            onChange={(event) => setDraftSettings((prev) => ({
-              ...prev,
-              workingTimePerSetSeconds: event.target.value,
-            }))}
-            className="mt-1 w-full h-10 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[14px] text-[var(--neutral-800)] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
+            onValueChange={(next) => setDraftSettings((prev) => ({ ...prev, workingTimePerSetSeconds: next }))}
+            error={visibleErrors.workingTimePerSetSeconds}
           />
-        </label>
-
-        <div>
-          <p className="text-[12px] font-medium text-[var(--neutral-700)]">Target sets per week</p>
-          <p className="text-[11px] text-[var(--neutral-600)]">Weekly goals count working sets toward each exercise’s main focus. The planner accounts for muscle overlap and recovery, and usually focuses on two groups per workout. Goals are guides, not exact quotas.</p>
-          <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
-            {MUSCLE_GROUPS.map((muscleGroup) => (
-              <label key={muscleGroup} className="block">
-                <span className="text-[11px] text-[var(--neutral-600)]">{muscleGroup}</span>
-                <input
-                  type="number"
-                  min={1}
-                  value={draftSettings.weeklySetTargets?.[muscleGroup] ?? ""}
-                  onChange={(event) => handleMuscleTargetChange(muscleGroup, event.target.value)}
-                  className="mt-1 w-full h-9 rounded-[8px] border border-[var(--neutral-300)] bg-[var(--neutral-50)] px-3 text-[13px] text-[var(--neutral-800)] focus:outline-none focus:ring-2 focus:ring-[var(--neutral-300)]"
+          <fieldset aria-describedby="weekly-target-description" className="min-w-0">
+            <legend className="font-semibold">Target sets per week</legend>
+            <p id="weekly-target-description" className="mt-1 text-sm text-muted-foreground">
+              Working sets count toward each exercise's main muscle group.
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {MUSCLE_GROUPS.map((muscleGroup) => (
+                <ProfileNumberField
+                  key={muscleGroup}
+                  name={muscleGroup}
+                  label={muscleGroup}
+                  value={draftSettings.weeklySetTargets[muscleGroup] ?? ""}
+                  onValueChange={(next) => handleMuscleTargetChange(muscleGroup, next)}
+                  error={visibleErrors[muscleGroup]}
                 />
-              </label>
-            ))}
-          </div>
-        </div>
+              ))}
+            </div>
+          </fieldset>
+          {saveStatus && <StatusMessage tone={saveStatus.tone} live>{saveStatus.text}</StatusMessage>}
+          <Button type="submit" disabled={saving} focusableWhenDisabled className="w-full">
+            {saving ? "Saving…" : "Save settings"}
+          </Button>
+        </form>
+      </Card>
 
-        {parsedDraft.error && (
-          <StatusMessage tone="danger">{parsedDraft.error}</StatusMessage>
-        )}
-        {!parsedDraft.error && saveStatus && (
-          <StatusMessage tone="neutral">{saveStatus}</StatusMessage>
-        )}
-
-        <Button
-          disabled={saving || Boolean(parsedDraft.error)}
-          onClick={handleSaveProfileSettings}
-          className="w-full"
-        >
-          {saving ? "Saving…" : "Save settings"}
-        </Button>
-      </div>
-
-      <div className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-4 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[14px] font-semibold text-[var(--neutral-800)]">Dark mode</p>
-          <p className="text-[12px] text-[var(--neutral-600)]">Switches the workout app to the design system's dark palette.</p>
-        </div>
-        <Switch checked={darkMode} onChange={onToggleDarkMode} ariaLabel="Toggle dark mode" />
-      </div>
-
-      <div className="rounded-[14px] border border-[var(--neutral-200)] bg-[var(--neutral-50)] p-4 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[14px] font-semibold text-[var(--neutral-800)]">Jaycee mode</p>
-          <p className="text-[12px] text-[var(--neutral-600)]">Recolors accents with the design system's blossom pink.</p>
-        </div>
-        <Switch
-          checked={jayceeMode}
-          onChange={onToggleJayceeMode}
-          onColor="var(--accent-blossom-deep)"
-          ariaLabel="Toggle Jaycee mode"
-        />
-      </div>
+      <Card className="gap-1!">
+        <CardTitle>Appearance</CardTitle>
+        <label className="flex cursor-pointer items-center justify-between gap-3 font-semibold">
+          Dark mode
+          <Switch checked={darkMode} onCheckedChange={onToggleDarkMode} />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-border pt-1 font-semibold">
+          Jaycee mode
+          <Switch checked={jayceeMode} onCheckedChange={onToggleJayceeMode} />
+        </label>
+      </Card>
     </div>
   );
 }
 
 export default function WorkoutApp({ user, authLoading = false }) {
-
   const [activeTab, setActiveTab] = useState("builder");
   const [activeSession, setActiveSession] = useState(null);
   const [restoringSession, setRestoringSession] = useState(false);
   const [profileSettingsVersion, setProfileSettingsVersion] = useState(0);
   const [jayceeMode, setJayceeModeState] = useState(() => getJayceeMode());
   const [darkMode, setDarkModeState] = useState(() => getDarkMode());
+  const theme = darkMode ? "dark" : "light";
+  const palette = jayceeMode ? "jaycee" : "default";
+  const wideTab = activeTab === "library" || activeTab === "calendar";
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.dataset.palette = palette;
+
+    const surfacePage = getComputedStyle(root).getPropertyValue("--surface-page").trim();
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+      meta.content = surfacePage;
+    }
+  }, [theme, palette]);
+
   const hasActiveSession = Boolean(activeSession);
   const isAuthenticated = Boolean(user);
   const activeSessionRef = useRef(activeSession);
@@ -458,11 +447,13 @@ export default function WorkoutApp({ user, authLoading = false }) {
 
   return (
     <div
-      className={`jk-workout h-[100dvh] w-full max-w-full bg-[var(--paper-50)] text-[var(--neutral-800)] flex flex-col overflow-hidden overscroll-x-none ${jayceeMode ? 'jaycee-mode' : ''}`}
-      data-theme={darkMode ? 'dark' : 'light'}
+      className={`jk-workout flex h-[100dvh] w-full flex-col overflow-hidden overscroll-x-none bg-background text-foreground ${jayceeMode ? "jaycee-mode" : ""}`}
+      data-theme={theme}
+      data-palette={palette}
     >
-      <main className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain p-3 [-webkit-overflow-scrolling:touch]">
-        <div className="mx-auto h-full w-full max-w-[480px]">
+      <a href="#workout-main" className="jk-skip-link">Skip to content</a>
+      <main id="workout-main" tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain p-3">
+        <div className={`mx-auto h-full w-full ${wideTab ? "max-w-[880px]" : "max-w-[540px]"}`}>
           {hasActiveSession && (
             <div className={activeTab === "builder" ? "h-full block" : "hidden"}>
               <ActiveWorkoutFlow
@@ -519,6 +510,7 @@ export default function WorkoutApp({ user, authLoading = false }) {
 
           {activeTab === "profile" && (
             <ProfileTab
+              key={user?.id}
               user={user}
               authLoading={authLoading}
               onSignIn={handleSignIn}
@@ -533,22 +525,27 @@ export default function WorkoutApp({ user, authLoading = false }) {
         </div>
       </main>
 
-      <nav className="shrink-0 border-t border-[var(--neutral-200)] bg-[var(--paper-50)] pb-[calc(env(safe-area-inset-bottom)+0.35rem)]">
-        <div className="mx-auto grid w-full max-w-[480px] grid-cols-4 gap-1 px-1">
-          {TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
+      <nav aria-label="Primary" className="shrink-0 border-t border-border bg-card px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto grid w-full max-w-[540px] grid-cols-4 gap-1">
+          {TABS.map(({ id, label, Icon }) => {
+            const isActive = activeTab === id;
             return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+              <Button
+                key={id}
+                type="button"
+                variant="ghost"
+                onClick={() => setActiveTab(id)}
                 aria-current={isActive ? "page" : undefined}
-                className={`py-2 text-center cursor-pointer transition-colors border-t-2 ${
-                  isActive ? "border-[var(--accent-moss)] text-[var(--neutral-800)]" : "border-transparent text-[var(--neutral-500)] hover:bg-[var(--neutral-100)]"
-                }`}
+                className="min-w-0 flex-col gap-0.5! rounded-xl px-1! py-1 text-xs! text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
               >
-                <div className="text-[13px]">{tabIcon(tab.id)}</div>
-                <div className={`jk-mono-label text-[10px] ${isActive ? "font-semibold" : ""}`}>{tab.label}</div>
-              </button>
+                <span className="relative">
+                  <Icon className="size-[18px]" aria-hidden="true" />
+                  {id === "builder" && hasActiveSession && !isActive && (
+                    <span className="absolute -end-1.5 -top-0.5 size-1.5 rounded-full bg-[var(--accent-moss)]" aria-hidden="true" />
+                  )}
+                </span>
+                {label}
+              </Button>
             );
           })}
         </div>

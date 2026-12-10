@@ -24,6 +24,10 @@ function isRestState(state) {
   );
 }
 
+function withStartTimestamp(timestamps, key, startedAt) {
+  return timestamps[key] ? timestamps : { ...timestamps, [key]: startedAt };
+}
+
 function generateRuntimeId(prefix) {
   return `${prefix}-${uid()}`;
 }
@@ -126,7 +130,7 @@ function getLatestUndoableCompletedSet(groups, setLogs) {
  * @param {object} session – Session object (matches MOCK_SESSION shape).
  * @returns active workout state + action dispatchers
  */
-export function useActiveWorkout(session, { onProgress } = {}) {
+export function useActiveWorkout(session, { onProgress, onRestComplete } = {}) {
   const resumeProgress = session?.resumeProgress && typeof session.resumeProgress === 'object'
     ? session.resumeProgress
     : {};
@@ -150,26 +154,35 @@ export function useActiveWorkout(session, { onProgress } = {}) {
   function normalizeTimestampMap(value) {
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   }
-  const [exerciseStartedAt, setExerciseStartedAt] = useState(
-    () => normalizeTimestampMap(resumeProgress.exerciseStartedAt)
-  );
-  const [liftStartedAt, setLiftStartedAt] = useState(
-    () => normalizeTimestampMap(resumeProgress.liftStartedAt)
-  );
   // ---- group / round / state tracking ----
   const [groups, setGroups] = useState(() => seedGroups);
   const [groupIndex, setGroupIndex] = useState(() => initialGroupIndex);
   const [round, setRound] = useState(() => initialRound); // 1-indexed
   const [state, setState] = useState(() => initialState);
   const [finished, setFinished] = useState(false);
+  const [finishedAt, setFinishedAt] = useState(null);
   const [startedAt] = useState(() => initialStartedAt);
   const [restStartedAt, setRestStartedAt] = useState(() => initialRestStartedAt);
+  const restTokenRef = useRef(initialRestStartedAt ? 1 : 0);
+  const [restToken, setRestToken] = useState(() => (initialRestStartedAt ? 1 : 0));
 
   // ---- set logs keyed by exercise id ----
   // { [exerciseId]: SetEntry[] }
   const [setLogs, setSetLogs] = useState(() =>
     initializeSetLogs(seedSession, resumeProgress.setLogs, { generateId: generateRuntimeId })
   );
+
+  const initialExerciseId = seedGroups[initialGroupIndex]?.exercises[initialState === WORKOUT_STATE.DOING_A2 ? 1 : 0]?.id;
+  const seedInitialTimers = initialExerciseId && !isRestState(initialState)
+    && !Object.values(setLogs).some((entries) => entries.some((entry) => entry.completed));
+  const [exerciseStartedAt, setExerciseStartedAt] = useState(() => {
+    const timestamps = normalizeTimestampMap(resumeProgress.exerciseStartedAt);
+    return seedInitialTimers ? withStartTimestamp(timestamps, initialExerciseId, startedAt) : timestamps;
+  });
+  const [liftStartedAt, setLiftStartedAt] = useState(() => {
+    const timestamps = normalizeTimestampMap(resumeProgress.liftStartedAt);
+    return seedInitialTimers ? withStartTimestamp(timestamps, `${initialExerciseId}:${initialRound}`, startedAt) : timestamps;
+  });
 
   const [deletedSet, setDeletedSet] = useState(null);
   const deletedSetRef = useRef(null);
@@ -198,25 +211,11 @@ export function useActiveWorkout(session, { onProgress } = {}) {
     return null;
   }, [state, exerciseA1, exerciseA2]);
 
-  // ── Persisted start timestamps (mirror of the old rest timer approach) ──
-  // exerciseStartedAt[id]      = wall-clock moment an exercise first became active
-  // liftStartedAt[id:round]    = wall-clock moment the current lift phase started
-  // Both are persisted via onProgress so timers don't reset on app exit.
-  useEffect(() => {
-    if (!activeExerciseId) return;
-    setExerciseStartedAt((prev) => {
-      if (prev[activeExerciseId]) return prev;
-      return { ...prev, [activeExerciseId]: new Date().toISOString() };
-    });
-  }, [activeExerciseId]);
-
   useEffect(() => {
     if (isRestState(state) || !activeExerciseId) return;
-    const key = `${activeExerciseId}:${round}`;
-    setLiftStartedAt((prev) => {
-      if (prev[key]) return prev;
-      return { ...prev, [key]: new Date().toISOString() };
-    });
+    const now = new Date().toISOString();
+    setExerciseStartedAt((prev) => withStartTimestamp(prev, activeExerciseId, now));
+    setLiftStartedAt((prev) => withStartTimestamp(prev, `${activeExerciseId}:${round}`, now));
   }, [activeExerciseId, round, state]);
 
   // ---- global progress ----
@@ -323,6 +322,7 @@ export function useActiveWorkout(session, { onProgress } = {}) {
     })));
     if (!deleted.entry.completed) {
       setFinished(false);
+      setFinishedAt(null);
       setGroupIndex(index);
       setRound(restored[deleted.exerciseId].findIndex(entry => entry.id === deleted.entry.id) + 1);
       const exerciseIndex = groups[index].exercises.findIndex(ex => ex.id === deleted.exerciseId);
@@ -350,6 +350,7 @@ export function useActiveWorkout(session, { onProgress } = {}) {
       )),
     }));
     setFinished(false);
+    setFinishedAt(null);
     setGroupIndex(latest.groupIndex);
     setRound(latest.setIndex + 1);
     setState(latest.exerciseIndex === 0 ? WORKOUT_STATE.DOING_A1 : WORKOUT_STATE.DOING_A2);
@@ -399,18 +400,21 @@ export function useActiveWorkout(session, { onProgress } = {}) {
   // Advance the state machine past the exercise slot ('A1' | 'A2') that was
   // just completed or skipped. Every set is followed by a rest period —
   // including the last set of an exercise.
+  const beginRest = useCallback((nextState) => {
+    restTokenRef.current += 1;
+    setRestToken(restTokenRef.current);
+    setRestStartedAt(new Date().toISOString());
+    setState(nextState);
+  }, []);
+
   const advancePastExercise = useCallback(
     (slot) => {
-      setRestStartedAt(new Date().toISOString());
-      if (slot === 'A1' && hasSecondExercise) {
-        setState(WORKOUT_STATE.INTER_EXERCISE_REST);
-        return;
-      }
-      // Single-exercise block, or this was A2: rest between rounds (or
-      // before the next block / finish when this was the last round).
-      setState(WORKOUT_STATE.BETWEEN_ROUND_REST);
+      const partnerHasPending = Boolean(
+        slot === 'A1' && exerciseA2 && (setLogs[exerciseA2.id] || []).some((entry) => !entry.completed)
+      );
+      beginRest(partnerHasPending ? WORKOUT_STATE.INTER_EXERCISE_REST : WORKOUT_STATE.BETWEEN_ROUND_REST);
     },
-    [hasSecondExercise]
+    [beginRest, exerciseA2, setLogs]
   );
 
   // ---- mark current set done (A1 or A2) ----
@@ -438,15 +442,17 @@ export function useActiveWorkout(session, { onProgress } = {}) {
       if (selectedGroupIndex === -1) return;
       const selectedGroup = groups[selectedGroupIndex];
       const exerciseIndex = selectedGroup.exercises.findIndex((exercise) => exercise.id === exerciseId);
+      const partner = selectedGroup.exercises[1];
+      const partnerHasPending = Boolean(
+        exerciseIndex === 0 && partner && (setLogs[partner.id] || []).some((entry) => !entry.completed)
+      );
       setFinished(false);
+      setFinishedAt(null);
       setGroupIndex(selectedGroupIndex);
       setRound(idx + 1);
-      setRestStartedAt(new Date().toISOString());
-      setState(exerciseIndex === 0 && selectedGroup.exercises.length > 1
-        ? WORKOUT_STATE.INTER_EXERCISE_REST
-        : WORKOUT_STATE.BETWEEN_ROUND_REST);
+      beginRest(partnerHasPending ? WORKOUT_STATE.INTER_EXERCISE_REST : WORKOUT_STATE.BETWEEN_ROUND_REST);
     },
-    [setLogs, groups]
+    [setLogs, groups, beginRest]
   );
 
   // ---- manually skip the current exercise's active set ----
@@ -475,77 +481,86 @@ export function useActiveWorkout(session, { onProgress } = {}) {
     [setLogs, state, advancePastExercise]
   );
 
-  // ---- rest complete transitions ----
-  // There's no more manual "done resting" action — marking a set done is the
-  // only thing the user does. So once a rest period's configured duration has
-  // actually elapsed, advance the state machine past it automatically. This
-  // also covers the case where the upcoming exercise has no sets left this
-  // round (uneven superset set counts): there's nothing for the user to tap,
-  // so this timer-driven advance is the only way that rest period ever ends.
-  const completeRestPeriod = useCallback(() => {
-    if (state === WORKOUT_STATE.INTER_EXERCISE_REST) {
-      setRestStartedAt(null);
-      if (hasSecondExercise) {
-        const nextSetIndex = (setLogs[exerciseA2.id] || []).findIndex((entry) => !entry.completed);
-        if (nextSetIndex !== -1) setRound(nextSetIndex + 1);
-        setState(WORKOUT_STATE.DOING_A2);
-      } else {
-        setState(WORKOUT_STATE.DOING_A1);
-      }
-    } else if (state === WORKOUT_STATE.BETWEEN_ROUND_REST) {
-      setRestStartedAt(null);
-      // Set logs remain authoritative when sets are completed out of order,
-      // groups are reordered, or set counts change during a rest.
-      const next = getNextPendingSet(groups, setLogs, groupIndex);
-      if (!next) {
-        setFinished(true);
-      } else {
-        setGroupIndex(next.groupIndex);
-        setRound(next.setIndex + 1);
-        setState(next.exerciseIndex === 0 ? WORKOUT_STATE.DOING_A1 : WORKOUT_STATE.DOING_A2);
-      }
+  const restCompletionFiredForRef = useRef(0);
+  const completeRestPeriod = useCallback((endedAtIso, { manual = false } = {}) => {
+    if (!isRestState(state) || !restStartedAt || restToken === 0 || restCompletionFiredForRef.current === restToken) return;
+    restCompletionFiredForRef.current = restToken;
+
+    const partnerSetIndex = state === WORKOUT_STATE.INTER_EXERCISE_REST && exerciseA2
+      ? (setLogs[exerciseA2.id] || []).findIndex((entry) => !entry.completed)
+      : -1;
+    const next = partnerSetIndex >= 0
+      ? { groupIndex, exerciseIndex: 1, setIndex: partnerSetIndex }
+      : getNextPendingSet(groups, setLogs, groupIndex);
+
+    const deadlineMs = Date.parse(restStartedAt) + restDuration * 1000;
+    setRestStartedAt(null);
+    if (!next) {
+      setFinishedAt(endedAtIso);
+      setFinished(true);
+    } else {
+      const nextRound = next.setIndex + 1;
+      const nextExerciseId = groups[next.groupIndex].exercises[next.exerciseIndex].id;
+      setExerciseStartedAt((prev) => withStartTimestamp(prev, nextExerciseId, endedAtIso));
+      setLiftStartedAt((prev) => withStartTimestamp(prev, `${nextExerciseId}:${nextRound}`, endedAtIso));
+      setGroupIndex(next.groupIndex);
+      setRound(nextRound);
+      setState(next.exerciseIndex === 0 ? WORKOUT_STATE.DOING_A1 : WORKOUT_STATE.DOING_A2);
     }
-  }, [state, hasSecondExercise, exerciseA2, groupIndex, groups, setLogs]);
+
+    if (!manual && Date.now() - deadlineMs < 5000) {
+      onRestComplete?.(deadlineMs);
+    }
+  }, [state, restStartedAt, restToken, exerciseA2, groupIndex, groups, setLogs, restDuration, onRestComplete]);
+
+  const endRest = useCallback(() => {
+    completeRestPeriod(new Date().toISOString(), { manual: true });
+  }, [completeRestPeriod]);
 
   useEffect(() => {
-    if (!isRestState(state)) {
+    if (finished || !isRestState(state)) {
       if (restStartedAt !== null) {
         setRestStartedAt(null);
       }
       return;
     }
     if (!restStartedAt) {
+      restTokenRef.current += 1;
+      setRestToken(restTokenRef.current);
       setRestStartedAt(new Date().toISOString());
     }
-  }, [state, restStartedAt]);
+  }, [finished, state, restStartedAt]);
 
-  // A single setTimeout (rather than a recurring poll) fires the transition
-  // exactly once per rest period. The firedForRef guard additionally protects
-  // against a timeout and a visibility/focus recheck both landing for the
-  // same rest period (e.g. the tab was backgrounded past the timeout, then
-  // refocused right as it fires).
-  const restCompletionFiredForRef = useRef(null);
   useEffect(() => {
-    if (!isRestState(state) || !restStartedAt) return undefined;
+    if (finished || !isRestState(state) || !restStartedAt) return undefined;
     const startMs = Date.parse(restStartedAt);
     if (!Number.isFinite(startMs)) return undefined;
+    const deadline = startMs + restDuration * 1000;
 
     const fireIfElapsed = () => {
-      if (restCompletionFiredForRef.current === restStartedAt) return;
-      const elapsedSeconds = (Date.now() - startMs) / 1000;
-      if (elapsedSeconds >= restDuration) {
-        restCompletionFiredForRef.current = restStartedAt;
-        completeRestPeriod();
+      const now = Date.now();
+      if (now >= deadline) {
+        const endedAtMs = Math.min(now, deadline);
+        completeRestPeriod(new Date(endedAtMs).toISOString());
       }
     };
 
-    const remainingMs = restDuration * 1000 - (Date.now() - startMs);
-    const timeoutId = setTimeout(fireIfElapsed, Math.max(0, remainingMs));
+    let timeoutId;
+    const checkDeadline = () => {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs > 0) {
+        timeoutId = setTimeout(checkDeadline, remainingMs);
+      } else {
+        fireIfElapsed();
+      }
+    };
+    timeoutId = setTimeout(checkDeadline, Math.max(0, deadline - Date.now()));
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', fireIfElapsed);
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', fireIfElapsed);
+      window.addEventListener('pageshow', fireIfElapsed);
     }
     return () => {
       clearTimeout(timeoutId);
@@ -554,9 +569,10 @@ export function useActiveWorkout(session, { onProgress } = {}) {
       }
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', fireIfElapsed);
+        window.removeEventListener('pageshow', fireIfElapsed);
       }
     };
-  }, [state, restStartedAt, restDuration, completeRestPeriod]);
+  }, [finished, state, restStartedAt, restDuration, completeRestPeriod]);
 
   // ---- auto-advance past an exercise that has no sets left this round ----
   // When a superset's two exercises have different set counts, the shorter
@@ -715,6 +731,7 @@ export function useActiveWorkout(session, { onProgress } = {}) {
     round,
     totalRounds,
     finished,
+    finishedAt,
     startedAt,
     restStartedAt,
     exerciseStartedAt,
@@ -734,6 +751,7 @@ export function useActiveWorkout(session, { onProgress } = {}) {
 
     // Actions
     markSetDone,
+    endRest,
     skipSet,
     updateSet,
     updateExerciseNote,

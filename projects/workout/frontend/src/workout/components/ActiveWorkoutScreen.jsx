@@ -1,38 +1,38 @@
 import React, { useCallback, useMemo } from 'react';
-import { Button as SDKButton } from '@ui-sdk/react/button';
-import { Input, InputGroup, InputClear } from '@ui-sdk/react/input';
-import { AlertDialog, AlertDialogBackdrop, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogClose } from '@ui-sdk/react/alert-dialog';
-import { Dialog, DialogBackdrop, DialogContent, DialogTitle, DialogClose } from '@ui-sdk/react/dialog';
+import { X } from 'lucide-react';
+import { AlertDialog, AlertDialogBackdrop, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogClose } from '../../components/ui/alert-dialog';
+import { Badge } from '../../components/ui/badge';
+import { Button, IconButton } from '../../components/ui/button';
+import { Dialog, DialogBackdrop, DialogContent, DialogTitle, DialogClose } from '../../components/ui/dialog';
+import { SearchInput } from '../../components/ui/input';
+import { Progress } from '../../components/ui/progress';
+import { StatusMessage } from '../../components/ui/status-message';
 import { WORKOUT_STATE } from '../constants';
 import { useActiveWorkout } from '../hooks/useActiveWorkout';
-import { useExerciseTimers, formatClock } from '../hooks/useExerciseTimers';
+import { useExerciseTimers, formatClock, formatCountdownClock } from '../hooks/useExerciseTimers';
 import { ExerciseBlock } from './ExerciseBlock';
 import { updateExerciseMetadata, getSelectableExercises } from '../api';
 import { getExerciseOverrides, setExerciseOverride, getWorkoutProfileSettings } from '../store';
 import { estimateSessionTargetSeconds, normalizeRankedExercise, formatTargetReps } from '../sessionModel';
-import { Button } from '../../components/jk/Button';
-import { StatusMessage } from '../../components/jk/StatusMessage';
 
-function TopTimer({ isResting, restLabel, timers, activeExerciseName }) {
-  if (isResting) {
-    const remaining = Math.max(0, (timers?.phaseDuration ?? 0) - (timers?.phaseElapsed ?? 0));
-    return (
-      <div className="min-w-0">
-        <p className="jk-mono text-[28px] font-medium leading-none tabular-nums text-[var(--neutral-700)]">{formatClock(remaining)}</p>
-        <p className="text-[15px] font-medium leading-tight text-[var(--neutral-600)] mt-0.5">{restLabel}</p>
-      </div>
-    );
-  }
-  // Exercise ongoing — show the lift-phase timer.
+function TopTimer({ isResting, timers, activeExerciseName }) {
+  const { phaseDuration, phaseElapsed } = timers;
+  const clock = isResting
+    ? formatCountdownClock(phaseDuration - phaseElapsed)
+    : formatClock(phaseElapsed);
+
   return (
-    <div className="min-w-0">
-      <p className="jk-mono text-[28px] font-medium leading-none tabular-nums text-[var(--neutral-700)]">
-        {formatClock(timers?.phaseElapsed ?? 0)}
-        <span className="text-[var(--neutral-400)] font-normal">/{formatClock(timers?.phaseDuration ?? 0)}</span>
-      </p>
-      <p className="text-[15px] font-medium leading-tight text-[var(--neutral-600)] mt-0.5">
-        {activeExerciseName ? activeExerciseName : 'Lift'}
-      </p>
+    <div className="min-w-0 space-y-1">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Badge variant={isResting ? 'info' : 'accent'}>{isResting ? 'Rest' : 'Working'}</Badge>
+        <p className="jk-mono whitespace-nowrap text-[32px] leading-none font-medium tabular-nums">
+          {clock}
+          {!isResting && (
+            <span className="text-sm font-normal text-muted-foreground"> / {formatClock(phaseDuration)}</span>
+          )}
+        </p>
+      </div>
+      {activeExerciseName && <p className="font-semibold leading-tight break-words">{activeExerciseName}</p>}
     </div>
   );
 }
@@ -46,27 +46,27 @@ export function FinishWorkoutModal({ open, onSave, onDiscard, onKeepGoing }) {
     if (confirmingDiscard) onDiscard();
     else setConfirmingDiscard(true);
   }, [confirmingDiscard, onDiscard]);
-  const buttonClass = "w-full min-h-11 rounded-[8px] px-5 py-3 font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--neutral-600)]";
 
   return (
     <AlertDialog open={open} onOpenChange={(next) => { if (!next) onKeepGoing(); }}>
-      <AlertDialogBackdrop className="fixed inset-0 bg-black/40" />
-      <AlertDialogContent initialFocus="#keep-workout-going" finalFocus="#finish-workout"
-        className="fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+1rem)] top-auto sm:inset-0 m-auto h-fit w-[calc(100vw-2rem)] max-w-[360px] max-h-[80dvh] overflow-y-auto rounded-[16px] bg-[var(--neutral-50)] text-[var(--neutral-800)] border border-[var(--neutral-200)] p-4 space-y-3 outline-none">
-        <div>
-          <AlertDialogTitle className="jk-display text-[20px]">Finish workout?</AlertDialogTitle>
-          <AlertDialogDescription className="text-[13px] text-[var(--neutral-600)] mt-1">
-            You can save your progress so far, or discard this session entirely.
+      <AlertDialogBackdrop />
+      <AlertDialogContent initialFocus="#keep-workout-going" finalFocus="#finish-workout">
+        <div className="space-y-1">
+          <AlertDialogTitle>Finish workout?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Save the sets you logged, or discard this workout.
           </AlertDialogDescription>
         </div>
-        <div className="space-y-2">
-          <SDKButton onClick={onSave} className={`${buttonClass} bg-[var(--ink-950)] text-[var(--paper-50)]`}>Save &amp; finish</SDKButton>
-          <SDKButton onClick={handleDiscardClick}
+        <div className="grid gap-2">
+          <Button variant="primary" onClick={onSave}>Save &amp; finish</Button>
+          <Button
+            variant={confirmingDiscard ? 'danger-solid' : 'danger'}
+            onClick={handleDiscardClick}
             data-agent-confirm={confirmingDiscard ? 'Discard this workout and its unsaved sets?' : undefined}
-            className={`${buttonClass} border border-[var(--neutral-500)] text-[var(--neutral-700)]`}>
+          >
             {confirmingDiscard ? 'Tap again to confirm discard' : 'Discard workout'}
-          </SDKButton>
-          <AlertDialogClose id="keep-workout-going" className={`${buttonClass} border border-[var(--neutral-500)]`}>Keep going</AlertDialogClose>
+          </Button>
+          <AlertDialogClose id="keep-workout-going">Keep going</AlertDialogClose>
         </div>
       </AlertDialogContent>
     </AlertDialog>
@@ -127,44 +127,56 @@ export function AddExerciseModal({ open, excludedExerciseIds, onSelect, onClose 
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogBackdrop className="fixed inset-0 bg-black/40" />
-      <DialogContent initialFocus="#workout-exercise-search" finalFocus="#add-workout-exercise"
-        className="fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+1rem)] top-auto sm:inset-0 m-auto h-fit w-[calc(100vw-2rem)] max-w-[420px] max-h-[calc(100dvh-2rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain rounded-[16px] bg-[var(--neutral-50)] text-[var(--neutral-800)] border border-[var(--neutral-200)] p-4 space-y-3 outline-none">
+      <DialogBackdrop />
+      <DialogContent initialFocus="#workout-exercise-search" finalFocus="#add-workout-exercise">
         <div className="flex items-center justify-between gap-3">
-          <DialogTitle id="add-exercise-title" className="jk-display text-[20px]">Add exercise</DialogTitle>
-          <DialogClose aria-label="Close" className="min-h-11 px-2 text-[14px] text-[var(--neutral-600)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--neutral-600)]">Cancel</DialogClose>
+          <DialogTitle id="add-exercise-title">Add exercise</DialogTitle>
+          <DialogClose aria-label="Close" variant="ghost" size="icon">
+            <X className="size-5" aria-hidden="true" />
+          </DialogClose>
         </div>
-        <InputGroup className="flex shrink-0 min-w-0 items-center rounded-[8px] border border-[var(--neutral-500)] bg-[var(--paper-50)] focus-within:outline-2 focus-within:outline-[var(--neutral-600)]">
-          <Input type="search" id="workout-exercise-search" aria-label="Search exercises"
-            value={query} onValueChange={setQuery}
-            placeholder="Search by name, muscle, pattern, or equipment"
-            className="min-w-0 flex-1 h-11 bg-transparent px-3 text-[16px] text-[var(--neutral-800)] placeholder:text-[var(--neutral-600)] outline-none" />
-          <InputClear aria-label="Clear exercise search" className="h-11 w-11 shrink-0 text-[var(--neutral-700)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--neutral-600)]">×</InputClear>
-        </InputGroup>
+        <SearchInput
+          id="workout-exercise-search"
+          aria-label="Search exercises"
+          clearLabel="Clear exercise search"
+          value={query}
+          onValueChange={setQuery}
+          placeholder="Name, muscle, or equipment"
+        />
         {error && <StatusMessage tone="danger">{error}</StatusMessage>}
-        {loading && !error && <StatusMessage>Loading exercise library...</StatusMessage>}
-        {!loading && !error && <p role="status" aria-label="Exercise search results" className="text-[13px] text-[var(--neutral-600)]">{results.length} {results.length === 1 ? 'exercise' : 'exercises'} found</p>}
-        <div className="space-y-2">
+        {loading && !error && <StatusMessage live>Loading exercise library…</StatusMessage>}
+        {!loading && !error && (
+          <p role="status" aria-label="Exercise search results" className="text-sm text-muted-foreground">
+            {results.length} {results.length === 1 ? 'exercise' : 'exercises'} found
+          </p>
+        )}
+        <div className="grid gap-2">
           {!loading && !error && results.length === 0 && (
-            <p className="text-[13px] text-[var(--neutral-600)]">No matching exercises.</p>
+            <p className="text-sm text-muted-foreground">No matching exercises.</p>
           )}
-          {results.map((exercise) => (
-            <SDKButton
-              aria-label={`Add ${exercise.name}`}
-              key={exercise.id}
-              type="button"
-              disabled={excludedExerciseIds.has(exercise.id)}
-              onClick={() => onSelect(exercise)}
-              className="w-full rounded-[14px] border border-[var(--neutral-200)] bg-[var(--paper-50)] px-3 py-2 text-left cursor-pointer data-disabled:cursor-default data-disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[var(--neutral-600)]"
-            >
-              <p className="text-[16px] font-semibold text-[var(--neutral-800)]">{exercise.name}</p>
-              {excludedExerciseIds.has(exercise.id) && <p className="text-[13px] text-[var(--neutral-600)]">Already in this workout</p>}
-              <p className="text-[12px] text-[var(--neutral-600)]">
-                {exercise.targetSets} × {formatTargetReps(exercise.targetReps)} ·{' '}
-                {exercise.targetWeight ? `${exercise.targetWeight} ${exercise.weightUnit || 'lb'}` : 'BW'}
-              </p>
-            </SDKButton>
-          ))}
+          {results.map((exercise) => {
+            const alreadyAdded = excludedExerciseIds.has(exercise.id);
+            return (
+              <Button
+                key={exercise.id}
+                type="button"
+                variant="secondary"
+                aria-label={`Add ${exercise.name}`}
+                disabled={alreadyAdded}
+                onClick={() => onSelect(exercise)}
+                className="min-w-0 flex-wrap justify-between gap-1 px-3 py-2 text-start"
+              >
+                <span className="min-w-0">
+                  <span className="block text-base break-words">{exercise.name}</span>
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {exercise.targetSets} × {formatTargetReps(exercise.targetReps)} ·{' '}
+                    {exercise.targetWeight ? `${exercise.targetWeight} ${exercise.weightUnit || 'lb'}` : 'BW'}
+                  </span>
+                </span>
+                {alreadyAdded && <Badge>Already in this workout</Badge>}
+              </Button>
+            );
+          })}
         </div>
       </DialogContent>
     </Dialog>
@@ -189,57 +201,21 @@ function buildInitialExerciseNotes(session) {
 }
 
 export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress }) {
-  const workout = useActiveWorkout(session, { onProgress });
-  const {
-    state,
-    groups,
-    groupIndex,
-    blocks,
-    currentGroup,
-    exerciseA1,
-    exerciseA2,
-    round,
-    finished,
-    startedAt,
-    restStartedAt,
-    exerciseStartedAt,
-    liftStartedAt,
-    activeExerciseId: workoutActiveExerciseId,
-    formCue,
-    footerHint,
-    restDuration,
-    setLogs,
-    latestUndoableCompletedSet,
-    markSetDone,
-    updateSet,
-    updateExerciseNote,
-    addSet,
-    deleteSet,
-    deletedSet,
-    undoDeleteSet,
-    dismissDeletedSet,
-    undoSetDone,
-    addExercise,
-    deleteGroup,
-    moveGroup,
-    splitGroup,
-  } = workout;
-  const [exerciseNotes, setExerciseNotes] = React.useState(() => buildInitialExerciseNotes(session));
-  const [showFinishModal, setShowFinishModal] = React.useState(false);
-  const [showAddExerciseModal, setShowAddExerciseModal] = React.useState(false);
-
-  React.useEffect(() => {
-    setExerciseNotes(buildInitialExerciseNotes(session));
-  }, [session]);
-
-  const isResting =
-    state === WORKOUT_STATE.INTER_EXERCISE_REST ||
-    state === WORKOUT_STATE.BETWEEN_ROUND_REST;
-
   const beepAudioContextRef = React.useRef(null);
-  const restBeepFiredForRef = React.useRef(null);
 
-  const playRestCompleteBeeps = useCallback(() => {
+  const unlockBeepAudio = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const AudioContextImpl = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextImpl) return;
+    if (!beepAudioContextRef.current) {
+      beepAudioContextRef.current = new AudioContextImpl();
+    }
+    if (beepAudioContextRef.current.state === 'suspended') {
+      beepAudioContextRef.current.resume().catch(() => {});
+    }
+  }, []);
+
+  const playRestCompleteBeeps = useCallback((deadlineMs) => {
     if (typeof window === 'undefined') return;
     const AudioContextImpl = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextImpl) return;
@@ -250,6 +226,7 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
 
     const audioContext = beepAudioContextRef.current;
     const scheduleBeeps = () => {
+      if (Number.isFinite(deadlineMs) && Date.now() - deadlineMs >= 5000) return;
       const baseTime = audioContext.currentTime;
       for (let index = 0; index < 3; index += 1) {
         const startTime = baseTime + index * 0.2;
@@ -277,17 +254,73 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
     scheduleBeeps();
   }, []);
 
+  const workout = useActiveWorkout(session, { onProgress, onRestComplete: playRestCompleteBeeps });
+  const {
+    state,
+    groups,
+    groupIndex,
+    blocks,
+    currentGroup,
+    exerciseA1,
+    exerciseA2,
+    round,
+    finished,
+    finishedAt,
+    completedSets,
+    totalSets,
+    startedAt,
+    restStartedAt,
+    exerciseStartedAt,
+    liftStartedAt,
+    activeExerciseId: workoutActiveExerciseId,
+    formCue,
+    footerHint,
+    restDuration,
+    setLogs,
+    latestUndoableCompletedSet,
+    markSetDone,
+    endRest,
+    updateSet,
+    updateExerciseNote,
+    addSet,
+    deleteSet,
+    deletedSet,
+    undoDeleteSet,
+    dismissDeletedSet,
+    undoSetDone,
+    addExercise,
+    deleteGroup,
+    moveGroup,
+    splitGroup,
+  } = workout;
+  const [exerciseNotes, setExerciseNotes] = React.useState(() => buildInitialExerciseNotes(session));
+  const [showFinishModal, setShowFinishModal] = React.useState(false);
+  const [showAddExerciseModal, setShowAddExerciseModal] = React.useState(false);
+  const [deleteTarget, setDeleteTarget] = React.useState(null);
+  const deleteTriggerRef = React.useRef(null);
+
+  React.useEffect(() => {
+    setExerciseNotes(buildInitialExerciseNotes(session));
+  }, [session]);
+
+  const isResting =
+    state === WORKOUT_STATE.INTER_EXERCISE_REST ||
+    state === WORKOUT_STATE.BETWEEN_ROUND_REST;
+
   const activeExerciseId = workoutActiveExerciseId;
 
 
   // Finish early with whatever progress has been logged so far, without
   // waiting for the state machine to naturally reach the end of the session.
-  const handleSaveAndFinish = useCallback(() => {
+  const handleSaveAndFinish = useCallback((resolvedFinishedAt = null) => {
     setShowFinishModal(false);
+    const completionTime = typeof resolvedFinishedAt === 'string' && resolvedFinishedAt
+      ? resolvedFinishedAt
+      : new Date().toISOString();
     onFinish({
       sessionId: session?.id,
       startedAt,
-      finishedAt: new Date().toISOString(),
+      finishedAt: completionTime,
       setLogs,
       groups,
       blocks,
@@ -295,9 +328,14 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
     });
   }, [onFinish, session, startedAt, setLogs, groups, blocks, exerciseNotes]);
 
+  const handleMarkSetDone = useCallback((exerciseId) => {
+    unlockBeepAudio();
+    markSetDone(exerciseId);
+  }, [unlockBeepAudio, markSetDone]);
+
   const handleDiscard = useCallback(() => {
     setShowFinishModal(false);
-    onCancel({ skipConfirm: true });
+    onCancel();
   }, [onCancel]);
 
   const activeExercise = useMemo(() => {
@@ -323,7 +361,15 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
 
     tick();
     const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    window.addEventListener('pageshow', tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', tick);
+      window.removeEventListener('pageshow', tick);
+    };
   }, [startedAt]);
 
   const targetSeconds = useMemo(
@@ -343,17 +389,6 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
     liftStartedAt,
   });
 
-  // Rest is no longer manually dismissed, so the audio cue moves to firing
-  // once the visible countdown actually reaches 0:00, instead of on a tap.
-  React.useEffect(() => {
-    if (!isResting || !restStartedAt) return;
-    if (restBeepFiredForRef.current === restStartedAt) return;
-    const remaining = (timers?.phaseDuration ?? 0) - (timers?.phaseElapsed ?? 0);
-    if (remaining > 0) return;
-    restBeepFiredForRef.current = restStartedAt;
-    playRestCompleteBeeps();
-  }, [isResting, restStartedAt, timers?.phaseElapsed, timers?.phaseDuration, playRestCompleteBeeps]);
-
   React.useEffect(() => {
     return () => {
       const audioContext = beepAudioContextRef.current;
@@ -363,21 +398,18 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
     };
   }, []);
 
-  const handleDeleteBlock = useCallback((index) => {
-    if (blocks.length <= 1) {
-      window.alert('You cannot delete the only remaining block. Cancel the workout if you want to start over.');
-      return;
-    }
-    const target = blocks[index];
-    const hasCompleted = (target?.exercises || []).some(
-      (ex) => (setLogs[ex.id] || []).some((entry) => entry.completed),
-    );
-    const message = hasCompleted
-      ? 'Delete this block? Its completed sets will be removed.'
-      : 'Delete this block?';
-    if (!window.confirm(message)) return;
-    deleteGroup(index);
-  }, [blocks, deleteGroup, setLogs]);
+  const handleDeleteBlock = useCallback((index, triggerId) => {
+    if (groups.length <= 1) return;
+    deleteTriggerRef.current = document.getElementById(triggerId);
+    setDeleteTarget(groups[index]?.id ?? null);
+  }, [groups]);
+
+  const deleteIndex = groups.findIndex((group) => group.id === deleteTarget);
+  const targetGroup = groups[deleteIndex];
+  const deleteName = targetGroup?.exercises.map((exercise) => exercise.name).join(' + ');
+  const deletingCompletedSets = targetGroup?.exercises.some(
+    (exercise) => (setLogs[exercise.id] || []).some((entry) => entry.completed),
+  );
 
   const handleMoveBlock = useCallback((index, direction) => {
     moveGroup(index, direction);
@@ -444,82 +476,74 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
   }, [updateExerciseNote]);
 
   React.useEffect(() => {
-    if (finished) handleSaveAndFinish();
-  }, [finished, handleSaveAndFinish]);
+    if (finished) handleSaveAndFinish(finishedAt);
+  }, [finished, finishedAt, handleSaveAndFinish]);
 
   if (!currentGroup) return null;
-  const progressPercent = targetSeconds > 0 ? Math.min(100, (elapsedSeconds / targetSeconds) * 100) : 0;
 
   return (
-    <div className="h-full w-full max-w-full bg-[var(--paper-50)] text-[var(--neutral-800)] flex flex-col overflow-hidden overscroll-none touch-pan-y">
-      <div className="shrink-0 min-w-0 px-4 py-3 border-b border-[var(--neutral-200)]">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            {groups.length > 1 && (
-              <p className="jk-mono-label text-[10px] text-[var(--neutral-500)]">
-                Exercise {groupIndex + 1} of {groups.length}
-              </p>
-            )}
-            <TopTimer
-              isResting={isResting}
-              restLabel="Rest"
-              timers={timers}
-              activeExerciseName={activeExercise?.name}
-            />
-            <p className="mt-1 text-[12px] font-medium text-[var(--neutral-600)] tabular-nums">
-              Total {formatClock(elapsedSeconds)} / {formatClock(targetSeconds)}
-            </p>
-          </div>
-          <div className="shrink-0 flex flex-col items-end gap-2">
-            <div className="flex items-center gap-1.5">
-              <SDKButton aria-label="Review workout completion" id="finish-workout" onClick={() => setShowFinishModal(true)} className="mt-0.5 min-h-11 rounded-[8px] border border-[var(--neutral-500)] px-4 py-2 text-[14px] font-semibold text-[var(--neutral-700)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--neutral-600)]">
-                Finish
-              </SDKButton>
-            </div>
+    <div className="isolate h-full min-h-0 min-w-0 overflow-y-auto overscroll-y-contain bg-background touch-pan-y [@media(min-height:420px)]:scroll-pt-32">
+      <header className="border-b border-border bg-card px-3 py-2 min-[380px]:px-4 [@media(min-height:420px)]:sticky [@media(min-height:420px)]:top-0 [@media(min-height:420px)]:z-20">
+        <div className="flex items-start justify-between gap-2">
+          <TopTimer isResting={isResting} timers={timers} activeExerciseName={activeExercise?.name} />
+          <div className="flex shrink-0 flex-wrap justify-end gap-1">
+            {isResting && <Button variant="secondary" size="sm" onClick={endRest}>End rest</Button>}
+            <Button
+              variant="secondary"
+              size="sm"
+              id="finish-workout"
+              aria-label="Review workout completion"
+              onClick={() => setShowFinishModal(true)}
+            >
+              Finish
+            </Button>
           </div>
         </div>
-        <div className="h-1 mt-2 rounded-full bg-[var(--neutral-200)] overflow-hidden">
-          <div className="h-full bg-[var(--ink-950)]" style={{ width: `${progressPercent}%` }} />
+        <div className="mt-2 grid gap-1">
+          <div className="jk-mono flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
+            <span>Total {formatClock(elapsedSeconds)} / {formatClock(targetSeconds)}</span>
+            <span>{completedSets} / {totalSets} sets</span>
+          </div>
+          <Progress value={elapsedSeconds} max={Math.max(1, targetSeconds)} aria-label="Session time budget" />
         </div>
-      </div>
+      </header>
 
       {deletedSet && (
-        <div role="status" className="shrink-0 flex items-center gap-3 border-b border-[var(--neutral-200)] bg-[var(--neutral-100)] px-4 py-2 text-[13px]">
-          <span className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 border-b border-border bg-muted px-3 py-1 text-sm">
+          <span role="status" className="min-w-0 flex-1">
             {deletedSet.exerciseName}: set {deletedSet.entry.setNumber} deleted
           </span>
-          <button type="button" onClick={undoDeleteSet} className="font-semibold underline cursor-pointer">Undo</button>
-          <button type="button" onClick={dismissDeletedSet} aria-label="Dismiss set deletion notice" className="px-2 py-1 cursor-pointer">×</button>
+          <Button variant="ghost" size="sm" onClick={undoDeleteSet}>Undo</Button>
+          <IconButton size="icon-sm" onClick={dismissDeletedSet} aria-label="Dismiss set deletion notice">
+            <X className="size-4" aria-hidden="true" />
+          </IconButton>
         </div>
       )}
 
-      <main className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] space-y-3 [-webkit-overflow-scrolling:touch]">
-        {formCue && <div className="rounded-[8px] bg-[var(--neutral-100)] p-3 text-[14px] text-[var(--neutral-700)]">{formCue}</div>}
+      <div className="min-w-0 space-y-3 py-3">
+        {formCue && <StatusMessage>{formCue}</StatusMessage>}
 
         {groups.map((group, groupIdx) => (
           <div key={group?.id ?? groupIdx} className="space-y-2">
             {group.kind === 'superset' && group.exercises.length > 1 && (
               <div className="flex items-center justify-between gap-2 px-1">
-                <span className="text-[12px] text-[var(--neutral-500)]">Superset</span>
+                <Badge>Superset</Badge>
                 <Button variant="secondary" size="sm" onClick={() => splitGroup(groupIdx)}>
                   Separate exercises
                 </Button>
               </div>
             )}
-            {groups.length > 1 && groupIdx > 0 && (
-              <div className="pt-1">
-                <div className="h-px w-full bg-[var(--neutral-200)]" />
-              </div>
-            )}
             {(group?.exercises || []).map((exercise, exIdx) => {
               const isCurrentGroup = groupIdx === groupIndex;
               const hasSecondExercise = Boolean(currentGroup?.exercises?.[1]);
+              const triggerId = `workout-options-${exercise.id}`;
               const exerciseOptions = {
+                triggerId,
                 onAddSet: () => handleAddSet(exercise.id),
                 ...(exIdx === 0 ? {
                   onMoveUp: () => handleMoveBlock(groupIdx, -1),
                   onMoveDown: () => handleMoveBlock(groupIdx, 1),
-                  onDelete: () => handleDeleteBlock(groupIdx),
+                  onDelete: () => handleDeleteBlock(groupIdx, triggerId),
                   canMoveUp: groups.length > 1 && groupIdx > 0,
                   canMoveDown: groups.length > 1 && groupIdx < groups.length - 1,
                   canDelete: groups.length > 1,
@@ -549,7 +573,9 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
                   exerciseOptions={exerciseOptions}
                   undoableSetId={latestUndoableCompletedSet?.exerciseId === exercise?.id ? latestUndoableCompletedSet.setId : null}
                   restAfterSetIndex={restAfterSetIndex}
-                  onDone={markSetDone}
+                  restDividerSeconds={restAfterSetIndex >= 0 ? restDuration : undefined}
+                  isActiveExercise={!isResting && exercise.id === activeExerciseId}
+                  onDone={handleMarkSetDone}
                   onUndoSetDone={undoSetDone}
                   onUpdate={updateSet}
                   onDeleteSet={deleteSet}
@@ -559,12 +585,42 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
             })}
           </div>
         ))}
-        <SDKButton id="add-workout-exercise" onClick={handleAddExercise} className="w-full min-h-11 rounded-[8px] border border-[var(--neutral-300)] px-5 py-3 font-semibold cursor-pointer">
+        <Button id="add-workout-exercise" variant="secondary" onClick={handleAddExercise} className="w-full">
           Add exercise
-        </SDKButton>
+        </Button>
 
-        {footerHint && <p className="text-center text-[14px] text-[var(--neutral-600)] pt-1">{footerHint}</p>}
-      </main>
+        {footerHint && <p className="pt-1 text-center text-sm text-muted-foreground">{footerHint}</p>}
+      </div>
+
+      <AlertDialog open={Boolean(targetGroup)} onOpenChange={(next) => { if (!next) setDeleteTarget(null); }}>
+        <AlertDialogBackdrop />
+        <AlertDialogContent
+          initialFocus="#cancel-exercise-deletion"
+          finalFocus={() => deleteTriggerRef.current?.isConnected
+            ? deleteTriggerRef.current
+            : document.getElementById('add-workout-exercise')}
+        >
+          <AlertDialogTitle>Delete {deleteName}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {deletingCompletedSets
+              ? 'The completed sets will also be removed from this workout.'
+              : 'This will remove the exercise and its sets from this workout.'}
+          </AlertDialogDescription>
+          <div className="flex justify-end gap-2">
+            <AlertDialogClose id="cancel-exercise-deletion">Cancel</AlertDialogClose>
+            <Button
+              variant="danger-solid"
+              data-agent-confirm={`Delete ${deleteName} and its sets from this workout?`}
+              onClick={() => {
+                setDeleteTarget(null);
+                deleteGroup(deleteIndex);
+              }}
+            >
+              Delete
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <FinishWorkoutModal
           open={showFinishModal}

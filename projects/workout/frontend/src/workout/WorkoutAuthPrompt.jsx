@@ -1,4 +1,9 @@
 import React, { useState } from 'react';
+import { Dumbbell } from 'lucide-react';
+import { Badge } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import { StatusMessage } from '../components/ui/status-message';
 
 function GoogleIcon() {
   return (
@@ -31,19 +36,25 @@ export default function WorkoutAuthPrompt({
   };
 
   return (
-    <div className="min-h-full flex items-center justify-center px-4 py-8 text-center">
-      <div className="w-full max-w-[280px] flex flex-col items-center gap-3">
-        <button
+    <div className="grid min-h-full place-items-center py-6">
+      <Card className="w-full max-w-sm justify-items-center text-center">
+        <Badge variant="accent" className="size-11 justify-center p-0">
+          <Dumbbell className="size-6" aria-hidden="true" />
+        </Badge>
+        <h1 className="jk-display text-[36px] leading-none">Workout</h1>
+        <Button
           type="button"
+          variant="secondary"
+          size="lg"
           onClick={handleSignIn}
-          disabled={isSigningIn}
-          className="h-11 px-5 rounded-[14px] border border-[var(--neutral-300)] bg-white text-[14px] font-medium text-[var(--neutral-700)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+          pendingAnnouncement="Starting Google sign-in"
+          className="w-full"
         >
           <GoogleIcon />
           {isSigningIn ? 'Starting sign-in…' : 'Sign in with Google'}
-        </button>
-        {signInError && <p className="text-[12px] text-[var(--accent-berry)]">{signInError}</p>}
-      </div>
+        </Button>
+        {signInError && <StatusMessage tone="danger">{signInError}</StatusMessage>}
+      </Card>
     </div>
   );
 }

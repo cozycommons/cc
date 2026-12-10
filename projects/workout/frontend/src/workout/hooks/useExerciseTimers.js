@@ -38,6 +38,7 @@ export function useExerciseTimers({
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', nudge);
+      window.addEventListener('pageshow', nudge);
     }
     return () => {
       clearInterval(id);
@@ -46,6 +47,7 @@ export function useExerciseTimers({
       }
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', nudge);
+        window.removeEventListener('pageshow', nudge);
       }
     };
   }, []);
@@ -104,4 +106,7 @@ export function formatClock(totalSeconds) {
   const m = Math.floor(s / 60);
   const sec = s % 60;
   return `${m}:${String(sec).padStart(2, '0')}`;
+}
+export function formatCountdownClock(totalSeconds) {
+  return formatClock(Math.ceil(Math.max(0, Number(totalSeconds) || 0)));
 }

@@ -5,8 +5,6 @@ import WorkoutApp from './workout/App';
 import './index.css';
 import { api } from './api';
 import { setWorkoutAccount } from './workout/account';
-import { installMobileZoomGuards } from './mobileZoom';
-installMobileZoomGuards();
 registerWorkoutTools();
 const root = createRoot(document.getElementById('root'));
 root.render(<WorkoutApp user={null} authLoading />);
