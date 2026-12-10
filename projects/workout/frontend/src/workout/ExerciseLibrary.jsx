@@ -171,14 +171,14 @@ function ExerciseCard({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <Toggle
-            className="px-0"
+            className="border-transparent! bg-transparent px-0 data-pressed:bg-transparent [@media(hover:hover)]:data-pressed:hover:bg-secondary!"
             aria-label={`Favorite ${exercise.name}`}
             title="Favorite"
             pressed={exercise.favorite}
             disabled={savingFavorite}
             onPressedChange={(favorite) => onToggleFavorite(exercise.id, favorite)}
           >
-            <Star size={16} className={exercise.favorite ? 'fill-current' : undefined} aria-hidden="true" />
+            <Star size={16} fill={exercise.favorite ? 'currentColor' : 'none'} className={exercise.favorite ? 'text-[color:var(--warning-text)]' : undefined} aria-hidden="true" />
           </Toggle>
           <Switch
             checked={isEnabled}

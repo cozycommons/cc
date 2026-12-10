@@ -174,6 +174,9 @@ def select(paths, test_files):
                 trips = True
             elif "dice" in name:
                 backend.add("dice")
+            elif "verify_cozy_app" in name or "verify-cozy-app" in name:
+                workout = True
+                cozy_app_dirs.update(cozy_apps)
             elif "commons" in name:
                 backend.add("commons")
             elif path.startswith("infra/supabase/"):

@@ -26,7 +26,6 @@ import { Card, CardTitle } from '../components/ui/card.jsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.jsx';
 import { Field, Select, TextInput } from '../components/ui/input.jsx';
 import { Progress } from '../components/ui/progress.jsx';
-import { SegmentedControl, SegmentedControlItem } from '../components/ui/segmented-control.jsx';
 import { StatusMessage } from '../components/ui/status-message.jsx';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -500,7 +499,7 @@ export default function Calendar() {
   const today = useMemo(() => new Date(), []);
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
-  const [selectedDay, setSelectedDay] = useState(null);
+  const [selectedDay, setSelectedDay] = useState(() => today.getDate());
   const [logForm, setLogForm] = useState(null);
   const [liftDuration, setLiftDuration] = useState('');
   const [liftNote, setLiftNote] = useState('');
@@ -1056,17 +1055,22 @@ export default function Calendar() {
 
           <Card className="min-w-0 gap-3 p-3">
             <CardTitle>Log activity</CardTitle>
-            <SegmentedControl
-              className="w-full [&>input[type=radio]]:hidden"
-              aria-label="Activity type"
-              value={logForm}
-              disabled={savingLog}
-              onValueChange={handleLogFormChange}
-            >
+            <div role="group" aria-label="Activity type" className="grid grid-cols-3 gap-2">
               {Object.entries(ACTIVITY_LABEL).map(([type, label]) => (
-                <SegmentedControlItem key={type} value={type} className="px-2">{label}</SegmentedControlItem>
+                <Button
+                  key={type}
+                  variant={logForm === type ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-pressed={logForm === type}
+                  disabled={savingLog}
+                  onClick={() => handleLogFormChange(logForm === type ? null : type)}
+                  className="min-w-0 gap-1! px-1.5!"
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  {label}
+                </Button>
               ))}
-            </SegmentedControl>
+            </div>
 
             {logForm === 'lift' && (
               <form ref={liftFormRef} className="grid scroll-mt-3 gap-3" noValidate onSubmit={(event) => {

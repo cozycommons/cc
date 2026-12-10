@@ -568,6 +568,12 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci.check_gate({"changes": {"result": "failure"}}, [])
 
+    def test_verify_cozy_app_scripts_select_only_cozy_apps_and_workout(self):
+        for path in ("scripts/verify-cozy-app.mjs", "scripts/test_verify_cozy_app.mjs"):
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["workout", "cozy-apps"])
+
 
 if __name__ == "__main__":
     unittest.main()

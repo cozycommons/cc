@@ -27,6 +27,8 @@ Read [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md) before d
 
 ## Agent access and CI/CD
 
+Use [Verify Cozy App](../verify-cozy-app/SKILL.md) to exercise changed flows locally, review WebMCP coverage, and inspect screenshot evidence before shipping.
+
 - Wire in-browser **WebMCP** via `@ui-sdk/react/agent` (`createAgent` + `registerTools`) with `window.confirm` on destructive controls, following [`projects/workout/frontend/src/workout/webmcp.js`](../../../projects/workout/frontend/src/workout/webmcp.js).
 - Wire headless **Remote MCP** under `projects/commons/backend/<slug>_mcp/`, register it in `cc_mcp/registry.py`, update `test_commons_agent_tools.py`, and add `<slug>.cozycommons.dev` to `infra/api-egress/hosts.txt` and `docs/api-egress.md`. Reuse `APPS_MANAGER_CALLER_SECRET`.
 - Expose direct DO SQL (`POST /api/<slug>/sql`) only on 1-DO-per-user personal apps, gated on `X-Commons-App-Caller: mcp`, with parameterized queries, row + byte caps, `transactionSync`, preview-by-default writes, and pre-write `storage.getCurrentBookmark()` PITR bookmarks. Use domain commands instead of raw SQL writes on multi-user shared DOs.
