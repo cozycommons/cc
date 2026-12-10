@@ -12,7 +12,7 @@ const SET_DELETE_WIDTH = 76;
 const SET_DELETE_THRESHOLD = 38;
 const setColumns = 'grid-cols-[1.75rem_minmax(0,1.3fr)_minmax(0,1fr)_4.75rem] items-center gap-2 px-2';
 const setInputClass = 'h-11 w-full min-w-0 rounded-[var(--radius-md)] border border-input bg-card px-1 text-center text-base tabular-nums text-card-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
-const completedClass = 'border-[color:var(--status-success-border)] bg-[var(--status-success-bg)] text-[color:var(--accent-text)]';
+const completedClass = 'border-[color:var(--status-success-border)]! bg-accent! text-[color:var(--accent-text)]!';
 
 function shouldIgnoreSwipeStart(target) {
   return Boolean(target?.closest?.('textarea, select, button, a, [contenteditable="true"]'));
@@ -351,7 +351,7 @@ export function ExerciseBlock({ exercise, sets, note = '', exerciseOptions = nul
           }}
           enterKeyHint="done"
           placeholder="Notes"
-          className="field-sizing-content max-h-32 min-h-11! bg-muted!"
+          className="field-sizing-content max-h-32 min-h-11! resize-none! bg-muted!"
         />
       )}
     </Card>

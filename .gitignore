@@ -11,6 +11,7 @@ __pycache__/
 .dice-dev/
 artifacts/
 .dice-verification/
+.cozy-verification/
 .crowdset/
 .crowdset-venv/
 .trips-dev/

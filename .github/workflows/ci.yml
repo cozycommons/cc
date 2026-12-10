@@ -366,6 +366,7 @@ jobs:
           fi
           npm run typecheck
           npm test
+          node --test ../../scripts/test_verify_cozy_app.mjs
           npm run build
 
   cozy-apps:
