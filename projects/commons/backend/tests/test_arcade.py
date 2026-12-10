@@ -28,7 +28,7 @@ class Profiles:
     def display_name(self, user_id):
         return getattr(self, "names", {}).get(user_id)
 
-    def runs(self, user_id, game=None):
+    def runs(self, user_id, game=None, *, finished_only=False):
         return []
 
     def standing(self, user_id, game):

@@ -330,8 +330,8 @@ export default function Arcade() {
   const runHistory = <section className="arcade-runs" aria-labelledby="arcade-runs-title">
             <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
               <button onClick={() => request(historyPath).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button></div>
-            {!runs.length ? <p>No runs yet.</p> : <ol>{runs.map(run => <li key={run.id} className={run.complete ? undefined : 'arcade-incomplete'}>
-              <span>{run.complete && SUMMARIES[run.game || game] ? SUMMARIES[run.game || game](run) : run.complete ? 'Recorded' : 'Started'}</span>
+            {!runs.length ? <p>No runs yet.</p> : <ol>{runs.map(run => <li key={run.id}>
+              <span>{SUMMARIES[run.game || game] ? SUMMARIES[run.game || game](run) : 'Recorded'}</span>
               <time dateTime={new Date(run.started_at * 1000).toISOString()}>{new Date(run.started_at * 1000).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</time>
             </li>)}</ol>}
           </section>;
