@@ -1,8 +1,10 @@
 # Security
 
 Cozy Commons stores other services' passwords, cookies and session tokens
-(Beli, Resy, ESPN, Partiful) and acts as its users there. Treat every change
-that touches that path as security-critical.
+(Beli, Resy, ESPN, Partiful, Spotify) and acts as its users there. Treat every change
+that touches that path as security-critical. For the paved-road checklist when
+adding a new connector (or deciding whether to build a standalone Cozy App
+instead), see [Adding a third-party connector](connectors.md).
 
 Read this before changing credential storage or entry, account linking, auth or
 OAuth, agent tools, SQL functions, grants or migrations, dependencies or
@@ -25,7 +27,11 @@ network call.
 Accepted for now: the API holds both the database and the keys, one key per
 service covers every user, and rate limits live in one worker's memory. Revisit
 a separate credential broker before Commons serves users beyond friends, or
-before a provider holds payment methods.
+before a provider holds payment methods. Standalone user-facing apps with
+isolated state belong on the [Cozy App](apps/COZY-APP.md) runtime (Cloudflare
+Workers + per-user SQLite Durable Objects) rather than the shared API process,
+so their dependencies and bugs never share a process with `SUPABASE_SERVICE_KEY`
+and every `*_CREDENTIALS_KEY`.
 
 ## Credentials
 
@@ -39,8 +45,10 @@ before a provider holds payment methods.
   `/<project>/mcp` servers take `api_token` per call and are legacy; a token
   that reaches an agent transcript counts as leaked and gets retired.
   The rule covers new projects as much as old ones: `/spotify/mcp` shipped
-  with `api_token` on every tool and was removed, because the same token also
-  authorized `DELETE /spotify/account`.
+  with `api_token` on every tool and was replaced by OAuth tools on `/mcp`
+  (`projects/commons/backend/spotify/agent_tools.py`), because the same token
+  also authorized `DELETE /spotify/account`. `test_no_new_legacy_token_mcp_mounts`
+  rejects any new `/<project>/mcp` mount in `main.py`.
 - An agent holds its own revocable credential (a `ccb_` key on Cozy Chat),
   never a person's Commons Supabase access token. That token acts as the person
   on every Commons service until it expires, and nothing can retire it from an
@@ -63,21 +71,26 @@ before a provider holds payment methods.
   does. Beli, Resy and Partiful still refresh in a second write; fold that into
   their RPC when next touched.
 - A third-party OAuth connect starts from a signed-in Commons user and carries
-  that user's id in the OAuth state, because the provider's redirect back
-  arrives as a bare browser GET with no bearer. Without it, anyone the provider
-  admits gets an unowned account and a poller slot, and `/mcp` has no way to
-  resolve "my account" (Spotify, `projects/commons/backend/spotify/routes.py`). Stored history
-  belongs to the provider login, not the Commons user: reconnecting a
-  different login starts a new row. Otherwise a victim tricked into finishing
-  someone else's connect link leaves their history on that person's row.
-  Rows created before an owner was required are not polled.
-- Fixture or mock clients run only behind an explicit opt-in such as
-  `SPOTIFY_USE_MOCK=1`, never as the fallback for missing credentials. A
-  deployment that lost its provider config would otherwise mint real tokens
-  for anonymous callers against fixture data.
-- Resolve a token by its unique hash (`.eq("token_hash", hash)`), then compare
-  in constant time. Scanning every row costs work per account on each request
-  and stops finding tokens past PostgREST's row cap.
+  that user's id in the OAuth state (`connector_auth.OAuthStateStore`), because
+  the provider's redirect back arrives as a bare browser GET with no bearer.
+  Without it, anyone the provider admits gets an unowned account and a poller
+  slot, and `/mcp` has no way to resolve "my account" (Spotify,
+  `projects/commons/backend/spotify/routes.py`, connected from `/account#spotify`).
+  `test_onboard_routes_require_commons_auth_or_legacy_allowlist` enforces this
+  on new `/onboard` routes. Stored history belongs to the provider login, not
+  the Commons user: reconnecting a different login starts a new row. Otherwise
+  a victim tricked into finishing someone else's connect link leaves their
+  history on that person's row. Rows created before an owner was required are
+  not polled.
+- Fixture or mock clients run only behind an explicit opt-in
+  (`connector_auth.explicit_mock_enabled`, such as `SPOTIFY_USE_MOCK=1`), never
+  as the fallback for missing credentials. A deployment that lost its provider
+  config would otherwise mint real tokens for anonymous callers against fixture
+  data.
+- Resolve a token by its unique hash (`connector_auth.resolve_row_by_token`,
+  `.eq("token_hash", hash)`), then compare in constant time. Scanning every row
+  costs work per account on each request and stops finding tokens past
+  PostgREST's row cap.
 - A write to an existing row must be conditional on the state the request
   read. Never acquire an unowned row as a side effect of refreshing one.
 - A weaker proof never displaces a stronger one; a proven claim can take over
@@ -178,6 +191,11 @@ recommended, best effort, not a merge requirement. When you do one:
    attack surfaces to probe. Ask for blocking versus hardening findings.
 3. Verify a disputed finding by reproducing it before acting, and fix blocking
    findings as new commits.
+4. **Migrate, don't amputate:** when a security fix changes or removes another
+   contributor's workflow (such as gating an onboarding route or removing a
+   legacy endpoint), ship the replacement path in the same PR (for example
+   `/account#<service>` and `/mcp` tools) or coordinate with the owner in Cozy
+   Chat before merging, unless it is an active emergency.
 4. Note the review and its fixes in the PR description. A finding in merged
    code ships as its own fix PR.
 

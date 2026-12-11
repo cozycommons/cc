@@ -152,7 +152,8 @@ See `docs/dice-sandbox.md`, `docs/dice-data-model-testing.md`, and
 Before changing credentials, account linking, auth or OAuth, SQL functions,
 grants or migrations, dependencies or lockfiles, CI workflows, the frontend CSP
 or outbound network calls, read `docs/security.md`; its pre-merge review is a
-best-effort recommendation.
+best-effort recommendation. For adding a new third-party connector (or deciding
+whether to build a standalone Cozy App instead), follow `docs/connectors.md`.
 
 ## UI design
 
