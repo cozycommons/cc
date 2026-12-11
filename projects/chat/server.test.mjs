@@ -19,6 +19,10 @@ const expired = 'expired';
 const agent = 'ccb_synthetic_agent_token';
 let service, server, provider, origin, providerOrigin, dataDir, config, pkceChallenge;
 let refreshRequests = 0;
+let chatAccessStatus = 403;
+let adminSessionChecks = 0;
+let chatAccessBody;
+let adminSessionId = uuid;
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
 const close = server => new Promise(resolve => server.close(resolve));
@@ -36,7 +40,17 @@ before(async () => {
         const user = token => ({ id: token === other ? 'another-user' : uuid, email: token === admin ? 'admin@example.test'
             : token === other ? 'other@example.test' : ' Member@Example.Test ', email_confirmed_at: '2026-01-01' });
         const session = { access_token: member, refresh_token: 'refreshed', expires_in: 3600, token_type: 'bearer', user: user(member) };
-        if (url.pathname === '/admin/session') return reply(token === admin ? 200 : 403, {});
+        if (url.pathname === '/projects/chat/access') {
+            if (token === other && typeof chatAccessBody === 'string') {
+                return res.writeHead(200, { 'content-type': 'text/html' }).end(chatAccessBody);
+            }
+            return reply(token === other ? chatAccessStatus : 404,
+                chatAccessBody ?? { allowed: chatAccessStatus === 200, project: 'chat' });
+        }
+        if (url.pathname === '/admin/session') {
+            adminSessionChecks++;
+            return reply(token === admin ? 200 : 403, { id: adminSessionId });
+        }
         if (url.pathname === '/auth/v1/user') {
             return [member, admin, other].includes(token) ? reply(200, user(token)) : reply(401, { message: 'Invalid token' });
         }
@@ -93,6 +107,47 @@ test('private chat permits only verified members and Commons admins', async () =
     assert.equal((await fetchChat('/api/chat/me', { headers: bearer(admin) })).status, 200);
     assert.equal((await fetchChat('/chat/me', { headers: bearer(admin) })).status, 403);
     assert.equal((await fetchChat('/chat/me', { headers: { ...browser, 'sec-fetch-site': 'same-site' } })).status, 403);
+});
+
+test('database invitations take effect on the next request and only a missing endpoint falls back', async () => {
+    const initialChecks = adminSessionChecks;
+    const check = () => fetchChat('/api/chat/me', { headers: bearer(other) });
+    try {
+        chatAccessStatus = 200;
+        assert.equal((await check()).status, 200);
+        chatAccessStatus = 403;
+        assert.equal((await check()).status, 403);
+        chatAccessStatus = 401;
+        assert.equal((await check()).status, 403);
+        assert.equal(adminSessionChecks, initialChecks);
+        chatAccessStatus = 404;
+        assert.equal((await check()).status, 403);
+        assert.equal(adminSessionChecks, initialChecks + 1);
+    } finally {
+        chatAccessStatus = 403;
+    }
+});
+
+test('Chat access requires a valid decision for Chat and a matching fallback identity', async () => {
+    try {
+        chatAccessStatus = 200;
+        for (const [body, status] of [
+            ['<html>Unexpected success page</html>', 503],
+            [{ allowed: false, project: 'chat' }, 403],
+            [{ allowed: true, project: 'other' }, 403],
+        ]) {
+            chatAccessBody = body;
+            assert.equal((await fetchChat('/api/chat/me', { headers: bearer(other) })).status, status);
+        }
+
+        chatAccessBody = undefined;
+        adminSessionId = 'mismatched-user';
+        assert.equal((await fetchChat('/api/chat/me', { headers: bearer(admin) })).status, 503);
+    } finally {
+        chatAccessStatus = 403;
+        chatAccessBody = undefined;
+        adminSessionId = uuid;
+    }
 });
 
 test('Google PKCE preserves a chat link and keeps the session in HTTP-only cookies', async () => {

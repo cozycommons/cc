@@ -1,95 +1,89 @@
 import React, { useEffect, useState } from 'react';
+import { Badge, Button, Card } from '@/components/ui';
 import { adminRequest } from './api.js';
-import { Skeleton } from '../design/system/DataPatterns.jsx';
+import { Account, AccountPicker, Confirmation, Loading, RequestError, accountLabel, useConfirmation } from './AdminControls.jsx';
 
 const roles = { owner: 'Owner', contributor: 'Contributor', member: 'Member' };
 
-function roleOptions() {
-  return Object.entries(roles).map(([value, label]) => <option key={value} value={value}>{label}</option>);
+function RoleSelect({ label, value, disabled, manifest, onChange }) {
+  return <select className="admin-select" aria-label={label} value={value}
+    disabled={disabled || manifest} onChange={(event) => onChange(event.target.value)}>
+    {manifest ? <option value="owner">Owner (manifest)</option>
+      : Object.entries(roles).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
+  </select>;
 }
 
-function AppCard({ app, users, onAccessLost }) {
-  const [record, setRecord] = useState(app);
-  const [person, setPerson] = useState('');
+function AppCard({ app, onUpdate, onAccessLost }) {
   const [role, setRole] = useState('member');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  const { name, url, visibility, owner, members, accounts } = record;
-  const candidates = users.filter((user) => !Object.hasOwn(members, user.user_id));
+  const remove = useConfirmation();
+  const { name, url, visibility, owner, members, accounts } = app;
+  const isPublic = visibility === 'public';
+  const displayName = name[0].toUpperCase() + name.slice(1);
+  const removed = remove.pending && accountLabel(remove.pending);
 
-  async function save(userId, nextRole, account) {
+  async function save(account, nextRole) {
+    const { user_id: id } = account;
     setBusy(true);
     setError('');
     setStatus('');
     try {
-      const updated = await adminRequest(`/apps/${name}/members/${userId}`, {
+      const updated = await adminRequest(`/apps/${encodeURIComponent(name)}/members/${encodeURIComponent(id)}`, {
         method: 'PUT', body: { role: nextRole },
       });
-      setRecord((previous) => ({
-        ...previous, ...updated,
-        accounts: account ? { ...previous.accounts, [userId]: account } : previous.accounts,
-      }));
-      if (account) { setPerson(''); setRole('member'); }
-      const label = account || accounts?.[userId];
-      const who = label?.display_name || label?.email || userId;
+      onUpdate({ ...app, ...updated, accounts: { ...accounts, [id]: account } });
+      if (nextRole === 'none') remove.close();
+      const who = accountLabel(account);
       setStatus(nextRole === 'none' ? `Removed the explicit role for ${who}.` : `Saved ${roles[nextRole]} for ${who}.`);
     } catch (err) {
       if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else setError(err.message);
+      setError(err.message);
     } finally { setBusy(false); }
   }
 
-  return <section className="cc-data-panel admin-card admin-app" aria-label={name} aria-busy={busy}>
+  return <Card className="admin-panel admin-card" aria-label={name}>
     <header>
-      <h2><a href={url}>{name}</a></h2>
-      <span className="cc-badge cc-badge--soft">{visibility === 'public' ? 'Public — signed-in users are automatically members' : 'Private'}</span>
-      <span className="cc-caption">{record.status}</span>
+      <h2>{displayName}</h2>
+      <Badge variant="accent">{isPublic ? 'Public — signed-in users are automatically members' : 'Private — invite only'}</Badge>
+      <Badge variant="outline">{app.status}</Badge>
+      <a className="admin-action-link" href={url}>Open app ↗</a>
     </header>
-    {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
-    {status && <p className="cc-notice" role="status">{status}</p>}
-    {Object.keys(members).length ? <div className="admin-table"><table>
-      <thead><tr><th scope="col">Account</th><th scope="col">Role</th></tr></thead>
+    <p className="admin-muted">App owners can also manage members at <a href="https://apps.cozycommons.dev">apps.cozycommons.dev</a>.</p>
+    {error && <RequestError error={error} />}
+    {status && <p role="status">{status}</p>}
+    <h3 ref={remove.fallback} tabIndex={-1}>People with explicit roles</h3>
+    {removed && <Confirmation label="Confirm removal" busy={busy} onCancel={remove.close}
+      message={isPublic ? `${removed} will keep standard Member access because ${displayName} is public.` : `${removed} will lose access to ${displayName}.`}
+      onConfirm={() => save(remove.pending, 'none')} />}
+    {Object.keys(members).length ? <div className="admin-roster"><table>
+      <thead><tr><th scope="col">Account</th><th scope="col">Role</th><th scope="col">Actions</th></tr></thead>
       <tbody>{Object.entries(members).map(([id, assignedRole]) => {
-        const account = accounts?.[id];
-        const label = account?.display_name || account?.email || id;
+        const account = { ...accounts?.[id], user_id: id };
+        const pinned = id === owner;
         return <tr key={id}>
-          <td><strong>{label}</strong>{account?.email && account.email !== label && <span className="admin-user-email">{account.email}</span>}</td>
-          <td><select className="cc-select" aria-label={`Role for ${label}`} value={assignedRole}
-            disabled={busy || id === owner} onChange={(event) => void save(id, event.target.value)}>
-            {id === owner ? <option value="owner">Owner (manifest)</option> : <>{roleOptions()}<option value="none">Remove</option></>}
-          </select></td>
+          <td><Account account={account} /></td>
+          <td><RoleSelect label={`Role for ${accountLabel(account)}`} value={pinned ? 'owner' : assignedRole}
+            manifest={pinned} disabled={busy || Boolean(removed)} onChange={(next) => save(account, next)} />
+            {pinned && <p className="admin-muted">Set in apps.json.</p>}
+          </td>
+          <td>{!pinned && <Button variant="outline" disabled={busy || Boolean(removed)}
+            aria-label={`Remove ${accountLabel(account)}`} onClick={(event) => remove.open(event, account)}>Remove</Button>}</td>
         </tr>;
       })}</tbody>
     </table></div> : <p>No explicit role assignments</p>}
-    <form className="admin-controls" onSubmit={(event) => {
-      event.preventDefault();
-      const account = candidates.find(({ user_id }) => user_id === person);
-      if (account && !busy) void save(person, role, account);
-    }}>
-      <label>Add person<select className="cc-select" value={candidates.some(({ user_id }) => user_id === person) ? person : ''}
-        disabled={busy} onChange={(event) => setPerson(event.target.value)}>
-        <option value="">{candidates.length ? 'Choose an account' : 'No available accounts'}</option>
-        {candidates.map((user) => <option key={user.user_id} value={user.user_id}>
-          {user.display_name && user.email ? `${user.display_name} (${user.email})` : user.display_name || user.email || user.user_id}
-        </option>)}
-      </select></label>
-      <label>Role<select className="cc-select" value={role} disabled={busy} onChange={(event) => setRole(event.target.value)}>{roleOptions()}</select></label>
-      <button className="cc-button cc-button--primary" disabled={busy || !candidates.some(({ user_id }) => user_id === person)}>Add</button>
-    </form>
-  </section>;
+    <h3>Add person</h3>
+    <div className="admin-controls"><label>Role<RoleSelect label="Role for new person" value={role} disabled={busy} onChange={setRole} /></label></div>
+    <AccountPicker action="Add" busy={busy || Boolean(removed)} confirmation="Grant an explicit role in this app"
+      exclude={(account) => Object.hasOwn(members, account.user_id)} onPick={(account) => save(account, role)} onAccessLost={onAccessLost} />
+  </Card>;
 }
 
-export default function Apps({ onAccessLost }) {
+export default function Apps({ project, onSelect, onAccessLost }) {
   const [apps, setApps] = useState(null);
-  const [users, setUsers] = useState([]);
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('');
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
-  const [userRetry, setUserRetry] = useState(0);
-  const [userError, setUserError] = useState('');
-  const [usersLoading, setUsersLoading] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -99,43 +93,24 @@ export default function Apps({ onAccessLost }) {
     }).catch((err) => {
       if (controller.signal.aborted) return;
       if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else setError(err.message);
+      setError(err.message);
     });
     return () => controller.abort();
   }, [retry, onAccessLost]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setUsersLoading(true);
-    setUserError('');
-    const path = '/users?offset=0' + (filter ? `&search=${encodeURIComponent(filter)}` : '');
-    adminRequest(path, { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setUsers(data.users);
-    }).catch((err) => {
-      if (controller.signal.aborted) return;
-      if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else { setUsers([]); setUserError(err.message); }
-    }).finally(() => {
-      if (!controller.signal.aborted) setUsersLoading(false);
-    });
-    return () => controller.abort();
-  }, [filter, userRetry, onAccessLost]);
-
-  if (error) return <section className="cc-data-panel admin-card">
-    <p className="cc-notice cc-notice--error" role="alert">{error}</p>
-    <button className="cc-button cc-button--secondary" onClick={() => setRetry((value) => value + 1)}>Retry</button>
+  const selected = apps?.find((app) => app.name === project);
+  return <section aria-label="Cozy Apps" className="admin-apps">
+    {onSelect && <h3>Cozy Apps</h3>}
+    {error ? <RequestError error={error} onRetry={() => setRetry((value) => value + 1)} />
+      : !apps ? <Loading label="Loading Cozy Apps" />
+      : !apps.length ? <p>No Cozy Apps found</p>
+      : onSelect && <ul className="admin-project-list">{apps.map((app) => <li key={app.name}>
+        <Button variant="outline" aria-pressed={project === app.name} onClick={() => onSelect(app.name)}>
+          <strong>{app.name}</strong><Badge variant="muted">{app.visibility === 'public' ? 'Public' : 'Private'}</Badge>
+          <span>{Object.keys(app.members).length} with roles · {app.status}</span>
+        </Button>
+      </li>)}</ul>}
+    {(onSelect ? selected ? [selected] : [] : apps || []).map((app) => <AppCard key={app.name} app={app}
+      onAccessLost={onAccessLost} onUpdate={(updated) => setApps((current) => current.map((item) => item.name === app.name ? updated : item))} />)}
   </section>;
-  if (!apps) return <Skeleton label="Loading Cozy Apps" />;
-  if (!apps.length) return <p>No Cozy Apps found</p>;
-
-  return <div>
-    <form className="admin-controls" onSubmit={(event) => { event.preventDefault(); setFilter(search.trim()); }}>
-      <label>Find an account<input className="cc-input" type="search" maxLength={200} placeholder="Name or email"
-        value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-      <button className="cc-button cc-button--secondary">Search</button>
-    </form>
-    {usersLoading && <Skeleton label="Loading accounts" />}
-    {userError && <p className="cc-notice cc-notice--error" role="alert">{userError} <button className="cc-button cc-button--secondary" onClick={() => setUserRetry((value) => value + 1)}>Retry</button></p>}
-    {apps.map((app) => <AppCard key={app.name} app={app} users={usersLoading ? [] : users} onAccessLost={onAccessLost} />)}
-  </div>;
 }

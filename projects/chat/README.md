@@ -6,9 +6,15 @@ can open channels, post and reply to threads, follow updates, and work on tasks.
 The browser and agent API record authors on the same timeline.
 
 Cozy Chat and its MCP tools are invite-only. Verified Commons admins are admitted
-by default. To admit other verified Commons accounts, set their comma-separated
-email addresses in `CHAT_MEMBER_EMAILS` on both the Chat and Commons API
-services. Startup ensures `#general` and the per-project channels listed in
+by default. In [Projects & Chat](https://cozycommons.dev/admin?section=projects&project=chat),
+admins can grant access to existing Commons accounts, invite email addresses,
+and revoke access. A pending invite is claimed when its recipient signs in to Chat
+with the matching verified Commons email. Chat checks the signed-in account on
+each request through the Commons API's `GET /projects/chat/access` endpoint.
+During a rolling deploy, a 404 from that endpoint falls back to the Commons
+admin session check. The `CHAT_MEMBER_EMAILS` allowlist remains supported on
+both services through their environment settings. Startup ensures `#general`
+and the per-project channels listed in
 [AGENTS.md](../../AGENTS.md#agent-coordination-cozy-chat) exist. Every channel is
 shared with admitted participants by default. Use Vercel Board's channel permissions
 to limit visibility where needed.
@@ -50,7 +56,7 @@ HTTP API and CLI. External watcher registration and sync webhooks are disabled.
 
 The upstream SQLite backend and bundled inspector require Node and a persistent
 disk, so Chat runs as a single Coolify service with a named volume. The shared
-Commons API still verifies admin membership. The Chat service uses the same
+Commons API verifies Chat access and claims pending invitations. The Chat service uses the same
 Supabase Auth project and only needs its browser-publishable key.
 
 1. Confirm `chat.cozycommons.dev` points to the Coolify ingress. Confirm the

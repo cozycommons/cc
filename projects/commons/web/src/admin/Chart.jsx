@@ -1,7 +1,6 @@
 import React from 'react';
-import { DataRow } from '../design/system/DataPatterns.jsx';
 
-const COLORS = ['var(--moss-dark)', 'var(--clay)', 'var(--blue-dusk)', 'var(--amber)', 'var(--walnut)', 'var(--moss)', 'var(--clay-light)', 'var(--espresso)'];
+const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)'];
 export default function Chart({ result, config }) {
   if (!result?.rows.length) return <p>No data</p>;
   const { rows, columns } = result;
@@ -32,11 +31,11 @@ export default function Chart({ result, config }) {
   return <><div className="admin-chart"><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${config.type} chart`}>
     {[0, 1, 2, 3, 4].map((step) => {
       const value = min + (max - min) * step / 4;
-      return <g key={step}><line x1={left} x2={width - right} y1={y(value)} y2={y(value)} stroke="var(--line)" /><text x={left - 8} y={y(value) + 4} textAnchor="end" fontSize="11" fill="currentColor">{Number(value.toFixed(1))}</text></g>;
+      return <g key={step}><line x1={left} x2={width - right} y1={y(value)} y2={y(value)} stroke="var(--border)" /><text x={left - 8} y={y(value) + 4} textAnchor="end" fontSize="11" fill="currentColor">{Number(value.toFixed(1))}</text></g>;
     })}
     {data.map((row, index) => index % Math.max(1, Math.ceil(data.length / 6)) === 0 && <text key={index} x={x(index)} y={height - 18} textAnchor="middle" fontSize="11" fill="currentColor">{String(row[config.x]).slice(0, 18)}</text>)}
     {keys.map((key, series) => config.type === 'line'
       ? <g key={key}>{data.map((row, index) => row[key] != null && <React.Fragment key={index}>{index > 0 && data[index - 1][key] != null && <line x1={x(index - 1)} x2={x(index)} y1={y(data[index - 1][key])} y2={y(row[key])} stroke={COLORS[series % COLORS.length]} strokeWidth="2" />}<circle cx={x(index)} cy={y(row[key])} r="2" fill={COLORS[series % COLORS.length]}><title>{`${row[config.x]} · ${key}: ${row[key]}`}</title></circle></React.Fragment>)}</g>
       : <g key={key}>{data.map((row, index) => row[key] != null && <rect key={index} x={x(index) + (series - keys.length / 2) * barWidth} y={Math.min(y(row[key]), y(0))} width={Math.max(1, barWidth - 1)} height={Math.abs(y(row[key]) - y(0))} fill={COLORS[series % COLORS.length]}><title>{`${row[config.x]} · ${key}: ${row[key]}`}</title></rect>)}</g>)}
-  </svg><div className="admin-legend">{keys.map((key, index) => <span key={key}><i style={{ background: COLORS[index % COLORS.length] }} />{key}</span>)}</div></div><DataRow title="Results" value={`${rows.length} rows`}>{table}</DataRow></>;
+  </svg><div className="admin-legend">{keys.map((key, index) => <span key={key}><i style={{ background: COLORS[index % COLORS.length] }} />{key}</span>)}</div></div><details className="admin-disclosure"><summary>Results · {rows.length} rows</summary>{table}</details></>;
 }
