@@ -459,7 +459,11 @@ and room messages never carry user ids. A wrong or expired capability closes
 with 4401. The server replies `{"t": "hello", "limits": {...}}`.
 
 Room membership belongs to the launch session, not the socket. A new socket
-with the same capability that joins the same room resumes the membership.
+with the same capability that joins the same room resumes the membership. A
+reloaded or reopened page is a new launch session for the same user, so a join
+also takes back that user's seat: one whose socket dropped and is held for the
+grace period, or, in a full room, one whose older socket has not yet been seen
+to close (it gets 4409, as any replaced socket does).
 
 ### Envelope
 
@@ -632,6 +636,6 @@ on version B, version A was published and activated; the game kept loading from
 and calling B and saved its run. Opponent-level selection remains
 unimplemented; live Battle between players is bead arcade-1nv.9.
 
-Rooms and relay tests (`projects/commons/backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement and resume replay are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`. The stream tests cover frames split across messages and several frames in one, the hello deadline against trickled bytes, bad and encrypted capabilities, a room shared by a text and a stream client, resume, malformed frames and the shared limits.
+Rooms and relay tests (`projects/commons/backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement, resume replay and a reopened page reclaiming its seat are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`. The stream tests cover frames split across messages and several frames in one, the hello deadline against trickled bytes, bad and encrypted capabilities, a room shared by a text and a stream client, resume, malformed frames and the shared limits.
 
 Restart verification: a local Chromium run played the original Sprint movie to top-out, observed the server acknowledgement, focused Play again, restarted with Enter and loaded a new player session. This flow used synthetic authentication and an in-memory run store; database persistence is covered separately. The existing blocked blob-worker warning and two console 404 messages remain. No CSP permission was added.
