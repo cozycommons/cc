@@ -456,7 +456,8 @@ def resolve_app_member(payload: AccountEmail, request: Request, caller_is_admin=
         raise HTTPException(403, 'Access denied.', headers=NO_STORE)
     email = payload.email.strip().lower()
     client = request.app.state.analytics_supabase
-    if not re.fullmatch(r'[^@\s\x00]+@[^@\s\x00]+', email):
+    local, sep, domain = email.partition('@')
+    if not sep or not local or not domain or '@' in domain or any(ch.isspace() or ch == '\x00' for ch in email):
         raise HTTPException(404, 'Account not found.', headers=NO_STORE)
     pattern = '^' + re.escape(email) + '$'
     rows = (client.table('commons_accounts').select('user_id,display_name,email')

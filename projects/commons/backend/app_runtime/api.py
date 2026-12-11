@@ -518,8 +518,14 @@ async def portal_form(request: Request):
 
 
 def portal_redirect(name, key, value):
-    name = quote(name, safe="")
-    return RedirectResponse(f"/?app={name}&{key}={value}#app-{name}", status_code=303)
+    safe_name = next((record["name"] for record in store.all() if record.get("name") == name), None)
+    allowed_values = portal.NOTICES if key == "notice" else portal.ERRORS if key == "error" else ()
+    if not safe_name or value not in allowed_values:
+        return RedirectResponse("/", status_code=303)
+    safe_key = "notice" if key == "notice" else "error"
+    safe_value = next(code for code in allowed_values if code == value)
+    encoded = quote(safe_name, safe="")
+    return RedirectResponse(f"/?app={encoded}&{safe_key}={safe_value}#app-{encoded}", status_code=303)
 
 
 @app.post("/apps/{name}/members", include_in_schema=False)
