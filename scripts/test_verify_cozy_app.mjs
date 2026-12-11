@@ -48,6 +48,24 @@ test('manifest resolves the real project and defaults to public or member', asyn
   await assert.rejects(loadAppManifest('unknown'), /Unknown Cozy App/);
 });
 
+test('unregistered SDK starters use a local member and preserve project containment', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'cozy-local-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  await mkdir(join(root, 'infra/apps/edge'), { recursive: true });
+  await writeFile(join(root, 'infra/apps/edge/apps.json'), '{"apps":[]}');
+  const project = join(root, 'projects', 'books');
+  await mkdir(project, { recursive: true });
+  const file = join(project, 'package.json');
+  await writeFile(file, '{"name":"books"}');
+  await assert.rejects(loadAppManifest('books', root), /Unknown Cozy App/);
+  const pkg = { name: 'books', dependencies: { '@cozy/app': 'file:../../packages/cozy-app' } };
+  await writeFile(file, JSON.stringify(pkg));
+  assert.equal((await loadAppManifest('books', root)).defaultRole, 'member');
+  await symlink(root, join(root, 'projects', 'escape'));
+  await writeFile(join(root, 'package.json'), JSON.stringify({ ...pkg, name: 'escape' }));
+  await assert.rejects(loadAppManifest('escape', root), /must be under projects/);
+});
+
 test('prepare accepts a local Wrangler config and safe vars as spawn arguments', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'cozy-prepare-'));
   t.after(() => rm(root, { force: true, recursive: true }));

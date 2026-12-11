@@ -14,6 +14,9 @@ spec = importlib.util.spec_from_file_location("ci_selection", Path(__file__).wit
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 
+ROOT = Path(__file__).resolve().parents[1]
+APP_DIRS = sorted(app["project_dir"] for app in json.loads((ROOT / ci.COZY_APP_MANIFEST).read_text())["apps"]
+                  if app["slug"] != "workout")
 TEST_FILES = [
     *(f"projects/commons/web/src/{p}/App.test.jsx" for p in ci.FRONTEND_PROJECTS),
     "projects/commons/web/src/App.test.jsx",
@@ -84,7 +87,9 @@ class SelectionTests(unittest.TestCase):
         plan = ci.select(["packages/design-system/cozy-wabi/tokens.css"], TEST_FILES)
         self.assertTrue(plan["frontend-tests"] and plan["chat"] and plan["backend-container"])
         self.assertTrue(plan["cozy-apps"])
-        self.assertEqual(plan["cozy_app_dirs"], ["projects/vital"])
+        themed = [directory for directory in APP_DIRS if directory == "projects/vital"
+                  or "@cozy/app" in json.loads((ROOT / directory / "package.json").read_text())["dependencies"]]
+        self.assertEqual(plan["cozy_app_dirs"], themed)
         self.assertEqual(plan["backend_projects"], ["cc_mcp"])
         self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
 
@@ -108,7 +113,7 @@ class SelectionTests(unittest.TestCase):
     def test_edge_manifest_selects_manager_and_edge_jobs(self):
         plan = ci.select(["infra/apps/edge/apps.json"], TEST_FILES)
         self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps", "cozy-apps", "app-edge"])
-        self.assertEqual(plan["cozy_app_dirs"], ["projects/ping", "projects/vital"])
+        self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
 
     def test_cozy_app_changes_select_only_that_app_and_wrangler_parity(self):
         for project in ("projects/ping", "projects/vital"):
@@ -120,6 +125,13 @@ class SelectionTests(unittest.TestCase):
                     plan = ci.select([f"{project}/{path}"], TEST_FILES)
                     self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
                     self.assertEqual(plan["cozy_app_dirs"], [project])
+
+    def test_cozy_sdk_and_scaffold_select_app_checks(self):
+        for path in ("packages/cozy-app/src/worker.ts", "scripts/cozy-app-template/src/app.ts",
+                     "scripts/create-cozy-app.mjs", "scripts/cozy-sync.mjs"):
+            plan = ci.select([path], TEST_FILES)
+            self.assertEqual([j for j in ci.JOBS if plan[j]], ["cozy-apps"])
+            self.assertIn("projects/ping", plan["cozy_app_dirs"])
 
     def test_cozy_app_selection_reads_new_manifest_entries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -617,7 +629,7 @@ class GateTests(unittest.TestCase):
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["workout", "cozy-apps"])
-                self.assertEqual(plan["cozy_app_dirs"], ["projects/ping", "projects/vital"])
+                self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
 
 
 if __name__ == "__main__":

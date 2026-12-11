@@ -82,6 +82,20 @@ def select(paths, test_files):
     for path in paths:
         app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
         cozy_app_dirs.update(app_dirs)
+        if path.startswith(("packages/cozy-app/", "scripts/cozy-app-template/")) or path in {
+            "scripts/cozy-sync.mjs", "scripts/create-cozy-app.mjs", "scripts/test_create_cozy_app.mjs",
+            "projects/commons/backend/cc_mcp/cozy_apps.json",
+        }:
+            cozy_app_dirs.update(cozy_apps)
+            if path.endswith("cozy_apps.json"):
+                mcp_providers = True
+                backend.add("cc_mcp")
+            continue
+        if path.startswith("packages/design-system/cozy-wabi/") or path == "projects/commons/web/src/design/commons-theme.css":
+            for directory in cozy_apps:
+                pkg = Path(__file__).resolve().parents[1] / directory / "package.json"
+                if pkg.exists() and "@cozy/app" in json.loads(pkg.read_text()).get("dependencies", {}):
+                    cozy_app_dirs.add(directory)
         if path.startswith("packages/design-system/cozy-wabi/") and "projects/vital" in cozy_apps:
             cozy_app_dirs.add("projects/vital")
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:

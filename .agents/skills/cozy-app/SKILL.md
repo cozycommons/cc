@@ -7,6 +7,12 @@ description: Design, build, migrate, or review standalone Cozy Apps (Cloudflare 
 
 Read [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md) before designing or wiring a standalone Cozy App, and use [`projects/workout`](../../../projects/workout/README.md) as the reference implementation.
 
+## SDK workflow
+
+For new signed-in user and singleton apps, follow the [SDK guide](../../../docs/apps/SDK.md). Run `npm run cozy:create -- <slug> --scope user` or use `--scope singleton`. Omit the owner for a local project. Keep the generated Worker entry, edit the app definition, frontend and tests, then run the project's `npm run deploy:check` and the local verification harness.
+
+For registration, use the confirmed Commons owner UUID with `--owner` during creation or `--register --owner` afterwards. Declare Remote MCP actions with a description and valid synthetic example. Run `npm run cozy:sync -- <slug>` after changing those actions. Commit the generated catalog and egress updates. The CLI handles the edge and provider wiring described below. Keep bespoke providers and custom Workers for existing apps and unsupported patterns.
+
 ## Placement and sharding
 
 - Prefer a **Cozy App** (`projects/<slug>/`, private Cloudflare Worker + SQLite Durable Object) for new standalone TS/JS + React apps that fit the Workers Free plan (10 ms CPU/req, 3 MiB gzip bundle, 100k req/day) and have an isolated data boundary.

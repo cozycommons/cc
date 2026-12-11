@@ -12,7 +12,7 @@ from fastmcp.server.auth import AccessToken
 import mcp.types as mt
 from key_value.aio.stores.memory import MemoryStore
 
-from cc_mcp.registry import PROVIDERS
+from cc_mcp.registry import APP_PROVIDERS, PROVIDERS
 from cc_mcp.server import EDIT_SCOPE, READ_SCOPE, build_server, create_agent_app
 from trips.ledger import new_group, apply_command
 from tests.test_cc_mcp import settings_environment
@@ -266,6 +266,7 @@ def repayment_args(db, **overrides):
 
 
 EXPECTED_PROJECTS = {
+    *(provider.name for provider in APP_PROVIDERS),
     'arcade', 'trips', 'floor-planner', 'workout', 'vital', 'dice',
     'beli', 'resy', 'partiful', 'espn', 'spotify', 'fantasy', 'crowdset', 'design',
 }
