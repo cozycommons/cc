@@ -268,7 +268,8 @@ def test_release_contract_rejects_unsafe_guard(db, tamper):
 
 
 def test_schema_receipt_and_replay_are_safe(db):
-    assert db.sql("SELECT max(version) FROM public.beli_schema_migrations;").stdout.strip() == "105"
+    expected = (migration_runner.ROOT / "migrations" / "BELI_SCHEMA_CONTRACT_VERSION").read_text().strip()
+    assert db.sql("SELECT max(version) FROM public.beli_schema_migrations;").stdout.strip() == expected
     assert "Applying " not in db.sql(migration_runner.render(["beli"])).stdout
 
 
