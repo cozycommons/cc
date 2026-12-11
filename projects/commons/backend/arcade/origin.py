@@ -9,9 +9,10 @@ import os
 import re
 from urllib.parse import urlsplit
 
-# Everything the frame document loads, plus the trusted compatibility API that
-# its movie calls with a per-launch game capability (never a Commons session).
-PLAYER_PATH = re.compile(r"^/arcade/(frame|frame\.js|frame\.css|(v/[0-9a-f]{64}/)?(compat/api|player/[^/]+|assets/.+))$")
+# Everything the frame document loads, plus the trusted compatibility API and the
+# rooms byte stream, which its movie reaches with a per-launch game capability
+# (never a Commons session).
+PLAYER_PATH = re.compile(r"^/arcade/(frame|frame\.js|frame\.css|rooms/stream|(v/[0-9a-f]{64}/)?(compat/api|player/[^/]+|assets/.+))$")
 
 
 def player_origin(value: str | None = None) -> str | None:

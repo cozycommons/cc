@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from fastapi import APIRouter, Depends, WebSocket
 from starlette.concurrency import run_in_threadpool
 
+from . import wire
 from .store import Store
 
 router = APIRouter()
@@ -123,7 +124,20 @@ class Connection:
                 with suppress(Exception):
                     await self.websocket.close(*item)
                 return
-            await self.websocket.send_text(item)
+            await self.transmit(item)
+
+    async def transmit(self, text: str):
+        await self.websocket.send_text(text)
+
+    def admit_frame(self, text: str) -> str | None:
+        """Apply the per-frame limits shared by both transports."""
+        if len(text.encode()) > self.hub.limits.frame_bytes:
+            self.close(4413, "frame too large")
+            return None
+        if not self.take_token():
+            self.close(4429, "rate limit")
+            return None
+        return text
 
     async def receive_text(self, timeout: float) -> str | None:
         """The next text frame, or None after a disconnect or a protocol close."""
@@ -139,13 +153,7 @@ class Connection:
         if text is None:
             self.close(4400, "text frames only")
             return None
-        if len(text.encode()) > self.hub.limits.frame_bytes:
-            self.close(4413, "frame too large")
-            return None
-        if not self.take_token():
-            self.close(4429, "rate limit")
-            return None
-        return text
+        return self.admit_frame(text)
 
     async def read(self, authenticate):
         limits = self.hub.limits
@@ -196,6 +204,73 @@ class Connection:
             self.hub.detach(self)
         if failed:
             reader.result()  # re-raise so the server logs it, e.g. a failed session lookup
+
+
+class StreamConnection(Connection):
+    """The same protocol over a byte stream, for a Flash Socket behind Ruffle's socketProxy.
+
+    Ruffle delivers each flush as one binary WebSocket message and hands the movie
+    each message as it arrives, so boundaries mean nothing in either direction.
+    Every envelope is a frame: a uint32 big-endian length N, then N bytes of UTF-8
+    JSON. Limits count frames exactly as the text socket counts text messages.
+    """
+
+    def __init__(self, hub: "RoomHub", websocket: WebSocket):
+        super().__init__(hub, websocket)
+        self.buffer = bytearray()
+
+    async def transmit(self, text: str):
+        body = text.encode()
+        await self.websocket.send_bytes(len(body).to_bytes(4, "big") + body)
+
+    def close(self, code: int, reason: str):
+        # AS3 sees a close but never its code, so the last frame says why.
+        if self.closed:
+            return
+        super().close(code, reason)  # empties the outbox and queues the close itself
+        close = self.outbox.get_nowait()
+        self.outbox.put_nowait(json.dumps({"t": "close", "code": code, "reason": reason}, separators=(",", ":")))
+        self.outbox.put_nowait(close)
+
+    async def receive_text(self, timeout: float) -> str | None:
+        """The next complete frame. The timeout covers the whole frame, so a client
+        cannot hold a partial frame open by trickling bytes."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if len(self.buffer) >= 4:
+                size = int.from_bytes(self.buffer[:4], "big")
+                if size == 0 or size > self.hub.limits.frame_bytes:
+                    self.close(4413 if size else 4400, "frame too large" if size else "empty frame")
+                    return None
+                if len(self.buffer) >= 4 + size:
+                    body = bytes(self.buffer[4:4 + size])
+                    del self.buffer[:4 + size]
+                    try:
+                        text = body.decode()
+                    except UnicodeDecodeError:
+                        self.close(4400, "invalid envelope")
+                        return None
+                    return self.admit_frame(text)
+            try:
+                message = await asyncio.wait_for(self.websocket.receive(), max(0.0, deadline - time.monotonic()))
+            except asyncio.TimeoutError:
+                self.close(4408, "idle")
+                return None
+            if message["type"] == "websocket.disconnect":
+                self.closed = self.gone = True
+                return None
+            data = message.get("bytes")
+            if data is None:
+                self.close(4400, "binary frames only")
+                return None
+            self.buffer += data
+            if not self._complete() and not self.take_token():
+                # A message that completes no frame still costs a token, so fragments cannot flood.
+                self.close(4429, "rate limit")
+                return None
+
+    def _complete(self) -> bool:
+        return len(self.buffer) >= 4 and len(self.buffer) >= 4 + int.from_bytes(self.buffer[:4], "big")
 
 
 def parse(text: str | None) -> dict | None:
@@ -296,7 +371,7 @@ class RoomHub:
         # One error for a missing room and a wrong invite, so room ids reveal nothing.
         if not room or not isinstance(invite, str) or not hmac.compare_digest(invite.encode(), room.invite.encode()):
             raise RoomError("not_found")
-        existing = next((m for m in room.members.values() if m.session_id == conn.session["id"]), None)
+        existing = self._seat_for(room, conn.session)
         if conn.member and conn.member is not existing:
             raise RoomError("already_in_room")
         if existing:
@@ -306,6 +381,22 @@ class RoomHub:
             raise RoomError("room_full")
         self._check_user_rooms(conn.session["user_id"])
         self._admit(conn, room, op)
+
+    @staticmethod
+    def _seat_for(room: Room, session: dict) -> Member | None:
+        """The seat this launch, or this player from a reopened page, already holds.
+
+        A reload or a new tab is a new launch session, so a seat is also the user's:
+        first one whose socket dropped (held for the grace period), then, in a full
+        room, one still open, whose older socket was not yet seen to close."""
+        members = list(room.members.values())
+        mine = [m for m in members if m.user_id == session["user_id"]]
+        seat = (next((m for m in members if m.session_id == session["id"]), None)
+                or next((m for m in mine if m.socket is None), None)
+                or (mine[0] if mine and len(members) >= room.capacity else None))
+        if seat:
+            seat.session_id = session["id"]
+        return seat
 
     def _admit(self, conn: Connection, room: Room, op: str | None):
         member = Member(id=secrets.token_urlsafe(6), session_id=conn.session["id"],
@@ -448,16 +539,44 @@ def sessions(websocket: WebSocket) -> Store:
     return Store(websocket.app.state.mcp_supabase)
 
 
-@router.websocket("/rooms/socket")
-async def room_socket(websocket: WebSocket, state=Depends(sessions)):
+def launch_keys(websocket: WebSocket) -> list[bytes]:
+    """The active package's wire key. A movie's hello carries its launch capability
+    encrypted, exactly as it sends it to the game API."""
+    from .routes import local_package  # routes imports this module
+    packages = getattr(websocket.app.state, "arcade_packages", None)
+    bundle = local_package() or (packages.current() if packages else None)
+    return [bundle.manifest["wire_key"].encode()] if bundle else []
+
+
+async def serve(websocket: WebSocket, kind: type[Connection], authenticate):
     hub = getattr(websocket.app.state, "arcade_rooms", None)
     if hub is None:
         await websocket.close(4404)  # before accept: the handshake is refused
         return
     await websocket.accept()
+    await kind(hub, websocket).run(authenticate)
 
+
+@router.websocket("/rooms/socket")
+async def room_socket(websocket: WebSocket, state=Depends(sessions)):
     async def authenticate(token: str):
         # The launch capability, never the Commons bearer, identifies the member.
         return await run_in_threadpool(state.session, token)
 
-    await Connection(hub, websocket).run(authenticate)
+    await serve(websocket, Connection, authenticate)
+
+
+@router.websocket("/rooms/stream")
+async def room_stream(websocket: WebSocket, state=Depends(sessions), keys=Depends(launch_keys)):
+    """Length-prefixed frames for a Flash Socket; the same hub, rooms and limits."""
+    async def authenticate(token: str):
+        session = await run_in_threadpool(state.session, token)
+        for key in keys if session is None else []:
+            try:
+                plain = wire.decrypt(token, key)
+            except (ValueError, UnicodeError):
+                continue
+            session = await run_in_threadpool(state.session, plain)
+        return session
+
+    await serve(websocket, StreamConnection, authenticate)

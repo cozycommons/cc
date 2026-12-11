@@ -1,5 +1,9 @@
-"""Rooms and relay: two clients per room, reliable stream, limits, isolation, resume."""
+"""Rooms and relay: two clients per room, reliable stream, limits, isolation, resume.
+
+The text socket and the framed byte stream for Flash Sockets share one hub.
+"""
 import base64
+import json
 import time
 from contextlib import suppress
 
@@ -8,7 +12,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from arcade.rooms import Limits, RoomHub, room_socket, router, sessions
+from arcade import wire
+from arcade.rooms import Limits, RoomHub, launch_keys, room_socket, router, sessions
+
+KEY = b"test-package-key"
 
 
 class Sessions:
@@ -16,6 +23,8 @@ class Sessions:
     def __init__(self):
         self.rows = {f"token-{name}": {"id": f"launch-{name}", "user_id": f"user-{name}"}
                      for name in ("a", "b", "c", "d")}
+        # The same player from a reopened page: a new launch session, the same user.
+        self.rows["token-b2"] = {"id": "launch-b2", "user_id": "user-b"}
 
     def session(self, token):
         if token == "token-outage":
@@ -35,6 +44,7 @@ def make_client():
         app = FastAPI()
         app.include_router(router, prefix="/arcade")
         app.dependency_overrides[sessions] = Sessions
+        app.dependency_overrides[launch_keys] = lambda: [KEY]
         app.state.arcade_rooms = hub
         client = TestClient(app)
         client.__enter__()  # one event loop for every socket, as in the real server
@@ -230,6 +240,40 @@ def test_reconnect_replays_unacknowledged_messages(make_client):
     assert expect(a, "room.state")["members"][1]["connected"] is True
 
 
+def test_a_reopened_page_reclaims_the_players_seat_within_grace(make_client):
+    client = make_client(RoomHub(Limits(grace_s=5)))
+    a, b, created, joined = pair(client)
+    a.send_json({"t": "room.send", "seq": 1, "data": b64(b"att")})
+    expect(a, "ack")
+    b.close()  # the page closed before acknowledging
+    assert expect(a, "room.state")["members"][1]["connected"] is False
+
+    c = connect(client, "c")  # someone else still finds the room full
+    c.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    assert expect(c, "error")["code"] == "room_full"
+
+    reopened = connect(client, "b2")
+    reopened.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    resumed = expect(reopened, "room.joined")
+    assert resumed["you"] == joined["you"]
+    replay = expect(reopened, "room.message")
+    assert (replay["seq"], replay["data"]) == (1, b64(b"att"))
+    members = expect(a, "room.state")["members"]
+    assert [m["connected"] for m in members] == [True, True] and len(members) == 2
+
+
+def test_a_reopened_page_replaces_a_socket_not_yet_seen_closing(make_client):
+    client = make_client(RoomHub())
+    a, b, created, joined = pair(client)
+    reopened = connect(client, "b2")
+    reopened.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    assert expect(reopened, "room.joined")["you"] == joined["you"]
+    with pytest.raises(WebSocketDisconnect) as closed:
+        while True:
+            b.receive_json()
+    assert closed.value.code == 4409
+
+
 def test_newer_connection_replaces_older(make_client):
     client = make_client(RoomHub())
     a, b, created, _ = pair(client)
@@ -280,3 +324,192 @@ def test_leave_removes_member_and_empty_room(make_client):
     a.send_json({"t": "room.leave"})
     expect(a, "room.left")
     assert hub.rooms == {}
+
+
+# The framed byte stream, as a Flash Socket sees it through Ruffle's socketProxy.
+
+def framed(message) -> bytes:
+    body = (message if isinstance(message, str) else json.dumps(message)).encode()
+    return len(body).to_bytes(4, "big") + body
+
+
+class Stream:
+    """A stream client with the text client's send_json/receive_json, so the helpers above apply."""
+
+    def __init__(self, ws):
+        self.ws = ws
+
+    def send_json(self, message):
+        self.ws.send_bytes(framed(message))
+
+    def send_bytes(self, data: bytes):
+        self.ws.send_bytes(data)
+
+    def receive_json(self):
+        data = self.ws.receive_bytes()
+        assert int.from_bytes(data[:4], "big") == len(data) - 4  # the server sends one frame per message
+        return json.loads(data[4:])
+
+    def close(self):
+        self.ws.close()
+
+
+def open_stream(client):
+    ws = client.websocket_connect("/arcade/rooms/stream")
+    socket = ws.__enter__()
+    client.open_sockets.append(ws)
+    return Stream(socket)
+
+
+def stream(client, name, session=None):
+    socket = open_stream(client)
+    socket.send_json({"t": "hello", "session": session or f"token-{name}"})
+    assert socket.receive_json()["t"] == "hello"
+    return socket
+
+
+def closed_with(socket, code):
+    """The stream names the close in a last frame, since AS3 never sees close codes."""
+    while True:
+        try:
+            message = socket.receive_json()
+        except WebSocketDisconnect as closed:
+            assert closed.code == code
+            return
+        if message["t"] == "close":
+            assert message["code"] == code, message
+            with pytest.raises(WebSocketDisconnect) as closed:
+                socket.receive_json()
+            assert closed.value.code == code
+            return
+        assert message["t"] in {"room.state", "pong"}, message
+
+
+def test_stream_is_refused_while_rooms_are_off(make_client):
+    client = make_client(None)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/arcade/rooms/stream") as socket:
+            socket.receive_bytes()
+
+
+def test_stream_reassembles_split_frames_and_splits_coalesced_ones(make_client):
+    client = make_client(RoomHub())
+    socket = open_stream(client)
+    hello = framed({"t": "hello", "session": "token-a"})
+    for piece in (hello[:2], hello[2:7], hello[7:]):  # length prefix and body both split
+        socket.send_bytes(piece)
+    assert socket.receive_json()["t"] == "hello"
+    socket.send_bytes(framed({"t": "ping"}) + framed({"t": "ping"}) + framed({"t": "ping"})[:3])
+    assert [socket.receive_json()["t"] for _ in range(2)] == ["pong", "pong"]
+    socket.send_bytes(framed({"t": "ping"})[3:])
+    assert socket.receive_json()["t"] == "pong"
+
+
+def test_stream_hello_accepts_the_movies_encrypted_capability(make_client):
+    client = make_client(RoomHub())
+    socket = stream(client, "a", session=wire.encrypt("token-a", KEY))
+    socket.send_json({"t": "room.create"})
+    assert expect(socket, "room.joined")["sent"] == 0
+
+
+@pytest.mark.parametrize("session", ["commons-bearer", wire.encrypt("token-zz", KEY), "x" * 300])
+def test_stream_bad_capability_closes_4401(make_client, session):
+    client = make_client(RoomHub())
+    socket = open_stream(client)
+    socket.send_json({"t": "hello", "session": session})
+    closed_with(socket, 4401)
+
+
+def test_stream_hello_timeout_covers_the_whole_frame(make_client):
+    client = make_client(RoomHub(Limits(hello_s=0.3)))
+    silent = open_stream(client)
+    closed_with(silent, 4408)
+    trickle = open_stream(client)  # bytes keep arriving, but the frame never completes
+    for byte in framed({"t": "hello", "session": "token-a"})[:4]:
+        trickle.send_bytes(bytes([byte]))
+        time.sleep(0.1)
+    closed_with(trickle, 4408)
+
+
+def test_text_and_stream_clients_share_a_room(make_client):
+    client = make_client(RoomHub())
+    a = connect(client, "a")  # the text socket
+    a.send_json({"t": "room.create"})
+    created = expect(a, "room.joined")
+    b = stream(client, "b")
+    b.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    joined = expect(b, "room.joined")
+
+    a.send_json({"t": "room.ready"})
+    b.send_json({"t": "room.ready"})
+    assert expect(a, "room.start") == expect(b, "room.start")
+
+    a.send_json({"t": "room.send", "seq": 1, "data": b64(b"att:2")})
+    expect(a, "ack")
+    assert expect(b, "room.message") == {"t": "room.message", "from": created["you"], "seq": 1, "data": b64(b"att:2")}
+    b.send_json({"t": "ack", "from": created["you"], "seq": 1})
+    b.send_json({"t": "room.send", "seq": 1, "data": b64(b"end")})
+    assert expect(b, "ack")["seq"] == 1
+    assert expect(a, "room.message")["from"] == joined["you"]
+    b.send_json({"t": "room.send", "snapshot": "board", "data": b64(b"well")})
+    assert expect(a, "room.message")["snapshot"] == "board"
+    quiet(a)
+    quiet(b)
+
+
+def test_stream_client_resumes_with_replay(make_client):
+    client = make_client(RoomHub())
+    a = connect(client, "a")
+    a.send_json({"t": "room.create"})
+    created = expect(a, "room.joined")
+    b = stream(client, "b")
+    b.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    joined = expect(b, "room.joined")
+    b.close()
+    while [m["connected"] for m in expect(a, "room.state")["members"]] != [True, False]:
+        pass
+    a.send_json({"t": "room.send", "seq": 1, "data": b64(b"while away")})
+    expect(a, "ack")
+
+    again = stream(client, "b", session=wire.encrypt("token-b", KEY))
+    again.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    assert expect(again, "room.joined")["you"] == joined["you"]
+    assert expect(again, "room.message")["data"] == b64(b"while away")
+
+
+@pytest.mark.parametrize("data, code", [
+    ((9000).to_bytes(4, "big"), 4413),  # refused from the declared length, before the body arrives
+    ((0).to_bytes(4, "big"), 4400),
+    (framed("not json"), 4400),
+    (framed('{"no":"type"}'), 4400),
+    ((3).to_bytes(4, "big") + b"\xff\xfe\xfd", 4400),
+])
+def test_stream_rejects_malformed_frames(make_client, data, code):
+    client = make_client(RoomHub())
+    socket = stream(client, "a")
+    socket.send_bytes(data)
+    closed_with(socket, code)
+
+
+def test_stream_refuses_text_messages(make_client):
+    client = make_client(RoomHub())
+    socket = stream(client, "a")
+    socket.ws.send_text('{"t":"ping"}')
+    closed_with(socket, 4400)
+
+
+def test_stream_limits_match_the_text_socket(make_client):
+    client = make_client(RoomHub(Limits(frame_bytes=64, payload_bytes=8, burst=20, rate_per_s=0.001)))
+    socket = stream(client, "a")
+    socket.send_json({"t": "room.create"})
+    expect(socket, "room.joined")
+    socket.send_json({"t": "room.send", "seq": 1, "data": b64(b"123456789")})
+    assert expect(socket, "error")["code"] == "payload_too_large"
+    socket.send_bytes(framed('{"t":"ping","pad":"' + "x" * 100 + '"}'))
+    closed_with(socket, 4413)
+
+    flood = stream(client, "b")  # one byte at a time: fragments that complete no frame cost tokens too
+    piece = framed({"t": "ping", "pad": "x" * 30})
+    for i in range(len(piece) - 1):
+        flood.send_bytes(piece[i:i + 1])
+    closed_with(flood, 4429)
