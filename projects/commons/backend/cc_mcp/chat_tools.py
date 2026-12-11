@@ -80,6 +80,10 @@ def _chat_error(response: httpx.Response) -> str | None:
     return None
 
 
+class ChatUnavailable(ToolError):
+    """Transport failure or a temporary Board error."""
+
+
 _AsyncClient = httpx.AsyncClient
 
 
@@ -119,7 +123,7 @@ async def chat_request(
                 headers=headers,
             )
     except httpx.HTTPError:
-        raise ToolError("Cozy Chat is temporarily unavailable; inspect effects before retrying a write.") from None
+        raise ChatUnavailable("Cozy Chat is temporarily unavailable; inspect effects before retrying a write.") from None
 
     if response.status_code >= 300:
         fallback = {
@@ -131,7 +135,8 @@ async def chat_request(
             422: "Invalid Cozy Chat parameters.",
             429: "Cozy Chat rate limit reached; wait before retrying.",
         }
-        raise ToolError(_chat_error(response) or fallback.get(response.status_code, "Cozy Chat request failed."))
+        error = ChatUnavailable if response.status_code == 429 or response.status_code >= 500 else ToolError
+        raise error(_chat_error(response) or fallback.get(response.status_code, "Cozy Chat request failed."))
 
     try:
         return response.json()
