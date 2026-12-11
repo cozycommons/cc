@@ -215,6 +215,27 @@ function bindBattlePractice(player) {
   });
 }
 
+// Live rooms: the movie's flash.net.Socket to the launch's rooms address becomes a
+// binary WebSocket to this origin's byte stream. Ruffle does this itself, no eval.
+function roomsProxy(rooms) {
+  if (!rooms) return [];
+  const stream = new URL('/arcade/rooms/stream', location.href);
+  stream.protocol = stream.protocol === 'https:' ? 'wss:' : 'ws:';
+  return [{host: rooms.host, port: rooms.port, proxyUrl: stream.href}];
+}
+
+// Flashvars for the movie's rooms (blocks-and-friends docs/ROOMS.md). A challenge link
+// reopens this cabinet on the Commons page with the join code in `room`.
+function roomsVars(rooms) {
+  if (!rooms) return {};
+  const text = value => typeof value === 'string' && value !== '';
+  return {roomsHost: rooms.host, roomsPort: String(rooms.port),
+    ...(text(rooms.room) ? {room: rooms.room} : {}),
+    ...(text(rooms.game) ? {roomsLink: commons + '/arcade?game=' + encodeURIComponent(rooms.game) + '&room={code}'} : {}),
+    ...(text(rooms.name) ? {playerName: rooms.name} : {}),
+    ...(text(rooms.avatar) ? {playerAvatar: rooms.avatar} : {})};
+}
+
 addEventListener('message', async event => {
   if (event.source !== parent || event.origin === 'null' || started || event.data?.type !== 'arcade-launch') return;
   if (!parents.includes(event.origin)) return;
@@ -261,11 +282,13 @@ addEventListener('message', async event => {
     // access and full networking) and no URL navigation. URLLoader, sockets and
     // loads stay available, fenced by this frame's connect-src.
     const trusted = launch.trusted === true;
+    const rooms = launch.rooms && typeof launch.rooms.host === 'string' && Number.isInteger(launch.rooms.port)
+      ? launch.rooms : null;
     player.config = {publicPath: base + '/player/', autoplay: 'on', splashScreen: false,
       contextMenu: 'off', openUrlMode: 'deny', urlRewriteRules: rules,
       ...(!shelled && launch.frame_rate ? {frameRate: launch.frame_rate} : {}),
       allowScriptAccess: trusted, allowNetworking: trusted ? 'all' : 'internal',
-      unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0};
+      unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0, socketProxy: roomsProxy(rooms)};
     // Names are imported from the legacy page into the private package.
     for (const [name, kind] of trusted ? Object.entries(launch.callbacks) : []) {
       window[name] = () => {
@@ -280,6 +303,7 @@ addEventListener('message', async event => {
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
       parameters: {...(shelled ? {startMode: launch.shell_mode} : {}),
+        ...roomsVars(rooms),
         sessionId: launch.session, sessionToken: '', loginId: '1',
         startParam: 'play', isForceLogin: 'true', isDemo: '', ip: '', externalId: launch.session,
         channelId: '0', timestamp: '0', numGamesToPlayAd: '0', isPrerollEnabled: 'false',

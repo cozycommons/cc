@@ -459,7 +459,11 @@ and room messages never carry user ids. A wrong or expired capability closes
 with 4401. The server replies `{"t": "hello", "limits": {...}}`.
 
 Room membership belongs to the launch session, not the socket. A new socket
-with the same capability that joins the same room resumes the membership.
+with the same capability that joins the same room resumes the membership. A
+reloaded or reopened page is a new launch session for the same user, so a join
+also takes back that user's seat: one whose socket dropped and is held for the
+grace period, or, in a full room, one whose older socket has not yet been seen
+to close (it gets 4409, as any replaced socket does).
 
 ### Envelope
 
@@ -517,9 +521,9 @@ full and every member is ready and connected.
 
 | Limit | Value | When exceeded |
 | --- | --- | --- |
-| Frame | 8 KiB text, no binary frames | Close 4413 / 4400 |
+| Frame | 8 KiB of JSON: a text message, or a stream frame's body | Close 4413 / 4400 |
 | Payload | 4 KiB decoded | `payload_too_large` |
-| Rate | 60 frames/s, burst 120, per socket | Close 4429 |
+| Rate | 60 frames/s, burst 120, per socket (on the stream, a message that completes no frame also costs one) | Close 4429 |
 | Idle | 120 s without a frame (send `ping` every 30 s) | Close 4408 |
 | Outgoing queue | 256 frames | Close 4503; messages stay pending for resume |
 | Unacknowledged messages | 1024 per recipient | The recipient leaves the room (4503) |
@@ -542,16 +546,56 @@ The repository's ingress (`infra/api-egress/nginx.conf`) already forwards
 locked `uvicorn[standard]` includes WebSocket support. Not verified here: the
 Coolify proxy and the public CDN path to the API domain in production. Both
 usually pass WebSockets but may close idle connections, which the 30-second
-`ping` covers. The frame does not open sockets yet. Without
-`ARCADE_PLAYER_ORIGIN`, its `connect-src 'self'` covers a same-origin `wss:`
-connection. With a player origin configured, the socket answers only on the API
-host (the player-origin path policy is unchanged), so a frame-side bridge must
-either connect from the Commons page or have the socket path added to that
-policy deliberately.
+`ping` covers. The text socket answers only on the API host. The byte stream
+below is the movie's path and also answers on the player origin.
 
-Bridges are separate work. The first is a small client in our own built games;
-unmodified games would later reach a relay channel through Ruffle's socket
-proxy.
+### Byte stream for Flash Sockets
+
+A movie reaches rooms with an ordinary `flash.net.Socket`. Ruffle's
+`socketProxy` turns that socket into a binary WebSocket, with no page script
+and no eval, to `/arcade/rooms/stream` on the frame's own origin. The stream
+speaks the envelope above on the same `RoomHub`, with the same rooms and
+limits, so a stream client and a text client can share a room.
+
+- **Address.** While rooms are on, a signed-in launch carries
+  `rooms: {host: "arcade-rooms.invalid", port: 443}`. The frame passes it to the
+  movie as the flashvars `roomsHost` and `roomsPort`, and maps exactly that
+  pair to `ws(s)://<frame origin>/arcade/rooms/stream`. The name never
+  resolves. Guest launches get no rooms.
+- **Who and where.** The launch's `rooms` also carries what the movie shows
+  the other member before a match, since the relay carries no names: `name`
+  (the Commons display name, omitted when there is none) and `avatar` (the
+  player's Arcade tile). It carries `game`, the cabinet id, so a host can share
+  a challenge link, and `room` when the launch asked for one. The frame passes
+  them as the flashvars `playerName`, `playerAvatar`, `roomsLink`
+  (`<Commons origin>/arcade?game=<game>&room={code}`; the movie fills in
+  `{code}`) and `room`. Opening such a link selects that cabinet, and Play
+  sends `{game, room}` to `POST /arcade/sessions`. A join code is
+  `<room id>.<invite>` in URL-safe characters. The page drops a malformed one,
+  the API rejects it, and the code is used once.
+- **Framing.** Every envelope is a uint32 big-endian length N, then N bytes of
+  UTF-8 JSON, in both directions. Ruffle sends each `flush()` as one binary
+  message and hands the movie each received message as it arrives, so frames
+  split and coalesce freely. The server reassembles them and sends one frame
+  per message. Text messages close the stream with 4400, and Ruffle drops any
+  text message it receives.
+- **Hello.** The first frame is `hello` within 5 seconds, measured to the end
+  of the frame. `session` is either the launch capability or the encrypted
+  form the movie already holds as its `sessionId` flashvar, decrypted with the
+  active package's wire key.
+- **Closing.** AS3 sees that a socket closed, never the code. The stream's last
+  frame is `{"t": "close", "code", "reason"}` with the same codes as the text
+  socket. `Event.CONNECT` fires before the WebSocket handshake completes, so a
+  refused handshake (rooms off) or a blocked `connect-src` looks like CONNECT
+  then CLOSE. The server's `hello` reply is the real sign of a connection.
+- **Frame policy.** While rooms are on, the frame's `connect-src` names the
+  stream explicitly next to `'self'`, and the player origin's path policy
+  includes `/arcade/rooms/stream`.
+
+The API's WebSocket path runs with `TCP_NODELAY` set. Under uvicorn's defaults
+(uvloop and `websockets`), the accepted socket reports `TCP_NODELAY=1`, and a
+reply written as two back-to-back sends returned in 0.25 ms median on loopback.
+The proxies in front of the API keep their own settings.
 
 ## Verification and remaining work
 
@@ -592,6 +636,6 @@ on version B, version A was published and activated; the game kept loading from
 and calling B and saved its run. Opponent-level selection remains
 unimplemented; live Battle between players is bead arcade-1nv.9.
 
-Rooms and relay tests (`projects/commons/backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement and resume replay are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`.
+Rooms and relay tests (`projects/commons/backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement, resume replay and a reopened page reclaiming its seat are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`. The stream tests cover frames split across messages and several frames in one, the hello deadline against trickled bytes, bad and encrypted capabilities, a room shared by a text and a stream client, resume, malformed frames and the shared limits.
 
 Restart verification: a local Chromium run played the original Sprint movie to top-out, observed the server acknowledgement, focused Play again, restarted with Enter and loaded a new player session. This flow used synthetic authentication and an in-memory run store; database persistence is covered separately. The existing blocked blob-worker warning and two console 404 messages remain. No CSP permission was added.
