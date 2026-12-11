@@ -4,5 +4,10 @@
   "devDependencies": {
     "oxlint": "1.96.0",
     "supabase": "2.109.1"
+  },
+  "scripts": {
+    "cozy:create": "node scripts/create-cozy-app.mjs",
+    "cozy:sync": "node scripts/cozy-sync.mjs",
+    "cozy:test": "node --test scripts/test_create_cozy_app.mjs packages/cozy-app/tests/*.test.mjs"
   }
 }

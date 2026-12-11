@@ -1,0 +1,36 @@
+@layer ui-sdk;
+@import "../../commons/web/src/design/commons-theme.css";
+
+body {
+  margin: 0;
+  padding: 2rem 1rem;
+  background: var(--background);
+  color: var(--foreground);
+  font: 1rem/1.55 "Trebuchet MS", sans-serif;
+}
+
+main {
+  max-width: 22rem;
+  margin: 8vh auto;
+  padding: clamp(1.25rem, 5vw, 2rem);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+h1 { margin: 0; font: 2rem/1.18 Georgia, serif; }
+output { display: block; margin: 1.5rem 0; font: 3rem/1.1 Georgia, serif; }
+button {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border: 0;
+  border-radius: var(--radius);
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  font: inherit;
+  cursor: pointer;
+}
+button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+button:is(:disabled, [data-pending]) { opacity: 0.65; cursor: wait; }
+[role="alert"] { color: var(--destructive); }

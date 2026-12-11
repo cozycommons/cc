@@ -120,6 +120,13 @@ def check_npm():
         for path, package in data['packages'].items():
             if not path or package.get('link'):
                 continue
+            if path == '../../packages/cozy-app' and re.fullmatch(r'projects/[a-z][a-z0-9-]*/package-lock.json', lock):
+                sdk = json.loads((ROOT / 'packages/cozy-app/package.json').read_text())
+                link = data['packages'].get('node_modules/@cozy/app')
+                if (package == {'name': '@cozy/app', 'version': sdk['version']}
+                        and link == {'resolved': path, 'link': True}):
+                    continue
+                raise ValueError(f'{lock}: invalid local Cozy SDK link')
             name = package.get('name') or path.rsplit('node_modules/', 1)[-1]
             version = package['version']
             resolved = package.get('resolved', '')

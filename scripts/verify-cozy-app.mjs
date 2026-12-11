@@ -79,7 +79,18 @@ export function parseArgs(args) {
 
 export async function loadAppManifest(slug, root = repoRoot) {
   const manifest = JSON.parse(await readFile(path.join(root, 'infra/apps/edge/apps.json'), 'utf8'));
-  const app = manifest.apps.find((entry) => entry.slug === slug);
+  let app = manifest.apps.find((entry) => entry.slug === slug);
+  if (!app && appSlug.test(slug)) {
+    const project = path.join(root, 'projects', slug);
+    const file = path.join(project, 'package.json');
+    const source = await readFile(file, 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    const pkg = source && JSON.parse(source);
+    if (pkg?.name === slug && pkg.dependencies?.['@cozy/app'] === 'file:../../packages/cozy-app') {
+      app = { slug, project_dir: 'projects/' + slug, visibility: 'private' };
+    }
+  }
   if (!app) throw new Error(`Unknown Cozy App "${slug}"`);
   if (!['public', 'private'].includes(app.visibility) || typeof app.project_dir !== 'string') {
     throw new Error(`Invalid manifest entry for "${slug}"`);

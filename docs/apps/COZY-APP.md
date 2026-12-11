@@ -1,5 +1,7 @@
 # Cozy Apps Architecture
 
+For a new signed-in personal or singleton app, start with the [Cozy App SDK](SDK.md). The CLI scaffolds the Worker, typed client, tests and optional Remote MCP registration.
+
 **Cozy Apps** are standalone Cozy Commons apps that run as private TypeScript Cloudflare Workers with Workers Static Assets (Vite + React) and SQLite Durable Objects (DOs) behind the shared edge ingress Worker ([`infra/apps/edge`](../../infra/apps/edge/README.md)).
 
 [`projects/workout`](../../projects/workout/README.md) (`https://workout.cozycommons.dev`) is the live reference Cozy App.

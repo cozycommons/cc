@@ -1,5 +1,7 @@
 # Cozy Commons Apps
 
+For a new signed-in personal or singleton app, start with the [Cozy App SDK](SDK.md). The CLI scaffolds the Worker, typed client, tests and optional Remote MCP registration.
+
 [apps.cozycommons.dev](https://apps.cozycommons.dev) is the app directory and
 sign-in portal. It keeps app memberships, route visibility, and maintenance
 settings in SQLite. The Apps edge Worker checks those settings before sending

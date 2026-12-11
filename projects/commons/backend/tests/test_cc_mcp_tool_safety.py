@@ -16,6 +16,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
 
+from cc_mcp.cozy_apps import CATALOG, tool_name
 from cc_mcp.registry import PROVIDERS
 from cc_mcp.server import COMMONS, EDIT_SCOPE, LEVEL_SCOPE, READ_SCOPE, build_server
 from tests import beli_fakes, espn_fakes, partiful_fakes, resy_fakes
@@ -135,7 +136,28 @@ def chat_foreign(_db, monkeypatch):
     }
 
 
+def app_fixture(app, actions):
+    examples = {tool_name(app, action): spec["example"] for action, spec in actions.items()}
+
+    def denied(db, monkeypatch):
+        import httpx
+        from cc_mcp import cozy_apps
+
+        def reject(request):
+            assert request.headers["authorization"] == "Bearer synthetic"
+            assert request.url.host == f"{app}.cozycommons.dev"
+            return httpx.Response(403)
+
+        make_client = cozy_apps._make_client
+        monkeypatch.setenv("APPS_MANAGER_CALLER_SECRET", "fixture" * 8)
+        monkeypatch.setattr(cozy_apps, "_make_client", lambda: make_client(transport=httpx.MockTransport(reject)))
+        return examples
+
+    return Fixture(args=lambda db: examples, foreign=denied, foreign_error="do not have access")
+
+
 FIXTURES = {
+    **{app: app_fixture(app, actions) for app, actions in CATALOG.items()},
     'vital': Fixture(
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
         no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),

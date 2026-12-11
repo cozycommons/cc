@@ -14,7 +14,7 @@ node scripts/verify-cozy-app.mjs workout --role contributor --viewport 390x844
 node scripts/verify-cozy-app.mjs workout --state seeded --interactive
 ```
 
-Empty is the default. Private apps default to a synthetic member and public apps default to anonymous access. Use `--role member|owner|contributor|public` to exercise permissions. Use `--skip-build` only when the built assets already match the edits. Evidence defaults to `.cozy-verification/<UTC timestamp>/<slug>/`; `--out <dir>` overrides it.
+Unregistered SDK starters can run locally as private apps with synthetic members. Empty is the default. Private apps default to a synthetic member and public apps default to anonymous access. Use `--role member|owner|contributor|public` to exercise permissions. Use `--skip-build` only when the built assets already match the edits. Evidence defaults to `.cozy-verification/<UTC timestamp>/<slug>/`; `--out <dir>` overrides it.
 
 ## Review and repeat
 

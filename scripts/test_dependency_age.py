@@ -33,6 +33,23 @@ class CooldownTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'at least 7 days'):
             age.check_python(path)
 
+    def test_only_exact_cozy_sdk_local_link_is_accepted(self):
+        sdk = self.root / 'packages/cozy-app/package.json'
+        sdk.parent.mkdir(parents=True)
+        sdk.write_text('{"version":"0.1.0"}')
+        lock = self.root / 'projects/books/package-lock.json'
+        lock.parent.mkdir(parents=True)
+        path = '../../packages/cozy-app'
+        packages = {path: {'name': '@cozy/app', 'version': '0.1.0'},
+                    'node_modules/@cozy/app': {'link': True, 'resolved': path}}
+        self.stack.enter_context(patch.object(age.subprocess, 'check_output', return_value='projects/books/package-lock.json\n'))
+        lock.write_text(json.dumps({'lockfileVersion': 3, 'packages': packages}))
+        age.check_npm()
+        packages[path]['resolved'] = 'file:other'
+        lock.write_text(json.dumps({'lockfileVersion': 3, 'packages': packages}))
+        with self.assertRaisesRegex(ValueError, 'invalid local Cozy SDK link'):
+            age.check_npm()
+
     def test_npm_registry_time_and_explicit_exception(self):
         (self.root / 'package-lock.json').write_text(json.dumps({
             'lockfileVersion': 3, 'packages': {'': {}, 'node_modules/example': {'version': '1.0.0', 'resolved': 'https://registry.npmjs.org/example/-/example-1.0.0.tgz', 'integrity': 'sha512-test'}}}))

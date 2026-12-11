@@ -390,7 +390,11 @@ jobs:
           project_dirs=$(python3 -c 'import json, os; print(*json.loads(os.environ["COZY_APP_DIRS"]), sep="\n")')
           while IFS= read -r project_dir; do
             (cd -- "$project_dir" && npm ci --ignore-scripts && npm run deploy:check && env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID npx wrangler deploy --dry-run)
+            node scripts/cozy-sync.mjs "${project_dir#projects/}" --check
           done <<< "$project_dirs"
+      - name: Test Cozy App SDK and scaffold
+        if: contains(fromJSON(needs.changes.outputs.cozy-app-dirs), 'projects/ping')
+        run: npm run cozy:test
 
   app-edge:
     needs: changes
