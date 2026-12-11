@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { sqliteObject } from "@cozy/app/worker";
 import { FEED_UNAVAILABLE_DETAIL, fetchLiveCount, formatNewYorkTimestamp, typicalForDate } from "./feed";
 import week from "./week.json";
 
@@ -23,24 +23,21 @@ function headcount(people: number, date: Date) {
 }
 
 export function createVitalAppDO(fetchCount: (env: Cloudflare.Env) => Promise<number> = () => fetchLiveCount()) {
-  return class VitalAppDO extends DurableObject {
+  return class VitalAppDO extends sqliteObject({
+    schema: `
+      CREATE TABLE IF NOT EXISTS live_cache (
+        gym_id TEXT PRIMARY KEY, people INTEGER, fetched_at TEXT, retry_after TEXT
+      );
+      CREATE TABLE IF NOT EXISTS samples (
+        gym_id TEXT NOT NULL, recorded_at TEXT NOT NULL, people INTEGER NOT NULL,
+        PRIMARY KEY (gym_id, recorded_at)
+      );
+    `,
+  }) {
     private inFlight: Promise<ReturnType<typeof headcount> | null> | undefined;
 
-    constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
-      super(ctx, env);
-      ctx.storage.sql.exec(`
-        CREATE TABLE IF NOT EXISTS live_cache (
-          gym_id TEXT PRIMARY KEY, people INTEGER, fetched_at TEXT, retry_after TEXT
-        );
-        CREATE TABLE IF NOT EXISTS samples (
-          gym_id TEXT NOT NULL, recorded_at TEXT NOT NULL, people INTEGER NOT NULL,
-          PRIMARY KEY (gym_id, recorded_at)
-        );
-      `);
-    }
-
     async fetch() {
-      const cache = this.ctx.storage.sql.exec<LiveCache>(
+      const cache = this.db.query<LiveCache>(
         "SELECT people, fetched_at, retry_after FROM live_cache WHERE gym_id = ?", DEFAULT_GYM_ID,
       ).toArray()[0];
       const now = Date.now();
@@ -57,12 +54,11 @@ export function createVitalAppDO(fetchCount: (env: Cloudflare.Env) => Promise<nu
     }
 
     private async refresh() {
-      const { sql } = this.ctx.storage;
       let people;
       try {
         people = await fetchCount(this.env);
       } catch {
-        sql.exec(`
+        this.db.query(`
           INSERT INTO live_cache (gym_id, retry_after) VALUES (?, ?)
           ON CONFLICT (gym_id) DO UPDATE SET people = NULL, fetched_at = NULL, retry_after = excluded.retry_after
         `, DEFAULT_GYM_ID, new Date(Date.now() + ERROR_COOLDOWN_MS).toISOString());
@@ -72,14 +68,14 @@ export function createVitalAppDO(fetchCount: (env: Cloudflare.Env) => Promise<nu
       const fetchedDate = new Date();
       const fetchedAt = fetchedDate.toISOString();
       const cutoff = new Date(fetchedDate.getTime() - SAMPLE_RETENTION_DAYS * 86_400_000).toISOString();
-      this.ctx.storage.transactionSync(() => {
-        sql.exec(`
+      this.db.transaction(() => {
+        this.db.query(`
           INSERT INTO live_cache (gym_id, people, fetched_at) VALUES (?, ?, ?)
           ON CONFLICT (gym_id) DO UPDATE SET people = excluded.people, fetched_at = excluded.fetched_at, retry_after = NULL
         `, DEFAULT_GYM_ID, people, fetchedAt);
-        sql.exec("INSERT OR REPLACE INTO samples (gym_id, recorded_at, people) VALUES (?, ?, ?)",
+        this.db.query("INSERT OR REPLACE INTO samples (gym_id, recorded_at, people) VALUES (?, ?, ?)",
           DEFAULT_GYM_ID, fetchedAt, people);
-        sql.exec(`
+        this.db.query(`
           DELETE FROM samples WHERE gym_id = ? AND recorded_at IN (
             SELECT recorded_at FROM samples WHERE gym_id = ? AND recorded_at < ? ORDER BY recorded_at ASC LIMIT ?
           )

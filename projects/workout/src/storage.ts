@@ -42,7 +42,7 @@ function importRow(value: unknown): WorkoutRow | undefined {
 
 export interface WorkoutStorage {
   query<T extends Record<string, string | number | null>>(statement: string, ...bindings: (string | number | null)[]): T[];
-  transaction<T>(callback: () => T): T;
+  transaction<T>(callback: () => T extends PromiseLike<unknown> ? never : T): T;
 }
 
 export function json(data: unknown, status = 200) {

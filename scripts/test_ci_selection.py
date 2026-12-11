@@ -130,7 +130,8 @@ class SelectionTests(unittest.TestCase):
         for path in ("packages/cozy-app/src/worker.ts", "scripts/cozy-app-template/src/app.ts",
                      "scripts/create-cozy-app.mjs", "scripts/cozy-sync.mjs"):
             plan = ci.select([path], TEST_FILES)
-            self.assertEqual([j for j in ci.JOBS if plan[j]], ["cozy-apps"])
+            jobs = ["workout", "cozy-apps"] if path.startswith("packages/cozy-app/") else ["cozy-apps"]
+            self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
             self.assertIn("projects/ping", plan["cozy_app_dirs"])
 
     def test_cozy_app_selection_reads_new_manifest_entries(self):

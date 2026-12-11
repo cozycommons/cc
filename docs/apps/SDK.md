@@ -52,7 +52,7 @@ const book = await api.addBook({ title: 'Dune' })
 - The client posts JSON to `/api/actions/addBook`. Return JSON data. Convert cursors with `.one()` or `.toArray()`. HTTP errors become `ActionError` with a numeric `status`. Requests over 1 MiB return 413.
 - The private Worker trusts identity supplied by the Apps edge. Keep direct URLs disabled. `GET /health` checks liveness and `GET /api/books/health` returns the authenticated user ID and role. All actions require a valid identity. Add `roles: ['owner', 'contributor']` to an action to restrict it to those roles, for both browser and Remote MCP calls.
 - Each handler receives `user` (id and role), `caller` (browser or mcp), `db`, and the underlying Durable Object `state`. Use bound SQL parameters and `db.transaction(() => ...)` for grouped synchronous writes. An entire async handler has no implicit rollback.
-- Keep the initial schema stable once used. Append ordered SQL strings to `migrations`. Each database applies pending statements in a transaction on activation. Editing or removing recorded SQL, including whitespace, fails closed. Keep `_cozy_migrations` reserved.
+- Keep the initial schema stable once used. Append ordered SQL strings to `migrations`. Each database applies pending statements in a transaction on activation. Editing or removing recorded SQL, including whitespace, fails closed. Keep the Durable Object KV key `_cozy_migrations` reserved. This keeps the migration ledger outside app SQL, including Workout’s direct SQL tools.
 - The generated `src/worker.ts` exports the Worker and `AppDO`. Keep the `APP` and `ASSETS` bindings. Add custom routes around the Worker entry point when necessary and enforce access on each custom route.
 
 ## Register and expose tools
@@ -81,3 +81,12 @@ Enable the project by slug on Commons MCP. Tool names use the slug with hyphens 
 The starter test uses `startApp()` from `@cozy/app/testing` with the app's esbuild and Miniflare installations. Use `await runtime.action('addBook', { title: 'Dune' }, user)` for a Fetch response. Pass a synthetic `{ id, role }`, omit the user for the default member, or pass `null` for anonymous. Use `runtime.request(path, init, user)` for raw HTTP and always call `await runtime.close()`.
 
 To test the SDK itself, run `npm --prefix projects/ping ci --ignore-scripts` then `npm run cozy:test` from the repository root. This exercises the real SQLite runtime and builds a temporary registered starter.
+
+## Keep an existing HTTP API
+
+Ping, VITAL and Workout use the SDK with their existing URLs and object classes. Their package files declare `"cozy": { "api": "http" }` so catalog generation skips their custom APIs. VITAL and Workout retain their existing Remote MCP providers.
+
+- Extend `sqliteObject<Env>({ schema, migrations })` from `@cozy/app/worker` for the same database, transaction and migration helpers used by actions. When adopting an existing schema, make the first migration safe to run on populated data.
+- Use `publicRoutes` from `@cozy/app/http` only for intentionally public handlers. Ping and VITAL share the singleton lookup and return assets for non-API paths. These handlers do not enforce roles.
+- For a private custom API, check the edge identity with `userId`, apply app-specific checks, then call `userObject(namespace, id)`. Workout additionally checks the active browser account, gates direct SQL and handles token-protected imports separately.
+- Keep the original Durable Object class export, binding, namespace and object key. Changing any of these can disconnect existing data.

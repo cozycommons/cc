@@ -79,3 +79,9 @@ the proxy image. On release, check portal health, Google sign-in, host-bound
 Workout sign-in, and Workout tools through the Commons connector. Confirm
 Workout's app hostname still routes through Cloudflare and that existing
 registry memberships and routes are present.
+
+## Directory reconciliation
+
+On startup the manager reconciles the complete bundled manifest in one SQLite transaction. Previously managed edge apps missing from that manifest are archived. Their records, membership and routes stay in the registry with an `archived_at` timestamp, excluded from active lookups. A later valid declaration restores the record after the same ownership checks. Archiving leaves Worker storage and backups intact. The legacy entries `jason-health`, `shell-eval` and `one-more` are also retired. Other independently registered entries are preserved.
+
+Signed-in users see their memberships and public edge apps. Public discovery exposes only public routes. The hosted dashboard checks a session-specific revision when the tab regains focus and every 90 seconds while visible. It keeps open management forms and unsaved edits in place. Refresh manually after editing to see other changes.

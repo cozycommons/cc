@@ -44,9 +44,9 @@ async function sync(slug, check) {
   }
   const folder = entry.project_dir
   const pkg = JSON.parse(await read(folder + '/package.json'))
-  if (!pkg.dependencies?.['@cozy/app']) {
+  if (!pkg.dependencies?.['@cozy/app'] || pkg.cozy?.api === 'http') {
     if (check) return
-    throw new Error('Expected an SDK app')
+    throw new Error('Expected an SDK app with generated actions')
   }
 
   const { default: app } = await import(pathToFileURL(resolve(folder, 'src/app.ts')))

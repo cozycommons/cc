@@ -93,14 +93,19 @@ class Store:
                 self.db.rollback()
                 raise
 
-    def all(self):
+    def all(self, *, include_archived=False):
         with self.lock:
-            return [json.loads(row[0]) for row in self.db.execute("SELECT body FROM apps ORDER BY name")]
+            records = (json.loads(row[0]) for row in self.db.execute("SELECT body FROM apps ORDER BY name"))
+            return [record for record in records if include_archived or "archived_at" not in record]
 
-    def get(self, name):
+    def get(self, name, *, include_archived=False):
         with self.lock:
             row = self.db.execute("SELECT body FROM apps WHERE name = ?", (name,)).fetchone()
-            return json.loads(row[0]) if row else None
+            if row:
+                record = json.loads(row[0])
+                if include_archived or "archived_at" not in record:
+                    return record
+            return None
 
     def put(self, record):
         self.put_apps((record,))

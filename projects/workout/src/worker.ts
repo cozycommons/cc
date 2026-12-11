@@ -1,4 +1,4 @@
-import { DurableObject } from 'cloudflare:workers';
+import { sqliteObject } from '@cozy/app/worker';
 import { WorkoutApp } from './app';
 import { directSqlExecutor } from './direct-sql';
 import { route } from './routing';
@@ -10,19 +10,20 @@ interface Env {
   MIGRATION_TOKEN?: string;
 }
 
-export class WorkoutAppDO extends DurableObject<Env> {
+export class WorkoutAppDO extends sqliteObject<Env>({
+  schema: workoutSchema,
+  migrations: workoutIndexes,
+}) {
   private readonly app: WorkoutApp;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const storage = this.ctx.storage;
-    storage.sql.exec(workoutSchema);
-    for (const index of workoutIndexes) storage.sql.exec(index);
+    const db = this.db;
     this.app = new WorkoutApp({
       query<T extends Record<string, string | number | null>>(sql: string, ...bindings: (string | number | null)[]) {
-        return storage.sql.exec<T>(sql, ...bindings).toArray();
+        return db.query<T>(sql, ...bindings).toArray();
       },
-      transaction: callback => storage.transactionSync(callback),
+      transaction: db.transaction,
     }, env.MIGRATION_TOKEN, Date.now, directSqlExecutor(ctx));
   }
 
