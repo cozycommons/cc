@@ -3,6 +3,7 @@ import {Link, useSearchParams} from 'react-router-dom';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
 import Controls from './Controls';
+import CoopDrawer from './CoopDrawer';
 import ModeLobby from './ModeLobby';
 import RunHistory from './RunHistory';
 import TouchControls from './TouchControls';
@@ -39,6 +40,8 @@ export default function Arcade() {
   const [launch, setLaunch] = useState(null);
   const [saved, setSaved] = useState(false);
   const [bundle, setBundle] = useState(null);
+  const [coopRoom, setCoopRoom] = useState(null);
+  const [creatingCoop, setCreatingCoop] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [finished, setFinished] = useState(false);
   const [launching, setLaunching] = useState(false);
@@ -84,6 +87,9 @@ export default function Arcade() {
   const frameOrigin = new URL(frameSource, location.href).origin;
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = bundle?.games?.some(entry => entry.id === game && entry.shell);
+  const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm';
+  const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || classicSelection;
+  const coopSupported = Boolean(launch?.coop || current?.coop);
   const historyPath = shell || shellSelection ? 'runs' : 'runs?game=' + game;
 
   useEffect(() => {
@@ -171,6 +177,8 @@ export default function Arcade() {
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
   }, [session?.user.id, game, historyPath]);
+  const recipes = Array.isArray(bundle?.recipes) ? bundle.recipes : [];
+  const coopRooms = Array.isArray(bundle?.coop_rooms) ? bundle.coop_rooms : [];
   // Replace the listener in the same commit as the iframe and its origin.
   React.useLayoutEffect(() => {
     if (!launch) return;
@@ -280,21 +288,26 @@ export default function Arcade() {
     panelButton.current = event.currentTarget;
     setPanel(open => open === name ? null : name);
   }
-  async function play() {
+  async function play(options = {}) {
     if (launchPending.current) return;
     launchPending.current = true; setLaunching(true);
     setError(''); setSaved(false);
     const launchOwner = owner.current;
     const launchRoute = routeVersion.current;
     const stillHere = () => owner.current === launchOwner && routeVersion.current === launchRoute;
+    const targetGame = options?.game || game;
+    const targetVersion = options?.version || null;
     try {
-      if (!ephemeral && !shellSelection) {
+      if (!ephemeral && !shellSelection && !classicSelection && !targetVersion) {
         const profile = await request('profile', 'PUT', settings);
         if (!stillHere()) return;
         setSettings(profile);
       }
       const room = !ephemeral && /^[\w-]{1,64}\.[\w-]{1,64}$/.test(joinRoom || '') ? joinRoom : null;
-      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', room ? {game, room} : {game});
+      const payload = {game: targetGame};
+      if (room) payload.room = room;
+      if (targetVersion && !ephemeral) payload.version = targetVersion;
+      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload);
       if (!stillHere()) return;
       // The code is used once: Play again starts without it.
       if (joinRoom) setSearch(previous => {
@@ -303,9 +316,22 @@ export default function Arcade() {
         return kept;
       }, {replace: true});
       setCoachHint(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
+      setCoopRoom(null);
       setInputReady(false); setLaunch(next); setFinished(false);
     } catch (err) {if (stillHere()) setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
+  }
+  async function openCoopRoom() {
+    if (creatingCoop) return;
+    setCreatingCoop(true); setError('');
+    try {
+      const created = await request('coop/rooms', 'POST', {game_id: launch?.game || game});
+      setCoopRoom(created);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCreatingCoop(false);
+    }
   }
   async function save() {
     setError('');
@@ -368,7 +394,7 @@ export default function Arcade() {
       <a className="arcade-home" href="/">Cozy Commons</a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}>Cozy Arcade</Link></h1>
       {launch && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
-      {!shell && !unranked && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
+      {!shell && !unranked && !classicSelection && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
       {session ? <a className="arcade-account" href="/account">
         {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
         Your profile
@@ -378,10 +404,12 @@ export default function Arcade() {
     {session === undefined || (guest ? !bundle && !error : !settings && !error) ?
       <p className="arcade-loading" role="status">Opening Arcade…</p> :
       (guest || settings) && <>
-        {!launch ? <><ModeLobby games={modes} featured={featured} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}>
+        {!launch ? <><ModeLobby games={modes} featured={featured} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
+          recipes={recipes} coopRooms={coopRooms} launching={launching}
+          onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
           {bundle && !bundle.installed && installer}
-          <button className="arcade-play" onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play'}</button>
+          <button className="arcade-play" onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play'}</button>
           {battlePractice && <div className="arcade-opponent">
             <label>Opponent <select value={opponent} disabled={launching} onChange={e => setOpponent(e.target.value)}>
               {Object.entries(OPPONENTS).map(([id, rival]) => <option key={id} value={id}>{rival.name}</option>)}
@@ -391,8 +419,9 @@ export default function Arcade() {
           {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
-        </ModeLobby>{!ephemeral && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={touch && touchAvailable || undefined}>
-        <div className="arcade-stage" ref={stage} data-touch={touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}>
+        </ModeLobby>{!ephemeral && !classicSelection && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined}>
+        <div className="arcade-stage" ref={stage} data-touch={!classicLaunch && touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}
+          style={launch?.aspect ? {'--stage-aspect': launch.aspect} : undefined}>
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
             {away && !finished && <button className="arcade-refocus" onClick={refocus}>
@@ -406,13 +435,13 @@ export default function Arcade() {
               <div>
                 <h2>Run finished</h2>
                 {ephemeral && <p>{unranked ? "Practice runs aren’t saved." : "Guest runs aren’t saved."}</p>}
-                <button ref={replay} className="arcade-play" onClick={play} disabled={launching}>{launching ? 'Starting…' : 'Play again'}</button>
+                <button ref={replay} className="arcade-play" onClick={() => play()} disabled={launching}>{launching ? 'Starting…' : 'Play again'}</button>
               </div>
             </section>}
           </div>
           <button className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
             onClick={() => void document.exitFullscreen()}>Exit fullscreen</button>
-          {showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} haptics={haptics}/>}
+          {!classicLaunch && showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} haptics={haptics}/>}
           {shell && touchAvailable && <div className="arcade-shell-pad-toggle">
             <button type="button" aria-expanded={touch} onMouseDown={event => event.preventDefault()}
               onClick={() => setTouch(value => !value)}>{touch ? 'Hide buttons' : 'Show buttons'}</button>
@@ -420,15 +449,17 @@ export default function Arcade() {
         </div>
         <aside className="arcade-side">
           {shell ? <div className="arcade-mode"><h2>Blocks and Friends</h2><p>Settings, Retry and Change mode are in the game.</p></div> :
-          current && <div className="arcade-mode"><h2>{current.title}</h2>{TAGLINES[current.id] && <p>{TAGLINES[current.id]}</p>}</div>}
+          current && <div className="arcade-mode"><h2>{current.title}</h2>{(current.description || TAGLINES[current.id]) && <p>{current.description || TAGLINES[current.id]}</p>}</div>}
           <div className="arcade-actions">
-            {!shell && !finished && <button onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
+            {!shell && !finished && <button onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
             {/* Keep pointer interaction here from stealing the movie's keyboard focus. */}
-            {!ephemeral && <button aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel" onMouseDown={event => event.preventDefault()}
+            {!ephemeral && !classicLaunch && <button aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel" onMouseDown={event => event.preventDefault()}
               onClick={event => togglePanel('runs', event)}>Your runs</button>}
+            {coopSupported && session && <button aria-expanded={panel === 'coop'} aria-controls="arcade-coop-panel" onMouseDown={event => event.preventDefault()}
+              onClick={event => togglePanel('coop', event)}>Host Co-op</button>}
             {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
           </div>
-          {touchAvailable && (!shell || (touch && navigator.vibrate)) && <div className="arcade-actions">
+          {!classicLaunch && touchAvailable && (!shell || (touch && navigator.vibrate)) && <div className="arcade-actions">
             {!shell && <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>}
             {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
           </div>}
@@ -454,6 +485,9 @@ export default function Arcade() {
           <div className="arcade-drawer-head"><h2>Your runs</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <RunHistory runs={runs} game={game} titled={false}/>
         </aside>}
+        {launch && coopSupported && session && panel === 'coop' && <CoopDrawer
+          gameId={launch.game || game} room={coopRoom} creating={creatingCoop}
+          onCreateRoom={openCoopRoom} onClose={closePanel} closeRef={panelClose} />}
         {!shell && !unranked && session && settings && panel === 'settings' && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <section className="arcade-settings" aria-label="Handling">

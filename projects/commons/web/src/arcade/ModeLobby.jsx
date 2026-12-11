@@ -1,6 +1,7 @@
 import React from 'react';
 import {Link} from 'react-router-dom';
 import ModeArt from './ModeArt';
+import RecipesShelf from './RecipesShelf';
 
 const MODES = {
   sprint: {group: 'Solo', description: 'Clear 40 lines as fast as you can.'},
@@ -11,10 +12,24 @@ const MODES = {
   practice: {group: 'Practice', description: 'Get live hints from the hosted coach.'},
 };
 
-const GROUPS = ['Solo', 'Versus CPU', 'Practice', 'More games'];
+const GROUPS = ['Classic Games', 'Solo', 'Versus CPU', 'Practice', 'More games'];
 
 function modeLink(id) {
   return '/arcade?game=' + encodeURIComponent(id);
+}
+
+function isClassic(game) {
+  return game?.kind === 'flash' || game?.kind === 'wasm';
+}
+
+function gameGroup(game) {
+  if (game.group) return game.group;
+  if (isClassic(game)) return 'Classic Games';
+  return MODES[game.id]?.group ?? 'More games';
+}
+
+function gameDescription(game) {
+  return game?.description || MODES[game?.id]?.description || '';
 }
 
 function SprintBoard() {
@@ -42,27 +57,30 @@ function SprintBoard() {
 }
 
 function GameShelf({games, selected}) {
-  // Order and availability come from the catalog. Labels should describe how
-  // a mode actually plays, so a CPU opponent never looks like a live room.
+  // Order and availability come from the catalog. Labels describe how each game
+  // actually plays, keeping classic Flash/WASM games distinct from Rstris modes.
   return <section className="portal-shelf" aria-labelledby="portal-games">
     <h2 id="portal-games">Game List</h2>
     <div className="portal-groups">
       {GROUPS.map(group => {
-        const entries = games.filter(game => (MODES[game.id]?.group ?? 'More games') === group);
+        const entries = games.filter(game => gameGroup(game) === group);
         return entries.length > 0 && <section key={group} className="portal-group" aria-label={group}>
           <h3>{group}</h3>
           <ul>
-            {entries.map(game => <li key={game.id}>
-              <Link className="portal-card" to={modeLink(game.id)} data-mode={game.id}
-                aria-current={selected === game.id ? 'page' : undefined} aria-label={game.title}>
-                <span className="portal-tile">
-                  <strong>{game.title}</strong>
-                  <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} transparent />
-                  {MODES[game.id] && <span>{MODES[game.id].description}</span>}
-                </span>
-                <span className="portal-card-link">Play {game.title}</span>
-              </Link>
-            </li>)}
+            {entries.map(game => {
+              const desc = gameDescription(game);
+              return <li key={game.id}>
+                <Link className="portal-card" to={modeLink(game.id)} data-mode={game.id} data-kind={game.kind || undefined}
+                  aria-current={selected === game.id ? 'page' : undefined} aria-label={game.title}>
+                  <span className="portal-tile">
+                    <strong>{game.title}{game.coop && <em className="portal-coop-pill">2P Co-op</em>}</strong>
+                    <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} transparent />
+                    {desc && <span>{desc}</span>}
+                  </span>
+                  <span className="portal-card-link">Play {game.title}</span>
+                </Link>
+              </li>;
+            })}
           </ul>
         </section>;
       })}
@@ -70,20 +88,38 @@ function GameShelf({games, selected}) {
   </section>;
 }
 
-export default function ModeLobby({games, featured, detail, guest, photo, canSignIn, recentBest, children}) {
+export default function ModeLobby({
+  games,
+  featured,
+  detail,
+  guest,
+  photo,
+  canSignIn,
+  recentBest,
+  recipes = [],
+  coopRooms = [],
+  onPlayRecipe,
+  launching = false,
+  children,
+}) {
   const game = detail || featured;
   const sprint = game?.id === 'sprint';
+  const classic = isClassic(game);
+  const desc = gameDescription(game);
+  const eyebrow = detail
+    ? (detail.kind === 'wasm' ? 'Rust / WASM' : detail.kind === 'flash' ? 'Classic Flash' : 'Rstris Friends')
+    : 'Featured Game';
   return <div className="arcade-portal">
     {detail && <p className="portal-crumb"><Link to="/arcade">Game List</Link> / {detail.title}</p>}
     <div className="portal-columns">
-      <section className="portal-feature" data-mode={game?.id} aria-label={detail ? detail.title : 'Featured game'}>
+      <section className="portal-feature" data-mode={game?.id} data-kind={game?.kind || undefined} aria-label={detail ? detail.title : 'Featured game'}>
         {sprint ? <SprintBoard /> : game && <div className="portal-feature-art">
-          <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} transparent />
+          <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} transparent />
         </div>}
         <div className="portal-feature-copy">
-          <p className="portal-eyebrow">{detail ? 'Blocks & Friends' : 'Featured Game'}</p>
+          <p className="portal-eyebrow">{eyebrow}{game?.coop && ' · 2P WebRTC Co-op'}</p>
           <h2>{game?.title ?? 'Game List'}</h2>
-          {MODES[game?.id] && <p>{MODES[game.id].description}</p>}
+          {desc && <p>{desc}</p>}
           <div className="portal-play">{children}</div>
           {!detail && sprint && <Link className="portal-details" to={modeLink('sprint')}>About Sprint</Link>}
         </div>
@@ -104,22 +140,36 @@ export default function ModeLobby({games, featured, detail, guest, photo, canSig
             </div>}
           </div>
         </section>
+        {Array.isArray(coopRooms) && coopRooms.length > 0 && <section className="portal-panel" aria-labelledby="portal-coop-rooms">
+          <h2 id="portal-coop-rooms">Live Co-op Rooms</h2>
+          <div className="portal-panel-body">
+            <ul className="portal-coop-list">
+              {coopRooms.map(room => <li key={room.room}>
+                <span><strong>{room.host_name}</strong> · {room.game_id}</span>
+                <Link to={`/arcade?game=${encodeURIComponent(room.game_id)}&coop=${encodeURIComponent(room.room)}&role=guest`}>Join P2</Link>
+              </li>)}
+            </ul>
+          </div>
+        </section>}
         {detail && <section className="portal-panel" aria-labelledby="portal-controls">
           <h2 id="portal-controls">Controls</h2>
           <div className="portal-panel-body">
-            <dl className="portal-keys">
-              <dt>Move</dt><dd>← / →</dd>
-              <dt>Soft drop</dt><dd>↓</dd>
-              <dt>Hard drop</dt><dd>Space</dd>
-              <dt>Rotate</dt><dd>X / Z</dd>
-              <dt>Hold</dt><dd>C</dd>
-              <dt>Pause</dt><dd>Esc / P</dd>
-            </dl>
-            <p>Default keys. On a phone, use the buttons below the board.</p>
+            {classic ? <p>{detail.controls_hint || 'Use keyboard or mouse directly inside the game stage.'}</p> : <>
+              <dl className="portal-keys">
+                <dt>Move</dt><dd>← / →</dd>
+                <dt>Soft drop</dt><dd>↓</dd>
+                <dt>Hard drop</dt><dd>Space</dd>
+                <dt>Rotate</dt><dd>X / Z</dd>
+                <dt>Hold</dt><dd>C</dd>
+                <dt>Pause</dt><dd>Esc / P</dd>
+              </dl>
+              <p>Default keys. On a phone, use the buttons below the board.</p>
+            </>}
           </div>
         </section>}
       </aside>
     </div>
     <GameShelf games={games} selected={detail?.id} />
+    <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} />
   </div>;
 }

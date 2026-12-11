@@ -37,6 +37,7 @@ from arcade.routes import router as arcade_router
 from arcade.package_store import shared_store
 from arcade.origin import PlayerOriginGuard, player_origin
 from arcade.rooms import RoomHub, rooms_enabled
+from arcade.coop import CoopHub
 from runtime_policy import initialize_runtime_policy
 from request_telemetry import dice_live_request_tags
 from service_health import router as health_router
@@ -194,6 +195,7 @@ app.state.mcp_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 app.state.arcade_packages = shared_store(app.state.mcp_supabase)
 # Live rooms are on by default on this single API process; set ARCADE_ROOMS=off to disable.
 app.state.arcade_rooms = RoomHub() if rooms_enabled() else None
+app.state.arcade_coop = CoopHub()
 cc_mcp_app = create_agent_app(app.state.mcp_supabase, providers=cc_mcp_providers)
 # None when agent access is unconfigured; the account connection routes then return 503.
 app.state.cc_mcp_oauth = getattr(cc_mcp_app.state, 'cc_mcp_oauth', None)

@@ -31,7 +31,7 @@
 
 .arcade-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;max-width:1520px;margin:0 auto;padding:24px;align-items:start}
  .arcade-stage{position:relative;justify-self:center;width:min(100%,max(480px,calc((100dvh - 120px) * 19 / 14)))}
-.arcade-board{position:relative;aspect-ratio:19/14;overflow:hidden;background:#05070d;border:1px solid var(--accent);border-radius:12px;
+.arcade-board{position:relative;aspect-ratio:var(--stage-aspect,19/14);overflow:hidden;background:#05070d;border:1px solid var(--accent);border-radius:12px;
   box-shadow:0 12px 0 #100d21,0 20px 40px #070610aa}
 .arcade-stage iframe{display:block;width:100%;height:100%;border:0;background:#162131}
 .arcade-stage:fullscreen{width:100%;height:100%;display:grid;place-content:center;background:#0f0d1c}
@@ -318,6 +318,30 @@
 .portal-tile strong{font:900 .99rem/1.05 "Trebuchet MS",Verdana,sans-serif;text-shadow:0 1px #fff}
 .portal-tile .arcade-mode-art{width:128px;height:80px}
 .portal-card[data-mode=sprint] strong{font-style:italic;text-transform:uppercase}
+.portal-card[data-kind=flash]{--tile:#fff1d6;--lower:#ffd294;--shade:#a15d19}
+.portal-card[data-kind=wasm]{--tile:#ddf8f4;--lower:#9ae5dc;--shade:#1f7774}
+.portal-coop-pill{display:inline-block;margin-left:5px;padding:1px 5px;border-radius:999px;background:#1d6b52;color:#fff;font:700 .62rem/1.3 Verdana,sans-serif;font-style:normal;vertical-align:middle;text-shadow:none}
+.portal-coop-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.portal-coop-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid #c5dbe9;border-radius:5px;background:#fff;font-size:.76rem}
+.portal-coop-list a{font-weight:700;color:#17548a;white-space:nowrap}
+.portal-recipes{margin-top:16px}
+.portal-recipe-list{list-style:none;margin:0;padding:10px 12px 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.portal-recipe-card{display:grid;gap:6px;padding:10px 12px;background:#fff;border:1px solid #b8d0e0;border-left:4px solid #3272a3;border-radius:6px;color:#182f44;font-size:.78rem}
+.portal-recipe-card[data-status=ready]{border-left-color:#2c8a57}
+.portal-recipe-card[data-status=expired]{border-left-color:#7d8e9d;opacity:.88}
+.portal-recipe-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.portal-recipe-head strong{font:800 .88rem/1.2 "Trebuchet MS",Verdana,sans-serif}
+.portal-badge{padding:2px 7px;border-radius:999px;font-size:.66rem;font-weight:700;white-space:nowrap;background:#e1eef8;color:#1b4f7a}
+.portal-badge--ready{background:#d7f5e4;color:#165e39}
+.portal-badge--expired{background:#e7edf2;color:#4a5d6c}
+.portal-recipe-meta{margin:0;display:flex;align-items:center;justify-content:space-between;gap:8px;color:#3d5b70;font-size:.72rem}
+.portal-recipe-meta code{padding:1px 5px;border-radius:4px;background:#eef5fa;color:#183b5a;font-size:.7rem}
+.portal-recipe-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+.arcade[data-portal] .portal-recipe-actions button{padding:5px 10px;font-size:.74rem;border-radius:6px;background:linear-gradient(#fff,#d8ecfb);color:#153c62;border:1px solid #6c9fc4}
+.arcade[data-portal] .portal-recipe-actions button:hover:not(:disabled){border-color:#1c5b8c;background:linear-gradient(#fff,#c2e3fb)}
+.portal-recipe-rebuild{font-size:.7rem;color:#526a7c}
+.arcade-coop-drawer input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);font:inherit;font-size:.82rem}
+.arcade-coop-actions{display:flex;gap:8px;margin-top:10px}
 .portal-card[aria-current=page] .portal-tile{outline:2px solid #215b92;outline-offset:1px}
 .portal-card:hover .portal-tile{border-color:#1b4e79;box-shadow:inset 0 1px #fff,0 2px 3px #12487344}
 .portal-card-link{display:block;min-height:22px;margin-top:5px;font-size:.73rem;text-decoration:underline}

@@ -496,3 +496,71 @@ it('keeps runs out of the way while playing and shows finished runs in a drawer'
  expect(screen.queryByRole('complementary', {name: 'Your runs'})).toBeNull();
  expect(toggle).toHaveFocus();
 });
+
+it('renders classic Flash/WASM games with authentic controls, aspect ratio, and Co-op room hosting', async () => {
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [
+   {id: 'sprint', title: 'Sprint', shell: true},
+   {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', aspect: '640/480', coop: true,
+    group: 'Classic Games', description: '2-player zombie arena.', controls_hint: 'P1 Arrows+Space · P2 WASD+Space'},
+  ],
+  coop_rooms: [{room: 'live99', game_id: 'boxhead-2play', host_name: 'Sam'}],
+ };
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => {
+  if (url.endsWith('/coop/rooms') && options.method === 'POST') {
+   return {ok: true, json: async () => ({room: 'zomb1234', game_id: 'boxhead-2play', host_name: 'Alice'})};
+  }
+  if (url.endsWith('/sessions')) {
+   return {ok: true, json: async () => ({id: 'bh-1', game: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', aspect: '640/480', coop: true})};
+  }
+  return base(url, options);
+ });
+ renderArcade('/arcade?game=boxhead-2play');
+ expect(await screen.findByText('Classic Flash · 2P WebRTC Co-op')).toBeInTheDocument();
+ expect(screen.getByText('P1 Arrows+Space · P2 WASD+Space')).toBeInTheDocument();
+ expect(screen.getByRole('link', {name: 'Join P2'})).toHaveAttribute('href', '/arcade?game=boxhead-2play&coop=live99&role=guest');
+ // Classic Flash game hides Rstris-specific Settings drawer button
+ expect(screen.queryByRole('button', {name: 'Settings'})).toBeNull();
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ const iframe = await screen.findByTitle('Boxhead 2Play Rooms game');
+ expect(iframe.closest('.arcade-stage').style.getPropertyValue('--stage-aspect')).toBe('640/480');
+ fireEvent.click(screen.getByRole('button', {name: 'Host Co-op'}));
+ fireEvent.click(await screen.findByRole('button', {name: 'Open Co-op Room'}));
+ expect(await screen.findByDisplayValue(/coop=zomb1234&role=guest/)).toBeInTheDocument();
+});
+
+it('displays Mods & Previews recipes with TTL states and launches ready builds by pinned digest', async () => {
+ const digest = 'a'.repeat(64);
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [
+   {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash', group: 'Classic Games'},
+  ],
+  recipes: [
+   {recipe_id: '70ca7d9ba316a8ff', game_id: 'armor-mayhem', title: 'Instagib Pistol', channel: 'mod',
+    status: 'ready', seconds_remaining: 5 * 86400, package_digest: digest},
+   {recipe_id: 'db695b80401390ff', game_id: 'strike-force-heroes-2', title: 'Tactical Rifles', channel: 'preview',
+    status: 'expired', seconds_remaining: 0, package_digest: null},
+  ],
+ };
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => {
+  if (url.endsWith('/sessions')) {
+   return {ok: true, json: async () => ({id: 'mod-1', game: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'})};
+  }
+  return base(url, options);
+ });
+ renderArcade('/arcade');
+ expect(await screen.findByRole('heading', {name: 'Mods & Previews'})).toBeInTheDocument();
+ expect(screen.getByText('Mod · 5d left')).toBeInTheDocument();
+ expect(screen.getByText('Preview · Expired')).toBeInTheDocument();
+ expect(screen.getByText('Build expired · recipe preserved')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button', {name: 'Play build'}));
+ await screen.findByTitle('Armor Mayhem game');
+ const sessionCall = fetch.mock.calls.find(([url, opts]) => url.endsWith('/sessions') && opts?.method === 'POST');
+ expect(JSON.parse(sessionCall[1].body)).toEqual({game: 'armor-mayhem', version: digest});
+});

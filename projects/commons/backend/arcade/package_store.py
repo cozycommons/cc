@@ -24,9 +24,12 @@ from .controls import GAME_ID
 from .package import Package
 
 BUCKET = "arcade-packages"
-MAX_UPLOAD = 40 * 1024 * 1024
-MAX_UNPACKED = 160 * 1024 * 1024
+MAX_UPLOAD = 100 * 1024 * 1024
+MAX_UNPACKED = 260 * 1024 * 1024
 FRAME_RATES = {0, 60, 100, 144, 240}
+GAME_KINDS = {"rstris", "flash", "wasm"}
+ASPECT_RATIO = re.compile(r"^[1-9]\d{0,3}/[1-9]\d{0,3}$")
+OPTIONAL_GAME_META = ("kind", "description", "aspect", "coop", "group", "controls_hint")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 # Unpacked versions kept on local disk at once; older ones are fetched again when needed.
@@ -70,11 +73,20 @@ def check_games(bundle: Package) -> None:
                 not isinstance(name, str) or not re.fullmatch(r"js_[A-Za-z0-9_]{1,120}", name)
                 or kind not in {"result", "error", "ignore"} for name, kind in callbacks.items()):
             raise ValueError("Invalid game callbacks")
+        if "kind" in game and game["kind"] not in GAME_KINDS:
+            raise ValueError("Invalid game kind")
+        if "aspect" in game and (not isinstance(game["aspect"], str) or not ASPECT_RATIO.fullmatch(game["aspect"])):
+            raise ValueError("Invalid game aspect ratio")
+        if "coop" in game and not isinstance(game["coop"], bool):
+            raise ValueError("Invalid game coop flag")
+        for text_key in ("description", "group", "controls_hint"):
+            if text_key in game and (not isinstance(game[text_key], str) or len(game[text_key]) > 200):
+                raise ValueError(f"Invalid game {text_key}")
 
 
 def unpack(content: bytes, destination: Path) -> Package:
     if len(content) > MAX_UPLOAD:
-        raise ValueError("Game package exceeds 40 MB")
+        raise ValueError("Game package exceeds size limit")
     total = 0
     with tarfile.open(fileobj=io.BytesIO(content), mode="r|gz") as archive:
         for count, member in enumerate(archive):
@@ -91,7 +103,7 @@ def unpack(content: bytes, destination: Path) -> Package:
                 raise ValueError("Invalid package layout")
             total += member.size
             if total > MAX_UNPACKED:
-                raise ValueError("Expanded game package exceeds 160 MB")
+                raise ValueError("Expanded game package exceeds size limit")
             target = destination.joinpath(*name.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.extractfile(member) as source, target.open("wb") as output:
@@ -130,8 +142,14 @@ def unpack(content: bytes, destination: Path) -> Package:
 
 def summary(bundle: Package) -> list[dict]:
     """Catalog entries: what a page needs to list and launch each game."""
-    return [{"id": game_id, "title": game["title"], "frame_rates": game["frame_rates"]}
-            for game_id, game in bundle.games.items()]
+    entries = []
+    for game_id, game in bundle.games.items():
+        row = {"id": game_id, "title": game["title"], "frame_rates": game["frame_rates"]}
+        for key in OPTIONAL_GAME_META:
+            if key in game:
+                row[key] = game[key]
+        entries.append(row)
+    return entries
 
 
 _shared: dict[int, "PackageStore"] = {}

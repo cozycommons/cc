@@ -19,13 +19,17 @@ from commons_account.routes import current_user
 from commons_roles import user_role
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, Store
-from .package_store import PackageStore, MAX_UPLOAD, summary
+from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import player_origin
 from . import controls, guest, practice, wire
+from .coop import router as coop_router
+from .recipes import router as recipes_router
 from .rooms import router as rooms_router
 
 router = APIRouter()
 router.include_router(rooms_router)
+router.include_router(recipes_router)
+router.include_router(coop_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.
@@ -69,6 +73,8 @@ class LaunchRequest(BaseModel):
     game: str = Field(default=controls.SPRINT, pattern=controls.GAME_ID.pattern)
     # A join code ("room.invite") from a challenge link; the shell opens on it.
     room: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}$")
+    # Optional pinned package digest (for launching a warmed friend mod / PR preview recipe).
+    version: str | None = Field(default=None, pattern=DIGEST.pattern)
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -140,6 +146,7 @@ def playback(bundle: Package) -> tuple[bool, str | None]:
 
 def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
                    session: dict, profile: dict, trusted: bool, origin: str | None) -> dict:
+    extra = {k: game[k] for k in ("kind", "aspect", "coop", "controls_hint") if k in game}
     return {"id": session["id"], "game": game_id, "title": game["title"], "version": bundle.digest,
             # Everything the movie loads or calls comes from this pinned version.
             "root": "/arcade/v/" + bundle.digest, "frame_rate": frame_rate, "trusted": trusted,
@@ -148,7 +155,8 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
             "api_hosts": bundle.manifest.get("api_hosts", []),
             "callbacks": game["callbacks"],
             "input": controls.resolve(controls_for(profile["legacy_settings"]),
-                                      controls.binding_for(profile["settings"], game_id))}
+                                      controls.binding_for(profile["settings"], game_id)),
+            **extra}
 
 
 SHELL_PRACTICE = "shell-practice"
@@ -193,6 +201,8 @@ def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> d
 def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store),
            bundle=Depends(package), request: Request = None):
     choice = choice or LaunchRequest()
+    if choice.version:
+        bundle = pinned(choice.version, request)
     game_id = choice.game
     if game_id in practice.MODES:
         raise HTTPException(400, "Practice runs are not recorded")
@@ -207,7 +217,10 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
     profile = state.profile(str(user.id))
     frame_rate = profile["settings"]["frame_rate"]
     if frame_rate not in game.get("frame_rates", [0]):
-        raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
+        if game.get("kind") in ("flash", "wasm"):
+            frame_rate = 0
+        else:
+            raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
     trusted, origin = playback(bundle)
     session = state.launch(str(user.id), game_id, bundle.digest)
     return with_rooms(request, {**launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin),
@@ -231,7 +244,7 @@ def hosted_practice(request: Request, bundle: Package, mode: str) -> tuple[Packa
 
 def catalog_games(request: Request, bundle: Package, guests: bool = False) -> list[dict]:
     games = [game for game in summary(bundle) if game["id"] not in {*practice.MODES, wire.SHELL, SHELL_PRACTICE}
-             and (not guests or game["id"] in wire.INITS)]
+             and (not guests or game["id"] in wire.INITS or game.get("kind") in ("flash", "wasm"))]
     if getattr(bundle, "shell", None) is not None:
         games = [{**game, "shell": True} if game["id"] in SHELL_MODES else game for game in games]
         games.append({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True})
@@ -242,11 +255,31 @@ def catalog_games(request: Request, bundle: Package, guests: bool = False) -> li
     return games
 
 
+def _portal_extras(request: Request) -> dict:
+    """Include active recipes and open co-op rooms when present (omitted when empty)."""
+    extras: dict = {}
+    client = getattr(request.app.state, "mcp_supabase", None)
+    if client is not None:
+        try:
+            from .recipes import RecipeStore
+            items = RecipeStore(client).list()
+            if items:
+                extras["recipes"] = items
+        except Exception:
+            pass
+    hub = getattr(request.app.state, "arcade_coop", None)
+    if hub is not None:
+        rooms = hub.list_rooms()
+        if rooms:
+            extras["coop_rooms"] = rooms
+    return extras
+
+
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
     games = catalog_games(request, bundle, guests=True) if bundle and bundle.trusted else []
-    return {"installed": bool(games), "games": games}
+    return {"installed": bool(games), "games": games, **_portal_extras(request)}
 
 
 @router.post("/guest/sessions")
@@ -261,7 +294,7 @@ def launch_guest(choice: LaunchRequest, request: Request, bundle=Depends(package
         if entry is None:
             raise HTTPException(404, "That practice mode is not available")
         bundle, game = entry
-    elif bundle.trusted and game_id in wire.INITS:
+    elif bundle.trusted and (game_id in wire.INITS or (bundle.game(game_id) or {}).get("kind") in ("flash", "wasm")):
         game = launch_game(bundle, game_id)
     else:
         raise HTTPException(404, "That game is not available to guests")
@@ -487,9 +520,10 @@ def package_status(request: Request, user=Depends(current_user)):
     """The catalog: the games of the active package version."""
     can_install = user_role(request.app.state.mcp_supabase, user.id) == "admin"
     bundle = local_package() or package_store(request).current()
+    extras = _portal_extras(request)
     if bundle is None:
-        return {"installed": False, "can_install": can_install, "version": None, "games": []}
-    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": catalog_games(request, bundle)}
+        return {"installed": False, "can_install": can_install, "version": None, "games": [], **extras}
+    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": catalog_games(request, bundle), **extras}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):
@@ -497,7 +531,7 @@ async def install_package(request: Request, user=Depends(require_package_admin))
     async for chunk in request.stream():
         content.extend(chunk)
         if len(content) > MAX_UPLOAD:
-            raise HTTPException(413, "Game package exceeds 40 MB")
+            raise HTTPException(413, "Game package exceeds size limit")
     try:
         published = await run_in_threadpool(package_store(request).publish, bytes(content), str(user.id))
     except (ValueError, tarfile.TarError, KeyError, TypeError) as error:
