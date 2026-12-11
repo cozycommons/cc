@@ -183,6 +183,9 @@ destructive confirmations with `data-agent-confirm`.
 - [Cozy app](.agents/skills/cozy-app/SKILL.md) guides building, migrating, and
   reviewing standalone Cozy Apps (Cloudflare Workers + SQLite Durable Objects
   behind `infra/apps/edge/`).
+- [Add connector](.agents/skills/add-connector/SKILL.md) guides adding or
+  updating third-party OAuth/credential connectors (or isolating them as Cozy
+  Apps) and running the fast connector guardrails.
 - [Verify Cozy App](.agents/skills/verify-cozy-app/SKILL.md) runs isolated local
   app flows, audits WebMCP, and captures screenshots for visual review.
 - [Blast radius](.agents/skills/blast-radius/SKILL.md) traces changes across

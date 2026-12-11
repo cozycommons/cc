@@ -196,3 +196,132 @@ def test_explicit_mock_enabled_requires_exact_one(monkeypatch):
         assert explicit_mock_enabled("EXAMPLE_USE_MOCK") is False
     monkeypatch.setenv("EXAMPLE_USE_MOCK", "1")
     assert explicit_mock_enabled("EXAMPLE_USE_MOCK") is True
+
+
+DIRECT_FERNET_ALLOWLIST = frozenset({
+    "credential_keys.py",
+    "cc_mcp/server.py",
+})
+
+
+def test_no_direct_fernet_outside_credential_keys():
+    violations: list[str] = []
+    for path in sorted(BACKEND_ROOT.rglob("*.py")):
+        if ".venv" in path.parts or "tests" in path.parts:
+            continue
+        rel = path.relative_to(BACKEND_ROOT).as_posix()
+        if rel in DIRECT_FERNET_ALLOWLIST:
+            continue
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            callee = node.func
+            is_fernet = (isinstance(callee, ast.Name) and callee.id == "Fernet") or (
+                isinstance(callee, ast.Attribute) and callee.attr == "Fernet"
+            )
+            if is_fernet:
+                violations.append(f"{rel}:{node.lineno}")
+    assert not violations, (
+        f"Direct Fernet(...) construction outside credential_keys.py: {violations}. "
+        "Use credential_keys.credentials_fernet('<PROJECT>_CREDENTIALS_KEY', ...) and register the "
+        "project in scripts/rotate_credentials.py (see docs/connectors.md)."
+    )
+
+
+# Ratcheted baselines: historical migrations are immutable (AGENTS.md), so only
+# new migrations above these numbers are checked statically.
+SQL_LINT_BASELINES = (
+    (BACKEND_ROOT / "migrations", 105),
+    (BACKEND_ROOT / "cc_mcp" / "migrations", 3),
+    (BACKEND_ROOT / "floor_planner" / "migrations", 2),
+    (BACKEND_ROOT / "trips" / "migrations", 3),
+)
+
+
+def _lint_migration_sql(name: str, sql: str) -> list[str]:
+    lower = sql.lower()
+    problems: list[str] = []
+    if re.search(r"\bcreate\s+table\b", lower):
+        if "enable row level security" not in lower:
+            problems.append(f"{name}: CREATE TABLE must enable row level security")
+        if not re.search(r"\brevoke\s+all\b.*\bfrom\s+public\b", lower, re.S):
+            problems.append(f"{name}: CREATE TABLE must revoke all from public, anon, authenticated")
+    if re.search(r"\bcreate\s+(or\s+replace\s+)?function\b", lower):
+        if "security invoker" not in lower:
+            problems.append(f"{name}: CREATE FUNCTION must declare SECURITY INVOKER")
+        if not re.search(r"set\s+search_path\s*=\s*''", lower):
+            problems.append(f"{name}: CREATE FUNCTION must set search_path = ''")
+    return problems
+
+
+def test_new_sql_migrations_enforce_rls_and_invoker_functions():
+    violations: list[str] = []
+    for directory, baseline in SQL_LINT_BASELINES:
+        if not directory.is_dir():
+            continue
+        for file in sorted(directory.glob("*.sql")):
+            match = re.match(r"^(\d{4})_", file.name)
+            if not match or int(match.group(1)) <= baseline:
+                continue
+            rel = file.relative_to(BACKEND_ROOT).as_posix()
+            violations.extend(_lint_migration_sql(rel, file.read_text()))
+    assert not violations, (
+        "New SQL migration(s) violate docs/security.md SQL rules:\n- "
+        + "\n- ".join(violations)
+    )
+
+
+def test_sql_migration_linter_catches_missing_rls_and_unsafe_function():
+    bad_table = "create table public.foo (id uuid primary key);"
+    assert len(_lint_migration_sql("9999_bad.sql", bad_table)) == 2
+    good_table = (
+        "create table public.foo (id uuid primary key);\n"
+        "alter table public.foo enable row level security;\n"
+        "revoke all on public.foo from public, anon, authenticated;\n"
+    )
+    assert _lint_migration_sql("9999_good.sql", good_table) == []
+
+    bad_fn = "create or replace function public.f() returns void language sql as $$ select 1; $$;"
+    assert len(_lint_migration_sql("9999_bad_fn.sql", bad_fn)) == 2
+    good_fn = (
+        "create or replace function public.f() returns void\n"
+        "language sql security invoker set search_path = '' as $$ select 1; $$;\n"
+    )
+    assert _lint_migration_sql("9999_good_fn.sql", good_fn) == []
+
+
+def test_cached_supabase_never_caches_credential_tables():
+    from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
+
+    calls: list[str] = []
+
+    class FakeRawQuery:
+        def __init__(self, table_name: str):
+            self._table_name = table_name
+
+        def select(self, *_):
+            return self
+
+        def eq(self, *_):
+            return self
+
+        def execute(self):
+            calls.append(self._table_name)
+            return SimpleNamespace(data=[{"n": len(calls)}])
+
+    raw = SimpleNamespace(table=lambda name: FakeRawQuery(name))
+    cached = CachedSupabaseClient(raw, SupabaseTTLCacheStore(ttl_seconds=120))
+
+    # Normal tables stay cached across repeated reads.
+    first_game = cached.table("dice_games").select("*").execute()
+    second_game = cached.table("dice_games").select("*").execute()
+    assert first_game.data == second_game.data == [{"n": 1}]
+
+    # Credential/token/OAuth tables bypass the TTL cache on every read.
+    for sensitive in ("espn_accounts", "spotify_accounts", "cc_mcp_oauth_state", "api_tokens"):
+        before = len(calls)
+        r1 = cached.table(sensitive).select("*").eq("id", "1").execute()
+        r2 = cached.table(sensitive).select("*").eq("id", "1").execute()
+        assert len(calls) == before + 2
+        assert r1.data != r2.data

@@ -485,3 +485,29 @@ def test_mounted_servers_are_rejected():
     rogue = ToolProvider('rogue', mount, tools={})
     with pytest.raises(AgentConfigError, match='mounted'):
         build_server(SimpleNamespace(), (*PROVIDERS, rogue))
+
+
+FORBIDDEN_SECRET_PARAMS = frozenset({
+    'api_token', 'access_token', 'refresh_token', 'auth_token', 'bearer_token',
+    'session_token', 'password', 'passwd', 'secret', 'cookie', 'cookies',
+    'espn_s2', 'swid', 'private_key', 'token',
+})
+
+
+@pytest.mark.asyncio
+async def test_no_mcp_tool_accepts_secret_parameters(server):
+    mcp = build_server(server.db, PROVIDERS)
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+    violations = []
+    for tool in tools:
+        schema = tool.inputSchema or {}
+        props = schema.get('properties') or {}
+        for param in props:
+            if param.lower() in FORBIDDEN_SECRET_PARAMS:
+                violations.append(f'{tool.name}({param})')
+    assert not violations, (
+        f'MCP tool(s) accept credential/secret parameters: {violations}. '
+        'Resolve accounts from the signed-in OAuth user and connect credentials on /account#<service> '
+        '(see docs/connectors.md).'
+    )

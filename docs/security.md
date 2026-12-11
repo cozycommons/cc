@@ -106,7 +106,9 @@ and every `*_CREDENTIALS_KEY`.
   pydantic constraints.
 - Never read a credential or token through `CachedSupabaseClient`
   (`app.state.supabase`); a retired token must stop working on the next
-  request.
+  request. `supabase_cache.py` also bypasses the TTL cache automatically for
+  `*_accounts`, `*_tokens`, `*_credentials`, `*_secrets`, and `*_oauth*` tables
+  so legacy callers cannot serve stale tokens (`test_cached_supabase_never_caches_credential_tables`).
 - Rotate a `*_CREDENTIALS_KEY` only by prepending the new key, deploying,
   running `python -m scripts.rotate_credentials`, then removing the old key
   (`docs/deployment.md#credential-key-rotation`).

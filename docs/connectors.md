@@ -63,3 +63,35 @@ ask one question:
   (`accounts.py`, `routes.py`, `agent_tools.py`, `spotify_client.py`).
 - **Password/session connector:** `projects/commons/backend/partiful/` and
   `projects/commons/backend/espn/`.
+
+## Migrating legacy surfaces
+
+Several pre-`/mcp` surfaces remain grandfathered in
+`projects/commons/backend/tests/test_connector_guardrails.py` so existing
+scripts keep working while new code follows the paved road. Sunset them in
+order without breaking active users:
+
+1. **Legacy token-per-call MCP mounts (`/beli/mcp`, `/resy/mcp`, `/partiful/mcp`,
+   `/espn/mcp`, `/telemetry/mcp`):**
+   - Beli, Resy, Partiful, and ESPN already have full OAuth `/mcp` equivalents.
+     Log route hits (path + status only, never token values), confirm zero
+     active callers (or migrate any remaining client to `/mcp`), delete the
+     mount, and remove it from `LEGACY_TOKEN_MCP_MOUNTS`.
+   - Move Maple telemetry onto OAuth `/mcp` (or extract it to a standalone Cozy
+     App) before removing `/telemetry/mcp`.
+2. **Legacy unauthenticated `/onboard` routes (`beli`, `resy`, `partiful`,
+   `espn`, `maple`):**
+   - Beli, Resy, Partiful, and ESPN are already on `/account#<svc>`. Confirm no
+     external script or browser extension (`projects/espn-connector/`) still
+     calls the bare `/onboard` route, then require `Depends(current_user)` or
+     remove the legacy route and shrink `LEGACY_UNAUTH_ONBOARD_ROUTES`.
+3. **Two-step credential refresh on Beli, Resy, and Partiful:**
+   - Fold secret refresh into the project's `*_link_account` RPC (matching
+     ESPN's `espn_claim_account_proven`) when next touching each connector.
+4. **Move isolated apps out of the shared FastAPI process into Cozy Apps:**
+   - Candidates that do not need shared Postgres or cross-user relational
+     queries (such as personal trackers or standalone telemetry/planners) can
+     move to Cloudflare Workers + per-user SQLite Durable Objects
+     (`docs/apps/COZY-APP.md`), shrinking the set of secrets held inside the
+     shared API process.
+
