@@ -319,6 +319,7 @@ addEventListener('message', async event => {
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
       parameters: {...(shelled ? {startMode: launch.shell_mode} : {}),
         ...roomsVars(rooms),
+        ...(launch.state_sync === true ? {stateUrl: base + '/compat/state'} : {}),
         sessionId: launch.session, sessionToken: '', loginId: '1',
         startParam: 'play', isForceLogin: 'true', isDemo: '', ip: '', externalId: launch.session,
         channelId: '0', timestamp: '0', numGamesToPlayAd: '0', isPrerollEnabled: 'false',

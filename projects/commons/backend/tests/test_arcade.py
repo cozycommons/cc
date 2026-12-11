@@ -38,6 +38,17 @@ class Profiles:
         self.owner, self.game, self.digest = user_id, game, package_digest
         return {"id": "test-launch", "token": "test+session/token"}
 
+    def player_state(self, user_id):
+        saved = getattr(self, "synced", {}).get(user_id)
+        if not saved:
+            return {"state": None, "updated_at": 0}
+        return {"state": saved["state"], "updated_at": saved["updated_at"]}
+
+    def save_player_state(self, user_id, player_state, updated_at):
+        store_map = self.__dict__.setdefault("synced", {})
+        store_map[user_id] = {"state": player_state, "updated_at": int(updated_at)}
+        return int(updated_at)
+
     def session(self, token):
         if token != "test+session/token":
             return None
@@ -711,3 +722,59 @@ def test_shell_catalog_keeps_verified_hosted_practice_on_its_own_version(tmp_pat
     versions.pop(archived.digest)
     assert [entry["id"] for entry in client.get("/arcade/guest/catalog").json()["games"]] == expected[:4]
     assert client.post("/arcade/guest/sessions", json={"game": "practice"}).status_code == 404
+
+
+def test_player_state_sync_endpoint_scopes_to_signed_in_account(tmp_path):
+    from arcade.package_store import unpack
+    from tests.test_arcade_package import package_bytes
+
+    shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
+    active = unpack(package_bytes(games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "active")
+    state = Profiles()
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides.update({
+        store: lambda: state,
+        package: lambda: active,
+        pinned: lambda: active,
+        current_user: lambda: SimpleNamespace(id="alice"),
+    })
+    client = TestClient(app)
+
+    signed = client.post("/arcade/sessions", json={"game": "sprint"}).json()
+    assert signed["state_sync"] is True
+    guest_launch = client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()
+    assert "state_sync" not in guest_launch
+
+    url = f"/arcade/v/{active.digest}/compat/state"
+    # Guest session is always rejected.
+    assert client.post(url, json={"op": "get", "sessionId": guest_launch["session"]}).status_code == 403
+    # Unknown / expired session is rejected.
+    assert client.post(url, json={"op": "get", "sessionId": "bogus-token"}).status_code == 401
+
+    # Initial get returns empty state and an opaque stable owner token.
+    first = client.post(url, json={"op": "get", "sessionId": signed["session"]})
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-store"
+    body = first.json()
+    assert body["state"] is None and body["updatedAt"] == 0
+    assert len(body["owner"]) == 32 and "alice" not in body["owner"]
+
+    # Put stores v=1 state and get returns it identically.
+    doc = {"v": 1, "updatedAt": 1700000000000, "history": {"sprint": {"count": 1, "runs": [], "best": {}, "wins": 0}}}
+    put = client.post(url, json={"op": "put", "sessionId": signed["session"], "state": doc})
+    assert put.status_code == 200 and put.json()["ok"] is True
+    second = client.post(url, json={"op": "get", "sessionId": signed["session"]}).json()
+    assert second["state"] == doc and second["owner"] == body["owner"] and second["updatedAt"] == 1700000000000
+
+    # Invalid payloads and oversized bodies are rejected.
+    assert client.post(url, json={"op": "put", "sessionId": signed["session"], "state": {"v": 2}}).status_code == 400
+    assert client.post(url, json={"op": "delete", "sessionId": signed["session"]}).status_code == 400
+    huge = json.dumps({"op": "put", "sessionId": signed["session"], "state": {"v": 1, "pad": "x" * (140 * 1024)}})
+    assert client.post(url, content=huge, headers={"content-type": "application/json"}).status_code == 413
+
+    # Package digest mismatch returns 409.
+    other = Package(active.root, "0" * 64)
+    app.dependency_overrides[pinned] = lambda: other
+    assert client.post(f"/arcade/v/{other.digest}/compat/state",
+                       json={"op": "get", "sessionId": signed["session"]}).status_code == 409

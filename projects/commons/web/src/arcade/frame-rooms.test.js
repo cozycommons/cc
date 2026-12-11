@@ -5,7 +5,7 @@ import {it, expect, vi} from 'vitest';
 const source = readFileSync(resolve(process.cwd(), '../backend/arcade/frame.js'), 'utf8')
   .replace('__PARENT_ORIGINS__', JSON.stringify(['http://localhost:8080']));
 
-async function launchWith(rooms) {
+async function launchWith(rooms, extra = {}) {
   document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
   const player = document.createElement('div');
   const load = vi.fn(async () => {});
@@ -20,6 +20,7 @@ async function launchWith(rooms) {
         trusted: true, game: 'blocks-shell', shell_mode: 'battle', root: '/arcade/v/package', entry: 'shell.swf',
         origins: {}, callbacks: {}, session: 's', input: {targets: {}, keys: {}, buttons: {}},
         ...(rooms ? {rooms} : {}),
+        ...extra,
       },
     }}));
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({type: 'arcade-input-ready'}, 'http://localhost:8080'));
@@ -51,4 +52,7 @@ it('leaves out what the launch does not carry', async () => {
     expect(off.parameters).not.toHaveProperty(name);
   }
   expect(off.config.socketProxy).toEqual([]);
+  expect(off.parameters).not.toHaveProperty('stateUrl');
+  const synced = await launchWith(null, {state_sync: true});
+  expect(synced.parameters.stateUrl).toBe(new URL('/arcade/v/package/compat/state', location.href).href);
 });
