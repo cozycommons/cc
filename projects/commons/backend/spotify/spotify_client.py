@@ -53,11 +53,20 @@ def _env_credentials() -> tuple[str, str] | None:
 
 
 def get_client() -> "SpotifyClient | MockSpotifyClient":
-    """The configured client: real when both env credentials are set."""
+    """The real client when both env credentials are set.
+
+    The fixture-backed mock only runs when SPOTIFY_USE_MOCK=1. Without
+    credentials and without that opt-in, this refuses: a deployment
+    missing its Spotify app must not mint accounts from fixture data.
+    """
+    if os.environ.get("SPOTIFY_USE_MOCK", "").strip() == "1":
+        return MockSpotifyClient()
     creds = _env_credentials()
-    if creds and os.environ.get("SPOTIFY_USE_MOCK", "").strip() != "1":
+    if creds:
         return SpotifyClient(*creds)
-    return MockSpotifyClient()
+    raise SpotifyError(
+        "Spotify is not configured: set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET"
+    )
 
 
 class SpotifyClient:

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from commons_account.routes import current_user
 from sousvide import model
+from sousvide.routes import fit_slot
 
 from . import roast
 from .store import CookConflict, Store
@@ -110,7 +111,9 @@ def roast_tune(history: OvenHistory):
         steak = meat(cook.shape, cook.thickness_mm, cook.start_c, cook.width_mm, cook.length_mm, cook.weight_g,
                      history.alpha)
         logs.append(roast.OvenLog(steak, cook.oven_c, cook.readings))
-    return roast.fit_oven(logs, oven_h(history.fan, None))
+    # Public and CPU-bound like the sous vide fits: share their one slot.
+    with fit_slot():
+        return roast.fit_oven(logs, oven_h(history.fan, None))
 
 
 # What a cook's fit belongs to, e.g. oven:still or oven:fan.

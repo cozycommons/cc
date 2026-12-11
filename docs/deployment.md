@@ -402,8 +402,8 @@ until deployment access is available.
 
 ## Credential key rotation
 
-`BELI_CREDENTIALS_KEY`, `RESY_CREDENTIALS_KEY`, `PARTIFUL_CREDENTIALS_KEY` and
-`ESPN_CREDENTIALS_KEY` each accept one Fernet key or several separated by
+`BELI_CREDENTIALS_KEY`, `RESY_CREDENTIALS_KEY`, `PARTIFUL_CREDENTIALS_KEY`,
+`ESPN_CREDENTIALS_KEY` and `SPOTIFY_CREDENTIALS_KEY` each accept one Fernet key or several separated by
 commas: the first encrypts, every listed key decrypts (`projects/commons/backend/credential_keys.py`).
 To rotate one, for example after a suspected leak:
 

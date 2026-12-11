@@ -151,8 +151,13 @@ def main() -> int:
     if not url or not key:
         logger.error("SUPABASE_URL / SUPABASE_SERVICE_KEY are required")
         return 1
+    try:
+        client = get_client()
+    except SpotifyError as e:
+        logger.error("%s", e)
+        return 1
     supabase = create_client(url, key)
-    run_tick(supabase, get_client())
+    run_tick(supabase, client)
     return 0
 
 

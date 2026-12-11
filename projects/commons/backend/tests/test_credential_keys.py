@@ -151,3 +151,14 @@ def test_a_row_deleted_mid_rotation_does_not_strand_a_later_row_on_the_old_key(m
     assert [r['id'] for r in rows] == ['e1', 'e2']
     monkeypatch.setenv('ESPN_CREDENTIALS_KEY', new)
     assert espn_accounts.decrypt_secret(next(r for r in rows if r['id'] == 'e2')['espn_s2_enc']) == 's2-2'
+
+
+def test_rotation_covers_every_credentials_key():
+    # A service whose key the script cannot rotate is locked out when the old key is dropped.
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    used = {match for path in root.rglob('*.py')
+            if '.venv' not in path.parts and 'tests' not in path.parts
+            for match in re.findall(r'credentials_fernet\(\s*["\'](\w+_CREDENTIALS_KEY)', path.read_text())}
+    assert used and used <= {env for _table, env, _columns in rotate_credentials.PROJECTS.values()}

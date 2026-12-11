@@ -38,6 +38,13 @@ before a provider holds payment methods.
   OAuth session. Never add a tool that takes a token as a parameter. The
   `/<project>/mcp` servers take `api_token` per call and are legacy; a token
   that reaches an agent transcript counts as leaked and gets retired.
+  The rule covers new projects as much as old ones: `/spotify/mcp` shipped
+  with `api_token` on every tool and was removed, because the same token also
+  authorized `DELETE /spotify/account`.
+- An agent holds its own revocable credential (a `ccb_` key on Cozy Chat),
+  never a person's Commons Supabase access token. That token acts as the person
+  on every Commons service until it expires, and nothing can retire it from an
+  agent's environment or transcript.
 - On `/mcp`, a tool is callable only if `ProjectAccessMiddleware` registers it
   and `check_access` passes on every call. Hiding a tool from the list is not
   authorization; write tools need `commons:edit` and a linked account.
@@ -55,6 +62,22 @@ before a provider holds payment methods.
   or settings, do all of it in one RPC, as ESPN's `espn_claim_account_proven`
   does. Beli, Resy and Partiful still refresh in a second write; fold that into
   their RPC when next touched.
+- A third-party OAuth connect starts from a signed-in Commons user and carries
+  that user's id in the OAuth state, because the provider's redirect back
+  arrives as a bare browser GET with no bearer. Without it, anyone the provider
+  admits gets an unowned account and a poller slot, and `/mcp` has no way to
+  resolve "my account" (Spotify, `projects/commons/backend/spotify/routes.py`). Stored history
+  belongs to the provider login, not the Commons user: reconnecting a
+  different login starts a new row. Otherwise a victim tricked into finishing
+  someone else's connect link leaves their history on that person's row.
+  Rows created before an owner was required are not polled.
+- Fixture or mock clients run only behind an explicit opt-in such as
+  `SPOTIFY_USE_MOCK=1`, never as the fallback for missing credentials. A
+  deployment that lost its provider config would otherwise mint real tokens
+  for anonymous callers against fixture data.
+- Resolve a token by its unique hash (`.eq("token_hash", hash)`), then compare
+  in constant time. Scanning every row costs work per account on each request
+  and stops finding tokens past PostgREST's row cap.
 - A write to an existing row must be conditional on the state the request
   read. Never acquire an unowned row as a side effect of refreshing one.
 - A weaker proof never displaces a stronger one; a proven claim can take over
@@ -74,6 +97,9 @@ before a provider holds payment methods.
 - Rotate a `*_CREDENTIALS_KEY` only by prepending the new key, deploying,
   running `python -m scripts.rotate_credentials`, then removing the old key
   (`docs/deployment.md#credential-key-rotation`).
+  Every `*_CREDENTIALS_KEY` must appear in that script's `PROJECTS`
+  (`test_rotation_covers_every_credentials_key`): a project it skips stays on
+  the old key and locks out every user when that key is removed.
 
 ## Data access, logging and background jobs
 
@@ -88,6 +114,16 @@ before a provider holds payment methods.
 - Background jobs (the Instagram watcher, ESPN lineup automation) load only the
   rows they are about to act on, never log decrypted values, and stop acting for
   a row once its owner changes or its token is retired.
+- Rows that every user's automation reads, such as the ESPN scoreboard slate
+  behind each account's lineup runs, are written only with a dedicated service
+  credential (`ESPN_SCOREBOARD_RELAY_TOKEN`), never with a user's account
+  token. Otherwise one account holder steers actions taken for everyone else.
+  Bound the body, and refuse a timestamp that drives freshness if it is in
+  the future: a forged row would otherwise never go stale.
+- Public CPU-bound endpoints take a concurrency slot (`fit_slot` in
+  `projects/commons/backend/sousvide/routes.py`, shared by the sous vide and roast fits) and
+  answer 503 with `Retry-After` when it is taken, so a burst cannot hold every
+  API worker.
 - The admin SQL tool runs as `commons_analytics_reader` over `analytics.*`
   views (`projects/commons/backend/admin/query.py`). Exposing a new view, function, type or
   operator there is a security change and must not reach a table holding
@@ -121,6 +157,15 @@ before a provider holds payment methods.
 - Dependabot, secret scanning with push protection, and CodeQL (extended suite)
   are enabled on the repository. Fix their findings; never dismiss one without a
   written reason.
+- Dependabot alerts stay on, but its automatic security-fix PRs are off: they
+  open as soon as a fix is published, and Dependabot's `cooldown` setting does
+  not apply to them, so every one failed the seven-day age check. Instead a
+  daily maintainer task opens one `dep-fix-<date>` PR with every fix whose
+  patched version is at least seven days old, carries a dated
+  `osv-scanner.toml` entry for fixes still waiting, and auto-merges once
+  checks pass. It leaves the PR for a human when the lockfile gains a package
+  name it did not have. The weekly security sweep reports any fix left open
+  more than two days past its cooldown.
 
 ## Review before merge
 

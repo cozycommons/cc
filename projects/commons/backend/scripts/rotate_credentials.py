@@ -29,6 +29,7 @@ PROJECTS = {
     'resy': ('resy_accounts', 'RESY_CREDENTIALS_KEY', ('email_enc', 'password_enc', 'auth_token_enc')),
     'partiful': ('partiful_accounts', 'PARTIFUL_CREDENTIALS_KEY', ('refresh_token_enc', 'uid_enc')),
     'espn': ('espn_accounts', 'ESPN_CREDENTIALS_KEY', ('espn_s2_enc', 'swid_enc')),
+    'spotify': ('spotify_accounts', 'SPOTIFY_CREDENTIALS_KEY', ('refresh_token_enc', 'access_token_enc')),
 }
 LOOPBACK = {'127.0.0.1', 'localhost', '::1'}
 

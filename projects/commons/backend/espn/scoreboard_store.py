@@ -13,19 +13,23 @@ secret.
 
 ``fetched_at`` is the relay's fetch instant (sent in the push body);
 ``received_at`` is stamped by the database on insert. The slate
-layer (espn/scoreboard.py) judges freshness on ``fetched_at``.
+layer (espn/scoreboard.py) judges freshness on ``fetched_at``, so a
+``fetched_at`` in the future is refused: it would never go stale.
 """
 
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 TABLE = "espn_scoreboard_payloads"
 
 # A day key (YYYYMMDD) or a month key (YYYYMM) — the two `dates`
 # forms ESPN's scoreboard accepts for a bounded fetch.
 _REQUEST_KEY_RE = re.compile(r"^\d{6}(\d{2})?$")
+
+# Clock skew tolerated between the relay host and this backend.
+MAX_FUTURE_SKEW = timedelta(minutes=5)
 
 
 def valid_request_key(key) -> bool:
@@ -60,7 +64,9 @@ def _parse_ts(value) -> datetime | None:
     return moment
 
 
-def record_scoreboard_payload(supabase, request_key, payload, fetched_at) -> dict:
+def record_scoreboard_payload(
+    supabase, request_key, payload, fetched_at, *, now=None
+) -> dict:
     """Upsert one relayed payload; returns the stored row.
 
     A re-push of the same key replaces the row (newer fetch wins);
@@ -70,6 +76,9 @@ def record_scoreboard_payload(supabase, request_key, payload, fetched_at) -> dic
     moment = _parse_ts(fetched_at)
     if moment is None:
         raise ValueError("fetched_at must be an ISO-8601 timestamp")
+    current = now or datetime.now(timezone.utc)
+    if moment > current + MAX_FUTURE_SKEW:
+        raise ValueError("fetched_at is in the future")
     row = {
         "request_key": request_key,
         "payload": payload,

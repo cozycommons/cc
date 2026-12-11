@@ -1,4 +1,4 @@
-"""Client tests: the mock is the default without env credentials, the
+"""Client tests: the mock runs only when opted into, the
 OAuth/data surface matches the real client's interface, and fixture
 payloads carry the shapes logic.py depends on.
 """
@@ -14,9 +14,19 @@ def mock():
     return MockSpotifyClient()
 
 
-def test_get_client_defaults_to_mock_without_credentials(monkeypatch):
+def test_get_client_refuses_without_credentials(monkeypatch):
+    # A deployment missing its Spotify app must not serve fixture data.
     monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
     monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("SPOTIFY_USE_MOCK", raising=False)
+    with pytest.raises(SpotifyError):
+        spotify_client.get_client()
+
+
+def test_get_client_mock_when_opted_in(monkeypatch):
+    monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
+    monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("SPOTIFY_USE_MOCK", "1")
     assert isinstance(spotify_client.get_client(), MockSpotifyClient)
 
 
