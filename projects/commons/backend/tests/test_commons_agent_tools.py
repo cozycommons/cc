@@ -100,15 +100,23 @@ class Query:
                     for (uid, key), receipt in self.db.receipts.items()]
         elif self.table == 'cc_mcp_project_settings':
             data = list(self.db.settings.values())
+        elif self.table in SPOTIFY_TABLES:
+            data = list(self.db.spotify_tables[self.table])
         else:
             data = []
         data = [deepcopy(row) for row in data if self.matches(row)]
+        if self.sort:
+            col, desc = self.sort
+            data.sort(key=lambda r: str(r.get(col) or ''), reverse=desc)
+        if self.cap is not None:
+            data = data[:self.cap]
         return SimpleNamespace(data=[] if self.head else data, count=len(data))
 
 
 LINKED_TABLES = {'beli_accounts': 'beli', 'beli_agent_receipts': 'beli',
                  'resy_accounts': 'resy', 'resy_agent_receipts': 'resy', 'partiful_accounts': 'partiful',
-                 'espn_accounts': 'espn', 'espn_agent_receipts': 'espn'}
+                 'espn_accounts': 'espn', 'espn_agent_receipts': 'espn', 'spotify_accounts': 'spotify'}
+SPOTIFY_TABLES = ('spotify_plays', 'spotify_top_snapshots')
 # ESPN's own gate tables, stored as plain rows (the write-claim trigger is tested on Postgres).
 ESPN_TABLES = ('espn_lineup_runs', 'espn_roster_edits', 'espn_trade_proposals', 'espn_snapshots',
                'espn_lineup_approvals')
@@ -130,6 +138,8 @@ class Database:
         self.partiful_accounts = []  # read-only on the connector: no receipts
         self.espn_accounts, self.espn_receipts = [], {}
         self.espn_tables = {name: [] for name in ESPN_TABLES}
+        self.spotify_accounts = []
+        self.spotify_tables = {name: [] for name in SPOTIFY_TABLES}
         self.clock = datetime.now(timezone.utc)
 
     def table(self, table):
@@ -257,7 +267,7 @@ def repayment_args(db, **overrides):
 
 EXPECTED_PROJECTS = {
     'arcade', 'trips', 'floor-planner', 'workout', 'vital', 'dice',
-    'beli', 'resy', 'partiful', 'espn', 'fantasy', 'crowdset', 'design',
+    'beli', 'resy', 'partiful', 'espn', 'spotify', 'fantasy', 'crowdset', 'design',
 }
 
 

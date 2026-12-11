@@ -1,3 +1,4 @@
+# LEGACY — DO NOT COPY. New agent tools belong on OAuth /mcp in cc_mcp/registry.py (docs/connectors.md).
 """MCP server for the Partiful app — one integration point for every MCP-capable agent.
 
 Mounted in main.py at /partiful/mcp (Streamable HTTP). Tools take the caller's

@@ -7,6 +7,13 @@ from cachetools import TTLCache
 
 READ_METHODS = {"select"}
 MUTATION_METHODS = {"insert", "update", "upsert", "delete"}
+_NEVER_CACHE_SUFFIXES = ("_accounts", "_tokens", "_credentials", "_secrets")
+
+
+def _never_cache_table(table_name: str) -> bool:
+    """Credential and token tables must never be served from the process TTL cache."""
+    lower = table_name.lower()
+    return lower.endswith(_NEVER_CACHE_SUFFIXES) or "_oauth" in lower
 
 
 def _normalize_for_cache(value: Any) -> Any:
@@ -90,7 +97,11 @@ class CachedTableQuery:
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def _execute(self):
-        if self._is_read_query and not self._is_mutation_query:
+        if (
+            self._is_read_query
+            and not self._is_mutation_query
+            and not _never_cache_table(self._table_name)
+        ):
             cache_key = self._cache_key()
             with self._cache_store.lock:
                 cached_response = self._cache_store.cache.get(cache_key)

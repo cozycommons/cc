@@ -29,13 +29,21 @@ class Rows:
     """beli_accounts and ig_logger_sources with just the calls the connect path makes."""
 
     def __init__(self, db, table):
-        self.db, self.table, self.filters, self.write = db, table, [], None
+        self.db, self.table, self.filters, self.write, self.cap = db, table, [], None, None
 
     def select(self, *_):
         return self
 
     def eq(self, key, value):
         self.filters.append((key, value))
+        return self
+
+    def limit(self, count):
+        self.cap = count
+        return self
+
+    def delete(self):
+        self.write = ('delete', None)
         return self
 
     def insert(self, row):
@@ -56,10 +64,18 @@ class Rows:
             rows.append(self.write[1])
             return SimpleNamespace(data=[dict(self.write[1])])
         matched = [r for r in rows if all(r.get(k) == v for k, v in self.filters)]
+        if self.write and self.write[0] == 'delete':
+            removed = [dict(r) for r in matched]
+            for row in matched:
+                rows.remove(row)
+            return SimpleNamespace(data=removed)
         if self.write:
             for row in matched:
                 row.update(self.write[1])
-        return SimpleNamespace(data=[dict(r) for r in matched])
+        data = [dict(r) for r in matched]
+        if self.cap is not None:
+            data = data[:self.cap]
+        return SimpleNamespace(data=data)
 
 
 class Database:
@@ -68,9 +84,10 @@ class Database:
                       'session-kim': SimpleNamespace(id='u-kim', email='kim@example.test')}
         self.auth = SimpleNamespace(get_user=lambda token: SimpleNamespace(user=self.users.get(token)))
         self.tables = {'beli_accounts': [], 'resy_accounts': [], 'espn_accounts': [], 'partiful_accounts': [],
-                       'ig_logger_sources': []}
+                       'spotify_accounts': [], 'ig_logger_sources': []}
         self.beli_accounts, self.resy_accounts = self.tables['beli_accounts'], self.tables['resy_accounts']
         self.espn_accounts, self.partiful_accounts = self.tables['espn_accounts'], self.tables['partiful_accounts']
+        self.spotify_accounts = self.tables['spotify_accounts']
         self.espn_claims, self.claim_failure = [], None
 
     def table(self, name):
@@ -156,7 +173,9 @@ def connect(client, login, headers=SAM, password=PASSWORD):
 
 def test_a_new_beli_login_creates_and_links_an_account_whose_token_nobody_sees(account_app):
     client, db = account_app
-    assert client.get('/account/linked-accounts', headers=SAM).json() == {'beli': None, 'resy': None, 'espn': None, 'partiful': None}
+    assert client.get('/account/linked-accounts', headers=SAM).json() == {
+        'beli': None, 'resy': None, 'espn': None, 'partiful': None, 'spotify': None,
+    }
     response = connect(client, 'new@example.test')
     assert response.status_code == 200 and response.json()['status'] == 'linked'
     assert 'token' not in response.text and PASSWORD not in response.text

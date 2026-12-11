@@ -255,3 +255,46 @@ it('claims a legacy ESPN team with its cce_ token, without an automation choice,
   fireEvent.click(within(row).getByRole('button', { name: 'Use a cce_ token from earlier setup' }));
   expect(within(row).getByLabelText('cce_ token')).toHaveValue('');
 });
+
+it('starts Spotify OAuth from #spotify and navigates to the authorize URL', async () => {
+  const navigate = vi.fn();
+  mocked.request.mockImplementation(async (path) => {
+    if (path === '/connections') return [];
+    if (path === '/linked-accounts') return { beli: null, resy: null, espn: null, partiful: null, spotify: null };
+    return { authorize_url: 'https://accounts.spotify.com/authorize?state=abc' };
+  });
+  render(<MemoryRouter initialEntries={['/account#spotify']}><Account navigate={navigate} /></MemoryRouter>);
+  const row = (await screen.findByText('Spotify')).closest('li');
+  expect(row).toHaveAttribute('id', 'spotify');
+  fireEvent.click(within(row).getByRole('button', { name: 'Connect' }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith('https://accounts.spotify.com/authorize?state=abc'));
+  expect(mocked.request).toHaveBeenCalledWith('/linked-accounts/spotify', { method: 'POST', body: {} });
+});
+
+it('shows Spotify connected status and disconnects after confirmation', async () => {
+  mocked.request.mockImplementation(async (path) => {
+    if (path === '/connections') return [];
+    if (path === '/linked-accounts') {
+      return { beli: null, resy: null, espn: null, partiful: null, spotify: { id: 's1', label: 'warner', spotify_user_id: 'sp-1' } };
+    }
+    return null;
+  });
+  openAt('/account?spotify=connected#spotify');
+  const row = (await screen.findByText('Spotify')).closest('li');
+  expect(row).toHaveTextContent('Connected · sp-1');
+  expect(within(row).getByRole('status')).toHaveTextContent('Spotify connected.');
+  fireEvent.click(within(row).getByRole('button', { name: 'Disconnect' }));
+  fireEvent.click(within(row).getByRole('button', { name: 'Disconnect Spotify' }));
+  await waitFor(() => expect(within(row).getByText('Not connected')).toBeInTheDocument());
+  expect(mocked.request).toHaveBeenCalledWith('/linked-accounts/spotify', { method: 'DELETE' });
+});
+
+it('shows an error when Spotify OAuth returns with ?spotify=error', async () => {
+  mocked.request.mockImplementation(async (path) => {
+    if (path === '/connections') return [];
+    return { beli: null, resy: null, espn: null, partiful: null, spotify: null };
+  });
+  openAt('/account?spotify=error#spotify');
+  const row = (await screen.findByText('Spotify')).closest('li');
+  expect(within(row).getByRole('alert')).toHaveTextContent('did not finish');
+});

@@ -152,7 +152,8 @@ See `docs/dice-sandbox.md`, `docs/dice-data-model-testing.md`, and
 Before changing credentials, account linking, auth or OAuth, SQL functions,
 grants or migrations, dependencies or lockfiles, CI workflows, the frontend CSP
 or outbound network calls, read `docs/security.md`; its pre-merge review is a
-best-effort recommendation.
+best-effort recommendation. For adding a new third-party connector (or deciding
+whether to build a standalone Cozy App instead), follow `docs/connectors.md`.
 
 ## UI design
 
@@ -182,6 +183,9 @@ destructive confirmations with `data-agent-confirm`.
 - [Cozy app](.agents/skills/cozy-app/SKILL.md) guides building, migrating, and
   reviewing standalone Cozy Apps (Cloudflare Workers + SQLite Durable Objects
   behind `infra/apps/edge/`).
+- [Add connector](.agents/skills/add-connector/SKILL.md) guides adding or
+  updating third-party OAuth/credential connectors (or isolating them as Cozy
+  Apps) and running the fast connector guardrails.
 - [Verify Cozy App](.agents/skills/verify-cozy-app/SKILL.md) runs isolated local
   app flows, audits WebMCP, and captures screenshots for visual review.
 - [Blast radius](.agents/skills/blast-radius/SKILL.md) traces changes across

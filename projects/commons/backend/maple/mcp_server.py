@@ -1,3 +1,4 @@
+# LEGACY — DO NOT COPY. New agent tools belong on OAuth /mcp in cc_mcp/registry.py (docs/connectors.md).
 """MCP server for Maple telemetry — one integration point for agents.
 
 Mounted in main.py at /telemetry/mcp (Streamable HTTP). Tools take the
