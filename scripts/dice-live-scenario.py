@@ -46,7 +46,7 @@ def request_json(url: str, *, method: str = "GET", token: str | None = None,
 
 def publishable_key() -> str:
     result = subprocess.run(
-        [str(REPOSITORY / "scripts/dice-supabase.sh"), "status", "--workdir", str(REPOSITORY), "-o", "env"],
+        [str(REPOSITORY / "scripts/dice-supabase.sh"), "status", "-o", "env"],
         check=True,
         capture_output=True,
         text=True,

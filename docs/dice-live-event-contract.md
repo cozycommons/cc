@@ -258,7 +258,7 @@ Given the saved match and complete event log, the server:
    `awaiting_replay`, `ready_to_finish`, or `completed` status.
 
 The executable golden vectors in
-`backend/tests/fixtures/dice_live_projection_vectors.json` are normative for
+`projects/commons/backend/tests/fixtures/dice_live_projection_vectors.json` are normative for
 edge cases. They use abbreviated envelopes for readability. Production events
 also require immutable server ID, match ID, version, command metadata,
 recorder, timestamp, and nonnegative match-relative time.

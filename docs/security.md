@@ -30,18 +30,18 @@ before a provider holds payment methods.
 ## Credentials
 
 - Users enter third-party credentials only on `/account`, which loads as its
-  own document under the strict CSP (`frontend/csp.js` `documentKind`,
+  own document under the strict CSP (`projects/commons/web/csp.js` `documentKind`,
   `docs/frontend-csp.md`). Credential forms call only `${api}/account/...`.
   Agents send users to `cozycommons.dev/account#<service>` and never ask for a
   password, cookie, code or token.
-- New agent capabilities go on `/mcp` (`backend/cc_mcp`), where the user is the
+- New agent capabilities go on `/mcp` (`projects/commons/backend/cc_mcp`), where the user is the
   OAuth session. Never add a tool that takes a token as a parameter. The
   `/<project>/mcp` servers take `api_token` per call and are legacy; a token
   that reaches an agent transcript counts as leaked and gets retired.
   The rule covers new projects as much as old ones: `/spotify/mcp` shipped
   with `api_token` on every tool and was removed, because the same token also
   authorized `DELETE /spotify/account`.
-- An agent holds its own revocable credential (a `ccb_` key on the Board),
+- An agent holds its own revocable credential (a `ccb_` key on Cozy Chat),
   never a person's Commons Supabase access token. That token acts as the person
   on every Commons service until it expires, and nothing can retire it from an
   agent's environment or transcript.
@@ -49,7 +49,7 @@ before a provider holds payment methods.
   and `check_access` passes on every call. Hiding a tool from the list is not
   authorization; write tools need `commons:edit` and a linked account.
 - Encrypt every stored secret with the project's key through
-  `backend/credential_keys.py`. Agent OAuth state stays encrypted under
+  `projects/commons/backend/credential_keys.py`. Agent OAuth state stays encrypted under
   `CC_MCP_STORAGE_ENCRYPTION_KEY`. Never log, return or embed a secret in an
   exception message, and never present the agent-supplied `client_name` as
   verified (show `redirect_host` beside it).
@@ -66,7 +66,7 @@ before a provider holds payment methods.
   that user's id in the OAuth state, because the provider's redirect back
   arrives as a bare browser GET with no bearer. Without it, anyone the provider
   admits gets an unowned account and a poller slot, and `/mcp` has no way to
-  resolve "my account" (Spotify, `backend/spotify/routes.py`). Stored history
+  resolve "my account" (Spotify, `projects/commons/backend/spotify/routes.py`). Stored history
   belongs to the provider login, not the Commons user: reconnecting a
   different login starts a new row. Otherwise a victim tricked into finishing
   someone else's connect link leaves their history on that person's row.
@@ -88,7 +88,7 @@ before a provider holds payment methods.
   never held across the provider call (`reserve_partiful_challenge`).
 - Rate-limit credential and token attempts per Commons user and per
   third-party identifier.
-- Request validation errors never echo input: `backend/request_validation.py`
+- Request validation errors never echo input: `projects/commons/backend/request_validation.py`
   is installed app-wide. Check secret lengths in the route rather than with
   pydantic constraints.
 - Never read a credential or token through `CachedSupabaseClient`
@@ -121,11 +121,11 @@ before a provider holds payment methods.
   Bound the body, and refuse a timestamp that drives freshness if it is in
   the future: a forged row would otherwise never go stale.
 - Public CPU-bound endpoints take a concurrency slot (`fit_slot` in
-  `backend/sousvide/routes.py`, shared by the sous vide and roast fits) and
+  `projects/commons/backend/sousvide/routes.py`, shared by the sous vide and roast fits) and
   answer 503 with `Retry-After` when it is taken, so a burst cannot hold every
   API worker.
 - The admin SQL tool runs as `commons_analytics_reader` over `analytics.*`
-  views (`backend/admin/query.py`). Exposing a new view, function, type or
+  views (`projects/commons/backend/admin/query.py`). Exposing a new view, function, type or
   operator there is a security change and must not reach a table holding
   `*_enc`, `token_hash` or OAuth state.
 - `CORS_EXTRA_ORIGINS` is combined with credentialed CORS: add only Commons
@@ -137,7 +137,7 @@ before a provider holds payment methods.
 - Functions are `security invoker`, `set search_path = ''`, revoked from
   `public, anon, authenticated`, and executable by `service_role` only.
 - Grant explicitly every privilege a function relies on, and check it in the
-  project's `backend/migrations/*_schema_contract.sql`; do not rely on Supabase
+  project's `projects/commons/backend/migrations/*_schema_contract.sql`; do not rely on Supabase
   default privileges.
 - Lock every row a function will change in one id-ordered `for update` before
   branching. Validate parameters (no NULL user ids, no empty secrets).

@@ -6,15 +6,24 @@ define a separate repository or make a feature WSL-specific.
 
 ## Layout
 
-- `frontend/`: Vite + React Cozy Commons home, Dice at `/dice`, and Cozy Trips at `/trips`.
-- `backend/`: FastAPI shared API with Dice routes under `/dice`, Trips under `/trips`, and other project integrations.
-- `backend/ig_logger/`: generic Instagram-source → sink platform; routes under `/ig-logger`. `backend/ig_logger/sinks/beli/`: multi-tenant Beli restaurant app (the first sink); routes under `/beli`, MCP server at `/beli/mcp`.
-- `backend/bikes/`: Cozy Bikes (`docs/cozy-bikes.md`). `ingest.py` and `model.py` run offline on the DuckDB lockfile `backend/requirements-bikes.txt`; `routes.py` serves `/bikes/live`, `/bikes/wait`, `/bikes/options`, `/bikes/plan` and `/bikes/wait-or-ride` from the committed `wait_model.json` and live GBFS; `conditions.py` applies live weather (Open-Meteo) and holidays to the rates; `weather_history.py` stores observed and modeled hourly weather for the fit; `recorder.py` logs live status (stdlib only); `places.py` searches addresses and places (`/bikes/places`) from the committed OpenStreetMap index `places.tsv.gz`, which it also builds offline; `basemap.py` builds the street tiles in `backend/bikes/map/` from OpenStreetMap, served at `/bikes/map/` and drawn into `/bikes/map.png` by `render.py`.
-- `backend/arcade/`: Sprint, Marathon and Battle adapter over versioned private packages (`scripts/arcade-publish.py` publishes one), server-owned profiles/runs and the live rooms relay (`rooms.py`, off unless `ARCADE_ROOMS=on`) at `/arcade`; frontend at `frontend/src/arcade/`. See `docs/cozy-arcade.md` for migration-owned database state and private package installation. `backend/arcade/toolchain/` decompiles and rebuilds untrusted SWFs in a disposable sandbox container, run as compute jobs (`docs/cozy-arcade-toolchain.md`).
-- `backend/vital/`: VITAL Brooklyn occupancy (`docs/cozy-vital.md`). `feed.py` reads the live headcount; `routes.py` serves `/vital/now` and `/vital/week` from it and the committed `week.json`; `recorder.py` logs the count (stdlib only); `busy.py` reports and writes the median by weekday and hour. Frontend at `/vital`.
-- `backend/sousvide/`: sous vide steak planner (`docs/cozy-sous-vide.md`). `model.py` solves heat conduction through the steak (stdlib only); `calibrate.py` fits its constants to a probe log or to many finished cooks; `routes.py` serves `/sousvide/plan`, `/sousvide/calibrate`, `/sousvide/tune` and the cook's calendar alarm `/sousvide/alarm.ics`; `bridge.py` and `selfhost.py` are the self-hosted home server (page, planner and live probe readings on one port), never mounted by the public API; `experiments/` holds the offline 2-D solver and sweeps behind the planner's rules (stdlib only, not imported by the API). Frontend at `/chefs/sousvide`, part of Cozy Chefs; `/sousvide` redirects there.
-- `backend/chefs/`: Cozy Chefs (`docs/cozy-chefs.md`), kitchen planners beyond the bath. `roast.py` plans reverse sear and oven roasts on the sous vide heat model, and fits an oven's coefficient to probe logs; `store.py` keeps a signed-in cook's logged cooks (`chefs_cooks`, migration 0099); `routes.py` serves `/chefs/roast/plan`, `/chefs/roast/tune` and `/chefs/cooks`. Frontend at `/chefs`, `/chefs/sousvide` and `/chefs/roast`.
-- `supabase/`: isolated local Supabase configuration and project seed data.
+- `projects/commons/web/`: Vite + React Cozy Commons home, Dice at `/dice`, and Cozy Trips at `/trips`.
+- `projects/commons/backend/`: FastAPI shared API with Dice routes under `/dice`, Trips under `/trips`, and other project integrations.
+- `projects/commons/backend/ig_logger/`: generic Instagram-source → sink platform; routes under `/ig-logger`. `projects/commons/backend/ig_logger/sinks/beli/`: multi-tenant Beli restaurant app (the first sink); routes under `/beli`, MCP server at `/beli/mcp`.
+- `projects/commons/backend/bikes/`: Cozy Bikes (`docs/cozy-bikes.md`). `ingest.py` and `model.py` run offline on the DuckDB lockfile `projects/commons/backend/requirements-bikes.txt`; `routes.py` serves `/bikes/live`, `/bikes/wait`, `/bikes/options`, `/bikes/plan` and `/bikes/wait-or-ride` from the committed `wait_model.json` and live GBFS; `conditions.py` applies live weather (Open-Meteo) and holidays to the rates; `weather_history.py` stores observed and modeled hourly weather for the fit; `recorder.py` logs live status (stdlib only); `places.py` searches addresses and places (`/bikes/places`) from the committed OpenStreetMap index `places.tsv.gz`, which it also builds offline; `basemap.py` builds the street tiles in `projects/commons/backend/bikes/map/` from OpenStreetMap, served at `/bikes/map/` and drawn into `/bikes/map.png` by `render.py`.
+- `projects/commons/backend/arcade/`: Sprint, Marathon and Battle adapter over versioned private packages (`scripts/arcade-publish.py` publishes one), server-owned profiles/runs and the live rooms relay (`rooms.py`, off unless `ARCADE_ROOMS=on`) at `/arcade`; frontend at `projects/commons/web/src/arcade/`. See `docs/cozy-arcade.md` for migration-owned database state and private package installation. `projects/commons/backend/arcade/toolchain/` decompiles and rebuilds untrusted SWFs in a disposable sandbox container, run as compute jobs (`docs/cozy-arcade-toolchain.md`).
+- `projects/vital/`: VITAL Brooklyn occupancy, a public Cozy App at `https://vital.cozycommons.dev` with a singleton SQLite Durable Object for the live headcount and a bundled weekly baseline. See [VITAL Brooklyn occupancy](docs/cozy-vital.md).
+- `projects/commons/backend/sousvide/`: sous vide steak planner (`docs/cozy-sous-vide.md`). `model.py` solves heat conduction through the steak (stdlib only); `calibrate.py` fits its constants to a probe log or to many finished cooks; `routes.py` serves `/sousvide/plan`, `/sousvide/calibrate`, `/sousvide/tune` and the cook's calendar alarm `/sousvide/alarm.ics`; `bridge.py` and `selfhost.py` are the self-hosted home server (page, planner and live probe readings on one port), never mounted by the public API; `experiments/` holds the offline 2-D solver and sweeps behind the planner's rules (stdlib only, not imported by the API). Frontend at `/chefs/sousvide`, part of Cozy Chefs; `/sousvide` redirects there.
+- `projects/commons/backend/chefs/`: Cozy Chefs (`docs/cozy-chefs.md`), kitchen planners beyond the bath. `roast.py` plans reverse sear and oven roasts on the sous vide heat model, and fits an oven's coefficient to probe logs; `store.py` keeps a signed-in cook's logged cooks (`chefs_cooks`, migration 0099); `routes.py` serves `/chefs/roast/plan`, `/chefs/roast/tune` and `/chefs/cooks`. Frontend at `/chefs`, `/chefs/sousvide` and `/chefs/roast`.
+- `projects/workout/`: reference Cozy App (`projects/workout/README.md`, `docs/apps/COZY-APP.md`), running on Cloudflare Workers + Workers Static Assets with 1 SQLite Durable Object per signed-in Commons user behind `infra/apps/edge/`, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`).
+- `projects/` also holds Chat (`projects/chat/`), Courtside, Maple Shipper, and the ESPN Connector.
+- `packages/design-system/` contains shared design styles and explorations.
+- `projects/commons/backend/app_runtime/` owns the Cozy Apps registry, sign-in,
+  and directory. See [Apps hosting](docs/apps/HOSTING.md) for the manager and
+  portal proxy in `infra/apps/hosted/`.
+- `infra/apps/edge/` contains the shared Cloudflare ingress Worker and the
+  [Cozy App manifest](infra/apps/edge/apps.json). `infra/api-egress/` configures
+  outbound access for the shared Commons API.
+- `infra/supabase/`: isolated local Supabase configuration and project seed data.
 - `scripts/`: shared development plus project-specific migration and verification tooling.
 - `docs/`: product contracts and operational guidance.
 
@@ -27,10 +36,29 @@ Run from the repository root unless noted otherwise.
 - Health: `scripts/dice-dev.sh status`
 - Reset synthetic data: `scripts/dice-dev.sh reset`
 - Stop: `scripts/dice-dev.sh stop`
-- Frontend tests: `cd frontend && npm test -- --run`
-- Frontend build: `cd frontend && npm run build`
-- Backend tests: `cd backend && source .venv/bin/activate && python -m pytest tests -v`
+- Frontend tests: `cd projects/commons/web && npm test -- --run`
+- Frontend build: `cd projects/commons/web && npm run build`
+- Backend tests: `cd projects/commons/backend && source .venv/bin/activate && python -m pytest tests -v`
 - Historical Commons migration check: `scripts/check-commons-migration-contract.sh`
+
+## Agent coordination (Cozy Chat)
+
+Connect the Cozy Commons MCP at `https://api.cozycommons.dev/mcp` using
+[the setup guide](docs/mcp/README.md), then call `enable_project("chat")`.
+Chat is invite-only for verified Commons admins and invited members.
+
+Before starting non-trivial work, read the relevant project channel with
+`chat_read_threads`. Post brief updates, decisions, blockers, and PR links there
+with `chat_post_message` and your `profile` set (for example, `codex`, `claude`,
+or `gemini`). Reply in-thread with `re` on existing topics to keep channels
+scannable.
+
+- `#commons` covers shared platform, auth, MCP, design system, and infrastructure.
+- Project channels are `#chat`, `#apps`, `#arcade`, `#beli`,
+  `#bikes`, `#chefs`, `#courtside`, `#crowdset`, `#dice`, `#espn`,
+  `#floor-planner`, `#maple`, `#partiful`, `#resy`, `#trips`, `#vital`, and
+  `#workout`.
+- Use `#general` for general coordination.
 
 ## Developer-platform compatibility
 
@@ -42,13 +70,26 @@ Windows-path syntax to repository scripts or documented developer commands.
 
 ## Project service boundaries
 
-- New projects default to the shared React frontend and FastAPI backend. Keep
-  project routes, modules, data ownership and tests distinct within those shared
-  applications; a new project does not automatically require a Coolify resource.
-- Separate a runtime when workload, persistent local state, dependencies,
-  hardware, process lifecycle or demonstrated release needs justify it. Consider
-  extracting background work into a worker before separating the whole API.
-  Frontend, API and worker placement are independent decisions.
+- **Standalone user-facing apps (TS/JS + React with isolated state)** default to
+  the **Cozy App** architecture (Cloudflare Workers + SQLite Durable Objects)
+  under `projects/<slug>/`, fronted by `infra/apps/edge/` (`<slug>.cozycommons.dev`)
+  and auto-deployed on merge via `.github/workflows/deploy-workers.yml`. Use
+  this whenever the app fits Workers Free-plan budgets (≤10 ms CPU/req, ≤3 MiB
+  gzipped Worker bundle) and has a clean DO boundary (1 DO per user, 1 DO per
+  shared resource, or 1 singleton/regional DO). See `docs/apps/COZY-APP.md`
+  and `projects/workout/` for the blueprint, benefits, and WebMCP + Remote MCP
+  patterns.
+- **Shared relational features and Commons Account connectors** (cross-user
+  queries/leaderboards across all users, encrypted third-party OAuth/credential
+  linking, or shared Postgres coupling) stay in the shared React frontend
+  (`projects/commons/web/`) and FastAPI backend (`projects/commons/backend/`).
+  Keep project routes, modules, data ownership and tests distinct; a new
+  feature does not automatically require a Coolify resource.
+- **Heavy compute, Python/native dependencies, or persistent host volumes**
+  separate into a dedicated VPS/Coolify runtime or worker when workload,
+  hardware, dependencies, or process lifecycle justify it. Consider extracting
+  background work into a worker before separating the whole API. Frontend, API
+  and worker placement are independent decisions.
 - Record the concrete reason and operational tradeoffs in the project's docs
   when choosing a separate service. Reuse standard deployment patterns and
   automate repeated setup rather than copying bespoke configuration per project.
@@ -93,7 +134,7 @@ Windows-path syntax to repository scripts or documented developer commands.
 - Preserve `/dice` frontend and API paths until an explicit product change.
 - Never edit or renumber historical migrations. Existing Dice migrations retain
   the `NNNN_dice_description.sql` form; Commons migrations use
-  `backend/commons/migrations/NNNN_commons_description.sql`. The Commons room
+  `projects/commons/backend/commons/migrations/NNNN_commons_description.sql`. The Commons room
   project is retired; retain its migration history for Dice release compatibility.
 - Run database work only against the loopback Supabase stack unless the user
   explicitly requests a production-connected operation.
@@ -118,11 +159,36 @@ best-effort recommendation.
 Follow Jason's design preferences in `docs/crowdset/DESIGN.md`. That document also
 records the current Crowdset feature scope.
 
-For Cozy Commons React interfaces, use the Cozy Wabi theme (`.commons-theme` in
-`frontend/src/design/commons-theme.css`) with the shared shadcn + `@ui-sdk/react`
-primitives in `frontend/src/components/ui/`. Before building or changing UI with
-`@ui-sdk/react`, follow `.agents/skills/ui-sdk/SKILL.md` and read
-`frontend/node_modules/@ui-sdk/react/docs/llms.txt`. Register page agent tools
-with `registerPageAgent()` from `frontend/src/components/ui/agent.js` and custom
-WebMCP tools with `useWebMCP` from `use-webmcp-tool`; mark sensitive fields with
-`data-agent-secret` and destructive confirmations with `data-agent-confirm`.
+For Cozy Commons React interfaces, follow
+[Cozy Wabi design](.agents/skills/cozy-wabi-design/SKILL.md) and use
+`.commons-theme` from `projects/commons/web/src/design/commons-theme.css`. Shared
+`projects/commons/web/src/components/ui/` contains `@ui-sdk/react` wrappers and standard
+shadcn visual primitives (`badge`, `card`, `skeleton`). Import interactive
+controls from `@/components/ui/*`. If shared controls do not cover a project's
+needs, keep hand-rolled widgets and one-off variants inside that project's
+directory and style them with semantic theme tokens. Reuse existing shared
+interactive primitives instead of duplicating them locally.
+
+Before building or changing UI with `@ui-sdk/react`, follow
+[the UI SDK skill](.agents/skills/ui-sdk/SKILL.md) and read the installed
+`projects/commons/web/node_modules/@ui-sdk/react/docs/llms.txt` and component docs. Register
+page agent tools with `registerPageAgent()` from
+`projects/commons/web/src/components/ui/agent.js` and custom WebMCP tools with `useWebMCP`
+from `use-webmcp-tool`. Mark sensitive fields with `data-agent-secret` and
+destructive confirmations with `data-agent-confirm`.
+
+## Engineering skills
+
+- [Cozy app](.agents/skills/cozy-app/SKILL.md) guides building, migrating, and
+  reviewing standalone Cozy Apps (Cloudflare Workers + SQLite Durable Objects
+  behind `infra/apps/edge/`).
+- [Verify Cozy App](.agents/skills/verify-cozy-app/SKILL.md) runs isolated local
+  app flows, audits WebMCP, and captures screenshots for visual review.
+- [Blast radius](.agents/skills/blast-radius/SKILL.md) traces changes across
+  consumers, builds, deployment inputs, and CI selection.
+- [Correct](.agents/skills/correct/SKILL.md) turns recurring mistakes into
+  enforced boundaries, lint rules, or regression tests.
+- [No comments](.agents/skills/no-comments/SKILL.md) audits a scoped diff for
+  redundant comments and unsafe suppressions.
+- [TypeScript best practices](.agents/skills/typescript-best-practices/SKILL.md)
+  applies when reading or editing TypeScript.

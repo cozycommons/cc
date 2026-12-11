@@ -1,0 +1,397 @@
+import React from 'react';
+import {render,screen,fireEvent,waitFor,cleanup,act} from '@testing-library/react';
+import {beforeEach,afterEach,it,expect,vi} from 'vitest';
+import {MemoryRouter} from 'react-router-dom';
+import Arcade from './Arcade';
+const shared=vi.hoisted(()=>({session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
+ controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
+vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:{
+ auth:{getSession:async()=>({data:{session:shared.session}}),
+ onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}), signInWithOAuth:vi.fn()}
+}})}));
+vi.mock('../api',()=>({getUrl:()=> 'http://localhost:8000'}));
+beforeEach(()=>{
+ shared.bundle={installed:true,can_install:false};
+ shared.profile=null;
+ shared.session={user:{id:'alice'},access_token:'test-access'};
+ vi.stubGlobal('fetch',vi.fn(async(url,options={})=>({ok:true,json:async()=>{
+  if(url.endsWith('/account'))return shared.profile ?? {user_id:'alice'};
+  if(url.split('?')[0].endsWith('/runs'))return [];
+  if(url.split('?')[0].endsWith('/controls'))return shared.controls;
+  if(url.endsWith('/package')) {if(options.method==='POST')shared.bundle={installed:true,can_install:true};return shared.bundle;}
+  if(url.endsWith('/sessions'))return {id:'launch-1'};
+  if(options.method==='PUT')return JSON.parse(options.body);
+  return shared.settings;
+ }})));
+});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+const renderArcade = (entry = '/arcade') => render(<MemoryRouter initialEntries={[entry]}><Arcade /></MemoryRouter>);
+it('loads server settings and saves the selected handling values',async()=>{
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
+ const das=await screen.findByLabelText('DAS');
+ expect(das.value).toBe('200');
+ expect(screen.getByLabelText('Frame rate').value).toBe('60');
+ fireEvent.change(das,{target:{value:'150'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save settings'}));
+ await screen.findByText('Saved');
+ const save=fetch.mock.calls.find(([,options])=>options.method==='PUT');
+ expect(JSON.parse(save[1].body).das_ms).toBe(150);
+ expect(save[1].headers.Authorization).toBe('Bearer test-access');
+});
+it('points shell players to in-game handling without removing the other drawer controls', async () => {
+ shared.bundle = {installed:true, can_install:true, games:[{id:'sprint', title:'Sprint', shell:true}]};
+ renderArcade('/arcade/sprint');
+ fireEvent.click(await screen.findByRole('button', {name:'Settings'}));
+ expect(await screen.findByText(/open Settings from the game’s pause menu/)).toBeInTheDocument();
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ expect(screen.queryByLabelText('ARR')).not.toBeInTheDocument();
+ expect(screen.getByLabelText('Sound')).toBeInTheDocument();
+ expect(screen.getByLabelText('Install game package')).toBeInTheDocument();
+});
+it('saves a WASD preset for this game with the profile',async()=>{
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
+ expect(await screen.findByRole('button',{name:'HHKB · J / K / L'})).toHaveAttribute('aria-pressed','true');
+ fireEvent.click(screen.getByRole('button',{name:'WASD'}));
+ expect(screen.getByRole('button',{name:'Extra key for Move left'})).toHaveTextContent('A');
+ fireEvent.click(screen.getByRole('button',{name:'Save settings'}));
+ await screen.findByText('Saved');
+ const save=fetch.mock.calls.find(([,options])=>options.method==='PUT');
+ expect(JSON.parse(save[1].body).controls).toEqual({sprint:{keys:{left:'KeyA',right:'KeyD',soft:'KeyS',hard:'KeyW'},pad:{left:14}}});
+});
+it('saves settings before creating an isolated game frame',async()=>{
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ await waitFor(()=>expect(screen.getByTitle('Sprint game')).toBeInTheDocument());
+ expect(screen.getByTitle('Sprint game').src).toBe('http://localhost:8000/arcade/frame');
+ expect(screen.getByTitle('Sprint game').getAttribute('allow')).toContain('gamepad');
+ expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url.split('/').pop())).toEqual(['profile','sessions']);
+});
+
+it('lets a Commons admin import a package before enabling play',async()=>{
+ shared.bundle={installed:false,can_install:true};
+ renderArcade();
+ const upload=await screen.findByLabelText('Install game package');
+ expect(screen.getByRole('button',{name:'Play'})).toBeDisabled();
+ const file=new File(['private package'],'game.tar.gz',{type:'application/gzip'});
+ fireEvent.change(upload,{target:{files:[file]}});
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Play'})).toBeEnabled());
+ const call=fetch.mock.calls.find(([url,options])=>url.endsWith('/package')&&options.method==='POST');
+ expect(call[1].body).toBe(file);
+ expect(call[1].headers.Authorization).toBe('Bearer test-access');
+});
+it('keeps the board in front and opens settings in a drawer that Escape closes',async()=>{
+ renderArcade();
+ await screen.findByText('No runs yet.');
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Play'})).toBeEnabled());
+ const toggle=await screen.findByRole('button',{name:'Settings'});
+ expect(screen.getByRole('button',{name:'Play'})).toBeEnabled();
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ fireEvent.click(toggle);
+ expect(toggle).toHaveAttribute('aria-expanded','true');
+ expect(screen.getByRole('button',{name:'Close'})).toHaveFocus();
+ fireEvent.keyDown(window,{key:'Escape'});
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ expect(toggle).toHaveFocus();
+});
+it('expands the stage without taking focus from the game',async()=>{
+ Object.defineProperty(document,'fullscreenEnabled',{configurable:true,value:true});
+ try {
+  renderArcade();
+  fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+  const button=await screen.findByRole('button',{name:'Fullscreen'});
+  const stage=screen.getByTitle('Sprint game').closest('.arcade-stage');
+  stage.requestFullscreen=vi.fn(async()=>{});
+  // fireEvent returns false when the handler prevented the default focus change.
+  expect(fireEvent.mouseDown(button)).toBe(false);
+  fireEvent.click(button);
+  expect(stage.requestFullscreen).toHaveBeenCalled();
+ } finally {delete document.fullscreenEnabled;}
+});
+
+function result(source, origin='http://localhost:8000') {
+ fireEvent(window,new MessageEvent('message',{origin,source,data:{type:'arcade-result'}}));
+}
+it('offers a focused replay action after the current game ends and replaces its frame',async()=>{
+ let launches=0;
+ fetch.mockImplementation(async(url,options={})=>({ok:true,json:async()=>{
+  if(url.split('?')[0].endsWith('/runs'))return [];
+  if(url.split('?')[0].endsWith('/controls'))return shared.controls;
+  if(url.endsWith('/package'))return shared.bundle;
+  if(url.endsWith('/sessions'))return {id:'launch-'+(++launches)};
+  if(options.method==='PUT')return JSON.parse(options.body);
+  return shared.settings;
+ }}));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const first=await screen.findByTitle('Sprint game');
+ result(first.contentWindow,'https://untrusted.example');
+ result(window);
+ expect(screen.queryByRole('button',{name:'Play again'})).not.toBeInTheDocument();
+ result(first.contentWindow);
+ const replay=await screen.findByRole('button',{name:'Play again'});
+ expect(replay).toHaveFocus();
+ fireEvent.click(replay);
+ await waitFor(()=>expect(screen.queryByRole('region',{name:'Run finished'})).not.toBeInTheDocument());
+ expect(screen.getByTitle('Sprint game')).not.toBe(first);
+ expect(launches).toBe(2);
+ expect(fetch.mock.calls.filter(([url,options])=>url.endsWith('/profile')&&options.method==='PUT')).toHaveLength(2);
+});
+it('keeps the finished game available for retry when a restart fails',async()=>{
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ result((await screen.findByTitle('Sprint game')).contentWindow);
+ const replay=await screen.findByRole('button',{name:'Play again'});
+ fetch.mockRejectedValueOnce(new Error('Connection lost'));
+ fireEvent.click(replay);
+ expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
+ expect(replay).toBeEnabled();
+ expect(screen.getByRole('region',{name:'Run finished'})).toBeInTheDocument();
+});
+it('creates only one restart while a session request is pending',async()=>{
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ result((await screen.findByTitle('Sprint game')).contentWindow);
+ const replay=await screen.findByRole('button',{name:'Play again'});
+ let resolveSave;
+ fetch.mockImplementationOnce(()=>new Promise(resolve=>{resolveSave=resolve;}));
+ fireEvent.click(replay); fireEvent.click(replay);
+ expect(replay).toBeDisabled();
+ await waitFor(()=>expect(fetch.mock.calls.filter(([,options])=>options.method==='PUT')).toHaveLength(2));
+ await act(async()=>resolveSave({ok:true,json:async()=>shared.settings}));
+ await waitFor(()=>expect(screen.queryByRole('region',{name:'Run finished'})).not.toBeInTheDocument());
+ expect(fetch.mock.calls.filter(([url])=>url.endsWith('/sessions'))).toHaveLength(2);
+});
+it('embeds the separate player origin the server names and trusts only its messages',async()=>{
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.endsWith('/sessions')
+  ?{ok:true,json:async()=>({id:'launch-1',trusted:false,frame:'https://play.example.test/arcade/frame'})}
+  :base(url,options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ expect(frame.src).toBe('https://play.example.test/arcade/frame');
+ result(frame.contentWindow,'http://localhost:8000');
+ expect(screen.queryByRole('button',{name:'Play again'})).not.toBeInTheDocument();
+ result(frame.contentWindow,'https://play.example.test');
+ expect(await screen.findByRole('button',{name:'Play again'})).toBeInTheDocument();
+});
+
+it('picks a game from the catalog and launches that game with its own controls and history',async()=>{
+ shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[
+  {id:'sprint',title:'Sprint',frame_rates:[0,60]},{id:'marathon',title:'Marathon',frame_rates:[0,60]},{id:'battle',title:'Battle',frame_rates:[0,60]}]};
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.split('?')[0].endsWith('/runs')
+  ?{ok:true,json:async()=>url.endsWith('game=battle')?[{id:'r1',game:'battle',started_at:1,complete:true,metrics:{won:true,kos:3,rank:2}}]:[]}
+  :url.endsWith('/sessions')?{ok:true,json:async()=>({id:'launch-b',game:'battle',title:'Battle'})}:base(url,options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('link',{name:'Battle'}));
+ expect(screen.getByRole('link',{name:'Battle'})).toHaveAttribute('aria-current','page');
+ await screen.findByText(/Won · 3 KOs · rank 2/);
+ expect(fetch.mock.calls.some(([url])=>url.endsWith('/controls?game=battle'))).toBe(true);
+ fireEvent.click(screen.getByRole('button',{name:'Play'}));
+ await waitFor(()=>expect(screen.getByTitle('Battle game')).toBeInTheDocument());
+ const launch=fetch.mock.calls.find(([url])=>url.endsWith('/sessions'));
+ expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
+});
+
+it('enables touch only after the named player frame is ready and sends scoped actions', async()=>{
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.endsWith('/sessions')
+  ?{ok:true,json:async()=>({id:'launch-touch',frame:'https://play.example.test/arcade/frame',
+    input:{targets:{left:{code:'ArrowLeft'},hard:{code:'Space'}}}})}
+  :base(url,options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ vi.spyOn(frame.contentWindow,'focus').mockImplementation(()=>{});
+ const message=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
+ fireEvent.click(await screen.findByRole('button',{name:'Touch controls'}));
+ const ready=(origin,source)=>fireEvent(window,new MessageEvent('message',{origin,source,data:{type:'arcade-input-ready'}}));
+ ready('https://other.example.test',frame.contentWindow);
+ ready('https://play.example.test',window);
+ expect(screen.queryByRole('group',{name:'On-screen controls'})).not.toBeInTheDocument();
+ ready('https://play.example.test',frame.contentWindow);
+ fireEvent.click(await screen.findByRole('button',{name:'Hard drop'}));
+ await waitFor(()=>expect(message.mock.calls).toEqual([
+  [{type:'arcade-touch',action:'hard',down:true},'https://play.example.test'],
+  [{type:'arcade-touch',action:'hard',down:false},'https://play.example.test'],
+ ]));
+});
+
+
+it('plays and replays as a guest without fetching or writing account data',async()=>{
+ shared.session=null;
+ let launches=0;
+ fetch.mockImplementation(async(url)=>({ok:true,json:async()=>url.endsWith('/guest/catalog')
+  ? {installed:true,games:[{id:'sprint',title:'Sprint'},{id:'battle',title:'Battle'}]}
+  : {id:'guest-'+(++launches),game:'battle',title:'Battle'}}));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('link',{name:'Battle',exact:true}));
+ expect(screen.getAllByRole('link',{name:'Sign in'}).map(link => link.getAttribute('href')))
+  .toEqual(['/account','/account']);
+ fireEvent.click(screen.getByRole('button',{name:'Play as guest'}));
+ const frame=await screen.findByTitle('Battle game');
+ const post=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
+ await act(async()=>window.dispatchEvent(new MessageEvent('message',{
+  source:frame.contentWindow,origin:'http://localhost:8000',data:{type:'arcade-ready'}
+ })));
+ expect(post.mock.calls[0][0].settings.sound).toBe(true);
+ await act(async()=>window.dispatchEvent(new MessageEvent('message',{
+  source:frame.contentWindow,origin:'http://localhost:8000',data:{type:'arcade-result'}
+ })));
+ expect(screen.queryByRole('heading',{name:'Recent runs'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Settings',exact:true})).toBeNull();
+ fireEvent.click(await screen.findByRole('button',{name:'Play again'}));
+ await waitFor(()=>expect(screen.getByTitle('Battle game')).not.toBe(frame));
+ expect(fetch.mock.calls.map(([url,options])=>[url.replace('http://localhost:8000/arcade/',''),options.method,options.headers.Authorization])).toEqual([
+  ['guest/catalog','GET',undefined],['guest/sessions','POST',undefined],['guest/sessions','POST',undefined],
+ ]);
+ expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({game:'battle'});
+});
+
+
+it('uses unscored Practice for a signed-in player and discards a late hint', async()=>{
+ let worker;
+ vi.stubGlobal('Worker',class {
+  constructor(){worker=this;this.postMessage=vi.fn();}
+  terminate(){}
+ });
+ shared.bundle={installed:true,games:[{id:'sprint',title:'Sprint'},{id:'practice',title:'Practice'}]};
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options)=>url.endsWith('/guest/sessions')
+  ? {ok:true,json:async()=>({id:'practice-1',game:'practice',title:'Practice'})}
+  : base(url,options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('link',{name:'Practice',exact:true}));
+ fireEvent.click(screen.getByRole('button',{name:'Start practice'}));
+ const frame=await screen.findByTitle('Practice game');
+ const message=async data=>await act(async()=>window.dispatchEvent(new MessageEvent('message',{
+  source:frame.contentWindow,origin:'http://localhost:8000',data
+ })));
+ await message({type:'arcade-coach-spawn',serial:1});
+ expect(worker.postMessage).toHaveBeenCalledWith({type:'arcade-coach-spawn',serial:1,focus:'balanced',requestId:1});
+ fireEvent.click(screen.getByRole('button',{name:'T-spins',exact:true}));
+ expect(worker.postMessage).toHaveBeenLastCalledWith({type:'arcade-coach-spawn',serial:1,focus:'tspin',requestId:2});
+ await act(async()=>worker.onmessage({data:{serial:1,requestId:1,hint:{piece:'J'},ghosts:[]}}));
+ expect(screen.queryByText(/Place J on ghost 1/)).toBeNull();
+ await message({type:'arcade-coach-clear'});
+ await act(async()=>worker.onmessage({data:{serial:1,requestId:2,hint:{piece:'T'},ghosts:[]}}));
+ expect(screen.queryByText(/Place T on ghost 1/)).toBeNull();
+ const before=worker.postMessage.mock.calls.length;
+ fireEvent.click(screen.getByRole('button',{name:'Dig out',exact:true}));
+ expect(worker.postMessage.mock.calls).toHaveLength(before);
+ await message({type:'arcade-coach-spawn',serial:2});
+ expect(worker.postMessage).toHaveBeenLastCalledWith({type:'arcade-coach-spawn',serial:2,focus:'downstack',requestId:3});
+ await act(async()=>worker.onmessage({data:{serial:2,requestId:3,hint:{piece:'I',danger:true},ghosts:[]}}));
+ expect(screen.getByText(/Place I on ghost 1/)).toBeInTheDocument();
+ expect(screen.getByText('Stack is high. Survival first: clear lines.')).toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Dig out',exact:true})).toHaveAttribute('aria-pressed','true');
+ expect(localStorage.getItem('arcade.practice.focus')).toBe('downstack');
+ localStorage.removeItem('arcade.practice.focus');
+ expect(screen.queryByRole('heading',{name:'Recent runs'})).toBeNull();
+ expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url)).toEqual([
+  'http://localhost:8000/arcade/guest/sessions',
+ ]);
+});
+
+it('keeps the shell frame mounted and refreshes all history without a finish overlay', async () => {
+ shared.bundle = {installed: true, can_install: false, games: [{id: 'sprint', title: 'Sprint', shell: true}]};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'shell-1', game: 'blocks-shell', title: 'Blocks and Friends'})}
+  : base(url, options));
+ renderArcade();
+ const play = await screen.findByRole('button', {name: 'Play'});
+ await waitFor(() => expect(play).toBeEnabled());
+ fireEvent.click(play);
+ const player = await screen.findByTitle('Blocks and Friends game');
+ const historyBefore = fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/runs')).length;
+ result(player.contentWindow);
+ result(player.contentWindow);
+ await waitFor(() => expect(fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/runs')).length).toBeGreaterThan(historyBefore));
+ expect(screen.getByTitle('Blocks and Friends game')).toBe(player);
+ expect(screen.queryByRole('button', {name: 'Play again'})).not.toBeInTheDocument();
+ expect(screen.queryByRole('button', {name: 'Settings'})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.some(([, opts]) => opts.method === 'PUT')).toBe(false);
+ expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'))).toHaveLength(1);
+});
+
+it('collapses the shell pad without remounting the game and releases a held direction', async () => {
+ shared.bundle = {installed: true, games: [{id: 'sprint', title: 'Sprint', shell: true}]};
+ vi.stubGlobal('matchMedia', query => ({matches: query === '(pointer: coarse)'}));
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'shell-1', game: 'blocks-shell', title: 'Blocks and Friends',
+                                  input: {targets: {left: {}}}})}
+  : base(url, options));
+ renderArcade();
+ const play = await screen.findByRole('button', {name: 'Play'});
+ await waitFor(() => expect(play).toBeEnabled());
+ await act(async () => fireEvent.click(play));
+ const player = await screen.findByTitle('Blocks and Friends game');
+ const send = vi.spyOn(player.contentWindow, 'postMessage').mockImplementation(() => {});
+ vi.spyOn(player.contentWindow, 'focus').mockImplementation(() => {});
+ await act(async () => fireEvent(window, new MessageEvent('message', {
+  origin: 'http://localhost:8000', source: player.contentWindow, data: {type: 'arcade-input-ready'},
+ })));
+ const hide = screen.getByRole('button', {name: 'Hide buttons'});
+ const left = screen.getByRole('button', {name: 'Move left'});
+ const board = player.closest('.arcade-board');
+ expect(board).not.toContainElement(left);
+ expect(board).not.toContainElement(hide);
+ fireEvent.pointerDown(left, {button: 0, pointerId: 5});
+ expect(send).toHaveBeenLastCalledWith({type: 'arcade-touch', action: 'left', down: true}, 'http://localhost:8000');
+ fireEvent.click(hide);
+ expect(send).toHaveBeenLastCalledWith({type: 'arcade-touch', action: 'left', down: false}, 'http://localhost:8000');
+ expect(screen.queryByRole('group', {name: 'On-screen controls'})).not.toBeInTheDocument();
+ const show = screen.getByRole('button', {name: 'Show buttons'});
+ expect(show).toBe(hide);
+ expect(show).toHaveAttribute('aria-expanded', 'false');
+ fireEvent.click(show);
+ expect(show).toHaveAttribute('aria-expanded', 'true');
+ expect(screen.getByRole('button', {name: 'Move left'})).toBeInTheDocument();
+ expect(screen.getByTitle('Blocks and Friends game')).toBe(player);
+});
+
+
+it('treats a Dice anonymous session as a guest and offers Commons sign-in', async () => {
+ shared.session = {user: {id: 'dice-guest', is_anonymous: true}, access_token: 'anonymous'};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation((url, options) => url.endsWith('/guest/catalog')
+  ? Promise.resolve({ok: true, json: async () => ({installed: true, games: [{id: 'sprint', title: 'Sprint'}]})})
+  : base(url, options));
+ renderArcade();
+ expect(await screen.findByRole('button', {name: 'Play as guest'})).toBeEnabled();
+ expect(screen.getAllByRole('link', {name: 'Sign in'})[0]).toHaveAttribute('href', '/account');
+ expect(screen.queryByRole('link', {name: 'Your profile'})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/arcade/guest/catalog']);
+});
+
+it('links to profile editing from the Arcade header with the saved account photo', async () => {
+ shared.profile = {user_id: 'alice', display_name: 'Alice', avatar_url: 'https://example.test/avatar.webp'};
+ renderArcade();
+ const profile = await screen.findByRole('link', {name: 'Your profile'});
+ expect(profile).toHaveAttribute('href', '/account');
+ await waitFor(() => expect(screen.getByRole('link', {name: 'Your profile'}).querySelector('img'))
+  .toHaveAttribute('src', 'https://example.test/avatar.webp'));
+ expect(screen.queryByRole('link', {name: 'Sign in'})).not.toBeInTheDocument();
+});
+
+
+it('opens a shareable Sprint page without auto-starting and filters recent best times', async () => {
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => url.endsWith('/runs?game=sprint')
+  ? {ok: true, json: async () => [
+      {id: 'best', game: 'sprint', started_at: 1, complete: true, metrics: {lines: 40, elapsed_ms: 48100}},
+      {id: 'top-out', game: 'sprint', started_at: 1, complete: true, metrics: {lines: 17, elapsed_ms: 35000}},
+      {id: 'unfinished', game: 'sprint', started_at: 1, complete: false, metrics: {lines: 40, elapsed_ms: 25000}},
+    ]}
+  : base(url, options));
+ renderArcade('/arcade?game=sprint');
+ expect(await screen.findByRole('heading', {name: 'Controls'})).toBeInTheDocument();
+ expect(screen.getByRole('link', {name: 'Sprint'})).toHaveAttribute('aria-current', 'page');
+ expect(await screen.findByText('48.10 s')).toBeInTheDocument();
+ expect(fetch.mock.calls.some(([url]) => url.endsWith('/sessions'))).toBe(false);
+});

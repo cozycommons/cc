@@ -6,7 +6,7 @@ import re
 import sys
 from urllib.parse import parse_qs, urlsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "projects/commons/backend"))
 from api_egress_entrypoint import load_runtime
 
 

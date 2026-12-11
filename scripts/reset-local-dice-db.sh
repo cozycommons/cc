@@ -15,11 +15,11 @@ fi
 
 "$repo_dir/scripts/dice-supabase.sh" db reset --local --no-seed
 
-backend_python="${BACKEND_VENV_DIR:-$repo_dir/backend/.venv}/bin/python"
-SUPABASE_DB_URL="$DB_URL" "$backend_python" backend/migration_runner.py --family all
-psql "$DB_URL" --set ON_ERROR_STOP=1 --file supabase/dice-seed.sql
+backend_python="${BACKEND_VENV_DIR:-$repo_dir/projects/commons/backend/.venv}/bin/python"
+SUPABASE_DB_URL="$DB_URL" "$backend_python" projects/commons/backend/migration_runner.py --family all
+psql "$DB_URL" --set ON_ERROR_STOP=1 --file infra/supabase/dice-seed.sql
 
-psql "$DB_URL" --set ON_ERROR_STOP=1 --file supabase/dice-local-grants.sql
+psql "$DB_URL" --set ON_ERROR_STOP=1 --file infra/supabase/dice-local-grants.sql
 
 # db reset restarts Auth; refresh Kong's upstream DNS entry before browser use.
 kong_container="$(

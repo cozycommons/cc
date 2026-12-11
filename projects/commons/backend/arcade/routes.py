@@ -1,0 +1,400 @@
+"""Commons profile APIs plus an isolated legacy movie protocol."""
+import mimetypes
+import os
+import tarfile
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import unquote
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, Response
+from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, Field
+
+from commons_account.routes import current_user
+from commons_roles import user_role
+from .package import Package, SHELL_MODES
+from .store import DEFAULTS, DEFAULT_XML, Store
+from .package_store import PackageStore, MAX_UPLOAD, summary
+from .origin import player_origin
+from . import controls, guest, practice, wire
+from .rooms import router as rooms_router
+
+router = APIRouter()
+router.include_router(rooms_router)
+
+def store(request: Request) -> Store:
+    # Use the existing uncached Commons client, including its normal server credentials.
+    return Store(request.app.state.mcp_supabase)
+
+def package_store(request: Request) -> PackageStore:
+    return request.app.state.arcade_packages
+
+def package(request: Request) -> Package:
+    # A local package is still supported for offline development.
+    local = local_package()
+    if local:
+        return local
+    bundle = package_store(request).current()
+    if bundle is None:
+        raise HTTPException(503, "A Commons admin needs to install the game package")
+    return bundle
+
+@lru_cache(maxsize=4)
+def load_package(path: str) -> Package:
+    return Package(Path(path))
+
+def local_package() -> Package | None:
+    path = os.environ.get("ARCADE_PACKAGE_PATH")
+    return load_package(path) if path and (Path(path) / "manifest.json").is_file() else None
+
+def pinned(digest: str, request: Request) -> Package:
+    """The exact package version named in a versioned URL, active or not.
+
+    Assets and game calls under /arcade/v/{digest}/ come only from that version,
+    so a session launched on A keeps playing A after B is activated.
+    """
+    local = local_package()
+    bundle = local if local and local.digest == digest else package_store(request).version(digest)
+    if bundle is None:
+        raise HTTPException(404, "Unknown game package version")
+    return bundle
+
+class LaunchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game: str = Field(default=controls.SPRINT, pattern=controls.GAME_ID.pattern)
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    das_ms: Literal[280, 200, 150, 133, 120] = 200
+    arr_ms: Literal[50, 35, 17, 7, 0] = 35
+    # Per game id: {"keys": {action: code}, "pad": {action: button}}; checked by controls.validate.
+    controls: dict[str, dict] = Field(default_factory=dict)
+    sound: bool = True
+    frame_rate: Literal[0, 60, 100, 144, 240] = 60
+    opponent_level: int = Field(default=0, ge=0, le=21)
+
+@router.get("/profile")
+def get_profile(user=Depends(current_user), state=Depends(store)):
+    return state.profile(str(user.id))["settings"]
+
+@router.put("/profile")
+def save_profile(payload: Settings, user=Depends(current_user), state=Depends(store)):
+    problem = controls.validate(payload.controls)
+    if problem:
+        raise HTTPException(400, problem)
+    state.save_profile(str(user.id), payload.model_dump())
+    return payload
+
+@router.get("/controls")
+def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=Depends(store)):
+    if not controls.GAME_ID.match(game):
+        raise HTTPException(400, "Invalid game")
+    profile = state.profile(str(user.id))
+    return controls.describe(game, controls_for(profile["legacy_settings"]),
+                             controls.binding_for(profile["settings"], game))
+
+@router.get("/runs")
+def get_runs(game: str | None = None, user=Depends(current_user), state=Depends(store)):
+    if game is not None and not controls.GAME_ID.match(game):
+        raise HTTPException(400, "Invalid game")
+    # A run that was started but never recorded (quit, reload, Retry) is not history.
+    return state.runs(str(user.id), game, finished_only=True)
+
+def controls_for(xml: str) -> dict[str, int]:
+    root = wire.parse_xml(xml)
+    actions = ["left", "right", "hard", "soft", "cw", "ccw", "hold"]
+    defaults = [37, 39, 32, 40, 88, 90, 67]
+    if root.findtext("IsCustomControls") == "true":
+        saved = root.findtext("Controls", "").split(",")
+        if len(saved) >= 8 and all(value.strip().isdigit() for value in saved):
+            defaults = [int(value) for value in saved[:7]]
+    return dict(zip(actions, defaults))
+
+def launch_game(bundle: Package, game_id: str) -> dict:
+    game = bundle.game(game_id)
+    if game is None:
+        raise HTTPException(404, "That game is not in the installed package")
+    return game
+
+
+def playback(bundle: Package) -> tuple[bool, str | None]:
+    trusted = getattr(bundle, "trusted", False)
+    origin = player_origin()
+    if not trusted and not origin:
+        raise HTTPException(503, "Untrusted games need the separate player origin")
+    return trusted, origin
+
+
+def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
+                   session: dict, profile: dict, trusted: bool, origin: str | None) -> dict:
+    return {"id": session["id"], "game": game_id, "title": game["title"], "version": bundle.digest,
+            # Everything the movie loads or calls comes from this pinned version.
+            "root": "/arcade/v/" + bundle.digest, "frame_rate": frame_rate, "trusted": trusted,
+            **({"frame": origin + "/arcade/frame"} if origin else {}), "session": wire.encrypt(session["token"], bundle.manifest["wire_key"].encode()),
+            "entry": game["entry"], "origins": bundle.manifest["origins"],
+            "api_hosts": bundle.manifest.get("api_hosts", []),
+            "callbacks": game["callbacks"],
+            "input": controls.resolve(controls_for(profile["legacy_settings"]),
+                                      controls.binding_for(profile["settings"], game_id))}
+
+
+SHELL_PRACTICE = "shell-practice"
+
+
+def shell_mode(bundle: Package, game_id: str) -> str | None:
+    if game_id not in SHELL_MODES and game_id != SHELL_PRACTICE:
+        return None
+    if getattr(bundle, "shell", None) is None:
+        return None
+    return "practice" if game_id == SHELL_PRACTICE else game_id
+
+
+def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> dict:
+    trusted, origin = playback(bundle)
+    game = {"entry": bundle.shell.entry, "title": "Blocks and Friends", "callbacks": {}}
+    # Keep the existing pad bindings, but the shell owns physical keys and FPS.
+    payload = launch_payload(bundle, mode, game, 0, session, profile, trusted, origin)
+    return {**payload, "game": wire.SHELL, "shell_mode": mode,
+            "input": {**payload["input"], "keys": {}}}
+
+
+@router.post("/sessions")
+def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store), bundle=Depends(package)):
+    game_id = (choice or LaunchRequest()).game
+    if game_id in practice.MODES:
+        raise HTTPException(400, "Practice runs are not recorded")
+    if mode := shell_mode(bundle, game_id):
+        profile = state.profile(str(user.id))
+        session = state.launch(str(user.id), wire.SHELL, bundle.digest)
+        return shell_payload(bundle, mode, session, profile)
+    if game_id in {wire.SHELL, SHELL_PRACTICE}:
+        raise HTTPException(404, "That game is not available")
+    game = launch_game(bundle, game_id)
+    profile = state.profile(str(user.id))
+    frame_rate = profile["settings"]["frame_rate"]
+    if frame_rate not in game.get("frame_rates", [0]):
+        raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
+    trusted, origin = playback(bundle)
+    session = state.launch(str(user.id), game_id, bundle.digest)
+    return launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin)
+
+
+def hosted_practice(request: Request, bundle: Package, mode: str) -> tuple[Package, dict] | None:
+    game_id, title = practice.MODES[mode]
+    if bundle.practice_player and (game := practice.movie(bundle, game_id)):
+        return bundle, {**game, "title": title}
+    # A shell activation replaces the ranked movies, not the verified hosted labs.
+    # On a local server with no archive store, only the supplied package is available.
+    packages = getattr(request.app.state, "arcade_packages", None)
+    if bundle.shell and packages:
+        archived = packages.version(practice.STANDALONE_VERSION)
+        if archived and archived.practice_player and (game := practice.movie(archived, game_id)):
+            return archived, {**game, "title": title}
+    return None
+
+
+def catalog_games(request: Request, bundle: Package, guests: bool = False) -> list[dict]:
+    games = [game for game in summary(bundle) if game["id"] not in {*practice.MODES, wire.SHELL, SHELL_PRACTICE}
+             and (not guests or game["id"] in wire.INITS)]
+    if getattr(bundle, "shell", None) is not None:
+        games = [{**game, "shell": True} if game["id"] in SHELL_MODES else game for game in games]
+        games.append({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True})
+    for mode in practice.MODES:
+        if entry := hosted_practice(request, bundle, mode):
+            _, game = entry
+            games.append({"id": mode, "title": game["title"], "frame_rates": game["frame_rates"]})
+    return games
+
+
+@router.get("/guest/catalog")
+def guest_catalog(request: Request):
+    bundle = local_package() or package_store(request).current()
+    games = catalog_games(request, bundle, guests=True) if bundle and bundle.trusted else []
+    return {"installed": bool(games), "games": games}
+
+
+@router.post("/guest/sessions")
+def launch_guest(choice: LaunchRequest, request: Request, bundle=Depends(package)):
+    game_id = choice.game
+    if mode := shell_mode(bundle, game_id):
+        session = guest.launch(wire.SHELL, bundle.digest)
+        return shell_payload(bundle, mode, session, {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML})
+    if game_id in practice.MODES:
+        entry = hosted_practice(request, bundle, game_id)
+        if entry is None:
+            raise HTTPException(404, "That practice mode is not available")
+        bundle, game = entry
+    elif bundle.trusted and game_id in wire.INITS:
+        game = launch_game(bundle, game_id)
+    else:
+        raise HTTPException(404, "That game is not available to guests")
+    trusted, origin = playback(bundle)
+    frame_rate = 60 if 60 in game["frame_rates"] else 0
+    session = guest.launch(game_id, bundle.digest)
+    profile = {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}
+    return launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin)
+
+
+# Bytes under a version digest never change, so browsers keep them between launches.
+# `private` keeps shared caches out: these are private packages, and access grants
+# (arcade-1nv.20) will scope the URLs per player. Six hours matches a game session.
+IMMUTABLE = {"Cache-Control": "private, max-age=21600, immutable"}
+
+def send_file(path: Path, media_type: str | None, accept_encoding: str, cache: dict) -> FileResponse:
+    """A package file, gzipped when a precompressed copy exists and the browser accepts it."""
+    headers = {"X-Content-Type-Options": "nosniff", **cache}
+    compressed = path.with_name(path.name + ".gz")
+    if compressed.is_file():
+        headers["Vary"] = "Accept-Encoding"
+        if "gzip" in accept_encoding:
+            return FileResponse(compressed, media_type=media_type or mimetypes.guess_type(path.name)[0],
+                                headers={**headers, "Content-Encoding": "gzip"})
+    return FileResponse(path, media_type=media_type, headers=headers)
+
+def serve_player(bundle: Package, name: str, accept_encoding: str, cache: dict) -> FileResponse:
+    path = (bundle.root / "player" / name).resolve()
+    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix == ".gz":
+        raise HTTPException(404)
+    return send_file(path, None, accept_encoding, cache)
+
+def serve_asset(bundle: Package, key: str, cache: dict) -> FileResponse:
+    found = bundle.file(key)
+    if not found:
+        raise HTTPException(404, "Asset absent from the installed package")
+    path, content_type = found
+    return send_file(path, content_type, "", cache)
+
+@router.get("/v/{digest}/player/{name}")
+def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
+    encoding = request.headers.get("accept-encoding", "")
+    if name == practice.PLAYER:
+        player = bundle.practice_player
+        if not player:
+            raise HTTPException(404)
+        headers = {**IMMUTABLE, "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding"}
+        if "gzip" in encoding:
+            return Response(player.compressed, media_type="text/javascript", headers={**headers, "Content-Encoding": "gzip"})
+        return Response(player.script, media_type="text/javascript", headers=headers)
+    return serve_player(bundle, name, encoding, IMMUTABLE)
+
+@router.get("/v/{digest}/assets/{key:path}")
+def pinned_asset(key: str, bundle=Depends(pinned)):
+    return serve_asset(bundle, key, IMMUTABLE)
+
+@router.post("/v/{digest}/compat/api")
+async def pinned_game_api(request: Request, state=Depends(store), bundle=Depends(pinned)):
+    return await game_api(request, state, bundle)
+
+# Unversioned routes serve the active version for frames launched before versioning.
+@router.get("/player/{name}")
+def player_file(name: str, request: Request, bundle=Depends(package)):
+    return serve_player(bundle, name, request.headers.get("accept-encoding", ""), {})
+
+@router.get("/assets/{key:path}")
+def asset(key: str, bundle=Depends(package)):
+    return serve_asset(bundle, key, {})
+
+@router.post("/compat/api")
+async def game_api(request: Request, state=Depends(store), bundle=Depends(package)):
+    # Bound before buffering. Bodies contain game-session capabilities and are never logged.
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 4 * 1024 * 1024:
+            raise HTTPException(413)
+    return await run_in_threadpool(game_reply, bytes(body), state, bundle)
+
+def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
+    key = bundle.manifest["wire_key"].encode()
+    try:
+        root = wire.decode(bytes(body), key)
+        carried = unquote(root.findtext("SessionId", ""))
+        try:
+            token = wire.decrypt(carried, key)
+        except (ValueError, UnicodeError):
+            token = carried
+        is_guest = token.startswith(guest.PREFIX)
+        session = guest.session(token) if is_guest else state.session(token)
+        if not session:
+            raise HTTPException(401, "Game session expired")
+        if session.get("package_digest") and session["package_digest"] != getattr(bundle, "digest", None):
+            raise HTTPException(409, "Game session belongs to another package version")
+        if is_guest and session["game"] in practice.MODES:
+            # An unranked launch speaks its movie's protocol, with no account writes.
+            session = {**session, "game": practice.MODES[session["game"]][0]}
+        shell_run = None
+        if session.get("game") == wire.SHELL:
+            if bundle.shell is None:
+                raise ValueError("Shell mode is not available in this package")
+            if root.tag in wire.RECORDS.values():
+                shell_run = root.findtext("GameToken")
+            reply = wire.handle_shell(root, session, None if is_guest else state, key, bundle.shell.products)
+        else:
+            reply = wire.handle(root, session, None if is_guest else state, key)
+    except (ValueError, UnicodeError, IndexError, wire.ET.ParseError):
+        raise HTTPException(400, "Invalid game request") from None
+    headers = {"Cache-Control": "no-store"}
+    if root.tag in wire.RECORDS.values():
+        headers["X-Arcade-Run"] = "finished"
+        if shell_run:
+            headers["X-Arcade-Run-Id"] = shell_run
+    return Response(reply, media_type="text/xml", headers=headers)
+
+def frame_parents(request: Request) -> list[str]:
+    """Commons pages allowed to embed the frame and exchange messages with it."""
+    origins = ["http://localhost:8080", "http://127.0.0.1:8080"]
+    origins += [value.strip().rstrip("/") for value in os.environ.get("CORS_EXTRA_ORIGINS", "").split(",") if value.strip()]
+    # On the API origin the frame is embedded by itself in legacy setups; the
+    # player origin is never its own parent.
+    return origins if player_origin() else [str(request.base_url).rstrip("/"), *origins]
+
+@router.get("/frame")
+def frame(request: Request):
+    origins = frame_parents(request)
+    policy = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+              "connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+              "object-src 'none'; base-uri 'none'; form-action 'none'; "
+              "frame-ancestors " + " ".join(origins))
+    return FileResponse(Path(__file__).with_name("frame.html"), headers={
+        "Content-Security-Policy": policy, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+@router.get("/frame.js")
+def frame_script(request: Request):
+    import json
+    script = Path(__file__).with_name("frame.js").read_text().replace("__PARENT_ORIGINS__", json.dumps(frame_parents(request)))
+    return Response(script, media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+@router.get("/frame.css")
+def frame_style():
+    return FileResponse(Path(__file__).with_name("frame.css"), media_type="text/css")
+
+def require_package_admin(request: Request, user=Depends(current_user)):
+    if not getattr(user, "email_confirmed_at", None) or user_role(request.app.state.mcp_supabase, user.id) != "admin":
+        raise HTTPException(403, "Only a Commons admin can install game packages")
+    return user
+
+@router.get("/package")
+def package_status(request: Request, user=Depends(current_user)):
+    """The catalog: the games of the active package version."""
+    can_install = user_role(request.app.state.mcp_supabase, user.id) == "admin"
+    bundle = local_package() or package_store(request).current()
+    if bundle is None:
+        return {"installed": False, "can_install": can_install, "version": None, "games": []}
+    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": catalog_games(request, bundle)}
+
+@router.post("/package")
+async def install_package(request: Request, user=Depends(require_package_admin)):
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > MAX_UPLOAD:
+            raise HTTPException(413, "Game package exceeds 40 MB")
+    try:
+        published = await run_in_threadpool(package_store(request).publish, bytes(content), str(user.id))
+    except (ValueError, tarfile.TarError, KeyError, TypeError) as error:
+        # Validation messages name the problem, never package contents.
+        detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
+        raise HTTPException(400, detail) from None
+    return {"installed": True, **published}

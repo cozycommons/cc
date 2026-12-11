@@ -19,12 +19,12 @@ compose() {
 mkdir -p "$HOME/.cache"
 runtime_dir=$(mktemp -d "$HOME/.cache/cc-egress-runtime.XXXXXX")
 export API_RUNTIME_FILE="$runtime_dir/runtime.env" API_EGRESS_ROOT="$ROOT" EGRESS_MODE=enforce
-printf '%s\n' 'EGRESS_SECRET_SENTINEL=synthetic-$literal-only' > "$API_RUNTIME_FILE"
+printf '%s\n' "EGRESS_SECRET_SENTINEL=synthetic-\$literal-only" > "$API_RUNTIME_FILE"
 chmod 755 "$runtime_dir"
 chmod 644 "$API_RUNTIME_FILE" # Synthetic only; production file is owned by API UID, mode 0400.
 export EGRESS_SUPABASE_HOST=synthetic.supabase.co EGRESS_DB_HOST=synthetic.pooler.supabase.com
 project="cc-egress-smoke-$$"
-files=(--project-directory "$ROOT" -p "$project" -f "$ROOT/deploy/api-egress/compose.yaml" -f "$ROOT/deploy/api-egress/test.compose.yaml")
+files=(--project-directory "$ROOT" -p "$project" -f "$ROOT/infra/api-egress/compose.yaml" -f "$ROOT/infra/api-egress/test.compose.yaml")
 logs=$(mktemp -d "${TMPDIR:-/tmp}/cc-egress-smoke.XXXXXX")
 capture="$project-capture"
 cleanup() {
@@ -40,7 +40,7 @@ cleanup() {
 }
 trap cleanup EXIT
 # This helper cannot read API_RUNTIME_FILE; Docker's daemon must bind it.
-compose --project-directory "$ROOT" -f "$ROOT/deploy/api-egress/compose.yaml" config --format json |
+compose --project-directory "$ROOT" -f "$ROOT/infra/api-egress/compose.yaml" config --format json |
   python3 scripts/check-api-egress-compose.py "$ROOT"
 compose "${files[@]}" config --quiet
 compose "${files[@]}" up -d --build --wait --wait-timeout 120
@@ -51,7 +51,7 @@ image=$(docker inspect --format '{{.Image}}' "$proxy")
 # where forwarded DNS uses port 53; verify a positive control is visible.
 docker run -d --name "$capture" --network host --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
   --entrypoint tcpdump "$image" -p -U -n -i any -w /tmp/dns.pcap 'port 53' >/dev/null
-for attempt in 1 2 3 4 5; do
+for _ in 1 2 3 4 5; do
   if docker logs "$capture" 2>&1 | grep -q 'listening on'; then break; fi
   sleep 1
 done
@@ -119,7 +119,7 @@ netguard=$(compose "${files[@]}" ps -q netguard)
 restarts=$(docker inspect --format '{{.RestartCount}}' "$api")
 docker restart "$netguard" >/dev/null
 recovered=false
-for attempt in $(seq 1 120); do
+for _ in {1..120}; do
   state=$(docker inspect --format '{{.RestartCount}} {{.State.Health.Status}}' "$api")
   current=${state%% *}
   if [ "$current" -gt "$restarts" ] && [ "${state#* }" = healthy ]; then

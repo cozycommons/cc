@@ -200,8 +200,8 @@ the repository's locked dependencies and a backend virtual environment, then:
 
 ```bash
 cd /path/to/cc  # the existing cozycommons/cc checkout
-backend/.venv/bin/python scripts/trips-dev.py setup
-backend/.venv/bin/python scripts/trips-dev.py run
+projects/commons/backend/.venv/bin/python scripts/trips-dev.py setup
+projects/commons/backend/.venv/bin/python scripts/trips-dev.py run
 ```
 
 `setup` starts the dedicated `cozy-trips-local` Supabase project, applies all
@@ -227,7 +227,7 @@ For production-bundle acceptance against the same local database, first sign in
 using the development controls, stop only this runner, then run:
 
 ```bash
-backend/.venv/bin/python scripts/trips-dev.py run --built
+projects/commons/backend/.venv/bin/python scripts/trips-dev.py run --built
 ```
 
 This builds the normal production app and serves it through the same local
@@ -424,7 +424,7 @@ and group UI dates against the printable view's UTC day. It never queries
 Splitwise's hidden state or sends changes to Splitwise.
 
 ```bash
-PYTHONPATH=backend backend/.venv/bin/python -m trips.splitwise \
+PYTHONPATH=projects/commons/backend projects/commons/backend/.venv/bin/python -m trips.splitwise \
   .trips-dev/private/splitwise-printable.json \
   --expense-ids .trips-dev/private/splitwise-expense-ids.json \
   --member-ids .trips-dev/private/splitwise-member-ids.json \
@@ -532,10 +532,10 @@ In this WSL host, inspect it with `systemctl --user status cozy-trips-preview`;
 logs are in `journalctl --user-unit cozy-trips-preview`. The service configuration
 lives in the host's user configuration, not in the shared application code.
 
-Main changed files: `backend/trips/`, `frontend/src/trips/`, the shared backend
+Main changed files: `projects/commons/backend/trips/`, `projects/commons/web/src/trips/`, the shared backend
 and frontend route wiring, the Commons shelf, the shared migration runner,
-`scripts/trips-dev.py`, and `supabase/trips-local.toml`. Focused tests live beside
-the frontend and in `backend/tests/test_trips.py`.
+`scripts/trips-dev.py`, and `infra/supabase/trips-local.toml`. Focused tests live beside
+the frontend and in `projects/commons/backend/tests/test_trips.py`.
 
 The synthetic Cabin weekend remains a regression fixture. The proposed
 integration plan above defines the next delivery; this historical prototype

@@ -1,7 +1,7 @@
 # Cozy Commons MCP
 
 One connection and browser sign-in serves every registered project: Commons
-discovery and enablement, Apps, Cozy Chat, Trips, Floor Planner, Arcade publishing
+discovery and enablement, Cozy Chat, Trips, Workout, Floor Planner, Arcade publishing
 (verified admins), Beli, Resy, Partiful and ESPN. Two
 stable scopes, `commons:read` and `commons:edit`, cover all of them, and each
 user enables the projects whose tools their agent sees. Adding a project or tool therefore never
@@ -34,6 +34,11 @@ project that is off; preview writes and get user confirmation before committing.
 To disconnect, open Connected agents on [your account](https://cozycommons.dev/account#agents)
 (`/account#agents`) and choose Disconnect; that connection's access and refresh
 tokens stop working on the next request. Also remove the connector in the agent.
+
+Cozy Chat is invite-only. Verified Commons admins and verified accounts in
+`CHAT_MEMBER_EMAILS` can discover and enable it with `enable_project("chat")`.
+Cozy Chat seeds `#general` and per-project channels at startup. See
+[Cozy Chat](../../projects/chat/README.md) for admission and channel details.
 
 ## Connection and deployment
 
@@ -69,6 +74,10 @@ The API needs these deployment settings:
 - `CC_MCP_STORAGE_ENCRYPTION_KEY`: a Fernet key for encrypting
   upstream OAuth state before it is written to Postgres.
 - `SUPABASE_URL`: the existing Supabase project URL.
+- `CHAT_MEMBER_EMAILS` holds optional comma-separated Cozy Chat invites. Set the
+  same list on the API and Chat services so both admit the same members.
+- `CHAT_ORIGIN` is the HTTPS origin used by the API to reach Chat. It defaults
+  to `https://chat.cozycommons.dev`.
 
 If any required setting is missing or invalid, the main API still starts and
 Cozy Commons MCP requests return `503` with an explicit unavailable message.
@@ -110,7 +119,7 @@ only: `whoami`, `list_projects`, `enable_project`, `disable_project`) need a
 valid connection and no scope. `read` tools need `commons:read`; `edit` tools
 need `commons:edit`. Clients that omit scopes at registration get both.
 
-`ProjectAccessMiddleware` (FastMCP 2.14 middleware, `backend/cc_mcp/server.py`)
+`ProjectAccessMiddleware` (FastMCP 3 middleware, `projects/commons/backend/cc_mcp/server.py`)
 filters `tools/list` to `commons` plus the projects enabled for the signed-in
 user, and checks every `tools/call` again: missing sign-in, then scope, then
 enablement, then any account link. Hiding a tool is not authorization; a call to
@@ -153,9 +162,9 @@ approval page shows.
 
 ## Adding a project
 
-`backend/cc_mcp/registry.py` lists every provider served at `/mcp`;
-`backend/main.py` passes it to `create_agent_app`. A provider is the project
-contract (`ToolProvider` in `backend/cc_mcp/server.py`):
+`projects/commons/backend/cc_mcp/registry.py` lists every provider served at `/mcp`;
+`projects/commons/backend/main.py` passes it to `create_agent_app`. A provider is the project
+contract (`ToolProvider` in `projects/commons/backend/cc_mcp/server.py`):
 
 ```python
 provider = ToolProvider(
@@ -182,6 +191,9 @@ read-only token cannot call any edit tool); a disabled project's tool is hidden
 and refused; a pre-commons token for another project is refused; another user's
 resource is refused. None of these changes the scope set, so existing
 connections keep working and see the new project in `list_projects`.
+
+Invite-only providers can supply a synchronous `can_access(service_client, user)`
+predicate. It controls discovery, enablement, tool listing, and tool calls.
 
 Checklist:
 
@@ -225,6 +237,19 @@ endpoint. Local browser OAuth, tool edits, refresh, and restart persistence were
 verified during development. Native Codex and Claude client setup and production
 OAuth configuration still need deployment validation. USDZ scans remain private
 to collaborators and are not exposed by the MCP tools.
+
+## Interactive views
+
+Call `render_view(spec)` with a Cozy Wabi presentation spec to display cards,
+metrics, tables, tabs, or bar charts. The tool schema lists the components and
+their props. The tool returns the spec as structured content and a plain-text
+summary for text-only clients. Views accept supplied data and provide local
+interactions such as table filtering and tab switching.
+
+MCP Apps hosts can preload `ui://commons/view-v1.html` before calling
+`render_view`. Listing or reading this resource and calling the tool all
+require `commons:read` on a current Commons connection. The iframe bundles
+its scripts and styles locally and declares empty network allowlists.
 
 ## Commons discovery and Trips
 
@@ -284,7 +309,7 @@ endpoints remain unchanged.
 
 ## Beli
 
-Provider `backend/ig_logger/sinks/beli/agent_tools.py`, two tools:
+Provider `projects/commons/backend/ig_logger/sinks/beli/agent_tools.py`, two tools:
 
 - `get_restaurant_recs(neighborhood, day?, time?, table_size=2, limit=10)`
   (`read`): your Want to Try bookmarks first, then Beli trending, each with its
@@ -337,7 +362,7 @@ denial and the function's privileges at release time.
 
 ## Resy
 
-Provider `backend/resy/agent_tools.py`, four tools. Resy
+Provider `projects/commons/backend/resy/agent_tools.py`, four tools. Resy
 bookings and cancellations are real: they can charge a deposit and a
 cancellation fee to the user's saved card.
 
@@ -413,7 +438,7 @@ booked or cancelled; a dead login asks the user to onboard again and relink.
 
 ## Partiful
 
-Provider `backend/partiful/agent_tools.py`, read-only, one tool plus the link
+Provider `projects/commons/backend/partiful/agent_tools.py`, read-only, one tool plus the link
 step:
 
 - `get_partiful_events(event_id? | scope?, start?, end?)` (`read`): without
@@ -465,7 +490,7 @@ onboard again and relink.
 
 ## ESPN
 
-Provider `backend/espn/agent_tools.py`, five tools plus the link step. The
+Provider `projects/commons/backend/espn/agent_tools.py`, five tools plus the link step. The
 legacy `/espn/mcp` has fifteen; reads merge by a parameter and every write keeps
 the existing propose -> approve gate. Approving submits for real: a roster edit
 adds and drops players (a waiver target becomes a claim, bid 0), a trade sends
@@ -615,7 +640,7 @@ scripts/commons-connector-local.sh test
 scripts/commons-connector-local.sh test --interactive
 ```
 
-The checked-in `supabase/config.toml` enables the local OAuth server, disables
+The checked-in `infra/supabase/config.toml` enables the local OAuth server, disables
 upstream dynamic registration, and sets Site URL `http://localhost:8080` with
 `/oauth/consent` as its authorization page. The Bash 3.2 helper registers a
 confidential local app with callback `http://127.0.0.1:8000/auth/callback` through
@@ -632,7 +657,7 @@ PKCE and Streamable HTTP with an ephemeral loopback callback and in-memory
 tokens. By default it creates a uniquely named synthetic local user through
 Auth admin, signs in by email/password, approves the proxy's CSRF-protected
 consent form, then calls the same authorization-details and approve-consent
-APIs as `frontend/src/auth/OAuthConsent.jsx`, authenticated with that user's
+APIs as `projects/commons/web/src/auth/OAuthConsent.jsx`, authenticated with that user's
 session. Every redirect is checked for HTTP loopback before following it.
 The pinned SDK replaces requested scopes during discovery, so this exercise
 selects its explicit scopes immediately before the normal authorization flow.
@@ -690,7 +715,7 @@ the connector's rotations. The read-only grant reads events.
 For ESPN, `serve` points ESPN reads, writes and the public scoreboard at a fake
 on `127.0.0.1:8769` (per-process credentials key, no pacing), so nothing reaches
 ESPN. The fake serves the connector tests' synthetic league
-(`backend/tests/espn_fakes.py`), one per SWID cookie, and records every write.
+(`projects/commons/backend/tests/espn_fakes.py`), one per SWID cookie, and records every write.
 The test checks that ESPN starts off and unlinked, onboards two synthetic
 accounts through the real `POST /espn/onboard`, and on the account page refuses
 the other user's team and even the legacy team's own typed cookies. A MyDisney
@@ -715,7 +740,7 @@ Synthetic users, trips and Beli, Resy, Partiful and ESPN accounts remain in the
 loopback sandbox for inspection. Tokens and keys are never printed or committed. For interactive mode, also run the normal local frontend
 on port 8080 (for example `scripts/start-local-dice-frontend.sh`) and sign in
 with a synthetic sandbox account. The script can also run directly with
-`backend/.venv/bin/python scripts/commons-connector-e2e.py --interactive`, using
+`projects/commons/backend/.venv/bin/python scripts/commons-connector-e2e.py --interactive`, using
 `LOCAL_SUPABASE_SERVICE_ROLE_KEY` from the local stack. Non-loopback endpoints
 are refused before loading that key. See the handoff status for PASS evidence.
 

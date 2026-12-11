@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fast gate on every push: the slop lint on the lines this push adds. `scripts/check` runs the full suite.
+cd "$(dirname "$0")/.." || exit 1
+exec "${COURTSIDE_PYTHON:-$HOME/repos/courtside/.venv/bin/python}" scripts/lint.py

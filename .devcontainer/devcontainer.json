@@ -37,7 +37,7 @@
   "otherPortsAttributes": {
     "onAutoForward": "ignore"
   },
-  "postCreateCommand": "npm ci && npm --prefix frontend ci && backend/start-local-python.sh --setup-only",
+  "postCreateCommand": "npm ci && npm --prefix projects/commons/web ci && projects/commons/backend/start-local-python.sh --setup-only",
   "postStartCommand": "scripts/start-dice-codespace.sh",
   "remoteUser": "vscode"
 }

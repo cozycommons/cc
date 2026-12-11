@@ -2,12 +2,12 @@
 .gitignore
 .dice-dev
 artifacts
-backend/.venv
-frontend/node_modules
-board/node_modules
-frontend/dist
-frontend/dist-chat
-node_modules
+.local
+projects/commons/backend/.venv
+projects/commons/web/dist
+projects/commons/web/dist-chat
+projects/commons/web/dist-mcp-app
+**/node_modules
 
 # Coolify builds from the repository root; exclude local credentials from images.
 .env
@@ -26,4 +26,3 @@ node_modules
 # Retain exclusions for pre-rename local data and environments.
 .crowd-set/
 .crowd-set-venv/
-.apps-dev/

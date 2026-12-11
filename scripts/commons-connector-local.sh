@@ -20,7 +20,7 @@ local_config="$repo_dir/.dice-dev/commons-mcp.json"
 if [[ "$1" == setup ]]; then
   mkdir -p "$repo_dir/.dice-dev"
   env -i PATH="$PATH" HOME="$HOME" LOCAL_KEY="$local_key" LOCAL_CONFIG="$local_config" \
-    backend/.venv/bin/python - <<'PY'
+    projects/commons/backend/.venv/bin/python - <<'PY'
 import base64
 import json
 import os
@@ -53,7 +53,7 @@ PY
 else
   exec env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
     LOCAL_KEY="$local_key" LOCAL_CONFIG="$local_config" LOCAL_MODE="$1" LOCAL_INTERACTIVE="${2:-}" \
-    backend/.venv/bin/python - <<'PY'
+    projects/commons/backend/.venv/bin/python - <<'PY'
 import json
 import os
 from pathlib import Path

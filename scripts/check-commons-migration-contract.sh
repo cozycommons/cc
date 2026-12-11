@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-migration_dir="$repo_dir/backend/commons/migrations"
+migration_dir="$repo_dir/projects/commons/backend/commons/migrations"
 contract="$(tr -d '[:space:]' < "$migration_dir/COMMONS_SCHEMA_CONTRACT_VERSION")"
 
 [[ "$contract" =~ ^[0-9]+$ ]] || {

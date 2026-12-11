@@ -1,0 +1,47 @@
+{
+  "name": "workout",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "deploy:check": "npm run typecheck && npx vitest run && node --test frontend/src/workout/sessionModel.test.js && npm run test:interactions && npm run build:frontend",
+    "build:frontend": "cd frontend && vite build",
+    "build": "npm run build:frontend && wrangler deploy --dry-run",
+    "dev": "npm run build:frontend && wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run && node --test frontend/src/workout/sessionModel.test.js && npm run test:interactions && npm run test:search",
+    "migrate:sqlite": "node scripts/migrate-sqlite.mjs",
+    "test:interactions": "cd frontend && node tests/run-interactions.mjs",
+    "test:search": "cd frontend && vite build --config vite.pilot.config.js && playwright test sessionSearch.spec.js webmcp.spec.js",
+    "test:browser": "cd frontend && vite build --config vite.pilot.config.js && playwright test"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.6",
+    "@ui-sdk/react": "0.1.0-beta.6",
+    "lucide-react": "0.539.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261129.1",
+    "@playwright/test": "1.56.1",
+    "@tailwindcss/postcss": "4.3.3",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "postcss": "^8.5.34",
+    "react-test-renderer": "19.0.0",
+    "tailwindcss": "4.3.3",
+    "typescript": "~5.9.3",
+    "vite": "8.4.0",
+    "vitest": "^5.1.2",
+    "wrangler": "4.169.1"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.0"
+    }
+  }
+}

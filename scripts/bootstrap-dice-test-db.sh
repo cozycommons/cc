@@ -12,7 +12,7 @@ fi
 psql "$db_url" --no-psqlrc --set ON_ERROR_STOP=1 \
   --file "$repo_dir/scripts/supabase-test-scaffold.sql"
 
-SUPABASE_DB_URL="$db_url" python3 "$repo_dir/backend/migration_runner.py" --family all
+SUPABASE_DB_URL="$db_url" python3 "$repo_dir/projects/commons/backend/migration_runner.py" --family all
 
 psql "$db_url" --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
 insert into auth.users (id) values

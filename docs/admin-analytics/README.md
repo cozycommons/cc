@@ -105,7 +105,7 @@ ORDER BY events DESC
 Only approved `analytics.events`, `analytics.legacy_events`, and
 `analytics.users` views are queryable. To add product data, add a reviewed
 projection and SELECT grant in a forward migration, then extend `VIEWS` in
-`backend/admin/query.py`. Review the view owner, fields, RLS boundary, and parser
+`projects/commons/backend/admin/query.py`. Review the view owner, fields, RLS boundary, and parser
 function/type allowlists. Avoid blanket grants on current or future tables.
 The views intentionally expose admin projections through their owner; ordinary
 Supabase browser roles receive no schema access.
@@ -122,8 +122,8 @@ Connection setup has a three-second connect timeout.
 ## Validation
 
 ```bash
-RUN_ANALYTICS_DB_TESTS=1 PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests/test_admin_analytics.py backend/tests/test_admin_analytics_db.py -q
-cd frontend
+RUN_ANALYTICS_DB_TESTS=1 PYTHONPATH=projects/commons/backend projects/commons/backend/.venv/bin/python -m pytest projects/commons/backend/tests/test_admin_analytics.py projects/commons/backend/tests/test_admin_analytics_db.py -q
+cd projects/commons/web
 npm test -- --run src/admin/Admin.test.jsx src/analytics/events.test.js src/App.test.jsx
 ```
 

@@ -1,0 +1,74 @@
+@import "@cozy/design-system/cozy-wabi/tokens.css";
+
+/* Same proportions as the Trips navbar so products read as one site. */
+.cc-sitebar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; min-height: 64px; border-bottom: var(--hairline); color: var(--ink); font-family: var(--sans); }
+.cc-sitebar a { color: inherit; }
+.crowdset .cc-sitebar a { color: var(--ink); }
+.cc-sitebar :focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+
+/* Lockup: 32px mascot (1:1 with its pixel grid); the product sticker carries the identity. */
+.cc-sitebar-home { display: inline-flex; flex: none; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; text-decoration: none; }
+.cc-sitebar-mascot { display: block; flex: none; width: 32px; height: 32px; image-rendering: pixelated; }
+
+.cc-sitebar-lockup { display: inline-flex; flex: none; align-items: center; gap: 2px; min-width: 0; }
+.cc-sitebar-wordmark { display: inline-flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; font: 600 18px/1 var(--sans); letter-spacing: -.02em; text-decoration: none; white-space: nowrap; }
+/* The product icon reads as a sticker on the name: small, tilted and close, with a full tap target. */
+.cc-sitebar-wordmark--icon .cc-sitebar-logo { width: 34px; height: 34px; transform: rotate(-6deg); }
+.cc-sitebar-logo { display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--paper-light); background: linear-gradient(145deg, var(--clay), var(--amber)); transition: transform 160ms ease; }
+.cc-sitebar-wordmark:hover .cc-sitebar-logo { transform: rotate(6deg); }
+.cc-sitebar-end { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-left: auto; font-size: 13px; }
+
+/* Quiet icon control for the right-hand slot. */
+.cc-sitebar-icon { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--ink-soft); cursor: pointer; }
+.cc-sitebar-icon:hover { border-color: var(--line); background: var(--paper-light); color: var(--ink); }
+.cc-sitebar-icon[aria-expanded=true] { border-color: var(--line); background: var(--paper-light); color: var(--espresso); }
+.cc-sitebar-icon svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+/* Back sits flush before the mascot; a little tighter so the lockup stays one unit. */
+.cc-sitebar-back { margin-left: -10px; margin-right: -4px; }
+.cc-sitebar-back:disabled { opacity: .4; cursor: default; }
+.cc-sitebar-back:disabled:hover { border-color: transparent; background: none; color: var(--ink-soft); }
+/* Products style bare buttons (e.g. `.crowdset button`); keep header icons on the shared look. */
+.crowdset .cc-sitebar-icon { display: inline-grid; place-items: center; gap: 0; min-height: 0; padding: 0; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--ink-soft); font-size: inherit; }
+.crowdset .cc-sitebar-icon:hover { border-color: var(--line); background: var(--paper-light); color: var(--ink); }
+.crowdset .cc-sitebar-back:disabled { opacity: .4; cursor: default; }
+.crowdset .cc-sitebar-back:disabled:hover { border-color: transparent; background: none; color: var(--ink-soft); }
+
+/* Mascot idles: closed lids flash over the eyes every 6s, the screen cursor blinks every 1s and
+   the z drifts. Opacity and a 1px nudge only, so they stay on under reduced motion by design. */
+.cc-mascot--animated .cc-mascot-blink { opacity: 0; animation: cc-mascot-shut 6s step-end infinite; }
+.cc-mascot--animated .cc-mascot-cursor { animation: cc-mascot-cursor 1s step-end infinite; }
+.cc-mascot--animated .cc-mascot-z { animation: cc-mascot-fade 3.6s ease-in-out infinite, cc-mascot-rise 3.6s step-end infinite; }
+@keyframes cc-mascot-shut { 0%, 100% { opacity: 0; } 94% { opacity: 1; } 97% { opacity: 0; } }
+@keyframes cc-mascot-cursor { 50% { opacity: 0; } }
+@keyframes cc-mascot-fade { 0%, 100% { opacity: .9; } 50% { opacity: .45; } }
+/* Whole-pixel hops keep the z crisp; an eased sub-pixel slide would blur it. */
+@keyframes cc-mascot-rise { 0%, 90%, 100% { transform: translate(0, 0); } 40% { transform: translate(1px, -1px); } }
+
+@media (prefers-reduced-motion: reduce) { .cc-sitebar-logo { transition: none; } }
+
+@media (max-width: 640px) {
+  .cc-sitebar { gap: 4px 10px; min-height: 56px; }
+  .cc-sitebar-wordmark { font-size: 16px; }
+  .cc-sitebar-wordmark--icon .cc-sitebar-logo { width: 32px; height: 32px; }
+}
+
+.jk-dice .cc-sitebar { width: 100%; }
+
+.cc-account { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+.cc-account-placeholder { display: inline-block; width: 44px; height: 44px; }
+.cc-account-trigger { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid transparent; border-radius: 999px; background: none; cursor: pointer; }
+.cc-account-trigger:hover, .cc-account-trigger[aria-expanded=true] { border-color: var(--line); background: var(--paper-light); }
+.cc-account-signin { min-height: 44px; padding: 0 14px; border: var(--hairline); border-radius: 999px; background: var(--paper-light); color: var(--ink); font: 600 13px/1 var(--sans); cursor: pointer; }
+.cc-account-signin:hover { border-color: var(--line-strong); }
+.cc-account-error { color: var(--clay); font-size: 12px; }
+.cc-account-menu { position: absolute; z-index: 30; right: 0; top: calc(100% + 4px); display: flex; flex-direction: column; width: min(260px, calc(100vw - 32px)); padding: 8px; border: var(--hairline); border-radius: 12px; background: var(--paper-light); box-shadow: var(--paper-shadow); color: var(--ink); font: 14px/1.3 var(--sans); text-align: left; }
+.cc-account-who { display: flex; align-items: center; gap: 10px; padding: 6px 8px 10px; }
+.cc-account-who div { display: flex; flex-direction: column; min-width: 0; }
+.cc-account-who strong, .cc-account-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-account-who span { color: var(--ink-soft); font-size: 12px; }
+.cc-account-menu a, .cc-account-menu button { display: flex; align-items: center; min-height: 40px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.cc-account-menu a:hover, .cc-account-menu button:hover { background: var(--paper); }
+.cc-account-menu hr { width: 100%; margin: 4px 0; border: 0; border-top: var(--hairline); }
+/* Products restyle bare buttons and links (e.g. `.crowdset button`); keep the menu on the shared look. */
+.crowdset .cc-account-menu button, .crowdset .cc-account-trigger, .crowdset .cc-account-signin { gap: 0; min-height: 40px; font-size: 14px; }
+.crowdset .cc-account-menu a { color: var(--ink); }

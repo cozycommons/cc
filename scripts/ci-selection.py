@@ -2,6 +2,7 @@
 """Select project suites from a GitHub event's complete git diff."""
 
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -9,12 +10,14 @@ import re
 import subprocess
 
 
-FRONTEND_PROJECTS = ("bikes", "chefs", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide", "vital")
-BACKEND_PROJECTS = ("beli", "bikes", "chefs", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips", "vital")
+FRONTEND_PROJECTS = ("bikes", "chefs", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide")
+BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips")
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
-JOBS = ("frontend-tests", "backend-tests", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "courtside", "board")
+JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients")
+COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
+BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 SHARED_BACKEND_INPUTS = {
     "package.json", "package-lock.json", "scripts/bootstrap-dice-test-db.sh",
     "scripts/reset-local-dice-db.sh", "scripts/supabase-test-scaffold.sql",
@@ -24,119 +27,200 @@ SHARED_BACKEND_INPUTS = {
 }
 
 
+TRIPS_SHARED_INPUTS = SHARED_BACKEND_INPUTS | {
+    "infra/supabase/trips-local.toml", "infra/supabase/dice-local-table-grants.sql",
+    "projects/commons/backend/requirements.in", "projects/commons/backend/requirements.txt",
+    "projects/commons/backend/migration_runner.py", "projects/commons/backend/schema_catalog_v1.sql",
+}
+ENV_EXAMPLES = {"projects/commons/backend/.env.example", "projects/commons/web/.env.example"}
+LINT_INPUTS = {".hadolint.yaml", ".oxlintrc.json", "pyproject.toml", "requirements-ci.in", "requirements-ci.txt"}
+COURTSIDE_CONTRACT_INPUTS = {
+    "frontend/home-integrity.js", "frontend/simulation-contract.js", "scripts/check-simulation-contract.mjs",
+}
+MCP_PROVIDER_TESTS = {
+    "test_beli_agent_tools.py", "test_espn_agent_tools.py",
+    "test_floor_planner_agent_integration.py", "test_mcp_validation.py",
+    "test_partiful_agent_tools.py", "test_resy_agent_tools.py",
+}
+
+
+WEB = "projects/commons/web/"
+SHARED_WEB_DIRS = ("src/json-render/", "src/components/ui/", "src/lib/")
+SHARED_WEB_FILES = {
+    "src/design/commons-theme.css", "src/design/shadcn-theme.css",
+    "package.json", "package-lock.json", "postcss.config.js",
+}
+
+
 def backend_test_project(path):
     name = Path(path).name
+    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_vital_mcp", "test_workout_mcp")):
+        return "cc_mcp"
     return next((p for p in BACKEND_PROJECTS if name == f"test_{p}.py" or name.startswith(f"test_{p}_")), None)
 
 
 def select(paths, test_files):
+    manifest = json.loads((Path(__file__).resolve().parents[1] / COZY_APP_MANIFEST).read_text())
+    cozy_apps = set()
+    for app in manifest["apps"]:
+        slug, directory = app["slug"], app["project_dir"]
+        if not re.fullmatch(r"[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}", slug) or directory != f"projects/{slug}":
+            raise ValueError(f"Invalid Cozy App project directory: {directory!r}")
+        if slug != "workout":
+            cozy_apps.add(directory)
+    cozy_app_dirs = set()
     frontend, backend = set(), set()
     crowdset = False
     compute = False
     bikes = False
     apps = False
-    courtside = False
-    board = False
+    workout = app_edge = False
+    courtside_backend = courtside_frontend = False
+    clients = trips = mcp_providers = False
+    chat = False
 
     for path in paths:
-        if path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
+        app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
+        cozy_app_dirs.update(app_dirs)
+        if path.startswith("packages/design-system/cozy-wabi/") and "projects/vital" in cozy_apps:
+            cozy_app_dirs.add("projects/vital")
+        if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
             continue
-        if path.startswith("courtside/"):
-            # A self-contained app with its own tests and lockfile; nothing else imports it.
-            courtside = True
-        elif path.startswith("backend/compute/") or path in {"backend/requirements-compute.in", "backend/requirements-compute.txt"}:
+        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
+            app_edge = True
+        if path in TRIPS_SHARED_INPUTS:
+            trips = True
+        if path.startswith("projects/courtside/"):
+            relative = path.removeprefix("projects/courtside/")
+            if relative in COURTSIDE_CONTRACT_INPUTS or relative.startswith("tests/fixtures/"):
+                courtside_backend = courtside_frontend = True
+            elif relative.startswith("frontend/") or relative.endswith(".test.mjs"):
+                courtside_frontend = True
+            else:
+                courtside_backend = True
+        elif path.startswith("projects/commons/backend/compute/") or path in {"projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"}:
             compute = True
-            if not path.startswith("backend/compute/tests/"):
+            if not path.startswith("projects/commons/backend/compute/tests/"):
                 crowdset = True
-        elif path.startswith(("backend/bikes/tests/", "backend/bikes/ingest.py", "backend/bikes/basemap.py", "backend/bikes/weather_history.py")) or path in {"backend/requirements-bikes.in", "backend/requirements-bikes.txt"}:
+        elif path.startswith(("projects/commons/backend/bikes/tests/", "projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py")) or path in {"projects/commons/backend/requirements-bikes.in", "projects/commons/backend/requirements-bikes.txt"}:
             # The offline ingest has its own DuckDB lockfile; main:app does not import it.
             bikes = True
-        elif path == "backend/bikes/model.py":
+        elif path == "projects/commons/backend/bikes/model.py":
             # Builds the model offline; the API reads its output path.
             bikes = True
             backend.add("bikes")
-        elif path in {".github/images/crowdset-tests.Dockerfile", "scripts/test_crowdset_ci_image.py"} or path.startswith("backend/crowdset/") or path in {"backend/requirements-crowdset.in", "backend/requirements-crowdset.txt"} or path.startswith(("scripts/crowdset-", "scripts/systemd/crowdset-")):
+        elif path in {".github/images/crowdset-tests.Dockerfile", "scripts/test_crowdset_ci_image.py"} or path.startswith("projects/commons/backend/crowdset/") or path in {"projects/commons/backend/requirements-crowdset.in", "projects/commons/backend/requirements-crowdset.txt"} or path.startswith(("scripts/crowdset-", "scripts/systemd/crowdset-")):
             crowdset = True
-        elif path.startswith("infra/apps/") or path == "scripts/apps-dev.sh":
-            # Only the Apps runtime builds these images or runs this script.
+        elif path.startswith("projects/workout/"):
+            workout = True
+        elif path.startswith("infra/apps/edge/"):
+            app_edge = True
+            if path == COZY_APP_MANIFEST.as_posix():
+                apps = True
+                cozy_app_dirs.update(cozy_apps)
+        elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/")):
+            clients = True
+        elif path.startswith("infra/apps/") or path in {"scripts/wait-apps-manifest.py", "scripts/test_wait_apps_manifest.py"}:
             apps = True
-        elif path.startswith("board/"):
-            board = True
-        elif path.startswith("frontend/"):
-            if path.startswith("frontend/src/chat/") or path in {
-                "frontend/package.json", "frontend/package-lock.json", "frontend/chat.html", "frontend/vite.chat.config.js",
-                "frontend/postcss.config.js",
-            }:
-                board = True
-            project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"frontend/src/{p}/", f"frontend/public/{p}/"))), None)
+        elif path.startswith("projects/chat/"):
+            chat = True
+        elif path.startswith("projects/commons/web/"):
+            relative = path.removeprefix(WEB)
+            shared = relative.startswith(SHARED_WEB_DIRS) or relative in SHARED_WEB_FILES
+            if shared or relative.startswith("src/chat/") or relative in {"chat.html", "vite.chat.config.js"}:
+                chat = True
+            if shared or relative.startswith("src/mcp-app/") or relative in {"mcp-view.html", "vite.mcp-app.config.js"}:
+                backend.add("cc_mcp")
+            project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
-        elif path.startswith("design/"):
+        elif path.startswith("packages/design-system/"):
             frontend.update(FRONTEND_PROJECTS)
-            if path.startswith("design/cozy-wabi/"):
-                board = True
-        elif path.startswith("backend/ig_logger/"):
+            if path.startswith("packages/design-system/cozy-wabi/"):
+                chat = True
+                backend.add("cc_mcp")
+        elif path.startswith(("infra/api-egress/", "scripts/check-api-egress-", "scripts/test-api-egress", "projects/commons/backend/api_egress_entrypoint.py")):
+            backend.add("api_egress")
+        elif path.startswith(("projects/commons/backend/vital_mcp/", "projects/commons/backend/workout_mcp/")):
+            backend.add("cc_mcp")
+        elif path.startswith("projects/commons/backend/ig_logger/"):
             backend.add("beli")
-        elif path.startswith("backend/tests/test_") and backend_test_project(path):
-            backend.add(backend_test_project(path))
-        elif path.startswith("backend/"):
-            project = next((p for p in BACKEND_PROJECTS if path.startswith(f"backend/{p}/")), None)
-            if path.startswith("backend/app_runtime/"):
-                # The shared connector imports its agent tools, so every
-                # backend suite runs as well as the Docker runtime checks.
+        elif path.startswith("projects/commons/backend/tests/test_") and backend_test_project(path):
+            project = backend_test_project(path)
+            backend.add(project)
+            trips |= project == "trips"
+        elif path.startswith("projects/commons/backend/"):
+            project = next((p for p in BACKEND_PROJECTS if path.startswith(f"projects/commons/backend/{p}/")), None)
+            if path.startswith("projects/commons/backend/app_runtime/"):
+                apps = True
+            elif path == "projects/commons/backend/request_validation.py":
                 apps = True
                 backend.update(BACKEND_PROJECTS)
             elif project:
                 backend.update({project, *DEPENDENTS.get(project, ())})
-                if path in {"backend/dice/routes.py", "backend/dice/repository.py", "backend/dice/schemas.py"}:
+                if project == "trips" or path in {"projects/commons/backend/dice/routes.py", "projects/commons/backend/dice/repository.py", "projects/commons/backend/dice/schemas.py"}:
                     backend.add("trips")
-            elif path.startswith(("backend/dice_", "backend/jobs/dice_", "backend/scripts/dice_")):
+                    trips = True
+                if path in {"projects/commons/backend/cc_mcp/server.py", "projects/commons/backend/cc_mcp/commons_tools.py", "projects/commons/backend/cc_mcp/registry.py"}:
+                    mcp_providers = True
+            elif path.startswith(("projects/commons/backend/dice_", "projects/commons/backend/jobs/dice_", "projects/commons/backend/scripts/dice_")):
                 backend.add("dice")
-            elif path.startswith("backend/jobs/espn_"):
+            elif path.startswith("projects/commons/backend/jobs/espn_"):
                 backend.add("espn")
-            elif path.startswith("backend/migrations/") and "dice" in path.lower():
+            elif path.startswith("projects/commons/backend/migrations/") and "dice" in path.lower():
                 # Trips reads canonical display fields from dice_profiles.
                 backend.update({"dice", "trips"})
-            elif path.startswith("backend/migrations/") and "beli" in path.lower():
+                trips = True
+            elif path.startswith("projects/commons/backend/migrations/") and "beli" in path.lower():
                 backend.update(INTEGRATIONS)
             else:
                 backend.update(BACKEND_PROJECTS)
         elif path in SHARED_BACKEND_INPUTS:
             backend.update(BACKEND_PROJECTS)
-        elif path.startswith(("scripts/", "supabase/")):
+        elif path.startswith(("scripts/", "infra/supabase/")):
             name = Path(path).name
             if "floor-planner" in name:
                 backend.add("floor_planner")
-            elif "trips" in name:
+            elif "trips" in name or path == "infra/supabase/dice-local-table-grants.sql":
                 backend.add("trips")
+                trips = True
             elif "dice" in name:
                 backend.add("dice")
+            elif "verify_cozy_app" in name or "verify-cozy-app" in name:
+                workout = True
+                cozy_app_dirs.update(cozy_apps)
             elif "commons" in name:
                 backend.add("commons")
-            elif path.startswith("supabase/"):
+            elif path.startswith("infra/supabase/"):
                 backend.update(BACKEND_PROJECTS)
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
-                compute = bikes = apps = courtside = board = True
-        else:
+                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
+                cozy_app_dirs.update(cozy_apps)
+        elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
-            compute = bikes = apps = courtside = board = True
+            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
+            cozy_app_dirs.update(cozy_apps)
 
     frontend_tests = sorted(
-        path.removeprefix("frontend/") for path in test_files
-        if path.startswith("frontend/") and not path.startswith("frontend/e2e/")
+        path.removeprefix("projects/commons/web/") for path in test_files
+        if path.startswith("projects/commons/web/") and not path.startswith("projects/commons/web/e2e/")
         and re.search(r"\.(test|spec)\.[cm]?[jt]sx?$", path)
         and frontend and (
-            not any(path.startswith(f"frontend/src/{p}/") for p in FRONTEND_PROJECTS)
-            or any(path.startswith(f"frontend/src/{p}/") for p in frontend)
+            not any(path.startswith(f"projects/commons/web/src/{p}/") for p in FRONTEND_PROJECTS)
+            or any(path.startswith(f"projects/commons/web/src/{p}/") for p in frontend)
         )
     )
+    shared_backend_tests = bool(backend - {"api_egress"})
     backend_tests = sorted(
         path for path in test_files
-        if path.startswith("backend/tests/") and re.search(r"(^test_.*|.*_test)\.py$", Path(path).name)
-        and backend and (backend_test_project(path) is None or backend_test_project(path) in backend)
+        if path.startswith("projects/commons/backend/tests/") and re.search(r"(^test_.*|.*_test)\.py$", Path(path).name)
+        and backend and (
+            (shared_backend_tests and backend_test_project(path) is None) or backend_test_project(path) in backend
+            or (mcp_providers and Path(path).name in MCP_PROVIDER_TESTS)
+        )
     )
     for selected, tests, label in ((frontend, frontend_tests, "frontend"), (backend, backend_tests, "backend")):
         if selected and not tests:
@@ -144,13 +228,20 @@ def select(paths, test_files):
     return {
         "frontend-tests": bool(frontend),
         "backend-tests": bool(backend),
-        "trips": "trips" in backend,
+        "backend-container": bool(backend),
+        "trips": trips,
         "crowdset": crowdset,
         "compute": compute,
         "bikes": bikes,
         "apps": apps,
-        "courtside": courtside,
-        "board": board,
+        "workout": workout,
+        "cozy-apps": bool(cozy_app_dirs),
+        "cozy_app_dirs": sorted(cozy_app_dirs),
+        "app-edge": app_edge,
+        "courtside-backend": courtside_backend,
+        "courtside-frontend": courtside_frontend,
+        "clients": clients,
+        "chat": chat,
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,
@@ -198,11 +289,40 @@ def check_gate(needs, jobs, required_jobs=()):
         print(f"{job}: {actual}")
 
 
+def balanced_shard(root, files, shard, shards):
+    if not 1 <= shard <= shards:
+        raise ValueError(f"Invalid shard {shard} of {shards}")
+    weighted_files = [(root.joinpath(path).stat().st_size, path) for path in files]
+    assignments = [[] for _ in range(shards)]
+    loads = [0] * shards
+    for size, path in sorted(weighted_files, key=lambda item: (-item[0], item[1])):
+        index = min(range(shards), key=lambda i: (loads[i], len(assignments[i]), i))
+        assignments[index].append(path)
+        loads[index] += size
+    if Counter(path for group in assignments for path in group) != Counter(set(files)):
+        raise ValueError("Shards must cover each selected test file exactly once")
+    return sorted(assignments[shard - 1])
+
+
+def courtside_shard(root, shard, shards=3):
+    deferred_file = root / ".train-deferred"
+    deferred = set(deferred_file.read_text().splitlines()) if deferred_file.exists() else set()
+    tests = [path.relative_to(root).as_posix() for path in (root / "tests").rglob("test_*.py")]
+    return balanced_shard(root, [path for path in tests if path not in deferred], shard, shards)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("plan", "run", "gate"))
+    parser.add_argument("command", choices=("plan", "run", "gate", "courtside-shard"))
     parser.add_argument("target", nargs="?", choices=("frontend", "backend"))
+    parser.add_argument("--shard", type=int)
+    parser.add_argument("--shards", type=int)
     args = parser.parse_args()
+    sharding = args.shard is not None or args.shards is not None
+    if sharding and (args.shard is None or args.shards is None):
+        parser.error("--shard and --shards must be used together")
+    if sharding and not (args.command == "courtside-shard" or (args.command, args.target) == ("run", "backend")):
+        parser.error("shard options only apply to backend tests")
     if args.command == "plan":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         paths = changed_paths(os.environ["GITHUB_EVENT_NAME"], event)
@@ -223,17 +343,28 @@ def main():
         if not isinstance(files, list) or not files or not all(isinstance(p, str) and not p.startswith("-") for p in files):
             raise ValueError("Expected a nonempty list of selected test paths")
         if args.target == "frontend":
-            subprocess.run(["npm", "test", "--", *files], cwd="frontend", check=True)
+            subprocess.run(["npm", "test", "--", *files], cwd="projects/commons/web", check=True)
         elif args.target == "backend":
-            subprocess.run(["backend/.venv/bin/python", "-m", "pytest", *files, "-q"], check=True)
+            if sharding:
+                files = balanced_shard(Path.cwd(), files, args.shard, args.shards)
+                if not files:
+                    print(f"No tests selected for backend shard {args.shard} of {args.shards}")
+                    return
+            subprocess.run(["projects/commons/backend/.venv/bin/python", "-m", "pytest", *files, "-q", "--durations=20"], check=True)
         else:
             parser.error("run requires a target")
+    elif args.command == "courtside-shard":
+        shard = args.shard if sharding else int(os.environ["CI_SHARD"])
+        files = courtside_shard(Path.cwd(), shard, args.shards if sharding else 3)
+        if not files:
+            raise ValueError("Selected Courtside shard has no test files")
+        subprocess.run(["python", "-m", "pytest", "-q", "--durations=20", "-p", "no:cacheprovider", *files], check=True)
     elif args.command == "gate":
         if not args.target:
             parser.error("gate requires a target")
         jobs = ("frontend-tests",) if args.target == "frontend" else JOBS[1:]
         check_gate(json.loads(os.environ["CI_NEEDS"]), jobs,
-                   required_jobs=("supply-chain",) if args.target == "backend" else ())
+                   required_jobs=BACKEND_REQUIRED_JOBS if args.target == "backend" else ())
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 
 ## Application
 
-The React editor lives in `frontend/src/floor-planner/` and reuses the copied
-editor geometry, apartment scene, canvas, and styling. `frontend/src/App.jsx`
+The React editor lives in `projects/commons/web/src/floor-planner/` and reuses the copied
+editor geometry, apartment scene, canvas, and styling. `projects/commons/web/src/App.jsx`
 mounts it under the existing Supabase auth provider. `CozyWabiLanding.jsx`
 links to `/floor-planner`. The Vite proxy only forwards the feature's
 `/api/floor-planner` requests through the local API proxy; sandbox host and
@@ -20,7 +20,7 @@ configured; the owner copies the plan URL and communicates it separately.
 ## Storage and authorization
 
 The feature owns its migration family under
-`backend/floor_planner/migrations/`, separate from retired Commons room
+`projects/commons/backend/floor_planner/migrations/`, separate from retired Commons room
 migrations. Migration `0001_floor_planner_documents.sql` creates
 `floor_plan_documents`, `floor_plan_invitations`, and the readiness attestation.
 The migration runner and `scripts/check-floor-planner-migration-contract.sh`
@@ -54,8 +54,8 @@ presence data. Read-only pan and zoom remain in memory and are not saved.
 
 Floor Planner registers its four tools with the shared [Cozy Commons MCP
 server](../mcp/README.md). Its provider lives in
-`backend/floor_planner/agent_tools.py`; authentication and OAuth persistence
-belong to `backend/cc_mcp` and its independent migration family.
+`projects/commons/backend/floor_planner/agent_tools.py`; authentication and OAuth persistence
+belong to `projects/commons/backend/cc_mcp` and its independent migration family.
 
 The provider requires `commons:read` for reads, and both that scope and
 `commons:edit` for changes, and is on for a user who owns or accepted a plan or
@@ -69,8 +69,8 @@ exposed as agent tools.
 
 ## Validation
 
-`backend/tests/test_floor_planner.py` covers scene and input validation. The
-opt-in `backend/tests/test_floor_planner_integration.py` runs against the
+`projects/commons/backend/tests/test_floor_planner.py` covers scene and input validation. The
+opt-in `projects/commons/backend/tests/test_floor_planner_integration.py` runs against the
 loopback Supabase stack and exercises verified-email invitations, private and
 public RLS, browser-role grants, owner restrictions, revision conflicts,
 revocation, and migration replay. Agent tests cover OAuth issuer and audience

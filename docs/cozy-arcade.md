@@ -5,6 +5,12 @@ installed package lists Sprint, Marathon and Battle (against the movie's
 built-in AI); the page picks one. The page, settings APIs, session ownership and
 run history belong to Commons. The original movies remain the gameplay runtime.
 
+The portal features Sprint when it is installed and groups the published
+catalog into Solo, Versus CPU and Practice. A link like `/arcade?game=sprint`
+opens that mode's page without starting a run. Mode links and browser Back
+leave the player. The Player Card's Sprint time is the fastest completed
+40-line finish in the returned run history, not an all-time standing.
+
 ## Catalog and package versions
 
 A package's `manifest.json` (version 3) lists its games under `games`, each with
@@ -51,7 +57,7 @@ reports the result). Runs keep their history when their session is deleted.
 ## Runtime boundary
 
 - Shared React frontend, shared FastAPI backend. No separate service.
-- `backend/arcade/wire.py` translates the private movie protocol. Original wire
+- `projects/commons/backend/arcade/wire.py` translates the private movie protocol. Original wire
   field names stay in this adapter and the private replay record. JSON run
   summaries use neutral keys such as `elapsed_ms`, `lines`, `pieces`, `score`,
   `level`, `won`, `kos` and `rank`. A session answers only its own game's start
@@ -76,7 +82,7 @@ and Battle share the same seven actions):
 no saved binding uses J/L move and K soft drop plus a d-pad/face-button pad map.
 Profiles saved with the older Sprint-only `keys` field are read as Sprint's
 binding. Until games carry action metadata, Sprint's action names live in
-`backend/arcade/controls.py`, and the game's own keys come from its in-movie
+`projects/commons/backend/arcade/controls.py`, and the game's own keys come from its in-movie
 custom controls.
 
 `GET /arcade/controls` returns the actions, the game's own keys and the
@@ -166,7 +172,7 @@ that plays but never receives hints fails the check.
 # From the repository root. Use your existing backend venv and frontend npm ci.
 ARCADE_PACKAGE_PATH=/path/to/unpacked-package \
 ARCADE_QA_MODULES=/path/to/playwright-project/package.json \
-node frontend/e2e/arcade-practice.mjs
+node projects/commons/web/e2e/arcade-practice.mjs
 ```
 
 The Playwright project needs Chromium installed. Optionally set
@@ -177,6 +183,48 @@ game package is required locally and never checked in or used by public CI.
 The ordinary frontend tests still cover selection of the pinned runtime
 without needing a private package.
 
+To exercise the hosted coach after a simulated shell activation, set
+`ARCADE_PACKAGE_PATH` to the unpacked shell package and
+`ARCADE_QA_STANDALONE_ARCHIVE` to the pinned standalone archive. The same
+runner requires both Practice cards and checks the hosted board pixels.
+
+## The Blocks shell
+
+A trusted package can opt into the persistent Blocks player with a shell
+descriptor in its private manifest. The descriptor's entry must be a separate
+SWF, and its product mapping binds the three packed ranked modes to their
+stable Commons IDs. A package without the descriptor still uses the
+single-mode launcher. The package remains pinned to the launch.
+
+Sprint, Marathon and Battle cards open their corresponding mode inside
+the shell. **Practice in Blocks** opens its unranked drill picker. The
+player doesn't replace the frame or show a Commons finish card when a
+round ends. Retry, Change mode, the physical keys and frame-rate selection
+belong to the game. The existing Commons pad and gamepad relay still send
+inputs, without applying an extra physical-key map. The shell's fallback
+buttons can be collapsed and restored below the board, including fullscreen.
+The game surface handles native gestures without taking over page scrolling
+outside the frame. Gestures remain opt-in in the game's Touch settings.
+Each acknowledged record refreshes the Commons history at most once.
+Change DAS and ARR in the game's pause-menu Settings. The Commons drawer
+keeps the handling selects for the older single-mode player only. The
+compatibility adapter preserves the shell's optional millisecond
+`SavedAt` through legacy saves so the game can compare its
+account and browser settings.
+
+Native Practice sends no ranked result. The standalone hosted coach and
+Battle Practice keep using their verified movies and player. If the active
+Blocks shell package does not carry them, those two cards use the published
+standalone version pinned in the Practice adapter. Catalog entries and launches
+use the same selection. Ranked cards and native Practice always use the
+active package. Local setups without the standalone archive still offer
+native Practice.
+
+A shell package has not been activated on the live catalog. Ruffle retains
+memory across child movie loads. A safe automatic restart needs to preserve
+the requested mode or drill before it loads again, without clearing results
+or interrupting a round.
+
 ## Player origin
 
 Uploaded movies will run ActionScript that nobody at Commons reviewed. Ruffle
@@ -185,7 +233,7 @@ risk. `ARCADE_PLAYER_ORIGIN` (backend) names a host, such as
 `https://play.cozycommons.dev`, that serves the same backend but holds no
 Commons credentials. Unset, the frame stays on the API origin as before.
 
-When it is set (`backend/arcade/origin.py`):
+When it is set (`projects/commons/backend/arcade/origin.py`):
 
 - The player host answers only the frame, its script and style, the vendored
   player, package assets and the trusted compatibility API
@@ -231,7 +279,7 @@ Untrusted games share one player origin, so they share its storage (Ruffle
 keeps `SharedObject` data in `localStorage`). Per-game isolation is a separate
 follow-up.
 
-The local proof (`backend/tests/arcade_hostile_movie.py` generates the
+The local proof (`projects/commons/backend/tests/arcade_hostile_movie.py` generates the
 synthetic movie and package) ran the Commons page and API on
 `127.0.0.1:8877` and the player on `localhost:8877`. Sprint played on the
 player origin to top-out, recorded its run and focused **Play again**. The
@@ -390,7 +438,7 @@ inside Commons rather than requiring server administration.
 
 ## Rooms and relay
 
-`backend/arcade/rooms.py` is the first Arcade service games use for live play:
+`projects/commons/backend/arcade/rooms.py` is the first Arcade service games use for live play:
 small rooms joined by a challenge link and a bounded WebSocket relay between
 their members. The relay forwards opaque game bytes. It does not interpret
 moves, decide winners or record results; results and ratings are a separate
@@ -482,14 +530,14 @@ The capability is checked when the socket says hello, not again during a match.
 
 ### Deployment path and scaling
 
-The API runs as one uvicorn process (`backend/release.py`), and the relay is
+The API runs as one uvicorn process (`projects/commons/backend/release.py`), and the relay is
 correct only there: rooms, timers and queues live in that process's memory, so
 mutations need no locks. Horizontal scaling would need routing by room to one
 process, or room state and fan-out in a shared broker, plus resume across
 processes. A restart ends every room; clients see a closed socket and their room
 no longer exists.
 
-The repository's ingress (`deploy/api-egress/nginx.conf`) already forwards
+The repository's ingress (`infra/api-egress/nginx.conf`) already forwards
 `Upgrade`/`Connection` over HTTP/1.1 with a one-hour read timeout, and the
 locked `uvicorn[standard]` includes WebSocket support. Not verified here: the
 Coolify proxy and the public CDN path to the API domain in production. Both
@@ -544,6 +592,6 @@ on version B, version A was published and activated; the game kept loading from
 and calling B and saved its run. Opponent-level selection remains
 unimplemented; live Battle between players is bead arcade-1nv.9.
 
-Rooms and relay tests (`backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement and resume replay are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`.
+Rooms and relay tests (`projects/commons/backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement and resume replay are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`.
 
 Restart verification: a local Chromium run played the original Sprint movie to top-out, observed the server acknowledgement, focused Play again, restarted with Enter and loaded a new player session. This flow used synthetic authentication and an in-memory run store; database persistence is covered separately. The existing blocked blob-worker warning and two console 404 messages remain. No CSP permission was added.

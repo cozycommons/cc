@@ -1,4 +1,4 @@
-# Coolify uses the repository root as --project-directory. No checkout binds.
+# Use the repository root as the Compose project directory.
 # TLS terminates at Caddy through a reviewed Traefik TCP passthrough router.
 # Do not assign Coolify HTTPS domains or publish manager/proxy host ports.
 services:
@@ -19,25 +19,19 @@ services:
       APPS_SUPABASE_URL: ${APPS_SUPABASE_URL:?required}
       APPS_SUPABASE_PUBLISHABLE_KEY: ${APPS_SUPABASE_PUBLISHABLE_KEY:?required}
       APPS_MCP_OAUTH_CLIENT_ID: ${APPS_MCP_OAUTH_CLIENT_ID:?required official Commons OAuth client UUID}
-      APPS_RUNTIME: boat
-      BOAT_API_KEY: ${BOAT_API_KEY:?required}
-      BOAT_API_URL: ${BOAT_API_URL:-}
-      APPS_BOAT_INBOUND: ${APPS_BOAT_INBOUND:-default}
-      APPS_BOAT_BINDINGS: ${APPS_BOAT_BINDINGS:-}
       APPS_MANAGER_CALLER_SECRET: ${APPS_MANAGER_CALLER_SECRET:?required secret shared only with the Commons backend}
+      APPS_EDGE_AUTH_SECRET: ${APPS_EDGE_AUTH_SECRET:-}
       APPS_STATE: /state
-      APPS_PROXY_CONFIG: /proxy/Caddyfile
     volumes:
-      - proxy-admin:/proxy-admin
       - state:/state
-      - proxy-config:/proxy
     networks:
       control:
         aliases: [manager]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3)"]
-      interval: 30s
-      timeout: 5s
+      interval: 2s
+      timeout: 3s
+      start_period: 10s
       retries: 3
   proxy:
     image: cc-apps-proxy:hosted
@@ -52,11 +46,10 @@ services:
     mem_limit: 128m
     pids_limit: 128
     environment:
+      APPS_DOMAIN: ${APPS_DOMAIN:?required}
       NO_PROXY: '*'
       no_proxy: '*'
     volumes:
-      - proxy-config:/proxy:ro
-      - proxy-admin:/proxy-admin
       - caddy-data:/data
       - caddy-config:/config
     networks: [control, ingress]
@@ -64,7 +57,7 @@ services:
       - 'traefik.enable=true'
       - 'traefik.docker.network=${APPS_PROXY_NETWORK:-coolify}'
       - 'traefik.tcp.routers.commons-apps.entrypoints=https'
-      - 'traefik.tcp.routers.commons-apps.rule=HostSNIRegexp(`^[a-z]([a-z0-9-]{0,61}[a-z0-9])?\.cozycommons\.dev$`) && !HostSNI(`admin.cozycommons.dev`) && !HostSNI(`api.cozycommons.dev`) && !HostSNI(`auth.cozycommons.dev`) && !HostSNI(`chat.cozycommons.dev`) && !HostSNI(`www.cozycommons.dev`) && !HostSNI(`mail.cozycommons.dev`) && !HostSNI(`smtp.cozycommons.dev`) && !HostSNI(`ftp.cozycommons.dev`) && !HostSNI(`proxy.cozycommons.dev`) && !HostSNI(`status.cozycommons.dev`) && !HostSNI(`static.cozycommons.dev`) && !HostSNI(`assets.cozycommons.dev`) && !HostSNI(`mcp.cozycommons.dev`) && !HostSNI(`localhost.cozycommons.dev`) && !HostSNI(`default.cozycommons.dev`)'
+      - 'traefik.tcp.routers.commons-apps.rule=HostSNI(`apps.${APPS_DOMAIN:-cozycommons.dev}`)'
       - 'traefik.tcp.routers.commons-apps.tls.passthrough=true'
       - 'traefik.tcp.routers.commons-apps.service=commons-apps'
       - 'traefik.tcp.services.commons-apps.loadbalancer.server.port=443'
@@ -77,11 +70,6 @@ networks:
 volumes:
   state:
     name: cc-apps-hosted-state
-  proxy-config:
-    name: cc-apps-hosted-proxy-config
-
-  proxy-admin:
-    name: cc-apps-hosted-proxy-admin
   caddy-data:
     name: cc-apps-hosted-caddy-data
   caddy-config:

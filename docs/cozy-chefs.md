@@ -6,7 +6,7 @@ through the meat, with one card on the home page. Sous vide
 (`/chefs/roast`) is the second. The old `/sousvide` page link redirects to
 `/chefs/sousvide`, keeping its screen hash. Each technique is its own page and
 its own backend module, and they share the sous vide heat model
-(`backend/sousvide/model.py`).
+(`projects/commons/backend/sousvide/model.py`).
 
 ## Oven roast
 
@@ -25,7 +25,7 @@ and the same doneness at the method's other oven temperatures.
 
 ### The model
 
-`backend/chefs/roast.py` runs `sousvide.model.Body` with air outside instead of
+`projects/commons/backend/chefs/roast.py` runs `sousvide.model.Body` with air outside instead of
 water. Two constants carry everything the bath never needed:
 
 - **`WET_SURFACE_C` = 70 °C.** A wet meat surface in a dry oven sits near the
@@ -63,7 +63,7 @@ model's surface plateau, not on `h`.
 
 ### Saved cooks
 
-Cooks live in the browser first (`frontend/src/chefs/cooks.js`), so a cook
+Cooks live in the browser first (`projects/commons/web/src/chefs/cooks.js`), so a cook
 logged signed out or offline is never lost. Signed in, each finished cook is
 also saved to the account, and signing in merges both ways: cooks only in this
 browser are uploaded (older ones get an id then), and cooks from another device

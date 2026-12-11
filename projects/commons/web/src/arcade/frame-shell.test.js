@@ -1,0 +1,59 @@
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {it, expect, vi} from 'vitest';
+
+const source = readFileSync(resolve(process.cwd(), '../backend/arcade/frame.js'), 'utf8')
+  .replace('__PARENT_ORIGINS__', JSON.stringify(['http://localhost:8080']));
+
+it('reports each saved shell round once without disabling the pad or replacing the player', async () => {
+  document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
+  const player = document.createElement('div');
+  player.tabIndex = 0;
+  const load = vi.fn(async () => {});
+  player.ruffle = () => ({load});
+  window.RufflePlayer = {sources: {local: {createPlayer: () => player}}};
+  const append = vi.spyOn(document.head, 'append').mockImplementation(script => {
+    expect(script.src).toMatch(/\/player\/ruffle\.js$/);
+    script.onload();
+  });
+  const send = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+  const message = data => window.dispatchEvent(new MessageEvent('message', {
+    origin: 'http://localhost:8080', source: window, data,
+  }));
+  const root = '/arcade/v/package';
+  const apiUrl = new URL(root + '/compat/api', location.href).href;
+  let run = 'first';
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: true, url: apiUrl, headers: new Headers({'X-Arcade-Run': 'finished', 'X-Arcade-Run-Id': run}),
+  })));
+  try {
+    new Function(source)();
+    message({type: 'arcade-launch', settings: {sound: false}, launch: {
+      trusted: true, game: 'blocks-shell', shell_mode: 'marathon', root, frame_rate: 240, entry: 'shell.swf',
+      origins: {}, callbacks: {}, session: 's', input: {
+        targets: {left: {code: 'ArrowLeft', key: 'ArrowLeft', key_code: 37}}, keys: {KeyJ: 'left'}, buttons: {},
+      },
+    }});
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({type: 'arcade-input-ready'}, 'http://localhost:8080'));
+    expect(load.mock.calls[0][0].parameters.startMode).toBe('marathon');
+    expect(player.config).not.toHaveProperty('frameRate');
+    expect(document.body).toHaveAttribute('data-shell');
+    await window.fetch(apiUrl);
+    await window.fetch(apiUrl);
+    run = 'second';
+    await window.fetch(apiUrl);
+    expect(send.mock.calls.filter(([data]) => data.type === 'arcade-result').map(([data]) => data.run))
+      .toEqual(['first', 'second']);
+    const button = vi.fn();
+    player.addEventListener('keydown', button);
+    message({type: 'arcade-touch', action: 'left', down: true});
+    expect(button.mock.calls[0][0].code).toBe('ArrowLeft');
+    message({type: 'arcade-touch', action: 'left', down: false});
+    expect(document.querySelector('#game > *')).toBe(player);
+  } finally {
+    append.mockRestore();
+    send.mockRestore();
+    vi.unstubAllGlobals();
+    delete window.RufflePlayer;
+  }
+});

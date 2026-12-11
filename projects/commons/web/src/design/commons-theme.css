@@ -1,0 +1,235 @@
+@import "@cozy/design-system/cozy-wabi/tokens.css";
+
+/* Map Cozy Wabi materials onto shadcn semantic roles.
+   Supports explicit data-theme="light" | "dark" and OS dark mode when unset. */
+.commons-theme {
+  color-scheme: light;
+  --radius: 0.5rem;
+  --background: var(--surface-canvas);
+  --foreground: var(--ink);
+  --card: var(--surface-raised);
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: var(--moss-700);
+  --primary-foreground: var(--paper-light);
+  --secondary: var(--paper);
+  --secondary-foreground: var(--espresso);
+  --muted: var(--paper);
+  --muted-foreground: var(--neutral-600);
+  --accent: var(--moss-100);
+  --accent-foreground: var(--moss-800);
+  --destructive: #923b30;
+  --destructive-foreground: var(--paper-light);
+  --border: var(--line);
+  --input: var(--neutral-500);
+  --ring: var(--moss-700);
+  --chart-1: var(--moss-500);
+  --chart-2: var(--clay);
+  --chart-3: var(--walnut);
+  --chart-4: var(--blue-dusk);
+  --chart-5: #93622f;
+  --sidebar: var(--card);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --commons-primary-hover: var(--moss-600);
+  --commons-primary-active: var(--moss-800);
+  --commons-heading: var(--espresso);
+  --commons-well: var(--surface-recessed);
+  --commons-track: var(--surface-track);
+  --commons-paper-shadow: var(--paper-shadow);
+  --commons-key-shadow: var(--key-shadow);
+  --commons-key-pressed: var(--key-shadow-pressed);
+  --commons-well-shadow: var(--inset-shadow);
+  --commons-lamplight: rgb(211 145 85 / 18%);
+  --commons-mosslight: rgb(70 82 67 / 10%);
+
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  min-height: 100vh;
+}
+
+.commons-theme[data-theme="dark"] {
+  color-scheme: dark;
+  --background: var(--neutral-900);
+  --foreground: var(--paper-light);
+  --card: var(--neutral-800);
+  --card-foreground: var(--paper-light);
+  --popover: var(--card);
+  --popover-foreground: var(--paper-light);
+  --muted: var(--neutral-700);
+  --muted-foreground: #cbb9a2;
+  --primary: var(--moss-300);
+  --primary-foreground: var(--moss-900);
+  --secondary: var(--neutral-700);
+  --secondary-foreground: var(--paper-light);
+  --accent: #424d3c;
+  --accent-foreground: #e1e8d3;
+  --destructive: #f7a18e;
+  --destructive-foreground: var(--espresso);
+  --border: rgb(242 234 219 / 24%);
+  --input: #9c846f;
+  --ring: var(--moss-300);
+  --chart-1: var(--primary);
+  --chart-2: var(--clay-light);
+  --chart-3: #cca587;
+  --chart-4: #a6bdc2;
+  --chart-5: var(--butter);
+  --commons-primary-hover: var(--moss-200);
+  --commons-primary-active: var(--moss-400);
+  --commons-heading: var(--paper-light);
+  --commons-well: var(--neutral-950);
+  --commons-track: #524037;
+  --commons-paper-shadow: 0 12px 25px rgb(21 15 12 / 25%), 0 2px 3px rgb(21 15 12 / 25%);
+  --commons-key-shadow: 0 3px 0 rgb(21 15 12 / 40%), inset 0 1px 0 rgb(255 242 216 / 26%);
+  --commons-key-pressed: inset 2px 3px 5px rgb(21 15 12 / 25%);
+  --commons-well-shadow: inset 2px 2px 5px rgb(21 15 12 / 38%);
+  --commons-lamplight: rgb(211 145 85 / 10%);
+  --commons-mosslight: rgb(181 195 159 / 7%);
+}
+
+@media (prefers-color-scheme: dark) {
+  .commons-theme:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: var(--neutral-900);
+    --foreground: var(--paper-light);
+    --card: var(--neutral-800);
+    --card-foreground: var(--paper-light);
+    --popover: var(--card);
+    --popover-foreground: var(--paper-light);
+    --muted: var(--neutral-700);
+    --muted-foreground: #cbb9a2;
+    --primary: var(--moss-300);
+    --primary-foreground: var(--moss-900);
+    --secondary: var(--neutral-700);
+    --secondary-foreground: var(--paper-light);
+    --accent: #424d3c;
+    --accent-foreground: #e1e8d3;
+    --destructive: #f7a18e;
+    --destructive-foreground: var(--espresso);
+    --border: rgb(242 234 219 / 24%);
+    --input: #9c846f;
+    --ring: var(--moss-300);
+    --chart-1: var(--primary);
+    --chart-2: var(--clay-light);
+    --chart-3: #cca587;
+    --chart-4: #a6bdc2;
+    --chart-5: var(--butter);
+    --commons-primary-hover: var(--moss-200);
+    --commons-primary-active: var(--moss-400);
+    --commons-heading: var(--paper-light);
+    --commons-well: var(--neutral-950);
+    --commons-track: #524037;
+    --commons-paper-shadow: 0 12px 25px rgb(21 15 12 / 25%), 0 2px 3px rgb(21 15 12 / 25%);
+    --commons-key-shadow: 0 3px 0 rgb(21 15 12 / 40%), inset 0 1px 0 rgb(255 242 216 / 26%);
+    --commons-key-pressed: inset 2px 3px 5px rgb(21 15 12 / 25%);
+    --commons-well-shadow: inset 2px 2px 5px rgb(21 15 12 / 38%);
+    --commons-lamplight: rgb(211 145 85 / 10%);
+    --commons-mosslight: rgb(181 195 159 / 7%);
+  }
+}
+
+.commons-theme :where(h1, h2, h3, h4, [data-slot="card-title"], [data-slot="dialog-title"]) {
+  color: var(--commons-heading);
+  font-family: var(--serif);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-heading);
+  text-wrap: balance;
+}
+
+.commons-theme .commons-prose {
+  max-inline-size: var(--measure-prose);
+  text-wrap: pretty;
+}
+
+.commons-theme .commons-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.commons-theme :where(code, kbd) {
+  font-family: var(--mono);
+}
+
+@layer base {
+  .commons-theme * {
+    border-color: var(--border);
+  }
+}
+
+.commons-theme :is(button, a, label) {
+  touch-action: manipulation;
+}
+
+.commons-theme :where(
+  [data-slot="card"],
+  [data-slot="alert"],
+  [data-slot="dialog-content"],
+  [data-slot="select-content"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="select-trigger"],
+  [data-slot="button"]
+) {
+  --commons-elevation: 0 0 transparent;
+  box-shadow:
+    var(--tw-inset-ring-shadow, 0 0 transparent),
+    var(--tw-inset-shadow, 0 0 transparent),
+    var(--tw-ring-offset-shadow, 0 0 transparent),
+    var(--tw-ring-shadow, 0 0 transparent),
+    var(--commons-elevation);
+}
+
+.commons-theme :where([data-slot="card"], [data-slot="alert"], [data-slot="dialog-content"]) {
+  border-radius: var(--radius-card);
+  --commons-elevation: var(--commons-paper-shadow);
+}
+
+.commons-theme :where([data-slot="select-content"], [data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {
+  border-radius: var(--radius-small);
+}
+
+.commons-theme :where([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):not(:disabled) {
+  background-color: var(--commons-well);
+  --commons-elevation: var(--commons-well-shadow);
+}
+
+.commons-theme [data-slot="button"] {
+  border-radius: var(--radius-button);
+}
+
+.commons-theme [data-slot="button"][data-variant="outline"]:not(:focus-visible) {
+  border-color: var(--input);
+}
+
+.commons-theme [data-slot="button"]:is([data-variant="default"], [data-variant="secondary"]):not(:disabled, [aria-disabled="true"]) {
+  --commons-elevation: var(--commons-key-shadow);
+}
+
+.commons-theme [data-slot="button"]:is([data-variant="default"], [data-variant="secondary"]):not(:disabled, [aria-disabled="true"]):active {
+  --commons-elevation: var(--commons-key-pressed);
+}
+
+@media (hover: hover) {
+  .commons-theme [data-slot="button"][data-variant="default"]:not(:disabled, [aria-disabled="true"]):hover {
+    background-color: var(--commons-primary-hover);
+  }
+}
+
+.commons-theme [data-slot="button"][data-variant="default"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: var(--commons-primary-active);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .commons-theme [data-slot] {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -47,4 +47,4 @@ if [[ -n "${BACKEND_VENV_DIR:-}" ]]; then
   fi
   clean_env+=("BACKEND_VENV_DIR=$BACKEND_VENV_DIR")
 fi
-exec env -i "${clean_env[@]}" backend/start-local-python.sh
+exec env -i "${clean_env[@]}" projects/commons/backend/start-local-python.sh

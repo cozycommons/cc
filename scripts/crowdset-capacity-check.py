@@ -79,7 +79,7 @@ peak = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss + resource.getrusage(
 print(json.dumps({'conservative_peak_rss_bytes': peak}))
 '''
         env = {key: value for key, value in os.environ.items() if not key.startswith('CROWDSET_')}
-        env.update(PYTHONPATH=str(ROOT / 'backend'), OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
+        env.update(PYTHONPATH=str(ROOT / 'projects/commons/backend'), OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
         started = time.monotonic()
         print('Running one worker; this may take several minutes…', flush=True)
         with (root / 'worker.log').open('w+') as log:

@@ -18,7 +18,7 @@ movie is safe, and nothing here treats it as one.
 
 ## What exists
 
-`backend/arcade/toolchain/` is a working local prototype:
+`projects/commons/backend/arcade/toolchain/` is a working local prototype:
 
 | File | Role |
 | --- | --- |
@@ -109,21 +109,9 @@ deployed by this change.
 
 ### Relation to Commons Apps
 
-Commons Apps (`docs/apps`, `backend/app_runtime`) also runs containers: a
-manager holds the Docker socket and keeps one long-lived container per app,
-with a persistent workspace, root inside it, network egress and CPU, memory
-and pid caps. Its own design calls it a trusted-contributor prototype, not
-hostile-tenant hosting. The toolchain shares that pattern (Docker, caps, no
-host mounts, no socket inside) but makes the opposite trust assumption: the
-input is hostile, so each operation is a fresh, read-only, non-root container
-with no network that is thrown away afterwards.
-
-Running JPEXS inside an app container would give a movie that exploits the
-parser the app's network, workspace and app token, so the toolchain stays a
-separate boundary. Apps can be its clients instead: a workbench app edits
-source and submits decompile and rebuild jobs. The Apps host is also a small
-VPS, and a rebuild keeps two CPUs busy for about 20 seconds, which is
-another reason toolchain jobs belong on a separate worker (arcade-1nv.17).
+A workbench hosted through [Commons Apps](apps/README.md) can submit decompile
+and rebuild jobs through the compute API. The compute worker owns their
+execution and isolation.
 
 ## AS3 from source
 
@@ -205,8 +193,8 @@ arcade-1nv.3.
 ## Running it locally
 
 ```sh
-docker build -t cc-arcade-toolchain:dev backend/arcade/toolchain
-cd backend && python -m pytest tests/test_arcade_toolchain.py -v
+docker build -t cc-arcade-toolchain:dev projects/commons/backend/arcade/toolchain
+cd projects/commons/backend && python -m pytest tests/test_arcade_toolchain.py -v
 ```
 
 The suite covers the header gate, output parsing (traversal, links, devices,

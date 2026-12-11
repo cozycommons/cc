@@ -1,7 +1,7 @@
 # API outbound destination inventory
 
-The optional Compose deployment in `deploy/api-egress/compose.yaml` confines the
-shared `backend/main.py` API. It replaces the current Dockerfile-only topology
+The optional Compose deployment in `infra/api-egress/compose.yaml` confines the
+shared `projects/commons/backend/main.py` API. It replaces the current Dockerfile-only topology
 only after a separately approved rollout. `hosts.txt` contains exact HTTPS
 hostnames, without suffix or wildcard grants. The deployed Supabase project and
 database host are configuration inputs because the repository does not identify
@@ -15,51 +15,52 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 
 | Destination | Runtime caller and evidence |
 | --- | --- |
-| Exact `SUPABASE_URL` hostname, configured as `EGRESS_SUPABASE_HOST` | `backend/main.py:43`, `backend/main.py:89` create the supabase-py clients for PostgREST, Auth, Storage and Functions on the same project origin. HTTP clients inherit proxy settings. No API caller subscribes to Realtime. |
-| Exact shared session pooler hostname, configured as `EGRESS_DB_HOST` | `backend/release.py:15`, `backend/migration_runner.py:163` start psql migrations; `backend/admin/query.py:94` and `backend/admin/query.py:122` use `ANALYTICS_DATABASE_URL` through psycopg; `backend/admin/routes.py:78` tests that connection. Both DB URLs must target this same host and port 5432. |
-| `backoffice-service-t57o3dxfca-nn.a.run.app` | `backend/ig_logger/sinks/beli/beli_client.py:32`, `backend/ig_logger/sinks/beli/beli_client.py:155` use urllib for Beli operations. |
-| `backoffice-service-onboarding-t57o3dxfca-nn.a.run.app` | `backend/ig_logger/sinks/beli/beli_client.py:33`, same urllib transport. |
-| `api.resy.com` | `backend/resy/resy_client.py:39`, `backend/resy/resy_client.py:146`. `resy.com` is only an Origin/Referer header, not a destination. |
-| `api.spotify.com`, `accounts.spotify.com` | `backend/spotify/spotify_client.py:33`, `backend/spotify/spotify_client.py:34`, urllib transport for the OAuth token endpoints and the Web API (recently-played, top items). Only called by the onboard handshake and the poller, with the shared app's client credentials from the environment. |
-| `lm-api-reads.fantasy.espn.com`, `lm-api-writes.fantasy.espn.com` | `backend/espn/espn_client.py:89`, `backend/espn/espn_client.py:90`, urllib at lines 366 and 431. |
-| `registerdisney.go.com`, `fan.api.espn.com` | `backend/espn/disney_login.py:60`, `backend/espn/disney_login.py:62`, urllib at line 110. These are the MyDisney login and ESPN cookie bootstrap hosts used by this implementation. No other Disney login origin is called. |
-| `cdn.nba.com` | `backend/espn/scoreboard.py:57`, `backend/espn/scoreboard.py:301`, the NBA's public schedule feed (scheduleLeagueV2). Replaced `site.api.espn.com` (ESPN's public scoreboard) in Dec 2026 when ESPN's edge began 403ing the backend's egress IP. |
-| `apps.cozycommons.dev` | `backend/app_runtime/agent_tools.py` forwards the authenticated Commons OAuth caller to the separate Apps manager. No wildcard app destinations are allowed. |
-| `gist.githubusercontent.com` | `backend/espn/team_claims.py:31`, `backend/espn/team_claims.py:56`, public predictions fallback. Overriding `ESPN_PUBLIC_PREDICTIONS_FALLBACK_URL` requires explicitly reviewing and adding its exact hostname. |
-| `api.open-meteo.com` | `backend/bikes/conditions.py`: Central Park hourly forecast (no key), cached 30 min, 4 s timeout, 1 MB cap; failure leaves Cozy Bikes rates unadjusted. |
-| `gbfs.lyft.com` | `backend/bikes/gbfs.py:15`, `backend/bikes/gbfs.py:30`, Citi Bike's public GBFS station feeds via urllib, cached 60 s (status) and 1 h (locations). |
-| `display.safespace.io` | `backend/vital/feed.py`, VITAL Brooklyn's live headcount as plain text (no key) via urllib, cached 60 s, 4 s timeout, 64-byte cap; failure returns 503 from `/vital/now`. `vital.recorder` polls the same URL offline. |
-| `api.partiful.com` | `backend/partiful/partiful_client.py:39`, `backend/partiful/partiful_client.py:142`. `partiful.com` is only an Origin/Referer header. |
-| `identitytoolkit.googleapis.com`, `securetoken.googleapis.com` | `backend/partiful/partiful_client.py:41`, `backend/partiful/partiful_client.py:45`, Firebase token exchange and refresh via the same urllib transport. |
-| `api.twilio.com` | `backend/dice/notifications.py:70` constructs the default `twilio.rest.Client`; `backend/requirements.in:16` locks Twilio through requirements.txt. Twilio 9.6.5 `twilio/rest/api/ApiBase.py:27` constructs `https://api.twilio.com`; `twilio/http/http_client.py:40` creates a Requests Session. No region/edge override is configured. |
-| `account.venmo.com` | `backend/venmo/profiles.py:132`, `backend/venmo/venmo_client.py:71`, HTTPX profile lookup without redirects. |
-| `pics-v3.venmo.com` | `backend/venmo/profiles.py:20` accepts only this image origin; `backend/venmo/photos.py:34` retrieves thumbnails through the same HTTPX client. |
+| Exact `SUPABASE_URL` hostname, configured as `EGRESS_SUPABASE_HOST` | `projects/commons/backend/main.py:43`, `projects/commons/backend/main.py:89` create the supabase-py clients for PostgREST, Auth, Storage and Functions on the same project origin. HTTP clients inherit proxy settings. No API caller subscribes to Realtime. |
+| Exact shared session pooler hostname, configured as `EGRESS_DB_HOST` | `projects/commons/backend/release.py:15`, `projects/commons/backend/migration_runner.py:163` start psql migrations; `projects/commons/backend/admin/query.py:94` and `projects/commons/backend/admin/query.py:122` use `ANALYTICS_DATABASE_URL` through psycopg; `projects/commons/backend/admin/routes.py:78` tests that connection. Both DB URLs must target this same host and port 5432. |
+| `backoffice-service-t57o3dxfca-nn.a.run.app` | `projects/commons/backend/ig_logger/sinks/beli/beli_client.py:32`, `projects/commons/backend/ig_logger/sinks/beli/beli_client.py:155` use urllib for Beli operations. |
+| `backoffice-service-onboarding-t57o3dxfca-nn.a.run.app` | `projects/commons/backend/ig_logger/sinks/beli/beli_client.py:33`, same urllib transport. |
+| `api.resy.com` | `projects/commons/backend/resy/resy_client.py:39`, `projects/commons/backend/resy/resy_client.py:146`. `resy.com` is only an Origin/Referer header, not a destination. |
+| `api.spotify.com`, `accounts.spotify.com` | `projects/commons/backend/spotify/spotify_client.py:33`, `projects/commons/backend/spotify/spotify_client.py:34`, urllib transport for the OAuth token endpoints and the Web API (recently-played, top items). Only called by the onboard handshake and the poller, with the shared app's client credentials from the environment. |
+| `lm-api-reads.fantasy.espn.com`, `lm-api-writes.fantasy.espn.com` | `projects/commons/backend/espn/espn_client.py:89`, `projects/commons/backend/espn/espn_client.py:90`, urllib at lines 366 and 431. |
+| `registerdisney.go.com`, `fan.api.espn.com` | `projects/commons/backend/espn/disney_login.py:60`, `projects/commons/backend/espn/disney_login.py:62`, urllib at line 110. These are the MyDisney login and ESPN cookie bootstrap hosts used by this implementation. No other Disney login origin is called. |
+| `cdn.nba.com` | `projects/commons/backend/espn/scoreboard.py:57`, `projects/commons/backend/espn/scoreboard.py:301`, the NBA's public schedule feed (scheduleLeagueV2). Replaced `site.api.espn.com` (ESPN's public scoreboard) in Dec 2026 when ESPN's edge began 403ing the backend's egress IP. |
+| `apps.cozycommons.dev` | `projects/commons/backend/admin/routes.py` lists Cozy Apps and manages app memberships through the Apps manager. |
+| `workout.cozycommons.dev` | `projects/commons/backend/workout_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller to their Workout Durable Object through the Apps edge. |
+| `gist.githubusercontent.com` | `projects/commons/backend/espn/team_claims.py:31`, `projects/commons/backend/espn/team_claims.py:56`, public predictions fallback. Overriding `ESPN_PUBLIC_PREDICTIONS_FALLBACK_URL` requires explicitly reviewing and adding its exact hostname. |
+| `api.open-meteo.com` | `projects/commons/backend/bikes/conditions.py`: Central Park hourly forecast (no key), cached 30 min, 4 s timeout, 1 MB cap; failure leaves Cozy Bikes rates unadjusted. |
+| `gbfs.lyft.com` | `projects/commons/backend/bikes/gbfs.py:15`, `projects/commons/backend/bikes/gbfs.py:30`, Citi Bike's public GBFS station feeds via urllib, cached 60 s (status) and 1 h (locations). |
+| `vital.cozycommons.dev` | `projects/commons/backend/vital_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the public VITAL Brooklyn headcount and weekly baseline. |
+| `api.partiful.com` | `projects/commons/backend/partiful/partiful_client.py:39`, `projects/commons/backend/partiful/partiful_client.py:142`. `partiful.com` is only an Origin/Referer header. |
+| `identitytoolkit.googleapis.com`, `securetoken.googleapis.com` | `projects/commons/backend/partiful/partiful_client.py:41`, `projects/commons/backend/partiful/partiful_client.py:45`, Firebase token exchange and refresh via the same urllib transport. |
+| `api.twilio.com` | `projects/commons/backend/dice/notifications.py:70` constructs the default `twilio.rest.Client`; `projects/commons/backend/requirements.in:16` locks Twilio through requirements.txt. Twilio 9.6.5 `twilio/rest/api/ApiBase.py:27` constructs `https://api.twilio.com`; `twilio/http/http_client.py:40` creates a Requests Session. No region/edge override is configured. |
+| `account.venmo.com` | `projects/commons/backend/venmo/profiles.py:132`, `projects/commons/backend/venmo/venmo_client.py:71`, HTTPX profile lookup without redirects. |
+| `pics-v3.venmo.com` | `projects/commons/backend/venmo/profiles.py:20` accepts only this image origin; `projects/commons/backend/venmo/photos.py:34` retrieves thumbnails through the same HTTPX client. |
 
 ## Investigated destinations outside this boundary
 
 Instagram is fetched on a separate fetch box, not by the shared API.
-`backend/ig_logger/routes.py:92` documents polling and completion;
-`backend/ig_logger/routes.py:141` ingests caller-supplied captions.
-`backend/requirements.in:10` includes Instaloader 4.15.3 but no backend runtime
+`projects/commons/backend/ig_logger/routes.py:92` documents polling and completion;
+`projects/commons/backend/ig_logger/routes.py:141` ingests caller-supplied captions.
+`projects/commons/backend/requirements.in:10` includes Instaloader 4.15.3 but no backend runtime
 imports it. Its dependency implementation uses `www.instagram.com` and
 `i.instagram.com` (`instaloader/instaloadercontext.py:387`, `:611`); these are
 **not allowed** in the API. Instagram media CDN destinations therefore also do
 not belong here. Moving the fetch box into the API requires a new policy review.
 
-The Cozy Bikes ingest (`backend/bikes/ingest.py`) downloads from
+The Cozy Bikes ingest (`projects/commons/backend/bikes/ingest.py`) downloads from
 `s3.amazonaws.com`, the basemap builder from `download.bbbike.org`, and the model
 builder from `archive-api.open-meteo.com`, all as offline commands, not from the
 API; they are outside this boundary.
 
 Crowdset and compute have separate entrypoints, not mounted by `main:app`.
 Their configurable R2, Supabase, compute/worker transfer URLs and YouTube media
-traffic (`backend/crowdset/r2.py:118`, `backend/crowdset/hosting.py:39`,
-`backend/crowdset/remote_agent.py:50`, `backend/crowdset/youtube.py:36`,
-`backend/compute/client.py:17`) are excluded. The GPU updater's GitHub origins
-(`backend/crowdset/gpu_updater.py:213`, `:229`) are also outside this API.
+traffic (`projects/commons/backend/crowdset/r2.py:118`, `projects/commons/backend/crowdset/hosting.py:39`,
+`projects/commons/backend/crowdset/remote_agent.py:50`, `projects/commons/backend/crowdset/youtube.py:36`,
+`projects/commons/backend/compute/client.py:17`) are excluded. The GPU updater's GitHub origins
+(`projects/commons/backend/crowdset/gpu_updater.py:213`, `:229`) are also outside this API.
 Browser navigation, OAuth callback URLs, image URLs returned to clients, and
 Origin/Referer strings are not API egress. The loopback frontend origins in
-`backend/arcade/routes.py` are player-frame parent allowlist entries used in CSP
+`projects/commons/backend/arcade/routes.py` are player-frame parent allowlist entries used in CSP
 and postMessage checks. They do not initiate API connections and are exempted
 only for that file in the source inventory. Build-time apt/PyPI traffic happens
 before credentials exist and is outside the runtime network policy.
@@ -141,11 +142,11 @@ this threat model.
 
 ## Verification and policy maintenance
 
-Run `backend/.venv/bin/python -m pytest -q backend/tests/test_api_egress.py` for
+Run `projects/commons/backend/.venv/bin/python -m pytest -q projects/commons/backend/tests/test_api_egress.py` for
 the source inventory tripwire. New literal HTTP(S) origins in the shared API fail
 unless listed or explicitly classified in a file-scoped non-egress exception.
 The test ignores docstrings and the separate Crowdset/compute runtimes, plus
-`backend/app_runtime`, the loopback-only local Docker manager. It cannot
+`projects/commons/backend/app_runtime`, the loopback-only local Docker manager. It cannot
 prove dynamic string construction or future dependency behavior; runtime denial
 is the security boundary. Review changed HTTP clients and dependencies too.
 

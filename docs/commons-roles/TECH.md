@@ -2,7 +2,7 @@
 
 ## Context
 
-At main 9e21252, `backend/admin/routes.py` trusts `commons_admin` Auth metadata,
+At main 9e21252, `projects/commons/backend/admin/routes.py` trusts `commons_admin` Auth metadata,
 Dice and Fantasy use an email allowlist, Trips imports that allowlist, and hosted
 Crowdset trusts `crowdset_admin`. Dice's browser duplicates the email list.
 See PRODUCT.md for the approved replacement behavior.

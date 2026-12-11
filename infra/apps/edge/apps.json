@@ -1,0 +1,28 @@
+{
+  "apps": [
+    {
+      "slug": "workout",
+      "host": "workout.cozycommons.dev",
+      "binding": "WORKOUT",
+      "project_dir": "projects/workout",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "private"
+    },
+    {
+      "slug": "ping",
+      "host": "ping.cozycommons.dev",
+      "binding": "PING",
+      "project_dir": "projects/ping",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
+    },
+    {
+      "slug": "vital",
+      "host": "vital.cozycommons.dev",
+      "binding": "VITAL",
+      "project_dir": "projects/vital",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
+    }
+  ]
+}

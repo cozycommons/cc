@@ -1,0 +1,154 @@
+name: Deploy Cloudflare Workers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - projects/**
+      - infra/apps/edge/**
+      - 'packages/design-system/cozy-wabi/**'
+      - .github/workflows/deploy-workers.yml
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target to deploy (all, edge, or a Cozy App slug)
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare-workers
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Determine Workers to deploy
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          manifest_path = "infra/apps/edge/apps.json"
+          workflow_path = ".github/workflows/deploy-workers.yml"
+          apps = json.loads(Path(manifest_path).read_text())["apps"]
+          projects = {}
+          for app in apps:
+              slug = app["slug"]
+              directory = app["project_dir"]
+              if (not re.fullmatch(r"[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}", slug)
+                      or slug in projects or slug in {"all", "edge"}
+                      or directory != f"projects/{slug}"):
+                  raise SystemExit(f"Invalid deployment target: {slug!r}")
+              projects[slug] = directory
+
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              target = os.environ["INPUT_TARGET"] or "all"
+              if target not in {"all", "edge"} and target not in projects:
+                  raise SystemExit(f"Unknown deployment target: {target!r}")
+              selected = list(projects.values()) if target == "all" else (
+                  [] if target == "edge" else [projects[target]]
+              )
+              edge = target in {"all", "edge"}
+          else:
+              before, head = os.environ["BEFORE_SHA"], os.environ["HEAD_SHA"]
+              diff = subprocess.run(
+                  ["git", "diff", "--name-only", "--no-renames", "-z", before, head, "--"],
+                  capture_output=True,
+              )
+              changed = os.fsdecode(diff.stdout).split("\0")
+              deploy_all = diff.returncode != 0 or workflow_path in changed
+              new_slugs = set()
+              if not deploy_all and manifest_path in changed:
+                  exists = subprocess.run(
+                      ["git", "cat-file", "-e", f"{before}:{manifest_path}"],
+                      capture_output=True,
+                  ).returncode == 0
+                  previous = (
+                      json.loads(subprocess.check_output(["git", "show", f"{before}:{manifest_path}"]))["apps"]
+                      if exists else []
+                  )
+                  new_slugs = {app["slug"] for app in apps} - {app["slug"] for app in previous}
+              cozy_wabi_changed = any(path.startswith("packages/design-system/cozy-wabi/") for path in changed)
+              selected = [
+                  directory for slug, directory in projects.items()
+                  if deploy_all or slug in new_slugs or (slug == "vital" and cozy_wabi_changed)
+                  or any(path.startswith(directory + "/") for path in changed)
+              ]
+              edge = deploy_all or any(path.startswith("infra/apps/edge/") for path in changed)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"projects={json.dumps(selected)}", file=output)
+              print(f"edge={str(edge).lower()}", file=output)
+          PYTHON
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true'
+        with:
+          node-version: 24
+
+      - name: Build and verify cc-app-edge Worker
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true'
+        working-directory: infra/apps/edge
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
+
+      - name: Build and verify Cozy App Workers
+        if: steps.select.outputs.projects != '[]'
+        env:
+          PROJECTS: ${{ steps.select.outputs.projects }}
+        run: |
+          set -euo pipefail
+          directories=$(jq -r '.[]' <<< "$PROJECTS")
+          while IFS= read -r project_dir; do
+            (cd "$project_dir" && npm ci --ignore-scripts && npm run deploy:check)
+          done <<< "$directories"
+
+      - name: Deploy Cozy App Workers
+        if: steps.select.outputs.projects != '[]'
+        env:
+          PROJECTS: ${{ steps.select.outputs.projects }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          directories=$(jq -r '.[]' <<< "$PROJECTS")
+          while IFS= read -r project_dir; do
+            (cd "$project_dir" && npx wrangler deploy --config wrangler.jsonc)
+          done <<< "$directories"
+
+      - name: Wait for Apps Pilot manifest reconciliation
+        if: steps.select.outputs.edge == 'true'
+        run: timeout 480s python3 scripts/wait-apps-manifest.py --manifest infra/apps/edge/apps.json --timeout-seconds 480 --interval-seconds 5
+
+      - name: Deploy cc-app-edge Worker
+        if: steps.select.outputs.edge == 'true'
+        working-directory: infra/apps/edge
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy

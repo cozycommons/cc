@@ -16,14 +16,14 @@ case "${1:-run}" in
       exit 1
     fi
     "$PYTHON" -m venv "$VENV"
-    "$VENV/bin/python" -m pip install --require-hashes --only-binary=:all: -r "$ROOT/backend/requirements-crowdset.txt"
+    "$VENV/bin/python" -m pip install --require-hashes --only-binary=:all: -r "$ROOT/projects/commons/backend/requirements-crowdset.txt"
     ;;
   run)
     if [ ! -x "$VENV/bin/python" ]; then
       echo "Run bash scripts/crowdset-dev.sh setup first." >&2
       exit 1
     fi
-    cd "$ROOT/backend"
+    cd "$ROOT/projects/commons/backend"
     exec "$VENV/bin/python" -m uvicorn crowdset.app:app --host 127.0.0.1 --port 8010 --no-proxy-headers
     ;;
   *) echo "Usage: bash scripts/crowdset-dev.sh [setup|run]" >&2; exit 1 ;;

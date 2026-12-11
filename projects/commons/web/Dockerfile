@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1.7
+FROM node:22-bookworm-slim AS build
+WORKDIR /repo/projects/commons/web
+
+# The build context is the repository root so shared design styles are available.
+COPY projects/commons/web/package.json projects/commons/web/package-lock.json ./
+
+# Install with the lockfile. The BuildKit cache mount persists npm's
+# content-addressable package cache between builds, turning cold
+# installs (~60-90s) into near-instant rehydration. --include=optional
+# is set explicitly so the platform-specific Rollup binary (e.g.
+# @rollup/rollup-linux-x64-gnu or @rollup/rollup-linux-arm64-gnu) is
+# pulled from optionalDependencies — this is what the previous
+# `rm -f package-lock.json && npm install` workaround was papering over.
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --include=optional
+
+COPY projects/commons/web/ ./
+# The app imports hosted design systems from the repository-level packages/design-system/ tree.
+# Keep that path available in the build image as new systems are added.
+COPY packages/design-system/ /repo/packages/design-system/
+
+# Browser-visible deployment configuration is supplied explicitly at build time.
+ARG VITE_API_URL
+ARG VITE_SUPABASE_URL
+ARG VITE_CSP_CROWDSET_UPLOAD_ORIGIN
+ARG VITE_ARCADE_PLAYER_ORIGIN
+ARG VITE_SUPABASE_ANON_KEY
+ENV VITE_CSP_CROWDSET_UPLOAD_ORIGIN=${VITE_CSP_CROWDSET_UPLOAD_ORIGIN} \
+    VITE_ARCADE_PLAYER_ORIGIN=${VITE_ARCADE_PLAYER_ORIGIN} \
+    VITE_API_URL=${VITE_API_URL} \
+    VITE_SUPABASE_URL=${VITE_SUPABASE_URL} \
+    VITE_SUPABASE_ANON_KEY=${VITE_SUPABASE_ANON_KEY}
+
+# Build mode can be overridden with a build argument.
+ARG BUILD_MODE=production
+RUN npm run build -- --mode ${BUILD_MODE} \
+    && node scripts/check-bundle-size.js
+
+FROM nginx:stable-alpine AS production
+ENV PORT=80
+COPY --from=build /repo/projects/commons/web/dist /usr/share/nginx/html
+COPY --from=build /repo/projects/commons/web/dist/nginx.conf /etc/nginx/templates/default.conf.template
+RUN rm /usr/share/nginx/html/nginx.conf
+EXPOSE ${PORT}
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD ["sh", "-c", "wget -q -O /dev/null \"http://127.0.0.1:${PORT}/healthz\""]
+CMD ["sh", "-c", "envsubst '$PORT' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]

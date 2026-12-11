@@ -1,0 +1,79 @@
+{
+  "name": "reminder-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0 <23"
+  },
+  "dependencies": {
+    "@json-render/core": "0.23.2",
+    "@json-render/react": "0.23.2",
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@supabase/supabase-js": "2.78.0",
+    "@ui-sdk/core": "0.1.0-beta.17",
+    "@ui-sdk/react": "0.1.0-beta.17",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.539.0",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "react-markdown": "10.1.0",
+    "react-router-dom": "^7.18.0",
+    "recharts": "~3.1.2",
+    "remark-gfm": "4.0.1",
+    "tailwind-merge": "~3.3.1",
+    "three": "0.186.1",
+    "use-webmcp-tool": "^0.4.0",
+    "zod": "4.6.7"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:dev": "vite build --mode development",
+    "build:check": "npm run build && node scripts/check-bundle-size.js",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "eslint . && node scripts/check-design-system.mjs",
+    "build:chat": "vite build --config vite.chat.config.js",
+    "build:mcp-app": "vite build --config vite.mcp-app.config.js"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.11",
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
+    "@vitejs/plugin-react": "^5.0.0",
+    "eslint": "^10.6.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^16.5.0",
+    "jsdom": "^27.4.0",
+    "lightningcss": "^1.32.0",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^4.1.11",
+    "vite": "^7.3.7",
+    "vite-plugin-singlefile": "2.3.4",
+    "vitest": "^4.1.12"
+  },
+  "type": "module",
+  "overrides": {
+    "minimatch": "11.0.10",
+    "brace-expansion": "^5.0.12",
+    "cross-spawn": "~7.1.1",
+    "ws": "8.23.0",
+    "zod": "$zod"
+  }
+}

@@ -17,7 +17,7 @@ exercise a new invariant; do not turn it into a production snapshot.
 ## Migration contract
 
 1. Add a new, monotonically numbered migration named
-   `backend/migrations/NNNN_dice_description.sql`.
+   `projects/commons/backend/migrations/NNNN_dice_description.sql`.
 2. Never edit or rename a migration that may already have run in production.
    Correct it with a later forward migration.
 3. Keep `_dice_` in the filename for Dice changes. Local resets and deployments

@@ -17,10 +17,10 @@ project="cc-egress-reboot-$$"
 daemon="$project-daemon"
 export API_RUNTIME_FILE="$work/runtime.env" API_EGRESS_ROOT="$ROOT"
 export EGRESS_MODE=enforce EGRESS_SUPABASE_HOST=synthetic.supabase.co EGRESS_DB_HOST=synthetic.pooler.supabase.com
-printf '%s\n' 'EGRESS_SECRET_SENTINEL=synthetic-$literal-only' > "$API_RUNTIME_FILE"
+printf '%s\n' "EGRESS_SECRET_SENTINEL=synthetic-\$literal-only" > "$API_RUNTIME_FILE"
 chmod 755 "$work"
 chmod 644 "$API_RUNTIME_FILE"
-files=(--project-directory "$ROOT" -p "$project" -f "$ROOT/deploy/api-egress/compose.yaml" -f "$ROOT/deploy/api-egress/test.compose.yaml")
+files=(--project-directory "$ROOT" -p "$project" -f "$ROOT/infra/api-egress/compose.yaml" -f "$ROOT/infra/api-egress/test.compose.yaml")
 cleanup() {
   docker logs "$daemon" > "$work/daemon.log" 2>&1 || true
   docker rm -fv "$daemon" >/dev/null 2>&1 || true
@@ -41,7 +41,7 @@ docker run -d --privileged --name "$daemon" -e DOCKER_TLS_CERTDIR= \
   -v "$ROOT:$ROOT:ro" -v "$work:$work:ro" docker:dind \
   dockerd --host=unix:///var/run/docker.sock >/dev/null
 ready() {
-  for attempt in $(seq 1 60); do
+  for _ in {1..60}; do
     if docker exec "$daemon" docker info >/dev/null 2>&1; then return; fi
     sleep 1
   done
@@ -71,7 +71,7 @@ for round in 1 2 3; do
   docker restart "$daemon" >/dev/null
   ready
   restored=false
-  for attempt in $(seq 1 120); do
+  for _ in {1..120}; do
     docker exec "$daemon" docker inspect "$api" "$netguard" "$proxy" "$database" "$ingress" "$origin" > "$work/state-$round.json"
     if python3 - "$work/state-$round.json" <<'PYCODE'
 import json,sys

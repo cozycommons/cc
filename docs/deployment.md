@@ -1,21 +1,35 @@
 # Cozy Commons deployment
 
-Cozy Commons has a shared static frontend and FastAPI backend deployed from this
-monorepo, plus separate services where projects need them. The Coolify resource
-instructions below cover the shared pair; Crowdset's separate application is
-documented in [its deployment instructions](crowdset/README.md#hosted-test-configuration).
+Cozy Commons runs standalone **Cozy Apps** (Cloudflare Workers + SQLite Durable
+Objects behind `infra/apps/edge`, auto-deployed from `main` via
+[`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml);
+see [Cozy Apps architecture](apps/COZY-APP.md)), plus a shared static
+frontend and FastAPI backend on Coolify and separate VPS services where
+projects need them. The Coolify resource instructions below cover the shared
+pair; Crowdset's separate application is documented in
+[its deployment instructions](crowdset/README.md#hosted-test-configuration).
 Cozy Chat runs separately because the upstream Node service owns a persistent
-SQLite database and attachment volume. See [Board deployment](../board/README.md#deployment).
+SQLite database and attachment volume. See [Chat deployment](../projects/chat/README.md#deployment).
+The [Apps control plane](apps/HOSTING.md) deploys separately in Coolify.
+Workout and the Apps edge ingress deploy as Cloudflare Workers.
 
 Dice remains available at `/dice`. The existing `jasonkeung.com/dice` deployment
 remains separate during migration.
 
 ## Project placement policy
 
-New projects use the shared frontend and API unless their workload, state,
-dependencies or release needs justify a separate runtime. Background work can
-be separated independently. Creating a separate service should follow a standard,
-repeatable workflow.
+New standalone TS/JS + React apps with isolated state (per-user, per-resource,
+or singleton) default to the **Cozy App** architecture
+([`docs/apps/COZY-APP.md`](apps/COZY-APP.md), built on Cloudflare Workers +
+SQLite Durable Objects), avoiding new Coolify containers and shared Postgres
+migrations while reusing Commons auth, WebMCP, Remote MCP, and automatic
+`wrangler deploy` CI/CD.
+
+Features that need cross-user relational queries across all users or Commons
+Account credential linking default to the shared frontend and FastAPI API.
+Heavy CPU, Python/native dependencies, or persistent host volumes justify a
+separate VPS runtime or background worker. Creating any separate service should
+follow a standard, repeatable workflow.
 
 This is the default for future project decisions, not a migration plan for
 existing deployments. In particular, it does not require consolidating Crowdset
@@ -25,10 +39,11 @@ or changing its current routing, frontend packaging, storage or worker setup.
 
 | Project needs | Default placement |
 | --- | --- |
-| Pages and ordinary database/API operations | Shared React frontend and FastAPI API |
+| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App** (`projects/<slug>/` behind `infra/apps/edge`; see [Cozy Apps](apps/COZY-APP.md)) |
+| Cross-user relational queries across all users (leaderboards, global ratings) or Commons Account OAuth/credential connectors | Shared React frontend and FastAPI API (`projects/commons/`) |
 | Slow or intensive background jobs | Shared frontend/API with a separate worker |
-| Incompatible or substantial dependencies, persistent local state with exclusive ownership, special hardware, or a different process lifecycle | Separate the runtime that needs those properties |
-| Independent releases because shared deployments cause actual disruption | Consider extracting the affected API or worker |
+| >10 ms CPU compute, Python/native dependencies, large media/persistent host storage, special hardware, or an upstream non-Worker server | Separate VPS/Coolify runtime for the workload that needs those properties |
+| Independent releases because shared deployments cause actual disruption | Consider extracting to a Cozy App (if eligible) or separate API/worker |
 
 Project count alone is not a reason to split services. Keep project routes,
 modules, data ownership and tests distinct even when they share a process. Reuse
@@ -63,6 +78,20 @@ but do not keep an unsuitable workload in the shared API solely to avoid resourc
 creation. Provisioning, consolidation and deployment changes remain separate
 implementation work within an explicitly scoped task.
 
+## Cozy Apps
+
+Standalone apps built on the [Cozy App architecture](apps/COZY-APP.md)
+(Cloudflare Workers + SQLite Durable Objects, such as
+[`projects/workout`](../projects/workout/README.md)) and the shared edge
+ingress Worker ([`infra/apps/edge`](../infra/apps/edge/README.md)) deploy
+automatically on push to `main` via
+[`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
+using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+The workflow selects apps from [the manifest](../infra/apps/edge/apps.json).
+For a manual redeploy, choose `all`, `edge`, or an app slug in **Actions →
+Deploy Cloudflare Workers**. Release the Apps manager from the same revision
+so it reconciles the bundled manifest on startup. See [Apps hosting](apps/HOSTING.md).
+
 ## Coolify resources
 
 Create both applications from the `cozycommons/cc` GitHub repository and the
@@ -72,7 +101,7 @@ Create both applications from the `cozycommons/cc` GitHub repository and the
 
 - Build pack: `Dockerfile`
 - Base directory: `/`
-- Dockerfile location: `/backend/Dockerfile`
+- Dockerfile location: `/projects/commons/backend/Dockerfile`
 - Exposed port: `8000`
 - Health endpoint: `/ready` (defined in the Dockerfile); `/health` is liveness only
 - Startup command: keep the image default, `python -m release`
@@ -103,7 +132,7 @@ never add it to the repository, frontend resource, or frontend build.
 
 - Build pack: `Dockerfile`
 - Base directory: `/`
-- Dockerfile location: `/frontend/Dockerfile`
+- Dockerfile location: `/projects/commons/web/Dockerfile`
 - Exposed port: `80`
 - Health endpoint: `/healthz` (defined in the Dockerfile)
 
@@ -130,11 +159,16 @@ then deploy the frontend. Finally, put the frontend's exact origin (without a
 trailing slash) in `CORS_EXTRA_ORIGINS` and redeploy the backend.
 
 Keep automatic deployments disabled until the first manual deployment and
-smoke test succeed. When enabled, use Coolify watch paths so frontend-only
-changes do not rebuild the backend and vice versa:
+smoke test succeed. When enabled, use Coolify watch paths for each service and its build inputs:
 
-- Backend: `backend/**`, `.dockerignore`
-- Frontend: `frontend/**`, `design/**`
+- Backend: `projects/commons/backend/**`, `.dockerignore`, and the MCP App build inputs:
+  - `projects/commons/web/mcp-view.html`, `projects/commons/web/vite.mcp-app.config.js`
+  - `projects/commons/web/package.json`, `projects/commons/web/package-lock.json`, `projects/commons/web/postcss.config.js`
+  - `projects/commons/web/src/mcp-app/**`, `projects/commons/web/src/json-render/**`
+  - `projects/commons/web/src/components/ui/**`, `projects/commons/web/src/lib/**`
+  - `projects/commons/web/src/design/commons-theme.css`, `projects/commons/web/src/design/shadcn-theme.css`
+  - `packages/design-system/cozy-wabi/**`
+- Frontend: `projects/commons/web/**`, `packages/design-system/**`
 
 ## GitHub Actions
 
@@ -165,7 +199,7 @@ starts the built release image, runs maintenance, checks readiness failure when
 the database API is unavailable, and rejects a release with a corrupted migration
 receipt. A separate `trips` job requires real Supabase Auth/API integration tests,
 and the frontend container checks `/trips` and its deep links. Trips migrations
-live under `backend/trips/migrations/`; its schema marker and readiness function
+live under `projects/commons/backend/trips/migrations/`; its schema marker and readiness function
 must advance together when the schema contract changes. `/ready` checks both
 the existing Dice/Commons attestation and the Trips attestation.
 
@@ -255,12 +289,12 @@ only the lightweight selection checks and required-check gates.
 
 | Changed files | Tests selected |
 | --- | --- |
-| `frontend/src/{dice,crowdset,trips,design}/` or matching `frontend/public/` assets | That frontend project's tests plus shared frontend tests |
-| Shared frontend code, frontend dependencies/configuration, or `design/` | All frontend tests |
-| `backend/{dice,commons,trips,espn,resy,partiful}/`, project test files, or project scripts | That backend project's tests plus shared migration, release, and health tests |
-| `backend/ig_logger/` | Beli tests plus shared backend tests |
-| `backend/crowdset/`, its requirements, or Crowdset scripts | Crowdset tests and container smoke check |
-| `backend/compute/` or its requirements | Compute tests/container; runtime edits also run Crowdset compatibility checks |
+| `projects/commons/web/src/{dice,crowdset,trips,design}/` or matching `projects/commons/web/public/` assets | That frontend project's tests plus shared frontend tests |
+| Shared frontend code, frontend dependencies/configuration, or `packages/design-system/` | All frontend tests |
+| `projects/commons/backend/{dice,commons,trips,espn,resy,partiful}/`, project test files, or project scripts | That backend project's tests plus shared migration, release, and health tests |
+| `projects/commons/backend/ig_logger/` | Beli tests plus shared backend tests |
+| `projects/commons/backend/crowdset/`, its requirements, or Crowdset scripts | Crowdset tests and container smoke check |
+| `projects/commons/backend/compute/` or its requirements | Compute tests/container; runtime edits also run Crowdset compatibility checks |
 | Shared backend code/dependencies, database scaffolding, or root npm dependencies | All shared-API backend projects and real Trips integration |
 | CI workflow/selection code or unmapped infrastructure | Shared frontend/backend, Trips, compute, and container checks; no Crowdset media suite |
 
@@ -295,7 +329,7 @@ by `bash scripts/crowdset-ci-image.sh test` (Docker required; the CI image uses
 variant with a separate tag. Outside CI, the helper uses a temporary Docker
 volume so Docker Desktop bind-mount locking behavior cannot affect spool tests;
 the volume is removed afterward. CI continues to use `RUNNER_TEMP`.
-The test-only dependencies are pinned in `backend/crowdset/tests/requirements.txt`;
+The test-only dependencies are pinned in `projects/commons/backend/crowdset/tests/requirements.txt`;
 install them alongside the Crowdset runtime requirements to reproduce the run.
 The integration fixtures retain real 1080p rendering, multiwindow alignment,
 publication, cache reuse, and restart assertions with shorter synthetic videos.
@@ -370,7 +404,7 @@ until deployment access is available.
 
 `BELI_CREDENTIALS_KEY`, `RESY_CREDENTIALS_KEY`, `PARTIFUL_CREDENTIALS_KEY`,
 `ESPN_CREDENTIALS_KEY` and `SPOTIFY_CREDENTIALS_KEY` each accept one Fernet key or several separated by
-commas: the first encrypts, every listed key decrypts (`backend/credential_keys.py`).
+commas: the first encrypts, every listed key decrypts (`projects/commons/backend/credential_keys.py`).
 To rotate one, for example after a suspected leak:
 
 1. Generate a key and set the variable to `NEW,OLD` in Coolify; redeploy.
@@ -469,7 +503,7 @@ repayment command, and Undo removes that repayment. Opening links never settles.
 ## API outbound confinement (proposed Compose migration)
 
 The current backend uses the Dockerfile build pack. The optional
-`deploy/api-egress/compose.yaml` needs the **Docker Compose build pack** for the
+`infra/api-egress/compose.yaml` needs the **Docker Compose build pack** for the
 API, netguard, Squid, fixed PostgreSQL relay and ingress. Matthew must approve
 rollout separately. No Coolify, OVH VM or production operation was performed for
 this change. Read [Boundary and residual risk](api-egress.md#boundary-and-residual-risk)
@@ -514,7 +548,7 @@ announce them before operating; reboot recovery no longer requires a redeploy.
    The shared session pooler permits other Supabase projects inside TLS; this
    residual channel is not closed by these settings.
 5. Create the candidate from the approved commit, base directory `/`, Compose
-   location `/deploy/api-egress/compose.yaml`. Add **only public interpolation
+   location `/infra/api-egress/compose.yaml`. Add **only public interpolation
    values** to Coolify's Environment Variables:
 
    ```dotenv
@@ -531,7 +565,7 @@ announce them before operating; reboot recovery no longer requires a redeploy.
    source must remain an absolute file path with `create_host_path: false`, not
    a Coolify-created directory. Never add `content:` or directory flags.
 6. Assign a temporary test domain only to **ingress:8000**. Keep the healthcheck
-   from `backend/Dockerfile` (`/ready`); Compose deployments use the image's
+   from `projects/commons/backend/Dockerfile` (`/ready`); Compose deployments use the image's
    healthcheck, not a standalone Coolify HTTP health setting. Leave predefined
    network attachment off unless needed by the installed routing configuration.
    Coolify attaches resource networks to services: extra netguard interfaces are
@@ -545,13 +579,13 @@ announce them before operating; reboot recovery no longer requires a redeploy.
    definition that gives API its own networks, privileges or published ports.
 7. Inspect the generated Compose and build logs privately. Coolify invokes
    `docker compose --project-directory <repository-root> -f
-   <repository-root>/deploy/api-egress/compose.yaml`; builds must resolve to the
+   <repository-root>/infra/api-egress/compose.yaml`; builds must resolve to the
    repository root. nginx config is baked into its image, with no source bind.
    No checkout is assumed on the VM: the helper normally removes it. Use
    **Preserve Repository** only if an approved operational check needs one, or
    copy the approved non-secret preflight script **and**
-   `backend/api_egress_entrypoint.py` into a temporary admin directory preserving
-   their `scripts/` and `backend/` layout. With public host variables exported,
+   `projects/commons/backend/api_egress_entrypoint.py` into a temporary admin directory preserving
+   their `scripts/` and `projects/commons/backend/` layout. With public host variables exported,
    run the offline check **only after** the Storages gate and file creation below:
 
    ```bash
@@ -562,7 +596,7 @@ announce them before operating; reboot recovery no longer requires a redeploy.
    check never connects or prints values. The repository CI runs
    `compose --project-directory . config --format json` and asserts build roots,
    daemon bind isolation and no relative bind mounts. Do not dump real generated
-   env files into logs. Watch paths: `backend/**`, `deploy/api-egress/**`,
+   env files into logs. Watch paths: `projects/commons/backend/**`, `infra/api-egress/**`,
    `.dockerignore`. Post-deploy command targeting **api** becomes
    `python -m api_egress_entrypoint python -m dice_maintenance --rebuild`.
 

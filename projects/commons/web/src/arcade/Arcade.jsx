@@ -1,0 +1,440 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {Link, useSearchParams} from 'react-router-dom';
+import {useSupabase} from '../contexts/SupabaseContext';
+import {getUrl} from '../api';
+import Controls from './Controls';
+import ModeLobby from './ModeLobby';
+import TouchControls from './TouchControls';
+import {OPPONENTS} from './coach/opponent-roster';
+import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
+import './arcade.css';
+
+// What each game's run history shows; games without an entry show only the date.
+const SUMMARIES = {
+  sprint: run => <>{run.metrics.lines ?? 0} / 40 lines{run.metrics.elapsed_ms != null && <> · {(run.metrics.elapsed_ms / 1000).toFixed(1)} s</>}</>,
+  marathon: run => <>{run.metrics.score ?? 0} points · level {run.metrics.level ?? 1} · {run.metrics.lines ?? 0} lines</>,
+  battle: run => <>{run.metrics.won ? 'Won' : run.metrics.tied ? 'Tied' : 'Lost'}{run.metrics.kos != null && <> · {run.metrics.kos} KOs</>}{run.metrics.rank != null && <> · rank {run.metrics.rank}</>}</>,
+};
+const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements', 'battle-practice': 'Classic solid garbage against a bot'};
+
+const GUEST_SETTINGS = {sound: true};
+
+const FOCUS_KEY = 'arcade.practice.focus';
+function savedFocus() {
+  try {
+    const stored = localStorage.getItem(FOCUS_KEY);
+    if (isPracticeFocus(stored)) return stored;
+  } catch {
+    // Storage can be unavailable, including within a privacy-restricted frame.
+  }
+  return 'balanced';
+}
+
+export default function Arcade() {
+  const {supabase} = useSupabase();
+  const [session, setSession] = useState(undefined);
+  const owner = useRef(undefined);
+  const guest = session === null;
+  const [settings, setSettings] = useState(null);
+  const [photo, setPhoto] = useState(null);
+  const [controls, setControls] = useState(null);
+  const [runs, setRuns] = useState([]);
+  const [error, setError] = useState('');
+  const [launch, setLaunch] = useState(null);
+  const [saved, setSaved] = useState(false);
+  const [bundle, setBundle] = useState(null);
+  const [installing, setInstalling] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [search, setSearch] = useSearchParams();
+  const requestedGame = search.get('game');
+  const modes = bundle?.games?.length ? bundle.games : bundle?.installed ? [{id: 'sprint', title: 'Sprint'}] : [];
+  const featured = modes.find(entry => entry.id === 'sprint') || modes[0];
+  const detail = modes.find(entry => entry.id === requestedGame);
+  const current = detail || featured;
+  const game = current?.id ?? 'sprint';
+  const routeVersion = useRef(0);
+  const practice = game === 'practice';
+  const battlePractice = game === 'battle-practice';
+  const unranked = practice || battlePractice;
+  const ephemeral = guest || unranked;
+  const [opponent, setOpponent] = useState('sprinter');
+  const [opponentActive, setOpponentActive] = useState(false);
+  const [coachFocus, setCoachFocus] = useState(savedFocus);
+  const focusRef = useRef(coachFocus);
+  const replanCoach = useRef(null);
+  const [coachHint, setCoachHint] = useState(null);
+  const [coachStarted, setCoachStarted] = useState(false);
+  const [coachUnavailable, setCoachUnavailable] = useState(false);
+  const launchPending = useRef(false);
+  const replay = useRef(null);
+  const frame = useRef(null);
+  const stage = useRef(null);
+  const [inputReady, setInputReady] = useState(false);
+  const [touch, setTouch] = useState(() => window.matchMedia?.('(pointer: coarse)').matches ?? navigator.maxTouchPoints > 0);
+  const [haptics, setHaptics] = useState(false);
+  const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
+  const [panel, setPanel] = useState(false);
+  const panelButton = useRef(null);
+  const panelClose = useRef(null);
+
+  const api = getUrl().replace(/\/$/, '');
+  // The server names the separate player origin when one is configured.
+  const frameSource = launch?.frame || api + '/arcade/frame';
+  const frameOrigin = new URL(frameSource, location.href).origin;
+  const shell = launch?.game === 'blocks-shell';
+  const shellSelection = bundle?.games?.some(entry => entry.id === game && entry.shell);
+  const historyPath = shell || shellSelection ? 'runs' : 'runs?game=' + game;
+
+  useEffect(() => {
+    const manifest = document.createElement('link');
+    manifest.rel = 'manifest';
+    manifest.href = '/arcade.webmanifest';
+    const icon = document.createElement('link');
+    icon.rel = 'apple-touch-icon';
+    icon.href = '/arcade-icon.png';
+    document.head.append(manifest, icon);
+    return () => {manifest.remove(); icon.remove();};
+  }, []);
+
+  async function request(path, method = 'GET', body) {
+    const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
+    if (!path.startsWith('guest/')) {
+      const {data} = await supabase.auth.getSession();
+      if (!data.session) throw new Error('Sign in to save your runs and settings.');
+      headers.Authorization = 'Bearer ' + data.session.access_token;
+    }
+    const endpoint = path === '/account' ? path : '/arcade/' + path;
+    const response = await fetch(api + endpoint, {
+      method, headers, ...(body === undefined ? {} : {body: JSON.stringify(body)})
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(typeof data.detail === 'string' ? data.detail : 'Arcade could not complete the request.');
+    }
+    return response.json();
+  }
+  useEffect(() => {
+    let cancelled = false;
+    const receiveSession = authSession => {
+      if (cancelled) return;
+      // A Dice guest is anonymous and cannot use the Commons account endpoints.
+      const value = authSession?.user?.is_anonymous ? null : authSession;
+      const nextOwner = value?.user.id ?? null;
+      if (owner.current !== nextOwner) {
+        owner.current = nextOwner;
+        setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setPhoto(null);
+        setRuns([]); setBundle(null); setFinished(false);
+        setError(''); setPanel(false); setSaved(false);
+      }
+      setSession(value);
+    };
+    if (!supabase) {receiveSession(null); return;}
+    supabase.auth.getSession().then(({data}) => receiveSession(data.session)).catch(() => receiveSession(null));
+    const {data: {subscription}} = supabase.auth.onAuthStateChange((_event, value) => receiveSession(value));
+    return () => {cancelled = true; subscription.unsubscribe();};
+  }, [supabase]);
+  useEffect(() => {
+    if (session === undefined) return;
+    let cancelled = false;
+    const load = guest
+      ? request('guest/catalog').then(installed => [null, installed])
+      : Promise.all([request('profile'), request('package')]);
+    load.then(([profile, installed]) => {
+      if (cancelled) return;
+      setSettings(profile); setBundle(installed);
+    }).catch(err => {if (!cancelled) setError(err.message);});
+    return () => {cancelled = true;};
+  }, [guest, session?.user.id]);
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    request('/account').then(profile => {
+      if (!cancelled && profile.user_id === session.user.id) setPhoto(profile.avatar_url);
+    }).catch(() => { /* Play still works when the profile photo is unavailable. */ });
+    return () => { cancelled = true; };
+  }, [session?.user.id]);
+  // Controls and history belong to the selected game.
+  useEffect(() => {
+    if (!session || unranked) return;
+    let cancelled = false;
+    Promise.all([request('controls?game=' + game), request(historyPath)]).then(([bindable, history]) => {
+      if (!cancelled) {setControls(bindable); setRuns(history);}
+    }).catch(err => {if (!cancelled) setError(err.message);});
+    return () => {cancelled = true;};
+  }, [session?.user.id, game, historyPath]);
+  // Replace the listener in the same commit as the iframe and its origin.
+  React.useLayoutEffect(() => {
+    if (!launch) return;
+    const practicing = launch.game === 'practice';
+    const sparring = launch.game === 'battle-practice';
+    let liveSpawn = null;
+    let requestId = 0;
+    let worker;
+    const send = message => frame.current?.contentWindow?.postMessage(message, frameOrigin);
+    if (practicing) {
+      try {
+        worker = new Worker(new URL('./coach/practice-worker.js', import.meta.url), {type: 'module'});
+        worker.onmessage = ({data}) => {
+          if (!liveSpawn || liveSpawn.serial !== data.serial || requestId !== data.requestId) return;
+          setCoachHint(data.hint);
+          send({type: 'arcade-coach-plan', serial: data.serial, ghosts: data.ghosts});
+        };
+        worker.onerror = () => setCoachUnavailable(true);
+        replanCoach.current = () => {
+          if (liveSpawn) worker.postMessage({...liveSpawn, focus: focusRef.current, requestId: ++requestId});
+        };
+      } catch {
+        setCoachUnavailable(true);
+      }
+    }
+    if (sparring) {
+      try {
+        worker = new Worker(new URL('./coach/opponent-worker.js', import.meta.url), {type: 'module'});
+        worker.onmessage = ({data}) => send({type: 'arcade-bot-input', ...data});
+        worker.onerror = () => setCoachUnavailable(true);
+      } catch {
+        setCoachUnavailable(true);
+      }
+    }
+    const receive = event => {
+      if (event.origin !== frameOrigin || event.source !== frame.current?.contentWindow) return;
+      const {type} = event.data || {};
+      if (type === 'arcade-ready') send({type: 'arcade-launch', launch, settings: ephemeral ? GUEST_SETTINGS : settings});
+      if (type === 'arcade-input-ready') setInputReady(true);
+      if (type === 'arcade-result') {
+        if (!shell) setFinished(true);
+        if (!ephemeral) request(shell ? 'runs' : 'runs?game=' + launch.game)
+          .then(setRuns).catch(err => setError(err.message));
+      }
+      if (type === 'arcade-error') setError('The game could not continue. Start a new game to retry.');
+      if (sparring && type === 'arcade-bot-spawn') {
+        worker?.postMessage({serial: event.data.serial, spawn: event.data.spawn, style: opponent});
+      }
+      if (sparring && type === 'arcade-bot-in-play') setOpponentActive(true);
+      if (practicing && type === 'arcade-coach-spawn') {
+        liveSpawn = event.data;
+        setCoachStarted(true);
+        replanCoach.current?.();
+      }
+      if (practicing && type === 'arcade-coach-clear') {
+        liveSpawn = null;
+        setCoachHint(null);
+      }
+    };
+    addEventListener('message', receive);
+    return () => {
+      removeEventListener('message', receive);
+      replanCoach.current = null;
+      worker?.terminate();
+    };
+  }, [launch, settings, frameOrigin, ephemeral, opponent, shell]);
+  // Back/forward and a new cabinet link both leave the active player.
+  React.useLayoutEffect(() => {
+    routeVersion.current += 1;
+    returnToModes();
+  }, [requestedGame]);
+  useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
+  useEffect(() => {
+    if (!panel) return;
+    panelClose.current?.focus();
+    // Controls marks an Escape it uses to cancel a binding.
+    const close = event => {if (event.key === 'Escape' && !event.defaultPrevented) closePanel();};
+    addEventListener('keydown', close);
+    return () => removeEventListener('keydown', close);
+  }, [panel]);
+  function chooseFocus(focus) {
+    if (focus === focusRef.current) return;
+    focusRef.current = focus;
+    setCoachFocus(focus);
+    setCoachHint(null);
+    try {localStorage.setItem(FOCUS_KEY, focus);} catch { /* Keep the choice for this session. */ }
+    replanCoach.current?.();
+  }
+  function closePanel() {setPanel(false); panelButton.current?.focus();}
+  async function play() {
+    if (launchPending.current) return;
+    launchPending.current = true; setLaunching(true);
+    setError(''); setSaved(false);
+    const launchOwner = owner.current;
+    const launchRoute = routeVersion.current;
+    const stillHere = () => owner.current === launchOwner && routeVersion.current === launchRoute;
+    try {
+      if (!ephemeral && !shellSelection) {
+        const profile = await request('profile', 'PUT', settings);
+        if (!stillHere()) return;
+        setSettings(profile);
+      }
+      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', {game});
+      if (!stillHere()) return;
+      setCoachHint(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
+      setInputReady(false); setLaunch(next); setFinished(false);
+    } catch (err) {if (stillHere()) setError(err.message);}
+    finally {launchPending.current = false; setLaunching(false);}
+  }
+  async function save() {
+    setError('');
+    try {await request('profile', 'PUT', settings); setSaved(true);}
+    catch (err) {setError(err.message);}
+  }
+  async function install(file) {
+    if (!file) return;
+    setInstalling(true); setError('');
+    try {
+      const {data} = await supabase.auth.getSession();
+      const response = await fetch(api + '/arcade/package', {method:'POST',
+        headers:{Authorization:'Bearer ' + data.session.access_token, 'Content-Type':'application/gzip'}, body:file});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || 'Unable to install the game package.');
+      setBundle(await request('package'));
+    } catch (err) {setError(err.message);}
+    finally {setInstalling(false);}
+  }
+  function update(name, value) {setSettings(previous => ({...previous, [name]: value})); setSaved(false);}
+  function returnToModes() {
+    setInputReady(false); setLaunch(null); setFinished(false); setError('');
+    if (stage.current && document.fullscreenElement === stage.current) void document.exitFullscreen();
+  }
+  function goToCatalog() {
+    returnToModes();
+    if (requestedGame) setSearch(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('game');
+      return next;
+    });
+  }
+  function rebind(binding) {
+    setControls(previous => ({...previous, binding}));
+    setSettings(previous => ({...previous, controls: {...previous.controls, [controls.game]: binding}})); setSaved(false);
+  }
+  async function fullscreen() {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await stage.current?.requestFullscreen?.();
+  }
+  function touchInput(action, down) {
+    const player = frame.current;
+    if (!player?.contentWindow) return;
+    if (down && document.activeElement !== player) player.contentWindow.focus();
+    player.contentWindow.postMessage({type: 'arcade-touch', action, down}, frameOrigin);
+  }
+  const installer = bundle?.can_install && <label className="arcade-install">Install game package
+    <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
+    {installing && <span role="status">Installing…</span>}</label>;
+  const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
+  const showPad = touch && touchAvailable && inputReady && !finished;
+  const recentBest = runs.reduce((best, run) => {
+    const elapsed = run.metrics?.elapsed_ms;
+    return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
+      ? Math.min(best ?? Infinity, elapsed) : best;
+  }, null);
+  const runHistory = <section className="arcade-runs" aria-labelledby="arcade-runs-title">
+            <div className="arcade-runs-head"><h2 id="arcade-runs-title">Recent runs</h2>
+              <button onClick={() => request(historyPath).then(setRuns).catch(err => setError(err.message))}>Refresh runs</button></div>
+            {!runs.length ? <p>No runs yet.</p> : <ol>{runs.map(run => <li key={run.id}>
+              <span>{SUMMARIES[run.game || game] ? SUMMARIES[run.game || game](run) : 'Recorded'}</span>
+              <time dateTime={new Date(run.started_at * 1000).toISOString()}>{new Date(run.started_at * 1000).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</time>
+            </li>)}</ol>}
+          </section>;
+  return <main className="arcade" data-game={game} data-portal={!launch || undefined}>
+    <header className="arcade-bar">
+      <a className="arcade-home" href="/">Cozy Commons</a>
+      <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}>Cozy Arcade</Link></h1>
+      {launch && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
+      {!shell && !unranked && session && settings && <button ref={panelButton} className="arcade-panel-toggle" aria-expanded={panel} aria-controls="arcade-settings" onClick={() => setPanel(open => !open)}>Settings</button>}
+      {session ? <a className="arcade-account" href="/account">
+        {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
+        Your profile
+      </a> : guest && supabase && <a className="arcade-account" href="/account">Sign in</a>}
+    </header>
+    {error && <p className="arcade-error" role="alert">{error}</p>}
+    {session === undefined || (guest ? !bundle && !error : !settings && !error) ?
+      <p className="arcade-loading" role="status">Opening Arcade…</p> :
+      (guest || settings) && <>
+        {!launch ? <><ModeLobby games={modes} featured={featured} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}>
+          {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
+          {bundle && !bundle.installed && installer}
+          <button className="arcade-play" onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play'}</button>
+          {battlePractice && <div className="arcade-opponent">
+            <label>Opponent <select value={opponent} disabled={launching} onChange={e => setOpponent(e.target.value)}>
+              {Object.entries(OPPONENTS).map(([id, rival]) => <option key={id} value={id}>{rival.name}</option>)}
+            </select></label>
+            <p className="arcade-note">{OPPONENTS[opponent].description} Unranked.</p>
+          </div>}
+          {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
+          {touch && !standalone && !document.fullscreenEnabled &&
+            <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
+        </ModeLobby>{!ephemeral && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={touch && touchAvailable || undefined}>
+        <div className="arcade-stage" ref={stage} data-touch={touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}>
+          <div className="arcade-board">
+            <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
+            {practice && inputReady && !coachStarted && !finished &&
+              <button className="arcade-practice-start" onClick={() => {
+                frame.current?.contentWindow?.focus();
+                frame.current?.contentWindow?.postMessage({type: 'arcade-practice-start'}, frameOrigin);
+              }}>Start round</button>}
+            {!shell && finished && <section className="arcade-finish" aria-label="Run finished">
+              <div>
+                <h2>Run finished</h2>
+                {ephemeral && <p>{unranked ? "Practice runs aren’t saved." : "Guest runs aren’t saved."}</p>}
+                <button ref={replay} className="arcade-play" onClick={play} disabled={launching}>{launching ? 'Starting…' : 'Play again'}</button>
+              </div>
+            </section>}
+          </div>
+          <button className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
+            onClick={() => void document.exitFullscreen()}>Exit fullscreen</button>
+          {showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} haptics={haptics}/>}
+          {shell && touchAvailable && <div className="arcade-shell-pad-toggle">
+            <button type="button" aria-expanded={touch} onMouseDown={event => event.preventDefault()}
+              onClick={() => setTouch(value => !value)}>{touch ? 'Hide buttons' : 'Show buttons'}</button>
+          </div>}
+        </div>
+        <aside className="arcade-side">
+          {shell ? <div className="arcade-mode"><h2>Blocks and Friends</h2><p>Settings, Retry and Change mode are in the game.</p></div> :
+          current && <div className="arcade-mode"><h2>{current.title}</h2>{TAGLINES[current.id] && <p>{TAGLINES[current.id]}</p>}</div>}
+          <div className="arcade-actions">
+            {!shell && !finished && <button onClick={play} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
+            {/* Keep pointer interaction here from stealing the movie's keyboard focus. */}
+            {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
+          </div>
+          {touchAvailable && (!shell || (touch && navigator.vibrate)) && <div className="arcade-actions">
+            {!shell && <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>}
+            {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
+          </div>}
+          {battlePractice ? <section className="arcade-runs" aria-label="Practice opponent">
+            <h3>{OPPONENTS[opponent].name}</h3>
+            <p>{coachUnavailable ? 'The built-in opponent will take over.' : OPPONENTS[opponent].description}</p>
+            <p className="arcade-note">{opponentActive ? 'In play' : 'Close the game’s Help screen, then select Start.'}</p>
+          </section> : practice ? <section className="arcade-runs" aria-label="Practice coach">
+            <h3>Coach</h3>
+            <div className="arcade-actions arcade-focus" role="group" aria-label="Coach focus">
+              {Object.entries(PRACTICE_FOCUSES).map(([id, label]) =>
+                <button key={id} aria-pressed={coachFocus === id} onMouseDown={event => event.preventDefault()}
+                  onClick={() => chooseFocus(id)}>{label}</button>)}
+            </div>
+            {coachHint?.danger && <p>Stack is high. Survival first: clear lines.</p>}
+            {coachUnavailable ? <p>Hints are unavailable in this browser.</p> : coachHint ?
+              <p>{coachHint.hold ? 'Hold, then place ' : 'Place '}{coachHint.piece} on ghost 1. {coachHint.reason}</p> :
+              <p>Ghosts mark the coach’s suggested placements.</p>}
+          </section> : guest ? <p className="arcade-note">Guest mode · runs aren’t saved</p> : runHistory}
+        </aside>
+        </div>}
+        {!shell && !unranked && session && settings && panel && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
+          <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
+          <section className="arcade-settings" aria-label="Handling">
+            {!shellSelection && <>
+              <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
+              <label>ARR <select value={settings.arr_ms} onChange={e => update('arr_ms', Number(e.target.value))}>{[50,35,17,7,0].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
+            </>}
+            <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>
+            <label className="arcade-check"><input type="checkbox" checked={settings.sound} onChange={e => update('sound', e.target.checked)}/>Sound</label>
+          </section>
+          {controls?.game === game && <Controls actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
+          <p className="arcade-note">{shellSelection
+            ? 'To change DAS or ARR, open Settings from the game’s pause menu.'
+            : 'Settings and controls apply to the next game.'}</p>
+          <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}</div>
+          {bundle?.installed && installer}
+        </aside>}
+      </>}
+  </main>;
+}

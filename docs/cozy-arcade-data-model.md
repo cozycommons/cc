@@ -11,7 +11,7 @@ at 94–97% CPU from unrelated work during the runs.
 
 | Table | One row per | Holds | Written by |
 | --- | --- | --- | --- |
-| `arcade_profiles` | player | handling, frame rate, sound, controls per game (`settings` jsonb), the movie's own settings XML | profile API, settings call |
+| `arcade_profiles` | player | handling, frame rate, sound, controls per game (`settings` jsonb), the movie's own settings XML, the movie's avatar tile (`avatar`, NULL until chosen) | profile API, settings call |
 | `arcade_package` | deployment | the active package digest | publish |
 | `arcade_package_versions` | published archive | digest, game summary, size, publisher | publish (insert only) |
 | `arcade_sessions` | launch | capability hash, expiry, game, pinned digest, current run | launch |
@@ -20,6 +20,14 @@ at 94–97% CPU from unrelated work during the runs.
 
 Package bytes live in the private `arcade-packages` bucket under their digest.
 Everything is service-role only; browsers never reach these tables.
+
+A Blocks shell session can play several ranked modes without replacing the
+player. Each start creates an independent run in its actual mode. The ranked
+record closes that exact run, with ownership, session and mode checked in the
+same transaction. Only the first record affects the result or standing. A
+tokenless completion notification is not a ranked record, and starts without a
+record stay incomplete. Existing single-mode launches retain their original
+flow. The shell adapter is not selected by the public launcher yet.
 
 ## What a launch cost, and what changed
 

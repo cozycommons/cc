@@ -2,7 +2,7 @@
 
 Per-user ESPN Fantasy basketball on Cozy Commons: read analytics for your
 league (standings, rosters, trends) plus automatic daily lineup setting.
-Code: `backend/espn/`. Routes: `/espn/*`. MCP: `/espn/mcp`.
+Code: `projects/commons/backend/espn/`. Routes: `/espn/*`. MCP: `/espn/mcp`.
 
 Lineup setting means slot moves only — starters, bench, IR. Roster
 add/drop and trade offers exist, but only as approval-gated two-steps
@@ -83,7 +83,7 @@ with a team in a fantasy basketball league.
 1. Install the extension (not on the Chrome Web Store — you sideload
    it): clone or download https://github.com/cozycommons/cc, open
    `chrome://extensions`, turn on **Developer mode**, choose **Load
-   unpacked**, and select the repo's `extension/espn-connector/`
+   unpacked**, and select the repo's `projects/espn-connector/`
    folder. It stays installed; to update, refresh the folder and
    reload it there.
 2. Click the extension's toolbar icon (**Cozy Commons ESPN
