@@ -363,6 +363,10 @@ the record request) is stored as `match_type` next to `elapsed_ms` from
 
 When a run ends, the server marks its successful record response with `X-Arcade-Run: finished`. The isolated frame observes that acknowledgement and notifies Commons. This avoids Ruffle’s eval-based ExternalInterface callback, which the frame CSP blocks. A finished-run overlay keeps **Play again** beside the board and focuses it for keyboard activation. Restarting preserves profile settings, creates a fresh session and player frame, and prevents duplicate launch requests. A failed restart leaves the retry action available.
 
+Keys reach the game only while its frame has keyboard focus. When the page
+itself takes focus during a run (a click on the side panel, say), a **Click to
+keep playing** notice covers the board until a click returns focus to the game.
+
 The earlier SQLite store was never configured on the deployed backend. Local
 proof databases contain synthetic runs and are not production state. The local
 classic client's accounts and recordings are untouched.

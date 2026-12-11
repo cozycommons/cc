@@ -76,6 +76,8 @@ export default function Arcade() {
   const frame = useRef(null);
   const stage = useRef(null);
   const [inputReady, setInputReady] = useState(false);
+  // The page, not the game, has keyboard focus: keys would be lost while the run goes on.
+  const [away, setAway] = useState(false);
   const [touch, setTouch] = useState(() => window.matchMedia?.('(pointer: coarse)').matches ?? navigator.maxTouchPoints > 0);
   const [haptics, setHaptics] = useState(false);
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
@@ -249,6 +251,22 @@ export default function Arcade() {
   }, [requestedGame]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   useEffect(() => {
+    if (!inputReady) {setAway(false); return;}
+    frame.current?.contentWindow?.focus();
+    let timer;
+    // Focus moves into the frame after the page's blur, so read it once the move settles.
+    const check = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setAway(document.hasFocus() && document.activeElement !== frame.current));
+    };
+    addEventListener('focus', check); addEventListener('blur', check); document.addEventListener('focusin', check);
+    return () => {
+      clearTimeout(timer);
+      removeEventListener('focus', check); removeEventListener('blur', check); document.removeEventListener('focusin', check);
+    };
+  }, [inputReady, launch]);
+  function refocus() {frame.current?.contentWindow?.focus(); frame.current?.focus(); setAway(false);}
+  useEffect(() => {
     if (!panel) return;
     panelClose.current?.focus();
     // Controls marks an Escape it uses to cancel a binding.
@@ -387,8 +405,10 @@ export default function Arcade() {
         <div className="arcade-stage" ref={stage} data-touch={touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}>
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
+            {away && !finished && <button className="arcade-refocus" onClick={refocus}>
+              Click to keep playing<small>The game lost keyboard focus.</small></button>}
             {practice && inputReady && !coachStarted && !finished &&
-              <button className="arcade-practice-start" onClick={() => {
+              <button className="arcade-practice-start" onMouseDown={event => event.preventDefault()} onClick={() => {
                 frame.current?.contentWindow?.focus();
                 frame.current?.contentWindow?.postMessage({type: 'arcade-practice-start'}, frameOrigin);
               }}>Start round</button>}
@@ -446,12 +466,12 @@ export default function Arcade() {
               <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
               <label>ARR <select value={settings.arr_ms} onChange={e => update('arr_ms', Number(e.target.value))}>{[50,35,17,7,0].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
             </>}
-            <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>
+            {!shellSelection && <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>}
             <label className="arcade-check"><input type="checkbox" checked={settings.sound} onChange={e => update('sound', e.target.checked)}/>Sound</label>
           </section>
           {controls?.game === game && <Controls actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
           <p className="arcade-note">{shellSelection
-            ? 'To change DAS or ARR, open Settings from the game’s pause menu.'
+            ? 'DAS, ARR and frame rate are set in the game’s own Settings, from its pause menu.'
             : 'Settings and controls apply to the next game.'}</p>
           <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}</div>
           {bundle?.installed && installer}

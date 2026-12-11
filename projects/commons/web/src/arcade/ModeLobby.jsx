@@ -104,12 +104,15 @@ export default function ModeLobby({games, featured, detail, guest, photo, canSig
             </div>}
           </div>
         </section>
-        {detail && sprint && <section className="portal-panel" aria-labelledby="portal-controls">
+        {detail && <section className="portal-panel" aria-labelledby="portal-controls">
           <h2 id="portal-controls">Controls</h2>
           <div className="portal-panel-body">
             <dl className="portal-keys">
               <dt>Move</dt><dd>← / →</dd>
+              <dt>Soft drop</dt><dd>↓</dd>
               <dt>Hard drop</dt><dd>Space</dd>
+              <dt>Rotate</dt><dd>X / Z</dd>
+              <dt>Hold</dt><dd>C</dd>
               <dt>Pause</dt><dd>Esc / P</dd>
             </dl>
             <p>Default keys. On a phone, use the buttons below the board.</p>
