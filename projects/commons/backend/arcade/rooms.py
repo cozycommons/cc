@@ -371,7 +371,7 @@ class RoomHub:
         # One error for a missing room and a wrong invite, so room ids reveal nothing.
         if not room or not isinstance(invite, str) or not hmac.compare_digest(invite.encode(), room.invite.encode()):
             raise RoomError("not_found")
-        existing = next((m for m in room.members.values() if m.session_id == conn.session["id"]), None)
+        existing = self._seat_for(room, conn.session)
         if conn.member and conn.member is not existing:
             raise RoomError("already_in_room")
         if existing:
@@ -381,6 +381,22 @@ class RoomHub:
             raise RoomError("room_full")
         self._check_user_rooms(conn.session["user_id"])
         self._admit(conn, room, op)
+
+    @staticmethod
+    def _seat_for(room: Room, session: dict) -> Member | None:
+        """The seat this launch, or this player from a reopened page, already holds.
+
+        A reload or a new tab is a new launch session, so a seat is also the user's:
+        first one whose socket dropped (held for the grace period), then, in a full
+        room, one still open, whose older socket was not yet seen to close."""
+        members = list(room.members.values())
+        mine = [m for m in members if m.user_id == session["user_id"]]
+        seat = (next((m for m in members if m.session_id == session["id"]), None)
+                or next((m for m in mine if m.socket is None), None)
+                or (mine[0] if mine and len(members) >= room.capacity else None))
+        if seat:
+            seat.session_id = session["id"]
+        return seat
 
     def _admit(self, conn: Connection, room: Room, op: str | None):
         member = Member(id=secrets.token_urlsafe(6), session_id=conn.session["id"],

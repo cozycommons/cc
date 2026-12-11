@@ -23,6 +23,8 @@ class Sessions:
     def __init__(self):
         self.rows = {f"token-{name}": {"id": f"launch-{name}", "user_id": f"user-{name}"}
                      for name in ("a", "b", "c", "d")}
+        # The same player from a reopened page: a new launch session, the same user.
+        self.rows["token-b2"] = {"id": "launch-b2", "user_id": "user-b"}
 
     def session(self, token):
         if token == "token-outage":
@@ -236,6 +238,40 @@ def test_reconnect_replays_unacknowledged_messages(make_client):
     assert (replay["seq"], replay["data"]) == (2, b64(b"two"))  # acknowledged seq 1 is not replayed
     assert expect(again, "room.message")["snapshot"] == "board"
     assert expect(a, "room.state")["members"][1]["connected"] is True
+
+
+def test_a_reopened_page_reclaims_the_players_seat_within_grace(make_client):
+    client = make_client(RoomHub(Limits(grace_s=5)))
+    a, b, created, joined = pair(client)
+    a.send_json({"t": "room.send", "seq": 1, "data": b64(b"att")})
+    expect(a, "ack")
+    b.close()  # the page closed before acknowledging
+    assert expect(a, "room.state")["members"][1]["connected"] is False
+
+    c = connect(client, "c")  # someone else still finds the room full
+    c.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    assert expect(c, "error")["code"] == "room_full"
+
+    reopened = connect(client, "b2")
+    reopened.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    resumed = expect(reopened, "room.joined")
+    assert resumed["you"] == joined["you"]
+    replay = expect(reopened, "room.message")
+    assert (replay["seq"], replay["data"]) == (1, b64(b"att"))
+    members = expect(a, "room.state")["members"]
+    assert [m["connected"] for m in members] == [True, True] and len(members) == 2
+
+
+def test_a_reopened_page_replaces_a_socket_not_yet_seen_closing(make_client):
+    client = make_client(RoomHub())
+    a, b, created, joined = pair(client)
+    reopened = connect(client, "b2")
+    reopened.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    assert expect(reopened, "room.joined")["you"] == joined["you"]
+    with pytest.raises(WebSocketDisconnect) as closed:
+        while True:
+            b.receive_json()
+    assert closed.value.code == 4409
 
 
 def test_newer_connection_replaces_older(make_client):
