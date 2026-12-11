@@ -10,6 +10,7 @@ import base64
 import binascii
 import hmac
 import json
+import os
 import secrets
 import time
 from collections import deque
@@ -23,6 +24,12 @@ from . import wire
 from .store import Store
 
 router = APIRouter()
+
+
+def rooms_enabled(value: str | None = None) -> bool:
+    """Live rooms are on by default on this single API process; ARCADE_ROOMS=off disables them."""
+    raw = os.environ.get("ARCADE_ROOMS", "on") if value is None else value
+    return raw.strip().lower() not in {"off", "0", "false"}
 
 
 @dataclass(frozen=True)

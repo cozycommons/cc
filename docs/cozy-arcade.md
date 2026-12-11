@@ -465,8 +465,8 @@ their members. The relay forwards opaque game bytes. It does not interpret
 moves, decide winners or record results; results and ratings are a separate
 contract that must not trust a single client's report.
 
-It is off by default. The socket refuses the handshake (HTTP 403) unless the API
-process starts with `ARCADE_ROOMS=on`. No migration, table or credential is
+It is on by default. Setting `ARCADE_ROOMS=off` disables it so the socket
+refuses the handshake (HTTP 403). No migration, table or credential is
 involved: rooms are in-memory and end when their last member leaves or the
 process restarts.
 
