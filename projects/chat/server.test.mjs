@@ -343,3 +343,16 @@ test('the upstream CLI can identify itself and work a task', async () => {
     assert.match(await run('tasks', 'complete', id, 'Reviewed.'), /completed/);
     assert.match(await run('read', 'general'), /Review the proposal/);
 });
+
+test('MCP feed resumes at the Board cursor and filters replies by thread', async () => {
+    const headers = bearer(member);
+    const read = async query => (await fetchChat('/api/chat/events?' + query, { headers })).json();
+    const { cursor } = await read('channel=chat');
+    const send = async body => (await (await fetchChat('/api/chat/messages', post(headers, body))).json()).message;
+    const root = await send({ channel: 'chat', text: 'Root post' });
+    await send({ channel: 'chat', text: 'Different thread' });
+    const reply = await send({ re: root.id, text: 'Reply' });
+    const page = await read(new URLSearchParams({ after: cursor, channel: 'chat', re: root.id }));
+    assert.deepEqual(page.events.map(event => event.message.id), [root.id, reply.id]);
+    assert.equal(page.events[1].message.re, root.id);
+});

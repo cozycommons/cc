@@ -137,6 +137,23 @@ class ToolContext:
         _request_user.set((access.token, user))
         return user
 
+    async def authorize_project(self, access, provider, tool_name=None):
+        client = self.service_client
+        user = await self.signed_in_user(access)
+        await run_in_threadpool(provider.require_access, client, user)
+        if provider.name != COMMONS:
+            states = await run_in_threadpool(projects.project_states, client, user, [provider], with_status=False)
+            state = states[provider.name]
+            if not state["enabled"]:
+                raise ToolError(
+                    f"{provider.display_name} is not enabled; call enable_project('{provider.name}')."
+                )
+            if provider.link and tool_name != provider.link.tool and not state["linked"]:
+                raise ToolError(
+                    f"Link your {provider.display_name} account first: {provider.link.instructions}"
+                )
+        return user
+
     def provider(self, name: str) -> ToolProvider | None:
         return next((provider for provider in self.providers if provider.name == name), None)
 
@@ -235,20 +252,7 @@ class ProjectAccessMiddleware(Middleware):
         access = check_access(get_access_token(), provider, level)
         if provider.name == COMMONS and provider.can_access is None:
             return await call_next(context)
-        client = self.context.service_client
-        user = await self.context.signed_in_user(access)
-        await run_in_threadpool(provider.require_access, client, user)
-        if provider.name != COMMONS:
-            states = await run_in_threadpool(projects.project_states, client, user, [provider], with_status=False)
-            state = states[provider.name]
-            if not state["enabled"]:
-                raise ToolError(
-                    f"{provider.display_name} is not enabled; call enable_project('{provider.name}')."
-                )
-            if provider.link and context.message.name != provider.link.tool and not state["linked"]:
-                raise ToolError(
-                    f"Link your {provider.display_name} account first: {provider.link.instructions}"
-                )
+        await self.context.authorize_project(access, provider, context.message.name)
         return await call_next(context)
 
 
@@ -756,6 +760,16 @@ def create_agent_app(
     # stream. Unauthenticated GET still gets the 401 metadata challenge clients
     # use for discovery; authenticated GET gets 405 instead of an open stream.
     transport = next(route for route in app.routes if isinstance(route, Route) and route.path == MCP_PATH)
+    if any(provider.name == "chat" for provider in providers):
+        from .chat_events import ChatEvents
+
+        values = os.environ if environment is None else environment
+        events = ChatEvents(
+            transport.endpoint.app, ToolContext(service_client, providers), oauth,
+            values.get("CHAT_MCP_WEBHOOK_URLS", ""),
+        )
+        transport.endpoint.app = events
+        app.router.lifespan_context = events.lifespan(app.router.lifespan_context)
     app.router.routes.append(Route(
         MCP_PATH,
         endpoint=RequireAuthMiddleware(
