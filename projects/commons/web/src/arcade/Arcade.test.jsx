@@ -1,5 +1,5 @@
 import React from 'react';
-import {render,screen,fireEvent,waitFor,cleanup,act} from '@testing-library/react';
+import {render,screen,fireEvent,waitFor,cleanup,act,within} from '@testing-library/react';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {MemoryRouter} from 'react-router-dom';
 import Arcade from './Arcade';
@@ -83,7 +83,7 @@ it('lets a Commons admin import a package before enabling play',async()=>{
 });
 it('keeps the board in front and opens settings in a drawer that Escape closes',async()=>{
  renderArcade();
- await screen.findByText('No runs yet.');
+ await screen.findByText('No finished runs yet. Your results will show up here.');
  await waitFor(()=>expect(screen.getByRole('button',{name:'Play'})).toBeEnabled());
  const toggle=await screen.findByRole('button',{name:'Settings'});
  expect(screen.getByRole('button',{name:'Play'})).toBeEnabled();
@@ -188,7 +188,7 @@ it('picks a game from the catalog and launches that game with its own controls a
  renderArcade();
  fireEvent.click(await screen.findByRole('link',{name:'Battle'}));
  expect(screen.getByRole('link',{name:'Battle'})).toHaveAttribute('aria-current','page');
- await screen.findByText(/Won · 3 KOs · rank 2/);
+ await screen.findByText('3 KOs · Rank 2');
  expect(fetch.mock.calls.some(([url])=>url.endsWith('/controls?game=battle'))).toBe(true);
  fireEvent.click(screen.getByRole('button',{name:'Play'}));
  await waitFor(()=>expect(screen.getByTitle('Battle game')).toBeInTheDocument());
@@ -201,10 +201,15 @@ it('shows a Battle run’s match type, and none for an older record',async()=>{
  const base=fetch.getMockImplementation();
  fetch.mockImplementation(async(url,options={})=>url.split('?')[0].endsWith('/runs')?{ok:true,json:async()=>[
   {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing'}},
+  {id:'r3',game:'battle',started_at:1.5,complete:true,metrics:{tied:true,kos:0,match_type:'timed'}},
   {id:'r2',game:'battle',started_at:1,complete:true,metrics:{won:false,kos:1}}]}:base(url,options));
  renderArcade('/arcade?game=battle');
- await screen.findByText(/^Last one standing · Won · 2 KOs/);
- expect(screen.getByText(/^Lost · 1 KOs/)).toBeInTheDocument();
+ await screen.findByText('Last one standing · 2 KOs');
+ expect(screen.getByText('Won')).toBeInTheDocument();
+ expect(screen.getByText('1 KO')).toBeInTheDocument();
+ expect(screen.getByText('Lost')).toBeInTheDocument();
+ expect(screen.getByText('Timed · 0 KOs')).toBeInTheDocument();
+ expect(screen.getByText('Tied')).toBeInTheDocument();
 });
 
 it('shows the shell’s handling in Settings from the game’s own values',async()=>{
@@ -306,7 +311,7 @@ it('plays and replays as a guest without fetching or writing account data',async
  await act(async()=>window.dispatchEvent(new MessageEvent('message',{
   source:frame.contentWindow,origin:'http://localhost:8000',data:{type:'arcade-result'}
  })));
- expect(screen.queryByRole('heading',{name:'Recent runs'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Your runs'})).toBeNull();
  expect(screen.queryByRole('button',{name:'Settings',exact:true})).toBeNull();
  fireEvent.click(await screen.findByRole('button',{name:'Play again'}));
  await waitFor(()=>expect(screen.getByTitle('Battle game')).not.toBe(frame));
@@ -355,7 +360,7 @@ it('uses unscored Practice for a signed-in player and discards a late hint', asy
  expect(screen.getByRole('button',{name:'Dig out',exact:true})).toHaveAttribute('aria-pressed','true');
  expect(localStorage.getItem('arcade.practice.focus')).toBe('downstack');
  localStorage.removeItem('arcade.practice.focus');
- expect(screen.queryByRole('heading',{name:'Recent runs'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Your runs'})).toBeNull();
  expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url)).toEqual([
   'http://localhost:8000/arcade/guest/sessions',
  ]);
@@ -459,4 +464,35 @@ it('opens a shareable Sprint page without auto-starting and filters recent best 
  expect(screen.getByRole('link', {name: 'Sprint'})).toHaveAttribute('aria-current', 'page');
  expect(await screen.findByText('48.10 s')).toBeInTheDocument();
  expect(fetch.mock.calls.some(([url]) => url.endsWith('/sessions'))).toBe(false);
+});
+
+it('keeps runs out of the way while playing and shows finished runs in a drawer', async () => {
+ shared.bundle = {installed: true, can_install: false, games: [{id: 'sprint', title: 'Sprint', shell: true}]};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'shell-2', game: 'blocks-shell', title: 'Blocks and Friends'})}
+  : url.split('?')[0].endsWith('/runs') ? {ok: true, json: async () => [
+      {id: 'open', game: 'sprint', started_at: 3, complete: false, metrics: {}},
+      {id: 'fast', game: 'sprint', started_at: 2, complete: true, metrics: {lines: 40, elapsed_ms: 73150}},
+      {id: 'won', game: 'battle', started_at: 1, complete: true, metrics: {won: true, kos: 2, rank: 3}},
+    ]}
+  : base(url, options));
+ renderArcade();
+ expect(await screen.findByRole('list', {name: 'Personal bests'})).toBeInTheDocument();
+ expect(screen.queryByText('Started')).toBeNull();
+ const play = await screen.findByRole('button', {name: 'Play'});
+ await waitFor(() => expect(play).toBeEnabled());
+ fireEvent.click(play);
+ await screen.findByTitle('Blocks and Friends game');
+ expect(screen.queryByText('2 KOs · Rank 3')).toBeNull();
+ const toggle = screen.getByRole('button', {name: 'Your runs'});
+ fireEvent.click(toggle);
+ const drawer = screen.getByRole('complementary', {name: 'Your runs'});
+ expect(within(drawer).getAllByText('1:13.15')).toHaveLength(2);
+ expect(within(drawer).getByText('Best')).toBeInTheDocument();
+ expect(within(drawer).getByText('2 KOs · Rank 3')).toBeInTheDocument();
+ expect(within(drawer).getAllByRole('listitem').filter(item => item.closest('.run-list'))).toHaveLength(2);
+ fireEvent.keyDown(window, {key: 'Escape'});
+ expect(screen.queryByRole('complementary', {name: 'Your runs'})).toBeNull();
+ expect(toggle).toHaveFocus();
 });

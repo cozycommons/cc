@@ -57,10 +57,27 @@
 .arcade-runs h2{color:var(--muted);font-size:.72rem;font-weight:800;letter-spacing:.18em;text-transform:uppercase}
 .arcade .arcade-runs-head button{padding:4px 10px;font-size:.78rem}
 .arcade-runs>p{margin:12px 0 0;color:var(--muted);font-size:.9rem}
-.arcade-runs ol{max-height:52vh;margin:10px 0 0;padding:0;overflow:auto;list-style:none}
-.arcade-runs li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;border-top:1px solid;border-top-color:var(--line);font-size:.9rem;font-variant-numeric:tabular-nums}
-.arcade-runs li:first-child{border-top:0}
-.arcade-runs time{flex:none;color:var(--muted);font-size:.78rem}
+.arcade-runs{--chip:var(--accent)}
+.arcade-runs [data-mode=sprint]{--chip:#6cf2cf}
+.arcade-runs [data-mode=marathon]{--chip:#ffcf76}
+.arcade-runs [data-mode=battle]{--chip:#ff939d}
+.run-bests{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin:12px 0 0;padding:0;list-style:none}
+.run-bests li{display:grid;gap:2px;padding:10px 12px;border-radius:9px;border:1px solid color-mix(in oklab,var(--chip) 55%,var(--line));
+  background:linear-gradient(color-mix(in oklab,var(--chip) 22%,var(--raised)),var(--raised));box-shadow:inset 0 1px #ffffff1f}
+.run-bests strong{font-size:1.35rem;font-weight:900;font-variant-numeric:tabular-nums;line-height:1.1}
+.run-label{color:var(--muted);font-size:.74rem}
+.run-mode{justify-self:start;padding:2px 7px;border-radius:999px;background:var(--chip);color:#1b1730;
+  font-size:.64rem;font-weight:900;letter-spacing:.1em;text-transform:uppercase}
+.run-list{display:grid;gap:6px;max-height:52vh;margin:12px 0 0;padding:0;overflow:auto;list-style:none}
+.run-list li{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"mode value time" "mode detail record";
+  align-items:center;column-gap:10px;padding:8px 10px;border-radius:8px;background:var(--raised);border-left:4px solid var(--chip)}
+.run-list .run-mode{grid-area:mode;align-self:center;min-width:64px;text-align:center}
+.run-list strong{grid-area:value;font-size:1.05rem;font-weight:850;font-variant-numeric:tabular-nums}
+.run-detail{grid-area:detail;color:var(--muted);font-size:.78rem}
+.run-list time{grid-area:time;justify-self:end;color:var(--muted);font-size:.74rem}
+.run-record{grid-area:record;justify-self:end;padding:1px 7px;border-radius:999px;background:#ffd777;color:#211937;font-size:.66rem;font-weight:900;letter-spacing:.08em;text-transform:uppercase}
+.arcade-runs-drawer .arcade-runs{padding:0;background:none;border:0}
+.arcade-runs-drawer .run-list{max-height:none}
 
 .arcade-drawer{position:fixed;z-index:20;inset:0 0 0 auto;width:min(460px,100vw);display:flex;flex-direction:column;gap:20px;padding:20px 22px;overflow:auto;background:#0e1320;border-left:1px solid var(--line);box-shadow:-24px 0 70px #000b}
 .arcade-drawer-head{display:flex;align-items:center;justify-content:space-between}
@@ -306,8 +323,17 @@
 .portal-card-link{display:block;min-height:22px;margin-top:5px;font-size:.73rem;text-decoration:underline}
 .arcade[data-portal] .arcade-lobby-history{padding-top:0}
 .arcade[data-portal] .arcade-lobby-history .arcade-runs{color:#183b5a;background:#f5fafc;border-color:#a4bdcc;border-radius:5px}
-.arcade[data-portal] .arcade-lobby-history :is(h2,p,time){color:#29475b}
-.arcade[data-portal] .arcade-lobby-history li{border-color:#d1e1ea}
+.arcade[data-portal] .arcade-lobby-history .arcade-runs h2{margin:-16px -18px 0;padding:7px 12px;border-bottom:1px solid #8ab2d0;
+  background:linear-gradient(#f7fbff,#cae4f8);color:#183b5a;font:800 1rem/1.2 "Trebuchet MS",Verdana,sans-serif;letter-spacing:0;text-transform:none}
+.arcade[data-portal] .arcade-lobby-history :is(p,time,.run-label,.run-detail){color:#29475b}
+.arcade[data-portal] .arcade-lobby-history [data-mode=sprint]{--chip:#3272a3;--tint:#e2f5ff}
+.arcade[data-portal] .arcade-lobby-history [data-mode=marathon]{--chip:#568a2e;--tint:#e6f8b1}
+.arcade[data-portal] .arcade-lobby-history [data-mode=battle]{--chip:#96620d;--tint:#fff0b6}
+.arcade[data-portal] .arcade-lobby-history .run-mode{color:#fff}
+.arcade[data-portal] .arcade-lobby-history .run-bests li{border:2px solid var(--chip);border-radius:8px;color:#182f44;
+  background:linear-gradient(#fff9 0%,#fff2 19%,transparent 20%),linear-gradient(#fff,var(--tint));box-shadow:inset 0 1px 1px #fff,0 1px 2px #1f4e7229}
+.arcade[data-portal] .arcade-lobby-history .run-bests strong{font-family:"Trebuchet MS",Verdana,sans-serif;text-shadow:0 1px #fff}
+.arcade[data-portal] .arcade-lobby-history .run-list li{color:#182f44;background:#fff;border:1px solid #d1e1ea;border-left:4px solid var(--chip)}
 
 @media(max-width:655px){
   .arcade[data-portal] .arcade-bar{padding:8px 10px}
