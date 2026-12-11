@@ -51,6 +51,8 @@ export default function Arcade() {
   const [launching, setLaunching] = useState(false);
   const [search, setSearch] = useSearchParams();
   const requestedGame = search.get('game');
+  // A challenge link's join code (the frame builds the link as ?game=...&room={code}).
+  const joinRoom = search.get('room');
   const modes = bundle?.games?.length ? bundle.games : bundle?.installed ? [{id: 'sprint', title: 'Sprint'}] : [];
   const featured = modes.find(entry => entry.id === 'sprint') || modes[0];
   const detail = modes.find(entry => entry.id === requestedGame);
@@ -276,8 +278,15 @@ export default function Arcade() {
         if (!stillHere()) return;
         setSettings(profile);
       }
-      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', {game});
+      const room = !ephemeral && /^[\w-]{1,64}\.[\w-]{1,64}$/.test(joinRoom || '') ? joinRoom : null;
+      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', room ? {game, room} : {game});
       if (!stillHere()) return;
+      // The code is used once: Play again starts without it.
+      if (joinRoom) setSearch(previous => {
+        const kept = new URLSearchParams(previous);
+        kept.delete('room');
+        return kept;
+      }, {replace: true});
       setCoachHint(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
       setInputReady(false); setLaunch(next); setFinished(false);
     } catch (err) {if (stillHere()) setError(err.message);}
