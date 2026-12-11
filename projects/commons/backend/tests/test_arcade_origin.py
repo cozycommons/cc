@@ -59,7 +59,7 @@ def test_player_host_serves_only_player_routes_without_credentials():
 
 def test_api_host_no_longer_serves_the_player_frame():
     client = TestClient(app_with(PLAYER), base_url="https://api.example.test")
-    for path in ["/arcade/frame", "/arcade/frame.js", "/arcade/assets/probe", "/arcade/player/ruffle.js", "/arcade/compat/api"]:
+    for path in ["/arcade/frame", "/arcade/frame.js", "/arcade/assets/probe", "/arcade/player/ruffle.js", "/arcade/compat/api", "/arcade/compat/state"]:
         assert client.get(path).status_code == 404, path
     response = client.get("/arcade/profile-probe", headers={"cookie": "commons=secret"})
     assert response.status_code == 200

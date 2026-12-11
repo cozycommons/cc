@@ -55,6 +55,23 @@ class Store:
             changes["legacy_settings"] = legacy_settings
         self.client.table("arcade_profiles").update(changes).eq("user_id", user_id).execute()
 
+    def player_state(self, user_id: str) -> dict:
+        self.profile(user_id)
+        rows = (self.client.table("arcade_profiles").select("player_state,state_updated_at")
+                .eq("user_id", user_id).limit(1).execute().data)
+        row = rows[0] if rows else {}
+        doc = row.get("player_state")
+        return {"state": doc if isinstance(doc, dict) and doc else None,
+                "updated_at": int(row.get("state_updated_at") or 0)}
+
+    def save_player_state(self, user_id: str, player_state: dict, updated_at: int) -> int:
+        self.profile(user_id)
+        stamp = max(0, int(updated_at))
+        (self.client.table("arcade_profiles")
+         .update({"player_state": player_state, "state_updated_at": stamp})
+         .eq("user_id", user_id).execute())
+        return stamp
+
     def launch(self, user_id: str, game: str = "sprint", package_digest: str | None = None) -> dict:
         """A six-hour capability for one game, pinned to the package version it launched with."""
         token = secrets.token_urlsafe(32)

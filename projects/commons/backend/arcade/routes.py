@@ -1,14 +1,17 @@
 """Commons profile APIs plus an isolated legacy movie protocol."""
+import hashlib
+import json
 import mimetypes
 import os
 import tarfile
+import time
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -196,7 +199,8 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
     if mode := shell_mode(bundle, game_id):
         profile = state.profile(str(user.id))
         session = state.launch(str(user.id), wire.SHELL, bundle.digest)
-        return with_rooms(request, shell_payload(bundle, mode, session, profile), state, str(user.id), profile, choice)
+        return with_rooms(request, {**shell_payload(bundle, mode, session, profile), "state_sync": True},
+                          state, str(user.id), profile, choice)
     if game_id in {wire.SHELL, SHELL_PRACTICE}:
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
@@ -206,7 +210,8 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
         raise HTTPException(409, "Install the timing-corrected game package for this frame rate")
     trusted, origin = playback(bundle)
     session = state.launch(str(user.id), game_id, bundle.digest)
-    return with_rooms(request, launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin),
+    return with_rooms(request, {**launch_payload(bundle, game_id, game, frame_rate, session, profile, trusted, origin),
+                                "state_sync": True},
                       state, str(user.id), profile, choice)
 
 
@@ -324,6 +329,10 @@ def pinned_asset(key: str, bundle=Depends(pinned)):
 async def pinned_game_api(request: Request, state=Depends(store), bundle=Depends(pinned)):
     return await game_api(request, state, bundle)
 
+@router.post("/v/{digest}/compat/state")
+async def pinned_game_state(request: Request, state=Depends(store), bundle=Depends(pinned)):
+    return await game_state(request, state, bundle)
+
 # Unversioned routes serve the active version for frames launched before versioning.
 @router.get("/player/{name}")
 def player_file(name: str, request: Request, bundle=Depends(package)):
@@ -332,6 +341,58 @@ def player_file(name: str, request: Request, bundle=Depends(package)):
 @router.get("/assets/{key:path}")
 def asset(key: str, bundle=Depends(package)):
     return serve_asset(bundle, key, {})
+
+MAX_PLAYER_STATE = 128 * 1024
+
+@router.post("/compat/state")
+async def game_state(request: Request, state=Depends(store), bundle=Depends(package)):
+    # Bound before buffering. Bodies carry per-launch game capabilities and are never logged.
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_PLAYER_STATE:
+            raise HTTPException(413, "Player state exceeds size limit")
+    return await run_in_threadpool(player_state_reply, bytes(body), state, bundle)
+
+def player_state_reply(body: bytes, state: Store, bundle: Package) -> Response:
+    key = bundle.manifest["wire_key"].encode()
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "Invalid state request") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Invalid state request")
+    carried = payload.get("sessionId")
+    if not isinstance(carried, str) or not carried:
+        raise HTTPException(401, "Missing game session")
+    try:
+        token = wire.decrypt(carried, key)
+    except (ValueError, UnicodeError):
+        token = carried
+    if token.startswith(guest.PREFIX):
+        raise HTTPException(403, "Guest sessions do not sync player state")
+    session = state.session(token)
+    if not session:
+        raise HTTPException(401, "Game session expired")
+    if session.get("package_digest") and session["package_digest"] != getattr(bundle, "digest", None):
+        raise HTTPException(409, "Game session belongs to another package version")
+    user_id = session["user_id"]
+    owner = hashlib.sha256(f"blocks-state-owner:{user_id}".encode()).hexdigest()[:32]
+    headers = {"Cache-Control": "no-store"}
+    op = payload.get("op")
+    if op == "get":
+        saved = state.player_state(user_id)
+        return JSONResponse({"state": saved["state"], "owner": owner, "updatedAt": saved["updated_at"]},
+                            headers=headers)
+    if op == "put":
+        doc = payload.get("state")
+        if not isinstance(doc, dict) or doc.get("v") != 1:
+            raise HTTPException(400, "Invalid player state payload")
+        updated_at = doc.get("updatedAt")
+        stamp = int(updated_at) if isinstance(updated_at, (int, float)) and updated_at >= 0 else int(time.time() * 1000)
+        saved_at = state.save_player_state(user_id, doc, stamp)
+        return JSONResponse({"ok": True, "owner": owner, "updatedAt": saved_at}, headers=headers)
+    raise HTTPException(400, "Unknown state operation")
 
 @router.post("/compat/api")
 async def game_api(request: Request, state=Depends(store), bundle=Depends(package)):
