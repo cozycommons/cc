@@ -256,7 +256,7 @@ def repayment_args(db, **overrides):
 
 
 EXPECTED_PROJECTS = {
-    'arcade', 'trips', 'floor-planner', 'workout', 'dice',
+    'arcade', 'trips', 'floor-planner', 'workout', 'vital', 'dice',
     'beli', 'resy', 'partiful', 'espn', 'fantasy', 'crowdset', 'design',
 }
 
@@ -285,6 +285,11 @@ async def test_whoami_and_extensible_registry_without_feature_scopes(tools):
     assert projects['partiful']['next_step'] == "Call enable_project('partiful') to add its 1 tool."
     assert projects['espn']['on_connector'] is True and projects['espn']['linked'] is False
     assert projects['espn']['next_step'] == "Call enable_project('espn') to add its 5 tools."
+    assert projects['vital']['on_connector'] is True
+    assert projects['vital']['next_step'] == "Call enable_project('vital') to add its 2 tools."
+    assert {t['name']: t['access'] for t in projects['vital']['tools']} == {
+        'vital_now': 'read', 'vital_week': 'read',
+    }
     # Every project with a separate MCP endpoint is now on the connector.
     assert not [p for p in projects.values() if not p['on_connector'] and 'api_token' in p['next_step']]
 
@@ -497,7 +502,7 @@ async def test_sdk_streamable_http_all_tools_with_proxy_token_and_synthetic_stor
                 async def listed():
                     return {tool.name for tool in (await session.list_tools()).tools}
 
-                commons = {'whoami', 'list_projects', 'enable_project', 'disable_project'}
+                commons = {'whoami', 'list_projects', 'enable_project', 'disable_project', 'render_view'}
                 trips = {'get_trip_overview', 'add_expense', 'record_repayment'}
                 plans = {'list_floor_plans', 'get_floor_plan', 'describe_floor_plan_schema', 'edit_floor_plan'}
                 # Stateless HTTP: filtering runs per request, defaults enable Trips only.

@@ -7,11 +7,13 @@
   "preview_urls": false,
   "routes": [
     { "pattern": "workout.cozycommons.dev/*", "zone_name": "cozycommons.dev" },
-    { "pattern": "ping.cozycommons.dev", "custom_domain": true }
+    { "pattern": "ping.cozycommons.dev", "custom_domain": true },
+    { "pattern": "vital.cozycommons.dev", "custom_domain": true }
   ],
   "services": [
     { "binding": "WORKOUT", "service": "workout" },
-    { "binding": "PING", "service": "ping" }
+    { "binding": "PING", "service": "ping" },
+    { "binding": "VITAL", "service": "vital" }
   ],
   "vars": {
     "APPS_MANAGER_URL": "https://apps.cozycommons.dev",

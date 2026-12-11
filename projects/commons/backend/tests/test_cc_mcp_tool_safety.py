@@ -121,6 +121,10 @@ def chat_foreign(_db, monkeypatch):
 
 
 FIXTURES = {
+    'vital': Fixture(
+        args=lambda db: {'vital_now': {}, 'vital_week': {}},
+        no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),
+    ),
     'workout': Fixture(
         args=lambda db: {
             'workout_overview': {},
@@ -164,9 +168,13 @@ FIXTURES = {
     ),
     COMMONS: Fixture(
         args=lambda db: {'whoami': {}, 'list_projects': {}, 'enable_project': {'project_id': 'trips'},
-                         'disable_project': {'project_id': 'trips'}},
-        no_resource={name: 'acts only on the signed-in user' for name in
-                     ('whoami', 'list_projects', 'enable_project', 'disable_project')}),
+                         'disable_project': {'project_id': 'trips'},
+                         'render_view': {'spec': {'root': 'r', 'elements': {'r': {'type': 'Divider', 'props': {}}}}}},
+        no_resource={
+            **dict.fromkeys(('whoami', 'list_projects', 'enable_project', 'disable_project'),
+                            'acts only on the signed-in user'),
+            'render_view': 'renders only the data supplied in the call',
+        }),
     'arcade': Fixture(
         args=lambda db: {'arcade_versions': {}, 'arcade_begin_upload': {},
                          'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
@@ -226,7 +234,16 @@ PROJECTS = [provider for provider in PROVIDERS if provider.name != COMMONS]
 def server(monkeypatch):
     db = Database()
     db.user.email_confirmed_at = '2026-01-01T00:00:00Z'
-    monkeypatch.setenv('CHAT_MEMBER_EMAILS', db.user.email)
+    monkeypatch.setenv('CHAT_MEMBER_EMAILS', '')
+    original_rpc = db.rpc
+
+    def rpc(name, args):
+        if name == 'commons_check_project_access':
+            assert args == {'p_project': 'chat', 'p_user_id': db.user.id}
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data='member'))
+        return original_rpc(name, args)
+
+    monkeypatch.setattr(db, 'rpc', rpc)
     beli_fakes.install(db, monkeypatch)
     resy_fakes.install(db, monkeypatch)
     partiful_fakes.install(db, monkeypatch)

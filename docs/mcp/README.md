@@ -119,7 +119,7 @@ only: `whoami`, `list_projects`, `enable_project`, `disable_project`) need a
 valid connection and no scope. `read` tools need `commons:read`; `edit` tools
 need `commons:edit`. Clients that omit scopes at registration get both.
 
-`ProjectAccessMiddleware` (FastMCP 2.14 middleware, `projects/commons/backend/cc_mcp/server.py`)
+`ProjectAccessMiddleware` (FastMCP 3 middleware, `projects/commons/backend/cc_mcp/server.py`)
 filters `tools/list` to `commons` plus the projects enabled for the signed-in
 user, and checks every `tools/call` again: missing sign-in, then scope, then
 enablement, then any account link. Hiding a tool is not authorization; a call to
@@ -237,6 +237,19 @@ endpoint. Local browser OAuth, tool edits, refresh, and restart persistence were
 verified during development. Native Codex and Claude client setup and production
 OAuth configuration still need deployment validation. USDZ scans remain private
 to collaborators and are not exposed by the MCP tools.
+
+## Interactive views
+
+Call `render_view(spec)` with a Cozy Wabi presentation spec to display cards,
+metrics, tables, tabs, or bar charts. The tool schema lists the components and
+their props. The tool returns the spec as structured content and a plain-text
+summary for text-only clients. Views accept supplied data and provide local
+interactions such as table filtering and tab switching.
+
+MCP Apps hosts can preload `ui://commons/view-v1.html` before calling
+`render_view`. Listing or reading this resource and calling the tool all
+require `commons:read` on a current Commons connection. The iframe bundles
+its scripts and styles locally and declares empty network allowlists.
 
 ## Commons discovery and Trips
 

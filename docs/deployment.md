@@ -159,10 +159,15 @@ then deploy the frontend. Finally, put the frontend's exact origin (without a
 trailing slash) in `CORS_EXTRA_ORIGINS` and redeploy the backend.
 
 Keep automatic deployments disabled until the first manual deployment and
-smoke test succeed. When enabled, use Coolify watch paths so frontend-only
-changes do not rebuild the backend and vice versa:
+smoke test succeed. When enabled, use Coolify watch paths for each service and its build inputs:
 
-- Backend: `projects/commons/backend/**`, `.dockerignore`
+- Backend: `projects/commons/backend/**`, `.dockerignore`, and the MCP App build inputs:
+  - `projects/commons/web/mcp-view.html`, `projects/commons/web/vite.mcp-app.config.js`
+  - `projects/commons/web/package.json`, `projects/commons/web/package-lock.json`, `projects/commons/web/postcss.config.js`
+  - `projects/commons/web/src/mcp-app/**`, `projects/commons/web/src/json-render/**`
+  - `projects/commons/web/src/components/ui/**`, `projects/commons/web/src/lib/**`
+  - `projects/commons/web/src/design/commons-theme.css`, `projects/commons/web/src/design/shadcn-theme.css`
+  - `packages/design-system/cozy-wabi/**`
 - Frontend: `projects/commons/web/**`, `packages/design-system/**`
 
 ## GitHub Actions

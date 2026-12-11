@@ -1,0 +1,288 @@
+[
+  {
+    "name": "all components",
+    "valid": true,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Card", "props": {"title": "Harvest", "description": "This week"}, "children": ["stack"]},
+        "stack": {"type": "Stack", "props": {"direction": "horizontal", "gap": "md", "wrap": true}, "children": ["metric", "notice", "text", "badge", "line", "table", "tabs"]},
+        "metric": {"type": "Metric", "props": {"label": "Total", "value": "12", "detail": "Up this week", "tone": "positive"}},
+        "notice": {"type": "Callout", "props": {"title": "Update", "text": "Ready", "tone": "info"}},
+        "text": {"type": "Text", "props": {"content": "<b>Plain text</b>", "variant": "mono"}},
+        "badge": {"type": "Badge", "props": {"label": "Open", "variant": "outline"}},
+        "line": {"type": "Divider", "props": {}},
+        "table": {"type": "Table", "props": {"caption": "Orders", "columns": [{"key": "name", "label": "Name"}, {"key": "count", "label": "Count", "align": "right"}], "rows": [{"name": "Jo", "count": 12, "confirmed": true, "note": null}], "filterable": true}},
+        "tabs": {"type": "Tabs", "props": {"tabs": [{"id": "chart", "label": "Details"}], "defaultTab": "chart"}, "children": ["chart"]},
+        "chart": {"type": "BarChart", "props": {"title": "Weight", "data": [{"label": "Pears", "value": 2.5}], "valueLabel": "Amount", "unit": "kg"}}
+      }
+    }
+  },
+  {
+    "name": "exact depth",
+    "valid": true,
+    "spec": {
+      "root": "0",
+      "elements": {
+        "0": {"type": "Stack", "props": {}, "children": ["1"]},
+        "1": {"type": "Stack", "props": {}, "children": ["2"]},
+        "2": {"type": "Stack", "props": {}, "children": ["3"]},
+        "3": {"type": "Stack", "props": {}, "children": ["4"]},
+        "4": {"type": "Stack", "props": {}, "children": ["5"]},
+        "5": {"type": "Stack", "props": {}, "children": ["6"]},
+        "6": {"type": "Stack", "props": {}, "children": ["7"]},
+        "7": {"type": "Stack", "props": {}, "children": ["8"]},
+        "8": {"type": "Stack", "props": {}, "children": ["9"]},
+        "9": {"type": "Stack", "props": {}, "children": ["10"]},
+        "10": {"type": "Stack", "props": {}, "children": ["11"]},
+        "11": {"type": "Divider", "props": {}}
+      }
+    }
+  },
+  {
+    "name": "100 table rows",
+    "valid": true,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Table", "props": {"columns": [{"key": "name", "label": "Name"}], "rows": [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}]}}
+      }
+    }
+  },
+  {
+    "name": "invalid root",
+    "valid": false,
+    "spec": {
+      "root": "missing",
+      "elements": {
+        "root": {"type": "Divider", "props": {}}
+      }
+    }
+  },
+  {
+    "name": "unknown component",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Link", "props": {"href": "https://example.test"}}
+      }
+    }
+  },
+  {
+    "name": "unexpected URL property",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Text", "props": {"content": "Label", "href": "https://example.test"}}
+      }
+    }
+  },
+  {
+    "name": "unexpected action",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Divider", "props": {}, "actions": {}}
+      }
+    }
+  },
+  {
+    "name": "expression key",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Table", "props": {"columns": [{"key": "name", "label": "Name"}], "rows": [{"$state": "private"}]}}
+      }
+    }
+  },
+  {
+    "name": "reserved key",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Table", "props": {"columns": [{"key": "name", "label": "Name"}], "rows": [{"constructor": "private"}]}}
+      }
+    }
+  },
+  {
+    "name": "type coercion",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Stack", "props": {"wrap": 1}}
+      }
+    }
+  },
+  {
+    "name": "invalid enum",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Stack", "props": {"gap": "xl"}}
+      }
+    }
+  },
+  {
+    "name": "Unicode code point length",
+    "valid": true,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Badge", "props": {"label": "\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4"}}
+      }
+    }
+  },
+  {
+    "name": "leaf children",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Divider", "props": {}, "children": ["child"]},
+        "child": {"type": "Divider", "props": {}}
+      }
+    }
+  },
+  {
+    "name": "duplicate child",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Stack", "props": {}, "children": ["child", "child"]},
+        "child": {"type": "Divider", "props": {}}
+      }
+    }
+  },
+  {
+    "name": "cycle",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Card", "props": {}, "children": ["root"]}
+      }
+    }
+  },
+  {
+    "name": "orphan",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Divider", "props": {}},
+        "child": {"type": "Divider", "props": {}}
+      }
+    }
+  },
+  {
+    "name": "excessive tree depth",
+    "valid": false,
+    "spec": {
+      "root": "0",
+      "elements": {
+        "0": {"type": "Stack", "props": {}, "children": ["1"]},
+        "1": {"type": "Stack", "props": {}, "children": ["2"]},
+        "2": {"type": "Stack", "props": {}, "children": ["3"]},
+        "3": {"type": "Stack", "props": {}, "children": ["4"]},
+        "4": {"type": "Stack", "props": {}, "children": ["5"]},
+        "5": {"type": "Stack", "props": {}, "children": ["6"]},
+        "6": {"type": "Stack", "props": {}, "children": ["7"]},
+        "7": {"type": "Stack", "props": {}, "children": ["8"]},
+        "8": {"type": "Stack", "props": {}, "children": ["9"]},
+        "9": {"type": "Stack", "props": {}, "children": ["10"]},
+        "10": {"type": "Stack", "props": {}, "children": ["11"]},
+        "11": {"type": "Stack", "props": {}, "children": ["12"]},
+        "12": {"type": "Divider", "props": {}}
+      }
+    }
+  },
+  {
+    "name": "duplicate table columns",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Table", "props": {"columns": [{"key": "x", "label": "X"}, {"key": "x", "label": "X"}], "rows": []}}
+      }
+    }
+  },
+  {
+    "name": "excessive table columns",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Table", "props": {"columns": [{"key": "0", "label": "Value"}, {"key": "1", "label": "Value"}, {"key": "2", "label": "Value"}, {"key": "3", "label": "Value"}, {"key": "4", "label": "Value"}, {"key": "5", "label": "Value"}, {"key": "6", "label": "Value"}, {"key": "7", "label": "Value"}, {"key": "8", "label": "Value"}], "rows": []}}
+      }
+    }
+  },
+  {
+    "name": "excessive table rows",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Table", "props": {"columns": [{"key": "name", "label": "Name"}], "rows": [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}]}}
+      }
+    }
+  },
+  {
+    "name": "invalid chart value",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "BarChart", "props": {"data": [{"label": "X", "value": true}]}}
+      }
+    }
+  },
+  {
+    "name": "invalid default tab",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Tabs", "props": {"tabs": [{"id": "a", "label": "A"}], "defaultTab": "b"}, "children": ["child"]},
+        "child": {"type": "Divider", "props": {}}
+      }
+    }
+  },
+  {
+    "name": "missing tab child",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Tabs", "props": {"tabs": [{"id": "a", "label": "A"}]}}
+      }
+    }
+  },
+  {
+    "name": "excessive Unicode code point length",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Badge", "props": {"label": "\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4\ud83e\udeb4"}}
+      }
+    }
+  },
+  {
+    "name": "isolated surrogate",
+    "valid": false,
+    "spec": {
+      "root": "root",
+      "elements": {
+        "root": {"type": "Text", "props": {"content": "\ud800"}}
+      }
+    }
+  }
+]

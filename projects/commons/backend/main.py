@@ -12,6 +12,7 @@ from supabase import Client, create_client
 
 from analytics import router as analytics_router
 from admin.routes import router as admin_router
+from project_access import router as project_access_router
 from ig_logger.routes import router as ig_logger_router
 from ig_logger.sinks.beli.mcp_server import mcp as beli_mcp
 from ig_logger.sinks.beli.routes import router as beli_router
@@ -42,7 +43,6 @@ from request_telemetry import dice_live_request_tags
 from service_health import router as health_router
 from trips.routes import router as trips_router
 from bikes.routes import router as bikes_router
-from vital.routes import router as vital_router
 from sousvide.routes import router as sousvide_router
 from chefs.routes import router as chefs_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
@@ -170,7 +170,6 @@ app.state.venmo_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 app.include_router(venmo_router, prefix="/venmo")
 app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
-app.include_router(vital_router, prefix="/vital")
 app.include_router(sousvide_router, prefix="/sousvide")
 app.include_router(chefs_router, prefix="/chefs")
 app.include_router(floor_planner_router, prefix="/floor-planner")
@@ -178,6 +177,7 @@ app.include_router(floor_planner_scans_router, prefix="/floor-planner")
 app.include_router(dice_router, prefix="/dice")
 app.include_router(analytics_router, prefix="/track")
 app.include_router(admin_router, prefix="/admin")
+app.include_router(project_access_router)
 app.include_router(ig_logger_router, prefix="/ig-logger")
 app.include_router(beli_router, prefix="/beli")
 app.mount("/beli/mcp", beli_mcp.streamable_http_app())

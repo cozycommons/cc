@@ -5,12 +5,14 @@ projects/commons/web/.env.local
 projects/commons/web/public/config.json
 projects/commons/web/dist/
 projects/commons/web/dist-chat/
+projects/commons/web/dist-mcp-app/
 node_modules/
 __pycache__/
 *.py[cod]
 .dice-dev/
 artifacts/
 .dice-verification/
+.cozy-verification/
 .crowdset/
 .crowdset-venv/
 .trips-dev/

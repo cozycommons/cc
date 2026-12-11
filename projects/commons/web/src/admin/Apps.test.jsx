@@ -7,7 +7,7 @@ import { adminRequest } from './api.js';
 vi.mock('./api.js', () => ({ adminRequest: vi.fn() }));
 
 const owner = { user_id: 'pinned', display_name: 'Jason', email: 'jason@example.test' };
-const member = { user_id: 'friend', display_name: 'Alex', email: 'alex@example.test' };
+const member = { user_id: 'friend', display_name: 'Alex', verified: true, email: 'alex@example.test' };
 const ping = {
   name: 'ping', url: 'https://ping.cozycommons.dev', visibility: 'public', status: 'running',
   owner: owner.user_id, members: { [owner.user_id]: 'owner' }, accounts: { [owner.user_id]: owner },
@@ -25,7 +25,7 @@ afterEach(cleanup);
 
 it('shows public access, the app link, and the locked manifest owner', async () => {
   render(<Apps onAccessLost={vi.fn()} />);
-  expect(await screen.findByRole('link', { name: 'ping' })).toHaveAttribute('href', ping.url);
+  expect(await screen.findByRole('link', { name: 'Open app ↗' })).toHaveAttribute('href', ping.url);
   expect(screen.getByText('Public — signed-in users are automatically members')).toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Role for Jason' })).toBeDisabled();
   expect(screen.getByRole('option', { name: 'Owner (manifest)' }).selected).toBe(true);
@@ -40,9 +40,7 @@ it('adds a member, changes their role, and removes their explicit assignment', a
     return { name: ping.name, owner: ping.owner, members: role === 'none' ? ping.members : { ...ping.members, friend: role } };
   });
   render(<Apps onAccessLost={vi.fn()} />);
-  await screen.findByRole('option', { name: 'Alex (alex@example.test)' });
-  fireEvent.change(screen.getByLabelText('Add person'), { target: { value: 'friend' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Alex' }));
 
   const table = within(screen.getByRole('table'));
   const select = await table.findByLabelText('Role for Alex');
@@ -50,7 +48,14 @@ it('adds a member, changes their role, and removes their explicit assignment', a
   fireEvent.change(select, { target: { value: 'contributor' } });
   expect(await screen.findByText('Saved Contributor for Alex.')).toBeInTheDocument();
   expect(select).toHaveValue('contributor');
-  fireEvent.change(select, { target: { value: 'none' } });
+  fireEvent.click(table.getByRole('button', { name: 'Remove Alex' }));
+  expect(screen.getByText('Alex will keep standard Member access because Ping is public.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Confirm removal' })).toHaveAttribute('data-agent-confirm');
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Confirm removal' }), { key: 'Escape' });
+  expect(table.getByRole('button', { name: 'Remove Alex' })).toHaveFocus();
+  expect(select).toHaveValue('contributor');
+  fireEvent.click(table.getByRole('button', { name: 'Remove Alex' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm removal' }));
   expect(await screen.findByText('Removed the explicit role for Alex.')).toBeInTheDocument();
   expect(table.queryByLabelText('Role for Alex')).not.toBeInTheDocument();
 });

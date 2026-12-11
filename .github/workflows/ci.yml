@@ -328,6 +328,7 @@ jobs:
           pip install --require-hashes --only-binary=:all: -r projects/commons/backend/app_runtime/requirements.txt -r projects/commons/backend/app_runtime/tests/requirements.txt
       - run: python -m pytest app_runtime/tests -q
         working-directory: projects/commons/backend
+      - run: python3 -m unittest scripts/test_wait_apps_manifest.py
       - name: Validate hosted Compose
         run: docker compose --project-directory . -f infra/apps/hosted/compose.yaml config --quiet
         env:
@@ -366,6 +367,7 @@ jobs:
           fi
           npm run typecheck
           npm test
+          node --test ../../scripts/test_verify_cozy_app.mjs
           npm run build
 
   cozy-apps:

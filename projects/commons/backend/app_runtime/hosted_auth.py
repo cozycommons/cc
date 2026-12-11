@@ -171,6 +171,68 @@ class HostedAuth:
         finally:
             self.auth_slots.release()
 
+    def _accounts_request(self, token, endpoint, payload):
+        unavailable = 'Commons accounts are temporarily unavailable'
+        if not self.settings.caller_secret:
+            raise HTTPException(503, unavailable)
+        self.auth_budget.take()
+        if not self.auth_slots.acquire(blocking=False):
+            raise HTTPException(503, unavailable)
+        try:
+            with httpx.Client(timeout=10, follow_redirects=False) as client:
+                result = client.post(
+                    f'https://api.{self.settings.domain}/admin/internal/{endpoint}',
+                    json=payload,
+                    headers={'Authorization': 'Bearer ' + token, CALLER: self.settings.caller_secret},
+                )
+            if result.status_code in {403, 404}:
+                raise HTTPException(result.status_code, 'Account lookup unavailable')
+            result.raise_for_status()
+            data = result.json()
+            if isinstance(data, dict):
+                return data
+        except (httpx.HTTPError, ValueError):
+            pass
+        finally:
+            self.auth_slots.release()
+        raise HTTPException(503, unavailable)
+
+    def member_profiles(self, token, user_ids, admin_only_user_ids=()):
+        profiles = {}
+        caller_is_admin = False
+        confirmed = set(user_ids)
+        ids = sorted(confirmed) + sorted(set(admin_only_user_ids) - confirmed)
+        try:
+            for start in range(0, len(ids), 200):
+                batch_ids = ids[start:start + 200]
+                payload = {'user_ids': [uid for uid in batch_ids if uid in confirmed],
+                           'admin_only_user_ids': [uid for uid in batch_ids if uid not in confirmed]}
+                result = self._accounts_request(token, 'app-profiles', payload)
+                batch = result.get('profiles')
+                if not isinstance(batch, dict):
+                    raise ValueError('Invalid profiles')
+                is_admin = result.get('caller_is_admin') is True
+                caller_is_admin = is_admin if start == 0 else caller_is_admin and is_admin
+                profiles.update({uid: profile for uid, profile in batch.items() if isinstance(profile, dict)})
+        except (HTTPException, ValueError):
+            return {'caller_is_admin': False, 'profiles': {}}
+        if not caller_is_admin:
+            public_profiles = {}
+            for uid, profile in profiles.items():
+                if uid in confirmed and set(profile) == {'display_name'}:
+                    name = profile['display_name']
+                    safe_name = name.strip() if isinstance(name, str) and '@' not in name else ''
+                    public_profiles[uid] = {'display_name': safe_name or None}
+            profiles = public_profiles
+        return {'caller_is_admin': caller_is_admin, 'profiles': profiles}
+
+    def resolve_member_email(self, token, email):
+        result = self._accounts_request(token, 'app-resolve-member', {'email': email})
+        try:
+            return str(UUID(result['user_id']))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise HTTPException(503, 'Commons accounts are temporarily unavailable') from None
+
     def require_edge(self, request):
         secret = self.settings.edge_auth_secret
         if not secret:

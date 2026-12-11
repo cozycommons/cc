@@ -125,10 +125,9 @@ def test_cozy_apps_proxy_requires_admin_and_enriches_accounts(api, monkeypatch):
     assert client.get('/admin/apps', headers=headers).status_code == 503
     monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 'test-caller')
     monkeypatch.delenv('APPS_MANAGER_URL', raising=False)
-    account = {'user_id': user.id, 'display_name': 'Admin', 'email': user.email}
-    rpc.return_value.execute.side_effect = [
-        SimpleNamespace(data='admin'), SimpleNamespace(data=[account]),
-    ]
+    account = {'user_id': user.id, 'display_name': 'Admin', 'email': user.email, 'verified': True}
+    table = app.state.analytics_supabase.table
+    table.return_value.select.return_value.in_.return_value.limit.return_value.execute.return_value.data = [account]
     other = str(uuid4())
     missing = str(uuid4())
     auth_admin = app.state.analytics_supabase.auth.admin
@@ -148,8 +147,8 @@ def test_cozy_apps_proxy_requires_admin_and_enriches_accounts(api, monkeypatch):
     response = client.get('/admin/apps', headers=headers)
     assert response.status_code == 200
     assert response.json() == {'apps': [{**edge_app, 'accounts': {
-        user.id: {'display_name': 'Admin', 'email': user.email},
-        other: {'display_name': 'Other', 'email': 'other@example.test'},
+        user.id: {'display_name': 'Admin', 'email': user.email, 'verified': True},
+        other: {'display_name': 'Other', 'email': 'other@example.test', 'verified': False},
     }}]}
     upstream.__enter__.return_value.request.assert_called_once_with(
         'GET', 'https://apps.cozycommons.dev/api/internal/admin/apps', json=None,
@@ -178,3 +177,211 @@ def test_cozy_apps_proxy_validates_membership_updates(api, monkeypatch):
     assert response.status_code == 200
     assert response.json() == {'members': {user.id: 'member'}}
     assert forward.call_args.args[1:] == ('PUT', 'member', {'name': 'cozy-app', 'user_id': user.id, 'role': 'member'})
+
+
+def test_chat_access_authenticates_only_the_callers_token(api, monkeypatch):
+    from project_access import router as chat_router
+
+    client, app, user = api
+    app.include_router(chat_router)
+    rpc = app.state.analytics_supabase.rpc
+    headers = {'Authorization': 'Bearer valid'}
+    monkeypatch.setenv('BOARD_MEMBER_EMAILS', user.email)
+    monkeypatch.setenv('CHAT_MEMBER_EMAILS', '')
+    assert client.get('/projects/chat/access').status_code == 401
+    rpc.return_value.execute.return_value.data = 'member'
+    response = client.get('/projects/chat/access', headers=headers, params={'user_id': str(uuid4())})
+    assert response.json() == {'allowed': True, 'project': 'chat', 'source': 'member'}
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    rpc.assert_called_once_with('commons_check_project_access', {'p_project': 'chat', 'p_user_id': user.id})
+    rpc.return_value.execute.return_value.data = 'none'
+    assert client.get('/projects/chat/access', headers=headers).status_code == 403
+    monkeypatch.delenv('CHAT_MEMBER_EMAILS')
+    assert client.get('/projects/chat/access', headers=headers).json() == {'allowed': True, 'project': 'chat', 'source': 'env'}
+    user.email_confirmed_at = None
+    assert client.get('/projects/chat/access', headers=headers).status_code == 403
+
+
+def test_apps_profiles_bridge_keeps_account_fields_private(api, monkeypatch):
+    client, app, user = api
+    db = app.state.analytics_supabase
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 'test-caller')
+    unrelated = str(uuid4())
+    no_profile = str(uuid4())
+    profile_query = MagicMock()
+    account_query = MagicMock()
+
+    def lookup(rows):
+        def query(column, ids):
+            assert column == 'user_id'
+            return SimpleNamespace(limit=lambda _: SimpleNamespace(execute=lambda: SimpleNamespace(
+                data=[row for row in rows if row['user_id'] in ids],
+            )))
+        return query
+
+    profile_ids = profile_query.select.return_value.in_
+    profile_ids.side_effect = lookup([
+        {'user_id': user.id, 'display_name': 'alex@example.test'},
+        {'user_id': unrelated, 'display_name': 'Unrelated Account'},
+    ])
+    account_query.select.return_value.in_.side_effect = lookup([
+        {'user_id': user.id, 'display_name': user.email, 'email': user.email, 'verified': True},
+        {'user_id': no_profile, 'display_name': 'Auth Metadata Name', 'email': 'metadata@example.test'},
+    ])
+    db.table.side_effect = {'commons_profiles': profile_query, 'commons_accounts': account_query}.__getitem__
+    headers = {'Authorization': 'Bearer valid', 'X-Commons-Apps-Caller': 'test-caller'}
+    payload = {'user_ids': [user.id, no_profile], 'admin_only_user_ids': [unrelated]}
+    url = '/admin/internal/app-profiles'
+    assert client.post(url, headers={}, json=payload).status_code == 403
+    assert client.post(url, headers={'X-Commons-Apps-Caller': 'test-caller'}, json=payload).status_code == 401
+    assert client.post(url, headers=headers, json=payload).json() == {
+        'caller_is_admin': True, 'profiles': {
+            user.id: {'display_name': 'alex@example.test', 'email': user.email, 'verified': True},
+            no_profile: {'display_name': 'Auth Metadata Name', 'email': 'metadata@example.test', 'verified': None},
+            unrelated: {'display_name': 'Unrelated Account', 'email': None, 'verified': None},
+        },
+    }
+    db.rpc.return_value.execute.return_value.data = 'member'
+    db.table.reset_mock()
+    profile_ids.reset_mock()
+    assert client.post(url, headers=headers, json=payload).json() == {
+        'caller_is_admin': False, 'profiles': {
+            user.id: {'display_name': None}, no_profile: {'display_name': None},
+        },
+    }
+    db.table.assert_called_once_with('commons_profiles')
+    profile_ids.assert_called_once_with('user_id', sorted([user.id, no_profile]))
+    assert client.post(url, headers=headers, json={
+        'user_ids': [user.id] * 100, 'admin_only_user_ids': [unrelated] * 101,
+    }).status_code == 422
+    assert client.post('/admin/internal/app-resolve-member', headers=headers,
+                       json={'email': user.email}).status_code == 403
+
+
+def test_project_admin_mutations_use_registered_project_and_role(api, monkeypatch):
+    from project_access import MANAGED_PROJECTS
+
+    client, app, user = api
+    monkeypatch.setitem(MANAGED_PROJECTS, 'another-project', {'name': 'Another Project'})
+    db = app.state.analytics_supabase
+    uid = str(uuid4())
+    email = 'invited@example.test'
+    path = '/admin/projects/another-project'
+    headers = {'Authorization': 'Bearer valid'}
+    params = {'p_actor_id': user.id, 'p_project': 'another-project'}
+    invite = {'kind': 'invite', 'project': 'another-project', 'email': email, 'role': 'contributor'}
+
+    def rpc(name, args):
+        results = {
+            'commons_get_role': ({'p_user_id': user.id}, 'admin'),
+            'commons_grant_project_access': ({**params, 'p_user_id': uid, 'p_role': 'owner'}, 'owner'),
+            'commons_invite_project_email': ({**params, 'p_email': email, 'p_role': 'contributor'}, invite),
+            'commons_revoke_project_access': ({**params, 'p_user_id': uid}, True),
+            'commons_cancel_project_invite': ({**params, 'p_email': email}, True),
+        }
+        expected, result = results[name]
+        assert args == expected
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=result))
+
+    db.rpc.side_effect = rpc
+    db.table.return_value.select.return_value.in_.return_value.limit.return_value.execute.return_value.data = [
+        {'user_id': uid, 'display_name': 'Member', 'email': 'member@example.test', 'verified': True},
+    ]
+    assert client.post(f'{path}/members', json={'user_id': uid}).status_code == 401
+    assert client.post('/admin/projects/unknown/members', headers=headers, json={'user_id': uid}).status_code == 404
+    assert client.post(f'{path}/members', headers=headers, json={'user_id': uid, 'role': 'admin'}).status_code == 422
+    assert client.post(f'{path}/members', headers=headers, json={'user_id': uid, 'role': 'owner'}).json() == {
+        'kind': 'member', 'project': 'another-project', 'user_id': uid, 'display_name': 'Member',
+        'email': 'member@example.test', 'role': 'owner',
+    }
+    assert client.post(f'{path}/members', headers=headers, json={'email': email, 'role': 'contributor'}).json() == invite
+    assert client.delete(f'{path}/members/{uid}', headers=headers).json() == {
+        'project': 'another-project', 'user_id': uid, 'revoked': True,
+    }
+    assert client.post(f'{path}/invites/cancel', headers=headers, json={'email': email}).json() == {
+        'project': 'another-project', 'email': email, 'cancelled': True,
+    }
+
+def test_project_invite_conflict_preserves_project_error(api):
+    from postgrest.exceptions import APIError
+
+    client, app, _ = api
+    db = app.state.analytics_supabase
+    message = 'A pending invite already exists for this email with a different role. Cancel it before re-inviting.'
+
+    def rpc(name, params):
+        if name == 'commons_get_role':
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data='admin'))
+        assert name == 'commons_invite_project_email'
+        raise APIError({'code': 'PT409', 'message': message})
+
+    db.rpc.side_effect = rpc
+    response = client.post('/admin/projects/chat/members', headers={'Authorization': 'Bearer valid'},
+                           json={'email': 'invite@example.test', 'role': 'contributor'})
+    assert response.status_code == 409
+    assert response.json() == {'detail': message}
+
+
+def test_project_roster_paginates_and_batches_account_labels(api):
+    client, app, user = api
+    db = app.state.analytics_supabase
+    ids = sorted(str(uuid4()) for _ in range(1001))
+    members = [{'user_id': uid, 'role': 'member', 'granted_by': user.id} for uid in ids]
+    invites = [{'email': f'{i:04d}@example.test', 'invited_by': user.id} for i in range(1001)]
+    admins = [{'user_id': uid} for uid in ids]
+    memberships, roles, history, accounts = (MagicMock() for _ in range(4))
+    membership_query = memberships.select.return_value.eq.return_value
+    history.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value.data = []
+
+    for query, records in (
+        (membership_query.not_.is_.return_value.order.return_value, members),
+        (membership_query.is_.return_value.order.return_value, invites),
+        (roles.select.return_value.eq.return_value.order.return_value, admins),
+    ):
+        query.range.side_effect = lambda start, end, rows=records: SimpleNamespace(
+            execute=lambda: SimpleNamespace(data=rows[start:end + 1]),
+        )
+
+    batches = []
+    def lookup(column, batch):
+        assert column == 'user_id'
+        batches.append(batch)
+        return SimpleNamespace(limit=lambda _: SimpleNamespace(execute=lambda: SimpleNamespace(
+            data=[{'user_id': uid, 'display_name': uid} for uid in batch],
+        )))
+
+    accounts.select.return_value.in_.side_effect = lookup
+    db.table.side_effect = {
+        'commons_project_memberships': memberships, 'commons_user_roles': roles,
+        'commons_project_access_history': history, 'commons_accounts': accounts,
+    }.__getitem__
+    response = client.get('/admin/projects/chat/access', headers={'Authorization': 'Bearer valid'})
+    assert response.status_code == 200
+    roster = response.json()
+    assert [row['display_name'] for row in roster['members']] == ids
+    assert [row['display_name'] for row in roster['admins']] == ids
+    assert [row['email'] for row in roster['invites']] == [row['email'] for row in invites]
+    assert [len(batch) for batch in batches] == [100] * 10 + [2]
+    tables = [call.args[0] for call in db.table.call_args_list]
+    assert tables.count('commons_project_memberships') == 6
+    assert tables.count('commons_user_roles') == 3
+
+
+def test_app_profile_lookups_batch_both_tables(api, monkeypatch):
+    client, app, _ = api
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 'test-caller')
+    db = app.state.analytics_supabase
+    ids = sorted(str(uuid4()) for _ in range(101))
+    accounts, profiles = MagicMock(), MagicMock()
+    for table in (accounts, profiles):
+        table.select.return_value.in_.return_value.limit.return_value.execute.return_value.data = []
+    db.table.side_effect = {'commons_accounts': accounts, 'commons_profiles': profiles}.__getitem__
+    response = client.post('/admin/internal/app-profiles',
+                           headers={'Authorization': 'Bearer valid', 'X-Commons-Apps-Caller': 'test-caller'},
+                           json={'user_ids': ids[:1], 'admin_only_user_ids': ids[1:]})
+    assert response.status_code == 200
+    assert set(response.json()['profiles']) == set(ids)
+    for table in (accounts, profiles):
+        assert [call.args for call in table.select.return_value.in_.call_args_list] == [
+            ('user_id', ids[:100]), ('user_id', ids[100:]),
+        ]

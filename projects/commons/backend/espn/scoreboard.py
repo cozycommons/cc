@@ -20,7 +20,10 @@ tip off — comes, in order, from:
    (1 = preseason, 2 = regular season, 3 = postseason). A stored
    payload is served only while fresh (``STORED_PAYLOAD_TTL_S``);
    the relay pushes every 6 hours, so the steady-state age is well
-   inside that.
+   inside that. The one exception is the season-start scan (see
+   ``_stored_first_regular_season_date``): it reads historical
+   months only, whose game dates and season types are immutable
+   once scheduled, so it accepts stored month payloads of any age.
 
 2. **The NBA's own schedule feed** (fallback). The NBA publishes
    its full-season schedule as one static JSON document on its
@@ -446,14 +449,18 @@ class ScoreboardClient:
         return self._days
 
     # -- relayed payloads ---------------------------------------------------
-    def _stored_payload(self, request_key: str):
-        """A fresh stored payload for one request key, or None.
+    def _stored_payload(self, request_key: str, max_age=STORED_PAYLOAD_TTL_S):
+        """A stored payload for one request key, or None.
 
-        Records why not in ``self._stored_note`` (no row, stale, or
-        a storage error) for the combined error message when the
-        NBA fallback also fails. Storage errors never propagate:
-        a broken store degrades to the fallback, not to a failed
-        run — unless the fallback fails too.
+        A payload older than ``max_age`` seconds counts as stale
+        and is rejected; ``max_age=None`` accepts a payload of any
+        age (the season-start scan — see
+        ``_stored_first_regular_season_date``). Records why not in
+        ``self._stored_note`` (no row, stale, or a storage error)
+        for the combined error message when the NBA fallback also
+        fails. Storage errors never propagate: a broken store
+        degrades to the fallback, not to a failed run — unless the
+        fallback fails too.
         """
         try:
             got = self._store.get_payload(request_key)
@@ -469,7 +476,7 @@ class ScoreboardClient:
             return None
         payload, fetched_at = got
         age = (self._now() - fetched_at).total_seconds()
-        if age > STORED_PAYLOAD_TTL_S:
+        if max_age is not None and age > max_age:
             self._stored_note = (
                 f"relayed ESPN scoreboard payload for {request_key} is "
                 f"stale (fetched {fetched_at.isoformat()}, "
@@ -478,11 +485,13 @@ class ScoreboardClient:
             return None
         return payload
 
-    def _stored_fetch_month(self, year: int, month: int) -> bool:
+    def _stored_fetch_month(
+        self, year: int, month: int, max_age=STORED_PAYLOAD_TTL_S
+    ) -> bool:
         """Load a stored month payload; True when the month is covered."""
         if (year, month) in self._stored_covered_months:
             return True
-        payload = self._stored_payload(f"{year:04d}{month:02d}")
+        payload = self._stored_payload(f"{year:04d}{month:02d}", max_age=max_age)
         if payload is None:
             return False
         for day, bucket in parse_espn_scoreboard(payload).items():
@@ -519,13 +528,24 @@ class ScoreboardClient:
         fully cover — so the caller checks
         ``self._stored_span_covered``: only a covered span's None
         (or date) is a trustworthy answer; an uncovered span falls
-        back to the NBA feed."""
+        back to the NBA feed.
+
+        The scan fetches its months with no age limit, unlike the
+        day-to-day slate (``_stored_fetch_day`` keeps the 12h TTL):
+        the span is historical, a month payload lists the full
+        month's games (played and scheduled), and past game dates
+        and season types do not change — so a stale stored month
+        payload is a trustworthy answer here even though it must
+        never serve today's slate."""
         months = []
         year, month = start.year, start.month
         while (year, month) <= (end.year, end.month):
             months.append((year, month))
             year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-        if not all(self._stored_fetch_month(y, m) for y, m in months):
+        covered = all(
+            self._stored_fetch_month(y, m, max_age=None) for y, m in months
+        )
+        if not covered:
             self._stored_span_covered = False
             return None
         self._stored_span_covered = True

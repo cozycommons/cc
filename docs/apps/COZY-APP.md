@@ -119,6 +119,10 @@ origin. Anonymous responses retain the app's cache policy.
 3. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
 4. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. See [Apps hosting](HOSTING.md) for the control-plane release checks and default route visibility behavior.
 
+## Local verification & WebMCP review
+
+Run `node scripts/verify-cozy-app.mjs <slug>` from the repository root to launch an isolated local Worker with synthetic identity and fresh SQLite Durable Object state. Use `--state seeded` with the app's optional `scripts/verify.mjs` seed hook, or `--interactive` to drive WebMCP and capture evidence via JSON lines. Runner-only Durable Object SQL is available as `sql` in the hooks and as an `--interactive` command for state setup and database assertions. Apps with a direct SQL endpoint support writes through that endpoint. Other apps support read-only inspection once the local database exists and use domain APIs for setup. The harness saves PNGs and diagnostics under the ignored `.cozy-verification/` directory. Open the screenshots and check the WebMCP snapshot and confirmation flow using the [Verify Cozy App skill](../../.agents/skills/verify-cozy-app/SKILL.md). [Harness source](../../scripts/verify-cozy-app.mjs)
+
 ## Free-plan budgets and gotchas
 
 Keep these limits in mind before choosing Workers Free:

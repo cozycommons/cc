@@ -22,6 +22,7 @@ TEST_FILES = [
     "projects/commons/web/e2e/dice-regressions.spec.js",
     *(f"projects/commons/backend/tests/test_{p}.py" for p in ci.BACKEND_PROJECTS),
     "projects/commons/backend/tests/test_api_egress_entrypoint.py",
+    "projects/commons/backend/tests/test_vital_mcp.py",
     "projects/commons/backend/tests/test_workout_mcp.py",
     "projects/commons/backend/tests/test_floor_planner_integration.py",
     "projects/commons/backend/tests/test_migration_runner.py",
@@ -64,9 +65,27 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(ci.select([path], TEST_FILES)["chat"])
 
-    def test_cozy_wabi_selects_frontend_and_chat(self):
+    def test_mcp_app_inputs_select_backend_and_container(self):
+        for relative in (
+            "src/mcp-app/main.jsx", "mcp-view.html", "vite.mcp-app.config.js",
+            "src/json-render/registry.jsx", "src/components/ui/tabs.jsx", "src/lib/utils.js",
+            "src/design/commons-theme.css", "src/design/shadcn-theme.css",
+            "package.json", "package-lock.json", "postcss.config.js",
+        ):
+            with self.subTest(relative=relative):
+                plan = ci.select(["projects/commons/web/" + relative], TEST_FILES)
+                self.assertTrue(plan["frontend-tests"] and plan["backend-tests"] and plan["backend-container"])
+                self.assertEqual(plan["backend_projects"], ["cc_mcp"])
+                self.assertIn("projects/commons/backend/tests/test_cc_mcp.py", plan["backend_files"])
+                if relative.startswith("src/json-render/"):
+                    self.assertTrue(plan["chat"])
+
+    def test_cozy_wabi_selects_frontend_chat_and_vital(self):
         plan = ci.select(["packages/design-system/cozy-wabi/tokens.css"], TEST_FILES)
-        self.assertTrue(plan["frontend-tests"] and plan["chat"])
+        self.assertTrue(plan["frontend-tests"] and plan["chat"] and plan["backend-container"])
+        self.assertTrue(plan["cozy-apps"])
+        self.assertEqual(plan["cozy_app_dirs"], ["projects/vital"])
+        self.assertEqual(plan["backend_projects"], ["cc_mcp"])
         self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
 
     def test_apps_control_plane_paths_select_the_apps_job(self):
@@ -75,6 +94,8 @@ class SelectionTests(unittest.TestCase):
             "infra/apps/hosted/Caddyfile",
             "infra/apps/hosted/compose.yaml",
             "projects/commons/backend/app_runtime/api.py",
+            "scripts/wait-apps-manifest.py",
+            "scripts/test_wait_apps_manifest.py",
         ]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
@@ -87,31 +108,32 @@ class SelectionTests(unittest.TestCase):
     def test_edge_manifest_selects_manager_and_edge_jobs(self):
         plan = ci.select(["infra/apps/edge/apps.json"], TEST_FILES)
         self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps", "cozy-apps", "app-edge"])
-        self.assertEqual(plan["cozy_app_dirs"], ["projects/ping"])
+        self.assertEqual(plan["cozy_app_dirs"], ["projects/ping", "projects/vital"])
 
     def test_cozy_app_changes_select_only_that_app_and_wrangler_parity(self):
-        for path, jobs in [
-            ("src/worker.ts", ["cozy-apps"]),
-            ("wrangler.jsonc", ["cozy-apps", "app-edge"]),
-        ]:
-            with self.subTest(path=path):
-                plan = ci.select([f"projects/ping/{path}"], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
-                self.assertEqual(plan["cozy_app_dirs"], ["projects/ping"])
+        for project in ("projects/ping", "projects/vital"):
+            for path, jobs in [
+                ("src/worker.ts", ["cozy-apps"]),
+                ("wrangler.jsonc", ["cozy-apps", "app-edge"]),
+            ]:
+                with self.subTest(project=project, path=path):
+                    plan = ci.select([f"{project}/{path}"], TEST_FILES)
+                    self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
+                    self.assertEqual(plan["cozy_app_dirs"], [project])
 
     def test_cozy_app_selection_reads_new_manifest_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = Path(directory) / "apps.json"
             manifest.write_text(json.dumps({"apps": [
                 {"slug": slug, "project_dir": f"projects/{slug}"}
-                for slug in ("workout", "ping", "new-app")
+                for slug in ("workout", "ping", "vital", "new-app")
             ]}))
             with patch.object(ci, "COZY_APP_MANIFEST", manifest):
                 plan = ci.select(["projects/new-app/src/worker.ts"], TEST_FILES)
                 self.assertEqual(plan["cozy_app_dirs"], ["projects/new-app"])
                 for path in (".github/workflows/ci.yml", "unmapped-config"):
                     plan = ci.select([path], TEST_FILES)
-                    self.assertEqual(plan["cozy_app_dirs"], ["projects/new-app", "projects/ping"])
+                    self.assertEqual(plan["cozy_app_dirs"], ["projects/new-app", "projects/ping", "projects/vital"])
 
     def test_project_wrangler_config_selects_edge_parity(self):
         plan = ci.select(["projects/workout/wrangler.jsonc"], TEST_FILES)
@@ -130,6 +152,17 @@ class SelectionTests(unittest.TestCase):
         for name in ("Deploy Cozy App Workers", "Deploy cc-app-edge Worker"):
             deploy = next(step for step in steps if step.startswith(name + "\n"))
             self.assertLess(steps.index(parity), steps.index(deploy))
+
+    def test_worker_deploy_waits_for_the_manager_manifest(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/deploy-workers.yml").read_text()
+        steps = workflow.split("\n      - name: ")
+        deploy = next(step for step in steps if step.startswith("Deploy cc-app-edge Worker\n"))
+        wait = steps[steps.index(deploy) - 1]
+        self.assertTrue(wait.startswith("Wait for Apps Pilot manifest reconciliation\n"))
+        condition = "if: steps.select.outputs.edge == 'true'"
+        self.assertIn(condition, wait)
+        self.assertIn(condition, deploy)
+        self.assertIn("python3 scripts/wait-apps-manifest.py --manifest infra/apps/edge/apps.json", wait)
 
     def test_worker_and_client_paths_select_only_their_own_jobs(self):
         for path, job in [
@@ -198,7 +231,10 @@ class SelectionTests(unittest.TestCase):
                         "projects/commons/backend/tests/test_api_egress_entrypoint.py",
                     ]
                 if project == "cc_mcp":
-                    expected.append("projects/commons/backend/tests/test_workout_mcp.py")
+                    expected.extend([
+                        "projects/commons/backend/tests/test_vital_mcp.py",
+                        "projects/commons/backend/tests/test_workout_mcp.py",
+                    ])
                 if project == "floor_planner":
                     expected.append("projects/commons/backend/tests/test_floor_planner_integration.py")
                 self.assertEqual(plan["backend_files"], sorted(expected))
@@ -219,7 +255,7 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(plan["trips"])
 
     def test_shared_frontend_dependencies_run_all_frontend_tests(self):
-        for path in ["projects/commons/web/package-lock.json", "projects/commons/web/src/contexts/SupabaseContext.jsx", "projects/commons/web/vite.config.js", "projects/commons/web/src/App.jsx", "projects/commons/web/src/new-project/App.jsx", "packages/design-system/dice/App.jsx"]:
+        for path in ["projects/commons/web/src/contexts/SupabaseContext.jsx", "projects/commons/web/vite.config.js", "projects/commons/web/src/App.jsx", "projects/commons/web/src/new-project/App.jsx", "packages/design-system/dice/App.jsx"]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual(plan["frontend_projects"], sorted(ci.FRONTEND_PROJECTS))
@@ -323,6 +359,14 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(plan["backend_projects"], ["cc_mcp"])
                 self.assertIn("projects/commons/backend/tests/test_workout_mcp.py", plan["backend_files"])
                 self.assertNotIn("projects/commons/backend/tests/test_dice.py", plan["backend_files"])
+
+    def test_vital_mcp_changes_run_mcp_tests(self):
+        for path in ["vital_mcp/agent_tools.py", "vital_mcp/__init__.py", "tests/test_vital_mcp.py"]:
+            with self.subTest(path=path):
+                plan = ci.select(["projects/commons/backend/" + path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "backend-container"])
+                self.assertEqual(plan["backend_projects"], ["cc_mcp"])
+                self.assertIn("projects/commons/backend/tests/test_vital_mcp.py", plan["backend_files"])
 
     def test_dice_profile_contract_changes_also_run_trips(self):
         for path in ["projects/commons/backend/dice/routes.py", "projects/commons/backend/dice/repository.py", "projects/commons/backend/dice/schemas.py"]:
@@ -567,6 +611,13 @@ class GateTests(unittest.TestCase):
     def test_selection_failure_blocks_merge(self):
         with self.assertRaises(ValueError):
             ci.check_gate({"changes": {"result": "failure"}}, [])
+
+    def test_verify_cozy_app_scripts_select_only_cozy_apps_and_workout(self):
+        for path in ("scripts/verify-cozy-app.mjs", "scripts/test_verify_cozy_app.mjs"):
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["workout", "cozy-apps"])
+                self.assertEqual(plan["cozy_app_dirs"], ["projects/ping", "projects/vital"])
 
 
 if __name__ == "__main__":

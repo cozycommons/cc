@@ -2,14 +2,17 @@ import React from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Admin from './Admin.jsx';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { adminRequest } from './api.js';
+import { registerPageAgent } from '@/components/ui';
+vi.mock('@/components/ui', async (importOriginal) => ({ ...await importOriginal(), registerPageAgent: vi.fn() }));
 vi.mock('./api.js', () => ({ adminRequest: vi.fn() }));
 vi.mock('./Chart.jsx', () => ({ default: ({ result }) => <div>{JSON.stringify(result.rows)}</div> }));
 vi.mock('../supabase.js', () => ({ getClient: () => ({ auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }), signInWithOAuth: vi.fn() } }) }));
 afterEach(cleanup);
 beforeEach(() => {
   adminRequest.mockReset();
+  registerPageAgent.mockReset();
   adminRequest.mockImplementation(async (path) => {
     if (path === '/session') return { id: 'admin' };
     if (path === '/apps') return { apps: [] };
@@ -90,6 +93,116 @@ it('keeps existing chart data visible while refreshing', async () => {
 
 it('opens Cozy Apps from the admin section selector', async () => {
   render(<MemoryRouter><Admin /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('radio', { name: 'Cozy Apps' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Projects' }));
   expect(await screen.findByText('No Cozy Apps found')).toBeInTheDocument();
+});
+
+it('deep links to Chat and restores Projects selection with Back', async () => {
+  function Back() {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(-1)}>Browser Back</button>;
+  }
+  adminRequest.mockImplementation(async (path) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path === '/projects/chat/access') return { project: 'chat', name: 'Cozy Chat', url: 'https://chat.cozycommons.dev', members: [], admins: [], invites: [], env_emails: [], history: [] };
+    if (path === '/apps') return { apps: [] };
+    if (path.startsWith('/users?')) return { users: [] };
+    if (path === '/role-history') return [];
+  });
+  render(<MemoryRouter initialEntries={['/admin?section=projects&project=chat']}><Admin /><Back /></MemoryRouter>);
+  expect(await screen.findByText('No invited members')).toBeInTheDocument();
+  expect(adminRequest).not.toHaveBeenCalledWith('/queries', expect.anything());
+  fireEvent.click(screen.getByRole('link', { name: 'People' }));
+  expect(await screen.findByRole('heading', { name: 'People' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Browser Back' }));
+  expect(await screen.findByText('No invited members')).toBeInTheDocument();
+});
+
+it('keeps Projects available after a failed Analytics load', async () => {
+  adminRequest.mockImplementation(async (path) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path === '/queries') throw Object.assign(new Error('Analytics unavailable'), { status: 503 });
+    if (path === '/catalog') return { views: [] };
+    if (path === '/apps') return { apps: [] };
+  });
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Analytics unavailable');
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'Projects' }));
+  expect(await screen.findByText('No Cozy Apps found')).toBeInTheDocument();
+});
+
+it('retries a failed saved query independently', async () => {
+  const query = { id: 'one', title: 'Users', sql: 'SELECT 1', revision: 1, visualization: { type: 'table' } };
+  let runs = 0;
+  adminRequest.mockImplementation(async (path) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path === '/queries') return [query];
+    if (path === '/catalog') return { views: [] };
+    if (path.endsWith('/run')) {
+      if (++runs === 1) throw new Error('Try again');
+      return { rows: [{ users: 12 }] };
+    }
+  });
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Try again');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('[{"users":12}]')).toBeInTheDocument();
+});
+
+it('clears Analytics and unregisters the page agent when a chart refresh is forbidden', async () => {
+  const unregister = vi.fn();
+  registerPageAgent.mockReturnValue(unregister);
+  const query = { id: 'one', title: 'Users', sql: 'SELECT 1', revision: 1, visualization: { type: 'table' } };
+  let runs = 0;
+  adminRequest.mockImplementation(async (path) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path === '/queries') return [query];
+    if (path === '/catalog') return { views: [] };
+    if (path === '/queries/one/run') {
+      if (++runs === 1) return { rows: [{ users: 12 }] };
+      throw Object.assign(new Error('Forbidden'), { status: 403 });
+    }
+  });
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  expect(await screen.findByText('[{"users":12}]')).toBeInTheDocument();
+  expect(registerPageAgent).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByText('Access denied')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Analytics' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('navigation', { name: 'Admin sections' })).not.toBeInTheDocument();
+  expect(screen.queryByText('[{"users":12}]')).not.toBeInTheDocument();
+  expect(unregister).toHaveBeenCalledOnce();
+});
+
+it('switches to signed out when the catalog fails after a local queries error', async () => {
+  let rejectCatalog;
+  adminRequest.mockImplementation(async (path) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path === '/queries') throw new Error('Queries unavailable');
+    if (path === '/catalog') return new Promise((resolve, reject) => { rejectCatalog = reject; });
+  });
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Queries unavailable');
+  rejectCatalog(Object.assign(new Error('Session expired'), { status: 401 }));
+  expect(await screen.findByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument();
+});
+
+it('retries a non-auth draft run failure and propagates access loss on retry', async () => {
+  let runs = 0;
+  adminRequest.mockImplementation(async (path) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path === '/queries') return [];
+    if (path === '/catalog') return { views: [] };
+    if (path === '/query') {
+      if (++runs === 1) throw Object.assign(new Error('Invalid query'), { status: 400 });
+      throw Object.assign(new Error('Forbidden'), { status: 403 });
+    }
+  });
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Invalid query');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Access denied')).toBeInTheDocument();
 });

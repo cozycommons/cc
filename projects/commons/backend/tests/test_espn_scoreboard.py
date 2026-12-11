@@ -1193,6 +1193,24 @@ def test_stored_months_answer_first_regular_season_date(monkeypatch):
     assert found == date(2026, 10, 21)
 
 
+def test_stale_stored_months_still_answer_first_regular_season_date(monkeypatch):
+    # The season-start scan reads historical months only: a month
+    # payload lists the full month's games (played and scheduled),
+    # and past game dates and season types do not change. So the
+    # scan accepts stored month payloads of any age — a stale
+    # November payload must not sink the run when the facts it
+    # carries cannot have changed. (Day slates stay TTL-bound:
+    # test_stale_stored_payload_falls_back_to_nba.)
+    _no_network(monkeypatch)
+    store = FakeStore({
+        "202610": (ESPN_OCT_MONTH, _FETCHED),
+        "202611": (ESPN_NOV_MONTH, _FETCHED),
+    })
+    client = _relay_client(store, now=_FETCHED + timedelta(days=30))
+    found = client.first_regular_season_date(date(2026, 10, 1), date(2026, 11, 30))
+    assert found == date(2026, 10, 21)
+
+
 def test_partial_stored_months_fall_back_for_season_start(sb_server):
     store = FakeStore({"202610": (ESPN_OCT_MONTH, _FETCHED)})
     client = _relay_client(store)

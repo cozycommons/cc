@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -50,6 +51,32 @@ def test_registry_survives_reopen(tmp_path):
     path = tmp_path / "db.sqlite3"
     Store(path).put({"name": "trip", "members": {"alice": "owner"}})
     assert Store(path).get("trip")["members"] == {"alice": "owner"}
+
+
+def test_registry_uses_wal_and_explicit_transactions(tmp_path):
+    with closing(Store(tmp_path / "registry.sqlite3").db) as db:
+        assert db.isolation_level is None
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert db.execute("PRAGMA busy_timeout").fetchone() == (5000,)
+    with closing(Store(":memory:").db) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("memory",)
+
+
+def test_nested_registry_write_only_commits_with_outer_transaction(tmp_path):
+    path = tmp_path / "registry.sqlite3"
+    writer, reader = Store(path), Store(path)
+    with closing(writer.db), closing(reader.db):
+        record = {"name": "trip"}
+        with pytest.raises(RuntimeError, match="abort update"):
+            with writer.write_transaction():
+                writer.put(record)
+                assert reader.get("trip") is None
+                raise RuntimeError("abort update")
+        assert writer.get("trip") is None
+        with writer.write_transaction():
+            writer.put(record)
+            assert reader.get("trip") is None
+        assert reader.get("trip") == record
 
 
 def test_store_only_creates_apps_table_and_preserves_existing_tables(tmp_path):
