@@ -130,6 +130,12 @@ compatibility API acknowledges guest runs without storing them. Guest
 capabilities are not Commons bearer tokens or signed-in Arcade sessions and do
 not open rooms or authorize profile, history or package management requests.
 
+A guest launch hands the movie its capability as issued, `g.` followed by a
+signed token, rather than the encrypted form signed-in launches carry. The
+movie treats a session id starting with `g.` as a guest and sends no settings
+saves or run records. A signed-in token is URL-safe base64 and never contains
+a dot, in either form. `tests/test_arcade.py` pins both.
+
 ## Guided Practice
 
 Practice is a separate, unranked mode, using the Sprint board. It is available
@@ -344,7 +350,22 @@ rate (0), 60, 100, 144 or 240 fps. In-game custom controls are preserved. Sound
 and handling apply on the next launch. `opponent_level` is stored for later Battle integration but does
 not affect Sprint. Earned ranks and Battle matchmaking are not implemented.
 
+New accounts keep the ladder step `CurDas` 9001 and `CurArr` 9007. The shell's
+movies play their own `DasMs` and `ArrMs` when the player has set them, and
+otherwise put the ladder value on the 20 ms grid, rounding half up, so a new
+account plays 200/40. `GET /arcade/handling` returns the same values, and
+Settings shows them for shell games. The DAS and ARR menus for older movies
+still pick ladder steps.
+
+A Battle record's `MatchType` (`timed` or `last-one-standing`, a direct child of
+the record request) is stored as `match_type` next to `elapsed_ms` from
+`TimeInMS`. Recent runs show it before the result. Older records have none.
+
 When a run ends, the server marks its successful record response with `X-Arcade-Run: finished`. The isolated frame observes that acknowledgement and notifies Commons. This avoids Ruffle’s eval-based ExternalInterface callback, which the frame CSP blocks. A finished-run overlay keeps **Play again** beside the board and focuses it for keyboard activation. Restarting preserves profile settings, creates a fresh session and player frame, and prevents duplicate launch requests. A failed restart leaves the retry action available.
+
+Keys reach the game only while its frame has keyboard focus. When the page
+itself takes focus during a run (a click on the side panel, say), a **Click to
+keep playing** notice covers the board until a click returns focus to the game.
 
 The earlier SQLite store was never configured on the deployed backend. Local
 proof databases contain synthetic runs and are not production state. The local
@@ -444,8 +465,8 @@ their members. The relay forwards opaque game bytes. It does not interpret
 moves, decide winners or record results; results and ratings are a separate
 contract that must not trust a single client's report.
 
-It is off by default. The socket refuses the handshake (HTTP 403) unless the API
-process starts with `ARCADE_ROOMS=on`. No migration, table or credential is
+It is on by default. Setting `ARCADE_ROOMS=off` disables it so the socket
+refuses the handshake (HTTP 403). No migration, table or credential is
 involved: rooms are in-memory and end when their last member leaves or the
 process restarts.
 

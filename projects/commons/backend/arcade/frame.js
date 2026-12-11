@@ -298,6 +298,21 @@ addEventListener('message', async event => {
     }
     if (practicing) bindPractice(player);
     if (battlePractice) bindBattlePractice(player);
+    // A hidden tab or another window takes the keys without a word to the movie. Taking
+    // focus from the player tells the shell (its keys-lost hook), which pauses a solo run
+    // and shows its keys-off notice in a room match. A key from here could not: Esc and P
+    // toggle pause and mean Back and Play in the shell's menus.
+    if (shelled) {
+      const release = () => {
+        if (!document.hidden && document.hasFocus()) return;
+        let element = document.activeElement;
+        while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+        if (element !== player) element?.blur?.();
+        player.blur();
+      };
+      document.addEventListener('visibilitychange', release);
+      addEventListener('blur', release);
+    }
     document.querySelector('#game').append(player);
     await player.ruffle().load({url: base + '/assets/' + launch.entry,
       // Ruffle hands an object's values to the movie as they are. The original page

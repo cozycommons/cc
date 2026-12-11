@@ -32,5 +32,11 @@ it('turns a held gamepad button into the game key inside the player', async () =
   pad.axes[0] = -1; tick(); // the stick on the same action does not press it twice
   buttons[14].pressed = false; pad.axes[0] = 0; tick();
   expect(seen).toEqual([['keydown', 'ArrowLeft', 37, 37], ['keyup', 'ArrowLeft', 37, 37]]);
+  // An older movie has no keys-lost hook: a hidden tab leaves its focus alone.
+  const blur = vi.spyOn(host, 'blur');
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(blur).not.toHaveBeenCalled();
+  hidden.mockRestore();
   vi.unstubAllGlobals();
 });

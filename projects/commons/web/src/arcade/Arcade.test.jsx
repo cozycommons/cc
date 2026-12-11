@@ -43,7 +43,7 @@ it('points shell players to in-game handling without removing the other drawer c
  shared.bundle = {installed:true, can_install:true, games:[{id:'sprint', title:'Sprint', shell:true}]};
  renderArcade('/arcade/sprint');
  fireEvent.click(await screen.findByRole('button', {name:'Settings'}));
- expect(await screen.findByText(/open Settings from the game’s pause menu/)).toBeInTheDocument();
+ expect(await screen.findByText(/set in the game’s own Settings, from its pause menu/)).toBeInTheDocument();
  expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
  expect(screen.queryByLabelText('ARR')).not.toBeInTheDocument();
  expect(screen.getByLabelText('Sound')).toBeInTheDocument();
@@ -194,6 +194,57 @@ it('picks a game from the catalog and launches that game with its own controls a
  await waitFor(()=>expect(screen.getByTitle('Battle game')).toBeInTheDocument());
  const launch=fetch.mock.calls.find(([url])=>url.endsWith('/sessions'));
  expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
+});
+
+it('shows a Battle run’s match type, and none for an older record',async()=>{
+ shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0,60]}]};
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.split('?')[0].endsWith('/runs')?{ok:true,json:async()=>[
+  {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing'}},
+  {id:'r2',game:'battle',started_at:1,complete:true,metrics:{won:false,kos:1}}]}:base(url,options));
+ renderArcade('/arcade?game=battle');
+ await screen.findByText(/^Last one standing · Won · 2 KOs/);
+ expect(screen.getByText(/^Lost · 1 KOs/)).toBeInTheDocument();
+});
+
+it('shows the shell’s handling in Settings from the game’s own values',async()=>{
+ shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0],shell:true}]};
+ const base=fetch.getMockImplementation();
+ fetch.mockImplementation(async(url,options={})=>url.endsWith('/handling')
+  ?{ok:true,json:async()=>({das_ms:200,arr_ms:40})}:base(url,options));
+ renderArcade('/arcade?game=battle');
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
+ expect(await screen.findByText('DAS 200 ms · ARR 40 ms')).toBeInTheDocument();
+ expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
+ expect(screen.queryByLabelText('Frame rate')).not.toBeInTheDocument();  // the shell sets its own
+});
+
+it('lists rotate and hold with the default keys on every cabinet',async()=>{
+ shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0,60]}]};
+ renderArcade('/arcade?game=battle');
+ expect(await screen.findByRole('heading',{name:'Controls'})).toBeInTheDocument();
+ for(const [action,keys] of [['Rotate','X / Z'],['Hold','C'],['Soft drop','↓'],['Hard drop','Space']])
+  expect(screen.getByText(action).nextElementSibling).toHaveTextContent(keys);
+});
+
+it('covers the board with a click-to-play notice while the page holds keyboard focus',async()=>{
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ const focusGame=vi.spyOn(frame.contentWindow,'focus').mockImplementation(()=>{});
+ fireEvent(window,new MessageEvent('message',{origin:'http://localhost:8000',source:frame.contentWindow,data:{type:'arcade-input-ready'}}));
+ await waitFor(()=>expect(focusGame).toHaveBeenCalled());
+ frame.focus();
+ fireEvent.focus(window);
+ await new Promise(resolve=>setTimeout(resolve,10));
+ expect(screen.queryByRole('button',{name:/Click to keep playing/})).not.toBeInTheDocument();
+ screen.getByRole('button',{name:'← Modes'}).focus();
+ const notice=await screen.findByRole('button',{name:/Click to keep playing/});
+ focusGame.mockClear();
+ fireEvent.click(notice);
+ expect(focusGame).toHaveBeenCalled();
+ expect(document.activeElement).toBe(frame);
+ await waitFor(()=>expect(screen.queryByRole('button',{name:/Click to keep playing/})).not.toBeInTheDocument());
 });
 
 it('sends a challenge link join code with the launch and drops a malformed one',async()=>{

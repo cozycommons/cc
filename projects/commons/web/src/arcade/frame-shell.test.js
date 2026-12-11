@@ -50,6 +50,16 @@ it('reports each saved shell round once without disabling the pad or replacing t
     expect(button.mock.calls[0][0].code).toBe('ArrowLeft');
     message({type: 'arcade-touch', action: 'left', down: false});
     expect(document.querySelector('#game > *')).toBe(player);
+    // A hidden tab takes focus from the player, so the shell's own keys-lost hook pauses.
+    const blur = vi.spyOn(player, 'blur');
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(blur).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));  // shown again: nothing to release
+    expect(blur).toHaveBeenCalledTimes(1);
+    expect(button.mock.calls.filter(([event]) => event.code === 'Escape' || event.code === 'KeyP')).toEqual([]);
   } finally {
     append.mockRestore();
     send.mockRestore();

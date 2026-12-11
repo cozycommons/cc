@@ -69,6 +69,12 @@
 .arcade .arcade-check{flex-direction:row;align-items:center;align-self:end;padding-bottom:10px}
 .arcade-check input{width:18px;height:18px;accent-color:var(--accent)}
 .arcade-note{margin:0;color:var(--muted);font-size:.85rem}
+/* Keys go to the game only while its frame has focus. */
+.arcade .arcade-refocus{position:absolute;inset:0;z-index:3;display:grid;place-content:center;width:100%;
+  padding:0;border:0;border-radius:0;background:#0a0d18b8;color:#fff;font-size:1.05rem;font-weight:800;text-align:center}
+/* A solid card, so the notice stays readable over the game's own pause menu. */
+.arcade .arcade-refocus span{display:grid;gap:6px;padding:16px 22px;background:#0e1320;border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px #000a}
+.arcade .arcade-refocus small{font-size:.8rem;font-weight:600;color:#d6dcef}
 .arcade-drawer-foot{display:flex;align-items:center;gap:12px}
 .arcade-drawer-foot [role=status]{color:var(--accent);font-weight:700}
 .arcade .arcade-save{--rim:#ba7348;border:0;background:#ffd777;color:#211937;font-weight:800}
@@ -84,7 +90,8 @@
 .arcade .arcade-key-row [data-code=Space]{width:20%}
 .arcade .arcade-key-row [data-code=ShiftLeft]{width:14%}
 .arcade .arcade-key-row [data-bound]{background:#9ff1da;color:#191631;border-color:#65b799}
-.arcade-bind-row,.arcade-bind-head{display:grid;grid-template-columns:minmax(0,1fr) 2.75rem minmax(4rem,1fr) minmax(4rem,1fr);gap:5px;align-items:center}
+.arcade-bind-row,.arcade-bind-head{display:grid;grid-template-columns:minmax(0,1fr) 3.5rem minmax(4rem,1fr) minmax(4rem,1fr);gap:5px;align-items:center}
+.arcade-bind-row kbd{box-sizing:border-box;max-width:100%;padding:3px 4px;white-space:nowrap}
 .arcade-bind-head{color:var(--muted);font-size:.65rem;font-weight:800;text-transform:uppercase}
 .arcade-bind-row{padding:4px 0;font-size:.82rem}
 .arcade .arcade-bind-row button{min-height:34px;padding:4px;font-size:.8rem}
@@ -206,6 +213,9 @@
 .arcade[data-portal] .arcade-loading,.arcade[data-portal] .arcade-note{color:#243c53}
 .arcade[data-portal] .arcade-drawer :is(a,button):focus-visible{outline-color:#a0d5ff}
 .arcade[data-portal] .arcade-drawer [role=status]{color:var(--muted)}
+/* The drawer keeps its dark panel on the light lobby, so it keeps the dark theme's text. */
+.arcade[data-portal] .arcade-drawer{color:var(--text)}
+.arcade[data-portal] .arcade-drawer .arcade-note{color:var(--muted)}
 .arcade-portal,.arcade[data-portal] .arcade-lobby-history{
   max-width:1080px;margin:0 auto;padding:18px 18px 26px;box-sizing:border-box;background:#fff;
   color:#233646;border-left:1px solid #a9c9cc;border-right:1px solid #a9c9cc

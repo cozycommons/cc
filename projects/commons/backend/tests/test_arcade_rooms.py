@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from arcade import wire
-from arcade.rooms import Limits, RoomHub, launch_keys, room_socket, router, sessions
+from arcade.rooms import Limits, RoomHub, rooms_enabled, launch_keys, room_socket, router, sessions
 
 KEY = b"test-package-key"
 
@@ -513,3 +513,13 @@ def test_stream_limits_match_the_text_socket(make_client):
     for i in range(len(piece) - 1):
         flood.send_bytes(piece[i:i + 1])
     closed_with(flood, 4429)
+
+
+def test_rooms_enabled_defaults_on_and_honors_off(monkeypatch):
+    monkeypatch.delenv("ARCADE_ROOMS", raising=False)
+    assert rooms_enabled() is True
+    monkeypatch.setenv("ARCADE_ROOMS", "on")
+    assert rooms_enabled() is True
+    for off in ("off", "OFF", "0", "false"):
+        monkeypatch.setenv("ARCADE_ROOMS", off)
+        assert rooms_enabled() is False
