@@ -3,6 +3,7 @@ import base64
 import hmac
 import json
 from contextlib import asynccontextmanager
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
@@ -215,8 +216,13 @@ async def test_webhook_expires_while_waiting_for_chat(monkeypatch):
     async with session(monkeypatch) as active:
         call, _, _, _ = active
         stopped = asyncio.Event()
+        deadline = asyncio.timeout(None)
+        clock = Mock(wraps=asyncio)
+        clock.timeout.return_value = deadline
+        monkeypatch.setattr(chat_events, "asyncio", clock)
 
         async def board(*args, **kwargs):
+            deadline.reschedule(asyncio.get_running_loop().time())
             try:
                 await asyncio.Future()
             finally:
@@ -226,6 +232,8 @@ async def test_webhook_expires_while_waiting_for_chat(monkeypatch):
         params = {"name": NAME, "delivery": DELIVERY, "ttlMs": 150, "cursor": "12"}
         assert "result" in (await call("events/subscribe", params)).json()
         await asyncio.wait_for(stopped.wait(), 2)
+        clock.timeout.assert_called_once_with(0.15)
+        assert deadline.expired()
         assert (await call("events/unsubscribe", {"name": NAME, "delivery": {"url": URL}})).json()["error"][
             "code"
         ] == -32023
