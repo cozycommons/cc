@@ -28,6 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from connector_auth import explicit_mock_enabled
 from . import fixtures
 
 API_BASE = "https://api.spotify.com/v1"
@@ -59,7 +60,7 @@ def get_client() -> "SpotifyClient | MockSpotifyClient":
     credentials and without that opt-in, this refuses: a deployment
     missing its Spotify app must not mint accounts from fixture data.
     """
-    if os.environ.get("SPOTIFY_USE_MOCK", "").strip() == "1":
+    if explicit_mock_enabled("SPOTIFY_USE_MOCK"):
         return MockSpotifyClient()
     creds = _env_credentials()
     if creds:

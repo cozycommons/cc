@@ -83,6 +83,21 @@ def espn_foreign(db, _monkeypatch):
                                        'idempotency_key': 'approve-1', 'dry_run': False}}
 
 
+def spotify_foreign(db, _monkeypatch):
+    # Another user's linked Spotify account: the caller is unlinked.
+    db.spotify_accounts.append({
+        'id': str(uuid4()), 'label': 'other', 'spotify_user_id': 'sp-other',
+        'owner_user_id': str(uuid4()), 'last_polled_at': None,
+    })
+    return {
+        'get_spotify_me': {},
+        'get_spotify_top_tracks': {},
+        'get_spotify_top_artists': {},
+        'get_spotify_top_podcasts': {},
+        'get_spotify_summary': {},
+    }
+
+
 def arcade_foreign(db, monkeypatch):
     # Another admin's staged upload: the caller, also an admin, cannot publish it.
     from arcade import agent_tools
@@ -223,6 +238,17 @@ FIXTURES = {
                        'approve_fantasy_change': 'No roster edit .* in your ESPN account'},
         no_resource={'get_fantasy_league': 'reads only the league of the caller’s own linked cookies',
                      'get_fantasy_trends': 'reads only the league of the caller’s own linked cookies'}),
+    'spotify': Fixture(
+        args=lambda db: {
+            'get_spotify_me': {},
+            'get_spotify_top_tracks': {'limit': 5},
+            'get_spotify_top_artists': {'limit': 5},
+            'get_spotify_top_podcasts': {'days': 180, 'limit': 5},
+            'get_spotify_summary': {'days': 180},
+        },
+        foreign=spotify_foreign,
+        foreign_error='Link your Spotify account first',
+    ),
 }
 
 CASES = [pytest.param(provider, tool, level, id=f'{provider.name}.{tool}')

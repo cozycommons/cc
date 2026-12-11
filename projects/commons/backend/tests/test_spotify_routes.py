@@ -201,3 +201,45 @@ def test_delete_account_retires_token(client, db):
     assert r.status_code == 200
     assert client.get("/spotify/me", headers=auth(created["token"])).status_code == 401
     assert db.stores["spotify_accounts"] == []
+
+
+def test_account_page_oauth_flow_redirects_without_exposing_token(db, monkeypatch):
+    from commons_account import routes as account_routes
+
+    monkeypatch.setenv("SITE_URL", "https://cozycommons.dev")
+    app = FastAPI()
+    app.state.spotify_supabase = db
+    app.state.mcp_supabase = db
+    app.include_router(routes.router, prefix="/spotify")
+    app.include_router(account_routes.router, prefix="/account")
+    app.dependency_overrides[account_routes.current_user] = fake_current_user
+    routes._OAUTH_STATES.clear()
+    account_routes._CONNECT_ATTEMPTS.clear()
+    tc = TestClient(app)
+
+    start = tc.post("/account/linked-accounts/spotify", headers={"x-user": "user-42"}, json={})
+    assert start.status_code == 200
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(start.json()["authorize_url"]).query)
+
+    cb = tc.get(
+        "/spotify/onboard/callback",
+        params={"code": query["code"][0], "state": query["state"][0]},
+        follow_redirects=False,
+    )
+    assert cb.status_code == 303
+    assert cb.headers["location"] == "https://cozycommons.dev/account?spotify=connected#spotify"
+    assert cb.headers["cache-control"] == "private, no-store"
+    assert "ccs_" not in cb.headers["location"]
+    assert db.stores["spotify_accounts"][0]["owner_user_id"] == "user-42"
+
+    # Missing code redirects cleanly to the error state instead of raw JSON.
+    start2 = tc.post("/account/linked-accounts/spotify", headers={"x-user": "user-42"}, json={})
+    state2 = urllib.parse.parse_qs(urllib.parse.urlparse(start2.json()["authorize_url"]).query)["state"][0]
+    cb_err = tc.get("/spotify/onboard/callback", params={"state": state2}, follow_redirects=False)
+    assert cb_err.status_code == 303
+    assert cb_err.headers["location"] == "https://cozycommons.dev/account?spotify=error#spotify"
+
+    # Self-service disconnect from /account deletes the user's Spotify row.
+    disc = tc.delete("/account/linked-accounts/spotify", headers={"x-user": "user-42"})
+    assert disc.status_code == 204
+    assert db.stores["spotify_accounts"] == []

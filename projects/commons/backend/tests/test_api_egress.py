@@ -16,10 +16,10 @@ SPEC.loader.exec_module(start)
 # offline commands main:app never imports (bikes.ingest), not API destinations. Scope exemptions to the file so a new caller needs review.
 NON_EGRESS = {
     'cozycommons.dev': {'arcade/agent_tools.py', 'bikes/routes.py', 'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
-                       'ig_logger/sinks/beli/agent_tools.py', 'trips/agent_tools.py',
-                       'floor_planner/agent_tools.py', 'cc_mcp/commons_tools.py'},
+                       'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py', 'spotify/routes.py',
+                       'trips/agent_tools.py', 'floor_planner/agent_tools.py', 'cc_mcp/commons_tools.py'},
     'github.com': {'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
-                   'ig_logger/sinks/beli/agent_tools.py'},
+                   'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py'},
     'partiful.com': {'partiful/partiful_client.py'},
     'resy.com': {'resy/resy_client.py'},
     'fantasy.espn.com': {'espn/team_claims.py'},

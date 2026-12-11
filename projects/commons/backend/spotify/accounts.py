@@ -22,13 +22,12 @@ row.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 
 from cryptography.fernet import InvalidToken, MultiFernet
 
+from connector_auth import hash_bearer_token, resolve_row_by_token
 from credential_keys import credentials_fernet
 
 
@@ -54,9 +53,7 @@ def decrypt_secret(ciphertext: str) -> str:
 
 
 def hash_token(token: str) -> str:
-    # The token is a 256-bit random bearer token (secrets.token_urlsafe),
-    # not a human password: a fast hash is the correct storage here.
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()  # codeql[py/weak-sensitive-data-hashing]
+    return hash_bearer_token(token)
 
 
 def mint_token() -> str:
@@ -168,27 +165,14 @@ _ACCOUNT_COLUMNS = (
 
 
 def _row_by_token(supabase, token: str, columns: str) -> dict:
-    """The one row whose token_hash matches ``token``.
-
-    Looks the hash up directly (token_hash is unique) rather than
-    scanning every account, then re-checks it in constant time.
-    Callers must pass an uncached Supabase client: a retired token has
-    to stop working on the next request (docs/security.md).
-    """
-    if not token or not token.startswith("ccs_"):
-        raise AccountError("invalid token")
-    wanted = hash_token(token)
-    res = (
-        supabase.table("spotify_accounts")
-        .select(columns)
-        .eq("token_hash", wanted)
-        .limit(1)
-        .execute()
+    return resolve_row_by_token(
+        supabase,
+        "spotify_accounts",
+        token,
+        prefix="ccs_",
+        columns=columns,
+        error_type=AccountError,
     )
-    for row in res.data or []:
-        if hmac.compare_digest(str(row.get("token_hash") or ""), wanted):
-            return row
-    raise AccountError("unknown token")
 
 
 def get_account_by_token(supabase, token: str) -> dict:
@@ -254,6 +238,47 @@ def mark_polled(supabase, account_id) -> None:
     supabase.table("spotify_accounts").update(
         {"last_polled_at": datetime.now(timezone.utc).isoformat()}
     ).eq("id", account_id).execute()
+
+
+def linked_account_summary(supabase, owner_user_id) -> dict | None:
+    """Non-secret summary of the Commons user's connected Spotify account, or None."""
+    rows = (
+        supabase.table("spotify_accounts")
+        .select("id,label,spotify_user_id,last_polled_at")
+        .eq("owner_user_id", str(owner_user_id))
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    return {
+        "id": row["id"],
+        "label": row.get("label"),
+        "spotify_user_id": row.get("spotify_user_id"),
+        "last_polled_at": row.get("last_polled_at"),
+    }
+
+
+def get_account_by_owner(supabase, owner_user_id) -> dict:
+    """Resolve the signed-in Commons user's Spotify account without decrypting secrets."""
+    summary = linked_account_summary(supabase, owner_user_id)
+    if summary is None:
+        raise AccountError("no linked account")
+    return summary
+
+
+def delete_account_for_owner(supabase, owner_user_id) -> bool:
+    """Delete the Commons user's Spotify account row (cascades plays and snapshots)."""
+    res = (
+        supabase.table("spotify_accounts")
+        .delete()
+        .eq("owner_user_id", str(owner_user_id))
+        .execute()
+    )
+    return bool(res.data)
 
 
 def delete_account(supabase, account_id) -> str:

@@ -349,9 +349,78 @@ function PartifulAccount({ account, openOnLoad, onConnected }) {
   </li>;
 }
 
-function LinkedAccounts({ hash }) {
+function isSafeSpotifyAuthorizeUrl(raw) {
+  try {
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.protocol === 'https:' && parsed.hostname === 'accounts.spotify.com') return true;
+    return parsed.origin === window.location.origin
+      || (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'));
+  } catch {
+    return false;
+  }
+}
+
+function SpotifyAccount({ account, openOnLoad, oauthStatus, onDisconnected, navigate }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState(
+    oauthStatus === 'error' ? 'Spotify sign-in did not finish. Try connecting again.' : ''
+  );
+  const row = useRef(null);
+  useEffect(() => { if (openOnLoad) row.current?.scrollIntoView?.(); }, [openOnLoad]);
+
+  const connect = async () => {
+    setBusy('connect'); setError('');
+    try {
+      const result = await accountRequest('/linked-accounts/spotify', { method: 'POST', body: {} });
+      if (!result?.authorize_url || !isSafeSpotifyAuthorizeUrl(result.authorize_url)) {
+        throw new Error('Spotify sign-in URL was invalid.');
+      }
+      navigate(result.authorize_url);
+    } catch (err) {
+      setError(err.message);
+      setBusy('');
+    }
+  };
+
+  const disconnect = async () => {
+    setBusy('disconnect'); setError('');
+    try {
+      await accountRequest('/linked-accounts/spotify', { method: 'DELETE' });
+      setConfirming(false);
+      onDisconnected();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return <li className="cc-account-connection" id="spotify" ref={row}>
+    <div>
+      <strong>Spotify</strong>
+      <p className="cc-account-muted">
+        {account ? (account.spotify_user_id ? `Connected · ${account.spotify_user_id}` : 'Connected') : 'Not connected'}
+      </p>
+      {oauthStatus === 'connected' && account && <p role="status" className="cc-account-muted">Spotify connected.</p>}
+      {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
+    </div>
+    {confirming ? <div className="cc-account-confirm" role="group" aria-label="Disconnect Spotify?">
+      <button type="button" className="cc-button cc-button--destructive" data-agent-confirm disabled={busy !== ''} onClick={disconnect}>
+        {busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect Spotify'}</button>
+      <button type="button" className="cc-button cc-button--ghost" disabled={busy !== ''} onClick={() => setConfirming(false)}>Cancel</button>
+    </div> : <div className="cc-account-confirm">
+      <button type="button" className="cc-button cc-button--secondary" disabled={busy !== ''} onClick={connect}>
+        {busy === 'connect' ? 'Opening Spotify…' : account ? 'Reconnect' : 'Connect'}</button>
+      {account && <button type="button" className="cc-button cc-button--ghost" disabled={busy !== ''} onClick={() => setConfirming(true)}>Disconnect</button>}
+    </div>}
+  </li>;
+}
+
+function LinkedAccounts({ hash, search, navigate }) {
   const [linked, setLinked] = useState(null);
   const [error, setError] = useState('');
+  const oauthStatus = new URLSearchParams(search || '').get('spotify');
   const load = useCallback(async () => {
     setError('');
     try { setLinked(await accountRequest('/linked-accounts')); } catch (err) { setError(err.message); }
@@ -371,13 +440,18 @@ function LinkedAccounts({ hash }) {
           onConnected={(account) => setLinked((current) => ({ ...current, espn: account }))} />
         <PartifulAccount account={linked.partiful} openOnLoad={hash === '#partiful'}
           onConnected={(account) => setLinked((current) => ({ ...current, partiful: account }))} />
+        <SpotifyAccount account={linked.spotify} openOnLoad={hash === '#spotify'} oauthStatus={oauthStatus}
+          navigate={navigate}
+          onDisconnected={() => setLinked((current) => ({ ...current, spotify: null }))} />
       </ul>}
   </section>;
 }
 
-export default function Account() {
+const defaultNavigate = (url) => window.location.assign(url);
+
+export default function Account({ navigate = defaultNavigate } = {}) {
   const { status, profile } = useCommonsIdentity();
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
   const [error, setError] = useState('');
   const scrolled = useRef('');
   useEffect(() => {
@@ -407,7 +481,7 @@ export default function Account() {
           <p className="cc-account-muted">Just want to play? <Link to="/arcade">Play Arcade as a guest</Link>.</p>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
-          : <><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} /></>}
+          : <><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /></>}
     </main>
   </div>;
 }

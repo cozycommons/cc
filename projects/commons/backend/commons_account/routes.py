@@ -24,6 +24,7 @@ from partiful import accounts as partiful_accounts
 from partiful.partiful_client import PartifulClient, PartifulCodeRejected, PartifulError, normalize_phone
 from resy import accounts as resy_accounts
 from resy.resy_client import ResyAuthError, ResyError
+from spotify import accounts as spotify_accounts
 from trips.profiles import avatar_url
 
 router = APIRouter()
@@ -152,7 +153,8 @@ def linked_accounts(request: Request, user=Depends(current_user)):
     return {'beli': beli_accounts.linked_account_summary(client(request), user.id),
             'resy': resy_accounts.linked_account_summary(client(request), user.id),
             'espn': espn_accounts.linked_account_summary(client(request), user.id),
-            'partiful': partiful_accounts.linked_account_summary(client(request), user.id)}
+            'partiful': partiful_accounts.linked_account_summary(client(request), user.id),
+            'spotify': spotify_accounts.linked_account_summary(client(request), user.id)}
 
 
 @router.post('/linked-accounts/beli')
@@ -457,3 +459,26 @@ def claim_espn_token(body: EspnToken, request: Request, user=Depends(current_use
         raise HTTPException(409, 'This ESPN team is connected to another Cozy Commons user. '
                                  'Sign in as that user to manage it.')
     return {'status': outcome, 'account': account}
+
+
+class SpotifyStart(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    label: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post('/linked-accounts/spotify')
+def connect_spotify(request: Request, body: Optional[SpotifyStart] = None, user=Depends(current_user)):
+    """Start Spotify OAuth for the signed-in Commons user and return the authorize URL."""
+    from spotify.routes import start_oauth
+
+    connect_rate_check('spotify-user:' + str(user.id))
+    label = (body.label if body and body.label else '').strip()
+    return {'authorize_url': start_oauth(request, str(user.id), label=label, return_to='account')}
+
+
+@router.delete('/linked-accounts/spotify', status_code=204)
+def disconnect_spotify(request: Request, user=Depends(current_user)):
+    """Disconnect the caller's Spotify tracker account and delete its stored history."""
+    spotify_accounts.delete_account_for_owner(client(request), user.id)
+    return Response(status_code=204)
