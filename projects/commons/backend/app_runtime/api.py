@@ -1,6 +1,7 @@
 """Registry APIs and authorization decisions for the Apps edge worker."""
 
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -260,8 +261,21 @@ def public_record(record, who):
     }
 
 
-def accessible_apps(who):
-    return [public_record(record, who) for record in store.all() if allowed(record, who)]
+def accessible_apps(who, *, management=False):
+    for record in store.all():
+        if allowed(record, who):
+            view = public_record(record, who)
+            if management and allowed(record, who, "owner"):
+                view["members"] = canonical_members(record)
+                view["owner"] = record.get("owner")
+                view["confirmed_members"] = sorted(confirmed_members(record) & view["members"].keys())
+            yield view
+        elif record.get("runtime") == "edge" and record["routes"].get("default", {}).get("public"):
+            public = {key: route for key, route in record["routes"].items() if route.get("public")}
+            view = public_record({**record, "routes": public}, who)
+            view["role"] = "member"
+            view.pop("repository", None)
+            yield view
 
 
 @app.exception_handler(ValueError)
@@ -281,7 +295,7 @@ def health(request: Request, response: Response):
 
 @app.get("/api/apps")
 def list_apps(who=Depends(identity)):
-    return accessible_apps(who)
+    return list(accessible_apps(who))
 
 
 class RouteFlags(BaseModel):
@@ -308,7 +322,7 @@ def create(body: Create, request: Request, who=Depends(identity)):
         raise HTTPException(403, "Only Commons admins may register apps")
     name = slug(body.name)
     with store.write_transaction():
-        if store.get(name):
+        if store.get(name, include_archived=True):
             raise HTTPException(409, "App name already allocated")
         record = {
             "name": name,
@@ -480,16 +494,25 @@ def unexpose(name: str, service: str, who=Depends(identity)):
 
 
 def browser_apps(who):
-    views = []
-    for record in store.all():
-        if allowed(record, who):
-            view = public_record(record, who)
-            if allowed(record, who, "owner"):
-                view["members"] = canonical_members(record)
-                view["owner"] = record.get("owner")
-                view["confirmed_members"] = confirmed_members(record) & view["members"].keys()
-            views.append(view)
-    return views
+    return list(accessible_apps(who, management=True))
+
+
+def directory_revision(records, session):
+    payload = json.dumps(records, sort_keys=True).encode()
+    return hmac.new(session["csrf"].encode(), payload, hashlib.sha256).hexdigest()
+
+
+@app.get("/api/directory/revision", include_in_schema=False)
+def directory_version(request: Request):
+    if not hosted_auth:
+        raise HTTPException(404)
+    session = hosted_auth.session(request)
+    if not session or session["host"] != settings.portal:
+        raise HTTPException(401)
+    who = hosted_auth.browser_user(request, session)
+    if not who:
+        raise HTTPException(401)
+    return {"revision": directory_revision(browser_apps(who), session)}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -505,7 +528,7 @@ def index(request: Request):
     confirmed = {who} | {uid for record in records for uid in record.get("confirmed_members", ())}
     profile_data = hosted_auth.member_profiles(session["token"], confirmed, ids - confirmed)
     return portal.dashboard(
-        records, session["csrf"], who, **profile_data,
+        records, session["csrf"], who, **profile_data, revision=directory_revision(records, session),
         open_app=request.query_params.get("app"), notice=request.query_params.get("notice"),
         error=request.query_params.get("error"),
     )

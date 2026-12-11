@@ -47,6 +47,14 @@ test('SQL is hidden without an MCP decision and requires a valid user ID', async
   expect((await request('/sql', 'invalid', { sql: 'SELECT 1' })).status).toBe(401);
 });
 
+test('the SDK migration ledger is outside the SQL surface', async () => {
+  const result = await request('/sql', owner, {
+    sql: "SELECT name FROM sqlite_master WHERE name = '_cozy_migrations'",
+  });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ rows: [] });
+});
+
 test('read mode binds values and caps the result', async () => {
   const read = await request('/sql', owner, { sql: 'SELECT ? AS value, ? AS count, ? AS missing;', params: ['abc', 7, null] });
   expect(read.status).toBe(200);

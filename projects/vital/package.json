@@ -13,7 +13,9 @@
     "build": "npm run build:frontend && npx wrangler deploy --dry-run",
     "dev": "npm run build:frontend && wrangler dev"
   },
+  "cozy": { "api": "http" },
   "dependencies": {
+    "@cozy/app": "file:../../packages/cozy-app",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "@ui-sdk/core": "0.1.0-beta.6",

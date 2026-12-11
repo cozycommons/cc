@@ -17,7 +17,9 @@
     "test:search": "cd frontend && vite build --config vite.pilot.config.js && playwright test sessionSearch.spec.js webmcp.spec.js",
     "test:browser": "cd frontend && vite build --config vite.pilot.config.js && playwright test"
   },
+  "cozy": { "api": "http" },
   "dependencies": {
+    "@cozy/app": "file:../../packages/cozy-app",
     "@ui-sdk/core": "0.1.0-beta.6",
     "@ui-sdk/react": "0.1.0-beta.6",
     "lucide-react": "0.539.0",

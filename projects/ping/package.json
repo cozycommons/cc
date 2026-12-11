@@ -12,7 +12,9 @@
     "deploy:check": "npm run typecheck && npx vitest run && npm run build:frontend",
     "build": "npm run build:frontend && npx wrangler deploy --dry-run"
   },
+  "cozy": { "api": "http" },
   "dependencies": {
+    "@cozy/app": "file:../../packages/cozy-app",
     "react": "19.0.0",
     "react-dom": "19.0.0"
   },

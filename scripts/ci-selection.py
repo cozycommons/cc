@@ -87,6 +87,8 @@ def select(paths, test_files):
             "projects/commons/backend/cc_mcp/cozy_apps.json",
         }:
             cozy_app_dirs.update(cozy_apps)
+            if path.startswith("packages/cozy-app/"):
+                workout = True
             if path.endswith("cozy_apps.json"):
                 mcp_providers = True
                 backend.add("cc_mcp")

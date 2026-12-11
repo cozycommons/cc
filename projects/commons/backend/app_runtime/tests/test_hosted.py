@@ -1089,6 +1089,34 @@ def relative_luminance(color):
     return sum(value * weight for value, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
 
 
+class PortalScriptParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.scripts = []
+        self.in_script = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.scripts.append(attrs)
+            self.in_script = True
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.in_script = False
+
+    def handle_data(self, data):
+        if self.in_script:
+            assert not data.strip(), "Inline portal script"
+
+
+def test_portal_parser_detects_mixed_case_scripts():
+    parser = PortalScriptParser()
+    parser.feed('<ScRiPt src="unexpected.js"></ScRiPt>')
+    assert parser.scripts == [[("src", "unexpected.js")]]
+    with pytest.raises(AssertionError, match="Inline portal script"):
+        parser.feed("<SCRIPT>unexpected()</SCRIPT>")
+
+
 def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
     client, api = hosted
     session = api.hosted_auth.new_session(api.settings.portal, "owner-token")
@@ -1106,7 +1134,18 @@ def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
         assert "<style>" not in response.text
 
     for response in html_pages:
-        assert "<script" not in response.text
+        parser = PortalScriptParser()
+        parser.feed(response.text)
+        parser.close()
+        assert not parser.in_script
+        if response is html_pages[-1]:
+            [attrs] = parser.scripts
+            assert len(attrs) == 3
+            attributes = dict(attrs)
+            assert re.fullmatch(r"[a-f0-9]{64}", attributes.pop("data-revision"))
+            assert attributes == {"defer": None, "src": "/directory.js"}
+        else:
+            assert not parser.scripts
         csp = response.headers["content-security-policy"]
         assert "style-src 'unsafe-inline'" in csp
         assert "script-src 'self'" in csp
@@ -1340,3 +1379,63 @@ def test_non_admin_owner_only_requests_public_profiles_for_confirmed_members(edg
 
     assert c.post('/apps/trip/members', headers=headers, data={**form, 'role': 'none'}).status_code == 303
     assert OTHER not in api.store.get('trip')['confirmed_members']
+
+
+def test_directory_reconciliation_archives_only_retired_apps_and_preserves_members(hosted_api, tmp_path):
+    store = hosted_api.store
+    path = write_edge_manifest(tmp_path / "manifest.json", edge_entry())
+    reconcile_edge_apps(store, path)
+    trip = store.get("trip")
+    trip["members"][OTHER] = "contributor"
+    store.put(trip)
+    for name in ("jason-health", "shell-eval", "one-more", "unrelated"):
+        store.put({"name": name, "runtime": "boat", "members": {OWNER: "owner"}})
+    write_edge_manifest(path, edge_entry("new-app"))
+    reconcile_edge_apps(store, path)
+    assert [app["name"] for app in store.all()] == ["new-app", "unrelated"]
+    archived = store.all(include_archived=True)
+    for name in ("jason-health", "shell-eval", "one-more", "trip"):
+        assert not store.get(name)
+        assert store.get(name, include_archived=True)["archived_at"]
+    reconcile_edge_apps(store, path)
+    assert store.all(include_archived=True) == archived
+    write_edge_manifest(path, edge_entry())
+    reconcile_edge_apps(store, path)
+    assert store.get("trip")["members"][OTHER] == "contributor"
+
+
+def test_directory_revision_tracks_visible_changes_without_disclosing_private_routes(edge, tmp_path):
+    client, api = edge
+    manifest = write_edge_manifest(tmp_path / "manifest.json", edge_entry(visibility="public"), edge_entry("secret"))
+    reconcile_edge_apps(api.store, manifest)
+    record = api.store.get("trip")
+    record["routes"]["staff"] = {"public": False}
+    record["repository"] = "private-repository"
+    api.store.put(record)
+    path = "/api/directory/revision"
+    assert client.get(path).status_code == 401
+    session = api.hosted_auth.new_session(api.settings.portal, "other-token")
+    client.cookies.set(SESSION, session, domain=api.settings.portal, path="/")
+    page = client.get("/")
+    revision = client.get(path).json()["revision"]
+    assert f'data-revision="{revision}"' in page.text
+    assert 'src="/directory.js"' in page.text
+    assert client.get("/directory.js").status_code == 200
+    assert "Open Trip" in page.text and "Manage members" not in page.text
+    assert "staff" not in page.text and "Open Secret" not in page.text
+    listing = client.get("/api/apps", headers=bearer("other-token")).json()
+    assert [item["name"] for item in listing] == ["trip"]
+    assert listing[0]["role"] == "member" and "repository" not in listing[0]
+    assert set(listing[0]["routes"]) == {"default"}
+    assert OTHER not in api.store.get("trip")["members"]
+    secret = api.store.get("secret")
+    secret["maintenance"] = True
+    api.store.put(secret)
+    assert client.get(path).json()["revision"] == revision
+    record["routes"]["default"]["public"] = False
+    api.store.put(record)
+    assert client.get(path).json()["revision"] != revision
+    assert "Open Trip" not in client.get("/").text
+    record["members"][OTHER] = "member"
+    api.store.put(record)
+    assert "Open Trip" in client.get("/").text

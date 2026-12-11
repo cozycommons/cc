@@ -52,6 +52,7 @@ function scaffold(folder, { slug, scope }) {
   for (const file of ['vite.config.ts', '.npmrc']) copyFileSync(join(vital, file), join(folder, file));
   const pkg = readJson(join(ping, 'package.json'));
   pkg.name = slug;
+  delete pkg.cozy;
   const { dependencies } = readJson(join(vital, 'package.json'));
   Object.assign(pkg.dependencies, {
     '@cozy/app': 'file:../../packages/cozy-app',

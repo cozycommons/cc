@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import re
 import time
 from uuid import UUID
@@ -53,9 +54,14 @@ def reconcile_edge_apps(store, manifest_path) -> str | None:
 
     with store.write_transaction():
         updates = []
+        for record in store.all():
+            name = record["name"]
+            retired = name in {"jason-health", "shell-eval", "one-more"}
+            if name not in declared and (record.get("runtime") == "edge" or retired):
+                updates.append({**record, "archived_at": time.time()})
         for name, (owner, visibility) in declared.items():
             now = time.time()
-            existing = store.get(name)
+            existing = store.get(name, include_archived=True)
             if existing is not None:
                 if existing.get("runtime") not in {"edge", "cloudflare"} or existing.get("sandbox_id"):
                     raise ValueError(f"Refusing to convert existing app {name} to the edge runtime")
@@ -64,6 +70,7 @@ def reconcile_edge_apps(store, manifest_path) -> str | None:
                 if (pinned is not None and pinned != owner) or (owners and owner not in owners):
                     raise ValueError(f"Conflicting owner for edge app {name}")
             record = dict(existing) if existing is not None else {"name": name, "members": {}, "routes": {}, "created_at": now}
+            record.pop("archived_at", None)
             record.pop("allocation_key", None)
             record["members"] = {user: canonical_role(role) for user, role in record.get("members", {}).items()}
             record["members"][owner] = "owner"
@@ -81,4 +88,7 @@ def reconcile_edge_apps(store, manifest_path) -> str | None:
                 record["updated_at"] = now
                 updates.append(record)
         store.put_apps(updates)
+    archived = [record["name"] for record in store.all(include_archived=True) if "archived_at" in record]
+    logging.getLogger("uvicorn.error").info("Apps manifest reconciled, %d active Workers, archived slugs %s",
+                                            len(declared), sorted(archived))
     return manifest_sha256
