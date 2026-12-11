@@ -1089,6 +1089,34 @@ def relative_luminance(color):
     return sum(value * weight for value, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
 
 
+class PortalScriptParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.scripts = []
+        self.in_script = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.scripts.append(attrs)
+            self.in_script = True
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.in_script = False
+
+    def handle_data(self, data):
+        if self.in_script:
+            assert not data.strip(), "Inline portal script"
+
+
+def test_portal_parser_detects_mixed_case_scripts():
+    parser = PortalScriptParser()
+    parser.feed('<ScRiPt src="unexpected.js"></ScRiPt>')
+    assert parser.scripts == [[("src", "unexpected.js")]]
+    with pytest.raises(AssertionError, match="Inline portal script"):
+        parser.feed("<SCRIPT>unexpected()</SCRIPT>")
+
+
 def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
     client, api = hosted
     session = api.hosted_auth.new_session(api.settings.portal, "owner-token")
@@ -1106,12 +1134,18 @@ def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
         assert "<style>" not in response.text
 
     for response in html_pages:
-        scripts = re.findall(r"<script[^>]*>.*?</script>", response.text, re.DOTALL)
+        parser = PortalScriptParser()
+        parser.feed(response.text)
+        parser.close()
+        assert not parser.in_script
         if response is html_pages[-1]:
-            assert len(scripts) == 1
-            assert re.fullmatch(r'<script defer src="/directory.js" data-revision="[a-f0-9]{64}"></script>', scripts[0])
+            [attrs] = parser.scripts
+            assert len(attrs) == 3
+            attributes = dict(attrs)
+            assert re.fullmatch(r"[a-f0-9]{64}", attributes.pop("data-revision"))
+            assert attributes == {"defer": None, "src": "/directory.js"}
         else:
-            assert "<script" not in response.text
+            assert not parser.scripts
         csp = response.headers["content-security-policy"]
         assert "style-src 'unsafe-inline'" in csp
         assert "script-src 'self'" in csp
