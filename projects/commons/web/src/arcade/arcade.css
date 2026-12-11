@@ -70,8 +70,10 @@
 .arcade-check input{width:18px;height:18px;accent-color:var(--accent)}
 .arcade-note{margin:0;color:var(--muted);font-size:.85rem}
 /* Keys go to the game only while its frame has focus. */
-.arcade .arcade-refocus{position:absolute;inset:0;z-index:3;display:grid;place-content:center;gap:6px;width:100%;
+.arcade .arcade-refocus{position:absolute;inset:0;z-index:3;display:grid;place-content:center;width:100%;
   padding:0;border:0;border-radius:0;background:#0a0d18b8;color:#fff;font-size:1.05rem;font-weight:800;text-align:center}
+/* A solid card, so the notice stays readable over the game's own pause menu. */
+.arcade .arcade-refocus span{display:grid;gap:6px;padding:16px 22px;background:#0e1320;border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px #000a}
 .arcade .arcade-refocus small{font-size:.8rem;font-weight:600;color:#d6dcef}
 .arcade-drawer-foot{display:flex;align-items:center;gap:12px}
 .arcade-drawer-foot [role=status]{color:var(--accent);font-weight:700}

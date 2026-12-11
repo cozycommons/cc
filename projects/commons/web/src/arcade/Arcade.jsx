@@ -406,7 +406,7 @@ export default function Arcade() {
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
             {away && !finished && <button className="arcade-refocus" onClick={refocus}>
-              Click to keep playing<small>The game lost keyboard focus.</small></button>}
+              <span>Click to keep playing<small>The game lost keyboard focus.</small></span></button>}
             {practice && inputReady && !coachStarted && !finished &&
               <button className="arcade-practice-start" onMouseDown={event => event.preventDefault()} onClick={() => {
                 frame.current?.contentWindow?.focus();
