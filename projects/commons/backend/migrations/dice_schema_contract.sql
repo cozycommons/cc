@@ -409,3 +409,5 @@ SELECT public.arcade_readiness();
 
 -- 0099: Cozy Chefs cooks are server-only and part of the shared release.
 SELECT public.chefs_readiness();
+
+SELECT public.commons_project_memberships_readiness();

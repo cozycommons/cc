@@ -41,6 +41,7 @@ def hosted_api(tmp_path, monkeypatch):
     api = importlib.import_module('app_runtime.api')
     monkeypatch.setattr(api.hosted_auth, 'user', lambda token: {'owner-token': OWNER, 'viewer-token': VIEWER, 'other-token': OTHER}.get(token))
     monkeypatch.setattr(api.hosted_auth, 'is_admin', lambda token, user_id: token == 'owner-token' and user_id == OWNER)
+    monkeypatch.setattr(api.hosted_auth, 'member_profiles', lambda *_: {'caller_is_admin': False, 'profiles': {}})
     yield api
     api.store.db.close()
     sys.modules.pop('app_runtime.api', None)
@@ -199,7 +200,7 @@ def test_portal_forms_require_owner_host_bound_session_origin_and_csrf(edge, act
     else:
         assert saved['members'][OTHER] == 'contributor'
         owner_page = c.get('/', headers=cookie)
-        assert f'aria-label="Remove member {OTHER}"' in owner_page.text
+        assert f'aria-label="Remove Unnamed account · …{OTHER[-6:]}"' in owner_page.text
         assert c.post(path, headers=headers, data={**data, 'role': 'none'}).status_code == 303
         assert OTHER not in api.store.get('trip')['members']
     assert c.post('/_commons/logout', headers=headers, data={'csrf': 'wrong'}).status_code == 403
@@ -634,6 +635,7 @@ def test_public_edge_browser_identity(public_edge, token, role, who):
     assert response.json() == {
         'action': 'allow', 'role': role, 'user_id': who, 'public_route': True,
     }
+    assert set(api.store.get('trip')['confirmed_members']) == ({OWNER, VIEWER} if who == VIEWER else {OWNER})
 
 
 @pytest.mark.parametrize('fields', [{'method': 'POST'}, {'upgrade': 'websocket'}])
@@ -960,6 +962,7 @@ def test_edge_manifest_updates_existing_app(hosted_api, tmp_path, monkeypatch, r
         assert record["runtime"] == "edge"
         assert "sandbox_id" not in record
         assert record["members"] == {OWNER: "owner", VIEWER: "member", OTHER: "contributor"}
+        assert record["confirmed_members"] == [OWNER]
         assert record["routes"]["default"] == {"port": 443, "public": False, "viewers": True}
         assert record["status"] == "running"
         assert record["created_at"] == 123
@@ -970,8 +973,10 @@ def test_edge_manifest_updates_existing_app(hosted_api, tmp_path, monkeypatch, r
         assert edge_check(c, host=host, cookie=f"{SESSION}={session}").json() == {
             "action": "allow", "role": "member", "user_id": VIEWER, "public_route": False,
         }
+        confirmed = api.store.get("workout")
+        assert confirmed == {**record, "confirmed_members": [OWNER, VIEWER]}
         reconcile_edge_apps(api.store, path)
-        assert api.store.get("workout") == record
+        assert api.store.get("workout") == confirmed
 
 
 @pytest.mark.parametrize("entry", [
@@ -1204,8 +1209,10 @@ def test_internal_admin_app_roles(edge, tmp_path, monkeypatch):
     assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OTHER, 'role': 'owner'}).json()['members'][OTHER] == 'owner'
     reconcile_edge_apps(api.store, manifest)
     assert api.store.get('trip')['members'][OTHER] == 'owner'
+    assert set(api.store.get('trip')['confirmed_members']) == {OWNER, OTHER}
     assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OWNER, 'role': 'member'}).status_code == 400
     assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': OTHER, 'role': 'none'}).status_code == 200
+    assert api.store.get('trip')['confirmed_members'] == [OWNER]
     assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': VIEWER, 'role': 'viewer'}).status_code == 422
     assert c.put(member_path, headers=credentials, json={'name': 'trip', 'user_id': 'invalid', 'role': 'member'}).status_code == 422
     record = api.store.get('trip')
@@ -1214,3 +1221,122 @@ def test_internal_admin_app_roles(edge, tmp_path, monkeypatch):
     assert c.get(path, headers=credentials).json()['apps'][0]['visibility'] == 'private'
     monkeypatch.setattr(api, 'settings', replace(api.settings, caller_secret=''))
     assert c.get(path, headers=credentials).status_code == 404
+
+
+def test_portal_email_membership_and_safe_feedback(hosted, monkeypatch):
+    from fastapi import HTTPException
+
+    c, api = hosted
+    auth = api.hosted_auth
+    key = auth.new_session(api.settings.portal, 'owner-token')
+    headers = {'Cookie': f'{SESSION}={key}', 'Origin': 'https://apps.example.test'}
+    form = {'csrf': auth.sessions.get(key)['csrf'], 'role': 'contributor'}
+
+    def resolve(token, email):
+        assert token == 'owner-token'
+        if email == 'missing@example.test':
+            raise HTTPException(404)
+        if email == 'private@example.test':
+            raise HTTPException(403)
+        assert email == 'new@example.test'
+        return OTHER
+
+    monkeypatch.setattr(auth, 'resolve_member_email', resolve)
+    for identifier, code in [('missing@example.test', 'member_not_found'),
+                             ('private@example.test', 'email_admin_only'),
+                             ('invalid', 'invalid_user_id')]:
+        result = c.post('/apps/trip/members', headers=headers, data={**form, 'identifier': identifier})
+        assert result.headers['location'] == f'/?app=trip&error={code}#app-trip'
+    result = c.post('/apps/trip/members', headers=headers, data={**form, 'identifier': ' new@example.test '})
+    assert result.headers['location'] == '/?app=trip&notice=member_saved#app-trip'
+    assert api.store.get('trip')['members'][OTHER] == 'contributor'
+
+    def profiles(token, ids, admin_only_ids):
+        assert token == 'owner-token'
+        assert {OWNER, OTHER} <= ids
+        assert admin_only_ids == {VIEWER}
+        return {'caller_is_admin': True, 'profiles': {
+            OWNER: {'display_name': 'Owner <name>'}, OTHER: {'display_name': 'New', 'email': 'new@example.test'},
+        }}
+
+    monkeypatch.setattr(auth, 'member_profiles', profiles)
+    page = c.get(result.headers['location'], headers=headers).text
+    assert '<details open>' in page
+    assert 'Member access saved.' in page
+    assert 'Email or Commons user ID' in page
+    assert 'Owner &lt;name&gt;' in page
+    assert 'new@example.test' in page
+    assert 'Invite to Cozy Chat' in page
+    assert 'ignored-synthetic-input' not in c.get('/?app=trip&error=ignored-synthetic-input', headers=headers).text
+
+
+def test_hosted_profiles_bridge_uses_signed_caller_header_and_fails_closed(hosted_api, monkeypatch):
+    import httpx
+
+    from app_runtime import hosted_auth as module
+
+    auth = HostedAuth(hosted_api.settings, hosted_api.store)
+    def post(request):
+        assert request.url.host == 'api.example.test'
+        assert request.headers['Authorization'] == 'Bearer owner-token'
+        assert request.headers['X-Commons-Apps-Caller'] == CALLER
+        if request.url.path == '/admin/internal/app-profiles':
+            assert json.loads(request.content) == {'user_ids': [OWNER], 'admin_only_user_ids': []}
+            return httpx.Response(200, json={'caller_is_admin': False, 'profiles': {OWNER: {'display_name': 'Owner'}}})
+        assert request.url.path == '/admin/internal/app-resolve-member'
+        assert json.loads(request.content) == {'email': 'new@example.test'}
+        return httpx.Response(200, json={'user_id': OTHER})
+
+    client_type = httpx.Client
+    monkeypatch.setattr(module.httpx, 'Client',
+                        lambda **kwargs: client_type(transport=httpx.MockTransport(post), **kwargs))
+    assert auth.member_profiles('owner-token', [OWNER, OWNER]) == {
+        'caller_is_admin': False, 'profiles': {OWNER: {'display_name': 'Owner'}},
+    }
+    assert auth.resolve_member_email('owner-token', 'new@example.test') == OTHER
+    monkeypatch.setattr(auth, '_accounts_request', lambda *_: {})
+    assert auth.member_profiles('owner-token', [OWNER]) == {'caller_is_admin': False, 'profiles': {}}
+
+def test_non_admin_owner_only_requests_public_profiles_for_confirmed_members(edge, monkeypatch):
+    c, api = edge
+    auth = api.hosted_auth
+    monkeypatch.setattr(auth, 'is_admin', lambda *_: False)
+    monkeypatch.setattr(auth, 'member_profiles', HostedAuth.member_profiles.__get__(auth))
+
+    requests = []
+    caller_is_admin = False
+
+    def accounts(token, endpoint, payload):
+        assert (token, endpoint) == ('owner-token', 'app-profiles')
+        requests.append(payload)
+        return {'caller_is_admin': caller_is_admin, 'profiles': {
+            OWNER: {'display_name': 'alex@example.test'},
+            **({OTHER: {'display_name': 'Confirmed Name'}} if OTHER in payload['user_ids'] else {}),
+        }}
+
+    monkeypatch.setattr(auth, '_accounts_request', accounts)
+    key = auth.new_session(api.settings.portal, 'owner-token')
+    headers = {'Cookie': f'{SESSION}={key}', 'Origin': 'https://apps.example.test'}
+    form = {'csrf': auth.sessions.get(key)['csrf'], 'identifier': OTHER, 'role': 'member'}
+    assert c.post('/apps/trip/members', headers=headers, data=form).status_code == 303
+    page = c.get('/', headers=headers).text
+    assert requests == [{'user_ids': [OWNER], 'admin_only_user_ids': [VIEWER, OTHER]}]
+    assert 'Confirmed Name' not in page
+    assert 'alex@example.test' not in page
+
+    caller_is_admin = True
+    assert 'alex@example.test' in c.get('/', headers=headers).text
+    caller_is_admin = False
+
+    assert edge_check(c, apps_caller=CALLER, authorization='Bearer other-token').json()['action'] == 'allow'
+    assert OTHER in api.store.get('trip')['confirmed_members']
+    with monkeypatch.context() as patch:
+        def unexpected_write(*_):
+            pytest.fail('A confirmed member authorization wrote to SQLite')
+        patch.setattr(api.store, 'put', unexpected_write)
+        assert edge_check(c, apps_caller=CALLER, authorization='Bearer other-token').json()['action'] == 'allow'
+    assert 'Confirmed Name' in c.get('/', headers=headers).text
+    assert requests[-1] == {'user_ids': [OWNER, OTHER], 'admin_only_user_ids': [VIEWER]}
+
+    assert c.post('/apps/trip/members', headers=headers, data={**form, 'role': 'none'}).status_code == 303
+    assert OTHER not in api.store.get('trip')['confirmed_members']

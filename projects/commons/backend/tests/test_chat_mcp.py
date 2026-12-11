@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import HTTPException
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
@@ -39,8 +38,20 @@ def test_chat_origin_configuration(monkeypatch):
     assert chat_api_url() == "https://chat.example.test/api/chat"
 
 
+def mock_access_rpc(monkeypatch, db, outcome):
+    original = db.rpc
+
+    def rpc(name, args):
+        if name != "commons_check_project_access":
+            return original(name, args)
+        assert args == {"p_project": "chat", "p_user_id": db.user.id}
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=outcome()))
+
+    monkeypatch.setattr(db, "rpc", rpc)
+
+
 def test_chat_invites_fall_back_only_if_canonical_setting_is_unset(monkeypatch, db):
-    monkeypatch.setattr("cc_mcp.chat_tools.user_role", lambda *_: "member")
+    mock_access_rpc(monkeypatch, db, lambda: "none")
     monkeypatch.setenv("BOARD_MEMBER_EMAILS", db.user.email)
     monkeypatch.delenv("CHAT_MEMBER_EMAILS")
     assert can_access(db, db.user)
@@ -69,17 +80,8 @@ def _make_server(monkeypatch, db, handler, *, enabled=False):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", ["admin", "member"])
 async def test_verified_admin_or_invited_member_can_discover_enable_and_use_chat(monkeypatch, db, role):
-    if role == "admin":
-        monkeypatch.delenv("CHAT_MEMBER_EMAILS")
-    else:
-        monkeypatch.setenv("CHAT_MEMBER_EMAILS", "another@example.test,  SYNTHETIC@Example.Test ,")
-        db.user.email = " Synthetic@example.test "
-
-    def user_role(client, user_id):
-        assert client is db and user_id == db.user.id
-        return role
-
-    monkeypatch.setattr("cc_mcp.chat_tools.user_role", user_role)
+    monkeypatch.setenv("CHAT_MEMBER_EMAILS", "")
+    mock_access_rpc(monkeypatch, db, lambda: role)
     mcp = _make_server(monkeypatch, db, lambda _: httpx.Response(200, json={"channels": []}))
     async with Client(mcp) as client:
         listing = (await client.call_tool("list_projects", {})).structured_content
@@ -105,15 +107,15 @@ async def test_ineligible_user_cannot_discover_enable_or_use_chat(monkeypatch, d
     else:
         db.user.email = " "
 
-    def user_role(_client, _user_id):
+    def access():
         if reason == "role_unavailable":
-            raise HTTPException(503)
-        return "member" if reason == "uninvited" else "admin"
+            raise RuntimeError("RPC unavailable")
+        return "none" if reason == "uninvited" else "admin"
 
     def unexpected_request(_request):
         pytest.fail("A denied Chat tool made an outbound request")
 
-    monkeypatch.setattr("cc_mcp.chat_tools.user_role", user_role)
+    mock_access_rpc(monkeypatch, db, access)
     mcp = _make_server(monkeypatch, db, unexpected_request)
     async with Client(mcp) as client:
         listing = (await client.call_tool("list_projects", {})).structured_content
@@ -133,8 +135,8 @@ async def test_ineligible_user_cannot_discover_enable_or_use_chat(monkeypatch, d
 @pytest.mark.asyncio
 async def test_chat_tool_rechecks_admission_before_forwarding(monkeypatch, db):
     monkeypatch.delenv("CHAT_MEMBER_EMAILS")
-    roles = iter(("admin", "member"))
-    monkeypatch.setattr("cc_mcp.chat_tools.user_role", lambda _client, _user_id: next(roles))
+    roles = iter(("admin", "none"))
+    mock_access_rpc(monkeypatch, db, lambda: next(roles))
 
     def unexpected_request(_request):
         pytest.fail("A denied Chat tool made an outbound request")

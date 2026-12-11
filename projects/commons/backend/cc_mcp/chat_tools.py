@@ -7,12 +7,12 @@ tokens or credentials as tool arguments.
 from __future__ import annotations
 
 import inspect
-import os
 import re
 from typing import Annotated, Literal
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 import httpx
+from fastapi import HTTPException
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools import Tool
@@ -21,9 +21,8 @@ from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
 from cc_mcp.server import ToolProvider, check_access
-from commons_roles import user_role
+from project_access import DEFAULT_CHAT_URL, chat_public_url, check_project_access
 
-DEFAULT_CHAT_URL = "https://chat.cozycommons.dev"
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$", re.IGNORECASE)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}$")
 SAFE_CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,99}$", re.IGNORECASE)
@@ -31,40 +30,17 @@ SAFE_LABEL_KEY_RE = re.compile(r"^[a-z0-9._-]{1,64}$", re.IGNORECASE)
 
 
 def can_access(client, user) -> bool:
-    if not getattr(user, "email_confirmed_at", None) or getattr(user, "is_anonymous", False):
-        return False
-    address = getattr(user, "email", None)
-    if not isinstance(address, str) or not (email := address.strip().lower()):
-        return False
-    configured_members = os.environ.get("CHAT_MEMBER_EMAILS", os.environ.get("BOARD_MEMBER_EMAILS", ""))
-    members = {value.strip().lower() for value in configured_members.split(",")}
-    if email in members:
-        return True
     try:
-        return user_role(client, user.id) == "admin"
-    except Exception:
+        return check_project_access(client, "chat", user) is not None
+    except HTTPException:
         return False
 
 
 def chat_api_url() -> str:
-    value = (
-        os.environ.get("CHAT_ORIGIN", "").strip()
-        or os.environ.get("CHAT_BOARD_URL", "").strip()
-        or DEFAULT_CHAT_URL
-    )
-    parsed = urlsplit(value)
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-        or parsed.port not in {None, 443}
-        or parsed.path not in {"", "/"}
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ToolError("Cozy Chat is not configured. Ask the platform owner to set CHAT_ORIGIN.")
-    return value.rstrip("/") + "/api/chat"
+    try:
+        return chat_public_url() + "/api/chat"
+    except ValueError as exc:
+        raise ToolError("Cozy Chat is not configured. Ask the platform owner to set CHAT_ORIGIN.") from exc
 
 
 def _validate_profile(profile: str | None) -> str | None:

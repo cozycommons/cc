@@ -234,7 +234,16 @@ PROJECTS = [provider for provider in PROVIDERS if provider.name != COMMONS]
 def server(monkeypatch):
     db = Database()
     db.user.email_confirmed_at = '2026-01-01T00:00:00Z'
-    monkeypatch.setenv('CHAT_MEMBER_EMAILS', db.user.email)
+    monkeypatch.setenv('CHAT_MEMBER_EMAILS', '')
+    original_rpc = db.rpc
+
+    def rpc(name, args):
+        if name == 'commons_check_project_access':
+            assert args == {'p_project': 'chat', 'p_user_id': db.user.id}
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data='member'))
+        return original_rpc(name, args)
+
+    monkeypatch.setattr(db, 'rpc', rpc)
     beli_fakes.install(db, monkeypatch)
     resy_fakes.install(db, monkeypatch)
     partiful_fakes.install(db, monkeypatch)

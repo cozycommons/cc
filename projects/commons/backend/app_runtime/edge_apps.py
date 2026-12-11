@@ -67,6 +67,7 @@ def reconcile_edge_apps(store, manifest_path) -> str | None:
             record.pop("allocation_key", None)
             record["members"] = {user: canonical_role(role) for user, role in record.get("members", {}).items()}
             record["members"][owner] = "owner"
+            record["confirmed_members"] = sorted(set(record.get("confirmed_members", [])) | {owner})
             record["routes"] = {
                 **record.get("routes", {}),
                 "default": {

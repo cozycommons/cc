@@ -82,14 +82,26 @@ export function createAuth({ origin, supabaseUrl, supabaseKey, commonsApi, membe
         const email = user?.email?.trim().toLowerCase();
         if (!email || user.is_anonymous || !user.email_confirmed_at) return { status: 403 };
         if (!members.has(email)) {
-            const response = await fetch(`${commonsApi}/admin/session`, {
+            const checkAccess = path => fetch(`${commonsApi}${path}`, {
                 headers: { authorization: `Bearer ${token}` },
                 redirect: 'error',
                 signal: AbortSignal.timeout(5000),
             });
-            await response.body?.cancel();
+            const response = await checkAccess('/projects/chat/access');
             if ([401, 403].includes(response.status)) return { status: 403 };
-            if (!response.ok) throw new Error('Commons access check failed');
+            if (response.status === 404) {
+                await response.body?.cancel();
+                const fallback = await checkAccess('/admin/session');
+                if ([401, 403].includes(fallback.status)) return { status: 403 };
+                if (!fallback.ok) throw new Error('Commons access check failed');
+                const adminData = await fallback.json().catch(() => null);
+                if (!adminData || adminData.id !== user.id) throw new Error('Commons access check failed');
+            } else {
+                if (!response.ok) throw new Error('Commons access check failed');
+                const data = await response.json().catch(() => null);
+                if (!data || typeof data !== 'object') throw new Error('Commons access check failed');
+                if (data.allowed !== true || data.project !== 'chat') return { status: 403 };
+            }
         }
         const handle = email.split('@')[0].replace(/[^a-z0-9._-]/g, '-').slice(0, 48) || 'member';
         const expiresAt = new Date(JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).exp * 1000);

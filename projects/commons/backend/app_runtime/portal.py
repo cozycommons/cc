@@ -106,6 +106,16 @@ PORTAL_CSS = """
     .steps li + li { margin-block-start: .5rem; }
     footer { margin-block-start: 1.5rem; }
     footer p { margin: 0; }
+    .intro { margin-block-end: 1.25rem; }
+    .app-heading { gap: .5rem; }
+    .app-admin { margin-block-end: 1.25rem; }
+    .member-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+                  gap: .5rem 1rem; border-block-end: 1px solid var(--border); overflow-wrap: anywhere; }
+    .rows .member-row { padding-block: .75rem; }
+    .member-controls form { margin: 0; }
+    .feedback { background: var(--muted); border-inline-start: 3px solid var(--primary); padding: .5rem .75rem; }
+    .feedback.error { border-color: var(--destructive); }
+    .endpoint a { overflow-wrap: anywhere; min-block-size: 44px; display: inline-flex; align-items: center; }
 """
 
 
@@ -136,30 +146,54 @@ def page(title, content, *, nav="", footer=""):
 </html>"""
 
 
-def app_card(record, csrf):
+NOTICES = {
+    "member_saved": "Member access saved.",
+    "member_removed": "Explicit member access removed.",
+    "route_saved": "Route visibility saved.",
+    "route_removed": "Route removed.",
+}
+ERRORS = {
+    "invalid_user_id": "Enter a valid Commons user ID.",
+    "invalid_role": "Choose a supported role.",
+    "owner_locked": "The manifest owner and sole owner must retain ownership.",
+    "email_admin_only": "Only Commons admins can add members by email. Use the Commons user ID.",
+    "member_not_found": "No verified Commons account matches that email.",
+    "lookup_unavailable": "Account lookup is temporarily unavailable. Try again shortly.",
+}
+ADMIN_URL = COMMONS_URL + "/admin?section=projects"
+CHAT_INVITE_URL = ADMIN_URL + "&amp;project=chat"
+
+
+def app_card(record, csrf, who, profiles, caller_is_admin, open_app, notice, error):
     name = record["name"]
     title = escape(name.replace("-", " ").title())
     routes = record["routes"]
+    public = routes.get("default", {}).get("public", False)
+    visibility = "Public · signed-in users are members" if public else "Private · invite only"
+    if len(routes) > 1:
+        visibility = "Default: Public" if public else "Default: Private"
+    default_badge = f'<span class="badge">{visibility}</span>' if "default" in routes else ""
     links = []
     for service, route in routes.items():
-        visibility = "Public" if route.get("public") else "Private"
         label = f"Open {title}" if service == "default" else f"Open {escape(service)}"
-        links.append(f"""
-        <li class="cluster">
-          <a href="{escape(route["url"])}">{label}</a>
-          <span class="badge">{visibility}</span>
-        </li>
-        """)
-    services = f'<ul class="rows">{"".join(links)}</ul>' if links else '<p class="muted">No routes available.</p>'
+        badge = "Public" if route.get("public") else "Private"
+        links.append(f'<div class="cluster"><a class="button" href="{escape(route["url"])}">{label}</a>'
+                     f'<span class="badge">{badge}</span></div>')
+    services = f'<div class="cluster actions">{"".join(links)}</div>' if links else '<p class="muted">No routes available.</p>'
     path = "/apps/" + quote(name, safe="")
-    management = owner_forms(path, record["members"], routes, csrf) if csrf and "members" in record else ""
+    management = ""
+    if csrf and "members" in record:
+        management = owner_forms(path, record, csrf, who, profiles, caller_is_admin, open_app == name, notice, error)
     status = "" if record["status"] in {"active", "running"} else f'<span class="badge">{escape(record["status"])}</span>'
     return f"""
-    <section class="card">
-      <div class="cluster">
+    <section class="card" id="app-{escape(name)}">
+      <div class="stack app-heading">
         <h2>{title}</h2>
-        <span class="badge">{escape(record["role"])}</span>
-        {status}
+        <div class="cluster">
+          {default_badge}
+          <span class="badge">Your role: {escape(record["role"].title())}</span>
+          {status}
+        </div>
       </div>
       {services}
       {management}
@@ -167,40 +201,108 @@ def app_card(record, csrf):
     """
 
 
-def owner_forms(path, members, routes, csrf):
-    csrf_field = f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
-    member_rows = []
-    for user, role in sorted(members.items()):
-        user = escape(user)
-        remove = "" if role == "owner" else f"""
-        <form method="post" action="{path}/members">
-          {csrf_field}
-          <input type="hidden" name="user_id" value="{user}">
-          <button class="danger" name="role" value="none" aria-label="Remove member {user}">Remove</button>
-        </form>
+def role_options(selected):
+    return "".join(f'<option value="{role}"{" selected" if selected == role else ""}>{role.title()}</option>'
+                   for role in ("member", "contributor", "owner"))
+
+
+def member_row(path, csrf_field, uid, role, profile, who, manifest_owner, owner_count):
+    name = profile.get("display_name")
+    email = profile.get("email")
+    short_id = escape("…" + uid[-6:])
+    name_label = escape(name) if name else f"Unnamed account · {short_id}"
+    shortcode = f'<code title="{escape(uid)}">{short_id}</code>' if name else ""
+    you = '<span class="badge">You</span>' if uid == who else ""
+    email_label = f'<span>{escape(email)}</span>' if email else ""
+    if uid == manifest_owner:
+        controls = '<p><span class="badge">Owner (manifest)</span> <span class="muted">Managed by the app manifest.</span></p>'
+    elif role == "owner" and owner_count == 1:
+        controls = '<p><span class="badge">Sole owner</span> <span class="muted">Add another owner to change this role.</span></p>'
+    else:
+        identity = f'{csrf_field}<input type="hidden" name="user_id" value="{escape(uid)}">'
+        controls = f"""
+        <div class="cluster member-controls">
+          <form class="cluster" method="post" action="{path}/members">
+            {identity}
+            <label class="cluster">Change role <select name="role" aria-label="Change role for {name_label}">
+              {role_options(role)}
+            </select></label>
+            <button class="secondary">Update</button>
+          </form>
+          <form method="post" action="{path}/members">
+            {identity}
+            <button class="danger" name="role" value="none" aria-label="Remove {name_label}">Remove</button>
+          </form>
+        </div>
         """
-        member_rows.append(f'<li class="cluster"><code>{user}</code><span class="badge">{escape(role)}</span>{remove}</li>')
+    return f"""
+    <li class="member-row">
+      <div>
+        <div class="cluster"><strong title="{escape(uid)}">{name_label}</strong>{you}</div>
+        <div class="cluster muted">{email_label}{shortcode}</div>
+      </div>
+      {controls}
+    </li>
+    """
+
+
+def owner_forms(path, record, csrf, who, profiles, caller_is_admin, selected, notice, error):
+    members, routes = record["members"], record["routes"]
+    csrf_field = f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
+    edge = record.get("runtime") == "edge"
+    manifest_owner = record.get("owner") if edge else None
+    owner_count = list(members.values()).count("owner")
+    member_rows = [
+        member_row(path, csrf_field, uid, members[uid], profiles.get(uid, {}), who, manifest_owner, owner_count)
+        for uid in sorted(members, key=lambda uid: (
+            members[uid] != "owner", (profiles.get(uid, {}).get("display_name") or "").casefold(), uid))
+    ]
+    default = routes.get("default", {})
     route_forms = [route_form(path, csrf_field, service, route) for service, route in routes.items()]
     route_forms.append(route_form(path, csrf_field))
+    default_route = (
+        '<p>Default visibility is declared in <code>infra/apps/edge/apps.json</code> and reconciled on deploy.</p>'
+        if edge else ""
+    )
+    label = "Email or Commons user ID" if caller_is_admin else "Commons user ID"
+    max_length = 320 if caller_is_admin else 36
+    placeholder = "name@example.com or UUID" if caller_is_admin else "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+    hint_id = f'hint-{escape(record["name"])}'
+    hint = "" if caller_is_admin else (
+        f'<p class="muted" id="{hint_id}">Ask the person for the Commons user ID shown at the bottom of apps.cozycommons.dev.</p>'
+    )
+    description = "" if caller_is_admin else f'aria-describedby="{hint_id}"'
+    public_note = ('<p class="muted">Because this app is public, removing an explicit role leaves signed-in users '
+                   'with standard Member access.</p>') if default.get("public") else ""
+    banner = ""
+    if selected and error in ERRORS:
+        banner = f'<p class="feedback error" role="alert">{ERRORS[error]}</p>'
+    elif selected and notice in NOTICES:
+        banner = f'<p class="feedback" role="status">{NOTICES[notice]}</p>'
+    route_feedback = notice in {"route_saved", "route_removed"}
+    status, route_status = ("", banner) if route_feedback else (banner, "")
     return f"""
-    <details>
-      <summary>Manage members</summary>
+    <details{" open" if selected else ""}>
+      <summary>Manage members ({len(members)})</summary>
+      {status}
       <ul class="rows">{"".join(member_rows)}</ul>
+      {public_note}
       <h3>Add member</h3>
       <form class="cluster" method="post" action="{path}/members">
         {csrf_field}
-        <label class="field">Commons user ID <input name="user_id" required maxlength="36" size="36" spellcheck="false"></label>
-        <label class="field">Role <select name="role">
-          <option value="member">Member</option>
-          <option value="contributor">Contributor</option>
-          <option value="owner">Owner</option>
-        </select></label>
+        <label class="field">{label}
+          <input name="identifier" required maxlength="{max_length}" placeholder="{placeholder}"
+                 {description} autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">Role <select name="role">{role_options("member")}</select></label>
         <button>Add member</button>
       </form>
+      {hint}
     </details>
-    <details>
+    <details{" open" if selected and route_feedback else ""}>
       <summary>Route visibility</summary>
-      <p class="muted">Private routes require an assigned role. Public routes allow anonymous access.</p>
+      {route_status}
+      {default_route}
       {"".join(route_forms)}
     </details>
     """
@@ -234,9 +336,12 @@ def route_form(path, csrf_field, service="", route=None):
     """
 
 
-def dashboard(records, csrf=None, who=None):
-    cards = "".join(app_card(record, csrf) for record in records) or '<p class="card">No apps are available to your account.</p>'
-    logout = footer = ""
+def dashboard(records, csrf=None, who=None, *, profiles=None, caller_is_admin=False,
+              open_app=None, notice=None, error=None):
+    profiles = profiles or {}
+    cards = "".join(app_card(record, csrf, who, profiles, caller_is_admin, open_app, notice, error)
+                    for record in records) or '<p class="card">No apps are available to your account.</p>'
+    logout = footer = admin_links = admin_callout = ""
     if csrf and who:
         logout = f"""
         <form method="post" action="/_commons/logout?return_to_portal=1">
@@ -244,6 +349,24 @@ def dashboard(records, csrf=None, who=None):
           <button class="secondary">Sign out</button>
         </form>
         """
-        footer = f'<footer class="card"><p>Your Commons user ID <code>{escape(who)}</code></p></footer>'
-    nav = f'<nav class="cluster" aria-label="Apps"><a href="/connect">Connect an agent</a>{logout}</nav>'
-    return page("Cozy Apps", f'<div class="stack">{cards}</div>', nav=nav, footer=footer)
+        name = profiles.get(who, {}).get("display_name")
+        signed_in = f"<p>Signed in as <strong>{escape(name)}</strong></p>" if name else ""
+        footer = f'''<footer class="card">{signed_in}
+          <p>Your Commons user ID: <code>{escape(who)}</code></p>
+        </footer>'''
+    if caller_is_admin:
+        admin_links = f'''<a href="{ADMIN_URL}">Projects &amp; Chat (Admin)</a>
+          <a href="{CHAT_INVITE_URL}">Invite to Cozy Chat</a>'''
+        admin_callout = f"""
+        <aside class="card app-admin">
+          <h2>Commons Admin</h2>
+          <p>Manage Commons-wide users, Cozy Chat invites, and all projects at cozycommons.dev/admin.</p>
+          <div class="cluster">
+            <a class="button" href="{CHAT_INVITE_URL}">Invite to Cozy Chat</a>
+            <a class="button secondary" href="{ADMIN_URL}">Open Admin →</a>
+          </div>
+        </aside>
+        """
+    nav = f'<nav class="cluster" aria-label="Apps"><a href="/connect">Connect an agent</a>{admin_links}{logout}</nav>'
+    intro = '<p class="intro">Open your apps and manage access to the apps you own.</p>'
+    return page("Cozy Apps", f'{intro}{admin_callout}<div class="stack">{cards}</div>', nav=nav, footer=footer)

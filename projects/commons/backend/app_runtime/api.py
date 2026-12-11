@@ -7,6 +7,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -49,6 +50,27 @@ if hosted_auth:
     hosted_auth.install(app)
 
 
+def confirmed_members(record):
+    confirmed = set(record.get("confirmed_members", []))
+    if owner := record.get("owner"):
+        confirmed.add(owner)
+    return confirmed
+
+
+async def confirm_authorized_member(record, who):
+    if not who or not allowed(record, who) or who in confirmed_members(record):
+        return
+
+    def confirm():
+        with store.write_transaction():
+            current = store.get(record["name"])
+            if current and allowed(current, who) and who not in confirmed_members(current):
+                current["confirmed_members"] = sorted(confirmed_members(current) | {who})
+                store.put(current)
+
+    await run_in_threadpool(confirm)
+
+
 async def authorize_app_request(request, host):
     current, published = route_for_host(store, host, settings) or (None, None)
     if not current:
@@ -72,6 +94,8 @@ async def authorize_app_request(request, host):
             raise HTTPException(401, "Sign in to Cozy Commons Apps")
         if not allowed(current, who):
             raise HTTPException(404, "App not available")
+    if not in_maintenance(current):
+        await confirm_authorized_member(current, who)
     return current, published, who
 
 
@@ -127,6 +151,7 @@ async def edge_authorize(browser: EdgeRequest):
                 raise HTTPException(403, "App not available")
             if in_maintenance(record):
                 raise HTTPException(503, "App is under maintenance")
+            await confirm_authorized_member(record, who)
             return {"action": "allow", "role": role_for(record, who) or "member", "user_id": who,
                     "public_route": route.get("public", False), "caller": "mcp"}
         record, route, who = await authorize_app_request(browser.browser_request(), browser.host)
@@ -288,6 +313,7 @@ def create(body: Create, request: Request, who=Depends(identity)):
         record = {
             "name": name,
             "members": {who: "owner"},
+            "confirmed_members": [who],
             "routes": {"default": {"public": body.public, "viewers": body.viewers}},
             "runtime": "cloudflare",
             "status": "active",
@@ -320,7 +346,12 @@ class Member(BaseModel):
     role: Literal["owner", "contributor", "member", "none"]
 
 
-def change_member(name, user_id, role, who):
+def change_member(name, user_id, role, who, token=None):
+    known_admin = False
+    if hosted_auth and token and role != "none":
+        record = authorized(name, who, "owner")
+        if user_id not in confirmed_members(record):
+            known_admin = hosted_auth.is_admin(token, who)
     with store.write_transaction():
         record = authorized(name, who, "owner")
         try:
@@ -329,12 +360,13 @@ def change_member(name, user_id, role, who):
             known = False
         if not known:
             raise HTTPException(422, "Choose a canonical user UUID" if settings.hosted else "Choose a known local user")
-        return {"members": update_app_member(record, user_id, role)}
+        return {"members": update_app_member(record, user_id, role, confirmed=known_admin)}
 
 
 @app.put("/api/apps/{name}/members/{user_id}")
-def member(name: str, user_id: str, body: Member, who=Depends(identity)):
-    return change_member(name, user_id, body.role, who)
+def member(name: str, user_id: str, body: Member, request: Request, who=Depends(identity)):
+    token = request.headers.get("authorization", "")[7:]
+    return change_member(name, user_id, body.role, who, token)
 
 
 @app.delete("/api/apps/{name}/members/{user_id}")
@@ -346,17 +378,22 @@ def canonical_members(record):
     return {user: canonical_role(role) for user, role in record.get("members", {}).items()}
 
 
-def update_app_member(record, user, role):
+def update_app_member(record, user, role, *, confirmed=False):
     members = canonical_members(record)
     if role != "owner":
         if record.get("runtime") == "edge" and user == record.get("owner"):
             raise HTTPException(400, "The manifest owner must retain ownership.")
         if members.get(user) == "owner" and list(members.values()).count("owner") == 1:
             raise HTTPException(400, "The app must retain at least one owner.")
+    confirmed_ids = confirmed_members(record)
     if role == "none":
         members.pop(user, None)
+        confirmed_ids.discard(user)
     else:
         members[user] = role
+        if confirmed:
+            confirmed_ids.add(user)
+    record["confirmed_members"] = sorted(confirmed_ids)
     record["members"] = members
     store.put(record)
     return members
@@ -411,7 +448,7 @@ def admin_edge_app_member(body: AdminMemberUpdate):
         record = store.get(name)
         if not record or record.get("runtime") != "edge":
             raise HTTPException(404, "App not found")
-        members = update_app_member(record, str(body.user_id), body.role)
+        members = update_app_member(record, str(body.user_id), body.role, confirmed=True)
         return {"name": name, "owner": record["owner"], "members": members}
 
 
@@ -449,6 +486,8 @@ def browser_apps(who):
             view = public_record(record, who)
             if allowed(record, who, "owner"):
                 view["members"] = canonical_members(record)
+                view["owner"] = record.get("owner")
+                view["confirmed_members"] = confirmed_members(record) & view["members"].keys()
             views.append(view)
     return views
 
@@ -459,7 +498,17 @@ def index(request: Request):
         return portal.dashboard(browser_apps(identity(request)))
     session = hosted_auth.session(request)
     who = hosted_auth.browser_user(request, session)
-    return portal.dashboard(browser_apps(who), session["csrf"], who) if who else landing_page()
+    if not who:
+        return landing_page()
+    records = browser_apps(who)
+    ids = {who} | {uid for record in records for uid in record.get("members", {})}
+    confirmed = {who} | {uid for record in records for uid in record.get("confirmed_members", ())}
+    profile_data = hosted_auth.member_profiles(session["token"], confirmed, ids - confirmed)
+    return portal.dashboard(
+        records, session["csrf"], who, **profile_data,
+        open_app=request.query_params.get("app"), notice=request.query_params.get("notice"),
+        error=request.query_params.get("error"),
+    )
 
 
 async def portal_form(request: Request):
@@ -468,14 +517,43 @@ async def portal_form(request: Request):
     return await hosted_auth.portal_form(request)
 
 
+def portal_redirect(name, key, value):
+    safe_name = next((record["name"] for record in store.all() if record.get("name") == name), None)
+    allowed_values = portal.NOTICES if key == "notice" else portal.ERRORS if key == "error" else ()
+    if not safe_name or value not in allowed_values:
+        return RedirectResponse("/", status_code=303)
+    safe_key = "notice" if key == "notice" else "error"
+    safe_value = next(code for code in allowed_values if code == value)
+    encoded = quote(safe_name, safe="")
+    return RedirectResponse(f"/?app={encoded}&{safe_key}={safe_value}#app-{encoded}", status_code=303)
+
+
 @app.post("/apps/{name}/members", include_in_schema=False)
-async def portal_member(name: str, form=Depends(portal_form)):
+async def portal_member(name: str, request: Request, form=Depends(portal_form)):
     who, fields = form
     role = fields.get("role")
     if role not in {"owner", "contributor", "member", "none"}:
-        raise HTTPException(422, "Choose owner, contributor, member, or none")
-    await run_in_threadpool(change_member, name, fields.get("user_id", ""), role, who)
-    return RedirectResponse("/", status_code=303)
+        return portal_redirect(name, "error", "invalid_role")
+    identifier = (fields.get("identifier") or fields.get("user_id") or "").strip()
+    session = hosted_auth.session(request)
+    if not session:
+        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+    if "@" in identifier:
+        await run_in_threadpool(authorized, name, who, "owner")
+        if len(identifier) > 320:
+            return portal_redirect(name, "error", "member_not_found")
+        try:
+            identifier = await run_in_threadpool(hosted_auth.resolve_member_email, session["token"], identifier)
+        except HTTPException as exc:
+            code = {403: "email_admin_only", 404: "member_not_found"}.get(exc.status_code, "lookup_unavailable")
+            return portal_redirect(name, "error", code)
+    try:
+        await run_in_threadpool(change_member, name, identifier, role, who, session["token"])
+    except HTTPException as exc:
+        if exc.status_code not in {400, 422}:
+            raise
+        return portal_redirect(name, "error", "owner_locked" if exc.status_code == 400 else "invalid_user_id")
+    return portal_redirect(name, "notice", "member_removed" if role == "none" else "member_saved")
 
 
 @app.post("/apps/{name}/routes", include_in_schema=False)
@@ -484,10 +562,16 @@ async def portal_route(name: str, form=Depends(portal_form)):
     service = fields.get("service", "")
     action = fields.get("action")
     if action == "save":
-        route = Route(public=fields.get("public") == "on")
-        await run_in_threadpool(expose, name, service, route, who)
+        await run_in_threadpool(save_portal_visibility, name, service, fields.get("public") == "on", who)
     elif action == "remove":
         await run_in_threadpool(unexpose, name, service, who)
     else:
         raise HTTPException(422, "Choose a route action")
-    return RedirectResponse("/", status_code=303)
+    return portal_redirect(name, "notice", "route_removed" if action == "remove" else "route_saved")
+
+
+def save_portal_visibility(name, service, public, who):
+    with store.write_transaction():
+        record = authorized(name, who, "owner")
+        viewers = record.get("routes", {}).get(service, {}).get("viewers", False)
+        expose(name, service, Route(public=public, viewers=viewers), who)

@@ -113,6 +113,7 @@ def test_legacy_rows_preserve_data_and_authorize_workout(manager, runtime):
     assert api.store.get("workout") == {
         **original,
         "members": {OWNER: "owner", CONTRIBUTOR: "member"},
+        "confirmed_members": [OWNER],
         "routes": {"default": {**original["routes"]["default"], "viewers": True}},
         "maintenance": False,
     }
@@ -164,3 +165,33 @@ def test_worker_maintenance_requires_owner_or_current_commons_admin(manager):
     assert c.patch(path, headers=headers(), json={"maintenance": "true"}).status_code == 422
     assert c.patch(path, headers=headers("admin"), json={"maintenance": True}).json()["status"] == "maintenance"
     assert c.patch(path, headers=headers(), json={"maintenance": False}).json()["status"] == "active"
+
+
+def test_portal_manifest_owner_is_locked_and_default_route_is_editable(manager, monkeypatch):
+    from app_runtime.hosted_auth import SESSION
+
+    client, api = manager()
+    api.store.put({
+        "name": "workout", "runtime": "edge", "owner": OWNER, "status": "active",
+        "members": {OWNER: "owner", CONTRIBUTOR: "contributor"},
+        "routes": {"default": {"public": True}, "tools": {"public": False}},
+    })
+    monkeypatch.setattr(api.hosted_auth, "member_profiles",
+                        lambda *_: {"caller_is_admin": False, "profiles": {}})
+    key = api.hosted_auth.new_session(api.settings.portal, "owner")
+    csrf = api.hosted_auth.sessions.get(key)["csrf"]
+    origin = api.settings.url(api.settings.portal)
+    browser = {"Cookie": f"{SESSION}={key}", "Origin": origin}
+    page = client.get("/?app=workout", headers=browser)
+    assert 'id="app-workout"' in page.text
+    assert "Owner (manifest)" in page.text
+    assert "Default: Public" in page.text
+    assert 'Open Workout</a><span class="badge">Public</span>' in page.text
+    assert 'Open tools</a><span class="badge">Private</span>' in page.text
+    assert "infra/apps/edge/apps.json" in page.text
+    assert 'name="service" value="default"' in page.text
+    assert 'name="service" value="tools"' in page.text
+    response = client.post("/apps/workout/routes", headers=browser, follow_redirects=False,
+                           data={"csrf": csrf, "service": "default", "action": "save"})
+    assert response.headers["location"] == "/?app=workout&notice=route_saved#app-workout"
+    assert api.store.get("workout")["routes"]["default"]["public"] is False
