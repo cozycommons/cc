@@ -32,6 +32,7 @@ CREATE TABLE public.arcade_recipes (
 CREATE INDEX arcade_recipes_game_updated_idx
  ON public.arcade_recipes (game_id, updated_at DESC);
 
+ALTER TABLE public.arcade_recipes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.arcade_recipes FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE public.arcade_recipes TO service_role;
 
