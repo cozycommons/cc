@@ -86,6 +86,8 @@ export default function Arcade() {
   const [haptics, setHaptics] = useState(false);
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
   const [panel, setPanel] = useState(null);
+  const [shellView, setShellView] = useState('hub');
+  const [dockOpen, setDockOpen] = useState(true);
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
@@ -326,7 +328,7 @@ export default function Arcade() {
       }, {replace: true});
       setCoachHint(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
       setCoopRoom(null);
-      setInputReady(false); setLaunch(next); setFinished(false);
+      setInputReady(false); setShellView(next.shell_mode || 'hub'); setLaunch(next); setFinished(false);
       if (options.host) setPanel('coop');
     } catch (err) {if (stillHere()) setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
@@ -391,6 +393,13 @@ export default function Arcade() {
     if (down && document.activeElement !== player) player.contentWindow.focus();
     player.contentWindow.postMessage({type: 'arcade-touch', action, down}, frameOrigin);
   }
+  function shellGo(target) {
+    const win = frame.current?.contentWindow;
+    if (!win) return;
+    setShellView(target);
+    win.postMessage({type: 'arcade-shell-go', target}, frameOrigin);
+    win.focus();
+  }
   const installer = bundle?.can_install && <label className="arcade-install">Install game package
     <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
     {installing && <span role="status">Installing…</span>}</label>;
@@ -403,11 +412,24 @@ export default function Arcade() {
   }, null);
   const playLabel = detail?.id === 'rstris' ? 'Play Rstris Hub' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
   const runHistory = <RunHistory runs={runs} game={game}/>;
-  return <main className="arcade" data-game={game} data-portal={!launch || undefined}>
+  const shellTabs = [{id: 'hub', label: 'Hub'}, {id: 'sprint', label: 'Sprint', key: '1'}, {id: 'marathon', label: 'Marathon', key: '2'}, {id: 'battle', label: 'Battle', key: '3'}, {id: 'practice', label: 'Practice', key: '4'}, ...(launch?.rooms ? [{id: 'room', label: '2P Room', key: 'F'}] : [])];
+  const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
+  const battleWins = runs.filter(run => run.game === 'battle' && run.complete && run.metrics?.won).length;
+  return <main className="arcade" data-game={game} data-portal={!launch || undefined} data-shell-cabinet={shell || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/">Cozy Commons</a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}>{launch ? 'Cozy Arcade' : <PortalLogo />}</Link></h1>
-      {launch && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
+      {launch && <button onClick={goToCatalog} disabled={launching}>← {shell ? 'All Games' : 'Modes'}</button>}
+      {shell && <nav className="arcade-shell-tabs" aria-label="Rstris modes">
+        {shellTabs.map(tab => <button key={tab.id} type="button" className={shellView === tab.id ? 'active' : undefined}
+          onMouseDown={event => event.preventDefault()} onClick={() => shellGo(tab.id)}>
+          {tab.label}{tab.key && <kbd>{tab.key}</kbd>}
+        </button>)}
+      </nav>}
+      {shell && <button type="button" className="arcade-dock-toggle" aria-pressed={!dockOpen}
+        onMouseDown={event => event.preventDefault()} onClick={() => setDockOpen(value => !value)}>
+        {dockOpen ? 'Hide Dock' : 'Show Dock'}
+      </button>}
       {!shell && !unranked && !classicSelection && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
       {session ? <a className="arcade-account" href="/account">
         {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
@@ -437,7 +459,7 @@ export default function Arcade() {
           {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
-        </ModeLobby> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined}>
+        </ModeLobby> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined} data-dock-hidden={shell && !dockOpen || undefined}>
         <div className="arcade-stage" ref={stage} data-touch={!classicLaunch && touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}
           style={launch?.aspect ? {'--stage-aspect': launch.aspect} : undefined}>
           <div className="arcade-board">
@@ -482,6 +504,16 @@ export default function Arcade() {
             {!shell && <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>}
             {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
           </div>}
+          {shell && <section className="arcade-runs arcade-shell-card" aria-label="Rstris overview">
+            <h3>Rstris Friends</h3>
+            {!guest ? <dl className="arcade-shell-bests">
+              <div><dt>Sprint PB</dt><dd>{recentBest == null ? '—' : (recentBest / 1000).toFixed(2) + ' s'}</dd></div>
+              <div><dt>Marathon</dt><dd>{marathonBest == null ? '—' : marathonBest.toLocaleString()}</dd></div>
+              <div><dt>Battle wins</dt><dd>{battleWins}</dd></div>
+            </dl> : <p className="arcade-note">Sign in to sync personal bests, HHKB keys, and Coaching v2 progress.</p>}
+            {handling && <p className="arcade-shell-handling">DAS {handling.das_ms} ms · ARR {handling.arr_ms} ms</p>}
+            <p className="arcade-note">1–4 Modes · F Friend Room · H Help · Esc Pause</p>
+          </section>}
           {battlePractice ? <section className="arcade-runs" aria-label="Practice opponent">
             <h3>{OPPONENTS[opponent].name}</h3>
             <p>{coachUnavailable ? 'The built-in opponent will take over.' : OPPONENTS[opponent].description}</p>
@@ -497,7 +529,7 @@ export default function Arcade() {
             {coachUnavailable ? <p>Hints are unavailable in this browser.</p> : coachHint ?
               <p>{coachHint.hold ? 'Hold, then place ' : 'Place '}{coachHint.piece} on ghost 1. {coachHint.reason}</p> :
               <p>Ghosts mark the coach’s suggested placements.</p>}
-          </section> : guest && <p className="arcade-note">Guest mode · runs aren’t saved</p>}
+          </section> : !shell && guest && <p className="arcade-note">Guest mode · runs aren’t saved</p>}
         </aside>
         </div>}
         {launch && !ephemeral && panel === 'runs' && <aside id="arcade-runs-panel" className="arcade-drawer arcade-runs-drawer" aria-label="Your runs">

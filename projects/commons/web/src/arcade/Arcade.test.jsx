@@ -639,3 +639,36 @@ it.each([['Sprint','sprint'], ['Marathon','marathon'], ['Battle','battle'], ['Pr
   expect(fetch.mock.calls[1][0]).toMatch(/guest\/sessions$/);
   expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({game:id});
  });
+
+
+it('renders Rstris cover thumb_url and minimal live cabinet mode tabs + collapsible dock', async () => {
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [
+   {id: 'sprint', title: 'Sprint', shell: true, thumb_url: '/arcade/v/' + 'b'.repeat(64) + '/assets/thumbs/sprint.png'},
+   {id: 'marathon', title: 'Marathon', shell: true},
+   {id: 'battle', title: 'Battle', shell: true},
+   {id: 'shell-practice', title: 'Practice in Blocks', shell: true},
+  ],
+ };
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'shell-cab', game: 'blocks-shell', shell_mode: '', title: 'Blocks and Friends', rooms: {host: 'arcade-rooms.invalid', port: 443}})}
+  : base(url, options));
+ const {container} = renderArcade('/arcade?game=rstris');
+ const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
+ await waitFor(() => expect(play).toBeEnabled());
+ expect(container.querySelector('img.arcade-mode-thumb')?.getAttribute('src')).toContain('/assets/thumbs/sprint.png');
+ fireEvent.click(play);
+ const iframe = await screen.findByTitle('Blocks and Friends game');
+ expect(container.querySelector('main.arcade')).toHaveAttribute('data-shell-cabinet', 'true');
+ const postMessage = vi.fn();
+ Object.defineProperty(iframe, 'contentWindow', {value: {postMessage, focus: vi.fn()}, configurable: true});
+ fireEvent.click(screen.getByRole('button', {name: /Battle/}));
+ expect(postMessage).toHaveBeenCalledWith({type: 'arcade-shell-go', target: 'battle'}, 'http://localhost:8000');
+ fireEvent.click(screen.getByRole('button', {name: 'Hide Dock'}));
+ expect(container.querySelector('.arcade-layout')).toHaveAttribute('data-dock-hidden', 'true');
+ fireEvent.click(screen.getByRole('button', {name: 'Show Dock'}));
+ expect(container.querySelector('.arcade-layout')).not.toHaveAttribute('data-dock-hidden');
+});

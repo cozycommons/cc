@@ -375,3 +375,50 @@
   .portal-grid{grid-template-columns:1fr}
 }
 .portal-main video{display:block;width:100%;margin-top:8px;background:#071e3b;aspect-ratio:4/3}
+
+/* Minimal Live Rstris Cabinet + Starfall midnight skyline atmosphere behind the untouched original 760x560 stage */
+.arcade[data-shell-cabinet]{
+  background:
+    radial-gradient(1.5px 1.5px at 8% 14%, #fff 90%, transparent),
+    radial-gradient(1.5px 1.5px at 22% 9%, #bfe3ff 90%, transparent),
+    radial-gradient(1.5px 1.5px at 39% 17%, #fff 90%, transparent),
+    radial-gradient(2px 2px at 58% 11%, #ffe9a8 90%, transparent),
+    radial-gradient(1.5px 1.5px at 76% 16%, #fff 90%, transparent),
+    radial-gradient(1.5px 1.5px at 91% 12%, #bfe3ff 90%, transparent),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 220' preserveAspectRatio='none'%3E%3Ccircle cx='980' cy='82' r='44' fill='%23ffe6a1' opacity='.18'/%3E%3Cpath d='M0 220V135h38v-28h32v40h28V98h42v45h22v-34h48v48h34V112h46v32h26v-52h44v62h30v-26h52v36h38V88h48v58h24v-30h46v42h36V106h44v46h28v-38h52v50h30V94h48v56h26v-26h46v34h36V118h54v40h32v-32h48v44h38V100h42v60h34v-24h46v84Z' fill='%2308162c' opacity='.88'/%3E%3Cpath d='M0 220V162h54v-18h36v26h48v-34h52v40h40v-22h64v32h50v-38h46v28h58v-20h48v34h62v-30h44v26h56v-36h52v42h46v-24h60v32h48v-28h54v36h50v-18h58v30h48v-24h76v54Z' fill='%23050e1f'/%3E%3C/svg%3E") bottom center / 100% 210px no-repeat,
+    linear-gradient(180deg, #07142b 0%, #0e2447 52%, #13315c 100%);
+}
+.arcade[data-shell-cabinet] .arcade-bar{
+  background:linear-gradient(180deg,#15355a,#0d233d);
+  border-bottom:1px solid #2a5580;
+  gap:10px;
+}
+.arcade-shell-tabs{display:flex;align-items:center;gap:4px;padding:3px;border-radius:8px;background:#081728;border:1px solid #244b72;overflow-x:auto}
+.arcade-shell-tabs button{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;border:1px solid transparent;background:transparent;color:#b2d4f0;font-size:.82rem;font-weight:700;white-space:nowrap}
+.arcade-shell-tabs button:hover{background:#122e4d;color:#fff}
+.arcade-shell-tabs button.active{background:linear-gradient(#2d87d8,#185da3);border-color:#68b9ff;color:#fff}
+.arcade-shell-tabs kbd{padding:0 5px;min-width:0;font-size:.7rem;border-bottom-width:1px;background:#122d4a;border-color:#2c5a86;color:#8cc4f0}
+.arcade-shell-tabs button.active kbd{background:#fff;border-color:#fff;color:#124578}
+.arcade-dock-toggle{margin-left:auto;padding:5px 10px;border-radius:6px;border:1px solid #30608c;background:#0b2036;color:#cce6ff;font-size:.8rem;font-weight:700;white-space:nowrap}
+.arcade-layout[data-dock-hidden]{grid-template-columns:minmax(0,1fr)}
+.arcade-layout[data-dock-hidden] .arcade-side{display:none}
+.arcade-layout[data-dock-hidden] .arcade-stage{max-width:min(1080px,100%);margin:0 auto}
+.arcade[data-shell-cabinet] .arcade-board{border:2px solid #356ea1;border-radius:10px;box-shadow:0 18px 42px rgba(0,0,0,.55)}
+.arcade-shell-card{background:rgba(10,26,46,.86);border:1px solid #2a5580;backdrop-filter:blur(6px)}
+.arcade-shell-bests{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 6px}
+.arcade-shell-bests div{padding:6px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(130,185,235,.2);text-align:center}
+.arcade-shell-bests dt{font-size:.66rem;text-transform:uppercase;letter-spacing:.03em;color:#8fb8dc}
+.arcade-shell-bests dd{margin:2px 0 0;font-size:.88rem;font-weight:800;color:#fff;font-variant-numeric:tabular-nums}
+.arcade-shell-handling{margin:4px 0;font-size:.78rem;font-weight:700;color:#9cd2ff}
+@media (max-width:640px){
+  .arcade[data-portal] .arcade-home{background:rgba(7,21,42,.72);padding:3px 8px;border-radius:5px}
+  .arcade-shell-tabs{order:4;flex-basis:100%}
+}
+
+.arcade[data-shell-cabinet] .arcade-bar button,
+.arcade[data-shell-cabinet] .arcade-bar a.arcade-account,
+.arcade[data-shell-cabinet] .arcade-side .arcade-actions button{background:#102944;border-color:#2b5984;color:#e6f3ff}
+.arcade[data-shell-cabinet] .arcade-bar button:hover,
+.arcade[data-shell-cabinet] .arcade-side .arcade-actions button:hover{background:#183b61;border-color:#5193cc}
+.arcade[data-shell-cabinet] .arcade-shell-tabs button{background:transparent;border-color:transparent}
+.arcade[data-shell-cabinet] .arcade-shell-tabs button.active{background:linear-gradient(#2d87d8,#185da3);border-color:#68b9ff}

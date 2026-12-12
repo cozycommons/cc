@@ -374,6 +374,17 @@ addEventListener('message', async event => {
       addEventListener('blur', release);
     }
     document.querySelector('#game').append(player);
+    if (shelled) {
+      addEventListener('message', event => {
+        const {type, target} = event.data || {};
+        if (event.source !== parent || event.origin !== commons ||
+            type !== 'arcade-shell-go' || typeof target !== 'string') return;
+        if (typeof player.as3_shellGo === 'function') {
+          try { player.as3_shellGo(target); } catch {}
+          player.focus({preventScroll: true});
+        }
+      });
+    }
     await player.ruffle().load({url: base + '/assets/' + launch.entry,
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.

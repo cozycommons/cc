@@ -76,16 +76,18 @@ const MODES = {
 export function rstrisHubFor(games) {
   const shell = games.some(game => game.shell);
   if (!shell && (games.length < 2 || !games.some(game => MODES[game.id]))) return null;
-  return {id: 'rstris', title: 'Rstris Friends', shell,
+  const thumb = games.find(game => game.id === 'sprint' && game.thumb_url)?.thumb_url;
+  return {id: 'rstris', title: 'Rstris Friends', shell, ...(thumb ? {thumb_url: thumb} : {}),
     description: 'Stack blocks, clear lines and challenge a friend or the computer.'};
 }
 
 const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
 
 function Cover({game}) {
+  const thumb = resolveThumb(game);
   return <span className="portal-cover" data-mode={game.id}>
-    {game.id === 'rstris' ? <BlockBoard /> :
-      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} />}
+    {game.id === 'rstris' && !thumb ? <BlockBoard /> :
+      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={thumb} />}
   </span>;
 }
 
