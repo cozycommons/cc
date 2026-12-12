@@ -186,6 +186,7 @@ it('picks a game from the catalog and launches that game with its own controls a
   ?{ok:true,json:async()=>url.endsWith('game=battle')?[{id:'r1',game:'battle',started_at:1,complete:true,metrics:{won:true,kos:3,rank:2}}]:[]}
   :url.endsWith('/sessions')?{ok:true,json:async()=>({id:'launch-b',game:'battle',title:'Battle'})}:base(url,options));
  renderArcade();
+ fireEvent.click(await screen.findByRole('link', {name: 'Rstris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Battle'}));
  expect(screen.getByRole('link',{name:'Battle'})).toHaveAttribute('aria-current','page');
  await screen.findByText('3 KOs · Rank 2');
@@ -298,9 +299,10 @@ it('plays and replays as a guest without fetching or writing account data',async
   ? {installed:true,games:[{id:'sprint',title:'Sprint'},{id:'battle',title:'Battle'}]}
   : {id:'guest-'+(++launches),game:'battle',title:'Battle'}}));
  renderArcade();
+ fireEvent.click(await screen.findByRole('link', {name: 'Rstris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Battle',exact:true}));
  expect(screen.getAllByRole('link',{name:'Sign in'}).map(link => link.getAttribute('href')))
-  .toEqual(['/account','/account']);
+  .toEqual(['/account','/account','/account']);
  fireEvent.click(screen.getByRole('button',{name:'Play as guest'}));
  const frame=await screen.findByTitle('Battle game');
  const post=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
@@ -334,6 +336,7 @@ it('uses unscored Practice for a signed-in player and discards a late hint', asy
   ? {ok:true,json:async()=>({id:'practice-1',game:'practice',title:'Practice'})}
   : base(url,options));
  renderArcade();
+ fireEvent.click(await screen.findByRole('link', {name: 'Rstris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Practice',exact:true}));
  fireEvent.click(screen.getByRole('button',{name:'Start practice'}));
  const frame=await screen.findByTitle('Practice game');
@@ -372,8 +375,8 @@ it('keeps the shell frame mounted and refreshes all history without a finish ove
  fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
   ? {ok: true, json: async () => ({id: 'shell-1', game: 'blocks-shell', title: 'Blocks and Friends'})}
   : base(url, options));
- renderArcade();
- const play = await screen.findByRole('button', {name: 'Play'});
+ renderArcade('/arcade?game=rstris');
+ const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
  await waitFor(() => expect(play).toBeEnabled());
  fireEvent.click(play);
  const player = await screen.findByTitle('Blocks and Friends game');
@@ -396,8 +399,8 @@ it('collapses the shell pad without remounting the game and releases a held dire
   ? {ok: true, json: async () => ({id: 'shell-1', game: 'blocks-shell', title: 'Blocks and Friends',
                                   input: {targets: {left: {}}}})}
   : base(url, options));
- renderArcade();
- const play = await screen.findByRole('button', {name: 'Play'});
+ renderArcade('/arcade?game=rstris');
+ const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
  await waitFor(() => expect(play).toBeEnabled());
  await act(async () => fireEvent.click(play));
  const player = await screen.findByTitle('Blocks and Friends game');
@@ -477,10 +480,10 @@ it('keeps runs out of the way while playing and shows finished runs in a drawer'
       {id: 'won', game: 'battle', started_at: 1, complete: true, metrics: {won: true, kos: 2, rank: 3}},
     ]}
   : base(url, options));
- renderArcade();
+ renderArcade('/arcade?game=rstris');
  expect(await screen.findByRole('list', {name: 'Personal bests'})).toBeInTheDocument();
  expect(screen.queryByText('Started')).toBeNull();
- const play = await screen.findByRole('button', {name: 'Play'});
+ const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
  await waitFor(() => expect(play).toBeEnabled());
  fireEvent.click(play);
  await screen.findByTitle('Blocks and Friends game');
@@ -520,8 +523,13 @@ it('renders classic Flash/WASM games with authentic controls, aspect ratio, and 
  });
  renderArcade('/arcade?game=boxhead-2play');
  expect(await screen.findByText('Classic Flash · 2P WebRTC Co-op')).toBeInTheDocument();
- expect(screen.getByText('P1 Arrows+Space · P2 WASD+Space')).toBeInTheDocument();
+ expect(screen.getByText('P1 fire').nextElementSibling).toHaveTextContent('/');
+ expect(screen.getByText('Player 2').nextElementSibling).toHaveTextContent('W A S D');
+ expect(screen.getByText(/Sean Cooper · Crazy Monkey Games, 2007/)).toBeInTheDocument();
  expect(screen.getByRole('link', {name: 'Join P2'})).toHaveAttribute('href', '/arcade?game=boxhead-2play&coop=live99&role=guest');
+ fireEvent.click(screen.getByRole('link', {name: 'Join P2'}));
+ expect(screen.getByRole('button', {name: 'Join as Player 2'})).toBeInTheDocument();
+ expect(fetch.mock.calls.some(([url]) => url.includes('/coop/signal') || url.endsWith('/sessions'))).toBe(false);
  // Classic Flash game hides Rstris-specific Settings drawer button
  expect(screen.queryByRole('button', {name: 'Settings'})).toBeNull();
  fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
@@ -583,62 +591,51 @@ it('renders package-provided game thumbnails and falls back to vector art on err
  await waitFor(() => expect(container.querySelectorAll('img.arcade-mode-thumb').length).toBe(imgs.length - 1));
 });
 
-it('separates Classic Games into their own shelf distinct from Rstris Friends modes', async () => {
- shared.bundle = {
-  installed: true,
-  can_install: false,
-  games: [
-   {id: 'sprint', title: 'Sprint'},
-   {id: 'marathon', title: 'Marathon'},
-   {id: 'battle', title: 'Battle'},
-   {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash', group: 'Classic Games'},
-   {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', coop: true, group: 'Classic Games'},
-   {id: 'strike-force-heroes-2', title: 'Strike Force Heroes 2', kind: 'flash', group: 'Classic Games'},
-  ],
- };
- const {container} = renderArcade('/arcade');
- await screen.findByRole('heading', {name: 'Classic Games'});
- const classicShelf = container.querySelector('.portal-shelf-classic');
- const rstrisShelf = container.querySelector('.portal-shelf-rstris');
- expect(classicShelf).not.toBeNull();
- expect(rstrisShelf).not.toBeNull();
- expect(classicShelf.textContent).toContain('Armor Mayhem');
- expect(classicShelf.textContent).toContain('Boxhead 2Play Rooms');
- expect(classicShelf.textContent).toContain('Strike Force Heroes 2');
- expect(classicShelf.textContent).not.toContain('Marathon');
- expect(rstrisShelf.textContent).toContain('Rstris Friends');
- expect(rstrisShelf.textContent).toContain('Sprint');
- expect(rstrisShelf.textContent).toContain('Battle');
- expect(rstrisShelf.textContent).not.toContain('Armor Mayhem');
-});
+const shellGames = [
+ {id: 'sprint', title: 'Sprint', shell: true},
+ {id: 'marathon', title: 'Marathon', shell: true},
+ {id: 'battle', title: 'Battle', shell: true},
+ {id: 'shell-practice', title: 'Practice in Blocks', shell: true},
+ {id: 'practice', title: 'Practice'},
+ {id: 'battle-practice', title: 'Battle Practice'},
+];
 
-
-it('collapses shell Rstris modes into a single unified Rstris Friends hub card and launches rstris', async () => {
- shared.bundle = {
-  installed: true,
-  can_install: false,
-  games: [
-   {id: 'sprint', title: 'Sprint', shell: true},
-   {id: 'marathon', title: 'Marathon', shell: true},
-   {id: 'battle', title: 'Battle', shell: true},
-   {id: 'shell-practice', title: 'Practice in Blocks', shell: true},
-   {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', coop: true, group: 'Classic Games'},
-  ],
- };
+it('puts one Rstris card alongside the classics and opens the hub before launching', async () => {
+ shared.bundle = {installed: true, games: [
+  ...shellGames,
+  {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'},
+  {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', coop: true},
+  {id: 'strike-force-heroes-2', title: 'Strike Force Heroes 2', kind: 'flash'},
+ ]};
  const base = fetch.getMockImplementation();
- fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+ fetch.mockImplementation(async (url, options) => url.endsWith('/sessions')
   ? {ok: true, json: async () => ({id: 'shell-hub', game: 'blocks-shell', shell_mode: '', title: 'Blocks and Friends'})}
   : base(url, options));
- const {container} = renderArcade('/arcade');
- const play = await screen.findByRole('button', {name: 'Play'});
- await waitFor(() => expect(play).toBeEnabled());
- const rstrisShelf = container.querySelector('.portal-shelf-rstris');
- expect(rstrisShelf.querySelectorAll('.portal-card')).toHaveLength(1);
- expect(rstrisShelf.querySelector('.portal-card').getAttribute('data-mode')).toBe('rstris');
- expect(rstrisShelf.querySelector('.portal-rstris-jumps').textContent).toContain('Sprint');
- expect(rstrisShelf.querySelector('.portal-rstris-jumps').textContent).toContain('Practice');
- fireEvent.click(play);
+ renderArcade();
+ const shelf = within(await screen.findByRole('region', {name: 'Classic Games'}));
+ expect(shelf.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(
+  ['rstris', 'armor-mayhem', 'boxhead-2play', 'strike-force-heroes-2'].map(id => '/arcade?game=' + id));
+ expect(shelf.getByText('4 modes')).toBeVisible();
+ expect(shelf.getByText('2P Co-op')).toBeVisible();
+ expect(screen.queryByRole('button', {name: /Play/})).toBeNull();
+ fireEvent.click(shelf.getByRole('link', {name: 'Rstris Friends'}));
+ expect(screen.getByRole('heading', {name: 'Choose a mode'})).toBeVisible();
+ expect(screen.getByRole('link', {name: 'Live coach'})).toHaveAttribute('href', '/arcade?game=practice');
+ expect(screen.getByRole('link', {name: 'Battle Practice'})).toHaveAttribute('href', '/arcade?game=battle-practice');
+ expect(fetch.mock.calls.some(([url]) => url.endsWith('/sessions'))).toBe(false);
+ fireEvent.click(screen.getByRole('button', {name: 'Play Rstris Hub'}));
  await screen.findByTitle('Blocks and Friends game');
- const sessionCall = fetch.mock.calls.find(([url, opts]) => url.endsWith('/sessions') && opts?.method === 'POST');
- expect(JSON.parse(sessionCall[1].body)).toEqual({game: 'rstris'});
+ expect(JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/sessions'))[1].body)).toEqual({game: 'rstris'});
 });
+
+it.each([['Sprint','sprint'], ['Marathon','marathon'], ['Battle','battle'], ['Practice','shell-practice']])(
+ 'starts %s directly from the guest hub', async (name, id) => {
+  shared.session = null;
+  fetch.mockImplementation(async url => ({ok:true, json:async () => url.endsWith('/guest/catalog')
+   ? {installed:true, games:shellGames} : {id:'guest', title:'Blocks and Friends', game:'blocks-shell'}}));
+  renderArcade('/arcade?game=rstris');
+  fireEvent.click(await screen.findByRole('button', {name: 'Play ' + name}));
+  await screen.findByTitle('Blocks and Friends game');
+  expect(fetch.mock.calls[1][0]).toMatch(/guest\/sessions$/);
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({game:id});
+ });

@@ -120,6 +120,66 @@ const bindInput = ({targets, keys, buttons}) => {
   return enableTouch;
 };
 const finish = () => {if (!finished) {finished = true; send('arcade-result');}};
+// Only the embedded player can see its canvas. Share its video, never the tab,
+// and restrict remote input to the game's Player 2 keys.
+function bindCoop(player) {
+  const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyQ', 'KeyE']);
+  let hosting = false;
+  addEventListener('message', async event => {
+    if (event.source !== parent || event.origin !== commons || event.data?.type !== 'arcade-coop-host' || hosting) return;
+    const port = event.ports[0];
+    if (!port) return;
+    hosting = true;
+    let peer, stream;
+    const held = new Set();
+    const press = (code, down) => {
+      if (!keys.has(code) || typeof down !== 'boolean' || held.has(code) === down) return;
+      if (down) held.add(code);
+      else held.delete(code);
+      const key = code === 'Space' ? ' ' : code.slice(-1).toLowerCase();
+      const keyCode = key.toUpperCase().charCodeAt(0);
+      const input = new KeyboardEvent(down ? 'keydown' : 'keyup', {code, key, bubbles: true, cancelable: true, composed: true});
+      for (const name of ['keyCode', 'which']) Object.defineProperty(input, name, {value: keyCode});
+      (player.shadowRoot.activeElement || player.shadowRoot.querySelector('canvas')).dispatchEvent(input);
+    };
+    const stop = () => {
+      if (!hosting) return;
+      hosting = false;
+      for (const code of held) press(code, false);
+      stream?.getTracks().forEach(track => track.stop());
+      peer?.close();
+      port.postMessage({type: 'closed'});
+      port.close();
+    };
+    try {
+      stream = player.shadowRoot.querySelector('canvas').captureStream(30);
+      peer = new RTCPeerConnection();
+      peer.addTrack(stream.getVideoTracks()[0], stream);
+      const channel = peer.createDataChannel('player2');
+      channel.onopen = () => port.postMessage({type: 'connected'});
+      channel.onclose = stop;
+      channel.onmessage = ({data}) => {
+        if (typeof data !== 'string' || data.length > 64) return;
+        try {
+          const {code, down} = JSON.parse(data);
+          press(code, down);
+        } catch { /* Ignore malformed input from the remote player. */ }
+      };
+      peer.onconnectionstatechange = () => {
+        if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected') stop();
+      };
+      peer.onicecandidate = ({candidate}) => {
+        if (!candidate && hosting) port.postMessage({type: 'offer', sdp: peer.localDescription.sdp});
+      };
+      port.onmessage = ({data}) => {
+        if (data.type === 'stop') stop();
+        if (data.type === 'answer') peer.setRemoteDescription(data).catch(stop);
+      };
+      await peer.setLocalDescription(await peer.createOffer());
+    } catch { stop(); }
+  });
+}
+
 // The player runtime belongs to the package version, so it loads only once the
 // launch names that version, never from whatever version is active.
 function loadPlayer(src, pinnedSource) {
@@ -328,6 +388,7 @@ addEventListener('message', async event => {
     status.textContent = '';
     player.focus({preventScroll: true});
     enableTouch(player);
+    if (launch.coop && launch.game === 'boxhead-2play') bindCoop(player);
     send('arcade-input-ready');
   } catch {
     status.textContent = 'Unable to load the game package.';

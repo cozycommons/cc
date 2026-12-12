@@ -1,4 +1,5 @@
 import React from 'react';
+import {Gamepad2, Users, Trophy, Wrench, Keyboard, UserRound, ChevronRight, LayoutGrid} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import {getUrl} from '../api';
 import ModeArt from './ModeArt';
@@ -15,17 +16,6 @@ function resolveThumb(game) {
   }
 }
 
-const MODES = {
-  sprint: {group: 'Solo', description: 'Clear 40 lines as fast as you can.'},
-  marathon: {group: 'Solo', description: 'Build a high score as the pace climbs.'},
-  battle: {group: 'Versus CPU', description: 'Outlast the built-in opponent.'},
-  'battle-practice': {group: 'Versus CPU', description: 'Spar with distinct bots and solid garbage.'},
-  'shell-practice': {group: 'Practice', description: 'Play the in-game drills and free play.'},
-  practice: {group: 'Practice', description: 'Get live hints from the hosted coach.'},
-};
-
-const RSTRIS_GROUPS = ['Solo', 'Versus CPU', 'Practice', 'More games'];
-
 function modeLink(id) {
   return '/arcade?game=' + encodeURIComponent(id);
 }
@@ -34,16 +24,7 @@ function isClassic(game) {
   return game?.kind === 'flash' || game?.kind === 'wasm' || game?.group === 'Classic Games';
 }
 
-function rstrisGroup(game) {
-  if (game.group && game.group !== 'Classic Games') return game.group;
-  return MODES[game.id]?.group ?? 'More games';
-}
-
-function gameDescription(game) {
-  return game?.description || MODES[game?.id]?.description || '';
-}
-
-function SprintBoard() {
+function BlockBoard() {
   const pieces = [
     [0, 11, '#33d7fe'], [1, 11, '#33d7fe'], [2, 11, '#33d7fe'], [3, 11, '#33d7fe'],
     [4, 11, '#ffd65d'], [5, 11, '#ffd65d'], [4, 10, '#ffd65d'], [5, 10, '#ffd65d'],
@@ -67,153 +48,206 @@ function SprintBoard() {
   </svg>;
 }
 
-function GameCard({game, selected}) {
-  const desc = gameDescription(game);
+const CLASSICS = {
+  'armor-mayhem': {
+    genre: 'Action', by: 'Louissi', site: 'Armor Games', year: 2011,
+    summary: 'Fight for control of energy crystals in low-gravity arenas.',
+    controls: {Move: 'A / D', Jump: 'W', 'Pick up': 'S', 'Aim & fire': 'Mouse', Switch: 'Q', Orders: 'E', Scoreboard: 'R', Adrenaline: 'Space', Pause: 'Esc'},
+  },
+  'boxhead-2play': {
+    genre: 'Survival', by: 'Sean Cooper', site: 'Crazy Monkey Games', year: 2007,
+    summary: 'Survive wave after wave of zombies, solo or with a friend.',
+    controls: {'Player 1': 'Arrow keys', 'P1 fire': '/', 'P1 switch': ', / .', 'Player 2': 'W A S D', 'P2 fire': 'Space', 'P2 switch': 'Q / E', Pause: 'P'},
+  },
+  'strike-force-heroes-2': {
+    genre: 'Action', by: 'Sky9 Games', site: 'Armor Games', year: 2013,
+    summary: 'Build a squad of five soldier classes and take on the campaign.',
+    controls: {Move: 'A / D', Jump: 'W / ↑', Crouch: 'S / ↓', 'Aim & fire': 'Mouse', Reload: 'R / Right click', Switch: 'Q / Shift', Killstreak: 'E / Ctrl'},
+  },
+};
+const MODES = {
+  sprint: ['40 lines', 'Clear 40 lines as fast as you can.'],
+  marathon: ['High score', 'Keep clearing lines as the speed climbs.'],
+  battle: ['Versus CPU', 'Send garbage and outlast your rival.'],
+  'shell-practice': ['Coaching v2', 'Train finesse, openers and more.'],
+  'battle-practice': ['Sparring', 'Pick a bot and play with solid garbage.'],
+  practice: ['Live coach', 'Get hints on where to place each piece.'],
+};
+export function rstrisHubFor(games) {
+  const shell = games.some(game => game.shell);
+  if (!shell && (games.length < 2 || !games.some(game => MODES[game.id]))) return null;
+  return {id: 'rstris', title: 'Rstris Friends', shell,
+    description: 'Stack blocks, clear lines and challenge a friend or the computer.'};
+}
+
+const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
+
+function Cover({game}) {
+  return <span className="portal-cover" data-mode={game.id}>
+    {game.id === 'rstris' ? <BlockBoard /> :
+      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} />}
+  </span>;
+}
+
+function GameCard({game, modeCount}) {
+  const info = CLASSICS[game.id];
+  const mode = MODES[game.id];
+  const badge = game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
   return <li>
-    <Link className="portal-card" to={modeLink(game.id)} data-mode={game.id} data-kind={game.kind || undefined}
-      aria-current={selected === game.id ? 'page' : undefined} aria-label={game.title}>
-      <span className="portal-tile">
-        <strong>{game.title}{game.coop && <em className="portal-coop-pill">2P Co-op</em>}</strong>
-        <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
-        {desc && <span>{desc}</span>}
+    <Link className="portal-card" to={modeLink(game.id)} aria-label={game.title}>
+      <Cover game={game} />
+      <span className="portal-card-head">
+        <strong>{game.title}</strong>
+        {badge && <span className="portal-tag">{badge}</span>}
       </span>
-      <span className="portal-card-link">Play {game.title}</span>
+      <span className="portal-summary">{info?.summary || game.description || mode?.[1]}</span>
+      <span className="portal-card-foot">
+        <span>{info ? info.genre + ' · ' + info.year : mode?.[0] || game.group || 'Puzzle'}</span>
+        <span>View game <ChevronRight size={14} /></span>
+      </span>
     </Link>
   </li>;
 }
 
-function GameShelf({games, selected}) {
-  // Keep Classic Flash/WASM games in their own dedicated shelf completely separate
-  // from Rstris Friends. When the unified BlocksShell is active, present Rstris
-  // Friends as one single-pane hub card (with optional quick-jump links) instead
-  // of scattering every sub-mode into separate game pages.
-  const classicGames = games.filter(isClassic);
-  const rstrisGames = games.filter(game => !isClassic(game));
-  const shellModes = rstrisGames.filter(game => game.shell);
-  const unifiedShell = shellModes.length > 0;
-  const rstrisHubCard = {
-    id: 'rstris',
-    title: 'Rstris Friends',
-    shell: true,
-    description: 'All modes in one hub: Sprint, Marathon, Battle, Coaching drills, and 2P Friend Rooms.',
-  };
+function ModePicker({modes, extras, onPlay, launching}) {
+  return <section className="portal-panel" aria-labelledby="portal-modes">
+    <h2 id="portal-modes"><Gamepad2 />Choose a mode</h2>
+    <ul className="portal-modes">
+      {modes.map(mode => {
+        const title = mode.id === 'shell-practice' ? 'Practice' : mode.title;
+        const [goal, description] = MODES[mode.id];
+        const contents = <>
+          <Cover game={mode} />
+          <strong>{title}</strong>
+          <span>{description}</span>
+          <b>{goal}</b>
+        </>;
+        return <li key={mode.id}>
+          {mode.shell ? <button className="portal-mode" aria-label={'Play ' + title} disabled={launching}
+            onClick={() => onPlay(mode.id)}>{contents}</button> :
+            <Link className="portal-mode" to={modeLink(mode.id)} aria-label={title}>{contents}</Link>}
+        </li>;
+      })}
+    </ul>
+    {extras.length > 0 && <nav className="portal-more" aria-label="More practice">
+      <strong>More practice</strong>
+      {extras.map(mode => <Link key={mode.id} to={modeLink(mode.id)}>
+        {mode.id === 'practice' ? 'Live coach' : mode.title}
+      </Link>)}
+    </nav>}
+  </section>;
+}
 
-  return <>
-    {classicGames.length > 0 && <section className="portal-shelf portal-shelf-classic" aria-labelledby="portal-classic-games">
-      <h2 id="portal-classic-games">Classic Games</h2>
-      <ul className="portal-classic-grid">
-        {classicGames.map(game => <GameCard key={game.id} game={game} selected={selected} />)}
-      </ul>
-    </section>}
-    {rstrisGames.length > 0 && <section className="portal-shelf portal-shelf-rstris" aria-labelledby="portal-rstris-games">
-      <h2 id="portal-rstris-games">Rstris Friends</h2>
-      {unifiedShell ? <div className="portal-rstris-unified">
-        <ul className="portal-classic-grid">
-          <GameCard game={rstrisHubCard} selected={selected} />
-        </ul>
-        <nav className="portal-rstris-jumps" aria-label="Direct Rstris mode links">
-          <span>Quick jump:</span>
-          {shellModes.map(mode => <Link key={mode.id} to={modeLink(mode.id)} className={selected === mode.id ? 'active' : undefined}>
-            {mode.id === 'shell-practice' ? 'Practice' : mode.title}
-          </Link>)}
-        </nav>
-      </div> : <div className="portal-groups">
-        {RSTRIS_GROUPS.map(group => {
-          const entries = rstrisGames.filter(game => rstrisGroup(game) === group);
-          return entries.length > 0 && <section key={group} className="portal-group" aria-label={group}>
-            <h3>{group}</h3>
-            <ul>
-              {entries.map(game => <GameCard key={game.id} game={game} selected={selected} />)}
-            </ul>
-          </section>;
-        })}
-      </div>}
-    </section>}
-  </>;
+function KeyGuide({game}) {
+  const keys = isClassic(game) ? CLASSICS[game.id]?.controls : KEYS;
+  return <section className="portal-panel" aria-labelledby="portal-controls">
+    <h2 id="portal-controls"><Keyboard />Controls</h2>
+    <div className="portal-panel-body">
+      {keys ? <dl className="portal-keys">
+        {Object.entries(keys).map(([action, value]) => <div key={action}>
+          <dt>{action}</dt><dd><kbd>{value}</kbd></dd>
+        </div>)}
+      </dl> : <p>{game.controls_hint || 'Use the keyboard or mouse inside the game.'}</p>}
+      {!isClassic(game) && <p>Default keys. On a phone, use the buttons below the board.</p>}
+    </div>
+  </section>;
+}
+
+function Rooms({rooms, games, guest, canSignIn, detail, onHost, launching, invite}) {
+  const coop = games.find(game => game.coop);
+  if (!coop && !rooms.length) return null;
+  return <section className="portal-panel" aria-labelledby="portal-coop-rooms">
+    <h2 id="portal-coop-rooms"><Users />Live Co-op Rooms</h2>
+    <div className="portal-panel-body">
+      {rooms.length ? <ul className="portal-coop-list">
+        {rooms.map(room => <li key={room.room}>
+          <span><strong>{room.host_name}</strong><br />{games.find(game => game.id === room.game_id)?.title || room.game_id}</span>
+          <Link to={modeLink(room.game_id) + '&coop=' + encodeURIComponent(room.room) + '&role=guest'}>Join P2</Link>
+        </li>)}
+      </ul> : !invite && <p>No open rooms right now.</p>}
+      {detail?.coop ? guest ? <p>{canSignIn ? <><a href="/account">Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
+        <button type="button" className="portal-host" disabled={launching} onClick={onHost}>Host Co-op</button>
+        : coop && <p><Link to={modeLink(coop.id)}>Play {coop.title} ›</Link></p>}
+    </div>
+  </section>;
 }
 
 export default function ModeLobby({
-  games,
-  featured,
-  detail,
-  guest,
-  photo,
-  canSignIn,
-  recentBest,
-  recipes = [],
-  coopRooms = [],
-  onPlayRecipe,
-  launching = false,
-  children,
+  games, hub, detail, guest, photo, canSignIn, recentBest, history,
+  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children,
 }) {
-  const game = detail || featured;
-  const sprint = game?.id === 'sprint' || game?.id === 'rstris';
-  const classic = isClassic(game);
-  const desc = gameDescription(game);
-  const eyebrow = detail
-    ? (detail.kind === 'wasm' ? 'Rust / WASM' : detail.kind === 'flash' ? 'Classic Flash' : 'Rstris Friends')
-    : 'Featured Game';
+  const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
+  const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
+  const catalog = hub ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id)] : games;
+  const classic = isClassic(detail);
+  const info = CLASSICS[detail?.id];
+  const inRstris = hub && detail && (detail === hub || MODES[detail.id]);
+  const others = catalog.filter(game => game !== (inRstris ? hub : detail));
   return <div className="arcade-portal">
-    {detail && <p className="portal-crumb"><Link to="/arcade">Game List</Link> / {detail.title}</p>}
+    <nav className="portal-crumb" aria-label="Breadcrumb">
+      <LayoutGrid size={15} /><Link to="/arcade">All games</Link>
+      {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={modeLink(hub.id)}>{hub.title}</Link></>}
+      {detail && <><ChevronRight size={14} /><Link to={modeLink(detail.id)} aria-current="page">{detail.title}</Link></>}
+    </nav>
     <div className="portal-columns">
-      <section className="portal-feature" data-mode={game?.id} data-kind={game?.kind || undefined} aria-label={detail ? detail.title : 'Featured game'}>
-        {sprint ? <SprintBoard /> : game && <div className="portal-feature-art">
-          <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
-        </div>}
-        <div className="portal-feature-copy">
-          <p className="portal-eyebrow">{eyebrow}{game?.coop && ' · 2P WebRTC Co-op'}</p>
-          <h2>{game?.title ?? 'Game List'}</h2>
-          {desc && <p>{desc}</p>}
-          <div className="portal-play">{children}</div>
-          {!detail && game?.id === 'sprint' && <Link className="portal-details" to={modeLink('sprint')}>About Sprint</Link>}
-        </div>
-      </section>
+      <div className="portal-main">
+        {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
+          <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{catalog.length} {catalog.length === 1 ? 'game' : 'games'}</span></h2>
+          <ul className="portal-grid">{catalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} />)}</ul>
+        </section>}
+        {guestSeat}
+        {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
+          <h2 id="portal-title"><Gamepad2 />{detail.title}</h2>
+          <div className="portal-feature">
+            <Cover game={detail} />
+            <div>
+              <strong>{classic ? (detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
+                {detail.coop && ' · 2P WebRTC Co-op'}</strong>
+              {info && <p className="portal-byline">{info.by} · {info.site}, {info.year}</p>}
+              <p>{detail === hub && hub.shell ? 'Choose a mode in the game, check your stats or invite a friend. You can also start a mode below.' : info?.summary || detail.description || MODES[detail.id]?.[1]}</p>
+              {detail.id === 'boxhead-2play' && <p>Pick Cooperative or Death Match for two players. Use Controls on the room screen to change keys.</p>}
+              {(detail !== hub || hub.shell) && <div className="portal-play">{children}</div>}
+            </div>
+          </div>
+        </section> : !catalog.length && <div className="portal-panel portal-panel-body">{children}</div>}
+        {hub && detail === hub && <ModePicker modes={modes} extras={extras} onPlay={onMode} launching={launching} />}
+        {detail && !classic && (history || (guest && canSignIn && <section className="portal-panel">
+          <h2><Trophy />Your runs</h2>
+          <div className="portal-panel-body"><a href="/account">Sign in</a> to track your personal bests and recent runs.</div>
+        </section>))}
+        {detail && others.length > 0 && <section className="portal-panel">
+          <h2><LayoutGrid />More games</h2>
+          <ul className="portal-related">{others.map(game => <li key={game.id}>
+            <Link to={modeLink(game.id)}><Cover game={game} />{game.title}</Link>
+          </li>)}</ul>
+        </section>}
+      </div>
       <aside className="portal-rail">
         <section className="portal-panel" aria-labelledby="portal-player">
-          <h2 id="portal-player">Player Card</h2>
+          <h2 id="portal-player"><UserRound />Player Card</h2>
           <div className="portal-panel-body">
             <div className="portal-identity">
-              {photo ? <img src={photo} width="32" height="32" alt="" /> : <span className="portal-player-pip" aria-hidden="true">◆</span>}
-              <strong>{guest ? 'Welcome, guest' : 'Welcome back'}</strong>
+              {photo ? <img src={photo} width="42" height="42" alt="" /> : <span className="portal-avatar" aria-hidden="true">
+                <svg viewBox="0 0 18 18" shapeRendering="crispEdges"><path fill="#092749" d="M4 2h10v2h2v9h-3v2h3v3H2v-3h3v-2H2V4h2z"/>
+                  <path fill="#ffcd82" d="M4 7h4V5h2v2h4v5h-3v2H7v-2H4z"/><path fill="#123055" d="M6 8h1v2H6zm5 0h1v2h-1z"/>
+                  <path fill="#f4583d" d="M4 3h9v2H4zm-1 2h4v2H3zm2 10h8v3H5z"/></svg>
+              </span>}
+              <div><strong>{guest ? 'Welcome, guest' : 'Welcome back'}</strong>
+                {guest ? canSignIn && <a href="/account">Sign in</a> : <a href="/account">Edit profile</a>}</div>
             </div>
-            {guest ? <p>{canSignIn && <><a href="/account">Sign in</a> to save your scores. </>}Guest runs aren't saved.</p> :
-              <p><a href="/account">Edit profile</a> · Your runs and settings are saved.</p>}
-            {!guest && (!detail || sprint) && <div className="portal-best">
-              <strong>Best recent Sprint</strong>
-              <span>{recentBest == null ? 'No 40-line finishes yet.' : (recentBest / 1000).toFixed(2) + ' s'}</span>
-            </div>}
+            <p>{guest ? 'Guest runs aren’t saved.' : 'Your runs and settings are saved.'}</p>
+            {!guest && (!detail || inRstris || detail.id === 'sprint') && <p className="portal-best">
+              <strong>Best recent Sprint</strong> {recentBest == null ? 'No 40-line finishes yet.' : <span>{(recentBest / 1000).toFixed(2)} s</span>}
+            </p>}
           </div>
         </section>
-        {Array.isArray(coopRooms) && coopRooms.length > 0 && <section className="portal-panel" aria-labelledby="portal-coop-rooms">
-          <h2 id="portal-coop-rooms">Live Co-op Rooms</h2>
-          <div className="portal-panel-body">
-            <ul className="portal-coop-list">
-              {coopRooms.map(room => <li key={room.room}>
-                <span><strong>{room.host_name}</strong> · {room.game_id}</span>
-                <Link to={`/arcade?game=${encodeURIComponent(room.game_id)}&coop=${encodeURIComponent(room.room)}&role=guest`}>Join P2</Link>
-              </li>)}
-            </ul>
-          </div>
-        </section>}
-        {detail && <section className="portal-panel" aria-labelledby="portal-controls">
-          <h2 id="portal-controls">Controls</h2>
-          <div className="portal-panel-body">
-            {classic ? <p>{detail.controls_hint || 'Use keyboard or mouse directly inside the game stage.'}</p> : <>
-              <dl className="portal-keys">
-                <dt>Move</dt><dd>← / →</dd>
-                <dt>Soft drop</dt><dd>↓</dd>
-                <dt>Hard drop</dt><dd>Space</dd>
-                <dt>Rotate</dt><dd>X / Z</dd>
-                <dt>Hold</dt><dd>C</dd>
-                <dt>Pause</dt><dd>Esc / P</dd>
-              </dl>
-              <p>Default keys. On a phone, use the buttons below the board.</p>
-            </>}
-          </div>
-        </section>}
+        {detail && <KeyGuide game={detail} />}
+        <Rooms rooms={coopRooms} games={games} detail={detail} guest={guest} canSignIn={canSignIn} onHost={onHost} launching={launching} invite={invite} />
+        {recipes.length ? <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} /> :
+          <section className="portal-panel"><h2><Wrench />Mods &amp; Previews</h2>
+            <div className="portal-panel-body">No builds available right now.</div>
+          </section>}
       </aside>
     </div>
-    <GameShelf games={games} selected={detail?.id} />
-    <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} />
   </div>;
 }

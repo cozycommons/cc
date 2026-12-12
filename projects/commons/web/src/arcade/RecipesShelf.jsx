@@ -1,4 +1,5 @@
 import React, {useState} from 'react';
+import {Wrench} from 'lucide-react';
 
 function formatTtl(recipe) {
   if (recipe.channel === 'stable') return 'Stable · Pinned';
@@ -23,8 +24,8 @@ export default function RecipesShelf({recipes, onPlayRecipe, launching}) {
     setTimeout(() => setCopied(prev => (prev === recipe.recipe_id ? null : prev)), 2000);
   }
 
-  return <section className="portal-shelf portal-recipes" aria-labelledby="portal-recipes-heading">
-    <h2 id="portal-recipes-heading">Mods &amp; Previews</h2>
+  return <section className="portal-panel portal-recipes" aria-labelledby="portal-recipes-heading">
+    <h2 id="portal-recipes-heading"><Wrench />Mods &amp; Previews</h2>
     <ul className="portal-recipe-list">
       {recipes.map(recipe => {
         const ready = recipe.status === 'ready' && Boolean(recipe.package_digest);

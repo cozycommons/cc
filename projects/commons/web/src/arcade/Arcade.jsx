@@ -3,8 +3,10 @@ import {Link, useSearchParams} from 'react-router-dom';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
 import Controls from './Controls';
+import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
-import ModeLobby from './ModeLobby';
+import PortalLogo from './PortalLogo';
+import ModeLobby, {rstrisHubFor} from './ModeLobby';
 import RunHistory from './RunHistory';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
@@ -50,17 +52,16 @@ export default function Arcade() {
   // A challenge link's join code (the frame builds the link as ?game=...&room={code}).
   const joinRoom = search.get('room');
   const modes = bundle?.games?.length ? bundle.games : bundle?.installed ? [{id: 'sprint', title: 'Sprint'}] : [];
-  const hasShell = modes.some(entry => entry.shell);
-  const rstrisHub = hasShell
-    ? {id: 'rstris', title: 'Rstris Friends', shell: true,
-       description: 'Sprint, Marathon, Battle, Coaching drills, and 2P Friend Rooms — all in one hub.'}
-    : null;
-  const featured = rstrisHub || modes.find(entry => entry.id === 'sprint') || modes[0];
-  const detail = requestedGame === 'rstris' && rstrisHub
-    ? rstrisHub
-    : modes.find(entry => entry.id === requestedGame);
-  const current = detail || featured;
+  const rstrisHub = rstrisHubFor(modes);
+  const defaultGame = modes.find(entry => entry.id === 'sprint') || modes[0];
+  // Older packages expose individual modes but cannot launch a shell session.
+  const singleSprint = modes.length === 1 && !rstrisHub && defaultGame.id === 'sprint';
+  const detail = requestedGame === 'rstris' ? rstrisHub :
+    !requestedGame && singleSprint ? defaultGame : modes.find(entry => entry.id === requestedGame);
+  const current = detail && detail !== rstrisHub ? detail : rstrisHub?.shell ? rstrisHub : defaultGame;
   const game = current?.id ?? 'sprint';
+  const coopCode = search.get('coop');
+  const invite = detail?.coop && search.get('role') === 'guest' && /^[\w-]{3,40}$/.test(coopCode || '') ? coopCode : null;
   const routeVersion = useRef(0);
   const practice = game === 'practice';
   const battlePractice = game === 'battle-practice';
@@ -110,7 +111,7 @@ export default function Arcade() {
     return () => {manifest.remove(); icon.remove();};
   }, []);
 
-  async function request(path, method = 'GET', body) {
+  const request = React.useCallback(async function request(path, method = 'GET', body) {
     const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
     if (!path.startsWith('guest/')) {
       const {data} = await supabase.auth.getSession();
@@ -126,7 +127,7 @@ export default function Arcade() {
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Arcade could not complete the request.');
     }
     return response.json();
-  }
+  }, [api, supabase]);
   useEffect(() => {
     let cancelled = false;
     const receiveSession = authSession => {
@@ -256,7 +257,8 @@ export default function Arcade() {
   React.useLayoutEffect(() => {
     routeVersion.current += 1;
     returnToModes();
-  }, [requestedGame]);
+    setPanel(null); setCoopRoom(null);
+  }, [requestedGame, invite]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   useEffect(() => {
     if (!inputReady) {setAway(false); return;}
@@ -325,6 +327,7 @@ export default function Arcade() {
       setCoachHint(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
       setCoopRoom(null);
       setInputReady(false); setLaunch(next); setFinished(false);
+      if (options.host) setPanel('coop');
     } catch (err) {if (stillHere()) setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
   }
@@ -332,8 +335,9 @@ export default function Arcade() {
     if (creatingCoop) return;
     setCreatingCoop(true); setError('');
     try {
+      const activeFrame = frame.current;
       const created = await request('coop/rooms', 'POST', {game_id: launch?.game || game});
-      setCoopRoom(created);
+      if (activeFrame === frame.current) setCoopRoom(created);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -367,7 +371,9 @@ export default function Arcade() {
     returnToModes();
     if (requestedGame) setSearch(previous => {
       const next = new URLSearchParams(previous);
-      next.delete('game');
+      if (rstrisHub && shell) next.set('game', 'rstris');
+      else next.delete('game');
+      next.delete('coop'); next.delete('role');
       return next;
     });
   }
@@ -395,11 +401,12 @@ export default function Arcade() {
     return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
       ? Math.min(best ?? Infinity, elapsed) : best;
   }, null);
+  const playLabel = detail?.id === 'rstris' ? 'Play Rstris Hub' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
   const runHistory = <RunHistory runs={runs} game={game}/>;
   return <main className="arcade" data-game={game} data-portal={!launch || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/">Cozy Commons</a>
-      <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}>Cozy Arcade</Link></h1>
+      <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}>{launch ? 'Cozy Arcade' : <PortalLogo />}</Link></h1>
       {launch && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
       {!shell && !unranked && !classicSelection && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
       {session ? <a className="arcade-account" href="/account">
@@ -411,12 +418,16 @@ export default function Arcade() {
     {session === undefined || (guest ? !bundle && !error : !settings && !error) ?
       <p className="arcade-loading" role="status">Opening Arcade…</p> :
       (guest || settings) && <>
-        {!launch ? <><ModeLobby games={modes} featured={featured} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
+        {!launch ? <ModeLobby games={modes} hub={rstrisHub}
+          onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
+          guestSeat={invite && (session ? <CoopGuest key={invite} room={invite} request={request} /> :
+            <p className="portal-panel portal-panel-body"><a href="/account">Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)}
+          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
           {bundle && !bundle.installed && installer}
-          <button className="arcade-play" onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play'}</button>
+          <button className="arcade-play" onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : playLabel}</button>
           {battlePractice && <div className="arcade-opponent">
             <label>Opponent <select value={opponent} disabled={launching} onChange={e => setOpponent(e.target.value)}>
               {Object.entries(OPPONENTS).map(([id, rival]) => <option key={id} value={id}>{rival.name}</option>)}
@@ -426,7 +437,7 @@ export default function Arcade() {
           {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
-        </ModeLobby>{!ephemeral && !classicSelection && current && <div className="arcade-lobby-history">{runHistory}</div>}</> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined}>
+        </ModeLobby> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined}>
         <div className="arcade-stage" ref={stage} data-touch={!classicLaunch && touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}
           style={launch?.aspect ? {'--stage-aspect': launch.aspect} : undefined}>
           <div className="arcade-board">
@@ -466,6 +477,7 @@ export default function Arcade() {
               onClick={event => togglePanel('coop', event)}>Host Co-op</button>}
             {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
           </div>
+          {coopRoom && inputReady && coopSupported && session && <CoopHost room={coopRoom.room} player={frame} origin={frameOrigin} request={request} />}
           {!classicLaunch && touchAvailable && (!shell || (touch && navigator.vibrate)) && <div className="arcade-actions">
             {!shell && <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>}
             {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
