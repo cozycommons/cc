@@ -117,17 +117,23 @@ function ModePicker({modes, extras, onPlay, launching}) {
     <ul className="portal-modes">
       {modes.map(mode => {
         const title = mode.id === 'shell-practice' ? 'Practice' : mode.title;
+        const displayTitle = mode.id === 'battle' && title === 'Battle' ? 'Battle 2P' : title;
         const [goal, description] = MODES[mode.id];
-        const contents = <>
-          <strong>{mode.id === 'battle' && title === 'Battle' ? 'Battle 2P' : title}</strong>
+        const cardUrl = resolveThumb({thumb_url: mode.card_url});
+        const contents = cardUrl ? <>
+          <span className="portal-notris-sprite" style={{'--card-sprite': `url(${cardUrl})`}} aria-hidden="true" />
+          <span className="portal-notris-caption">Play {displayTitle}</span>
+        </> : <>
+          <strong>{displayTitle}</strong>
           <Cover game={mode.thumb_url ? {...mode, thumb_url: null} : mode} transparent />
           <span>{description}</span>
           <b>{goal}</b>
         </>;
+        const cls = cardUrl ? 'portal-mode portal-mode--sprite' : 'portal-mode';
         return <li key={mode.id}>
-          {mode.shell ? <button className="portal-mode" data-mode={mode.id} aria-label={'Play ' + title} disabled={launching}
+          {mode.shell ? <button className={cls} data-mode={mode.id} aria-label={'Play ' + title} disabled={launching}
             onClick={() => onPlay(mode.id)}>{contents}</button> :
-            <Link className="portal-mode" data-mode={mode.id} to={modeLink(mode.id)} aria-label={title}>{contents}</Link>}
+            <Link className={cls} data-mode={mode.id} to={modeLink(mode.id)} aria-label={title}>{contents}</Link>}
         </li>;
       })}
     </ul>

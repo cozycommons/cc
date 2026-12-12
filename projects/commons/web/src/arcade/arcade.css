@@ -583,3 +583,29 @@
 .arcade[data-shell-cabinet][data-theme=light] .arcade-shell-bests dd{color:#103252}
 .arcade[data-shell-cabinet][data-theme=light] .arcade-shell-guest,
 .arcade[data-shell-cabinet][data-theme=light] .arcade-shell-keys{color:#2f577a}
+
+/* Real package-provided 133x280 2-state Notris Foes mode cards on /arcade?game=rstris */
+.arcade .portal-mode.portal-mode--sprite{
+  padding:8px 4px 6px;border:0;border-radius:10px;background:transparent;box-shadow:none;gap:6px;
+}
+.arcade .portal-mode.portal-mode--sprite:before{display:none}
+.arcade .portal-mode.portal-mode--sprite:hover:not(:disabled),
+.arcade .portal-mode.portal-mode--sprite:focus-visible{
+  background:rgba(29,132,216,.08);transform:translateY(-2px);filter:none;box-shadow:none;
+}
+.portal-notris-sprite{
+  display:block;width:133px;height:140px;flex:none;border-radius:10px;
+  background-image:var(--card-sprite);background-repeat:no-repeat;
+  background-size:133px 280px;background-position:0 -140px;
+  box-shadow:0 3px 8px rgba(10,36,64,.16);transition:box-shadow .12s;
+}
+.arcade .portal-mode--sprite:is(:hover,:focus-visible) .portal-notris-sprite{
+  background-position:0 0;
+  box-shadow:0 0 0 2px #fff,0 0 0 4px #1d84d8,0 6px 14px rgba(10,36,64,.22);
+}
+.portal-notris-caption{
+  font:bold 12.5px/1.25 'Trebuchet MS',Arial,sans-serif;color:#14568e;text-align:center;
+}
+.arcade .portal-mode--sprite:is(:hover,:focus-visible) .portal-notris-caption{
+  color:#0a3d6b;text-decoration:underline;
+}

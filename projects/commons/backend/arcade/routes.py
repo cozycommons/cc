@@ -256,8 +256,19 @@ def catalog_games(request: Request, bundle: Package, guests: bool = False) -> li
             for game in games
         ]
     if getattr(bundle, "shell", None) is not None:
-        games = [{**game, "shell": True} if game["id"] in SHELL_MODES else game for game in games]
-        games.append({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True})
+        mode_cards = {
+            "sprint": "main/assets/images/modes/sprint_btn.png",
+            "marathon": "main/assets/images/modes/marathon_btn.png",
+            "battle": "main/assets/images/modes/battle2p_btn.png",
+            SHELL_PRACTICE: "main/assets/images/modes/practice_btn.png",
+        }
+        def with_card(game: dict) -> dict:
+            asset = mode_cards.get(game["id"])
+            if digest and asset and bundle.file(asset):
+                return {**game, "card_url": f"/arcade/v/{digest}/assets/{asset}"}
+            return game
+        games = [with_card({**game, "shell": True}) if game["id"] in SHELL_MODES else game for game in games]
+        games.append(with_card({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True}))
     for mode in practice.MODES:
         if entry := hosted_practice(request, bundle, mode):
             _, game = entry

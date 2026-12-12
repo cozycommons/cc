@@ -646,7 +646,7 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
   installed: true,
   can_install: false,
   games: [
-   {id: 'sprint', title: 'Sprint', shell: true, thumb_url: '/arcade/v/' + 'b'.repeat(64) + '/assets/thumbs/sprint.png'},
+   {id: 'sprint', title: 'Sprint', shell: true, thumb_url: '/arcade/v/' + 'b'.repeat(64) + '/assets/thumbs/sprint.png', card_url: '/arcade/v/' + 'b'.repeat(64) + '/assets/main/assets/images/modes/sprint_btn.png'},
    {id: 'marathon', title: 'Marathon', shell: true},
    {id: 'battle', title: 'Battle', shell: true},
    {id: 'shell-practice', title: 'Practice in Blocks', shell: true},
@@ -660,6 +660,7 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
  const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
  await waitFor(() => expect(play).toBeEnabled());
  expect(container.querySelector('img.arcade-mode-thumb')?.getAttribute('src')).toContain('/assets/thumbs/sprint.png');
+ expect(container.querySelector('.portal-notris-sprite')).toBeInTheDocument();
  fireEvent.click(play);
  const iframe = await screen.findByTitle('Blocks and Friends game');
  expect(container.querySelector('main.arcade')).toHaveAttribute('data-shell-cabinet', 'true');
