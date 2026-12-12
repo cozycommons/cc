@@ -74,17 +74,52 @@ function Practice() {
   </>;
 }
 
+function FlashShooter() {
+  return <>
+    <path fill="#102b40" d="M24 6h16v3h4v4h3v14h-3v4h-4v3H24v-3h-4v-4h-3V13h3V9h4z"/>
+    <path fill="#2d4c68" d="M25 8h14v3h4v3h2v12h-2v3h-4v3H25v-3h-4v-3h-2V14h2v-3h4z"/>
+    <path fill="#ff806f" d="M31 4h2v10h-2zm0 22h2v10h-2zM12 19h10v2H12zm30 0h10v2H42z"/>
+    <path fill="#ffd777" d="M29 17h6v6h-6z"/>
+    <path fill="#fff3a5" d="M31 19h2v2h-2z"/>
+  </>;
+}
+
+function CoopArena() {
+  return <>
+    <path fill="#102b40" d="M9 12h16v18H9zm30 0h16v18H39z"/>
+    <path fill="#4dc6c2" d="M11 14h12v14H11z"/>
+    <path fill="#ff9869" d="M41 14h12v14H41z"/>
+    <path fill="#fff3a5" d="M14 17h3v3h-3zm4 0h3v3h-3zm26 0h3v3h-3zm4 0h3v3h-3z"/>
+    <path fill="#75e8c8" d="M26 18h12v2H26zm0 4h12v2H26z"/>
+  </>;
+}
+
+function WasmCore() {
+  return <>
+    <path fill="#102b40" d="M10 8h44v24H10z"/>
+    <path fill="#1b3048" d="M12 10h40v20H12z"/>
+    <path fill="#75e8c8" d="M16 14h3v12h-3z"/>
+    <path fill="#ff9869" d="M45 14h3v12h-3z"/>
+    <path fill="#ffd777" d="M30 18h4v4h-4z"/>
+    <path fill="#334d66" d="M31 11h2v3h-2zm0 15h2v3h-2z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
   marathon: {Scene: Marathon, background: '#81404f'},
   'battle-practice': {Scene: Battle, background: '#453779'},
   battle: {Scene: Battle, background: '#6545a2'},
+  flash: {Scene: FlashShooter, background: '#264663'},
+  coop: {Scene: CoopArena, background: '#255a58'},
+  wasm: {Scene: WasmCore, background: '#273654'},
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
-export default function ModeArt({mode, transparent = false}) {
-  const {Scene, background} = SCENES[mode] || SCENES.battle;
+export default function ModeArt({mode, kind, coop, transparent = false}) {
+  const key = SCENES[mode] ? mode : coop ? 'coop' : kind === 'wasm' ? 'wasm' : kind === 'flash' ? 'flash' : 'battle';
+  const {Scene, background} = SCENES[key];
   return <svg className="arcade-mode-art" viewBox="0 0 64 40" width="192" height="120" shapeRendering="crispEdges" aria-hidden="true">
     {!transparent && <path fill={background} d="M0 0h64v40H0z"/>}
     <Scene />
