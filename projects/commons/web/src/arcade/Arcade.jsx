@@ -383,8 +383,7 @@ export default function Arcade() {
     returnToModes();
     if (requestedGame) setSearch(previous => {
       const next = new URLSearchParams(previous);
-      if (rstrisHub && shell) next.set('game', 'rstris');
-      else next.delete('game');
+      next.delete('game');
       next.delete('coop'); next.delete('role');
       return next;
     });
@@ -427,7 +426,7 @@ export default function Arcade() {
     return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
       ? Math.min(best ?? Infinity, elapsed) : best;
   }, null);
-  const playLabel = detail?.id === 'rstris' ? 'Play Rstris Hub' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
+  const playLabel = detail?.id === 'rstris' ? 'Play Tetris Friends' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
   const runHistory = <RunHistory runs={runs} game={game}/>;
   const shellTabs = [{id: 'hub', label: 'Hub'}, {id: 'sprint', label: 'Sprint', key: '1'}, {id: 'marathon', label: 'Marathon', key: '2'}, {id: 'battle', label: 'Battle', key: '3'}, {id: 'practice', label: 'Practice', key: '4'}, ...(launch?.rooms ? [{id: 'room', label: '2P Room', key: 'F'}] : [])];
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
@@ -450,7 +449,7 @@ export default function Arcade() {
     </header>
     {shell && <div className="arcade-shell-subbar">
       <button type="button" className="arcade-shell-back" onClick={goToCatalog} disabled={launching}>← All Games</button>
-      <nav className="arcade-shell-tabs" aria-label="Rstris modes">
+      <nav className="arcade-shell-tabs" aria-label="Tetris Friends modes">
         {shellTabs.map(tab => <button key={tab.id} type="button" className={shellView === tab.id ? 'active' : undefined}
           onMouseDown={event => event.preventDefault()} onClick={() => shellGo(tab.id)}>
           {tab.label}{tab.key && <kbd>{tab.key}</kbd>}
@@ -516,7 +515,7 @@ export default function Arcade() {
               onClick={() => setTouch(value => !value)}>{touch ? 'Hide buttons' : 'Show buttons'}</button>
           </div>}
         </div>
-        {shell ? <section className="arcade-shell-strip" aria-label="Rstris overview">
+        {shell ? <section className="arcade-shell-strip" aria-label="Tetris Friends overview">
           {!guest ? <dl className="arcade-shell-bests">
             <div><dt>Sprint PB</dt><dd>{recentBest == null ? '—' : (recentBest / 1000).toFixed(2) + ' s'}</dd></div>
             <div><dt>Marathon</dt><dd>{marathonBest == null ? '—' : marathonBest.toLocaleString()}</dd></div>

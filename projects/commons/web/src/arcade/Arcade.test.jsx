@@ -186,7 +186,7 @@ it('picks a game from the catalog and launches that game with its own controls a
   ?{ok:true,json:async()=>url.endsWith('game=battle')?[{id:'r1',game:'battle',started_at:1,complete:true,metrics:{won:true,kos:3,rank:2}}]:[]}
   :url.endsWith('/sessions')?{ok:true,json:async()=>({id:'launch-b',game:'battle',title:'Battle'})}:base(url,options));
  renderArcade();
- fireEvent.click(await screen.findByRole('link', {name: 'Rstris Friends'}));
+ fireEvent.click(await screen.findByRole('link', {name: 'Tetris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Battle'}));
  expect(screen.getByRole('link',{name:'Battle'})).toHaveAttribute('aria-current','page');
  await screen.findByText('3 KOs · Rank 2');
@@ -299,7 +299,7 @@ it('plays and replays as a guest without fetching or writing account data',async
   ? {installed:true,games:[{id:'sprint',title:'Sprint'},{id:'battle',title:'Battle'}]}
   : {id:'guest-'+(++launches),game:'battle',title:'Battle'}}));
  renderArcade();
- fireEvent.click(await screen.findByRole('link', {name: 'Rstris Friends'}));
+ fireEvent.click(await screen.findByRole('link', {name: 'Tetris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Battle',exact:true}));
  expect(screen.getAllByRole('link',{name:'Sign in'}).map(link => link.getAttribute('href')))
   .toEqual(['/account','/account','/account']);
@@ -336,7 +336,7 @@ it('uses unscored Practice for a signed-in player and discards a late hint', asy
   ? {ok:true,json:async()=>({id:'practice-1',game:'practice',title:'Practice'})}
   : base(url,options));
  renderArcade();
- fireEvent.click(await screen.findByRole('link', {name: 'Rstris Friends'}));
+ fireEvent.click(await screen.findByRole('link', {name: 'Tetris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Practice',exact:true}));
  fireEvent.click(screen.getByRole('button',{name:'Start practice'}));
  const frame=await screen.findByTitle('Practice game');
@@ -376,7 +376,7 @@ it('keeps the shell frame mounted and refreshes all history without a finish ove
   ? {ok: true, json: async () => ({id: 'shell-1', game: 'blocks-shell', title: 'Blocks and Friends'})}
   : base(url, options));
  renderArcade('/arcade?game=rstris');
- const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
+ const play = await screen.findByRole('button', {name: 'Play Tetris Friends'});
  await waitFor(() => expect(play).toBeEnabled());
  fireEvent.click(play);
  const player = await screen.findByTitle('Blocks and Friends game');
@@ -400,7 +400,7 @@ it('collapses the shell pad without remounting the game and releases a held dire
                                   input: {targets: {left: {}}}})}
   : base(url, options));
  renderArcade('/arcade?game=rstris');
- const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
+ const play = await screen.findByRole('button', {name: 'Play Tetris Friends'});
  await waitFor(() => expect(play).toBeEnabled());
  await act(async () => fireEvent.click(play));
  const player = await screen.findByTitle('Blocks and Friends game');
@@ -483,7 +483,7 @@ it('keeps runs out of the way while playing and shows finished runs in a drawer'
  renderArcade('/arcade?game=rstris');
  expect(await screen.findByRole('list', {name: 'Personal bests'})).toBeInTheDocument();
  expect(screen.queryByText('Started')).toBeNull();
- const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
+ const play = await screen.findByRole('button', {name: 'Play Tetris Friends'});
  await waitFor(() => expect(play).toBeEnabled());
  fireEvent.click(play);
  await screen.findByTitle('Blocks and Friends game');
@@ -600,7 +600,7 @@ const shellGames = [
  {id: 'battle-practice', title: 'Battle Practice'},
 ];
 
-it('puts one Rstris card alongside the classics and opens the hub before launching', async () => {
+it('puts one Tetris Friends card alongside the classics and launches the hub in one click', async () => {
  shared.bundle = {installed: true, games: [
   ...shellGames,
   {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'},
@@ -618,12 +618,7 @@ it('puts one Rstris card alongside the classics and opens the hub before launchi
  expect(shelf.getByText('4 modes')).toBeVisible();
  expect(shelf.getByText('2P Co-op')).toBeVisible();
  expect(screen.queryByRole('button', {name: /Play/})).toBeNull();
- fireEvent.click(shelf.getByRole('link', {name: 'Rstris Friends'}));
- expect(screen.getByRole('heading', {name: 'Choose a mode'})).toBeVisible();
- expect(screen.getByRole('link', {name: 'Live coach'})).toHaveAttribute('href', '/arcade?game=practice');
- expect(screen.getByRole('link', {name: 'Battle Practice'})).toHaveAttribute('href', '/arcade?game=battle-practice');
- expect(fetch.mock.calls.some(([url]) => url.endsWith('/sessions'))).toBe(false);
- fireEvent.click(screen.getByRole('button', {name: 'Play Rstris Hub'}));
+ fireEvent.click(shelf.getByRole('link', {name: 'Tetris Friends'}));
  await screen.findByTitle('Blocks and Friends game');
  expect(JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/sessions'))[1].body)).toEqual({game: 'rstris'});
 });
@@ -657,7 +652,7 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
   ? {ok: true, json: async () => ({id: 'shell-cab', game: 'blocks-shell', shell_mode: '', title: 'Blocks and Friends', rooms: {host: 'arcade-rooms.invalid', port: 443}})}
   : base(url, options));
  const {container} = renderArcade('/arcade?game=rstris');
- const play = await screen.findByRole('button', {name: 'Play Rstris Hub'});
+ const play = await screen.findByRole('button', {name: 'Play Tetris Friends'});
  await waitFor(() => expect(play).toBeEnabled());
  expect(container.querySelector('img.arcade-mode-thumb')?.getAttribute('src')).toContain('/assets/thumbs/sprint.png');
  expect(container.querySelector('.portal-notris-sprite')).toBeInTheDocument();
