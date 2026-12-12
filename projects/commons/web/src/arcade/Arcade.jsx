@@ -87,7 +87,6 @@ export default function Arcade() {
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
   const [panel, setPanel] = useState(null);
   const [shellView, setShellView] = useState('hub');
-  const [dockOpen, setDockOpen] = useState(true);
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
@@ -418,24 +417,31 @@ export default function Arcade() {
   return <main className="arcade" data-game={game} data-portal={!launch || undefined} data-shell-cabinet={shell || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/">Cozy Commons</a>
-      <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}>{launch ? 'Cozy Arcade' : <PortalLogo />}</Link></h1>
-      {launch && <button onClick={goToCatalog} disabled={launching}>← {shell ? 'All Games' : 'Modes'}</button>}
-      {shell && <nav className="arcade-shell-tabs" aria-label="Rstris modes">
-        {shellTabs.map(tab => <button key={tab.id} type="button" className={shellView === tab.id ? 'active' : undefined}
-          onMouseDown={event => event.preventDefault()} onClick={() => shellGo(tab.id)}>
-          {tab.label}{tab.key && <kbd>{tab.key}</kbd>}
-        </button>)}
-      </nav>}
-      {shell && <button type="button" className="arcade-dock-toggle" aria-pressed={!dockOpen}
-        onMouseDown={event => event.preventDefault()} onClick={() => setDockOpen(value => !value)}>
-        {dockOpen ? 'Hide Dock' : 'Show Dock'}
-      </button>}
+      <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}><PortalLogo /></Link></h1>
+      {launch && !shell && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
       {!shell && !unranked && !classicSelection && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
       {session ? <a className="arcade-account" href="/account">
         {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
         Your profile
       </a> : guest && supabase && <a className="arcade-account" href="/account">Sign in</a>}
     </header>
+    {shell && <div className="arcade-shell-subbar">
+      <button type="button" className="arcade-shell-back" onClick={goToCatalog} disabled={launching}>← All Games</button>
+      <nav className="arcade-shell-tabs" aria-label="Rstris modes">
+        {shellTabs.map(tab => <button key={tab.id} type="button" className={shellView === tab.id ? 'active' : undefined}
+          onMouseDown={event => event.preventDefault()} onClick={() => shellGo(tab.id)}>
+          {tab.label}{tab.key && <kbd>{tab.key}</kbd>}
+        </button>)}
+      </nav>
+      <div className="arcade-shell-tools">
+        {!ephemeral && <button type="button" aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel"
+          onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('runs', event)}>Your runs</button>}
+        {touchAvailable && touch && navigator.vibrate && <button type="button" aria-pressed={haptics}
+          onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
+        {document.fullscreenEnabled && <button type="button" onMouseDown={event => event.preventDefault()}
+          onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
+      </div>
+    </div>}
     {error && <p className="arcade-error" role="alert">{error}</p>}
     {session === undefined || (guest ? !bundle && !error : !settings && !error) ?
       <p className="arcade-loading" role="status">Opening Arcade…</p> :
@@ -459,7 +465,7 @@ export default function Arcade() {
           {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
-        </ModeLobby> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined} data-dock-hidden={shell && !dockOpen || undefined}>
+        </ModeLobby> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined} data-centered={shell || undefined}>
         <div className="arcade-stage" ref={stage} data-touch={!classicLaunch && touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}
           style={launch?.aspect ? {'--stage-aspect': launch.aspect} : undefined}>
           <div className="arcade-board">
@@ -487,11 +493,18 @@ export default function Arcade() {
               onClick={() => setTouch(value => !value)}>{touch ? 'Hide buttons' : 'Show buttons'}</button>
           </div>}
         </div>
-        <aside className="arcade-side">
-          {shell ? <div className="arcade-mode"><h2>Blocks and Friends</h2><p>Settings, Retry and Change mode are in the game.</p></div> :
-          current && <div className="arcade-mode"><h2>{current.title}</h2>{(current.description || TAGLINES[current.id]) && <p>{current.description || TAGLINES[current.id]}</p>}</div>}
+        {shell ? <section className="arcade-shell-strip" aria-label="Rstris overview">
+          {!guest ? <dl className="arcade-shell-bests">
+            <div><dt>Sprint PB</dt><dd>{recentBest == null ? '—' : (recentBest / 1000).toFixed(2) + ' s'}</dd></div>
+            <div><dt>Marathon</dt><dd>{marathonBest == null ? '—' : marathonBest.toLocaleString()}</dd></div>
+            <div><dt>Battle wins</dt><dd>{battleWins}</dd></div>
+            {handling && <div><dt>Handling</dt><dd>{handling.das_ms} / {handling.arr_ms} ms</dd></div>}
+          </dl> : <p className="arcade-shell-guest">Sign in to sync personal bests, HHKB keys &amp; Coaching v2</p>}
+          <p className="arcade-shell-keys">1–4 Modes · F Friend Room · H Help · Esc Pause</p>
+        </section> : <aside className="arcade-side">
+          {current && <div className="arcade-mode"><h2>{current.title}</h2>{(current.description || TAGLINES[current.id]) && <p>{current.description || TAGLINES[current.id]}</p>}</div>}
           <div className="arcade-actions">
-            {!shell && !finished && <button onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
+            {!finished && <button onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
             {/* Keep pointer interaction here from stealing the movie's keyboard focus. */}
             {!ephemeral && !classicLaunch && <button aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel" onMouseDown={event => event.preventDefault()}
               onClick={event => togglePanel('runs', event)}>Your runs</button>}
@@ -500,20 +513,10 @@ export default function Arcade() {
             {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
           </div>
           {coopRoom && inputReady && coopSupported && session && <CoopHost room={coopRoom.room} player={frame} origin={frameOrigin} request={request} />}
-          {!classicLaunch && touchAvailable && (!shell || (touch && navigator.vibrate)) && <div className="arcade-actions">
-            {!shell && <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>}
+          {!classicLaunch && touchAvailable && <div className="arcade-actions">
+            <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>
             {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
           </div>}
-          {shell && <section className="arcade-runs arcade-shell-card" aria-label="Rstris overview">
-            <h3>Rstris Friends</h3>
-            {!guest ? <dl className="arcade-shell-bests">
-              <div><dt>Sprint PB</dt><dd>{recentBest == null ? '—' : (recentBest / 1000).toFixed(2) + ' s'}</dd></div>
-              <div><dt>Marathon</dt><dd>{marathonBest == null ? '—' : marathonBest.toLocaleString()}</dd></div>
-              <div><dt>Battle wins</dt><dd>{battleWins}</dd></div>
-            </dl> : <p className="arcade-note">Sign in to sync personal bests, HHKB keys, and Coaching v2 progress.</p>}
-            {handling && <p className="arcade-shell-handling">DAS {handling.das_ms} ms · ARR {handling.arr_ms} ms</p>}
-            <p className="arcade-note">1–4 Modes · F Friend Room · H Help · Esc Pause</p>
-          </section>}
           {battlePractice ? <section className="arcade-runs" aria-label="Practice opponent">
             <h3>{OPPONENTS[opponent].name}</h3>
             <p>{coachUnavailable ? 'The built-in opponent will take over.' : OPPONENTS[opponent].description}</p>
@@ -529,8 +532,8 @@ export default function Arcade() {
             {coachUnavailable ? <p>Hints are unavailable in this browser.</p> : coachHint ?
               <p>{coachHint.hold ? 'Hold, then place ' : 'Place '}{coachHint.piece} on ghost 1. {coachHint.reason}</p> :
               <p>Ghosts mark the coach’s suggested placements.</p>}
-          </section> : !shell && guest && <p className="arcade-note">Guest mode · runs aren’t saved</p>}
-        </aside>
+          </section> : guest && <p className="arcade-note">Guest mode · runs aren’t saved</p>}
+        </aside>}
         </div>}
         {launch && !ephemeral && panel === 'runs' && <aside id="arcade-runs-panel" className="arcade-drawer arcade-runs-drawer" aria-label="Your runs">
           <div className="arcade-drawer-head"><h2>Your runs</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>

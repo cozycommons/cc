@@ -641,7 +641,7 @@ it.each([['Sprint','sprint'], ['Marathon','marathon'], ['Battle','battle'], ['Pr
  });
 
 
-it('renders Rstris cover thumb_url and minimal live cabinet mode tabs + collapsible dock', async () => {
+it('renders Rstris cover thumb_url, unified portal header, and centered cabinet with live mode tabs', async () => {
  shared.bundle = {
   installed: true,
   can_install: false,
@@ -663,12 +663,11 @@ it('renders Rstris cover thumb_url and minimal live cabinet mode tabs + collapsi
  fireEvent.click(play);
  const iframe = await screen.findByTitle('Blocks and Friends game');
  expect(container.querySelector('main.arcade')).toHaveAttribute('data-shell-cabinet', 'true');
+ expect(container.querySelector('.arcade-bar .portal-stick')).toBeInTheDocument();
+ expect(container.querySelector('.arcade-layout')).toHaveAttribute('data-centered', 'true');
+ expect(container.querySelector('.arcade-side')).toBeNull();
  const postMessage = vi.fn();
  Object.defineProperty(iframe, 'contentWindow', {value: {postMessage, focus: vi.fn()}, configurable: true});
  fireEvent.click(screen.getByRole('button', {name: /Battle/}));
  expect(postMessage).toHaveBeenCalledWith({type: 'arcade-shell-go', target: 'battle'}, 'http://localhost:8000');
- fireEvent.click(screen.getByRole('button', {name: 'Hide Dock'}));
- expect(container.querySelector('.arcade-layout')).toHaveAttribute('data-dock-hidden', 'true');
- fireEvent.click(screen.getByRole('button', {name: 'Show Dock'}));
- expect(container.querySelector('.arcade-layout')).not.toHaveAttribute('data-dock-hidden');
 });

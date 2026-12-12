@@ -18,7 +18,8 @@
 .arcade-home{color:var(--muted);font-size:.85rem;text-decoration:none}
 .arcade-home:hover{color:var(--text)}
 .arcade-bar h1{font-size:1rem;font-weight:900;letter-spacing:.18em;text-transform:uppercase}
-.arcade-bar h1 a{color:inherit;text-decoration:none}
+.arcade-bar h1 a{display:inline-flex;align-items:center;gap:8px;color:inherit;text-decoration:none}
+.arcade:not([data-portal]):not([data-shell-cabinet]) .portal-stick{width:30px;filter:drop-shadow(0 1px #052143)}
 .arcade-account{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-left:auto;padding:0 10px;
   border:1px solid;border-color:var(--line);border-radius:8px;background:var(--raised);color:var(--text);font-size:.85rem;
   font-weight:650;text-decoration:none}
@@ -376,8 +377,11 @@
 }
 .portal-main video{display:block;width:100%;margin-top:8px;background:#071e3b;aspect-ratio:4/3}
 
-/* Minimal Live Rstris Cabinet + Starfall midnight skyline atmosphere behind the untouched original 760x560 stage */
+/* Unified Cozy Arcade header + centered Rstris cabinet over Starfall midnight skyline atmosphere */
 .arcade[data-shell-cabinet]{
+  --width:1020px;
+  padding:18px 16px 36px;
+  font:13px/1.45 Arial,Helvetica,sans-serif;
   background:
     radial-gradient(1.5px 1.5px at 8% 14%, #fff 90%, transparent),
     radial-gradient(1.5px 1.5px at 22% 9%, #bfe3ff 90%, transparent),
@@ -388,37 +392,98 @@
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 220' preserveAspectRatio='none'%3E%3Ccircle cx='980' cy='82' r='44' fill='%23ffe6a1' opacity='.18'/%3E%3Cpath d='M0 220V135h38v-28h32v40h28V98h42v45h22v-34h48v48h34V112h46v32h26v-52h44v62h30v-26h52v36h38V88h48v58h24v-30h46v42h36V106h44v46h28v-38h52v50h30V94h48v56h26v-26h46v34h36V118h54v40h32v-32h48v44h38V100h42v60h34v-24h46v84Z' fill='%2308162c' opacity='.88'/%3E%3Cpath d='M0 220V162h54v-18h36v26h48v-34h52v40h40v-22h64v32h50v-38h46v28h58v-20h48v34h62v-30h44v26h56v-36h52v42h46v-24h60v32h48v-28h54v36h50v-18h58v30h48v-24h76v54Z' fill='%23050e1f'/%3E%3C/svg%3E") bottom center / 100% 210px no-repeat,
     linear-gradient(180deg, #07142b 0%, #0e2447 52%, #13315c 100%);
 }
+.arcade[data-shell-cabinet] :is(.arcade-bar,.arcade-shell-subbar,.arcade-error){
+  width:min(var(--width),100%);margin:0 auto;box-sizing:border-box;
+}
 .arcade[data-shell-cabinet] .arcade-bar{
-  background:linear-gradient(180deg,#15355a,#0d233d);
-  border-bottom:1px solid #2a5580;
-  gap:10px;
+  min-height:100px;gap:12px;padding:12px 24px 16px;
+  background:url('./portal-sky.svg') 0 bottom / auto 100% repeat-x,linear-gradient(#082d62,#2379c4 48%,#f2ac76 90%);
+  border:1px solid #041c38;box-shadow:inset 0 1px #84c6ff;border-radius:10px 10px 0 0;
 }
-.arcade-shell-tabs{display:flex;align-items:center;gap:4px;padding:3px;border-radius:8px;background:#081728;border:1px solid #244b72;overflow-x:auto}
-.arcade-shell-tabs button{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;border:1px solid transparent;background:transparent;color:#b2d4f0;font-size:.82rem;font-weight:700;white-space:nowrap}
-.arcade-shell-tabs button:hover{background:#122e4d;color:#fff}
-.arcade-shell-tabs button.active{background:linear-gradient(#2d87d8,#185da3);border-color:#68b9ff;color:#fff}
-.arcade-shell-tabs kbd{padding:0 5px;min-width:0;font-size:.7rem;border-bottom-width:1px;background:#122d4a;border-color:#2c5a86;color:#8cc4f0}
+.arcade[data-shell-cabinet] .arcade-home{
+  order:1;margin-left:auto;font-size:13px;color:white;text-shadow:0 1px 2px #001d3b;
+  background:#062d59dd;padding:5px 9px;border-radius:4px;
+}
+.arcade[data-shell-cabinet] .arcade-home:hover{text-decoration:underline;color:white}
+.arcade[data-shell-cabinet] .arcade-bar h1{
+  color:white;font:italic 900 38px/1 'Arial Black',Arial,sans-serif;word-spacing:4px;letter-spacing:-2px;text-transform:none;
+  -webkit-text-stroke:5px #071f40;paint-order:stroke fill;text-shadow:0 4px #092443,0 6px #04172f;
+}
+.arcade[data-shell-cabinet] .arcade-bar h1 a{display:flex;align-items:center;gap:12px}
+.arcade[data-shell-cabinet] .arcade-bar b{font-weight:inherit;color:#ffcf40}
+.arcade[data-shell-cabinet] .arcade-bar .portal-stick{width:64px;filter:drop-shadow(0 3px #052143)}
+.arcade[data-shell-cabinet] .arcade-bar .arcade-account{
+  order:2;margin:0;min-height:34px;border:1px solid #13476e;padding:6px 14px;border-radius:5px;
+  background:linear-gradient(white,#edf6fd 48%,#c7deef 51%,#e6f3ff);box-shadow:inset 0 0 0 1px white,0 2px #082747;
+  color:#0a3d69;font:bold 13px/1.25 Arial,sans-serif;
+}
+.arcade[data-shell-cabinet] .arcade-bar .arcade-account:hover{background:#fff4bc;border-color:#13476e}
+.arcade-shell-subbar{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;
+  padding:8px 14px;
+  background:linear-gradient(180deg,#122d52,#0a1e39);
+  border:1px solid #041c38;border-top:1px solid #2b5a8a;border-radius:0 0 10px 10px;
+  box-shadow:0 8px 24px rgba(2,8,20,.42);
+}
+.arcade-shell-subbar button{
+  padding:6px 11px;border-radius:6px;border:1px solid #2c5b88;background:#0e2542;color:#e6f3ff;
+  font:bold 12.5px/1.2 Arial,sans-serif;white-space:nowrap;
+}
+.arcade-shell-subbar button:hover:not(:disabled){background:#183b63;border-color:#5ba0db}
+.arcade-shell-tabs{
+  display:flex;align-items:center;gap:4px;padding:3px;border-radius:7px;
+  background:#07162a;border:1px solid #244b72;overflow-x:auto;
+}
+.arcade-shell-tabs button{
+  display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:5px;
+  border:1px solid transparent;background:transparent;color:#b2d4f0;font-size:12.5px;font-weight:700;
+}
+.arcade-shell-tabs button:hover:not(:disabled){background:#122e4d;border-color:transparent;color:#fff}
+.arcade-shell-tabs button.active{
+  background:linear-gradient(#2d87d8,#185da3);border-color:#68b9ff;color:#fff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28);
+}
+.arcade-shell-tabs kbd{
+  padding:0 5px;min-width:0;font-size:11px;border-radius:3px;border:1px solid #2c5a86;
+  background:#122d4a;color:#8cc4f0;font-family:Arial,sans-serif;
+}
 .arcade-shell-tabs button.active kbd{background:#fff;border-color:#fff;color:#124578}
-.arcade-dock-toggle{margin-left:auto;padding:5px 10px;border-radius:6px;border:1px solid #30608c;background:#0b2036;color:#cce6ff;font-size:.8rem;font-weight:700;white-space:nowrap}
-.arcade-layout[data-dock-hidden]{grid-template-columns:minmax(0,1fr)}
-.arcade-layout[data-dock-hidden] .arcade-side{display:none}
-.arcade-layout[data-dock-hidden] .arcade-stage{max-width:min(1080px,100%);margin:0 auto}
-.arcade[data-shell-cabinet] .arcade-board{border:2px solid #356ea1;border-radius:10px;box-shadow:0 18px 42px rgba(0,0,0,.55)}
-.arcade-shell-card{background:rgba(10,26,46,.86);border:1px solid #2a5580;backdrop-filter:blur(6px)}
-.arcade-shell-bests{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 6px}
-.arcade-shell-bests div{padding:6px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(130,185,235,.2);text-align:center}
-.arcade-shell-bests dt{font-size:.66rem;text-transform:uppercase;letter-spacing:.03em;color:#8fb8dc}
-.arcade-shell-bests dd{margin:2px 0 0;font-size:.88rem;font-weight:800;color:#fff;font-variant-numeric:tabular-nums}
-.arcade-shell-handling{margin:4px 0;font-size:.78rem;font-weight:700;color:#9cd2ff}
-@media (max-width:640px){
-  .arcade[data-portal] .arcade-home{background:rgba(7,21,42,.72);padding:3px 8px;border-radius:5px}
-  .arcade-shell-tabs{order:4;flex-basis:100%}
+.arcade-shell-tools{display:flex;align-items:center;gap:6px}
+.arcade-layout[data-centered]{
+  display:flex;flex-direction:column;align-items:center;gap:12px;
+  max-width:1020px;margin:0 auto;padding:18px 0 0;
 }
-
-.arcade[data-shell-cabinet] .arcade-bar button,
-.arcade[data-shell-cabinet] .arcade-bar a.arcade-account,
-.arcade[data-shell-cabinet] .arcade-side .arcade-actions button{background:#102944;border-color:#2b5984;color:#e6f3ff}
-.arcade[data-shell-cabinet] .arcade-bar button:hover,
-.arcade[data-shell-cabinet] .arcade-side .arcade-actions button:hover{background:#183b61;border-color:#5193cc}
-.arcade[data-shell-cabinet] .arcade-shell-tabs button{background:transparent;border-color:transparent}
-.arcade[data-shell-cabinet] .arcade-shell-tabs button.active{background:linear-gradient(#2d87d8,#185da3);border-color:#68b9ff}
+.arcade-layout[data-centered] .arcade-stage{
+  width:min(100%,860px,calc((100dvh - 210px) * 19 / 14));
+  margin:0 auto;
+}
+.arcade[data-shell-cabinet] .arcade-board{
+  border:2px solid #356ea1;border-radius:10px;
+  box-shadow:0 0 0 1px rgba(130,198,255,.2),0 20px 48px rgba(0,0,0,.58);
+}
+.arcade-shell-strip{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 18px;
+  width:min(100%,860px,calc((100dvh - 210px) * 19 / 14));box-sizing:border-box;
+  padding:8px 14px;border-radius:8px;
+  background:rgba(8,22,42,.78);border:1px solid rgba(72,130,188,.36);backdrop-filter:blur(6px);
+}
+.arcade-shell-bests{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;margin:0}
+.arcade-shell-bests div{display:inline-flex;align-items:baseline;gap:6px}
+.arcade-shell-bests dt{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#8fb8dc;font-weight:700}
+.arcade-shell-bests dd{margin:0;font-size:13px;font-weight:800;color:#fff;font-variant-numeric:tabular-nums}
+.arcade-shell-guest,.arcade-shell-keys{margin:0;font-size:12px;color:#b8d5ef}
+.arcade-shell-keys{color:#8fb8dc}
+@media(max-width:960px){
+  .arcade[data-shell-cabinet]{padding:0 0 28px}
+  .arcade[data-shell-cabinet] .arcade-bar{border-radius:0;min-height:84px;padding:10px 14px 14px}
+  .arcade[data-shell-cabinet] .arcade-bar h1{font-size:30px}
+  .arcade[data-shell-cabinet] .arcade-bar .portal-stick{width:52px}
+  .arcade-shell-subbar{border-radius:0}
+  .arcade-layout[data-centered]{padding:12px 10px 0}
+}
+@media(max-width:640px){
+  .arcade[data-portal] .arcade-home,.arcade[data-shell-cabinet] .arcade-home{background:rgba(7,21,42,.72);padding:3px 8px;border-radius:5px}
+  .arcade-shell-subbar{justify-content:center}
+  .arcade-shell-tabs{order:3;flex-basis:100%;justify-content:center}
+  .arcade-shell-strip{justify-content:center;text-align:center}
+}
