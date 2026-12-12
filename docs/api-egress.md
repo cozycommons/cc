@@ -35,6 +35,7 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 | `api.twilio.com` | `projects/commons/backend/dice/notifications.py:70` constructs the default `twilio.rest.Client`; `projects/commons/backend/requirements.in:16` locks Twilio through requirements.txt. Twilio 9.6.5 `twilio/rest/api/ApiBase.py:27` constructs `https://api.twilio.com`; `twilio/http/http_client.py:40` creates a Requests Session. No region/edge override is configured. |
 | `account.venmo.com` | `projects/commons/backend/venmo/profiles.py:132`, `projects/commons/backend/venmo/venmo_client.py:71`, HTTPX profile lookup without redirects. |
 | `pics-v3.venmo.com` | `projects/commons/backend/venmo/profiles.py:20` accepts only this image origin; `projects/commons/backend/venmo/photos.py:34` retrieves thumbnails through the same HTTPX client. |
+| `api.github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | `projects/commons/backend/arcade/github_releases.py` fetches verified SHA-256 Arcade release packages on demand from repositories allowlisted in `ARCADE_GITHUB_REPOS` (default: `cozycommons/arcade-games`), stripping `Authorization` on the CDN redirect. |
 
 ## Investigated destinations outside this boundary
 

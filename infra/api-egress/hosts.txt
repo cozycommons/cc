@@ -22,3 +22,6 @@ gist.githubusercontent.com
 apps.cozycommons.dev
 chat.cozycommons.dev
 workout.cozycommons.dev
+api.github.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com

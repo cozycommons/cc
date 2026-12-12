@@ -21,7 +21,7 @@ from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import player_origin
-from . import controls, guest, practice, wire
+from . import controls, github_releases, guest, practice, wire
 from .coop import router as coop_router
 from .recipes import router as recipes_router
 from .rooms import router as rooms_router
@@ -548,3 +548,35 @@ async def prune_packages(keep_recent: int = 2, dry_run: bool = True, request: Re
         return await run_in_threadpool(package_store(request).prune, keep_recent=keep_recent, dry_run=dry_run)
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
+
+
+class GitHubPublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repo: str = Field(default="cozycommons/arcade-games", pattern=github_releases.REPO_RE.pattern)
+    tag: str = Field(pattern=github_releases.TAG_RE.pattern)
+    sha256: str = Field(pattern=DIGEST.pattern)
+    asset_name: str | None = Field(default=None, pattern=github_releases.ASSET_NAME_RE.pattern)
+    dry_run: bool = False
+
+
+@router.post("/package/github")
+async def install_github_package(payload: GitHubPublishRequest, request: Request = None,
+                                 user=Depends(require_package_admin)):
+    store_obj = package_store(request)
+    try:
+        if payload.dry_run:
+            result = await run_in_threadpool(
+                store_obj.check_github, payload.repo, payload.tag,
+                sha256=payload.sha256, asset_name=payload.asset_name,
+            )
+            return {"dry_run": True, **result}
+        published = await run_in_threadpool(
+            store_obj.publish_github, payload.repo, payload.tag, str(user.id),
+            sha256=payload.sha256, asset_name=payload.asset_name,
+        )
+    except github_releases.MissingAssetError as error:
+        raise HTTPException(404, str(error)) from None
+    except (ValueError, tarfile.TarError, KeyError, TypeError) as error:
+        detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
+        raise HTTPException(400, detail) from None
+    return {"installed": True, **published}

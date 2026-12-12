@@ -1,0 +1,186 @@
+"""Tests for on-demand GitHub Release package loading and bounded persistent disk cache."""
+from __future__ import annotations
+
+import hashlib
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from fastmcp.exceptions import ToolError
+
+from arcade import agent_tools, github_releases, routes
+from arcade.package_store import CACHED_VERSIONS, PackageStore
+from commons_account.routes import current_user
+from tests.test_arcade_agent_tools import Client as FakeStorageClient
+from tests.test_arcade_package import package_bytes
+
+
+def _mock_github(monkeypatch, *, archive: bytes, tag: str = "v2026.12.12", asset_id: int = 4242,
+                 asset_name: str = "cozy-arcade.tar.gz", redirect_url: str | None = None,
+                 token: str = "ghp_test_secret_token", missing: bool = False):
+    calls: list[dict] = []
+    cdn_url = redirect_url or f"https://objects.githubusercontent.com/assets/{asset_id}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append({
+            "url": str(request.url),
+            "host": request.url.host,
+            "auth": request.headers.get("authorization"),
+            "accept": request.headers.get("accept"),
+        })
+        if request.url.host == "api.github.com":
+            if missing:
+                return httpx.Response(404, json={"message": "Not Found"})
+            if request.url.path == f"/repos/cozycommons/arcade-games/releases/tags/{tag}":
+                return httpx.Response(200, json={
+                    "tag_name": tag,
+                    "assets": [{"id": asset_id, "name": asset_name, "size": len(archive)}],
+                })
+            if request.url.path == f"/repos/cozycommons/arcade-games/releases/assets/{asset_id}":
+                return httpx.Response(302, headers={"Location": cdn_url})
+            return httpx.Response(404, json={"message": "Not Found"})
+        if str(request.url) == cdn_url:
+            return httpx.Response(200, content=archive)
+        return httpx.Response(404)
+
+    monkeypatch.setenv("ARCADE_GITHUB_TOKEN", token)
+    monkeypatch.setenv("ARCADE_GITHUB_REPOS", "cozycommons/arcade-games")
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(github_releases, "_make_client", lambda: httpx.Client(transport=transport, follow_redirects=False))
+    return calls
+
+
+def test_github_release_publish_stores_tiny_pointer_and_loads_on_demand(monkeypatch):
+    archive = package_bytes(movie=b"github-release-movie-" * 50)
+    digest = hashlib.sha256(archive).hexdigest()
+    calls = _mock_github(monkeypatch, archive=archive)
+
+    db = FakeStorageClient()
+    store = PackageStore(db)
+    admin = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    monkeypatch.setattr(agent_tools, "store_for", lambda _client: store)
+    monkeypatch.setattr(agent_tools, "user_role", lambda _client, _uid: "admin")
+
+    # Dry run validates without writing to Storage or SQL.
+    preview = agent_tools.publish_github(db, admin, tag="v2026.12.12", sha256=digest, dry_run=True)
+    assert preview["dry_run"] is True and preview["source"] == "github" and preview["version"] == digest
+    assert db.writes == 0 and db.objects == {}
+
+    # Live publish activates and stores only a tiny (~250 B) pointer in Supabase Storage.
+    published = agent_tools.publish_github(db, admin, tag="v2026.12.12", sha256=digest, dry_run=False)
+    assert published["dry_run"] is False and published["active"] is True and published["source"] == "github"
+    assert published["pointer_bytes"] < 500
+    assert len(db.objects[f"{digest}.tar.gz"]) == published["pointer_bytes"]
+    assert not any(k.startswith("parts/") for k in db.objects)
+
+    # Confirm API calls carried Bearer token while CDN redirect call stripped Authorization.
+    api_calls = [c for c in calls if c["host"] == "api.github.com"]
+    cdn_calls = [c for c in calls if c["host"] == "objects.githubusercontent.com"]
+    assert api_calls and all(c["auth"] == "Bearer ghp_test_secret_token" for c in api_calls)
+    assert cdn_calls and all(c["auth"] is None for c in cdn_calls)
+
+    # Cold PackageStore re-fetches from GitHub on demand using only the tiny pointer.
+    cold = PackageStore(db)
+    bundle = cold.current()
+    assert bundle is not None and bundle.digest == digest
+    assert bundle.file("main/movie.swf")[0].read_bytes() == b"github-release-movie-" * 50
+
+
+def test_persistent_disk_cache_survives_restart_without_refetch_and_bounds_versions(monkeypatch, tmp_path):
+    archive = package_bytes(movie=b"disk-cached-movie")
+    digest = hashlib.sha256(archive).hexdigest()
+    calls = _mock_github(monkeypatch, archive=archive)
+
+    db = FakeStorageClient()
+    cache_dir = tmp_path / "arcade-cache"
+    store = PackageStore(db, cache_dir=cache_dir)
+    published = store.publish_github("cozycommons/arcade-games", "v2026.12.12", "admin-1", sha256=digest)
+    assert published["version"] == digest
+    assert (cache_dir / f"v-{digest}" / "manifest.json").is_file()
+
+    # Add a stray temp dir and extra old version dirs to verify startup sweep bounds disk usage.
+    (cache_dir / "tmp-abandoned").mkdir()
+    for i in range(CACHED_VERSIONS + 2):
+        old_dir = cache_dir / f"v-{i:064x}"
+        old_dir.mkdir()
+        # Make synthetic old dirs older than the active bundle.
+        import os
+        os.utime(old_dir, (1000 + i, 1000 + i))
+
+    calls.clear()
+    restarted = PackageStore(db, cache_dir=cache_dir)
+    assert not (cache_dir / "tmp-abandoned").exists()
+    remaining_v = [p for p in cache_dir.iterdir() if p.name.startswith("v-")]
+    assert len(remaining_v) <= CACHED_VERSIONS
+
+    # Loading the active digest hits persistent disk cache with ZERO GitHub HTTP calls.
+    bundle = restarted.current()
+    assert bundle is not None and bundle.digest == digest
+    assert calls == []
+
+
+def test_github_release_security_blocks_disallowed_repo_ssrf_and_tamper(monkeypatch):
+    archive = package_bytes(movie=b"clean-movie")
+    digest = hashlib.sha256(archive).hexdigest()
+
+    # 1. Non-allowlisted repo is refused before any HTTP call.
+    calls = _mock_github(monkeypatch, archive=archive)
+    db = FakeStorageClient()
+    store = PackageStore(db)
+    with pytest.raises(ValueError, match="ARCADE_GITHUB_REPOS"):
+        store.check_github("evil/other-repo", "v1", sha256=digest)
+    assert calls == []
+
+    # 2. Non-GitHub redirect target is refused (SSRF guard).
+    _mock_github(monkeypatch, archive=archive, redirect_url="https://evil.example/steal.tar.gz")
+    with pytest.raises(ValueError, match="non-GitHub redirect"):
+        store.check_github("cozycommons/arcade-games", "v2026.12.12", sha256=digest)
+
+    # 3. Wrong expected sha256 is refused.
+    _mock_github(monkeypatch, archive=archive)
+    with pytest.raises(ValueError, match="has sha256"):
+        store.check_github("cozycommons/arcade-games", "v2026.12.12", sha256="0" * 64)
+
+    # 4. Tampered bytes on subsequent cold fetch are rejected.
+    store.publish_github("cozycommons/arcade-games", "v2026.12.12", "admin-1", sha256=digest)
+    tampered_bytes = b"Z" * len(archive)
+    _mock_github(monkeypatch, archive=tampered_bytes)
+    cold = PackageStore(db)
+    with pytest.raises(ValueError, match="digest mismatch"):
+        cold.version(digest)
+
+    # 5. Missing/deleted release asset returns None cleanly instead of crashing.
+    _mock_github(monkeypatch, archive=archive, missing=True)
+    cold_missing = PackageStore(db)
+    assert cold_missing.version(digest) is None
+
+
+def test_github_publish_route_requires_verified_admin(monkeypatch):
+    archive = package_bytes(movie=b"route-movie")
+    digest = hashlib.sha256(archive).hexdigest()
+    _mock_github(monkeypatch, archive=archive)
+
+    fake_db = FakeStorageClient()
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/arcade")
+    app.state.mcp_supabase = fake_db
+    app.state.arcade_packages = PackageStore(fake_db)
+
+    role = {"value": "member"}
+    monkeypatch.setattr(routes, "user_role", lambda _db, _uid: role["value"])
+    user = SimpleNamespace(id="u-admin", email_confirmed_at="2026-01-01T00:00:00Z")
+    app.dependency_overrides[current_user] = lambda: user
+
+    client = TestClient(app)
+    body = {"tag": "v2026.12.12", "sha256": digest, "dry_run": True}
+    assert client.post("/arcade/package/github", json=body).status_code == 403
+
+    role["value"] = "admin"
+    dry = client.post("/arcade/package/github", json=body)
+    assert dry.status_code == 200 and dry.json()["dry_run"] is True and dry.json()["source"] == "github"
+
+    live = client.post("/arcade/package/github", json={**body, "dry_run": False})
+    assert live.status_code == 200 and live.json()["installed"] is True and live.json()["version"] == digest
