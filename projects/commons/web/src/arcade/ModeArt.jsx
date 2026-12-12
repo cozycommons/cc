@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useEffect, useState} from 'react';
 
 function Sprint() {
   return <>
@@ -117,7 +117,13 @@ const SCENES = {
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
-export default function ModeArt({mode, kind, coop, transparent = false}) {
+export default function ModeArt({mode, kind, coop, thumb, transparent = false}) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => { setBroken(false); }, [thumb]);
+  if (thumb && !broken) {
+    return <img className="arcade-mode-art arcade-mode-thumb" src={thumb} alt="" loading="lazy"
+      width="192" height="120" onError={() => setBroken(true)} />;
+  }
   const key = SCENES[mode] ? mode : coop ? 'coop' : kind === 'wasm' ? 'wasm' : kind === 'flash' ? 'flash' : 'battle';
   const {Scene, background} = SCENES[key];
   return <svg className="arcade-mode-art" viewBox="0 0 64 40" width="192" height="120" shapeRendering="crispEdges" aria-hidden="true">

@@ -211,3 +211,46 @@ def test_only_explicit_validated_shell_packages_launch_sibling_modes(tmp_path, o
         bundle = unpack(archive, tmp_path / "cache")
         assert bundle.shell.entry == shell["entry"]
         assert bundle.shell.products == shell["products"]
+
+
+def test_package_validates_raster_thumbnails_and_catalog_emits_versioned_thumb_url(tmp_path):
+    import io
+    import tarfile
+    from types import SimpleNamespace
+    from arcade.package_store import unpack
+    from arcade.routes import catalog_games
+
+    def build_with_thumb(content_type):
+        swf = b"CWS\x0aGAME"
+        img = b"\x89PNG\r\n\x1a\nFAKE"
+        swf_d = hashlib.sha256(swf).hexdigest()
+        img_d = hashlib.sha256(img).hexdigest()
+        manifest = {
+            "version": 3, "wire_key": "test-package-key", "origins": {},
+            "games": {
+                "strike-force-heroes-2": {
+                    "title": "Strike Force Heroes 2", "entry": "classic/sfh2/game.swf",
+                    "thumb": "classic/sfh2/thumb.png", "kind": "flash", "frame_rates": [0], "callbacks": {},
+                },
+            },
+            "assets": {
+                "classic/sfh2/game.swf": {"file": swf_d, "content_type": "application/x-shockwave-flash"},
+                "classic/sfh2/thumb.png": {"file": img_d, "content_type": content_type},
+            },
+        }
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name, body in [("manifest.json", json.dumps(manifest).encode()),
+                               ("player/ruffle.js", b"player"), ("files/" + swf_d, swf), ("files/" + img_d, img)]:
+                info = tarfile.TarInfo(name)
+                info.size = len(body)
+                tar.addfile(info, io.BytesIO(body))
+        return buf.getvalue()
+
+    bundle = unpack(build_with_thumb("image/png"), tmp_path / "ok")
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    games = catalog_games(req, bundle, guests=True)
+    assert games[0]["thumb_url"] == f"/arcade/v/{bundle.digest}/assets/classic/sfh2/thumb.png"
+
+    with pytest.raises(ValueError, match="Invalid game thumbnail asset"):
+        unpack(build_with_thumb("image/svg+xml"), tmp_path / "bad-svg")

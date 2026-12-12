@@ -1,7 +1,19 @@
 import React from 'react';
 import {Link} from 'react-router-dom';
+import {getUrl} from '../api';
 import ModeArt from './ModeArt';
 import RecipesShelf from './RecipesShelf';
+
+function resolveThumb(game) {
+  const raw = game?.thumb_url;
+  if (!raw || typeof raw !== 'string') return null;
+  if (!raw.startsWith('/')) return null;
+  try {
+    return getUrl().replace(/\/+$/, '') + raw;
+  } catch {
+    return raw;
+  }
+}
 
 const MODES = {
   sprint: {group: 'Solo', description: 'Clear 40 lines as fast as you can.'},
@@ -74,7 +86,7 @@ function GameShelf({games, selected}) {
                   aria-current={selected === game.id ? 'page' : undefined} aria-label={game.title}>
                   <span className="portal-tile">
                     <strong>{game.title}{game.coop && <em className="portal-coop-pill">2P Co-op</em>}</strong>
-                    <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} transparent />
+                    <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
                     {desc && <span>{desc}</span>}
                   </span>
                   <span className="portal-card-link">Play {game.title}</span>
@@ -114,7 +126,7 @@ export default function ModeLobby({
     <div className="portal-columns">
       <section className="portal-feature" data-mode={game?.id} data-kind={game?.kind || undefined} aria-label={detail ? detail.title : 'Featured game'}>
         {sprint ? <SprintBoard /> : game && <div className="portal-feature-art">
-          <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} transparent />
+          <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
         </div>}
         <div className="portal-feature-copy">
           <p className="portal-eyebrow">{eyebrow}{game?.coop && ' · 2P WebRTC Co-op'}</p>

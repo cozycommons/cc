@@ -124,6 +124,7 @@
 
 .arcade button.arcade-practice-start{position:absolute;right:8px;bottom:8px;z-index:2;background:#ffd777;color:#211937}
 .arcade-mode-art{display:block;width:192px;height:120px;image-rendering:pixelated}
+.arcade-mode-thumb{object-fit:cover;image-rendering:auto;border-radius:6px;border:1px solid #163d6144;box-shadow:inset 0 1px #ffffff88,0 2px 5px #0f2d4933;background:#0e2438}
 
 /* Tactile caps. The 5px rim is a shadow, so a press (cap down 3px, rim 2px) keeps the
    bottom edge where it was and never moves layout. Neighbours leave >=5px below for it. */

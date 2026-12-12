@@ -39,7 +39,8 @@ MAX_UNPACKED = 260 * 1024 * 1024
 FRAME_RATES = {0, 60, 100, 144, 240}
 GAME_KINDS = {"rstris", "flash", "wasm"}
 ASPECT_RATIO = re.compile(r"^[1-9]\d{0,3}/[1-9]\d{0,3}$")
-OPTIONAL_GAME_META = ("kind", "description", "aspect", "coop", "group", "controls_hint")
+OPTIONAL_GAME_META = ("kind", "description", "aspect", "coop", "group", "controls_hint", "thumb")
+THUMB_CONTENT_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 # Unpacked versions kept on local disk at once; older ones are fetched again when needed.
@@ -202,6 +203,11 @@ def check_games(bundle: Package) -> None:
         for text_key in ("description", "group", "controls_hint"):
             if text_key in game and (not isinstance(game[text_key], str) or len(game[text_key]) > 200):
                 raise ValueError(f"Invalid game {text_key}")
+        if "thumb" in game:
+            thumb_key = game["thumb"]
+            thumb_asset = bundle.manifest["assets"].get(thumb_key) if isinstance(thumb_key, str) else None
+            if not isinstance(thumb_asset, dict) or thumb_asset.get("content_type") not in THUMB_CONTENT_TYPES:
+                raise ValueError("Invalid game thumbnail asset")
 
 
 def unpack(content: bytes, destination: Path) -> Package:
