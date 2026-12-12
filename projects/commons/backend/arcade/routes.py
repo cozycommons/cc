@@ -245,6 +245,13 @@ def hosted_practice(request: Request, bundle: Package, mode: str) -> tuple[Packa
 def catalog_games(request: Request, bundle: Package, guests: bool = False) -> list[dict]:
     games = [game for game in summary(bundle) if game["id"] not in {*practice.MODES, wire.SHELL, SHELL_PRACTICE}
              and (not guests or game["id"] in wire.INITS or game.get("kind") in ("flash", "wasm"))]
+    digest = getattr(bundle, "digest", None)
+    if digest:
+        games = [
+            {**game, "thumb_url": f"/arcade/v/{digest}/assets/{game['thumb']}"}
+            if game.get("thumb") else game
+            for game in games
+        ]
     if getattr(bundle, "shell", None) is not None:
         games = [{**game, "shell": True} if game["id"] in SHELL_MODES else game for game in games]
         games.append({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True})

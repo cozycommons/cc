@@ -564,3 +564,21 @@ it('displays Mods & Previews recipes with TTL states and launches ready builds b
  const sessionCall = fetch.mock.calls.find(([url, opts]) => url.endsWith('/sessions') && opts?.method === 'POST');
  expect(JSON.parse(sessionCall[1].body)).toEqual({game: 'armor-mayhem', version: digest});
 });
+
+it('renders package-provided game thumbnails and falls back to vector art on error', async () => {
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [
+   {id: 'strike-force-heroes-2', title: 'Strike Force Heroes 2', kind: 'flash', group: 'Classic Games',
+    thumb_url: '/arcade/v/' + 'a'.repeat(64) + '/assets/classic/strike-force-heroes-2/thumb.png'},
+  ],
+ };
+ const {container} = renderArcade('/arcade');
+ await screen.findByRole('heading', {name: 'Classic Games'});
+ const imgs = container.querySelectorAll('img.arcade-mode-thumb');
+ expect(imgs.length).toBeGreaterThanOrEqual(1);
+ expect(imgs[0].getAttribute('src')).toBe('http://localhost:8000/arcade/v/' + 'a'.repeat(64) + '/assets/classic/strike-force-heroes-2/thumb.png');
+ fireEvent.error(imgs[0]);
+ await waitFor(() => expect(container.querySelectorAll('img.arcade-mode-thumb').length).toBe(imgs.length - 1));
+});
