@@ -77,7 +77,7 @@ export function rstrisHubFor(games) {
   const shell = games.some(game => game.shell);
   if (!shell && (games.length < 2 || !games.some(game => MODES[game.id]))) return null;
   const thumb = games.find(game => game.id === 'sprint' && game.thumb_url)?.thumb_url;
-  return {id: 'rstris', title: 'Rstris Friends', shell, ...(thumb ? {thumb_url: thumb} : {}),
+  return {id: 'rstris', title: 'Tetris Friends', shell, ...(thumb ? {thumb_url: thumb} : {}),
     description: 'Stack blocks, clear lines and challenge a friend or the computer.'};
 }
 
@@ -91,12 +91,18 @@ function Cover({game, transparent = false}) {
   </span>;
 }
 
-function GameCard({game, modeCount}) {
+function GameCard({game, modeCount, onLaunch, launching}) {
   const info = CLASSICS[game.id];
   const mode = MODES[game.id];
+  const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
   const badge = game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
+  function handleClick(event) {
+    if (!directShell || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    if (!launching) onLaunch(game.id);
+  }
   return <li>
-    <Link className="portal-card" to={modeLink(game.id)} aria-label={game.title}>
+    <Link className="portal-card" to={modeLink(game.id)} aria-label={game.title} onClick={handleClick}>
       <Cover game={game} />
       <span className="portal-card-head">
         <strong>{game.title}</strong>
@@ -105,7 +111,7 @@ function GameCard({game, modeCount}) {
       <span className="portal-summary">{info?.summary || game.description || mode?.[1]}</span>
       <span className="portal-card-foot">
         <span>{info ? info.genre + ' · ' + info.year : mode?.[0] || game.group || 'Puzzle'}</span>
-        <span>View game <ChevronRight size={14} /></span>
+        <span>{directShell ? 'Play now' : 'View game'} <ChevronRight size={14} /></span>
       </span>
     </Link>
   </li>;
@@ -201,7 +207,7 @@ export default function ModeLobby({
       <div className="portal-main">
         {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
           <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{catalog.length} {catalog.length === 1 ? 'game' : 'games'}</span></h2>
-          <ul className="portal-grid">{catalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} />)}</ul>
+          <ul className="portal-grid">{catalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
         </section>}
         {guestSeat}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
