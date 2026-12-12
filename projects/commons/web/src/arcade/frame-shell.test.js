@@ -67,3 +67,63 @@ it('reports each saved shell round once without disabling the pad or replacing t
     delete window.RufflePlayer;
   }
 });
+
+
+it('omits startMode when launching the unified Rstris Hub (empty shell_mode)', async () => {
+  document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
+  const player = document.createElement('div');
+  player.tabIndex = 0;
+  const load = vi.fn(async () => {});
+  player.ruffle = () => ({load});
+  window.RufflePlayer = {sources: {local: {createPlayer: () => player}}};
+  const append = vi.spyOn(document.head, 'append').mockImplementation(script => {
+    script.onload();
+  });
+  const send = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+  try {
+    new Function(source)();
+    window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8080', source: window, data: {
+      type: 'arcade-launch', settings: {sound: false}, launch: {
+        trusted: true, game: 'blocks-shell', shell_mode: '', root: '/arcade/v/package', frame_rate: 0, entry: 'shell.swf',
+        origins: {}, callbacks: {}, session: 's', input: {targets: {}, keys: {}, buttons: {}},
+      },
+    }}));
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    expect(load.mock.calls[0][0].parameters).not.toHaveProperty('startMode');
+  } finally {
+    append.mockRestore();
+    send.mockRestore();
+  }
+});
+
+
+it('forwards arcade-shell-go bezel navigation to player.as3_shellGo without reloading', async () => {
+  document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
+  const player = document.createElement('div');
+  player.tabIndex = 0;
+  const load = vi.fn(async () => {});
+  const shellGo = vi.fn(() => true);
+  player.ruffle = () => ({load});
+  player.as3_shellGo = shellGo;
+  window.RufflePlayer = {sources: {local: {createPlayer: () => player}}};
+  const append = vi.spyOn(document.head, 'append').mockImplementation(script => { script.onload(); });
+  const send = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+  try {
+    new Function(source)();
+    window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8080', source: window, data: {
+      type: 'arcade-launch', settings: {sound: false}, launch: {
+        trusted: true, game: 'blocks-shell', shell_mode: '', root: '/arcade/v/package', frame_rate: 0, entry: 'shell.swf',
+        origins: {}, callbacks: {}, session: 's', input: {targets: {}, keys: {}, buttons: {}},
+      },
+    }}));
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8080', source: window, data: {
+      type: 'arcade-shell-go', target: 'battle',
+    }}));
+    expect(shellGo).toHaveBeenCalledWith('battle');
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally {
+    append.mockRestore();
+    send.mockRestore();
+  }
+});

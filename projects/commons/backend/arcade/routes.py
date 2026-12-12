@@ -160,6 +160,7 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
 
 
 SHELL_PRACTICE = "shell-practice"
+SHELL_HUB = "rstris"
 # The address a movie's flash.net.Socket connects to for live rooms. It never
 # resolves: the frame maps it to /arcade/rooms/stream through Ruffle's socketProxy.
 ROOMS_SOCKET = {"host": "arcade-rooms.invalid", "port": 443}
@@ -181,10 +182,12 @@ def with_rooms(request: Request, payload: dict, state, user_id: str, profile: di
 
 
 def shell_mode(bundle: Package, game_id: str) -> str | None:
-    if game_id not in SHELL_MODES and game_id != SHELL_PRACTICE:
+    if game_id not in SHELL_MODES and game_id not in {SHELL_PRACTICE, SHELL_HUB}:
         return None
     if getattr(bundle, "shell", None) is None:
         return None
+    if game_id == SHELL_HUB:
+        return ""
     return "practice" if game_id == SHELL_PRACTICE else game_id
 
 
@@ -206,12 +209,12 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
     game_id = choice.game
     if game_id in practice.MODES:
         raise HTTPException(400, "Practice runs are not recorded")
-    if mode := shell_mode(bundle, game_id):
+    if (mode := shell_mode(bundle, game_id)) is not None:
         profile = state.profile(str(user.id))
         session = state.launch(str(user.id), wire.SHELL, bundle.digest)
         return with_rooms(request, {**shell_payload(bundle, mode, session, profile), "state_sync": True},
                           state, str(user.id), profile, choice)
-    if game_id in {wire.SHELL, SHELL_PRACTICE}:
+    if game_id in {wire.SHELL, SHELL_PRACTICE, SHELL_HUB}:
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
     profile = state.profile(str(user.id))
@@ -253,8 +256,19 @@ def catalog_games(request: Request, bundle: Package, guests: bool = False) -> li
             for game in games
         ]
     if getattr(bundle, "shell", None) is not None:
-        games = [{**game, "shell": True} if game["id"] in SHELL_MODES else game for game in games]
-        games.append({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True})
+        mode_cards = {
+            "sprint": "main/assets/images/modes/sprint_btn.png",
+            "marathon": "main/assets/images/modes/marathon_btn.png",
+            "battle": "main/assets/images/modes/battle2p_btn.png",
+            SHELL_PRACTICE: "main/assets/images/modes/practice_btn.png",
+        }
+        def with_card(game: dict) -> dict:
+            asset = mode_cards.get(game["id"])
+            if digest and asset and bundle.file(asset):
+                return {**game, "card_url": f"/arcade/v/{digest}/assets/{asset}"}
+            return game
+        games = [with_card({**game, "shell": True}) if game["id"] in SHELL_MODES else game for game in games]
+        games.append(with_card({"id": SHELL_PRACTICE, "title": "Practice in Blocks", "frame_rates": [0], "shell": True}))
     for mode in practice.MODES:
         if entry := hosted_practice(request, bundle, mode):
             _, game = entry
@@ -292,7 +306,7 @@ def guest_catalog(request: Request):
 @router.post("/guest/sessions")
 def launch_guest(choice: LaunchRequest, request: Request, bundle=Depends(package)):
     game_id = choice.game
-    if mode := shell_mode(bundle, game_id):
+    if (mode := shell_mode(bundle, game_id)) is not None:
         session = guest.launch(wire.SHELL, bundle.digest)
         return guest_session(shell_payload(bundle, mode, session,
                                            {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}), session)

@@ -655,7 +655,7 @@ def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path)
     assert {"sprint", "marathon", "battle", "shell-practice"} == {
         item["id"] for item in client.get("/arcade/guest/catalog").json()["games"] if item["shell"]}
     for path in ("sessions", "guest/sessions"):
-        for card, mode in (("marathon", "marathon"), ("battle", "battle"), ("shell-practice", "practice")):
+        for card, mode in (("rstris", ""), ("marathon", "marathon"), ("battle", "battle"), ("shell-practice", "practice")):
             response = client.post("/arcade/" + path, json={"game": card})
             assert response.status_code == 200
             payload = response.json()
