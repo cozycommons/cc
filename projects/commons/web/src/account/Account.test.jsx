@@ -12,6 +12,8 @@ vi.mock('../components/commonsIdentity.js', () => ({
   signInToCommons: (...args) => mocked.signIn(...args),
   signOutOfCommons: vi.fn(),
   commonsSupabase: () => null,
+  safeReturnTo: (raw) => (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/account') ? raw : null),
+  returnToFromReferrer: () => mocked.referrer ?? null,
 }));
 
 const sam = { user_id: 'u1', display_name: 'Sam', email: 'sam@example.test', avatar_url: null };
@@ -20,6 +22,7 @@ const claude = { id: 'c1', client_name: 'Claude', redirect_host: 'claude.ai', sc
 
 beforeEach(() => {
   mocked.identity = { status: 'signed-in', user: { id: 'u1' }, profile: sam };
+  mocked.referrer = null;
   mocked.request.mockReset(); mocked.shown.mockReset(); mocked.signIn.mockReset();
 });
 afterEach(cleanup);
@@ -297,4 +300,30 @@ it('shows an error when Spotify OAuth returns with ?spotify=error', async () => 
   openAt('/account?spotify=error#spotify');
   const row = (await screen.findByText('Spotify')).closest('li');
   expect(within(row).getByRole('alert')).toHaveTextContent('did not finish');
+});
+
+it('passes safe ?next= return path to Google sign-in and rejects off-origin redirects', () => {
+  mocked.identity = { status: 'signed-out', user: null, profile: null };
+  openAt('/account?next=%2Farcade%3Fgame%3Drstris');
+  fireEvent.click(screen.getByRole('button', { name: 'Continue with Google' }));
+  expect(mocked.signIn).toHaveBeenCalledWith('/arcade?game=rstris');
+  cleanup();
+  mocked.signIn.mockReset();
+  openAt('/account?next=https%3A%2F%2Fevil.example%2Fphish');
+  fireEvent.click(screen.getByRole('button', { name: 'Continue with Google' }));
+  expect(mocked.signIn).toHaveBeenCalledWith(null);
+});
+
+it('falls back to same-origin referrer when signed out without ?next=', () => {
+  mocked.identity = { status: 'signed-out', user: null, profile: null };
+  mocked.referrer = '/trips';
+  openAt('/account');
+  fireEvent.click(screen.getByRole('button', { name: 'Continue with Google' }));
+  expect(mocked.signIn).toHaveBeenCalledWith('/trips');
+});
+
+it('redirects immediately when already signed in with an explicit ?next= path', () => {
+  const navigate = vi.fn();
+  render(<MemoryRouter initialEntries={['/account?next=%2Farcade']}><Account navigate={navigate} /></MemoryRouter>);
+  expect(navigate).toHaveBeenCalledWith('/arcade');
 });

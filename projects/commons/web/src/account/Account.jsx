@@ -5,7 +5,7 @@ import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import { AVATAR_IMAGE_MAX_EDGE, compactImage, uniqueImageFolder } from '../dice/imageUpload.js';
 import { connectorUrl } from '../connect/Connect.jsx';
 import {
-  accountRequest, commonsSupabase, showCommonsProfile, signInToCommons, useCommonsIdentity,
+  accountRequest, commonsSupabase, returnToFromReferrer, safeReturnTo, showCommonsProfile, signInToCommons, useCommonsIdentity,
 } from '../components/commonsIdentity.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import './account.css';
@@ -454,6 +454,9 @@ export default function Account({ navigate = defaultNavigate } = {}) {
   const { hash, search } = useLocation();
   const [error, setError] = useState('');
   const scrolled = useRef('');
+  const redirected = useRef(false);
+  const explicitReturn = safeReturnTo(new URLSearchParams(search).get('next'));
+  const returnTo = explicitReturn || returnToFromReferrer();
   useEffect(() => {
     document.body.classList.add('cc-account-body');
     const previous = document.title;
@@ -461,13 +464,18 @@ export default function Account({ navigate = defaultNavigate } = {}) {
     return () => { document.body.classList.remove('cc-account-body'); document.title = previous; };
   }, []);
   useEffect(() => {
+    if (status !== 'signed-in' || !explicitReturn || redirected.current) return;
+    redirected.current = true;
+    navigate(explicitReturn);
+  }, [status, explicitReturn, navigate]);
+  useEffect(() => {
     if (status !== 'signed-in' || !hash || scrolled.current === hash) return;
     scrolled.current = hash;
     document.getElementById(hash.slice(1))?.scrollIntoView?.();
   }, [status, hash]);
   const signIn = async () => {
     setError('');
-    try { await signInToCommons(); } catch (err) { setError(err?.message || 'Could not start sign-in.'); }
+    try { await signInToCommons(returnTo); } catch (err) { setError(err?.message || 'Could not start sign-in.'); }
   };
 
   return <div className="cc-page cc-account-page">

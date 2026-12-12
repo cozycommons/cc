@@ -302,7 +302,7 @@ it('plays and replays as a guest without fetching or writing account data',async
  fireEvent.click(await screen.findByRole('link', {name: 'Tetris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Battle',exact:true}));
  expect(screen.getAllByRole('link',{name:'Sign in'}).map(link => link.getAttribute('href')))
-  .toEqual(['/account','/account','/account']);
+  .toEqual(['/account?next=%2Farcade%3Fgame%3Dbattle','/account?next=%2Farcade%3Fgame%3Dbattle','/account?next=%2Farcade%3Fgame%3Dbattle']);
  fireEvent.click(screen.getByRole('button',{name:'Play as guest'}));
  const frame=await screen.findByTitle('Battle game');
  const post=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
@@ -437,7 +437,7 @@ it('treats a Dice anonymous session as a guest and offers Commons sign-in', asyn
   : base(url, options));
  renderArcade();
  expect(await screen.findByRole('button', {name: 'Play as guest'})).toBeEnabled();
- expect(screen.getAllByRole('link', {name: 'Sign in'})[0]).toHaveAttribute('href', '/account');
+ expect(screen.getAllByRole('link', {name: 'Sign in'})[0]).toHaveAttribute('href', '/account?next=%2Farcade');
  expect(screen.queryByRole('link', {name: 'Your profile'})).not.toBeInTheDocument();
  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/arcade/guest/catalog']);
 });

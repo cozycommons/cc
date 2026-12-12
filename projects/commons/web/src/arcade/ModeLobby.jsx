@@ -167,7 +167,7 @@ function KeyGuide({game}) {
   </section>;
 }
 
-function Rooms({rooms, games, guest, canSignIn, detail, onHost, launching, invite}) {
+function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, launching, invite}) {
   const coop = games.find(game => game.coop);
   if (!coop && !rooms.length) return null;
   return <section className="portal-panel" aria-labelledby="portal-coop-rooms">
@@ -179,7 +179,7 @@ function Rooms({rooms, games, guest, canSignIn, detail, onHost, launching, invit
           <Link to={modeLink(room.game_id) + '&coop=' + encodeURIComponent(room.room) + '&role=guest'}>Join P2</Link>
         </li>)}
       </ul> : !invite && <p>No open rooms right now.</p>}
-      {detail?.coop ? guest ? <p>{canSignIn ? <><a href="/account">Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
+      {detail?.coop ? guest ? <p>{canSignIn ? <><a href={signInHref}>Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
         <button type="button" className="portal-host" disabled={launching} onClick={onHost}>Host Co-op</button>
         : coop && <p><Link to={modeLink(coop.id)}>Play {coop.title} ›</Link></p>}
     </div>
@@ -187,7 +187,7 @@ function Rooms({rooms, games, guest, canSignIn, detail, onHost, launching, invit
 }
 
 export default function ModeLobby({
-  games, hub, detail, guest, photo, canSignIn, recentBest, history,
+  games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history,
   recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children,
 }) {
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
@@ -227,7 +227,7 @@ export default function ModeLobby({
         {hub && detail === hub && <ModePicker modes={modes} extras={extras} onPlay={onMode} launching={launching} />}
         {detail && !classic && (history || (guest && canSignIn && <section className="portal-panel">
           <h2><Trophy />Your runs</h2>
-          <div className="portal-panel-body"><a href="/account">Sign in</a> to track your personal bests and recent runs.</div>
+          <div className="portal-panel-body"><a href={signInHref}>Sign in</a> to track your personal bests and recent runs.</div>
         </section>))}
         {detail && others.length > 0 && <section className="portal-panel">
           <h2><LayoutGrid />More games</h2>
@@ -247,7 +247,7 @@ export default function ModeLobby({
                   <path fill="#f4583d" d="M4 3h9v2H4zm-1 2h4v2H3zm2 10h8v3H5z"/></svg>
               </span>}
               <div><strong>{guest ? 'Welcome, guest' : 'Welcome back'}</strong>
-                {guest ? canSignIn && <a href="/account">Sign in</a> : <a href="/account">Edit profile</a>}</div>
+                {guest ? canSignIn && <a href={signInHref}>Sign in</a> : <a href="/account">Edit profile</a>}</div>
             </div>
             <p>{guest ? 'Guest runs aren’t saved.' : 'Your runs and settings are saved.'}</p>
             {!guest && (!detail || inRstris || detail.id === 'sprint') && <p className="portal-best">
@@ -256,7 +256,7 @@ export default function ModeLobby({
           </div>
         </section>
         {detail && <KeyGuide game={detail} />}
-        <Rooms rooms={coopRooms} games={games} detail={detail} guest={guest} canSignIn={canSignIn} onHost={onHost} launching={launching} invite={invite} />
+        <Rooms rooms={coopRooms} games={games} detail={detail} guest={guest} canSignIn={canSignIn} signInHref={signInHref} onHost={onHost} launching={launching} invite={invite} />
         {recipes.length ? <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} /> :
           <section className="portal-panel"><h2><Wrench />Mods &amp; Previews</h2>
             <div className="portal-panel-body">No builds available right now.</div>
