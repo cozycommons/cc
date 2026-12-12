@@ -24,19 +24,18 @@ const MODES = {
   practice: {group: 'Practice', description: 'Get live hints from the hosted coach.'},
 };
 
-const GROUPS = ['Classic Games', 'Solo', 'Versus CPU', 'Practice', 'More games'];
+const RSTRIS_GROUPS = ['Solo', 'Versus CPU', 'Practice', 'More games'];
 
 function modeLink(id) {
   return '/arcade?game=' + encodeURIComponent(id);
 }
 
 function isClassic(game) {
-  return game?.kind === 'flash' || game?.kind === 'wasm';
+  return game?.kind === 'flash' || game?.kind === 'wasm' || game?.group === 'Classic Games';
 }
 
-function gameGroup(game) {
-  if (game.group) return game.group;
-  if (isClassic(game)) return 'Classic Games';
+function rstrisGroup(game) {
+  if (game.group && game.group !== 'Classic Games') return game.group;
   return MODES[game.id]?.group ?? 'More games';
 }
 
@@ -68,36 +67,49 @@ function SprintBoard() {
   </svg>;
 }
 
+function GameCard({game, selected}) {
+  const desc = gameDescription(game);
+  return <li>
+    <Link className="portal-card" to={modeLink(game.id)} data-mode={game.id} data-kind={game.kind || undefined}
+      aria-current={selected === game.id ? 'page' : undefined} aria-label={game.title}>
+      <span className="portal-tile">
+        <strong>{game.title}{game.coop && <em className="portal-coop-pill">2P Co-op</em>}</strong>
+        <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
+        {desc && <span>{desc}</span>}
+      </span>
+      <span className="portal-card-link">Play {game.title}</span>
+    </Link>
+  </li>;
+}
+
 function GameShelf({games, selected}) {
-  // Order and availability come from the catalog. Labels describe how each game
-  // actually plays, keeping classic Flash/WASM games distinct from Rstris modes.
-  return <section className="portal-shelf" aria-labelledby="portal-games">
-    <h2 id="portal-games">Game List</h2>
-    <div className="portal-groups">
-      {GROUPS.map(group => {
-        const entries = games.filter(game => gameGroup(game) === group);
-        return entries.length > 0 && <section key={group} className="portal-group" aria-label={group}>
-          <h3>{group}</h3>
-          <ul>
-            {entries.map(game => {
-              const desc = gameDescription(game);
-              return <li key={game.id}>
-                <Link className="portal-card" to={modeLink(game.id)} data-mode={game.id} data-kind={game.kind || undefined}
-                  aria-current={selected === game.id ? 'page' : undefined} aria-label={game.title}>
-                  <span className="portal-tile">
-                    <strong>{game.title}{game.coop && <em className="portal-coop-pill">2P Co-op</em>}</strong>
-                    <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
-                    {desc && <span>{desc}</span>}
-                  </span>
-                  <span className="portal-card-link">Play {game.title}</span>
-                </Link>
-              </li>;
-            })}
-          </ul>
-        </section>;
-      })}
-    </div>
-  </section>;
+  // Keep Classic Flash/WASM games in their own dedicated shelf completely separate
+  // from Rstris Friends modes (Solo, Versus CPU, Practice).
+  const classicGames = games.filter(isClassic);
+  const rstrisGames = games.filter(game => !isClassic(game));
+
+  return <>
+    {classicGames.length > 0 && <section className="portal-shelf portal-shelf-classic" aria-labelledby="portal-classic-games">
+      <h2 id="portal-classic-games">Classic Games</h2>
+      <ul className="portal-classic-grid">
+        {classicGames.map(game => <GameCard key={game.id} game={game} selected={selected} />)}
+      </ul>
+    </section>}
+    {rstrisGames.length > 0 && <section className="portal-shelf portal-shelf-rstris" aria-labelledby="portal-rstris-games">
+      <h2 id="portal-rstris-games">Rstris Friends</h2>
+      <div className="portal-groups">
+        {RSTRIS_GROUPS.map(group => {
+          const entries = rstrisGames.filter(game => rstrisGroup(game) === group);
+          return entries.length > 0 && <section key={group} className="portal-group" aria-label={group}>
+            <h3>{group}</h3>
+            <ul>
+              {entries.map(game => <GameCard key={game.id} game={game} selected={selected} />)}
+            </ul>
+          </section>;
+        })}
+      </div>
+    </section>}
+  </>;
 }
 
 export default function ModeLobby({
