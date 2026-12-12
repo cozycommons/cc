@@ -83,11 +83,11 @@ export function rstrisHubFor(games) {
 
 const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
 
-function Cover({game}) {
+function Cover({game, transparent = false}) {
   const thumb = resolveThumb(game);
   return <span className="portal-cover" data-mode={game.id}>
     {game.id === 'rstris' && !thumb ? <BlockBoard /> :
-      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={thumb} />}
+      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={thumb} transparent={transparent} />}
   </span>;
 }
 
@@ -119,15 +119,15 @@ function ModePicker({modes, extras, onPlay, launching}) {
         const title = mode.id === 'shell-practice' ? 'Practice' : mode.title;
         const [goal, description] = MODES[mode.id];
         const contents = <>
-          <Cover game={mode} />
-          <strong>{title}</strong>
+          <strong>{mode.id === 'battle' && title === 'Battle' ? 'Battle 2P' : title}</strong>
+          <Cover game={mode.thumb_url ? {...mode, thumb_url: null} : mode} transparent />
           <span>{description}</span>
           <b>{goal}</b>
         </>;
         return <li key={mode.id}>
-          {mode.shell ? <button className="portal-mode" aria-label={'Play ' + title} disabled={launching}
+          {mode.shell ? <button className="portal-mode" data-mode={mode.id} aria-label={'Play ' + title} disabled={launching}
             onClick={() => onPlay(mode.id)}>{contents}</button> :
-            <Link className="portal-mode" to={modeLink(mode.id)} aria-label={title}>{contents}</Link>}
+            <Link className="portal-mode" data-mode={mode.id} to={modeLink(mode.id)} aria-label={title}>{contents}</Link>}
         </li>;
       })}
     </ul>

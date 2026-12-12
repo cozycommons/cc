@@ -18,6 +18,7 @@ const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rise
 const GUEST_SETTINGS = {sound: true};
 
 const FOCUS_KEY = 'arcade.practice.focus';
+const THEME_KEY = 'arcade.theme';
 function savedFocus() {
   try {
     const stored = localStorage.getItem(FOCUS_KEY);
@@ -26,6 +27,15 @@ function savedFocus() {
     // Storage can be unavailable, including within a privacy-restricted frame.
   }
   return 'balanced';
+}
+function savedTheme() {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    if (stored === 'light' || stored === 'dark') return stored;
+  } catch {
+    // Storage can be unavailable, including within a privacy-restricted frame.
+  }
+  return 'dark';
 }
 
 export default function Arcade() {
@@ -87,6 +97,7 @@ export default function Arcade() {
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
   const [panel, setPanel] = useState(null);
   const [shellView, setShellView] = useState('hub');
+  const [theme, setTheme] = useState(savedTheme);
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
@@ -399,6 +410,13 @@ export default function Arcade() {
     win.postMessage({type: 'arcade-shell-go', target}, frameOrigin);
     win.focus();
   }
+  function toggleTheme() {
+    setTheme(prev => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
+      return next;
+    });
+  }
   const installer = bundle?.can_install && <label className="arcade-install">Install game package
     <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
     {installing && <span role="status">Installing…</span>}</label>;
@@ -414,12 +432,17 @@ export default function Arcade() {
   const shellTabs = [{id: 'hub', label: 'Hub'}, {id: 'sprint', label: 'Sprint', key: '1'}, {id: 'marathon', label: 'Marathon', key: '2'}, {id: 'battle', label: 'Battle', key: '3'}, {id: 'practice', label: 'Practice', key: '4'}, ...(launch?.rooms ? [{id: 'room', label: '2P Room', key: 'F'}] : [])];
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
   const battleWins = runs.filter(run => run.game === 'battle' && run.complete && run.metrics?.won).length;
-  return <main className="arcade" data-game={game} data-portal={!launch || undefined} data-shell-cabinet={shell || undefined}>
+  return <main className="arcade" data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={shell || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/">Cozy Commons</a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}><PortalLogo /></Link></h1>
       {launch && !shell && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
       {!shell && !unranked && !classicSelection && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
+      <button type="button" className="arcade-theme-toggle" aria-pressed={theme === 'light'}
+        onMouseDown={event => event.preventDefault()} onClick={toggleTheme}
+        title={theme === 'dark' ? 'Switch to light daylight skyline' : 'Switch to dark starfall skyline'}>
+        {theme === 'dark' ? 'Light' : 'Dark'}
+      </button>
       {session ? <a className="arcade-account" href="/account">
         {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
         Your profile

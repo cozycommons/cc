@@ -670,4 +670,9 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
  Object.defineProperty(iframe, 'contentWindow', {value: {postMessage, focus: vi.fn()}, configurable: true});
  fireEvent.click(screen.getByRole('button', {name: /Battle/}));
  expect(postMessage).toHaveBeenCalledWith({type: 'arcade-shell-go', target: 'battle'}, 'http://localhost:8000');
+ expect(container.querySelector('main.arcade')).toHaveAttribute('data-theme', 'dark');
+ fireEvent.click(screen.getByRole('button', {name: 'Light'}));
+ expect(container.querySelector('main.arcade')).toHaveAttribute('data-theme', 'light');
+ fireEvent.click(screen.getByRole('button', {name: 'Dark'}));
+ expect(container.querySelector('main.arcade')).toHaveAttribute('data-theme', 'dark');
 });
