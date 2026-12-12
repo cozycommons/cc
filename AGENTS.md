@@ -25,7 +25,7 @@ define a separate repository or make a feature WSL-specific.
   outbound access for the shared Commons API.
 - `infra/supabase/`: isolated local Supabase configuration and project seed data.
 - `scripts/`: shared development plus project-specific migration and verification tooling.
-- `docs/`: product contracts and operational guidance.
+- `docs/`: product contracts and operational guidance (including [fleet operations](docs/ops-fleet.md)).
 
 ## Commands
 
