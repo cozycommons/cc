@@ -154,6 +154,7 @@ export default async function handler(req, res) {
     if (req.headers['content-type']?.split(';')[0] !== 'application/json') return res.status(415).end();
     const { kind, note } = req.body ?? {};
     if (kind === 'generate' && (note === undefined || (typeof note === 'string' && note.trim() && note.length <= 240))) {
+      if (!process.env.OPENAI_API_KEY?.trim()) return res.status(503).json({ error: 'Generation unavailable' });
       const address = process.env.VERCEL ? req.headers['x-vercel-forwarded-for'] : req.socket.remoteAddress;
       const network = createHmac('sha256', process.env.DATABASE_URL).update('loop:' + (address || 'unknown')).digest('hex');
       return res.json(await replenish(viewer, note?.trim(), network));
