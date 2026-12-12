@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Starfall Brawl</title>
+  <meta name="description" content="A two-player platform fighter for Switch controllers or keyboard.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23141a33'/%3E%3Cpath d='M16 4l3.5 8.5L28 13l-6.5 5.5L23.5 27 16 22.2 8.500 27l2-8.500L4 13l8.500-.5z' fill='%23ffd24a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="vignette"></div>
+  <div id="tags"><div class="tag p1">P1</div><div class="tag p2">P2</div></div>
+  <div id="hud" hidden>
+    <div id="timer"></div>
+    <div class="panels">
+      <div class="panel p1"><div class="who"><b>P1</b><span class="nm"></span></div><div class="pct"><span class="num">0</span><i>%</i></div><div class="stocks"></div></div>
+      <div class="panel p2"><div class="who"><b>P2</b><span class="nm"></span></div><div class="pct"><span class="num">0</span><i>%</i></div><div class="stocks"></div></div>
+    </div>
+  </div>
+  <div id="banner"></div>
+  <div id="screen"></div>
+  <div id="pads"></div>
+  <pre id="debug" hidden></pre>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#09090b">
+    <meta name="description" content="Swipe through endless tiny comedies directed by Astra 6.3. Tell Loop what to make next.">
+    <title>Loop — Astra 6.3 shorts</title>
+    <link rel="icon" href="/loop.svg">
+    <link rel="preload" as="image" href="/art/cat.webp">
+    <link rel="preload" as="image" href="/art/beach.webp">
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21C10 19 1.5 13.8 1.5 8.1a5.7 5.7 0 0 1 10.5-3 5.7 5.7 0 0 1 10.5 3C22.5 13.8 14 19 12 21Z"/></symbol>
+      <symbol id="bookmark" viewBox="0 0 24 24"><path d="M5 4a1.6 1.6 0 0 1 1.6-1.6h10.8A1.6 1.6 0 0 1 19 4v17.2L12 17l-7 4.2Z"/></symbol>
+      <symbol id="share" viewBox="0 0 24 24"><path d="M22 10 13 2.5V7C4 7 2 14 2 20c3-4.6 6.7-6.2 11-6.2v4Z"/></symbol>
+      <symbol id="up" viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></symbol>
+      <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM17 10l5 5m0-5-5 5"/></symbol>
+      <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q6 7 0 14"/></symbol>
+      <symbol id="play" viewBox="0 0 24 24"><path d="M6 3v18l15-9Z"/></symbol>
+      <symbol id="spark" viewBox="0 0 24 24"><path d="M10 3c1.4 6.6 2.6 8 9 9.5-6.4 1.5-7.6 3-9 9.5-1.4-6.5-2.6-8-9-9.5C7.4 11 8.6 9.6 10 3ZM19 1l.9 3.1L23 5l-3.1.9L19 9l-.9-3.1L15 5l3.1-.9Z"/></symbol>
+      <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    </svg>
+    <div class="aura"></div>
+    <div class="brand"><img src="/loop.svg" alt="">Loop</div>
+    <main>
+      <div id="viewport">
+        <div id="stage" role="button" aria-label="Play or pause short" tabindex="0">
+          <canvas class="before"></canvas>
+          <canvas class="current"></canvas>
+          <canvas class="after"></canvas>
+        </div>
+        <div class="shade"></div>
+        <div id="empty" hidden><svg><use href="#bookmark"/></svg><h2></h2><p></p><button>Explore For You</button></div>
+        <nav aria-label="Feeds">
+          <img src="/loop.svg" alt="Loop">
+          <div>
+            <button data-tab="feed" aria-pressed="true">For You</button>
+            <button data-tab="liked">Liked</button>
+            <button data-tab="saved">Saved</button>
+          </div>
+          <button id="volume" aria-label="Unmute"><svg><use href="#mute"/></svg></button>
+        </nav>
+        <div id="pause" hidden><svg><use href="#play"/></svg></div>
+        <div id="burst"><svg><use href="#heart"/></svg></div>
+        <div id="rail">
+          <button id="liked" aria-label="Like"><svg><use href="#heart"/></svg><span>Like</span></button>
+          <button id="saved" aria-label="Save"><svg><use href="#bookmark"/></svg><span>Save</span></button>
+          <button id="shareButton"><svg><use href="#share"/></svg>Share</button>
+        </div>
+        <div id="meta">
+          <div class="author"><img id="avatar" alt=""><b>Astra 6.3</b><span>AI</span></div>
+          <p id="title"></p>
+          <div class="song"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><span id="track"></span></div>
+        </div>
+        <input id="progress" aria-label="Seek video" type="range" min="0" max="7999" value="0">
+        <div id="toast" role="status" hidden></div>
+      </div>
+      <form>
+        <label>
+          <svg><use href="#spark"/></svg>
+          <input type="text" id="note" aria-label="Steer your next videos" maxlength="240" placeholder="What should Astra make next?" autocomplete="off">
+          <button aria-label="Send feedback"><svg><use href="#send"/></svg></button>
+        </label>
+      </form>
+      <aside>
+        <button id="prev" aria-label="Previous video"><svg><use href="#up"/></svg></button>
+        <button id="next" aria-label="Next video"><svg><use href="#up"/></svg></button>
+      </aside>
+    </main>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
