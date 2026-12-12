@@ -102,9 +102,39 @@ export function showCommonsProfile(profile) {
   if (state.user && profile?.user_id === state.user.id) { generation += 1; set({ ...state, profile }); }
 }
 
-export async function signInToCommons() {
+// Only allow same-origin relative return paths (and never loop back onto /account).
+export function safeReturnTo(raw, origin = window.location.origin) {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return null;
+  try {
+    const parsed = new URL(value, origin);
+    if (parsed.origin !== origin) return null;
+    if (parsed.pathname === '/account' || parsed.pathname.startsWith('/account/')) return null;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+export function returnToFromReferrer(referrer = document.referrer, origin = window.location.origin) {
+  if (!referrer) return null;
+  try {
+    const parsed = new URL(referrer);
+    if (parsed.origin !== origin) return null;
+    return safeReturnTo(`${parsed.pathname}${parsed.search}${parsed.hash}`, origin);
+  } catch {
+    return null;
+  }
+}
+
+export async function signInToCommons(returnTo = null) {
   const { auth } = await import('../supabase.js');
-  await auth.signInWithGoogle(`${window.location.origin}${window.location.pathname}${window.location.search}`);
+  const safe = safeReturnTo(returnTo);
+  const destination = safe
+    ? `${window.location.origin}${safe}`
+    : `${window.location.origin}${window.location.pathname}${window.location.search}`;
+  await auth.signInWithGoogle(destination);
 }
 
 export async function signOutOfCommons() {

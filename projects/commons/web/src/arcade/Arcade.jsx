@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Link, useSearchParams} from 'react-router-dom';
+import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
 import Controls from './Controls';
@@ -58,6 +58,8 @@ export default function Arcade() {
   const [finished, setFinished] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [search, setSearch] = useSearchParams();
+  const route = useLocation();
+  const signInHref = '/account?next=' + encodeURIComponent(route.pathname + route.search);
   const requestedGame = search.get('game');
   // A challenge link's join code (the frame builds the link as ?game=...&room={code}).
   const joinRoom = search.get('room');
@@ -445,7 +447,7 @@ export default function Arcade() {
       {session ? <a className="arcade-account" href="/account">
         {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
         Your profile
-      </a> : guest && supabase && <a className="arcade-account" href="/account">Sign in</a>}
+      </a> : guest && supabase && <a className="arcade-account" href={signInHref}>Sign in</a>}
     </header>
     {shell && <div className="arcade-shell-subbar">
       <button type="button" className="arcade-shell-back" onClick={goToCatalog} disabled={launching}>← All Games</button>
@@ -471,8 +473,8 @@ export default function Arcade() {
         {!launch ? <ModeLobby games={modes} hub={rstrisHub}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
           guestSeat={invite && (session ? <CoopGuest key={invite} room={invite} request={request} /> :
-            <p className="portal-panel portal-panel-body"><a href="/account">Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)}
-          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
+            <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)}
+          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
