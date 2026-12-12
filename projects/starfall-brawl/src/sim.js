@@ -70,10 +70,9 @@ function takeFlick(f, axis) {
 function readInput(f, inp) {
   const p = f.prev;
   for (const k of BUTTONS) if (inp[k] && !p[k]) f.press[k] = BUFFER;
-  if (inp.smash && !p.smash) {
-    f.press.attack = 0;
-    f.press.c = BUFFER;
-    f.cdir = { x: inp.x, y: inp.y };
+  if (inp.smash && !p.smash) f.press.attack = BUFFER;
+  if ((inp.attack && !p.attack) || (inp.smash && !p.smash)) {
+    f.smashInput = inp.smash ? inp : null;
   }
   for (const [a, n, fl, ft] of [['x', 'nx', 'flickX', 'flickXT'], ['y', 'ny', 'flickY', 'flickYT']]) {
     const v = inp[a] || 0, pv = p[a] || 0;
@@ -103,6 +102,7 @@ function dirName(x, y, f, air) {
 }
 
 function groundAttack(m, f, inp, cstick) {
+  if (!cstick && f.smashInput) inp = f.smashInput;
   const x = cstick ? f.cdir.x : inp.x, y = cstick ? f.cdir.y : inp.y;
   const d = dirName(x, y, f, false);
   const smash = cstick || inp.smash || (inp.tapSmash && ((d === 'f' && f.flickXT > 0) || (d !== 'f' && d !== 'n' && f.flickYT > 0)));

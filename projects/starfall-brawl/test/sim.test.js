@@ -78,6 +78,13 @@ test('a keyboard smash tapped during landing keeps its direction after release',
   assert.equal(f.moveName, 'dsmash');
 });
 
+test('the smash key still grabs out of shield', () => {
+  const m = ready();
+  run(m, 2, { shield: true });
+  stepMatch(m, [{ shield: true, smash: true }, N]);
+  assert.equal(m.fighters[0].moveName, 'grab');
+});
+
 test('CPU jump anti-air leaves the ground before attacking', () => {
   const m = ready({ cpu: [7, 0] }), [cpu, foe] = m.fighters;
   m.rng = () => .75;
