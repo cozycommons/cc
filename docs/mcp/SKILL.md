@@ -47,8 +47,13 @@ does not fit in a tool argument:
 rollback; `arcade_prune(keep_recent=2, dry_run=true)` previews, and with
 `dry_run=false` deletes, stale Storage blobs and unreferenced chunks while
 preserving the active version, standalone Practice, live recipes, and recent
-rollbacks. Build the archive with `scripts/arcade-publish.py DIR --dry-run`'s
-deterministic packing (the same files always give the same digest).
+rollbacks; `arcade_publish_github(tag, sha256, asset_name?, repo?, dry_run=true)`
+fetches and verifies a release archive directly from an allowlisted GitHub
+repository (`cozycommons/arcade-games` by default) and stores only a ~250-byte
+pointer in Storage so runtime loads pull on demand from GitHub instead of
+keeping large binaries in Supabase. Build the archive with
+`scripts/arcade-publish.py DIR --dry-run`'s deterministic packing (the same
+files always give the same digest).
 
 ## Beli
 

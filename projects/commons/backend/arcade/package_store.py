@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import shutil
 import tarfile
@@ -21,7 +22,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from . import practice
+from . import github_releases, practice
 from .controls import GAME_ID
 from .package import Package
 
@@ -32,6 +33,7 @@ CHUNK_SIZE = 24 * 1024 * 1024
 MAX_UPLOAD_PARTS = 8
 PARTS_PREFIX = "parts"
 CHUNK_FORMAT = "cozy-chunked-v1"
+GITHUB_FORMAT = "cozy-github-v1"
 AUTO_PRUNE_KEEP = 3
 MAX_UNPACKED = 260 * 1024 * 1024
 FRAME_RATES = {0, 60, 100, 144, 240}
@@ -95,6 +97,51 @@ def _parse_chunk_manifest(raw: bytes, expected_digest: str) -> dict | None:
             return None
         total += size
     if total > MAX_UPLOAD or doc.get("size") != total:
+        return None
+    return doc
+
+
+def _encode_github_manifest(digest: str, size: int, *, repo: str, asset_id: int, tag: str, asset_name: str) -> bytes:
+    payload = json.dumps(
+        {
+            "format": GITHUB_FORMAT,
+            "digest": digest,
+            "size": size,
+            "repo": repo,
+            "asset_id": asset_id,
+            "tag": tag,
+            "asset_name": asset_name,
+        },
+        sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return gzip.compress(payload, compresslevel=6, mtime=0)
+
+
+def _parse_github_manifest(raw: bytes, expected_digest: str) -> dict | None:
+    if len(raw) > 16 * 1024:
+        return None
+    try:
+        doc = json.loads(gzip.decompress(raw).decode("utf-8"))
+    except (OSError, EOFError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(doc, dict) or doc.get("format") != GITHUB_FORMAT:
+        return None
+    if doc.get("digest") != expected_digest:
+        return None
+    size = doc.get("size")
+    repo = doc.get("repo")
+    asset_id = doc.get("asset_id")
+    tag = doc.get("tag")
+    asset_name = doc.get("asset_name")
+    if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_UPLOAD:
+        return None
+    if not isinstance(repo, str) or not github_releases.REPO_RE.fullmatch(repo):
+        return None
+    if not isinstance(asset_id, int) or isinstance(asset_id, bool) or asset_id <= 0:
+        return None
+    if not isinstance(tag, str) or not github_releases.TAG_RE.fullmatch(tag):
+        return None
+    if not isinstance(asset_name, str) or not github_releases.ASSET_NAME_RE.fullmatch(asset_name):
         return None
     return doc
 
@@ -234,9 +281,19 @@ def shared_store(client) -> "PackageStore":
 
 
 class PackageStore:
-    def __init__(self, client):
+    def __init__(self, client, *, cache_dir: str | Path | None = None):
         self.client = client
-        self.cache = tempfile.TemporaryDirectory(prefix="cozy-arcade-")
+        configured = cache_dir if cache_dir is not None else os.environ.get("ARCADE_CACHE_DIR")
+        if configured:
+            self._persistent_cache = Path(configured).resolve()
+            self._persistent_cache.mkdir(parents=True, exist_ok=True)
+            self.cache = None
+            self._cache_root = self._persistent_cache
+            self._sweep_disk_cache()
+        else:
+            self._persistent_cache = None
+            self.cache = tempfile.TemporaryDirectory(prefix="cozy-arcade-")
+            self._cache_root = Path(self.cache.name)
         self.lock = threading.RLock()
         self.active = None
         self.checked_at = 0.0
@@ -245,6 +302,40 @@ class PackageStore:
         # still streaming from one finishes instead of failing mid-game.
         self.retired: list[Path] = []
         self.loading: dict[str, tuple[threading.Lock, int]] = {}
+
+    def _sweep_disk_cache(self) -> None:
+        """Bound persistent disk cache to CACHED_VERSIONS newest unpacked bundles."""
+        if not self._persistent_cache:
+            return
+        dirs = []
+        for entry in self._persistent_cache.iterdir():
+            if not entry.is_dir():
+                continue
+            if entry.name.startswith("tmp-"):
+                shutil.rmtree(entry, ignore_errors=True)
+            elif entry.name.startswith("v-") and DIGEST.fullmatch(entry.name[2:]):
+                try:
+                    mtime = entry.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                dirs.append((mtime, entry))
+        dirs.sort(key=lambda item: item[0], reverse=True)
+        for _, stale in dirs[CACHED_VERSIONS:]:
+            shutil.rmtree(stale, ignore_errors=True)
+
+    def _load_from_disk_cache(self, digest: str) -> Package | None:
+        if not self._persistent_cache:
+            return None
+        target = self._persistent_cache / f"v-{digest}"
+        if not (target / "manifest.json").is_file() or not (target / "player/ruffle.js").is_file():
+            return None
+        try:
+            bundle = Package(target, digest)
+            _ = bundle.shell
+            return bundle
+        except Exception:
+            shutil.rmtree(target, ignore_errors=True)
+            return None
 
     def installed(self) -> bool:
         return self.active_digest() is not None
@@ -286,14 +377,17 @@ class PackageStore:
                     .eq("digest", digest).limit(1).execute().data
                 if not known:
                     return None
-                content = self._download_archive(digest)
-                if content is None:
-                    return None
-                bundle = self.prepare(content)
+                bundle = self._load_from_disk_cache(digest)
+                if bundle is None:
+                    content = self._download_archive(digest)
+                    if content is None:
+                        return None
+                    bundle = self.prepare(content)
                 with self.lock:
                     if digest in self.loaded:
                         # Publishing may have cached this version during the download.
-                        shutil.rmtree(bundle.root, ignore_errors=True)
+                        if bundle.root != self.loaded[digest].root:
+                            shutil.rmtree(bundle.root, ignore_errors=True)
                         return self.loaded[digest]
                     return self.keep(bundle)
         finally:
@@ -315,13 +409,21 @@ class PackageStore:
         return bundle
 
     def prepare(self, content: bytes) -> Package:
-        directory = Path(tempfile.mkdtemp(dir=self.cache.name))
+        prefix = "tmp-" if self._persistent_cache else ""
+        directory = Path(tempfile.mkdtemp(prefix=prefix, dir=str(self._cache_root)))
         try:
             bundle = unpack(content, directory)
             precompress(bundle)
+            if self._persistent_cache:
+                target = self._persistent_cache / f"v-{bundle.digest}"
+                if target.exists():
+                    shutil.rmtree(directory, ignore_errors=True)
+                    return Package(target, bundle.digest)
+                directory.rename(target)
+                return Package(target, bundle.digest)
             return bundle
         except (ValueError, OSError, tarfile.TarError, KeyError, TypeError):
-            shutil.rmtree(directory)
+            shutil.rmtree(directory, ignore_errors=True)
             raise
 
     def warm(self) -> None:
@@ -357,6 +459,18 @@ class PackageStore:
             raise
         if hashlib.sha256(raw).hexdigest() == digest:
             return raw
+        gh_meta = _parse_github_manifest(raw, digest)
+        if gh_meta is not None:
+            try:
+                content = github_releases.download_release_asset(
+                    gh_meta["repo"], gh_meta["asset_id"],
+                    expected_size=gh_meta["size"], max_bytes=MAX_UPLOAD,
+                )
+            except github_releases.MissingAssetError:
+                return None
+            if hashlib.sha256(content).hexdigest() != digest:
+                raise ValueError("GitHub release package digest mismatch")
+            return content
         meta = _parse_chunk_manifest(raw, digest)
         if meta is None:
             raise ValueError("Stored game package is damaged")
@@ -422,6 +536,78 @@ class PackageStore:
                 result["chunked"] = True
                 result["parts"] = store_info["parts"]
             return result
+
+    def _fetch_github_bundle(self, repo: str, tag: str, *, sha256: str, asset_name: str | None = None):
+        if not DIGEST.fullmatch(sha256 or ""):
+            raise ValueError("Invalid expected sha256 digest")
+        asset = github_releases.resolve_release_asset(repo, tag=tag, asset_name=asset_name, max_bytes=MAX_UPLOAD)
+        content = github_releases.download_release_asset(
+            asset.repo, asset.asset_id, expected_size=asset.size, max_bytes=MAX_UPLOAD,
+        )
+        actual = hashlib.sha256(content).hexdigest()
+        if actual != sha256:
+            raise ValueError(f"GitHub release asset has sha256 {actual}, not {sha256}")
+        return asset, content
+
+    def check_github(self, repo: str, tag: str, *, sha256: str, asset_name: str | None = None) -> dict:
+        """Fetch and validate a GitHub Release archive without storing or activating it."""
+        asset, content = self._fetch_github_bundle(repo, tag, sha256=sha256, asset_name=asset_name)
+        info = self.check(content)
+        return {
+            **info,
+            "source": "github",
+            "repo": asset.repo,
+            "tag": asset.tag,
+            "asset_id": asset.asset_id,
+            "asset_name": asset.asset_name,
+            "size": asset.size,
+        }
+
+    def publish_github(self, repo: str, tag: str, user_id: str, *, sha256: str, asset_name: str | None = None) -> dict:
+        """Validate a GitHub Release archive, store only a tiny pointer in Storage, and activate it."""
+        asset, content = self._fetch_github_bundle(repo, tag, sha256=sha256, asset_name=asset_name)
+        with self.lock:
+            digest = hashlib.sha256(content).hexdigest()
+            bundle = self.loaded.get(digest) or self.prepare(content)
+            existing = self.client.table("arcade_package_versions").select("digest") \
+                .eq("digest", digest).limit(1).execute().data
+            pointer = _encode_github_manifest(
+                digest, asset.size, repo=asset.repo, asset_id=asset.asset_id,
+                tag=asset.tag, asset_name=asset.asset_name,
+            )
+            # Always store/refresh the tiny (~250 B) pointer so Storage holds zero binary bytes.
+            self.client.storage.from_(BUCKET).upload(digest + ".tar.gz", pointer, file_options={
+                "content-type": "application/gzip", "upsert": "true",
+            })
+            if not existing:
+                now = datetime.now(timezone.utc).isoformat()
+                self.client.table("arcade_package_versions").upsert({
+                    "digest": digest, "games": summary(bundle), "size": asset.size,
+                    "manifest_version": int(bundle.manifest.get("version", 2)),
+                    "published_by": user_id, "published_at": now,
+                }, on_conflict="digest", ignore_duplicates=True).execute()
+            self.client.table("arcade_package").upsert({
+                "singleton": True, "digest": digest, "installed_by": user_id,
+                "installed_at": datetime.now(timezone.utc).isoformat(),
+            }).execute()
+            self.keep(bundle)
+            self.active, self.checked_at = digest, time.monotonic()
+            try:
+                self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, sweep_uploads=True)
+            except Exception:
+                logger.warning("Best-effort arcade storage prune after github publish failed", exc_info=True)
+            return {
+                "version": digest,
+                "games": summary(bundle),
+                "created": not existing,
+                "source": "github",
+                "repo": asset.repo,
+                "tag": asset.tag,
+                "asset_id": asset.asset_id,
+                "asset_name": asset.asset_name,
+                "size": asset.size,
+                "pointer_bytes": len(pointer),
+            }
 
     def _protected_recipe_digests(self) -> set[str]:
         now_s = int(time.time())
@@ -561,10 +747,13 @@ class PackageStore:
         with self.lock:
             bundle = self.loaded.get(digest)
         if bundle is None:
-            bundle = self.prepare(content)
-            shutil.rmtree(bundle.root, ignore_errors=True)
+            with tempfile.TemporaryDirectory(prefix="cozy-arcade-check-") as scratch:
+                bundle = unpack(content, Path(scratch))
+                games = summary(bundle)
+        else:
+            games = summary(bundle)
         existing = self.client.table("arcade_package_versions").select("digest")             .eq("digest", digest).limit(1).execute().data
-        return {"version": digest, "games": summary(bundle), "created": not existing,
+        return {"version": digest, "games": games, "created": not existing,
                 "active": digest == self.active_digest()}
 
     def versions(self) -> list[dict]:

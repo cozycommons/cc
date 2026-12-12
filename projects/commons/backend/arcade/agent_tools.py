@@ -11,6 +11,7 @@ import tarfile
 from typing import Annotated
 from uuid import uuid4
 
+import httpx
 from fastapi import HTTPException
 from fastmcp.exceptions import ToolError
 from pydantic import Field, StringConstraints
@@ -18,10 +19,14 @@ from starlette.concurrency import run_in_threadpool
 
 from cc_mcp.server import EDIT_SCOPE, READ_SCOPE, ToolProvider
 from commons_roles import user_role
+from . import github_releases
 from .package_store import MAX_UPLOAD, MAX_UPLOAD_PARTS, SINGLE_OBJECT_LIMIT, UPLOAD_LIFETIME, shared_store
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 UploadId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+GitHubRepo = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
+GitHubTag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._/@+-]{1,128}$")]
+GitHubAsset = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,200}$")]
 ADMIN_ONLY = "Only a verified Commons admin can publish Arcade packages."
 
 
@@ -111,6 +116,28 @@ def prune(client, user, keep_recent: int = 2, dry_run: bool = True):
     return result
 
 
+def publish_github(client, user, tag: str, sha256: str, asset_name: str | None = None,
+                   repo: str = "cozycommons/arcade-games", dry_run: bool = True):
+    require_admin(client, user)
+    store = store_for(client)
+    try:
+        if dry_run:
+            return {
+                "dry_run": True,
+                **store.check_github(repo, tag, sha256=sha256, asset_name=asset_name),
+                "next_step": "Call arcade_publish_github again with dry_run false to activate this GitHub release.",
+            }
+        published = store.publish_github(repo, tag, str(user.id), sha256=sha256, asset_name=asset_name)
+    except github_releases.MissingAssetError as error:
+        raise ToolError(f"{error} Nothing was published; the active version is unchanged.") from None
+    except httpx.HTTPError as error:
+        raise ToolError(f"GitHub release fetch failed ({type(error).__name__}). Nothing was published.") from None
+    except (ValueError, tarfile.TarError, KeyError, TypeError) as error:
+        detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
+        raise ToolError(f"{detail}. Nothing was published; the active version is unchanged.") from None
+    return {"dry_run": False, "active": True, **published}
+
+
 def activate(client, user, digest, dry_run):
     require_admin(client, user)
     store = store_for(client)
@@ -169,10 +196,22 @@ def register_tools(mcp, context):
         """
         return await invoke(EDIT_SCOPE, prune, keep_recent, dry_run)
 
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True})
+    async def arcade_publish_github(tag: GitHubTag, sha256: Digest,
+                                    asset_name: GitHubAsset | None = None,
+                                    repo: GitHubRepo = "cozycommons/arcade-games",
+                                    dry_run: Annotated[bool, Field(strict=True)] = True) -> dict:
+        """Validate and activate an Arcade package directly from a GitHub Release (zero binary bytes in Supabase).
+
+        Fetches the release asset on demand, verifies its exact sha256 and archive layout, and
+        stores only a ~250-byte pointer in Storage so future restarts re-fetch from GitHub.
+        """
+        return await invoke(EDIT_SCOPE, publish_github, tag, sha256, asset_name, repo, dry_run)
+
 
 provider = ToolProvider(
     "arcade", register_tools,
     {"arcade_versions": "read", "arcade_begin_upload": "edit", "arcade_publish": "edit",
-     "arcade_activate": "edit", "arcade_prune": "edit"},
+     "arcade_activate": "edit", "arcade_prune": "edit", "arcade_publish_github": "edit"},
     title="Cozy Arcade", description="Publish, roll back, and prune Arcade game packages (verified admins only).",
     url="https://cozycommons.dev/arcade", status=status)
