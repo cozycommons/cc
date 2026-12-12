@@ -582,3 +582,32 @@ it('renders package-provided game thumbnails and falls back to vector art on err
  fireEvent.error(imgs[0]);
  await waitFor(() => expect(container.querySelectorAll('img.arcade-mode-thumb').length).toBe(imgs.length - 1));
 });
+
+it('separates Classic Games into their own shelf distinct from Rstris Friends modes', async () => {
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [
+   {id: 'sprint', title: 'Sprint'},
+   {id: 'marathon', title: 'Marathon'},
+   {id: 'battle', title: 'Battle'},
+   {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash', group: 'Classic Games'},
+   {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', coop: true, group: 'Classic Games'},
+   {id: 'strike-force-heroes-2', title: 'Strike Force Heroes 2', kind: 'flash', group: 'Classic Games'},
+  ],
+ };
+ const {container} = renderArcade('/arcade');
+ await screen.findByRole('heading', {name: 'Classic Games'});
+ const classicShelf = container.querySelector('.portal-shelf-classic');
+ const rstrisShelf = container.querySelector('.portal-shelf-rstris');
+ expect(classicShelf).not.toBeNull();
+ expect(rstrisShelf).not.toBeNull();
+ expect(classicShelf.textContent).toContain('Armor Mayhem');
+ expect(classicShelf.textContent).toContain('Boxhead 2Play Rooms');
+ expect(classicShelf.textContent).toContain('Strike Force Heroes 2');
+ expect(classicShelf.textContent).not.toContain('Marathon');
+ expect(rstrisShelf.textContent).toContain('Rstris Friends');
+ expect(rstrisShelf.textContent).toContain('Sprint');
+ expect(rstrisShelf.textContent).toContain('Battle');
+ expect(rstrisShelf.textContent).not.toContain('Armor Mayhem');
+});

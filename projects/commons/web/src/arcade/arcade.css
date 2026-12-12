@@ -297,6 +297,8 @@
 .portal-keys{display:grid;grid-template-columns:1fr auto;gap:3px 8px;margin:0}
 .portal-keys dd{margin:0;font-weight:700}
 .portal-shelf{margin-top:18px;border:1px solid #a4bdcc;border-radius:5px;background:#fbfdfe}
+.portal-classic-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;padding:12px;margin:0;list-style:none}
+.portal-shelf-classic .portal-tile .arcade-mode-art{width:160px;height:100px}
 .portal-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));column-gap:14px;row-gap:12px;padding:8px 10px 11px}
 .portal-group h3{margin:0 0 8px;padding:3px 0;text-align:center;border-bottom:1px solid #d1e1ea;
   color:#243f58;font:800 1.12rem/1.2 "Trebuchet MS",Verdana,sans-serif}
