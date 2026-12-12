@@ -30,18 +30,24 @@ account at `workout.cozycommons.dev`.
 Publishing an Arcade package takes three steps, because the archive (about 30 MB)
 does not fit in a tool argument:
 
-1. `arcade_begin_upload` returns `upload_id` and a signed `upload_url`. PUT the
-   package `.tar.gz` there with `Content-Type: application/gzip` within two hours,
-   for example `curl -sf -X PUT -H 'Content-Type: application/gzip' --data-binary @package.tar.gz "$URL"`.
-2. `arcade_publish(upload_id, sha256)` validates it exactly as the admin upload
-   control does and reports the version digest, its games, and whether it is new.
-   Nothing is stored or activated.
-3. After the user confirms, `arcade_publish(..., dry_run=false)` stores it and
+1. `arcade_begin_upload(parts=1)` returns `upload_id` and a signed `upload_url`
+   (or `parts` URLs when `parts > 1` for archives larger than 36 MB, sliced into
+   `<=24 MB` chunks). PUT the package `.tar.gz` (or each ordered slice) there
+   with `Content-Type: application/gzip` within two hours, for example
+   `curl -sf -X PUT -H 'Content-Type: application/gzip' --data-binary @package.tar.gz "$URL"`.
+2. `arcade_publish(upload_id, sha256, dry_run=true, parts=1)` validates it
+   exactly as the admin upload control does and reports the version digest, its
+   games, and whether it is new. Nothing is stored or activated.
+3. After the user confirms, `arcade_publish(..., dry_run=false, parts=1)` stores
+   it (automatically chunking archives >36 MB into content-addressed parts) and
    makes it the version new launches get. Running games keep their version.
 
 `arcade_versions` lists published versions and the active one;
 `arcade_activate(digest)` previews, and with `dry_run=false` performs, a
-rollback. Build the archive with `scripts/arcade-publish.py DIR --dry-run`'s
+rollback; `arcade_prune(keep_recent=2, dry_run=true)` previews, and with
+`dry_run=false` deletes, stale Storage blobs and unreferenced chunks while
+preserving the active version, standalone Practice, live recipes, and recent
+rollbacks. Build the archive with `scripts/arcade-publish.py DIR --dry-run`'s
 deterministic packing (the same files always give the same digest).
 
 ## Beli

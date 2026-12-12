@@ -215,11 +215,13 @@ FIXTURES = {
     'arcade': Fixture(
         args=lambda db: {'arcade_versions': {}, 'arcade_begin_upload': {},
                          'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
-                         'arcade_activate': {'digest': 'd' * 64}},
+                         'arcade_activate': {'digest': 'd' * 64},
+                         'arcade_prune': {}},
         foreign=arcade_foreign, foreign_error='No uploaded archive',
         no_resource={'arcade_versions': 'one shared catalog, readable only by verified admins',
                      'arcade_begin_upload': 'creates an upload under the caller’s own prefix',
-                     'arcade_activate': 'versions are shared; only verified admins may switch them'}),
+                     'arcade_activate': 'versions are shared; only verified admins may switch them',
+                     'arcade_prune': 'prunes shared storage blobs; only verified admins may prune them'}),
     'trips': Fixture(
         args=lambda db: {'get_trip_overview': {'trip_id': db.row['id']}, 'add_expense': expense_args(db),
                          'record_repayment': repayment_args(db)},

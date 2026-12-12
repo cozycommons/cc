@@ -9,6 +9,7 @@ activating a new one never changes a game already running.
 import gzip
 import hashlib
 import io
+import json
 import logging
 import re
 import shutil
@@ -20,11 +21,18 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from . import practice
 from .controls import GAME_ID
 from .package import Package
 
 BUCKET = "arcade-packages"
 MAX_UPLOAD = 100 * 1024 * 1024
+SINGLE_OBJECT_LIMIT = 36 * 1024 * 1024
+CHUNK_SIZE = 24 * 1024 * 1024
+MAX_UPLOAD_PARTS = 8
+PARTS_PREFIX = "parts"
+CHUNK_FORMAT = "cozy-chunked-v1"
+AUTO_PRUNE_KEEP = 3
 MAX_UNPACKED = 260 * 1024 * 1024
 FRAME_RATES = {0, 60, 100, 144, 240}
 GAME_KINDS = {"rstris", "flash", "wasm"}
@@ -51,6 +59,71 @@ def precompress(bundle: Package) -> None:
             with path.open("rb") as source, gzip.GzipFile(path.with_name(path.name + ".gz"), "wb",
                                                          compresslevel=6, mtime=0) as target:
                 shutil.copyfileobj(source, target)
+
+
+def _encode_chunk_manifest(digest: str, size: int, parts: list[dict]) -> bytes:
+    payload = json.dumps(
+        {"format": CHUNK_FORMAT, "digest": digest, "size": size, "parts": parts},
+        sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return gzip.compress(payload, compresslevel=6, mtime=0)
+
+
+def _parse_chunk_manifest(raw: bytes, expected_digest: str) -> dict | None:
+    if len(raw) > 64 * 1024:
+        return None
+    try:
+        doc = json.loads(gzip.decompress(raw).decode("utf-8"))
+    except (OSError, EOFError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(doc, dict) or doc.get("format") != CHUNK_FORMAT:
+        return None
+    if doc.get("digest") != expected_digest:
+        return None
+    parts = doc.get("parts")
+    if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_UPLOAD_PARTS:
+        return None
+    total = 0
+    for part in parts:
+        if not isinstance(part, dict):
+            return None
+        sha = part.get("sha256")
+        size = part.get("size")
+        if not isinstance(sha, str) or not DIGEST.fullmatch(sha):
+            return None
+        if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= SINGLE_OBJECT_LIMIT:
+            return None
+        total += size
+    if total > MAX_UPLOAD or doc.get("size") != total:
+        return None
+    return doc
+
+
+def _is_missing_blob_error(exc: Exception) -> bool:
+    if isinstance(exc, KeyError):
+        return True
+    if isinstance(exc, OSError):
+        return False
+    status = getattr(exc, "status_code", None) or getattr(exc, "statusCode", None)
+    if str(status) == "404":
+        return True
+    text = str(exc).lower()
+    return "not found" in text or "not_found" in text or "404" in text
+
+
+def _list_bucket(bucket, prefix: str = "") -> list[dict]:
+    try:
+        rows = bucket.list(prefix, {"limit": 1000})
+    except TypeError:
+        rows = bucket.list(prefix)
+    return rows or []
+
+
+def _entry_size(row: dict) -> int:
+    meta = row.get("metadata")
+    if isinstance(meta, dict) and isinstance(meta.get("size"), int):
+        return meta["size"]
+    return 0
 
 
 def check_games(bundle: Package) -> None:
@@ -213,9 +286,9 @@ class PackageStore:
                     .eq("digest", digest).limit(1).execute().data
                 if not known:
                     return None
-                content = self.client.storage.from_(BUCKET).download(digest + ".tar.gz")
-                if hashlib.sha256(content).hexdigest() != digest:
-                    raise ValueError("Stored game package is damaged")
+                content = self._download_archive(digest)
+                if content is None:
+                    return None
                 bundle = self.prepare(content)
                 with self.lock:
                     if digest in self.loaded:
@@ -258,6 +331,60 @@ class PackageStore:
         except Exception:  # Startup must not fail on Storage; the first launch retries.
             logger.exception("Arcade package warm-up failed")
 
+    def _store_archive(self, digest: str, content: bytes) -> dict:
+        bucket = self.client.storage.from_(BUCKET)
+        opts = {"content-type": "application/gzip", "upsert": "true"}
+        if len(content) <= SINGLE_OBJECT_LIMIT:
+            bucket.upload(digest + ".tar.gz", content, file_options=opts)
+            return {"chunked": False, "parts": 1}
+        parts: list[dict] = []
+        for offset in range(0, len(content), CHUNK_SIZE):
+            chunk = content[offset:offset + CHUNK_SIZE]
+            part_sha = hashlib.sha256(chunk).hexdigest()
+            bucket.upload(f"{PARTS_PREFIX}/{part_sha}.tar.gz", chunk, file_options=opts)
+            parts.append({"sha256": part_sha, "size": len(chunk)})
+        manifest_bytes = _encode_chunk_manifest(digest, len(content), parts)
+        bucket.upload(digest + ".tar.gz", manifest_bytes, file_options=opts)
+        return {"chunked": True, "parts": len(parts)}
+
+    def _download_archive(self, digest: str) -> bytes | None:
+        bucket = self.client.storage.from_(BUCKET)
+        try:
+            raw = bucket.download(digest + ".tar.gz")
+        except Exception as exc:
+            if _is_missing_blob_error(exc):
+                return None
+            raise
+        if hashlib.sha256(raw).hexdigest() == digest:
+            return raw
+        meta = _parse_chunk_manifest(raw, digest)
+        if meta is None:
+            raise ValueError("Stored game package is damaged")
+        assembled = bytearray()
+        for part in meta["parts"]:
+            try:
+                chunk = bucket.download(f"{PARTS_PREFIX}/{part['sha256']}.tar.gz")
+            except Exception as exc:
+                if _is_missing_blob_error(exc):
+                    return None
+                raise
+            if len(chunk) != part["size"] or hashlib.sha256(chunk).hexdigest() != part["sha256"]:
+                raise ValueError("Stored game package part is damaged")
+            assembled.extend(chunk)
+            if len(assembled) > MAX_UPLOAD:
+                raise ValueError("Stored game package exceeds size limit")
+        content = bytes(assembled)
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError("Stored game package is damaged")
+        return content
+
+    def _blob_exists(self, digest: str) -> bool:
+        try:
+            names = {row.get("name") for row in _list_bucket(self.client.storage.from_(BUCKET), "")}
+        except Exception:
+            return False
+        return f"{digest}.tar.gz" in names
+
     def publish(self, content: bytes, user_id: str) -> dict:
         """Validate, store, record and activate one package archive.
 
@@ -269,10 +396,10 @@ class PackageStore:
             bundle = self.loaded.get(digest) or self.prepare(content)
             existing = self.client.table("arcade_package_versions").select("digest") \
                 .eq("digest", digest).limit(1).execute().data
+            store_info = {"chunked": len(content) > SINGLE_OBJECT_LIMIT, "parts": 1}
+            if not existing or not self._blob_exists(digest):
+                store_info = self._store_archive(digest, content)
             if not existing:
-                self.client.storage.from_(BUCKET).upload(digest + ".tar.gz", content, file_options={
-                    "content-type": "application/gzip", "upsert": "true",
-                })
                 now = datetime.now(timezone.utc).isoformat()
                 self.client.table("arcade_package_versions").upsert({
                     "digest": digest, "games": summary(bundle), "size": len(content),
@@ -286,7 +413,147 @@ class PackageStore:
             }).execute()
             self.keep(bundle)
             self.active, self.checked_at = digest, time.monotonic()
-            return {"version": digest, "games": summary(bundle), "created": not existing}
+            try:
+                self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, sweep_uploads=True)
+            except Exception:
+                logger.warning("Best-effort arcade storage prune after publish failed", exc_info=True)
+            result = {"version": digest, "games": summary(bundle), "created": not existing}
+            if store_info.get("chunked"):
+                result["chunked"] = True
+                result["parts"] = store_info["parts"]
+            return result
+
+    def _protected_recipe_digests(self) -> set[str]:
+        now_s = int(time.time())
+        digests: set[str] = set()
+        try:
+            rows = self.client.table("arcade_recipes").select("package_digest,channel,expires_at") \
+                .execute().data or []
+        except Exception:
+            return digests
+        for row in rows:
+            digest = row.get("package_digest")
+            if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+                continue
+            expires_at = row.get("expires_at")
+            if row.get("channel") == "stable" or expires_at is None or int(expires_at) > now_s:
+                digests.add(digest)
+        return digests
+
+    def prune(self, *, keep_recent: int = 2, dry_run: bool = True, sweep_uploads: bool = True) -> dict:
+        """Delete stale archive blobs and unreferenced chunks from Storage.
+
+        Always preserves the active version, the standalone Practice version,
+        any digest pinned by a live recipe, and up to `keep_recent` newest
+        stored versions for rollback. Immutable version rows remain in SQL.
+        """
+        if not isinstance(keep_recent, int) or isinstance(keep_recent, bool) or not 0 <= keep_recent <= 20:
+            raise ValueError("keep_recent must be an integer between 0 and 20")
+        bucket = self.client.storage.from_(BUCKET)
+        root_rows = _list_bucket(bucket, "")
+        stored_digests: dict[str, int] = {}
+        for row in root_rows:
+            name = row.get("name") or ""
+            if name.endswith(".tar.gz") and DIGEST.fullmatch(name[:-7]):
+                stored_digests[name[:-7]] = _entry_size(row)
+
+        protected: set[str] = {practice.STANDALONE_VERSION}
+        active = self.active_digest()
+        if active:
+            protected.add(active)
+        protected |= self._protected_recipe_digests()
+
+        recent_rows = self.client.table("arcade_package_versions").select("digest,published_at") \
+            .order("published_at", desc=True).limit(100).execute().data or []
+        kept_recent = 0
+        for row in recent_rows:
+            if kept_recent >= keep_recent:
+                break
+            d = row.get("digest")
+            if d in stored_digests:
+                protected.add(d)
+                kept_recent += 1
+
+        kept_digests = sorted(d for d in stored_digests if d in protected)
+        delete_digests = sorted(d for d in stored_digests if d not in protected)
+
+        part_rows = _list_bucket(bucket, PARTS_PREFIX)
+        stored_parts: dict[str, int] = {}
+        for row in part_rows:
+            name = row.get("name") or ""
+            if name.endswith(".tar.gz") and DIGEST.fullmatch(name[:-7]):
+                stored_parts[name[:-7]] = _entry_size(row)
+
+        referenced_parts: set[str] = set()
+        parts_safe = True
+        if stored_parts:
+            for d in kept_digests:
+                size = stored_digests[d]
+                if size and size > 64 * 1024:
+                    continue
+                try:
+                    raw = bucket.download(d + ".tar.gz")
+                except Exception:
+                    parts_safe = False
+                    break
+                meta = _parse_chunk_manifest(raw, d)
+                if meta:
+                    for part in meta["parts"]:
+                        referenced_parts.add(part["sha256"])
+
+        delete_parts = sorted(sha for sha in stored_parts if sha not in referenced_parts) if parts_safe else []
+
+        delete_uploads: list[str] = []
+        upload_bytes = 0
+        if sweep_uploads:
+            cutoff = time.time() - UPLOAD_LIFETIME
+            for user_row in _list_bucket(bucket, UPLOADS):
+                user_name = user_row.get("name") or ""
+                if not user_name or "/" in user_name:
+                    continue
+                prefix = f"{UPLOADS}/{user_name}"
+                for obj in _list_bucket(bucket, prefix):
+                    obj_name = obj.get("name") or ""
+                    created = obj.get("created_at")
+                    if obj_name and created:
+                        try:
+                            ts = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+                        except ValueError:
+                            continue
+                        if ts < cutoff:
+                            delete_uploads.append(f"{prefix}/{obj_name}")
+                            upload_bytes += _entry_size(obj)
+
+        reclaimed_bytes = (
+            sum(stored_digests[d] for d in delete_digests)
+            + sum(stored_parts[p] for p in delete_parts)
+            + upload_bytes
+        )
+        keys = (
+            [f"{d}.tar.gz" for d in delete_digests]
+            + [f"{PARTS_PREFIX}/{p}.tar.gz" for p in delete_parts]
+            + delete_uploads
+        )
+        if not dry_run and keys:
+            for i in range(0, len(keys), 100):
+                bucket.remove(keys[i:i + 100])
+            with self.lock:
+                for d in delete_digests:
+                    if d in self.loaded and d != self.active:
+                        old = self.loaded.pop(d)
+                        self.retired.append(old.root)
+                        while len(self.retired) > CACHED_VERSIONS:
+                            shutil.rmtree(self.retired.pop(0), ignore_errors=True)
+
+        return {
+            "dry_run": dry_run,
+            "keep_recent": keep_recent,
+            "kept_versions": kept_digests,
+            "pruned_versions": delete_digests,
+            "pruned_parts": delete_parts,
+            "pruned_uploads": len(delete_uploads),
+            "reclaimed_bytes": reclaimed_bytes,
+        }
 
     def check(self, content: bytes) -> dict:
         """Validate an archive exactly as publishing would, without storing or activating it."""
@@ -318,26 +585,52 @@ class PackageStore:
             self.active, self.checked_at = digest, time.monotonic()
         return {"version": digest, "games": summary(bundle)}
 
-    def begin_upload(self, user_id: str, upload_id: str) -> str:
-        """A signed URL that accepts one archive PUT for this publisher; sweeps their stale uploads."""
+    def begin_upload(self, user_id: str, upload_id: str, parts: int = 1) -> str | list[str]:
+        """Signed URL(s) for one archive PUT (or multi-part chunked PUTs); sweeps stale uploads."""
+        if not isinstance(parts, int) or isinstance(parts, bool) or not 1 <= parts <= MAX_UPLOAD_PARTS:
+            raise ValueError(f"parts must be between 1 and {MAX_UPLOAD_PARTS}")
         bucket = self.client.storage.from_(BUCKET)
         prefix = f"{UPLOADS}/{user_id}"
         cutoff = time.time() - UPLOAD_LIFETIME
-        stale = [f"{prefix}/{row['name']}" for row in bucket.list(prefix) or []
+        stale = [f"{prefix}/{row['name']}" for row in _list_bucket(bucket, prefix)
                  if row.get("created_at") and datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
                  .timestamp() < cutoff]
         if stale:
             bucket.remove(stale)
-        return bucket.create_signed_upload_url(f"{prefix}/{upload_id}.tar.gz")["signed_url"]
+        if parts == 1:
+            return bucket.create_signed_upload_url(f"{prefix}/{upload_id}.tar.gz")["signed_url"]
+        return [bucket.create_signed_upload_url(f"{prefix}/{upload_id}.part{i:03d}.tar.gz")["signed_url"]
+                for i in range(parts)]
 
-    def staged(self, user_id: str, upload_id: str) -> bytes | None:
+    def staged(self, user_id: str, upload_id: str, parts: int = 1) -> bytes | None:
         if not UPLOAD_ID.fullmatch(upload_id or ""):
             return None
-        try:
-            return self.client.storage.from_(BUCKET).download(f"{UPLOADS}/{user_id}/{upload_id}.tar.gz")
-        except Exception:  # Missing, expired or never uploaded: the caller names the fix.
+        if not isinstance(parts, int) or isinstance(parts, bool) or not 1 <= parts <= MAX_UPLOAD_PARTS:
             return None
+        bucket = self.client.storage.from_(BUCKET)
+        if parts == 1:
+            try:
+                return bucket.download(f"{UPLOADS}/{user_id}/{upload_id}.tar.gz")
+            except Exception:  # Missing, expired or never uploaded: the caller names the fix.
+                return None
+        assembled = bytearray()
+        for i in range(parts):
+            try:
+                chunk = bucket.download(f"{UPLOADS}/{user_id}/{upload_id}.part{i:03d}.tar.gz")
+            except Exception:
+                return None
+            assembled.extend(chunk)
+            if len(assembled) > MAX_UPLOAD:
+                return bytes(assembled)
+        return bytes(assembled)
 
-    def discard(self, user_id: str, upload_id: str) -> None:
-        if UPLOAD_ID.fullmatch(upload_id or ""):
-            self.client.storage.from_(BUCKET).remove([f"{UPLOADS}/{user_id}/{upload_id}.tar.gz"])
+    def discard(self, user_id: str, upload_id: str, parts: int = 1) -> None:
+        if not UPLOAD_ID.fullmatch(upload_id or ""):
+            return
+        if parts == 1:
+            keys = [f"{UPLOADS}/{user_id}/{upload_id}.tar.gz"]
+        elif 1 < parts <= MAX_UPLOAD_PARTS:
+            keys = [f"{UPLOADS}/{user_id}/{upload_id}.part{i:03d}.tar.gz" for i in range(parts)]
+        else:
+            return
+        self.client.storage.from_(BUCKET).remove(keys)
