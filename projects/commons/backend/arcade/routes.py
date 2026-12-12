@@ -539,3 +539,12 @@ async def install_package(request: Request, user=Depends(require_package_admin))
         detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
         raise HTTPException(400, detail) from None
     return {"installed": True, **published}
+
+
+@router.post("/package/prune")
+async def prune_packages(keep_recent: int = 2, dry_run: bool = True, request: Request = None,
+                         user=Depends(require_package_admin)):
+    try:
+        return await run_in_threadpool(package_store(request).prune, keep_recent=keep_recent, dry_run=dry_run)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None

@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from cc_mcp.server import EDIT_SCOPE, READ_SCOPE, ToolProvider
 from commons_roles import user_role
-from .package_store import MAX_UPLOAD, UPLOAD_LIFETIME, shared_store
+from .package_store import MAX_UPLOAD, MAX_UPLOAD_PARTS, SINGLE_OBJECT_LIMIT, UPLOAD_LIFETIME, shared_store
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 UploadId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
@@ -54,26 +54,36 @@ def versions(client, user):
     return {"active": store.active_digest(), "versions": store.versions()}
 
 
-def begin_upload(client, user):
+def begin_upload(client, user, parts: int = 1):
     require_admin(client, user)
     upload_id = uuid4().hex
-    url = store_for(client).begin_upload(str(user.id), upload_id)
-    return {"upload_id": upload_id, "upload_url": url, "method": "PUT",
-            "headers": {"Content-Type": "application/gzip"}, "max_bytes": MAX_UPLOAD,
-            "expires_in_seconds": UPLOAD_LIFETIME - 60 * 60,
-            "next_step": "PUT the .tar.gz to upload_url, then call arcade_publish with its sha256 and dry_run true."}
+    try:
+        urls = store_for(client).begin_upload(str(user.id), upload_id, parts=parts)
+    except ValueError as error:
+        raise ToolError(str(error)) from None
+    base = {
+        "upload_id": upload_id, "method": "PUT",
+        "headers": {"Content-Type": "application/gzip"},
+        "max_bytes": MAX_UPLOAD, "max_part_bytes": SINGLE_OBJECT_LIMIT,
+        "expires_in_seconds": UPLOAD_LIFETIME - 60 * 60,
+    }
+    if parts == 1:
+        return {**base, "upload_url": urls,
+                "next_step": "PUT the .tar.gz to upload_url, then call arcade_publish with its sha256 and dry_run true."}
+    return {**base, "parts": [{"part": idx, "upload_url": url} for idx, url in enumerate(urls)],
+            "next_step": f"PUT each ordered <=36 MB slice to its upload_url, then call arcade_publish with parts={parts}, the full archive sha256, and dry_run true."}
 
 
-def publish(client, user, upload_id, sha256, dry_run):
+def publish(client, user, upload_id, sha256, dry_run, parts: int = 1):
     require_admin(client, user)
     store = store_for(client)
-    content = store.staged(str(user.id), upload_id)
+    content = store.staged(str(user.id), upload_id, parts=parts)
     if content is None:
         raise ToolError(f"No uploaded archive for upload {upload_id}. Call arcade_begin_upload and PUT the archive "
                         "to its URL first; an upload is yours alone and expires after two hours.")
     if len(content) > MAX_UPLOAD:
-        store.discard(str(user.id), upload_id)
-        raise ToolError("The archive exceeds 40 MB; nothing was published.")
+        store.discard(str(user.id), upload_id, parts=parts)
+        raise ToolError(f"The archive exceeds {MAX_UPLOAD // (1024 * 1024)} MB; nothing was published.")
     actual = hashlib.sha256(content).hexdigest()
     if actual != sha256:
         raise ToolError(f"The uploaded archive has sha256 {actual}, not {sha256}. Upload it again or pass its digest.")
@@ -83,11 +93,22 @@ def publish(client, user, upload_id, sha256, dry_run):
                     "next_step": "Call arcade_publish again with dry_run false to store and activate it."}
         published = store.publish(content, str(user.id))
     except (ValueError, tarfile.TarError, KeyError, TypeError) as error:
-        store.discard(str(user.id), upload_id)
+        store.discard(str(user.id), upload_id, parts=parts)
         detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
         raise ToolError(f"{detail}. Nothing was published; the active version is unchanged.") from None
-    store.discard(str(user.id), upload_id)
+    store.discard(str(user.id), upload_id, parts=parts)
     return {"dry_run": False, "active": True, **published}
+
+
+def prune(client, user, keep_recent: int = 2, dry_run: bool = True):
+    require_admin(client, user)
+    try:
+        result = store_for(client).prune(keep_recent=keep_recent, dry_run=dry_run)
+    except ValueError as error:
+        raise ToolError(str(error)) from None
+    if dry_run:
+        result["next_step"] = "Call arcade_prune with dry_run false to delete these unreferenced storage blobs."
+    return result
 
 
 def activate(client, user, digest, dry_run):
@@ -117,28 +138,41 @@ def register_tools(mcp, context):
         return await invoke(READ_SCOPE, versions)
 
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
-    async def arcade_begin_upload() -> dict:
-        """Get a signed URL for one PUT of a package .tar.gz (at most 40 MB). Uploading changes nothing playable."""
-        return await invoke(EDIT_SCOPE, begin_upload)
+    async def arcade_begin_upload(parts: Annotated[int, Field(ge=1, le=MAX_UPLOAD_PARTS)] = 1) -> dict:
+        """Get signed URL(s) for one PUT (or multi-part <=36 MB slices) of a package .tar.gz (up to 100 MB total)."""
+        return await invoke(EDIT_SCOPE, begin_upload, parts)
 
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
     async def arcade_publish(upload_id: UploadId, sha256: Digest,
-                             dry_run: Annotated[bool, Field(strict=True)] = True) -> dict:
+                             dry_run: Annotated[bool, Field(strict=True)] = True,
+                             parts: Annotated[int, Field(ge=1, le=MAX_UPLOAD_PARTS)] = 1) -> dict:
         """Validate an uploaded package (dry run), or store it and make it the active version.
 
+        Pass `parts` matching `arcade_begin_upload` for multi-part uploads.
         Publishing the same bytes again records no new version and only reactivates them.
         A game already running keeps the version it launched with.
         """
-        return await invoke(EDIT_SCOPE, publish, upload_id, sha256, dry_run)
+        return await invoke(EDIT_SCOPE, publish, upload_id, sha256, dry_run, parts)
 
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
     async def arcade_activate(digest: Digest, dry_run: Annotated[bool, Field(strict=True)] = True) -> dict:
         """Preview or switch the active version to an already published one, for example to roll back."""
         return await invoke(EDIT_SCOPE, activate, digest, dry_run)
 
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
+    async def arcade_prune(keep_recent: Annotated[int, Field(ge=0, le=20)] = 2,
+                           dry_run: Annotated[bool, Field(strict=True)] = True) -> dict:
+        """Preview or delete stale package blobs and unreferenced chunks from Arcade Storage.
+
+        Always preserves the active version, the standalone Practice version, live recipes,
+        and up to `keep_recent` newest stored versions for rollback.
+        """
+        return await invoke(EDIT_SCOPE, prune, keep_recent, dry_run)
+
 
 provider = ToolProvider(
     "arcade", register_tools,
-    {"arcade_versions": "read", "arcade_begin_upload": "edit", "arcade_publish": "edit", "arcade_activate": "edit"},
-    title="Cozy Arcade", description="Publish and roll back Arcade game packages (verified admins only).",
+    {"arcade_versions": "read", "arcade_begin_upload": "edit", "arcade_publish": "edit",
+     "arcade_activate": "edit", "arcade_prune": "edit"},
+    title="Cozy Arcade", description="Publish, roll back, and prune Arcade game packages (verified admins only).",
     url="https://cozycommons.dev/arcade", status=status)

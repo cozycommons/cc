@@ -467,6 +467,7 @@ def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
         assert client.get("/arcade/" + path).status_code == 401
     assert client.post("/arcade/sessions", json={"game": "battle"}).status_code == 401
     assert client.post("/arcade/package", content=b"archive").status_code == 401
+    assert client.post("/arcade/package/prune").status_code == 401
 
     def movie(command, fields="", carried=None):
         token = launch_data["session"] if carried is None else carried
@@ -778,3 +779,36 @@ def test_player_state_sync_endpoint_scopes_to_signed_in_account(tmp_path):
     app.dependency_overrides[pinned] = lambda: other
     assert client.post(f"/arcade/v/{other.digest}/compat/state",
                        json={"op": "get", "sessionId": signed["session"]}).status_code == 409
+
+
+def test_package_prune_route_requires_verified_admin(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from arcade import routes
+    from arcade.package_store import PackageStore
+    from commons_account.routes import current_user
+    from tests.test_arcade_agent_tools import Client as FakeStorageClient
+
+    fake_db = FakeStorageClient()
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/arcade")
+    app.state.mcp_supabase = fake_db
+    app.state.arcade_packages = PackageStore(fake_db)
+
+    role = {"value": "member"}
+    monkeypatch.setattr(routes, "user_role", lambda _db, _uid: role["value"])
+    user = SimpleNamespace(id="u-admin", email_confirmed_at="2026-01-01T00:00:00Z")
+    app.dependency_overrides[current_user] = lambda: user
+
+    client = TestClient(app)
+    assert client.post("/arcade/package/prune").status_code == 403
+
+    role["value"] = "admin"
+    res = client.post("/arcade/package/prune?keep_recent=2&dry_run=true")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["dry_run"] is True and body["keep_recent"] == 2 and body["pruned_versions"] == []
+
+    bad = client.post("/arcade/package/prune?keep_recent=99")
+    assert bad.status_code == 400
