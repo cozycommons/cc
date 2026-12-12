@@ -83,7 +83,7 @@ export function cpuInput(m, f) {
     const gx = edge - f.x;
     out.x = abs(gx) > .4 ? sign(gx) : 0;
     if (f.ground && abs(gx) < 1 && ready) {
-      f.face !== sign(foe.x) && (out.x = sign(foe.x) * .3);
+      if (f.face !== sign(foe.x)) out.x = sign(foe.x) * .3;
       if (dist < range + 1 && foe.y > -1.5) { think(); return act(r() < .5 ? { x: sign(foe.x), attack: true, smash: true } : { y: -1, attack: true }); }
       if (f.ch.ai.proj && abs(dy) < 1.2 && r() < .05) { think(); return act({ special: true }); }
       if (dist < 5 && foe.y > 0 && r() < .02 * lvl) { think(); return act(frames(4, { jump: true, x: sign(foe.x) }), frames(8, { x: sign(foe.x) }), { x: sign(foe.x), attack: true }, frames(14, { x: -sign(foe.x) })); }

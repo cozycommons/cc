@@ -133,7 +133,11 @@ function menuStep(inputs) {
   } else if (s === 'results') {
     const d = Number(any('down')) - Number(any('up'));
     if (d) { g.menuI = (g.menuI + d + RESULT.length) % RESULT.length; sfx.move(); renderResults(); }
-    if (any('ok') || any('start')) { sfx.ok(); g.menuI === 0 ? startFight() : go('select'); }
+    if (any('ok') || any('start')) {
+      sfx.ok();
+      if (g.menuI === 0) startFight();
+      else go('select');
+    }
     else if (any('back')) { sfx.back(); go('select'); }
   } else if (s === 'fight') {
     const i = mi.findIndex(e => e.start || e.esc);

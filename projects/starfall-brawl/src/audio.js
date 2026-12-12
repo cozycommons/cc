@@ -49,7 +49,10 @@ export const sfx = {
   dodge() { noise(.16, .14, 2200, 1.5, 'bandpass', 0, 600); },
   grab() { tone('square', 180, 120, .07, .22); noise(.05, .25, 900, 1); },
   ledge() { tone('triangle', 660, 880, .06, .2); },
-  shoot(kind) { kind === 'orb' ? tone('sawtooth', 160, 420, .3, .2) : tone('square', kind === 'shard' ? 1500 : 880, 300, .12, .14); },
+  shoot(kind) {
+    if (kind === 'orb') tone('sawtooth', 160, 420, .3, .2);
+    else tone('square', kind === 'shard' ? 1500 : 880, 300, .12, .14);
+  },
   charge() { tone('sawtooth', 220, 330, .16, .07); },
   counter() { tone('triangle', 1400, 2200, .22, .35); tone('triangle', 1760, 2600, .22, .2, .05); },
   break() { tone('sawtooth', 1200, 80, .6, .4); noise(.6, .5, 3000, .6, 'highpass'); },

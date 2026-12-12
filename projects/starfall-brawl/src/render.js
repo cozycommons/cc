@@ -8,7 +8,7 @@ const THEMES = {
   forge: { top: '#140606', mid: '#5a1a0c', low: '#ff8a2a', fog: '#6b240f', slab: '#4a4038', under: '#231c18', edge: '#ffb03a', sun: '#ffd0a0', amb: .8 },
 };
 const PCOL = ['#ff4b5c', '#3d9bff'];
-const { abs, min, max, sin, cos, PI, random, hypot } = Math;
+const { min, max, sin, cos, PI, random } = Math;
 
 function tex(draw, size = 128) {
   const c = document.createElement('canvas'); c.width = c.height = size;
@@ -83,7 +83,12 @@ export function createRenderer(canvas) {
     }
   }
 
-  function clear(group) { for (const c of [...group.children]) { group.remove(c); c.traverse?.(o => { o.geometry?.dispose(); }); } }
+  function clear(group) {
+    for (const child of group.children.slice()) {
+      group.remove(child);
+      child.traverse(o => o.geometry?.dispose());
+    }
+  }
 
   function buildStage(st) {
     clear(stageGroup); movers = []; deco = [];
@@ -232,17 +237,20 @@ export function createRenderer(canvas) {
   const smear = new THREE.Color();
   function draw(time, dt, mode = 'fight') {
     if (!match) { renderer.render(scene, camera); return; }
-    const m = match, k = dt * 60;
+    const m = match;
     for (const { g, p } of movers) g.position.x = (p.l + p.r) / 2;
     for (const d of deco) { if (d.spin) d.m.rotation.y += d.spin * dt; if (d.bob) d.m.position.y = d.y + sin(time * .5 + (d.ph || 0)) * d.bob; if (d.drift) { d.m.position.x += d.drift * dt; if (d.m.position.x > 140) d.m.position.x = -140; } }
     bgMat.uniforms.t.value = time;
     bgMat.uniforms.flash.value += ((cam.zoom > .5 ? 1 : 0) - bgMat.uniforms.flash.value) * min(1, dt * 14);
 
-    let l = 1e9, r = -1e9, b = 1e9, t = -1e9, n = 0;
+    let l = 1e9, r = -1e9, b = 1e9, t = -1e9;
     m.fighters.forEach((f, i) => {
       updateRig(rigs[i], f, time, m.freeze > 0 && f.state === 'hitstun' ? 0 : dt);
       const rig = rigs[i], sh = shields[i];
-      if (m.freeze > 0 && f.state === 'hitstun') rig.outer.position.x += (random() - .5) * .22, rig.outer.position.y += (random() - .5) * .12;
+      if (m.freeze > 0 && f.state === 'hitstun') {
+        rig.outer.position.x += (random() - .5) * .22;
+        rig.outer.position.y += (random() - .5) * .12;
+      }
       const shielding = f.state === 'shield' || f.state === 'shieldstun';
       sh.visible = shielding;
       if (shielding) { const s = f.ch.h * (.32 + .34 * f.shieldHp / 50); sh.scale.setScalar(s); sh.position.set(f.x, f.y + f.ch.h * .5, 0); sh.material.opacity = .34 + .1 * sin(time * 30) * (f.state === 'shieldstun' ? 1 : .2); }
@@ -254,7 +262,7 @@ export function createRenderer(canvas) {
       if (f.state === 'dizzy' && m.frame % 8 === 0) emit({ x: f.x + sin(time * 8) * .5, y: f.y + f.ch.h + .3, life: 20, s0: .5, s1: .1, tex: 'star', color: '#ffe27a' });
       if (f.state === 'dead' || f.state === 'out') return;
       const fx_ = max(-15, min(15, f.x)), fy = max(-4, min(13, f.y));
-      l = min(l, fx_ - 2.2); r = max(r, fx_ + 2.2); b = min(b, fy - 2.8); t = max(t, fy + f.ch.h + 1.6); n++;
+      l = min(l, fx_ - 2.2); r = max(r, fx_ + 2.2); b = min(b, fy - 2.8); t = max(t, fy + f.ch.h + 1.6);
     });
     // Projectiles
     const seen = new Set();
