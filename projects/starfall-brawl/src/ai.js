@@ -127,7 +127,10 @@ export function cpuInput(m, f) {
     }
     if (abs(dx) < 1.6 && dy > 1 && dy < 4) {
       think();
-      return act(k < .4 ? { y: 1, attack: true } : k < .65 ? { y: 1, attack: true, smash: true } : k < .85 ? [frames(5, { jump: true }), { y: 1, attack: true }] : { y: 1, special: true });
+      if (k < .4) return act({ y: 1, attack: true });
+      if (k < .65) return act({ y: 1, attack: true, smash: true });
+      if (k < .85) return act(frames(5, { jump: true }), { y: 1, attack: true });
+      return act({ y: 1, special: true });
     }
     if (dist > 5 && abs(dy) < 1.5 && f.ch.ai.proj && k < .12) { think(); f.face = toward; return act({ special: true }); }
     if (dist > 3 && dist < 7 && abs(dy) < 1.5 && k < .03) { think(); return act({ x: toward, special: true }); }

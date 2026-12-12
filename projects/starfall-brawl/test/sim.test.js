@@ -78,6 +78,16 @@ test('a keyboard smash tapped during landing keeps its direction after release',
   assert.equal(f.moveName, 'dsmash');
 });
 
+test('CPU jump anti-air leaves the ground before attacking', () => {
+  const m = ready({ cpu: [7, 0] }), [cpu, foe] = m.fighters;
+  m.rng = () => .75;
+  cpu.ai.wait = 0;
+  Object.assign(foe, { x: cpu.x + 1, y: 2.5, ground: null, state: 'air' });
+  run(m, 6);
+  assert.equal(cpu.ground, null);
+  assert.equal(cpu.moveName, 'uair');
+});
+
 test('jab hits, deals damage and causes hitstop', () => {
   const m = ready(), [a, b] = m.fighters;
   b.x = a.x + 1.3;
