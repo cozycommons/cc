@@ -50,8 +50,15 @@ export default function Arcade() {
   // A challenge link's join code (the frame builds the link as ?game=...&room={code}).
   const joinRoom = search.get('room');
   const modes = bundle?.games?.length ? bundle.games : bundle?.installed ? [{id: 'sprint', title: 'Sprint'}] : [];
-  const featured = modes.find(entry => entry.id === 'sprint') || modes[0];
-  const detail = modes.find(entry => entry.id === requestedGame);
+  const hasShell = modes.some(entry => entry.shell);
+  const rstrisHub = hasShell
+    ? {id: 'rstris', title: 'Rstris Friends', shell: true,
+       description: 'Sprint, Marathon, Battle, Coaching drills, and 2P Friend Rooms — all in one hub.'}
+    : null;
+  const featured = rstrisHub || modes.find(entry => entry.id === 'sprint') || modes[0];
+  const detail = requestedGame === 'rstris' && rstrisHub
+    ? rstrisHub
+    : modes.find(entry => entry.id === requestedGame);
   const current = detail || featured;
   const game = current?.id ?? 'sprint';
   const routeVersion = useRef(0);
@@ -86,7 +93,7 @@ export default function Arcade() {
   const frameSource = launch?.frame || api + '/arcade/frame';
   const frameOrigin = new URL(frameSource, location.href).origin;
   const shell = launch?.game === 'blocks-shell';
-  const shellSelection = bundle?.games?.some(entry => entry.id === game && entry.shell);
+  const shellSelection = Boolean(current?.shell);
   const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm';
   const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || classicSelection;
   const coopSupported = Boolean(launch?.coop || current?.coop);

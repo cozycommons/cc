@@ -74,7 +74,7 @@ function GameCard({game, selected}) {
       aria-current={selected === game.id ? 'page' : undefined} aria-label={game.title}>
       <span className="portal-tile">
         <strong>{game.title}{game.coop && <em className="portal-coop-pill">2P Co-op</em>}</strong>
-        <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
+        <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
         {desc && <span>{desc}</span>}
       </span>
       <span className="portal-card-link">Play {game.title}</span>
@@ -84,9 +84,19 @@ function GameCard({game, selected}) {
 
 function GameShelf({games, selected}) {
   // Keep Classic Flash/WASM games in their own dedicated shelf completely separate
-  // from Rstris Friends modes (Solo, Versus CPU, Practice).
+  // from Rstris Friends. When the unified BlocksShell is active, present Rstris
+  // Friends as one single-pane hub card (with optional quick-jump links) instead
+  // of scattering every sub-mode into separate game pages.
   const classicGames = games.filter(isClassic);
   const rstrisGames = games.filter(game => !isClassic(game));
+  const shellModes = rstrisGames.filter(game => game.shell);
+  const unifiedShell = shellModes.length > 0;
+  const rstrisHubCard = {
+    id: 'rstris',
+    title: 'Rstris Friends',
+    shell: true,
+    description: 'All modes in one hub: Sprint, Marathon, Battle, Coaching drills, and 2P Friend Rooms.',
+  };
 
   return <>
     {classicGames.length > 0 && <section className="portal-shelf portal-shelf-classic" aria-labelledby="portal-classic-games">
@@ -97,7 +107,17 @@ function GameShelf({games, selected}) {
     </section>}
     {rstrisGames.length > 0 && <section className="portal-shelf portal-shelf-rstris" aria-labelledby="portal-rstris-games">
       <h2 id="portal-rstris-games">Rstris Friends</h2>
-      <div className="portal-groups">
+      {unifiedShell ? <div className="portal-rstris-unified">
+        <ul className="portal-classic-grid">
+          <GameCard game={rstrisHubCard} selected={selected} />
+        </ul>
+        <nav className="portal-rstris-jumps" aria-label="Direct Rstris mode links">
+          <span>Quick jump:</span>
+          {shellModes.map(mode => <Link key={mode.id} to={modeLink(mode.id)} className={selected === mode.id ? 'active' : undefined}>
+            {mode.id === 'shell-practice' ? 'Practice' : mode.title}
+          </Link>)}
+        </nav>
+      </div> : <div className="portal-groups">
         {RSTRIS_GROUPS.map(group => {
           const entries = rstrisGames.filter(game => rstrisGroup(game) === group);
           return entries.length > 0 && <section key={group} className="portal-group" aria-label={group}>
@@ -107,7 +127,7 @@ function GameShelf({games, selected}) {
             </ul>
           </section>;
         })}
-      </div>
+      </div>}
     </section>}
   </>;
 }
@@ -127,7 +147,7 @@ export default function ModeLobby({
   children,
 }) {
   const game = detail || featured;
-  const sprint = game?.id === 'sprint';
+  const sprint = game?.id === 'sprint' || game?.id === 'rstris';
   const classic = isClassic(game);
   const desc = gameDescription(game);
   const eyebrow = detail
@@ -138,14 +158,14 @@ export default function ModeLobby({
     <div className="portal-columns">
       <section className="portal-feature" data-mode={game?.id} data-kind={game?.kind || undefined} aria-label={detail ? detail.title : 'Featured game'}>
         {sprint ? <SprintBoard /> : game && <div className="portal-feature-art">
-          <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
+          <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={resolveThumb(game)} transparent />
         </div>}
         <div className="portal-feature-copy">
           <p className="portal-eyebrow">{eyebrow}{game?.coop && ' · 2P WebRTC Co-op'}</p>
           <h2>{game?.title ?? 'Game List'}</h2>
           {desc && <p>{desc}</p>}
           <div className="portal-play">{children}</div>
-          {!detail && sprint && <Link className="portal-details" to={modeLink('sprint')}>About Sprint</Link>}
+          {!detail && game?.id === 'sprint' && <Link className="portal-details" to={modeLink('sprint')}>About Sprint</Link>}
         </div>
       </section>
       <aside className="portal-rail">

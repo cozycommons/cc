@@ -317,7 +317,7 @@ addEventListener('message', async event => {
     await player.ruffle().load({url: base + '/assets/' + launch.entry,
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
-      parameters: {...(shelled ? {startMode: launch.shell_mode} : {}),
+      parameters: {...(shelled && launch.shell_mode ? {startMode: launch.shell_mode} : {}),
         ...roomsVars(rooms),
         ...(launch.state_sync === true ? {stateUrl: base + '/compat/state'} : {}),
         sessionId: launch.session, sessionToken: '', loginId: '1',

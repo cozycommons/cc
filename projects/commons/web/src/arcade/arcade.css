@@ -372,3 +372,9 @@
   .portal-rail{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
   .portal-group h3{text-align:left}
 }
+
+.portal-card[data-mode=rstris]{--tile:#a3d8fe;--shade:#3272a3;--lower:#e2f5ff}
+.portal-rstris-unified{display:flex;flex-direction:column;gap:12px}
+.portal-rstris-jumps{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.86rem;color:#335470}
+.portal-rstris-jumps a{padding:4px 10px;border-radius:999px;border:1px solid #8eb8dc;background:#eef7ff;color:#123d63;text-decoration:none;font-weight:600}
+.portal-rstris-jumps a:hover,.portal-rstris-jumps a.active{background:#1c6cb8;border-color:#1c6cb8;color:#fff}

@@ -611,3 +611,34 @@ it('separates Classic Games into their own shelf distinct from Rstris Friends mo
  expect(rstrisShelf.textContent).toContain('Battle');
  expect(rstrisShelf.textContent).not.toContain('Armor Mayhem');
 });
+
+
+it('collapses shell Rstris modes into a single unified Rstris Friends hub card and launches rstris', async () => {
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [
+   {id: 'sprint', title: 'Sprint', shell: true},
+   {id: 'marathon', title: 'Marathon', shell: true},
+   {id: 'battle', title: 'Battle', shell: true},
+   {id: 'shell-practice', title: 'Practice in Blocks', shell: true},
+   {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', coop: true, group: 'Classic Games'},
+  ],
+ };
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'shell-hub', game: 'blocks-shell', shell_mode: '', title: 'Blocks and Friends'})}
+  : base(url, options));
+ const {container} = renderArcade('/arcade');
+ const play = await screen.findByRole('button', {name: 'Play'});
+ await waitFor(() => expect(play).toBeEnabled());
+ const rstrisShelf = container.querySelector('.portal-shelf-rstris');
+ expect(rstrisShelf.querySelectorAll('.portal-card')).toHaveLength(1);
+ expect(rstrisShelf.querySelector('.portal-card').getAttribute('data-mode')).toBe('rstris');
+ expect(rstrisShelf.querySelector('.portal-rstris-jumps').textContent).toContain('Sprint');
+ expect(rstrisShelf.querySelector('.portal-rstris-jumps').textContent).toContain('Practice');
+ fireEvent.click(play);
+ await screen.findByTitle('Blocks and Friends game');
+ const sessionCall = fetch.mock.calls.find(([url, opts]) => url.endsWith('/sessions') && opts?.method === 'POST');
+ expect(JSON.parse(sessionCall[1].body)).toEqual({game: 'rstris'});
+});
