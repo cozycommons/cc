@@ -69,6 +69,15 @@ test('a button pressed during landing lag is buffered and comes out on the first
   assert.ok(BUFFER >= 6);
 });
 
+test('a keyboard smash tapped during landing keeps its direction after release', () => {
+  const m = ready(), f = m.fighters[0];
+  run(m, 20, press({ jump: true }));
+  while (!f.ground) stepMatch(m, [N, N]);
+  stepMatch(m, [keyboardInput(new Set(['KeyS', 'KeyT']), KEYS[0]), N]);
+  run(m, f.lag);
+  assert.equal(f.moveName, 'dsmash');
+});
+
 test('jab hits, deals damage and causes hitstop', () => {
   const m = ready(), [a, b] = m.fighters;
   b.x = a.x + 1.3;

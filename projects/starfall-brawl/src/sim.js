@@ -70,7 +70,11 @@ function takeFlick(f, axis) {
 function readInput(f, inp) {
   const p = f.prev;
   for (const k of BUTTONS) if (inp[k] && !p[k]) f.press[k] = BUFFER;
-  if (inp.smash && !p.smash) f.press.attack = BUFFER;
+  if (inp.smash && !p.smash) {
+    f.press.attack = 0;
+    f.press.c = BUFFER;
+    f.cdir = { x: inp.x, y: inp.y };
+  }
   for (const [a, n, fl, ft] of [['x', 'nx', 'flickX', 'flickXT'], ['y', 'ny', 'flickY', 'flickYT']]) {
     const v = inp[a] || 0, pv = p[a] || 0;
     if (abs(v) < .4 || (pv && sign(v) !== sign(pv))) f[n] = 0; else f[n]++;
