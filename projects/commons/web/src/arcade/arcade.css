@@ -396,7 +396,7 @@
   width:min(var(--width),100%);margin:0 auto;box-sizing:border-box;
 }
 .arcade[data-shell-cabinet] .arcade-bar{
-  min-height:100px;gap:12px;padding:12px 24px 16px;
+  min-height:112px;gap:12px;padding:14px 24px 20px;
   background:url('./portal-sky.svg') 0 bottom / auto 100% repeat-x,linear-gradient(#082d62,#2379c4 48%,#f2ac76 90%);
   border:1px solid #041c38;box-shadow:inset 0 1px #84c6ff;border-radius:10px 10px 0 0;
 }
@@ -406,12 +406,12 @@
 }
 .arcade[data-shell-cabinet] .arcade-home:hover{text-decoration:underline;color:white}
 .arcade[data-shell-cabinet] .arcade-bar h1{
-  color:white;font:italic 900 38px/1 'Arial Black',Arial,sans-serif;word-spacing:4px;letter-spacing:-2px;text-transform:none;
+  color:white;font:italic 900 42px/1 'Arial Black',Arial,sans-serif;word-spacing:4px;letter-spacing:-2px;text-transform:uppercase;
   -webkit-text-stroke:5px #071f40;paint-order:stroke fill;text-shadow:0 4px #092443,0 6px #04172f;
 }
 .arcade[data-shell-cabinet] .arcade-bar h1 a{display:flex;align-items:center;gap:12px}
 .arcade[data-shell-cabinet] .arcade-bar b{font-weight:inherit;color:#ffcf40}
-.arcade[data-shell-cabinet] .arcade-bar .portal-stick{width:64px;filter:drop-shadow(0 3px #052143)}
+.arcade[data-shell-cabinet] .arcade-bar .portal-stick{width:72px;filter:drop-shadow(0 3px #052143)}
 .arcade[data-shell-cabinet] .arcade-bar .arcade-account{
   order:2;margin:0;min-height:34px;border:1px solid #13476e;padding:6px 14px;border-radius:5px;
   background:linear-gradient(white,#edf6fd 48%,#c7deef 51%,#e6f3ff);box-shadow:inset 0 0 0 1px white,0 2px #082747;
@@ -454,7 +454,7 @@
   max-width:1020px;margin:0 auto;padding:18px 0 0;
 }
 .arcade-layout[data-centered] .arcade-stage{
-  width:min(100%,860px,calc((100dvh - 210px) * 19 / 14));
+  width:min(100%,860px,calc((100dvh - 224px) * 19 / 14));
   margin:0 auto;
 }
 .arcade[data-shell-cabinet] .arcade-board{
@@ -463,7 +463,7 @@
 }
 .arcade-shell-strip{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 18px;
-  width:min(100%,860px,calc((100dvh - 210px) * 19 / 14));box-sizing:border-box;
+  width:min(100%,860px,calc((100dvh - 224px) * 19 / 14));box-sizing:border-box;
   padding:8px 14px;border-radius:8px;
   background:rgba(8,22,42,.78);border:1px solid rgba(72,130,188,.36);backdrop-filter:blur(6px);
 }
