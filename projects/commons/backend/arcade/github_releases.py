@@ -82,12 +82,17 @@ def _make_client() -> httpx.Client:
     return httpx.Client(timeout=TIMEOUT, follow_redirects=False)
 
 
+ALLOWED_CDN_HOSTS = frozenset({
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github.com",
+})
+
+
 def _is_github_cdn_url(url: str) -> bool:
     parsed = urlsplit(url)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not host:
-        return False
-    return host == "github.com" or host.endswith(".githubusercontent.com")
+    return parsed.scheme == "https" and host in ALLOWED_CDN_HOSTS
 
 
 def resolve_release_asset(

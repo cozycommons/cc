@@ -27,6 +27,7 @@ def _mock_github(monkeypatch, *, archive: bytes, tag: str = "v2026.12.12", asset
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append({
             "url": str(request.url),
+            "host": request.url.host,
             "auth": request.headers.get("authorization"),
             "accept": request.headers.get("accept"),
         })
@@ -76,8 +77,8 @@ def test_github_release_publish_stores_tiny_pointer_and_loads_on_demand(monkeypa
     assert not any(k.startswith("parts/") for k in db.objects)
 
     # Confirm API calls carried Bearer token while CDN redirect call stripped Authorization.
-    api_calls = [c for c in calls if "api.github.com" in c["url"]]
-    cdn_calls = [c for c in calls if "objects.githubusercontent.com" in c["url"]]
+    api_calls = [c for c in calls if c["host"] == "api.github.com"]
+    cdn_calls = [c for c in calls if c["host"] == "objects.githubusercontent.com"]
     assert api_calls and all(c["auth"] == "Bearer ghp_test_secret_token" for c in api_calls)
     assert cdn_calls and all(c["auth"] is None for c in cdn_calls)
 
