@@ -45,6 +45,8 @@ from trips.routes import router as trips_router
 from bikes.routes import router as bikes_router
 from sousvide.routes import router as sousvide_router
 from chefs.routes import router as chefs_router
+from coach.assets import shared_asset_store as shared_coach_assets
+from coach.routes import router as coach_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
 import mcp_validation
 import request_validation
@@ -134,6 +136,7 @@ async def private_admin_responses(request, call_next):
     if (request.url.path == '/admin' or request.url.path.startswith('/admin/')
             or request.url.path == '/floor-planner' or request.url.path.startswith('/floor-planner/')
             or request.url.path.startswith('/arcade/')
+            or (request.url.path.startswith('/coach/') and not request.url.path.startswith('/coach/assets/v/'))
             or request.url.path == '/account' or request.url.path.startswith('/account/')
             or request.url.path in {'/mcp', '/authorize', '/token', '/register', '/revoke', '/consent', '/auth/callback'}):
         response.headers['Cache-Control'] = 'private, no-store'
@@ -172,6 +175,7 @@ app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
 app.include_router(sousvide_router, prefix="/sousvide")
 app.include_router(chefs_router, prefix="/chefs")
+app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")
 app.include_router(floor_planner_scans_router, prefix="/floor-planner")
 app.include_router(dice_router, prefix="/dice")
@@ -192,6 +196,8 @@ app.mount("/telemetry/mcp", maple_mcp.streamable_http_app())
 app.include_router(spotify_router, prefix="/spotify")
 
 app.state.mcp_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.state.coach_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.state.coach_assets = shared_coach_assets(app.state.coach_supabase)
 app.state.arcade_packages = shared_store(app.state.mcp_supabase)
 # Live rooms are on by default on this single API process; set ARCADE_ROOMS=off to disable.
 app.state.arcade_rooms = RoomHub() if rooms_enabled() else None

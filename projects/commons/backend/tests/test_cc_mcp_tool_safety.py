@@ -112,6 +112,30 @@ def arcade_foreign(db, monkeypatch):
     return {'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64, 'dry_run': False}}
 
 
+def coach_foreign(db, monkeypatch):
+    # Another user's staged replay upload and match: the caller cannot finalize or pin them.
+    from coach import agent_tools as coach_tools
+    from coach.replays import CoachReplayStore
+    from tests.test_coach import FakeSupabase
+    fake = FakeSupabase()
+    other = str(uuid4())
+    upload_id = 'a' * 32
+    fake.tables['coach_replay_uploads'] = [{
+        'upload_id': upload_id, 'user_id': other, 'game_id': 'valorant', 'match_id': 'match-foreign',
+        'object_key': f'uploads/{other}/{upload_id}.json.gz', 'expected_sha256': 'b' * 64,
+        'expected_bytes': 64, 'status': 'pending', 'expires_at': '2099-01-01T00:00:00+00:00',
+    }]
+    fake.tables['coach_matches'] = [{
+        'user_id': other, 'game_id': 'valorant', 'match_id': 'match-foreign',
+        'has_replay': True, 'replay_pinned': False,
+    }]
+    monkeypatch.setattr(coach_tools, 'replays_for', lambda _client: CoachReplayStore(fake))
+    return {
+        'coach_finalize_replay': {'upload_id': upload_id},
+        'coach_pin_replay': {'match_id': 'match-foreign', 'pinned': True},
+    }
+
+
 ESPN_APPROVE = {'kind': 'roster_edit', 'proposal_id': str(uuid4()), 'idempotency_key': 'approve-1'}
 ESPN_PROPOSE = {'kind': 'roster_edit', 'add_player_id': espn_fakes.FREE_AGENT, 'drop_player_id': espn_fakes.DROP}
 
@@ -224,6 +248,39 @@ FIXTURES = {
                      'arcade_activate': 'versions are shared; only verified admins may switch them',
                      'arcade_prune': 'prunes shared storage blobs; only verified admins may prune them',
                      'arcade_publish_github': 'fetches allowlisted GitHub releases; only verified admins may publish them'}),
+    'coach': Fixture(
+        args=lambda db: {
+            'coach_list_maps': {},
+            'coach_publish_map_github': {
+                'tag': 'coach-valorant-maps-v2026.12.13',
+                'asset_name': 'coach-valorant-bind.tar.gz',
+                'sha256': 'd' * 64,
+            },
+            'coach_list_matches': {},
+            'coach_begin_replay_upload': {
+                'match_id': 'match-1',
+                'expected_sha256': 'b' * 64,
+                'expected_bytes': 1024,
+            },
+            'coach_finalize_replay': {'upload_id': 'a' * 32},
+            'coach_pin_replay': {'match_id': 'match-1', 'pinned': True},
+            'coach_get_playbook': {},
+            'coach_update_cues': {'active_cues': [{'text': 'Stop before firing'}]},
+        },
+        foreign=coach_foreign,
+        foreign_error={
+            'coach_finalize_replay': 'No pending replay upload',
+            'coach_pin_replay': 'not found for your account',
+        },
+        no_resource={
+            'coach_list_maps': 'shared installed map catalog visible to signed-in users',
+            'coach_publish_map_github': 'fetches allowlisted private GitHub releases; only verified admins may publish them',
+            'coach_list_matches': 'reads only the signed-in user’s own matches',
+            'coach_begin_replay_upload': 'mints a single-use upload URL under the caller’s own prefix',
+            'coach_get_playbook': 'reads only the signed-in user’s own playbooks',
+            'coach_update_cues': 'writes only the signed-in user’s own cues',
+        },
+    ),
     'trips': Fixture(
         args=lambda db: {'get_trip_overview': {'trip_id': db.row['id']}, 'add_expense': expense_args(db),
                          'record_repayment': repayment_args(db)},

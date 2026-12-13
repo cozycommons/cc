@@ -164,6 +164,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s projects/maple-shipper -p 'test_*.py' -v
+      - run: python3 -m unittest discover -s projects/coach-client -p 'test_*.py' -v
       - run: node --test projects/espn-connector/popup.test.cjs
 
   chat:

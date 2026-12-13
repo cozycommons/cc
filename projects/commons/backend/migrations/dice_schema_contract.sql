@@ -411,3 +411,6 @@ SELECT public.arcade_readiness();
 SELECT public.chefs_readiness();
 
 SELECT public.commons_project_memberships_readiness();
+
+-- 0108: Cozy Coach multi-game state, private map packages, and ephemeral per-user replay bucket.
+SELECT public.coach_readiness();

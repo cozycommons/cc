@@ -11,7 +11,7 @@ import subprocess
 
 
 FRONTEND_PROJECTS = ("bikes", "chefs", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide")
-BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips")
+BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "coach", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips")
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
@@ -134,7 +134,7 @@ def select(paths, test_files):
             if path == COZY_APP_MANIFEST.as_posix():
                 apps = True
                 cozy_app_dirs.update(cozy_apps)
-        elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/")):
+        elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/", "projects/coach-client/")):
             clients = True
         elif path.startswith("infra/apps/") or path in {"scripts/wait-apps-manifest.py", "scripts/test_wait_apps_manifest.py"}:
             apps = True
