@@ -1,22 +1,143 @@
 #!/bin/sh
-# Scope the proxy to one process tree. Never accept a token on the command line.
+# Cozy VPN scopes an HTTPS proxy to one process tree.
+set +x
 set -eu
-case "${1:-}" in
-  run) shift; if [ "${1:-}" = -- ]; then shift; fi ;;
-  check) set -- curl --fail --silent --show-error --max-time 15 --noproxy '' https://api.ipify.org ;;
-  *) echo 'Usage: ccvpn check | ccvpn run -- command [args...]' >&2; exit 2 ;;
+unset token
+version=1.0.0
+portal=https://vpn.cozycommons.dev
+config=${XDG_CONFIG_HOME:-${HOME:-}/.config}/ccvpn
+saved=$config/token
+
+usage() {
+  cat <<'HELP'
+ccvpn — Cozy Commons HTTPS proxy for agents
+
+  ccvpn status [--json]        Check local configuration without a network call
+  ccvpn check [--json]         Verify proxy access and report the exit IPv4
+  ccvpn run [--] CMD [ARG...]  Set HTTPS_PROXY and https_proxy for a command
+  ccvpn login --token-stdin    Save a token from stdin for this user
+  ccvpn logout                 Delete the saved token on this machine
+  ccvpn --version              Print the installed version
+
+Create a token at https://vpn.cozycommons.dev. For unattended jobs inject
+CC_VPN_TOKEN_FILE (preferred) or CC_VPN_TOKEN. Both override saved login.
+Only HTTPS-proxy-aware applications use this route. NO_PROXY still applies.
+HELP
+}
+
+json=false
+fail() {
+  if [ "$json" = true ]; then
+    printf '{"ok":false,"error":"%s"}\n' "$1"
+  else
+    printf 'ccvpn: %s\n' "$2" >&2
+  fi
+  exit "$3"
+}
+
+require_home() {
+  case "${XDG_CONFIG_HOME:-${HOME:-}}" in
+    /*) ;;
+    *) fail no_home 'Set HOME or XDG_CONFIG_HOME to an absolute path.' 2 ;;
+  esac
+}
+
+validate() {
+  case "$token" in
+    *[!A-Za-z0-9_-]*|'') ;;
+    ccvpn_*) if [ "${#token}" -eq 49 ]; then return; fi ;;
+  esac
+  fail invalid_token 'Invalid token format. Use a token from https://vpn.cozycommons.dev.' 2
+}
+
+read_token() {
+  if [ -n "${CC_VPN_TOKEN_FILE:-}" ]; then
+    source_name=file
+    file=$CC_VPN_TOKEN_FILE
+  elif [ -n "${CC_VPN_TOKEN:-}" ]; then
+    source_name=environment
+    token=$CC_VPN_TOKEN
+    validate
+    return
+  else
+    require_home
+    source_name=saved
+    file=$saved
+    [ -f "$file" ] || fail missing_token "Get a token at $portal and set CC_VPN_TOKEN_FILE or CC_VPN_TOKEN." 2
+  fi
+  [ -f "$file" ] && [ -r "$file" ] || fail unreadable_token 'Cannot read the token file.' 2
+  token=$(cat < "$file") || fail unreadable_token 'Cannot read the token file.' 2
+  validate
+}
+
+action=${1:-help}
+if [ "$#" -gt 0 ]; then shift; fi
+case "$action" in
+  help|-h|--help) usage; exit 0 ;;
+  version|--version|-V) printf 'ccvpn %s\n' "$version"; exit 0 ;;
+  login)
+    [ "$#" -eq 1 ] && [ "$1" = --token-stdin ] || fail usage "Use ccvpn login --token-stdin < token-file. Get a token at $portal." 2
+    require_home
+    [ ! -t 0 ] || fail interactive_input 'Redirect stdin from a file or secret manager to avoid echoing the token.' 2
+    token=$(cat)
+    validate
+    umask 077
+    mkdir -p "$config"
+    [ ! -L "$config" ] && [ ! -d "$saved" ] || fail unsafe_path 'Unsafe credential path.' 2
+    chmod 700 "$config"
+    tmp=$(mktemp "$config/token.XXXXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    printf '%s\n' "$token" > "$tmp"
+    mv -f "$tmp" "$saved"
+    printf 'Saved locally. Run ccvpn check to verify access.\n'
+    exit 0 ;;
+  logout)
+    [ "$#" -eq 0 ] || fail usage 'Usage: ccvpn logout' 2
+    require_home
+    [ ! -L "$config" ] || fail unsafe_path 'Unsafe credential path.' 2
+    rm -f "$saved"
+    printf 'Local token removed. Environment credentials still apply. Revoke tokens at %s.\n' "$portal"
+    exit 0 ;;
+  status|check)
+    if [ "${1:-}" = --json ]; then json=true; shift; fi
+    [ "$#" -eq 0 ] || fail usage "Usage: ccvpn $action [--json]" 2 ;;
+  run)
+    if [ "${1:-}" = -- ]; then shift; fi
+    [ "$#" -gt 0 ] || fail usage 'Usage: ccvpn run -- command [args...]' 2 ;;
+  *) usage >&2; exit 2 ;;
 esac
-[ "$#" -gt 0 ] || { echo 'Missing command' >&2; exit 2; }
-if [ -n "${CC_VPN_TOKEN_FILE:-}" ]; then
-  CC_VPN_TOKEN=$(cat "$CC_VPN_TOKEN_FILE")
+
+read_token
+unset CC_VPN_TOKEN CC_VPN_TOKEN_FILE
+if [ "$action" = status ]; then
+  if [ "$json" = true ]; then
+    printf '{"ok":true,"source":"%s","verified":false}\n' "$source_name"
+  else
+    printf 'Token source: %s. Run ccvpn check to verify access.\n' "$source_name"
+  fi
+  exit 0
 fi
-case "${CC_VPN_TOKEN:-}" in
-  *[!A-Za-z0-9_-]*|'') echo 'Set CC_VPN_TOKEN or CC_VPN_TOKEN_FILE' >&2; exit 2 ;;
-  ccvpn_*) [ "${#CC_VPN_TOKEN}" -eq 49 ] || { echo 'Invalid token length' >&2; exit 2; } ;;
-  *) echo 'Invalid token format' >&2; exit 2 ;;
-esac
-HTTPS_PROXY="https://cc:${CC_VPN_TOKEN}@proxy.cozycommons.dev:443"
+
+HTTPS_PROXY="https://cc:${token}@proxy.cozycommons.dev:443"
 https_proxy=$HTTPS_PROXY
 export HTTPS_PROXY https_proxy
-unset CC_VPN_TOKEN CC_VPN_TOKEN_FILE
-exec "$@"
+unset token
+if [ "$action" = run ]; then exec "$@"; fi
+
+command -v curl >/dev/null || fail missing_curl 'Install curl with HTTPS proxy support.' 2
+# Ignore curlrc and NO_PROXY so a successful check cannot be a direct request.
+result=$(curl -q --silent --max-time 15 --noproxy '' --max-filesize 64 \
+  --write-out '|%{http_connect}|%{http_code}' https://api.ipify.org) || :
+case "$result" in
+  *'|407|'*) fail rejected 'Access denied. Check expiry and your CC admin role.' 3 ;;
+  *'|200|200') ip=${result%%|*} ;;
+  *) fail unavailable 'Proxy check failed. Check connectivity and curl HTTPS proxy support.' 4 ;;
+esac
+if ! printf '%s\n' "$ip" | awk -F. 'NR != 1 || NF != 4 {exit 1} {for (i=1;i<=4;i++) if ($i !~ /^[0-9]+$/ || length($i)>3 || $i>255) exit 1}'; then
+  fail invalid_response 'Unexpected response from the IP check service.' 4
+fi
+if [ "$json" = true ]; then
+  printf '{"ok":true,"ip":"%s"}\n' "$ip"
+else
+  printf '%s\n' "$ip"
+fi

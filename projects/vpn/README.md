@@ -1,25 +1,66 @@
 # Cozy VPN
 
-## Use an agent credential
+## Agent quickstart
 
-Connect at https://vpn.cozycommons.dev with a verified Commons admin account.
-Create one credential per machine and store the displayed token as a secret.
-Users do not need Tailscale. An HTTPS proxy is application-specific. Unaware
-applications, plain HTTP, UDP and hosts selected by NO_PROXY use their usual route.
-
-For clients that support HTTPS proxies, inject CC_VPN_TOKEN through a secret manager.
+Install on macOS or Linux without a checkout, sudo, or a package manager.
+The installer downloads a pinned script, verifies its SHA-256 and atomically
+replaces the executable. It does not edit shell startup files.
 
 ```sh
-export HTTPS_PROXY="https://cc:${CC_VPN_TOKEN}@proxy.cozycommons.dev:443"
-curl --fail --silent --show-error https://api.ipify.org
+curl -qfsSL https://raw.githubusercontent.com/cozycommons/cc/main/projects/vpn/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+ccvpn --version
 ```
 
-Or put the included ccvpn executable on PATH, set CC_VPN_TOKEN_FILE to a
-mounted secret, then use `ccvpn check` or `ccvpn run -- curl https://example.com`.
-The wrapper sets upper- and lower-case HTTPS proxy variables only for that
-process tree. Treat both variables as credentials. Avoid environment dumps,
-debug tracing and verbose proxy logs. Keep ordinary certificate verification enabled.
-Revoke the old credential in the dashboard when rotating.
+For CI, set `CCVPN_INSTALL_DIR` to an absolute path already on PATH before
+installing. Enable pipefail in shells that support it, or download the installer
+to a temporary file and run it only if curl succeeds.
+
+A verified Commons admin creates a token per machine at https://vpn.cozycommons.dev.
+Give the job a secret named `CC_VPN_TOKEN` or a mounted file referenced by
+`CC_VPN_TOKEN_FILE`. No Tailscale, browser or interactive prompt is needed in
+the job. Keep credentials out of chat, command arguments and build logs.
+
+```sh
+ccvpn status --json
+ccvpn check --json
+ccvpn run -- curl -qfsS https://example.com
+```
+
+`status` validates local configuration only. `check` ignores NO_PROXY and curlrc,
+requires a successful CONNECT and HTTPS response, and returns the exit IPv4
+from api.ipify.org. JSON output is either `{"ok":true,"ip":"192.0.2.1"}`
+or an error such as `{"ok":false,"error":"rejected"}`. Check exits 2 for
+configuration errors, 3 for denied credentials and 4 for connectivity or response
+errors. `run` preserves the child’s arguments and exit status.
+
+Only HTTPS-proxy-aware clients route through the Pi. Plain HTTP, UDP, NO_PROXY
+matches and programs that ignore proxy variables may connect directly.
+The child receives the credential in HTTPS_PROXY and https_proxy. Treat
+both as secrets. Avoid environment dumps, debug tracing and verbose proxy logs.
+Keep certificate verification enabled.
+
+## Optional local login
+
+For a persistent user account, stream a credential from a secret manager or
+file. The CLI checks format and stores it in a private, unencrypted file under
+`$XDG_CONFIG_HOME/ccvpn` (default `~/.config/ccvpn`). Verify it separately.
+
+```sh
+ccvpn login --token-stdin < /run/secrets/ccvpn
+ccvpn check
+ccvpn logout
+```
+
+The mounted file takes precedence over the environment token, then saved
+login. Logout removes the local file only. Revoke old tokens in the dashboard.
+To upgrade, rerun the installer. To uninstall, log out and remove the executable.
+
+## Releasing the CLI
+
+Commit the executable first. Pin that commit and its executable SHA-256 in
+install.sh, then test the installer in a clean home. Run
+`python3 -B -m unittest test_cli test_vpn` from this directory.
 
 ## Boundaries
 
