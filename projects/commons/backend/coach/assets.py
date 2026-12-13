@@ -151,6 +151,8 @@ def validate_map_archive_bytes(raw: bytes, *, expected_sha256: str | None = None
 
 def _unpack_verified_archive(raw: bytes, dest_dir: Path) -> Path:
     dest_dir.parent.mkdir(parents=True, exist_ok=True)
+    if (dest_dir / "manifest.json").is_file():
+        return dest_dir
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"{dest_dir.name}-", dir=str(dest_dir.parent)))
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
@@ -165,8 +167,16 @@ def _unpack_verified_archive(raw: bytes, dest_dir: Path) -> Path:
                 with target.open("wb") as fh:
                     shutil.copyfileobj(extracted, fh)
         if dest_dir.exists():
-            shutil.rmtree(dest_dir, ignore_errors=True)
-        tmp_dir.replace(dest_dir)
+            # Never delete a live directory another request may be streaming from.
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return dest_dir
+        try:
+            tmp_dir.replace(dest_dir)
+        except OSError:
+            if (dest_dir / "manifest.json").is_file():
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                return dest_dir
+            raise
         return dest_dir
     except Exception:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -183,7 +193,30 @@ class CoachMapAssetStore:
         )
         self.max_cached = max(1, max_cached)
         self._lock = threading.RLock()
+        self._load_locks: dict[tuple[str, str, str], threading.Lock] = {}
         self._lru: OrderedDict[tuple[str, str, str], Path] = OrderedDict()
+        self._retired: list[Path] = []
+        self._sweep_disk_cache()
+
+    def _sweep_disk_cache(self) -> None:
+        """Clean leftover cache directories from prior processes on startup."""
+        if not self.cache_dir.is_dir():
+            return
+        shutil.rmtree(self.cache_dir, ignore_errors=True)
+
+    def _drain_retired(self, *, keep: int = 1) -> None:
+        """Delay deleting evicted cache directories so in-flight FileResponses finish streaming."""
+        while len(self._retired) > keep:
+            stale = self._retired.pop(0)
+            shutil.rmtree(stale, ignore_errors=True)
+
+    def _key_lock(self, key: tuple[str, str, str]) -> threading.Lock:
+        with self._lock:
+            lock = self._load_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._load_locks[key] = lock
+            return lock
 
     def _fetch_github_bytes(self, repo: str, tag: str, *, asset_name: str, expected_sha256: str) -> tuple[Any, bytes]:
         validate_coach_tag(tag)
@@ -194,9 +227,10 @@ class CoachMapAssetStore:
             max_bytes=MAX_MAP_ARCHIVE_BYTES,
         )
         raw = github_releases.download_release_asset(
-            asset,
+            asset.repo,
+            asset.asset_id,
+            expected_size=asset.size,
             max_bytes=MAX_MAP_ARCHIVE_BYTES,
-            expected_sha256=expected_sha256,
         )
         return asset, raw
 
@@ -221,41 +255,27 @@ class CoachMapAssetStore:
         sha256: str,
         asset_name: str,
     ) -> dict[str, Any]:
-        """Validate, record, and activate a private GitHub Release map archive."""
+        """Validate, atomically record, and activate a private GitHub Release map archive."""
         checked = self.check_github(repo, tag, sha256=sha256, asset_name=asset_name)
         game_id = checked["game_id"]
         map_id = checked["map_id"]
         version_sha = checked["version_sha256"]
-        now_iso = datetime.now(timezone.utc).isoformat()
 
-        # Deactivate any prior active version for (game_id, map_id) first so unique partial index stays clean.
-        (
-            self.supabase.table("coach_map_packages")
-            .update({"active": False})
-            .eq("game_id", game_id)
-            .eq("map_id", map_id)
-            .eq("active", True)
-            .execute()
-        )
-        row = {
-            "game_id": game_id,
-            "map_id": map_id,
-            "version_sha256": version_sha,
-            "display_name": checked["display_name"],
-            "github_repo": checked["repo"],
-            "release_tag": checked["tag"],
-            "asset_name": checked["asset_name"],
-            "archive_size": checked["archive_size"],
-            "manifest_json": checked["manifest"],
-            "active": True,
-            "installed_by": installed_by,
-            "installed_at": now_iso,
-        }
-        (
-            self.supabase.table("coach_map_packages")
-            .upsert(row, on_conflict="game_id,map_id,version_sha256")
-            .execute()
-        )
+        self.supabase.rpc(
+            "coach_activate_map_package",
+            {
+                "p_game_id": game_id,
+                "p_map_id": map_id,
+                "p_version_sha256": version_sha,
+                "p_display_name": checked["display_name"],
+                "p_github_repo": checked["repo"],
+                "p_release_tag": checked["tag"],
+                "p_asset_name": checked["asset_name"],
+                "p_archive_size": checked["archive_size"],
+                "p_manifest_json": checked["manifest"],
+                "p_installed_by": installed_by,
+            },
+        ).execute()
         return {
             "game_id": game_id,
             "map_id": map_id,
@@ -326,23 +346,31 @@ class CoachMapAssetStore:
                 self._lru.move_to_end(key)
                 return self._lru[key], row
 
-        if not (dest_dir / "manifest.json").is_file():
-            _, raw = self._fetch_github_bytes(
-                row["github_repo"],
-                row["release_tag"],
-                asset_name=row["asset_name"],
-                expected_sha256=digest,
-            )
-            validate_map_archive_bytes(raw, expected_sha256=digest)
-            _unpack_verified_archive(raw, dest_dir)
+        with self._key_lock(key):
+            with self._lock:
+                if key in self._lru and (self._lru[key] / "manifest.json").is_file():
+                    self._lru.move_to_end(key)
+                    return self._lru[key], row
 
-        with self._lock:
-            self._lru[key] = dest_dir
-            self._lru.move_to_end(key)
-            while len(self._lru) > self.max_cached:
-                _, evicted = self._lru.popitem(last=False)
-                shutil.rmtree(evicted, ignore_errors=True)
-            return dest_dir, row
+            if not (dest_dir / "manifest.json").is_file():
+                _, raw = self._fetch_github_bytes(
+                    row["github_repo"],
+                    row["release_tag"],
+                    asset_name=row["asset_name"],
+                    expected_sha256=digest,
+                )
+                validate_map_archive_bytes(raw, expected_sha256=digest)
+                _unpack_verified_archive(raw, dest_dir)
+
+            with self._lock:
+                self._lru[key] = dest_dir
+                self._lru.move_to_end(key)
+                while len(self._lru) > self.max_cached:
+                    _, evicted = self._lru.popitem(last=False)
+                    if evicted not in self._retired:
+                        self._retired.append(evicted)
+                self._drain_retired(keep=1)
+                return dest_dir, row
 
     def resolve_map_file(
         self,
@@ -360,8 +388,8 @@ class CoachMapAssetStore:
         if not isinstance(meta, dict):
             raise LookupError(f"Asset {filename!r} is not part of {game_id}/{map_id}@{version_sha256[:12]}")
 
-        file_path = (root / "files" / filename).resolve()
-        if not file_path.is_file() or not str(file_path).startswith(str((root / "files").resolve())):
+        file_path = root / "files" / filename
+        if not file_path.is_file():
             raise LookupError(f"Unpacked asset missing: {filename!r}")
 
         content_type = str(meta.get("content_type") or "application/octet-stream")

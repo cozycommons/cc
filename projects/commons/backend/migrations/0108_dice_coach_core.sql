@@ -173,6 +173,45 @@ CREATE POLICY coach_replays_browser_deny ON storage.objects AS RESTRICTIVE
  USING (bucket_id <> 'coach-replays')
  WITH CHECK (bucket_id <> 'coach-replays');
 
+CREATE FUNCTION public.coach_activate_map_package(
+ p_game_id text,
+ p_map_id text,
+ p_version_sha256 text,
+ p_display_name text,
+ p_github_repo text,
+ p_release_tag text,
+ p_asset_name text,
+ p_archive_size bigint,
+ p_manifest_json jsonb,
+ p_installed_by uuid
+) RETURNS void
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+BEGIN
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_game_id || ':' || p_map_id, 0));
+ UPDATE public.coach_map_packages
+  SET active = false
+  WHERE game_id = p_game_id AND map_id = p_map_id AND active = true AND version_sha256 <> p_version_sha256;
+ INSERT INTO public.coach_map_packages (
+  game_id, map_id, version_sha256, display_name, github_repo, release_tag,
+  asset_name, archive_size, manifest_json, active, installed_by, installed_at
+ ) VALUES (
+  p_game_id, p_map_id, p_version_sha256, p_display_name, p_github_repo, p_release_tag,
+  p_asset_name, p_archive_size, p_manifest_json, true, p_installed_by, now()
+ )
+ ON CONFLICT (game_id, map_id, version_sha256) DO UPDATE SET
+  display_name = EXCLUDED.display_name,
+  github_repo = EXCLUDED.github_repo,
+  release_tag = EXCLUDED.release_tag,
+  asset_name = EXCLUDED.asset_name,
+  archive_size = EXCLUDED.archive_size,
+  manifest_json = EXCLUDED.manifest_json,
+  active = true,
+  installed_by = EXCLUDED.installed_by,
+  installed_at = now();
+END $$;
+REVOKE ALL ON FUNCTION public.coach_activate_map_package(text, text, text, text, text, text, text, bigint, jsonb, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.coach_activate_map_package(text, text, text, text, text, text, text, bigint, jsonb, uuid) TO service_role;
+
 CREATE FUNCTION public.coach_readiness() RETURNS boolean
  LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE
@@ -181,7 +220,11 @@ BEGIN
  IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=108)
   OR NOT EXISTS(SELECT FROM storage.buckets WHERE id='coach-replays' AND public=false AND file_size_limit=26214400)
   OR NOT EXISTS(SELECT FROM pg_catalog.pg_policy WHERE polrelid='storage.objects'::regclass
-    AND polname='coach_replays_browser_deny' AND polpermissive=false) THEN
+    AND polname='coach_replays_browser_deny' AND polpermissive=false)
+  OR to_regprocedure('public.coach_activate_map_package(text,text,text,text,text,text,text,bigint,jsonb,uuid)') IS NULL
+  OR pg_catalog.has_function_privilege('anon', 'public.coach_activate_map_package(text,text,text,text,text,text,text,bigint,jsonb,uuid)', 'EXECUTE')
+  OR pg_catalog.has_function_privilege('authenticated', 'public.coach_activate_map_package(text,text,text,text,text,text,text,bigint,jsonb,uuid)', 'EXECUTE')
+  OR NOT pg_catalog.has_function_privilege('service_role', 'public.coach_activate_map_package(text,text,text,text,text,text,text,bigint,jsonb,uuid)', 'EXECUTE') THEN
   RAISE EXCEPTION 'Coach schema contract changed';
  END IF;
  FOREACH tbl IN ARRAY ARRAY[

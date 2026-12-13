@@ -249,7 +249,7 @@ def register_tools(mcp, context):
         expected_bytes: Annotated[int, Field(ge=1, le=MAX_REPLAY_BYTES)],
         game_id: GameId = DEFAULT_GAME,
     ) -> dict:
-        """Mint a single-use 5-minute presigned Storage PUT URL so credential-free coach-client can upload a parsed replay."""
+        """Mint a short-lived presigned Storage PUT URL so credential-free coach-client can upload a parsed replay."""
         return await invoke(EDIT_SCOPE, begin_replay_upload, match_id, expected_sha256, expected_bytes, game_id)
 
     @mcp.tool()

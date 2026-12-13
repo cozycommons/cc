@@ -175,23 +175,60 @@ class FakeSupabase:
     def table(self, name: str) -> FakeQuery:
         return FakeQuery(self, name)
 
+    def rpc(self, name: str, params: dict):
+        if name == "coach_activate_map_package":
+            def _exec():
+                rows = self.tables.setdefault("coach_map_packages", [])
+                for row in rows:
+                    if row["game_id"] == params["p_game_id"] and row["map_id"] == params["p_map_id"] and row["version_sha256"] != params["p_version_sha256"]:
+                        row["active"] = False
+                record = {
+                    "game_id": params["p_game_id"],
+                    "map_id": params["p_map_id"],
+                    "version_sha256": params["p_version_sha256"],
+                    "display_name": params["p_display_name"],
+                    "github_repo": params["p_github_repo"],
+                    "release_tag": params["p_release_tag"],
+                    "asset_name": params["p_asset_name"],
+                    "archive_size": params["p_archive_size"],
+                    "manifest_json": deepcopy(params["p_manifest_json"]),
+                    "active": True,
+                    "installed_by": params["p_installed_by"],
+                    "installed_at": datetime.now(timezone.utc).isoformat(),
+                }
+                for idx, existing in enumerate(rows):
+                    if (existing["game_id"], existing["map_id"], existing["version_sha256"]) == (
+                        record["game_id"], record["map_id"], record["version_sha256"]
+                    ):
+                        rows[idx] = record
+                        return SimpleNamespace(data=None)
+                rows.append(record)
+                return SimpleNamespace(data=None)
+            return SimpleNamespace(execute=_exec)
+        raise AssertionError(f"Unexpected RPC {name}")
+
 
 def test_map_asset_store_publish_lru_and_private_stream(tmp_path: Path, monkeypatch):
     db = FakeSupabase()
     bind_raw, bind_sha = _build_map_tar_gz("valorant", "bind", "Bind")
     lotus_raw, lotus_sha = _build_map_tar_gz("valorant", "lotus", "Lotus")
-    release_blobs = {
-        "coach-valorant-bind.tar.gz": (bind_raw, bind_sha),
-        "coach-valorant-lotus.tar.gz": (lotus_raw, lotus_sha),
+    abyss_raw, abyss_sha = _build_map_tar_gz("valorant", "abyss", "Abyss")
+    assets_by_name = {
+        "coach-valorant-bind.tar.gz": (1, bind_raw),
+        "coach-valorant-lotus.tar.gz": (2, lotus_raw),
+        "coach-valorant-abyss.tar.gz": (3, abyss_raw),
     }
+    assets_by_id = {aid: raw for aid, raw in assets_by_name.values()}
 
     def fake_resolve(repo, *, tag, asset_name=None, max_bytes):
-        raw, _ = release_blobs[asset_name]
-        return github_releases.ReleaseAsset(repo=repo, tag=tag, asset_id=1, asset_name=asset_name, size=len(raw))
+        aid, raw = assets_by_name[asset_name]
+        return github_releases.ReleaseAsset(repo=repo, tag=tag, asset_id=aid, asset_name=asset_name, size=len(raw))
 
-    def fake_download(asset, *, max_bytes, expected_sha256=None):
-        raw, sha = release_blobs[asset.asset_name]
-        assert expected_sha256 == sha
+    # Match the real github_releases.download_release_asset(repo, asset_id, *, expected_size=None, max_bytes) signature!
+    def fake_download(repo, asset_id, *, expected_size=None, max_bytes):
+        raw = assets_by_id[asset_id]
+        assert expected_size == len(raw)
+        assert max_bytes >= len(raw)
         return raw
 
     monkeypatch.setattr(github_releases, "resolve_release_asset", fake_resolve)
@@ -223,7 +260,8 @@ def test_map_asset_store_publish_lru_and_private_stream(tmp_path: Path, monkeypa
     assert tex_path.read_bytes() == b"TEX0\x00\x01\x02\x03"
     assert ctype == "application/octet-stream" and cenc is None
 
-    # Installing + unpacking a 2nd map evicts the 1st from disk LRU cache (max_cached=1)
+    # Evicting 1st map defers deletion into _retired so in-flight FileResponses keep streaming;
+    # a 3rd map drains the oldest retired directory.
     store.publish_github(
         "cozycommons/arcade-games",
         "coach-valorant-maps-v2026.12.13",
@@ -233,7 +271,18 @@ def test_map_asset_store_publish_lru_and_private_stream(tmp_path: Path, monkeypa
     )
     lotus_tex, _, _ = store.resolve_map_file("valorant", "lotus", lotus_sha, "Lotus.tex.bin")
     assert lotus_tex.is_file()
-    assert not tex_path.exists()
+    assert tex_path.exists()  # still kept in delayed retired buffer!
+
+    store.publish_github(
+        "cozycommons/arcade-games",
+        "coach-valorant-maps-v2026.12.13",
+        admin_id,
+        sha256=abyss_sha,
+        asset_name="coach-valorant-abyss.tar.gz",
+    )
+    abyss_tex, _, _ = store.resolve_map_file("valorant", "abyss", abyss_sha, "Abyss.tex.bin")
+    assert abyss_tex.is_file()
+    assert not tex_path.exists()  # now drained safely!
 
 
 def test_replay_presigned_upload_isolation_and_ephemeral_retention():
@@ -255,7 +304,7 @@ def test_replay_presigned_upload_isolation_and_ephemeral_retention():
     b1, f1 = upload_match(user_a, "match-1", "bind", t0)
     assert f1["evicted_match_ids"] == []
     assert f"uploads/{user_a}/{b1['upload_id']}.json.gz" not in db.objects
-    assert f"replays/{user_a}/valorant/match-1.json.gz" in db.objects
+    assert f"replays/{user_a}/valorant/match-1/{b1['upload_id']}.json.gz" in db.objects
 
     # Pin match-1 so it survives retention sweep
     store.pin_replay(user_a, "valorant", "match-1", pinned=True)
@@ -269,14 +318,39 @@ def test_replay_presigned_upload_isolation_and_ephemeral_retention():
         store.finalize_upload(user_b, b_a["upload_id"], now=t0)
 
     # Upload 3 unpinned matches -> oldest unpinned (match-2) is swept while match-1 (pinned) stays!
-    upload_match(user_a, "match-2", "lotus", t0 + timedelta(minutes=1))
-    upload_match(user_a, "match-3", "abyss", t0 + timedelta(minutes=2))
-    _, f4 = upload_match(user_a, "match-4", "summit", t0 + timedelta(minutes=3))
+    b2, _ = upload_match(user_a, "match-2", "lotus", t0 + timedelta(minutes=1))
+    b3, _ = upload_match(user_a, "match-3", "abyss", t0 + timedelta(minutes=2))
+    b4, f4 = upload_match(user_a, "match-4", "summit", t0 + timedelta(minutes=3))
     assert f4["evicted_match_ids"] == ["match-2"]
-    assert f"replays/{user_a}/valorant/match-1.json.gz" in db.objects
-    assert f"replays/{user_a}/valorant/match-2.json.gz" not in db.objects
-    assert f"replays/{user_a}/valorant/match-3.json.gz" in db.objects
-    assert f"replays/{user_a}/valorant/match-4.json.gz" in db.objects
+    assert f"replays/{user_a}/valorant/match-1/{b1['upload_id']}.json.gz" in db.objects
+    assert f"replays/{user_a}/valorant/match-2/{b2['upload_id']}.json.gz" not in db.objects
+    assert f"replays/{user_a}/valorant/match-3/{b3['upload_id']}.json.gz" in db.objects
+    assert f"replays/{user_a}/valorant/match-4/{b4['upload_id']}.json.gz" in db.objects
+
+    # Truncated gzip raises ValueError (400), not EOFError (500)
+    trunc = gzip.compress(b'{"match_id":"m-trunc"}')[:-4]
+    with pytest.raises(ValueError, match="not valid gzip"):
+        replays.validate_replay_payload(trunc, expected_sha256=hashlib.sha256(trunc).hexdigest())
+
+    # Epoch-ms and junk played_at normalize safely instead of crashing Postgres timestamptz
+    blob_ts = gzip.compress(json.dumps({"match_id": "m-ts", "played_at": 1765600000000}).encode("utf-8"))
+    parsed_ts = replays.validate_replay_payload(blob_ts, expected_sha256=hashlib.sha256(blob_ts).hexdigest())
+    assert parsed_ts["played_at"].endswith("+00:00")
+    blob_junk = gzip.compress(json.dumps({"match_id": "m-junk", "played_at": "not-a-date"}).encode("utf-8"))
+    assert replays.validate_replay_payload(blob_junk, expected_sha256=hashlib.sha256(blob_junk).hexdigest())["played_at"] is None
+
+    # 3-hour sweep removes late-arriving staged objects even for finalized rows
+    late_key = f"uploads/{user_a}/{b1['upload_id']}.json.gz"
+    db.objects[late_key] = b"late-put"
+    store.sweep_expired_uploads(user_a, now=t0 + timedelta(hours=4))
+    assert late_key not in db.objects
+
+    # Pending upload cap is enforced
+    capped = replays.CoachReplayStore(FakeSupabase(), max_pending_uploads=2)
+    capped.begin_upload(user_a, "valorant", "m-cap-1", expected_sha256="a" * 64, expected_bytes=64, now=t0)
+    capped.begin_upload(user_a, "valorant", "m-cap-2", expected_sha256="b" * 64, expected_bytes=64, now=t0)
+    with pytest.raises(ValueError, match="Too many pending"):
+        capped.begin_upload(user_a, "valorant", "m-cap-3", expected_sha256="c" * 64, expected_bytes=64, now=t0)
 
     # Postgres summary row for match-2 persists permanently with has_replay=False!
     row2 = next(r for r in db.tables["coach_matches"] if r["match_id"] == "match-2")
@@ -300,7 +374,11 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
             repo=repo, tag=tag, asset_id=1, asset_name=asset_name, size=len(bind_raw)
         ),
     )
-    monkeypatch.setattr(github_releases, "download_release_asset", lambda asset, *, max_bytes, expected_sha256=None: bind_raw)
+    monkeypatch.setattr(
+        github_releases,
+        "download_release_asset",
+        lambda repo, asset_id, *, expected_size=None, max_bytes: bind_raw,
+    )
 
     app = FastAPI()
     app.state.coach_supabase = db
