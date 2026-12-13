@@ -1,3 +1,4 @@
+import { Evidence } from '../chefs/Evidence.jsx';
 import React, { Suspense, use, useDeferredValue, useId, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { getUrl } from '../api.js';
@@ -392,7 +393,7 @@ function steps(id, row, form, plan) {
     out.push({ key: 'out', label: 'Take it out at', value: pullAt,
       note: `on the thermometer, ${about}${id === 'hot_and_pull' ? '. Sear it right away.'
         : id === 'hot_then_drop' && !canWait && !coolFirst ? `. Below ${fmtF(SAFE_HOLD_C)} it can’t wait, so skip cooling the bath and sear right away.`
-          : canWait ? ', or any time after.' : `. Below ${fmtF(SAFE_HOLD_C)} it can’t wait: sear right away.`}` });
+          : canWait ? '. Check the center before finishing.' : `. Below ${fmtF(SAFE_HOLD_C)} it can’t wait: sear right away.`}` });
   }
   // What a longer sear changes: the layer under the crust that goes past the target.
   const under = row.overcooked_mm > 0 ? `${fmtDepth(row.overcooked_mm)} a side cooks past ${doneness(target)}` : `nothing cooks past ${doneness(target)}`;
@@ -423,7 +424,7 @@ function safety(id, row, target) {
   if (coolest >= SAFE_HOLD_C) return null;
   return {
     ok: row.minutes <= SAFE_HOURS * 60,
-    text: `Below ${fmtF(SAFE_HOLD_C)}, keep the whole cook under ${SAFE_HOURS} h. This one takes ${fmtMinutes(row.minutes)}.`,
+    text: `Planner limit below ${fmtF(SAFE_HOLD_C)}: ${SAFE_HOURS} h in the bath. This plan takes ${fmtMinutes(row.minutes)}.`,
   };
 }
 
@@ -671,6 +672,12 @@ function Answer({ form, stale, cook, readings, party, picked, onPick, eatAt, onE
           <div className="cc-accordion__content">{stepList}</div>
         </details>
       ) : <>{stepList}{schedule}<p className="sv-answer__trade">{tradeoff(id, row, form.target)}</p></>}
+      <Evidence personalized={Boolean(form.calibration?.alpha || form.calibration?.h_bath)}>
+        <p>Thickness and starting temperature help predict how long heat takes to reach the center.
+          {id !== 'classic' && ' A hotter bath builds up heat in the outer layers, so the center keeps warming after the bath changes or the steak comes out.'}
+          {form.sear > 0 && ' The finish estimate varies with how well the pan touches the steak.'}</p>
+        <p>In five measured cooks, default bath times ran 14–47% long. Check the center with a thermometer.</p>
+      </Evidence>
       {safe && (safe.ok
         ? <p className="cc-help sv-answer__safe">{safe.text}</p>
         : <p className="cc-notice cc-notice--error" role="alert">{safe.text}</p>)}

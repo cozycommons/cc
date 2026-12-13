@@ -1,9 +1,9 @@
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RoastApp, { forgetPlans, queryOf } from './RoastApp.jsx';
-import ChefsHome from './ChefsHome.jsx';
+import ChefsRoutes from './ChefsRoutes.jsx';
 
 vi.mock('../components/SiteHeader.jsx', () => ({ default: () => null }));
 vi.mock('../api.js', () => ({ getUrl: () => 'https://api.test' }));
@@ -58,6 +58,10 @@ describe('Oven roast', () => {
     await act(async () => { render(<RoastApp />); });
     expect(screen.getByText('Pull it out at').nextSibling).toHaveTextContent('106°F');
     expect(screen.getByText(/the center climbs 24°F/)).toBeInTheDocument();
+    expect(screen.getByText(/USDA minimum of 325°F/)).toBeInTheDocument();
+    expect(screen.queryByText('Personalized')).toBeNull();
+    fireEvent.click(screen.getByText('Why this works'));
+    expect(screen.getByText(/minute of searing per side/)).toBeVisible();
     expect(screen.getByText(/Sear hard/)).toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(4);
   });
@@ -80,6 +84,7 @@ describe('Oven roast', () => {
     expect(body.fan).toBe(false);
     expect(body.cooks[0].readings.map(([m]) => m)).toEqual([10, 25, 40]);
     expect(await screen.findByText(/Tuned to this oven from 1 cook/)).toHaveTextContent('20% faster');
+    expect(await screen.findByText('Personalized')).toBeInTheDocument();
     expect(fetch.mock.calls.at(-1)[0]).toContain('h=42');
   });
 
@@ -103,8 +108,14 @@ describe('Oven roast', () => {
     expect(JSON.parse(localStorage.getItem('chefs.roast.cooks'))).toHaveLength(2);
   });
 
-  it('lists the techniques', () => {
-    render(<MemoryRouter><ChefsHome /></MemoryRouter>);
+  it('links to the evidence behind both planners', async () => {
+    render(<MemoryRouter initialEntries={['/chefs']}>
+      <Routes><Route path="/chefs/*" element={<ChefsRoutes />} /></Routes>
+    </MemoryRouter>);
     expect(screen.getByRole('link', { name: /Oven roast/ })).toHaveAttribute('href', '/chefs/roast');
+    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Science & Sources' })));
+    expect(await screen.findByRole('heading', { name: 'Science & Sources' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'comparison table' })).toHaveAttribute('href', expect.stringContaining('validation.md#'));
+    expect(screen.getByRole('link', { name: 'USDA home guidance' })).toHaveAttribute('href', expect.stringContaining('ask.fsis.usda.gov'));
   });
 });
