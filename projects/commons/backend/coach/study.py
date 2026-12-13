@@ -128,6 +128,7 @@ def _grade_flash(
         "origin_cm": [float(fl.get("x") or 0), float(fl.get("y") or 0), float(fl.get("z") or 0)],
         "yaw_deg": float(fl.get("yaw") or 0),
         "pop": fl.get("pop"),
+        "path": fl.get("path") or [],
         "enemies_blinded": enemies_blinded,
         "allies_blinded": allies_blinded,
         "verdict": verdict,
@@ -261,7 +262,7 @@ def analyze_replay_document(
             category = "death"
 
         tags: list[str] = [category]
-        if str(ev.get("part") or "").lower() == "head":
+        if is_kill and str(ev.get("part") or "").lower() == "head":
             tags.append("headshot")
         if win_moving > 0:
             tags.append("moving_shot")
@@ -274,6 +275,46 @@ def analyze_replay_document(
 
         clip_start = max(r_start, t_ms - CLIP_PRE_MS)
         clip_end = max(clip_start + 500, min(r_end, t_ms + (400 if fell_off else CLIP_POST_MS)))
+
+        # Pre-fight intel clues ("How could I have known?" in the 5 s prior)
+        intel_clues: list[dict[str, Any]] = []
+        focus_pos = _track_sample_at(tracks.get(focus_puuid) or [], t_ms) if focus_puuid else None
+        for s in shots:
+            if not isinstance(s, dict):
+                continue
+            st_ms = int(s.get("t") or 0)
+            if not (t_ms - 5000 <= st_ms < t_ms - 150):
+                continue
+            sp = str(s.get("puuid") or "")
+            sp_team = str((players.get(sp) or {}).get("team") or "")
+            if not sp or (focus_team and sp_team == focus_team):
+                continue
+            if focus_pos and s.get("x") is not None:
+                d_m = round(math.dist(focus_pos[1:4], (float(s["x"]), float(s["y"]), float(s.get("z") or 0))) / 100.0, 1)
+                if d_m > 38.0:
+                    continue
+            else:
+                d_m = None
+            who = str((players.get(sp) or {}).get("agent") or "Enemy")
+            intel_clues.append({
+                "t_ms": st_ms,
+                "kind": "audio_shot",
+                "text": f"{who} fired {s.get('weapon') or 'weapon'} {round((t_ms - st_ms) / 1000.0, 1)}s earlier"
+                + (f" ({d_m} m away)." if d_m is not None else "."),
+            })
+            if len(intel_clues) >= 3:
+                break
+        for u in utility:
+            if len(intel_clues) >= 4:
+                break
+            if isinstance(u, dict) and u.get("kind") == "smoke":
+                ut = int(u.get("t") or 0)
+                if t_ms - 5000 <= ut <= t_ms:
+                    intel_clues.append({
+                        "t_ms": ut,
+                        "kind": "smoke",
+                        "text": f"{u.get('agent') or 'Controller'} smoke deployed {round((t_ms - ut) / 1000.0, 1)}s before fight.",
+                    })
 
         fights.append({
             "fight_id": f"r{round_num + 1}-f{idx + 1}",
@@ -299,6 +340,7 @@ def analyze_replay_document(
                 "had_flash": had_flash,
                 "traded": traded,
                 "fell_off_map": fell_off,
+                "intel_clues": intel_clues,
             },
             "reel_tags": tags,
         })
@@ -338,3 +380,62 @@ def analyze_replay_document(
         "fights": fights,
         "utility_grades": utility_grades,
     }
+
+
+def build_throw_snapshot(
+    doc: dict[str, Any],
+    *,
+    focus_puuid: str,
+    t_ms: int,
+) -> dict[str, Any]:
+    """Build exact enemy, teammate, and active smoke snapshots at t_ms for flash optimization."""
+    players = doc.get("players") if isinstance(doc.get("players"), dict) else {}
+    tracks = doc.get("tracks") if isinstance(doc.get("tracks"), dict) else {}
+    utility = doc.get("utility") if isinstance(doc.get("utility"), list) else []
+
+    focus_info = players.get(focus_puuid) if focus_puuid else None
+    focus_team = str((focus_info or {}).get("team") or "")
+    if not focus_puuid or not focus_team:
+        raise ValueError("Cannot determine focus player or team for replay throw snapshot")
+
+    enemies: list[dict[str, Any]] = []
+    mates: list[dict[str, Any]] = []
+    for pid, samples in tracks.items():
+        if pid == focus_puuid or not isinstance(samples, list):
+            continue
+        sample = _track_sample_at(samples, float(t_ms))
+        if not sample or len(sample) < 5:
+            continue
+        info = players.get(pid) or {}
+        team = str(info.get("team") or "")
+        if not team:
+            continue
+        entry = {
+            "eye_cm": [float(sample[1]), float(sample[2]), float(sample[3]) + 76.0],
+            "yaw_deg": float(sample[4]),
+            "agent": str(info.get("agent") or info.get("name") or "player"),
+        }
+        if team == focus_team:
+            mates.append(entry)
+        else:
+            enemies.append(entry)
+
+    active_smokes: list[dict[str, Any]] = []
+    for u in utility:
+        if not isinstance(u, dict) or u.get("kind") != "smoke":
+            continue
+        if not (int(u.get("t") or 0) <= t_ms <= int(u.get("end") or 0)):
+            continue
+        ux, uy, uz = u.get("x"), u.get("y"), u.get("z")
+        if ux is None or uy is None or uz is None:
+            continue
+        try:
+            active_smokes.append({
+                "x": float(ux),
+                "y": float(uy),
+                "z": float(uz),
+                "radius": float(u.get("radius") if u.get("radius") is not None else 450.0),
+            })
+        except (TypeError, ValueError):
+            continue
+    return {"enemies": enemies, "mates": mates, "smokes": active_smokes}

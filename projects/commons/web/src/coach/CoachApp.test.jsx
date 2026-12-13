@@ -70,6 +70,35 @@ describe('CoachApp', () => {
       if (target.includes('/coach/cues')) {
         return Promise.resolve({ ok: true, json: async () => ({ active_cues_json: [{ text: 'Stop before firing', done: false }] }) });
       }
+      if (target.includes('/coach/insights')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            trends: [
+              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', played_at: '2026-12-13T10:00:00Z', kills: 18, deaths: 12, headshot_pct: 32.0, moving_shot_pct: 24.5, flashes_thrown: 9, enemies_blinded: 7, has_replay: true },
+            ],
+            reels: [
+              {
+                tag: 'moving_shot',
+                title: 'Moving Shots',
+                description: 'Fights where you fired above accurate stop-to-shoot speed.',
+                count: 1,
+                clips: [{ match_id: 'm-1', map_id: 'bind', fight_id: 'f-1', round_num: 3, t_ms: 42000, category: 'death', metrics_json: { weapon: 'Guardian' }, reel_tags: ['moving_shot'] }],
+              },
+            ],
+            before_queue: {
+              analyzed_matches: 1,
+              playable_replays: 1,
+              practice_runs_7d: 2,
+              avg_moving_shot_pct: 24.5,
+              avg_headshot_pct: 32.0,
+              active_cues: [{ text: 'Stop before firing', done: false }],
+              focus_items: [{ id: 'moving-shots', title: 'Stop before firing (24.5% moving shots)', action: 'Open Moving Shots reel.' }],
+            },
+          }),
+        });
+      }
       return Promise.resolve({ ok: true, json: async () => ({}) });
     });
 
@@ -91,6 +120,15 @@ describe('CoachApp', () => {
         expect.objectContaining({ method: 'POST' }),
       );
     });
+
+    fireEvent.click(screen.getByRole('button', { name: /Before Queue/i }));
+    expect(await screen.findByText(/Stop before firing \(24.5% moving shots\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Reels/i }));
+    expect(await screen.findByText(/Moving Shots \(1\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
+    expect(await screen.findByText('18 / 12')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /3D Maps/i }));
     expect(await screen.findByText('Bind')).toBeInTheDocument();

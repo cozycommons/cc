@@ -117,6 +117,18 @@ export function simulateFlashThrow(token, payload) {
   });
 }
 
+export function improveFlashThrow(token, payload) {
+  return coachFetch(token, '/coach/flash/improve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getCoachInsights(token, gameId = 'valorant') {
+  return coachFetch(token, `/coach/insights?game_id=${encodeURIComponent(gameId)}`);
+}
+
 export function listPlaybooks(token, gameId = 'valorant', mapId = null) {
   const params = new URLSearchParams({ game_id: gameId });
   if (mapId) params.set('map_id', mapId);

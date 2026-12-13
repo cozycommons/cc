@@ -159,4 +159,130 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
     assert dl.status_code == 200
     assert dl.json()["match_id"] == "m-study-1"
 
+    # Smoke-aware LOS check blocks flash visibility when a smoke sphere sits between pop and enemy eye
+    pop = body["pop"]
+    mid_x = (pop[1] + (-300.0)) / 2.0
+    mid_y = (pop[2] + 0.0) / 2.0
+    mid_z = (pop[3] + 160.0) / 2.0
+    res_smoke = client.post(
+        "/coach/flash/simulate",
+        json={
+            "game_id": "valorant",
+            "map_id": "bind",
+            "origin_cm": [0, 0, 160],
+            "yaw_deg": 0.0,
+            "pitch_deg": 5.0,
+            "kind": "overhand",
+            "enemies": [{"id": "e1", "label": "Raze", "eye_cm": [-300, 0, 160], "yaw_deg": 0.0}],
+            "smokes": [{"x": mid_x, "y": mid_y, "z": mid_z, "radius": 350.0}],
+        },
+    )
+    assert res_smoke.status_code == 200
+    assert res_smoke.json()["verdicts"][0]["blinded"] is False
+
+    # POST /coach/flash/improve finds a calibrated alternative throw from raw Flash Lab inputs
+    imp = client.post(
+        "/coach/flash/improve",
+        json={
+            "game_id": "valorant",
+            "map_id": "bind",
+            "origin_cm": [0, 0, 160],
+            "thrower_yaw": 0.0,
+            "enemies": [{"id": "e1", "label": "Raze", "eye_cm": [-300, 0, 160], "yaw_deg": 0.0}],
+        },
+    )
+    assert imp.status_code == 200, imp.text
+    imp_body = imp.json()
+    assert imp_body["alternative"] is not None
+    assert "path" in imp_body["alternative"]
+    assert imp_body["alternative"]["enemies_blinded"]
+
+    # Semaphore(1) guard returns HTTP 429 when another improve search is in flight
+    assert flash_service._IMPROVE_SEMAPHORE.acquire(blocking=False)
+    try:
+        busy = client.post(
+            "/coach/flash/improve",
+            json={
+                "game_id": "valorant",
+                "map_id": "bind",
+                "origin_cm": [0, 0, 160],
+                "thrower_yaw": 0.0,
+                "enemies": [{"id": "e1", "label": "Raze", "eye_cm": [-300, 0, 160], "yaw_deg": 0.0}],
+            },
+        )
+        assert busy.status_code == 429
+    finally:
+        flash_service._IMPROVE_SEMAPHORE.release()
+
+    # Grade-backed /coach/flash/improve snapshots replay actors & caches better_throw_json.alternative
+    replay_full = {
+        "match_id": "m-grade-1",
+        "map": "bind",
+        "started_at": "2026-12-13T12:00:00Z",
+        "rounds": [{"start": 0, "buy_end": 10000}],
+        "players": {
+            "p-me": {"name": "Matt#NA1", "team": "Blue", "agent": "KAY/O", "tracked": True},
+            "p-foe": {"name": "Raze#9", "team": "Red", "agent": "Raze", "tracked": True},
+        },
+        "tracks": {
+            "p-me": [[14000, 0, 0, 84, 0.0, 0.0, 0]],
+            "p-foe": [[14000, -300, 0, 84, 0.0, 0.0, 0]],
+        },
+        "shots": [],
+        "damage": [],
+        "flashes": [
+            {
+                "t": 14000,
+                "round": 0,
+                "puuid": "p-me",
+                "kind": "kayo_flash",
+                "x": 0,
+                "y": 0,
+                "z": 160,
+                "yaw": 0.0,
+                "hits": [],
+                "pop": [15100, 200, 0, 160],
+            }
+        ],
+        "utility": [],
+    }
+    client.put("/coach/profile", json={"game_id": "valorant", "handle": "Matt#NA1"})
+    rf_gz = gzip.compress(json.dumps(replay_full).encode("utf-8"))
+    rf_sha = hashlib.sha256(rf_gz).hexdigest()
+    began2 = client.post(
+        "/coach/uploads/begin",
+        json={"game_id": "valorant", "match_id": "m-grade-1", "expected_sha256": rf_sha, "expected_bytes": len(rf_gz)},
+    ).json()
+    db.objects[f"uploads/{user.id}/{began2['upload_id']}.json.gz"] = rf_gz
+    assert client.post(f"/coach/uploads/{began2['upload_id']}/finalize", json={}).status_code == 200
+    assert client.post("/coach/matches/m-grade-1/analyze?game_id=valorant").status_code == 200
+    match_detail = client.get("/coach/matches/m-grade-1?game_id=valorant").json()
+    grade_id = match_detail["utility_grades"][0]["grade_id"]
+
+    # Map mismatch on a grade-backed /coach/flash/improve is rejected with 400 (never caches wrong map)
+    wrong_map = client.post(
+        "/coach/flash/improve",
+        json={"game_id": "valorant", "map_id": "lotus", "match_id": "m-grade-1", "grade_id": grade_id},
+    )
+    assert wrong_map.status_code == 400
+
+    imp1 = client.post(
+        "/coach/flash/improve",
+        json={"game_id": "valorant", "map_id": "bind", "match_id": "m-grade-1", "grade_id": grade_id},
+    )
+    assert imp1.status_code == 200, imp1.text
+    assert imp1.json()["alternative"] is not None
+
+    # Second call returns cached alternative immediately even if search semaphore is busy
+    assert flash_service._IMPROVE_SEMAPHORE.acquire(blocking=False)
+    try:
+        imp2 = client.post(
+            "/coach/flash/improve",
+            json={"game_id": "valorant", "map_id": "bind", "match_id": "m-grade-1", "grade_id": grade_id},
+        )
+        assert imp2.status_code == 200
+        assert imp2.json().get("cached") is True
+    finally:
+        flash_service._IMPROVE_SEMAPHORE.release()
+
     flash_service._MESH_CACHE.close_all()
