@@ -15,6 +15,18 @@ secret.
 ``received_at`` is stamped by the database on insert. The slate
 layer (espn/scoreboard.py) judges freshness on ``fetched_at``, so a
 ``fetched_at`` in the future is refused: it would never go stale.
+
+What is stored is the slate projection of the pushed payload, not
+the raw response (see ``slim_scoreboard_payload``): the slate layer
+reads only each event's date, season and competitor team ids,
+while a raw month response runs ~5 MB of odds, broadcasts,
+competitor records and other box-score metadata. Storing the
+projection keeps every ingest a small, fast upsert — the raw
+month upserts took ~12 s and intermittently failed with 500s
+(Dec 2026) — and keeps the slate layer's reads small too. Rows
+stored before the projection are full responses; the projection
+keeps a subset of their shape, so old and new rows parse
+identically.
 """
 
 from __future__ import annotations
@@ -64,14 +76,65 @@ def _parse_ts(value) -> datetime | None:
     return moment
 
 
+def slim_scoreboard_payload(payload):
+    """The slate projection of an ESPN scoreboard payload.
+
+    Keeps exactly what espn/scoreboard.py's
+    ``parse_espn_scoreboard`` reads — each event's ``date``,
+    ``season`` and competitions' competitor team ids — and drops
+    everything else (odds, broadcasts, records, links: the bulk of
+    a month response). Non-dict events are dropped; the parser
+    skips them anyway, and an event with no competitions still
+    contributes its date's season type, so dict events are kept
+    even when their competitions slim to none. A payload without
+    an events list passes through unchanged: the relay route
+    rejects those before storing, and the store stays total on its
+    input.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    events = payload.get("events")
+    if not isinstance(events, list):
+        return payload
+    slim_events = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        slim = {}
+        if "date" in event:
+            slim["date"] = event["date"]
+        if isinstance(event.get("season"), dict):
+            slim["season"] = event["season"]
+        competitions = []
+        for competition in event.get("competitions") or []:
+            if not isinstance(competition, dict):
+                continue
+            competitors = []
+            for competitor in competition.get("competitors") or []:
+                if not isinstance(competitor, dict):
+                    continue
+                entry = {}
+                if competitor.get("id") is not None:
+                    entry["id"] = competitor["id"]
+                team = competitor.get("team")
+                if isinstance(team, dict) and team.get("id") is not None:
+                    entry["team"] = {"id": team["id"]}
+                competitors.append(entry)
+            competitions.append({"competitors": competitors})
+        slim["competitions"] = competitions
+        slim_events.append(slim)
+    return {"events": slim_events}
+
+
 def record_scoreboard_payload(
     supabase, request_key, payload, fetched_at, *, now=None
 ) -> dict:
     """Upsert one relayed payload; returns the stored row.
 
-    A re-push of the same key replaces the row (newer fetch wins);
-    the relay pushes on a fixed cadence, so this is the steady state,
-    not an error path.
+    The payload is stored as its slate projection (see
+    ``slim_scoreboard_payload``). A re-push of the same key
+    replaces the row (newer fetch wins); the relay pushes on a
+    fixed cadence, so this is the steady state, not an error path.
     """
     moment = _parse_ts(fetched_at)
     if moment is None:
@@ -81,7 +144,7 @@ def record_scoreboard_payload(
         raise ValueError("fetched_at is in the future")
     row = {
         "request_key": request_key,
-        "payload": payload,
+        "payload": slim_scoreboard_payload(payload),
         "fetched_at": moment.astimezone(timezone.utc).isoformat(),
     }
     res = (
