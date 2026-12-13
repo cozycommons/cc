@@ -68,8 +68,8 @@ class FakeQuery:
     def __init__(self, db: "FakeSupabase", table: str):
         self.db = db
         self.table = table
-        self.filters: list[tuple[str, object]] = []
-        self.order_by: tuple[str, bool] | None = None
+        self.filters: list[tuple[str, str, object]] = []
+        self.order_clauses: list[tuple[str, bool, bool]] = []
         self.limit_n: int | None = None
         self.op: tuple[str, object, object] | None = None
 
@@ -77,11 +77,20 @@ class FakeQuery:
         return self
 
     def eq(self, col: str, val):
-        self.filters.append((col, val))
+        self.filters.append(("eq", col, val))
         return self
 
-    def order(self, col: str, desc: bool = False):
-        self.order_by = (col, desc)
+    def in_(self, col: str, values):
+        self.filters.append(("in", col, list(values)))
+        return self
+
+    def gte(self, col: str, val):
+        self.filters.append(("gte", col, val))
+        return self
+
+    def order(self, col: str, desc: bool = False, nullsfirst: bool | None = None):
+        nf = desc if nullsfirst is None else nullsfirst
+        self.order_clauses.append((col, desc, nf))
         return self
 
     def limit(self, n: int):
@@ -105,15 +114,26 @@ class FakeQuery:
         return self
 
     def _matches(self, row: dict) -> bool:
-        return all(row.get(k) == v for k, v in self.filters)
+        for op, k, v in self.filters:
+            if op == "eq" and row.get(k) != v:
+                return False
+            if op == "in" and row.get(k) not in v:
+                return False
+            if op == "gte":
+                rv = row.get(k)
+                if rv is None or str(rv) < str(v):
+                    return False
+        return True
 
     def execute(self):
         rows = self.db.tables.setdefault(self.table, [])
         if self.op is None:
             matched = [deepcopy(r) for r in rows if self._matches(r)]
-            if self.order_by:
-                col, desc = self.order_by
-                matched.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
+            for col, desc, nullsfirst in reversed(self.order_clauses):
+                non_null = [r for r in matched if r.get(col) not in (None, "")]
+                nulls = [r for r in matched if r.get(col) in (None, "")]
+                non_null.sort(key=lambda r: str(r.get(col)), reverse=desc)
+                matched = (nulls + non_null) if nullsfirst else (non_null + nulls)
             if self.limit_n is not None:
                 matched = matched[: self.limit_n]
             return SimpleNamespace(data=matched)

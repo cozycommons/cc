@@ -1,29 +1,26 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   analyzeCoachMatch,
   getCoachMatch,
   getCoachMatchReplay,
+  listPlaybooks,
+  savePlaybook,
   simulateFlashThrow,
 } from './coachApi';
 import { createDirectionalAudio } from './coachAudio';
-import { cameraToUnrealAngles, fromViewPos, loadValorantScene, toViewPos } from './valorantSceneLoader';
+import { createFlashArcs } from './flashArcs';
+import FlashLessonPanel from './FlashLessonPanel.jsx';
+import {
+  createReplayEffects,
+  lowerBoundEvent,
+  sampleAtTime,
+  writeUnrealDir,
+} from './replayEffects';
+import { cameraToUnrealAngles, fromViewPos, loadValorantScene } from './valorantSceneLoader';
 
-const MAX_TRACERS = 24;
-const MAX_SMOKES = 16;
-const MAX_FLASH_ORBS = 8;
-const EYE_HEIGHT_CM = 76; // track z is capsule centre; camera eye sits 76 cm above it
+const EYE_HEIGHT_CM = 76;
 const MAX_TRACK_AGE_MS = 600;
-
-const SMOKE_COLORS = {
-  Omen: 0x6d4aff,
-  Clove: 0xd946ef,
-  Astra: 0x8b5cf6,
-  Brimstone: 0xd97706,
-  Viper: 0x10b981,
-  Harbor: 0x06b6d4,
-  Jett: 0x94a3b8,
-};
 
 function disposeGroup(group) {
   if (!group) return;
@@ -34,39 +31,6 @@ function disposeGroup(group) {
       mat?.dispose();
     }
   });
-}
-
-function sampleAtTime(samples, targetMs, maxAgeMs = MAX_TRACK_AGE_MS) {
-  if (!Array.isArray(samples) || !samples.length) return null;
-  if (targetMs < samples[0][0]) return null;
-  let lo = 0;
-  let hi = samples.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (samples[mid][0] <= targetMs) lo = mid;
-    else hi = mid - 1;
-  }
-  if (Number.isFinite(maxAgeMs) && targetMs - samples[lo][0] > maxAgeMs) return null;
-  return samples[lo];
-}
-
-// First index i in sorted event array with arr[i].t >= minTime.
-function lowerBoundEvent(arr, minTime) {
-  let lo = 0;
-  let hi = arr.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if ((arr[mid].t || 0) < minTime) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-function writeUnrealDir(yawDeg, pitchDeg, outVec) {
-  const yaw = (yawDeg * Math.PI) / 180;
-  const pitch = (pitchDeg * Math.PI) / 180;
-  const cp = Math.cos(pitch);
-  return outVec.set(Math.cos(yaw) * cp, Math.sin(pitch), Math.sin(yaw) * cp).normalize();
 }
 
 function drawMinimap(canvas, { players, activeTracks, absMs, povPuuid, smokes, flashes }) {
@@ -150,23 +114,26 @@ function drawMinimap(canvas, { players, activeTracks, absMs, povPuuid, smokes, f
   }
 }
 
-export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId = 'valorant', onBack }) {
+export default function CoachViewer3D({
+  token,
+  mapMeta,
+  matchId = null,
+  initialClip = null,
+  gameId = 'valorant',
+  onBack,
+}) {
   const mountRef = useRef(null);
   const minimapRef = useRef(null);
   const cameraRef = useRef(null);
-  const flashGroupRef = useRef(null);
   const replayGroupRef = useRef(null);
-  const effectsGroupRef = useRef(null);
+  const effectsCtrlRef = useRef(null);
+  const flashArcsRef = useRef(null);
   const playerMeshesRef = useRef(new Map());
-  const smokePoolRef = useRef([]);
-  const flashOrbPoolRef = useRef([]);
-  const tracerLineRef = useRef(null);
   const audioRef = useRef(null);
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const lastArcsKeyRef = useRef('');
 
-  // High-frequency playback state lives in refs so the single rAF tick loop runs at 60-144 FPS
-  // with zero React re-renders per frame; UI slider + HUD sync at ~10 Hz.
   const playTimeRef = useRef(0);
   const playingRef = useRef(false);
   const lastAudioMsRef = useRef(-1);
@@ -175,8 +142,10 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
 
   const [status, setStatus] = useState('Initializing 3D viewport…');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [simulating, setSimulating] = useState(false);
   const [flashResult, setFlashResult] = useState(null);
+  const [lastLabThrow, setLastLabThrow] = useState(null);
 
   const [replay, setReplay] = useState(null);
   const [matchRecord, setMatchRecord] = useState(null);
@@ -184,10 +153,11 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
   const [roundIndex, setRoundIndex] = useState(0);
   const [uiPlayTimeMs, setUiPlayTimeMs] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [cameraMode, setCameraMode] = useState('free'); // 'free' | 'pov'
+  const [cameraMode, setCameraMode] = useState('free');
   const [povPuuid, setPovPuuid] = useState('');
   const [audioMuted, setAudioMuted] = useState(false);
   const [activeClip, setActiveClip] = useState(null);
+  const [activeLessonGrade, setActiveLessonGrade] = useState(null);
   const [inspectorTab, setInspectorTab] = useState('watch');
   const [hud, setHud] = useState({ speedMs: 0, weapon: '', kills: [] });
 
@@ -240,13 +210,13 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     () => (Array.isArray(replay?.shots) ? [...replay.shots].sort((a, b) => (a.t || 0) - (b.t || 0)) : []),
     [replay],
   );
-  const flashesList = useMemo(() => (Array.isArray(replay?.flashes) ? replay.flashes : []), [replay]);
-  const killsList = useMemo(
-    () => (Array.isArray(replay?.damage) ? replay.damage.filter((d) => d && d.killed) : []),
+  const damageList = useMemo(
+    () => (Array.isArray(replay?.damage) ? [...replay.damage].sort((a, b) => (a.t || 0) - (b.t || 0)) : []),
     [replay],
   );
+  const flashesList = useMemo(() => (Array.isArray(replay?.flashes) ? replay.flashes : []), [replay]);
+  const killsList = useMemo(() => damageList.filter((d) => d && d.killed), [damageList]);
 
-  // Keep latest derived replay data accessible inside the single rAF loop without restarting WebGL.
   sceneStateRef.current = {
     replay,
     activeTracks,
@@ -258,6 +228,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     povPuuid,
     smokesList,
     shotsList,
+    damageList,
     flashesList,
     killsList,
   };
@@ -275,7 +246,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     audioRef.current?.setMuted(audioMuted);
   }, [audioMuted]);
 
-  // Single WebGL + playback rAF loop (zero per-frame allocations, 10 Hz throttled React HUD).
+  // Single WebGL + playback rAF loop delegating effects to replayEffects & flashArcs.
   useEffect(() => {
     if (!mountRef.current || !mapMeta) return undefined;
     let cancelled = false;
@@ -293,61 +264,20 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     camera.position.set(0, 12, 20);
     cameraRef.current = camera;
 
-    const hemi = new THREE.HemisphereLight(0xc9deff, 0x3e4856, 1.25);
-    scene.add(hemi);
+    scene.add(new THREE.HemisphereLight(0xc9deff, 0x3e4856, 1.25));
     const sun = new THREE.DirectionalLight(0xfff3dc, 2.2);
     scene.add(sun);
     scene.add(sun.target);
-
-    const flashGroup = new THREE.Group();
-    scene.add(flashGroup);
-    flashGroupRef.current = flashGroup;
 
     const replayGroup = new THREE.Group();
     scene.add(replayGroup);
     replayGroupRef.current = replayGroup;
     const playerMeshes = playerMeshesRef.current;
 
-    const effectsGroup = new THREE.Group();
-    scene.add(effectsGroup);
-    effectsGroupRef.current = effectsGroup;
-
-    const smokeGeo = new THREE.SphereGeometry(1, 18, 14);
-    const smokePool = [];
-    for (let i = 0; i < MAX_SMOKES; i++) {
-      const mat = new THREE.MeshLambertMaterial({
-        color: 0x6d4aff,
-        transparent: true,
-        opacity: 0.42,
-        depthWrite: false,
-      });
-      const m = new THREE.Mesh(smokeGeo, mat);
-      m.visible = false;
-      effectsGroup.add(m);
-      smokePool.push(m);
-    }
-    smokePoolRef.current = smokePool;
-
-    const orbGeo = new THREE.SphereGeometry(0.28, 12, 10);
-    const flashPool = [];
-    for (let i = 0; i < MAX_FLASH_ORBS; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
-      const m = new THREE.Mesh(orbGeo, mat);
-      m.visible = false;
-      effectsGroup.add(m);
-      flashPool.push(m);
-    }
-    flashOrbPoolRef.current = flashPool;
-
-    const tracerPositions = new Float32Array(MAX_TRACERS * 6);
-    const tracerGeo = new THREE.BufferGeometry();
-    tracerGeo.setAttribute('position', new THREE.BufferAttribute(tracerPositions, 3));
-    tracerGeo.setDrawRange(0, 0);
-    const tracerMat = new THREE.LineBasicMaterial({ color: 0xfde047 });
-    const tracerLines = new THREE.LineSegments(tracerGeo, tracerMat);
-    tracerLines.frustumCulled = false;
-    effectsGroup.add(tracerLines);
-    tracerLineRef.current = tracerLines;
+    const effectsCtrl = createReplayEffects(scene);
+    effectsCtrlRef.current = effectsCtrl;
+    const flashArcs = createFlashArcs(scene);
+    flashArcsRef.current = flashArcs;
 
     let yaw = 0;
     let pitch = -0.35;
@@ -369,14 +299,16 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
       lastX = e.clientX;
       lastY = e.clientY;
     };
-    const onPointerUp = () => {
-      dragging = false;
-    };
+    const onPointerUp = () => { dragging = false; };
     const onKeyDown = (e) => {
-      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(e.target.tagName)) return;
       keys.add(e.code);
     };
     const onKeyUp = (e) => keys.delete(e.code);
+    const onWindowBlur = () => {
+      dragging = false;
+      keys.clear();
+    };
     const onResize = () => {
       const w = container.clientWidth || 960;
       const h = container.clientHeight || 540;
@@ -390,6 +322,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     window.addEventListener('resize', onResize);
 
     let mapGroup = null;
@@ -401,14 +334,11 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
       sun,
       signal: abortController.signal,
       isCancelled: () => cancelled,
-      onStatus: (msg) => {
-        if (!cancelled) setStatus(msg);
-      },
+      onStatus: (msg) => { if (!cancelled) setStatus(msg); },
     })
       .then((loaded) => {
         if (cancelled || !loaded) return;
         mapGroup = loaded.group;
-        // Do not override camera if user is already in 1st-person POV mode.
         if (sceneStateRef.current.cameraMode !== 'pov') {
           camera.position.copy(loaded.center).add(new THREE.Vector3(0, 14, 18));
           camera.lookAt(loaded.center);
@@ -419,12 +349,9 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
         }
       })
       .catch((err) => {
-        if (!cancelled && err?.name !== 'AbortError') {
-          setError(err.message || 'Failed to load 3D map scene');
-        }
+        if (!cancelled && err?.name !== 'AbortError') setError(err.message || 'Failed to load 3D map scene');
       });
 
-    // Reusable scratch vectors for zero per-frame allocations inside tick().
     let animId = 0;
     let prev = performance.now();
     const euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -437,10 +364,8 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
       const dtMs = Math.min(50, Math.max(0, now - prev));
       const dt = dtMs / 1000;
       prev = now;
-
       const st = sceneStateRef.current;
 
-      // 1. Advance replay clock inside ref (no 60 Hz React setState!).
       if (playingRef.current && st.replay) {
         const clipEndRel = st.activeClip ? Math.max(0, st.activeClip.clip_end_ms - st.roundStartMs) : st.roundDurationMs;
         const limit = Math.min(st.roundDurationMs, clipEndRel);
@@ -455,7 +380,6 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
         }
       }
 
-      // 2. Update 3D players, POV camera, pooled smokes/flashes/tracers, and directional audio.
       if (st.activeTracks) {
         const absMs = st.currentRound?.tracks ? playTimeRef.current : st.roundStartMs + playTimeRef.current;
         let povSample = null;
@@ -468,78 +392,18 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
           }
           if (pid === st.povPuuid) povSample = sample;
           rig.visible = !(st.cameraMode === 'pov' && pid === st.povPuuid);
-          // Track z is capsule center; position rig directly at (x, z, y) in metres.
           rig.position.set(sample[1] * 0.01, sample[3] * 0.01, sample[2] * 0.01);
           writeUnrealDir(sample[4] || 0, 0, tmpDir);
           rig.lookAt(rig.position.x + tmpDir.x, rig.position.y, rig.position.z + tmpDir.z);
         });
 
         if (st.cameraMode === 'pov' && povSample) {
-          // Eye height is +76 cm above track capsule center.
           camera.position.set(povSample[1] * 0.01, (povSample[3] + EYE_HEIGHT_CM) * 0.01, povSample[2] * 0.01);
           writeUnrealDir(povSample[4] || 0, povSample[5] || 0, tmpDir);
           camera.lookAt(camera.position.x + tmpDir.x, camera.position.y + tmpDir.y, camera.position.z + tmpDir.z);
         }
 
-        // Pooled 3D smokes
-        let smokeIdx = 0;
-        for (const u of st.smokesList) {
-          if (smokeIdx >= smokePool.length) break;
-          if (absMs < u.t || absMs > u.end) continue;
-          const m = smokePool[smokeIdx++];
-          m.visible = true;
-          const rM = (u.radius || 450) * 0.01;
-          m.scale.set(rM, rM, rM);
-          m.position.set(u.x * 0.01, u.z * 0.01, u.y * 0.01);
-          m.material.color.setHex(SMOKE_COLORS[u.agent] || 0x6d4aff);
-        }
-        for (let i = smokeIdx; i < smokePool.length; i++) smokePool[i].visible = false;
-
-        // Pooled flash orbs
-        let orbIdx = 0;
-        for (const fl of st.flashesList) {
-          if (orbIdx >= flashPool.length) break;
-          const pop = fl.pop;
-          const endT = pop ? pop[0] + 450 : (fl.t || 0) + 1500;
-          if (absMs < (fl.t || 0) || absMs > endT) continue;
-          const orb = flashPool[orbIdx++];
-          orb.visible = true;
-          if (pop && absMs >= pop[0]) {
-            orb.position.set(pop[1] * 0.01, pop[3] * 0.01, pop[2] * 0.01);
-            orb.scale.setScalar(2.0);
-            orb.material.color.setHex(0x22d3ee);
-          } else {
-            const pt = sampleAtTime(fl.path || [], absMs, Infinity) || [fl.t, fl.x, fl.y, fl.z];
-            orb.position.set(pt[1] * 0.01, pt[3] * 0.01, pt[2] * 0.01);
-            orb.scale.setScalar(0.8);
-            orb.material.color.setHex(0xfacc15);
-          }
-        }
-        for (let i = orbIdx; i < flashPool.length; i++) flashPool[i].visible = false;
-
-        // Binary-searched pooled gunshot tracers (last 140 ms)
-        const posAttr = tracerLines.geometry.getAttribute('position');
-        const arr = posAttr.array;
-        let count = 0;
-        const startShotIdx = lowerBoundEvent(st.shotsList, absMs - 140);
-        for (let i = startShotIdx; i < st.shotsList.length && count < MAX_TRACERS; i++) {
-          const s = st.shotsList[i];
-          if (s.t > absMs) break;
-          writeUnrealDir(s.view_yaw ?? s.yaw ?? 0, s.view_pitch ?? s.pitch ?? 0, tmpDir);
-          const sx = s.x * 0.01;
-          const sy = s.z * 0.01;
-          const sz = s.y * 0.01;
-          const base = count * 6;
-          arr[base] = sx;
-          arr[base + 1] = sy;
-          arr[base + 2] = sz;
-          arr[base + 3] = sx + tmpDir.x * 26;
-          arr[base + 4] = sy + tmpDir.y * 26;
-          arr[base + 5] = sz + tmpDir.z * 26;
-          count++;
-        }
-        posAttr.needsUpdate = true;
-        tracerLines.geometry.setDrawRange(0, count * 2);
+        effectsCtrl.update(st, absMs, tmpDir);
 
         // Directional audio cues
         const prevMs = lastAudioMsRef.current;
@@ -565,7 +429,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
         }
         lastAudioMsRef.current = absMs;
 
-        // 3. Throttled ~10 Hz UI + minimap sync
+        // 10 Hz throttled UI + minimap sync
         if (now - lastUiSyncRef.current >= 100) {
           lastUiSyncRef.current = now;
           if (playingRef.current) setUiPlayTimeMs(Math.round(playTimeRef.current));
@@ -579,7 +443,6 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
             flashes: st.flashesList,
           });
 
-          // Binary search backwards from absMs for POV player's recent weapon
           let weapon = '';
           const wEnd = lowerBoundEvent(st.shotsList, absMs + 1);
           for (let i = wEnd - 1; i >= 0; i--) {
@@ -644,22 +507,21 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('resize', onResize);
       disposeGroup(mapGroup);
-      disposeGroup(flashGroup);
       disposeGroup(replayGroup);
-      disposeGroup(effectsGroup);
+      effectsCtrl.dispose();
+      flashArcs.dispose();
+      effectsCtrlRef.current = null;
+      flashArcsRef.current = null;
       playerMeshes.clear();
-      smokePoolRef.current = [];
-      flashOrbPoolRef.current = [];
-      tracerLineRef.current = null;
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
   }, [mapMeta]);
 
-  // Load match replay + match metadata (fights & utility grades) if opened for a specific match.
   useEffect(() => {
     if (!matchId) {
       setReplay(null);
@@ -675,9 +537,6 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
         if (cancelled) return;
         setReplay(doc);
         setMatchRecord(rec);
-        setRoundIndex(0);
-        playTimeRef.current = 0;
-        setUiPlayTimeMs(0);
         const preferred =
           rec?.study_summary_json?.focus_puuid ||
           Object.keys(doc?.players || {}).find((pid) => doc.players[pid]?.tracked) ||
@@ -687,6 +546,23 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
           setPovPuuid(preferred);
           setCameraMode('pov');
         }
+        if (initialClip) {
+          const rIdx = Number(initialClip.round_num ?? 0);
+          const rStart = Number(doc?.rounds?.[rIdx]?.start ?? 0);
+          const metrics = initialClip.metrics_json || {};
+          const clipStart = Number(metrics.clip_start_ms ?? Math.max(rStart, initialClip.t_ms - 4000));
+          const clipEnd = Number(metrics.clip_end_ms ?? initialClip.t_ms + 1800);
+          setRoundIndex(rIdx);
+          setActiveClip({ ...initialClip, clip_start_ms: clipStart, clip_end_ms: clipEnd });
+          playTimeRef.current = Math.max(0, clipStart - rStart);
+          setUiPlayTimeMs(Math.round(playTimeRef.current));
+          playingRef.current = true;
+          setPlaying(true);
+        } else {
+          setRoundIndex(0);
+          playTimeRef.current = 0;
+          setUiPlayTimeMs(0);
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(err.message || 'Replay not available');
@@ -694,9 +570,9 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     return () => {
       cancelled = true;
     };
-  }, [matchId, gameId]);
+  }, [matchId, gameId, initialClip]);
 
-  // Build reusable player capsule + facing cone meshes once per replay/round change.
+  // Build reusable player rigs once per replay/round change.
   useEffect(() => {
     const group = replayGroupRef.current;
     if (!group) return;
@@ -736,6 +612,18 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     });
   }, [replay, activeTracks]);
 
+  const handleShowLessonArcs = useCallback(({ actual, better, showActual, showBetter }) => {
+    const arcs = flashArcsRef.current;
+    if (!arcs) return;
+    const key = JSON.stringify([actual?.t_ms, better?.yaw_deg, better?.pitch_deg, better?.kind]);
+    if (lastArcsKeyRef.current !== key) {
+      lastArcsKeyRef.current = key;
+      arcs.setActual(actual, 'overhand');
+      arcs.setBetter(better);
+    }
+    arcs.setVisibility({ showActual, showBetter });
+  }, []);
+
   function seekTo(ms) {
     playTimeRef.current = ms;
     lastAudioMsRef.current = -1;
@@ -748,9 +636,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
       const clipStartRel = activeClip ? Math.max(0, activeClip.clip_start_ms - roundStartMs) : 0;
       const clipEndRel = activeClip ? Math.max(0, activeClip.clip_end_ms - roundStartMs) : roundDurationMs;
       const limit = Math.min(roundDurationMs, clipEndRel);
-      if (playTimeRef.current >= limit - 50) {
-        seekTo(clipStartRel);
-      }
+      if (playTimeRef.current >= limit - 50) seekTo(clipStartRel);
       playingRef.current = true;
       setPlaying(true);
     } else {
@@ -792,6 +678,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     if (!cameraRef.current || !mapMeta) return;
     setSimulating(true);
     setError('');
+    setNotice('');
     try {
       const originCm = fromViewPos(cameraRef.current.position);
       const { yawDeg, pitchDeg } = cameraToUnrealAngles(cameraRef.current);
@@ -805,45 +692,11 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
         kind,
       });
       setFlashResult(res);
-
-      const group = flashGroupRef.current;
-      if (group) {
-        disposeGroup(group);
-        group.clear();
-
-        const pts = (res.path || []).map((p) => toViewPos(p[1], p[2], p[3]));
-        if (pts.length >= 2) {
-          const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-          const lineMat = new THREE.LineBasicMaterial({ color: kind === 'overhand' ? 0xf59e0b : 0x38bdf8 });
-          group.add(new THREE.Line(lineGeo, lineMat));
-        }
-
-        const bounceGeo = new THREE.SphereGeometry(0.18, 12, 8);
-        const bounceMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-        for (const b of res.bounces || []) {
-          const m = new THREE.Mesh(bounceGeo, bounceMat);
-          m.position.copy(toViewPos(b[1], b[2], b[3]));
-          group.add(m);
-        }
-
-        if (res.pop && res.pop.length >= 4) {
-          const popMesh = new THREE.Mesh(
-            new THREE.SphereGeometry(0.35, 16, 12),
-            new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
-          );
-          popMesh.position.copy(toViewPos(res.pop[1], res.pop[2], res.pop[3]));
-          group.add(popMesh);
-        }
-
-        const dotGeo = new THREE.SphereGeometry(0.24, 8, 6);
-        const popMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-        const dodgeMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-        for (const [x, y, z, dw] of res.coverage || []) {
-          const dot = new THREE.Mesh(dotGeo, dw <= 250 ? popMat : dodgeMat);
-          dot.position.copy(toViewPos(x, y, z));
-          group.add(dot);
-        }
-      }
+      setLastLabThrow({ origin_cm: originCm, yaw_deg: yawDeg, pitch_deg: pitchDeg, kind, verdict: res.verdict });
+      lastArcsKeyRef.current = '';
+      flashArcsRef.current?.setActual(res, kind);
+      flashArcsRef.current?.setBetter(null);
+      flashArcsRef.current?.setVisibility({ showActual: true, showBetter: false });
     } catch (err) {
       setError(err.message || 'Flash simulation failed');
     } finally {
@@ -851,8 +704,37 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
     }
   }
 
+  async function handleSaveLabThrow(side = 'attack') {
+    if (!lastLabThrow || !mapMeta) return;
+    setError('');
+    setNotice('');
+    try {
+      const res = await listPlaybooks(tokenRef.current, mapMeta.game_id, mapMeta.map_id);
+      const existing = (res.playbooks || []).find((p) => p.map_id === mapMeta.map_id && p.side === side);
+      const savedThrows = Array.isArray(existing?.saved_throws_json) ? existing.saved_throws_json : [];
+      const entry = {
+        label: `Flash Lab ${lastLabThrow.kind} (${Math.round(lastLabThrow.yaw_deg)}° / ${Math.round(lastLabThrow.pitch_deg)}°)`,
+        ...lastLabThrow,
+        saved_at: new Date().toISOString(),
+      };
+      await savePlaybook(tokenRef.current, mapMeta.map_id, side, {
+        gameId: mapMeta.game_id,
+        planJson: existing?.plan_json || {},
+        savedThrowsJson: [...savedThrows, entry].slice(-64),
+      });
+      setNotice(
+        savedThrows.length >= 64
+          ? `Saved throw to ${mapMeta.display_name} (${side}) playbook (64-throw cap reached; oldest trimmed).`
+          : `Saved throw to ${mapMeta.display_name} (${side}) playbook.`,
+      );
+    } catch (err) {
+      setError(err.message || 'Could not save throw');
+    }
+  }
+
   const fights = matchRecord?.fights || [];
   const grades = matchRecord?.utility_grades || [];
+  const intelClues = activeClip?.metrics_json?.intel_clues || [];
 
   return (
     <section className="coach-viewer-wrap">
@@ -874,22 +756,14 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
               >
                 {cameraMode === 'pov' ? 'Game View (POV)' : 'Analysis View (Free)'}
               </button>
-              <select
-                aria-label="POV Player"
-                value={povPuuid}
-                onChange={(e) => setPovPuuid(e.target.value)}
-              >
+              <select aria-label="POV Player" value={povPuuid} onChange={(e) => setPovPuuid(e.target.value)}>
                 {Object.entries(replay.players || {}).map(([pid, info]) => (
                   <option key={pid} value={pid}>
                     {info.agent || '?'} · {info.name || pid.slice(0, 6)}
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                className="coach-btn"
-                onClick={() => setAudioMuted((m) => !m)}
-              >
+              <button type="button" className="coach-btn" onClick={() => setAudioMuted((m) => !m)}>
                 {audioMuted ? 'Audio Off' : '3D Audio On'}
               </button>
             </>
@@ -902,12 +776,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
           >
             {simulating ? 'Simulating…' : 'Left-click Flash'}
           </button>
-          <button
-            type="button"
-            className="coach-btn"
-            disabled={simulating}
-            onClick={() => handleSimulateFlash('underhand')}
-          >
+          <button type="button" className="coach-btn" disabled={simulating} onClick={() => handleSimulateFlash('underhand')}>
             Right-click Pop
           </button>
         </div>
@@ -918,6 +787,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
           <div ref={mountRef} className="coach-viewer-canvas" />
           {status && <div className="coach-viewer-banner">{status}</div>}
           {error && <div className="coach-viewer-banner coach-viewer-error">{error}</div>}
+          {notice && <div className="coach-viewer-banner">{notice}</div>}
 
           {cameraMode === 'pov' && replay && (
             <>
@@ -940,10 +810,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
             </div>
           )}
 
-          {replay && (
-            <canvas ref={minimapRef} width={150} height={150} className="coach-minimap" />
-          )}
-
+          {replay && <canvas ref={minimapRef} width={150} height={150} className="coach-minimap" />}
           {cameraMode !== 'pov' && (
             <div className="coach-viewer-help">Drag to look · WASD move · Q/E down/up · Shift fast</div>
           )}
@@ -955,6 +822,16 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
                 {(flashResult.bounces || []).length} bounce(s)
               </div>
               <p>{flashResult.verdict}</p>
+              {lastLabThrow && (
+                <div className="coach-row-actions" style={{ marginTop: 8 }}>
+                  <button type="button" className="coach-btn" onClick={() => handleSaveLabThrow('attack')}>
+                    Save Attack
+                  </button>
+                  <button type="button" className="coach-btn" onClick={() => handleSaveLabThrow('defense')}>
+                    Save Defense
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -963,15 +840,40 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
           <aside className="coach-study-sidebar">
             <div className="coach-study-sidebar-head">
               <h3>Fight Study</h3>
-              <button
-                type="button"
-                className="coach-btn coach-btn-accent"
-                disabled={analyzing}
-                onClick={handleAnalyzeMatch}
-              >
+              <button type="button" className="coach-btn coach-btn-accent" disabled={analyzing} onClick={handleAnalyzeMatch}>
                 {analyzing ? 'Analyzing…' : fights.length ? 'Re-analyze' : 'Analyze Match'}
               </button>
             </div>
+
+            {activeLessonGrade && (
+              <FlashLessonPanel
+                key={activeLessonGrade.grade_id}
+                getToken={() => tokenRef.current}
+                gameId={gameId}
+                mapId={mapMeta?.map_id}
+                matchId={matchId}
+                grade={activeLessonGrade}
+                onShowArcs={handleShowLessonArcs}
+                onUpdatedGrade={(updated) => {
+                  setActiveLessonGrade((cur) => (cur?.grade_id === updated.grade_id ? updated : cur));
+                  setMatchRecord((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          utility_grades: (prev.utility_grades || []).map((g) =>
+                            g.grade_id === updated.grade_id ? updated : g,
+                          ),
+                        }
+                      : prev,
+                  );
+                }}
+                onClose={() => {
+                  setActiveLessonGrade(null);
+                  flashArcsRef.current?.clear();
+                  lastArcsKeyRef.current = '';
+                }}
+              />
+            )}
 
             {activeClip && (
               <div className="coach-inspector">
@@ -989,11 +891,23 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
                 </div>
                 <div className="coach-inspector-body">
                   {inspectorTab === 'watch' && (
-                    <p>
-                      <strong>R{activeClip.round_num + 1}</strong> · {activeClip.category.toUpperCase()} vs{' '}
-                      {activeClip.metrics_json?.opponent_agent || activeClip.metrics_json?.opponent_name}
-                      {activeClip.metrics_json?.distance_m != null ? ` (${activeClip.metrics_json.distance_m} m)` : ''}
-                    </p>
+                    <>
+                      <p>
+                        <strong>R{activeClip.round_num + 1}</strong> · {activeClip.category.toUpperCase()} vs{' '}
+                        {activeClip.metrics_json?.opponent_agent || activeClip.metrics_json?.opponent_name}
+                        {activeClip.metrics_json?.distance_m != null ? ` (${activeClip.metrics_json.distance_m} m)` : ''}
+                      </p>
+                      {intelClues.length > 0 && (
+                        <div className="coach-intel-box">
+                          <strong>How could I have known?</strong>
+                          <ul>
+                            {intelClues.map((c, idx) => (
+                              <li key={idx}>{c.text}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
                   )}
                   {inspectorTab === 'aim' && (
                     <p>
@@ -1031,9 +945,7 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
                     <strong>R{f.round_num + 1}</strong> · {f.category} vs{' '}
                     {f.metrics_json?.opponent_agent || f.metrics_json?.opponent_name}
                   </div>
-                  <div className="coach-meta">
-                    {(f.reel_tags || []).join(' · ')}
-                  </div>
+                  <div className="coach-meta">{(f.reel_tags || []).join(' · ')}</div>
                 </button>
               ))}
               {!fights.length && (
@@ -1047,10 +959,27 @@ export default function CoachViewer3D({ token, mapMeta, matchId = null, gameId =
                 {grades.map((g) => (
                   <div key={g.grade_id} className="coach-grade-row">
                     <span className="coach-grade-badge">{g.grade}</span>
-                    <div>
+                    <div style={{ flex: 1 }}>
                       <strong>R{g.round_num + 1}</strong> · {g.ability}
                       <div className="coach-meta">{g.better_throw_json?.verdict}</div>
                     </div>
+                    <button
+                      type="button"
+                      className="coach-btn"
+                      onClick={() => {
+                        setActiveClip(null);
+                        setActiveLessonGrade(g);
+                        setCameraMode('free');
+                        const rStart = Number(rounds[g.round_num]?.start ?? 0);
+                        const tMs = Number(g.better_throw_json?.t_ms ?? rStart);
+                        setRoundIndex(Number(g.round_num ?? 0));
+                        seekTo(Math.max(0, tMs - rStart));
+                        playingRef.current = false;
+                        setPlaying(false);
+                      }}
+                    >
+                      Teach
+                    </button>
                   </div>
                 ))}
               </div>

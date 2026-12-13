@@ -222,6 +222,43 @@ class CoachStore:
             "utility_grades_count": len(utility_grades),
         }
 
+    def get_utility_grade(self, user_id: str, game_id: str, match_id: str, grade_id: str) -> dict[str, Any] | None:
+        game_id = validate_game_id(game_id)
+        match_id = validate_match_id(match_id)
+        rows = (
+            self.supabase.table("coach_utility_grades")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .eq("grade_id", grade_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        return rows[0] if rows else None
+
+    def cache_grade_alternative(
+        self,
+        user_id: str,
+        game_id: str,
+        match_id: str,
+        grade_id: str,
+        better_throw_json: dict[str, Any],
+    ) -> None:
+        game_id = validate_game_id(game_id)
+        match_id = validate_match_id(match_id)
+        (
+            self.supabase.table("coach_utility_grades")
+            .update({"better_throw_json": dict(better_throw_json)})
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .eq("grade_id", grade_id)
+            .execute()
+        )
+
     def list_playbooks(self, user_id: str, game_id: str = DEFAULT_GAME, *, map_id: str | None = None) -> list[dict[str, Any]]:
         game_id = validate_game_id(game_id)
         query = (

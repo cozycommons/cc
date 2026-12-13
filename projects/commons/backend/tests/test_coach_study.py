@@ -88,6 +88,8 @@ def test_study_extracts_kills_falls_smoke_and_flash_grades():
     assert fights[0]["metrics_json"]["weapon"] == "Guardian"
     assert fights[0]["metrics_json"]["distance_m"] == 15.0
     assert fights[0]["metrics_json"]["in_smoke"] is True
+    assert isinstance(fights[0]["metrics_json"].get("intel_clues"), list)
+    assert any(c["kind"] == "smoke" for c in fights[0]["metrics_json"]["intel_clues"])
     assert "headshot" in fights[0]["reel_tags"]
     assert "moving_shot" in fights[0]["reel_tags"]
 
@@ -95,6 +97,19 @@ def test_study_extracts_kills_falls_smoke_and_flash_grades():
     assert len(grades) == 1
     assert grades[0]["grade"] == "B"
     assert grades[0]["better_throw_json"]["enemies_blinded"] == 1
+
+    # build_throw_snapshot returns active enemies and smokes with eye height (+76 cm)
+    snap = study.build_throw_snapshot(_sample_replay(), focus_puuid="p-me", t_ms=15000)
+    assert len(snap["enemies"]) == 1
+    assert snap["enemies"][0]["eye_cm"][2] == 276.0
+    assert len(snap["smokes"]) == 1
+
+    # Missing focus player raises ValueError instead of marking everyone as an enemy
+    try:
+        study.build_throw_snapshot(_sample_replay(), focus_puuid="unknown-id", t_ms=15000)
+        raise AssertionError("Expected ValueError for unknown focus player")
+    except ValueError:
+        pass
 
 
 def test_analyze_match_route_persists_fights_and_grades(tmp_path):
@@ -130,3 +145,55 @@ def test_analyze_match_route_persists_fights_and_grades(tmp_path):
     assert match["analysis_status"] == "ready"
     assert len(match["fights"]) == 2
     assert len(match["utility_grades"]) == 1
+
+    # Add an older analyzed match whose replay has expired (has_replay=False)
+    db.tables["coach_matches"].append({
+        "user_id": user.id,
+        "game_id": "valorant",
+        "match_id": "m-old-expired",
+        "map_id": "bind",
+        "agent": "KAY/O",
+        "played_at": "2026-12-01T10:00:00Z",
+        "has_replay": False,
+        "replay_pinned": False,
+        "analysis_status": "ready",
+        "study_summary_json": {"kills": 14, "deaths": 10, "headshot_pct": 25.0, "moving_shot_pct": 10.0},
+    })
+    db.tables["coach_fights"].append({
+        "user_id": user.id,
+        "game_id": "valorant",
+        "match_id": "m-old-expired",
+        "fight_id": "f-expired-1",
+        "round_num": 1,
+        "t_ms": 15000,
+        "category": "kill",
+        "metrics_json": {},
+        "reel_tags": ["moving_shot"],
+    })
+
+    # Add an undated match (played_at=None) and verify it never sorts ahead of dated matches
+    db.tables["coach_matches"].append({
+        "user_id": user.id,
+        "game_id": "valorant",
+        "match_id": "m-undated",
+        "map_id": "bind",
+        "agent": "KAY/O",
+        "played_at": None,
+        "updated_at": "2026-12-13T18:00:00Z",
+        "has_replay": False,
+        "replay_pinned": False,
+        "analysis_status": "ready",
+        "study_summary_json": {"kills": 5, "deaths": 5, "headshot_pct": 10.0, "moving_shot_pct": 5.0},
+    })
+
+    ins_res = client.get("/coach/insights?game_id=valorant")
+    assert ins_res.status_code == 200, ins_res.text
+    ins = ins_res.json()
+    # Trends include undated first (nulls last in DESC -> oldest after reverse), then dated chronological
+    assert [t["match_id"] for t in ins["trends"]] == ["m-undated", "m-old-expired", "m-study-42"]
+    # Reels strictly exclude expired replays (has_replay=False)
+    reel_match_ids = {clip["match_id"] for reel in ins["reels"] for clip in reel["clips"]}
+    assert reel_match_ids == {"m-study-42"}
+    assert ins["before_queue"]["analyzed_matches"] == 3
+    assert ins["before_queue"]["playable_replays"] == 1
+    assert any(item["id"] == "moving-shots" for item in ins["before_queue"]["focus_items"])

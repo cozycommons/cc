@@ -4,6 +4,7 @@ import { useSupabase } from '../contexts/SupabaseContext';
 import { lazyWithRecovery } from '../lazyWithRecovery.js';
 import {
   addPracticeRun,
+  getCoachInsights,
   getCues,
   listCoachMaps,
   listCoachMatches,
@@ -27,6 +28,7 @@ function CoachWorkspace({ token }) {
   const [playbooks, setPlaybooks] = useState([]);
   const [practiceRuns, setPracticeRuns] = useState([]);
   const [cues, setCues] = useState([]);
+  const [insights, setInsights] = useState(null);
   const [cueInput, setCueInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -49,18 +51,20 @@ function CoachWorkspace({ token }) {
     setLoading(true);
     setError('');
     try {
-      const [mapsRes, matchesRes, pbRes, pracRes, cuesRes] = await Promise.all([
+      const [mapsRes, matchesRes, pbRes, pracRes, cuesRes, insRes] = await Promise.all([
         listCoachMaps(token, activeGame),
         listCoachMatches(token, activeGame),
         listPlaybooks(token, activeGame),
         listPracticeRuns(token, activeGame),
         getCues(token, activeGame),
+        getCoachInsights(token, activeGame).catch(() => null),
       ]);
       setMaps(mapsRes.maps || []);
       setMatches(matchesRes.matches || []);
       setPlaybooks(pbRes.playbooks || []);
       setPracticeRuns(pracRes.runs || []);
       setCues(cuesRes.active_cues_json || []);
+      setInsights(insRes);
     } catch (err) {
       setError(err.message || 'Failed to load Cozy Coach data');
     } finally {
@@ -124,7 +128,9 @@ function CoachWorkspace({ token }) {
     setError('');
     setNotice('');
     try {
-      const existing = playbooks.find((p) => p.map_id === pbMapId && p.side === pbSide);
+      // Refetch latest playbook before saving so throws saved in the 3D viewer or another tab are never wiped.
+      const latest = await listPlaybooks(token, gameId, pbMapId);
+      const existing = (latest.playbooks || []).find((p) => p.map_id === pbMapId && p.side === pbSide);
       await savePlaybook(token, pbMapId, pbSide, {
         gameId,
         planJson: { ...existing?.plan_json, notes: pbNotes },
@@ -155,13 +161,24 @@ function CoachWorkspace({ token }) {
     }
   }
 
-  function openMatchIn3D(match) {
-    const mapMeta = maps.find((m) => m.map_id === (match.map_id || '').toLowerCase()) || maps[0];
+  function openMatchIn3D(match, initialClip = null) {
+    const mapKey = (match.map_id || '').toLowerCase();
+    const mapMeta = maps.find((m) => m.map_id === mapKey);
     if (!mapMeta) {
-      setError('No installed 3D map package is available for this game yet.');
+      setError(`3D map package for "${match.map_id || 'this match'}" is not installed yet.`);
       return;
     }
-    setViewerTarget({ mapMeta, matchId: match.has_replay ? match.match_id : null });
+    setViewerTarget({ mapMeta, matchId: match.has_replay ? match.match_id : null, initialClip });
+  }
+
+  function openReelClip(clip) {
+    const mapKey = (clip.map_id || '').toLowerCase();
+    const mapMeta = maps.find((m) => m.map_id === mapKey);
+    if (!mapMeta) {
+      setError(`3D map package for "${clip.map_id || 'this clip'}" is not installed yet.`);
+      return;
+    }
+    setViewerTarget({ mapMeta, matchId: clip.match_id, initialClip: clip });
   }
 
   if (viewerTarget) {
@@ -172,8 +189,12 @@ function CoachWorkspace({ token }) {
             token={token}
             mapMeta={viewerTarget.mapMeta}
             matchId={viewerTarget.matchId}
+            initialClip={viewerTarget.initialClip || null}
             gameId={gameId}
-            onBack={() => setViewerTarget(null)}
+            onBack={() => {
+              setViewerTarget(null);
+              refreshAll(gameId);
+            }}
           />
         </Suspense>
       </div>
@@ -224,7 +245,10 @@ function CoachWorkspace({ token }) {
 
       <nav className="coach-tabs" aria-label="Coach sections">
         {[
+          ['queue', 'Before Queue'],
           ['matches', `Matches (${matches.length})`],
+          ['reels', `Reels (${insights?.reels?.length || 0})`],
+          ['trends', 'Trends'],
           ['maps', `3D Maps (${maps.length})`],
           ['playbooks', 'Playbooks'],
           ['practice', `Practice (${practiceRuns.length})`],
@@ -247,6 +271,135 @@ function CoachWorkspace({ token }) {
         <div className="coach-card">Loading…</div>
       ) : (
         <>
+          {tab === 'queue' && (
+            <div className="coach-grid">
+              <section className="coach-card">
+                <h2>Before-Queue Focus</h2>
+                <div className="coach-kpi-row">
+                  <div className="coach-kpi">
+                    <span>Analyzed</span>
+                    <strong>{insights?.before_queue?.analyzed_matches ?? 0}</strong>
+                  </div>
+                  <div className="coach-kpi">
+                    <span>Playable VODs</span>
+                    <strong>{insights?.before_queue?.playable_replays ?? 0}</strong>
+                  </div>
+                  <div className="coach-kpi">
+                    <span>7d Practice</span>
+                    <strong>{insights?.before_queue?.practice_runs_7d ?? 0}</strong>
+                  </div>
+                  <div className="coach-kpi">
+                    <span>Recent Moving %</span>
+                    <strong>{insights?.before_queue?.avg_moving_shot_pct ?? 0}%</strong>
+                  </div>
+                  <div className="coach-kpi">
+                    <span>Recent HS %</span>
+                    <strong>{insights?.before_queue?.avg_headshot_pct ?? 0}%</strong>
+                  </div>
+                </div>
+                <ul className="coach-list">
+                  {(insights?.before_queue?.focus_items || []).map((item) => (
+                    <li key={item.id} className="coach-list-row">
+                      <div>
+                        <strong>{item.title}</strong>
+                        <div className="coach-meta">{item.action}</div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+              <section className="coach-card">
+                <h2>Quick Launch</h2>
+                <p className="coach-muted">Jump straight into a reel, sticky cues, or 3D Flash Lab before queuing.</p>
+                <div className="coach-stack">
+                  <button type="button" className="coach-btn coach-btn-accent" onClick={() => setTab('reels')}>
+                    Watch Learning Reels
+                  </button>
+                  <button type="button" className="coach-btn" onClick={() => setTab('maps')}>
+                    Open 3D Flash Lab
+                  </button>
+                  <Link to="/coach/cue" className="coach-btn">
+                    Pop Out Sticky Note (/coach/cue)
+                  </Link>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {tab === 'reels' && (
+            <section className="coach-card">
+              <h2>Learning Reels (Playable VODs)</h2>
+              {!(insights?.reels?.length) ? (
+                <p className="coach-muted">Analyze an uploaded match first to build cross-match habit playlists.</p>
+              ) : (
+                <div className="coach-stack">
+                  {insights.reels.map((reel) => (
+                    <article key={reel.tag} className="coach-reel-card">
+                      <div className="coach-study-sidebar-head">
+                        <h3>{reel.title} ({reel.count})</h3>
+                        <span className="coach-meta">{reel.description}</span>
+                      </div>
+                      <div className="coach-clip-list" style={{ marginTop: 8 }}>
+                        {reel.clips.slice(0, 8).map((clip) => (
+                          <button
+                            key={`${clip.match_id}-${clip.fight_id}`}
+                            type="button"
+                            className="coach-clip-item"
+                            onClick={() => openReelClip(clip)}
+                          >
+                            <strong>{clip.map_id || 'Map'} R{clip.round_num + 1}</strong> · {clip.category} vs{' '}
+                            {clip.metrics_json?.opponent_agent || clip.metrics_json?.opponent_name}
+                            <span className="coach-meta" style={{ marginLeft: 8 }}>
+                              {clip.metrics_json?.weapon || ''} · {clip.metrics_json?.first_shot_speed_ms ?? 0} m/s
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === 'trends' && (
+            <section className="coach-card">
+              <h2>Solo Trends (Last {insights?.trends?.length || 0} Analyzed Matches)</h2>
+              {!(insights?.trends?.length) ? (
+                <p className="coach-muted">Analyze matches to track headshot %, moving-shot %, and flash impact over time.</p>
+              ) : (
+                <div className="coach-trends-table-wrap">
+                  <table className="coach-trends-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Map</th>
+                        <th>Agent</th>
+                        <th>K / D</th>
+                        <th>HS %</th>
+                        <th>Moving %</th>
+                        <th>Flashes (Blinded)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {insights.trends.map((t) => (
+                        <tr key={t.match_id}>
+                          <td>{(t.played_at || '').slice(0, 10) || '—'}</td>
+                          <td>{t.map_id || '—'}</td>
+                          <td>{t.agent || '—'}</td>
+                          <td>{t.kills} / {t.deaths}</td>
+                          <td>{t.headshot_pct}%</td>
+                          <td>{t.moving_shot_pct}%</td>
+                          <td>{t.flashes_thrown} ({t.enemies_blinded})</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
           {tab === 'matches' && (
             <div className="coach-grid">
               <section className="coach-card">
@@ -368,6 +521,26 @@ python projects/coach-client/client.py parse --demo <file.vrf>
                   </button>
                 </div>
               </form>
+              {(() => {
+                const cur = playbooks.find((p) => p.map_id === pbMapId && p.side === pbSide);
+                const saved = cur?.saved_throws_json || [];
+                if (!saved.length) return null;
+                return (
+                  <div className="coach-grades-section" style={{ marginTop: 14 }}>
+                    <h4>Saved Throws ({saved.length})</h4>
+                    <ul className="coach-list">
+                      {saved.map((th, idx) => (
+                        <li key={idx} className="coach-list-row">
+                          <div>
+                            <strong>{th.label || `${th.kind} throw`}</strong>
+                            {th.verdict && <div className="coach-meta">{th.verdict}</div>}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
             </section>
           )}
 

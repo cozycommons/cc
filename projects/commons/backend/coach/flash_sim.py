@@ -20,6 +20,7 @@ import os
 import struct
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Iterable, Sequence
@@ -1959,6 +1960,49 @@ def _interp_path(path_s: list[tuple[float, float, float, float]], t: float) -> V
     )
 
 
+def _normalize_smokes_m(smokes: Sequence[Json] | None) -> list[tuple[float, float, float, float]]:
+    out: list[tuple[float, float, float, float]] = []
+    for s in smokes or ():
+        if not isinstance(s, dict):
+            continue
+        x = s.get("x")
+        y = s.get("y")
+        z = s.get("z")
+        if x is None or y is None or z is None:
+            continue
+        r = float(s.get("radius") or 450.0) * 0.01
+        if r > 0.1:
+            out.append((float(x) * 0.01, float(y) * 0.01, float(z) * 0.01, r))
+    return out
+
+
+def _segment_blocked_by_smokes(a_m: Vec3, b_m: Vec3, smokes_m: Sequence[tuple[float, float, float, float]]) -> bool:
+    if not smokes_m:
+        return False
+    dx = b_m[0] - a_m[0]
+    dy = b_m[1] - a_m[1]
+    dz = b_m[2] - a_m[2]
+    seg_len2 = dx * dx + dy * dy + dz * dz
+    for sx, sy, sz, sr in smokes_m:
+        r2 = sr * sr
+        if seg_len2 <= 1e-9:
+            if (a_m[0] - sx) ** 2 + (a_m[1] - sy) ** 2 + (a_m[2] - sz) ** 2 <= r2:
+                return True
+            continue
+        t = ((sx - a_m[0]) * dx + (sy - a_m[1]) * dy + (sz - a_m[2]) * dz) / seg_len2
+        t = max(0.0, min(1.0, t))
+        cx = a_m[0] + t * dx - sx
+        cy = a_m[1] + t * dy - sy
+        cz = a_m[2] + t * dz - sz
+        if cx * cx + cy * cy + cz * cz <= r2:
+            return True
+    return False
+
+
+class _SearchTimeout(Exception):
+    """Internal control-flow signal raised when an optimization search hits its monotonic deadline."""
+
+
 def dodge_window_ms(
     mesh: CollisionMesh | None,
     path_cm: list[list[float]],
@@ -1967,18 +2011,27 @@ def dodge_window_ms(
     enemy_yaw_deg: float | None = None,
     *,
     times_are_ms: bool = False,
+    smokes_m: Sequence[tuple[float, float, float, float]] = (),
+    deadline: float | None = None,
+    raise_on_timeout: bool = False,
 ) -> int | None:
     """Estimate time from first visible flight sample to pop at a fixed viewpoint.
 
-    Returns None if the pop point itself is blocked from the enemy's line of sight.
+    Returns None if the pop point itself is blocked by geometry or active smoke spheres.
     """
     if not path_cm or len(pop_cm) < 4:
+        return None
+    if deadline is not None and time.monotonic() >= deadline:
+        if raise_on_timeout:
+            raise _SearchTimeout()
         return None
     scale_t = 0.001 if times_are_ms else 1.0
     pop_t = pop_cm[0] * scale_t
     pop_m = (pop_cm[1] * 0.01, pop_cm[2] * 0.01, pop_cm[3] * 0.01)
     eye_m = (enemy_eye_cm[0] * 0.01, enemy_eye_cm[1] * 0.01, enemy_eye_cm[2] * 0.01)
     if math.dist(eye_m, pop_m) > MAX_BLIND_DIST_M:
+        return None
+    if _segment_blocked_by_smokes(eye_m, pop_m, smokes_m):
         return None
     if mesh is not None and not mesh.has_los(eye_m, pop_m):
         return None
@@ -1990,10 +2043,14 @@ def dodge_window_ms(
         return 0
     # An early glimpse still gives warning after a bounce takes the flash behind cover.
     for i in range(math.ceil((pop_t - start_t) / 0.025)):
+        if deadline is not None and (i & 3) == 0 and time.monotonic() >= deadline:
+            if raise_on_timeout:
+                raise _SearchTimeout()
+            return None
         probe = start_t + i * 0.025
         pt = _interp_path(path_s, probe)
         in_fov = enemy_yaw_deg is None or _in_front_cone(eye_m, enemy_yaw_deg, pt, cos_limit=0.0)
-        if in_fov and (mesh is None or mesh.has_los(eye_m, pt)):
+        if in_fov and not _segment_blocked_by_smokes(eye_m, pt, smokes_m) and (mesh is None or mesh.has_los(eye_m, pt)):
             return round((pop_t - probe) * 1000)
     return 0
 
@@ -2007,31 +2064,53 @@ def _eval_candidate(
     enemies: list[Json],
     mates: list[Json],
     thrower_yaw: float,
+    *,
+    smokes_m: Sequence[tuple[float, float, float, float]] = (),
+    deadline: float | None = None,
 ) -> tuple[float, Json] | None:
+    if deadline is not None and time.monotonic() >= deadline:
+        raise _SearchTimeout()
     sim = simulate_flash(mesh, eye_cm, yaw, pitch, kind=kind)
     pop = sim["pop"]
     pop_m = (pop[1] * 0.01, pop[2] * 0.01, pop[3] * 0.01)
     eye_m = (eye_cm[0] * 0.01, eye_cm[1] * 0.01, eye_cm[2] * 0.01)
 
     # Reject self-flash right in front of thrower's eyes when close
-    if math.dist(eye_m, pop_m) < 12.0 and _in_front_cone(eye_m, yaw, pop_m) and mesh.has_los(eye_m, pop_m):
+    if (
+        math.dist(eye_m, pop_m) < 12.0
+        and _in_front_cone(eye_m, yaw, pop_m)
+        and not _segment_blocked_by_smokes(eye_m, pop_m, smokes_m)
+        and mesh.has_los(eye_m, pop_m)
+    ):
         return None
 
     # Reject full team-blinds (teammate looking toward the pop with clear LOS)
     for mate in mates:
         m_eye = (mate["eye"][0] * 0.01, mate["eye"][1] * 0.01, mate["eye"][2] * 0.01)
         if math.dist(m_eye, pop_m) <= MAX_BLIND_DIST_M and _in_front_cone(m_eye, mate["yaw"], pop_m):
-            if mesh.has_los(m_eye, pop_m):
+            if not _segment_blocked_by_smokes(m_eye, pop_m, smokes_m) and mesh.has_los(m_eye, pop_m):
                 return None
 
     hit_enemies: list[tuple[str, int]] = []
     for en in enemies:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise _SearchTimeout()
         e_eye = (en["eye"][0] * 0.01, en["eye"][1] * 0.01, en["eye"][2] * 0.01)
         if math.dist(e_eye, pop_m) > MAX_BLIND_DIST_M:
             continue
         if not _in_front_cone(e_eye, en["yaw"], pop_m):
             continue
-        dw = dodge_window_ms(mesh, sim["path"], pop, en["eye"], en["yaw"], times_are_ms=False)
+        dw = dodge_window_ms(
+            mesh,
+            sim["path"],
+            pop,
+            en["eye"],
+            en["yaw"],
+            times_are_ms=False,
+            smokes_m=smokes_m,
+            deadline=deadline,
+            raise_on_timeout=True,
+        )
         if dw is not None:
             hit_enemies.append((en.get("agent") or "enemy", dw))
 
@@ -2060,10 +2139,17 @@ def find_alternative_flash(
     mates: list[Json],
     *,
     actual_dodge_ms: int | None = None,
+    actual_blinded_count: int | None = None,
+    smokes: Sequence[Json] | None = None,
+    deadline: float | None = None,
+    out_meta: Json | None = None,
 ) -> Json | None:
     """Search LMB & RMB throws from eye_cm for a forgiving pop-flash with zero full team-blinds."""
+    if out_meta is not None:
+        out_meta["timed_out"] = False
     if mesh is None or not enemies:
         return None
+    smokes_m = _normalize_smokes_m(smokes)
     # Focus sweep around the nearest enemy bearing plus thrower's original yaw
     nearest = min(enemies, key=lambda e: math.dist(eye_cm, e["eye"]))
     dx = nearest["eye"][0] - eye_cm[0]
@@ -2078,35 +2164,89 @@ def find_alternative_flash(
             if not any(abs(_angle_diff(y, prev)) < 4.5 for prev in yaw_set):
                 yaw_set.append(y)
 
+    # Interleave overhand & underhand pitches per yaw so neither throw type is starved on deadline.
+    kind_pitches = (
+        ("overhand", 10),
+        ("underhand", 4),
+        ("overhand", 2),
+        ("underhand", -4),
+        ("overhand", 20),
+        ("underhand", 12),
+        ("overhand", 32),
+        ("underhand", 22),
+    )
+
     candidates: list[tuple[float, Json]] = []
-    for kind, pitches in (("underhand", (-4, 4, 12, 22)), ("overhand", (2, 10, 20, 32))):
+    timed_out = False
+    try:
         for yaw in yaw_set:
-            for pitch in pitches:
-                res = _eval_candidate(mesh, eye_cm, yaw, pitch, kind, enemies, mates, thrower_yaw)
+            for kind, pitch in kind_pitches:
+                res = _eval_candidate(
+                    mesh,
+                    eye_cm,
+                    yaw,
+                    pitch,
+                    kind,
+                    enemies,
+                    mates,
+                    thrower_yaw,
+                    smokes_m=smokes_m,
+                    deadline=deadline,
+                )
                 if res is not None:
                     candidates.append(res)
+    except _SearchTimeout:
+        timed_out = True
 
+    if out_meta is not None:
+        out_meta["timed_out"] = timed_out
     if not candidates:
         return None
     candidates.sort(key=lambda pair: pair[0], reverse=True)
 
     # Pick the highest-scoring forgiving candidate (still works at +/- 1 deg yaw & pitch).
     picked: Json | None = None
-    for _, cand in candidates[:8]:
-        forgiving = True
-        for dp, dy in ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)):
-            chk = _eval_candidate(mesh, eye_cm, cand["yaw"] + dy, cand["pitch"] + dp, cand["kind"], enemies, mates, thrower_yaw)
-            if chk is None or chk[1]["dodge_ms"] > cand["dodge_ms"] + 180:
-                forgiving = False
+    try:
+        for _, cand in candidates[:8]:
+            forgiving = True
+            for dp, dy in ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)):
+                chk = _eval_candidate(
+                    mesh,
+                    eye_cm,
+                    cand["yaw"] + dy,
+                    cand["pitch"] + dp,
+                    cand["kind"],
+                    enemies,
+                    mates,
+                    thrower_yaw,
+                    smokes_m=smokes_m,
+                    deadline=deadline,
+                )
+                if chk is None or chk[1]["dodge_ms"] > cand["dodge_ms"] + 180:
+                    forgiving = False
+                    break
+            if forgiving:
+                picked = {**cand, "forgiving": True}
                 break
-        if forgiving:
-            picked = {**cand, "forgiving": True}
-            break
+    except _SearchTimeout:
+        timed_out = True
+
+    if out_meta is not None:
+        out_meta["timed_out"] = timed_out
     if picked is None:
         picked = {**candidates[0][1], "forgiving": False}
 
-    # Only recommend if it actually improves on the dodge window or fixes a miss/team-flash.
-    if actual_dodge_ms is not None and picked["dodge_ms"] >= actual_dodge_ms - 50:
+    # Only recommend if it actually improves on the actual throw (blinded count and/or dodge window).
+    if actual_blinded_count is not None:
+        if picked["target_count"] < actual_blinded_count:
+            return None
+        if (
+            picked["target_count"] == actual_blinded_count
+            and actual_dodge_ms is not None
+            and picked["dodge_ms"] >= actual_dodge_ms - 50
+        ):
+            return None
+    elif actual_dodge_ms is not None and picked["dodge_ms"] >= actual_dodge_ms - 50:
         return None
 
     delta_yaw = _angle_diff(picked["yaw"], thrower_yaw)
@@ -2122,6 +2262,7 @@ def find_alternative_flash(
         f"{picked['label']} {turn}{bounce_txt} at {round(picked['pitch'])}° pitch: "
         f"first visible {picked['dodge_ms']} ms before pop, could blind {who} with 0 team-flashes."
     )
+    picked["timed_out"] = timed_out
     return picked
 
 

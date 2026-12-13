@@ -617,3 +617,90 @@
   font-weight: 700;
   flex-shrink: 0;
 }
+
+.coach-lesson-panel {
+  background: #0d1117;
+  border: 1px solid #22c55e;
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coach-lesson-body p {
+  margin: 0 0 8px;
+  font-size: 0.84rem;
+}
+
+.coach-intel-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #21262d;
+  font-size: 0.8rem;
+}
+
+.coach-intel-box ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.coach-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.coach-kpi {
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.coach-kpi span {
+  color: #8b949e;
+  font-size: 0.76rem;
+}
+
+.coach-kpi strong {
+  font-size: 1.15rem;
+}
+
+.coach-reel-card {
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.coach-reel-card h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.coach-trends-table-wrap {
+  overflow-x: auto;
+}
+
+.coach-trends-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.coach-trends-table th,
+.coach-trends-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid #21262d;
+}
+
+.coach-trends-table th {
+  color: #8b949e;
+  font-weight: 600;
+}

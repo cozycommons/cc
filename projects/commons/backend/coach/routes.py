@@ -23,7 +23,7 @@ from commons_account.routes import current_user
 from commons_roles import user_role
 
 from .assets import CoachMapAssetStore, shared_asset_store
-from . import flash_service, study
+from . import flash_service, insights, study
 from .constants import (
     DEFAULT_GAME,
     DIGEST_RE,
@@ -152,6 +152,21 @@ class FlashSimulateRequest(BaseModel):
     kind: Literal["overhand", "underhand"] = "overhand"
     enemies: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
     smokes: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
+
+
+class FlashImproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    map_id: MapId
+    version_sha256: Digest | None = None
+    match_id: MatchId | None = None
+    grade_id: str | None = Field(default=None, max_length=64)
+    origin_cm: tuple[float, float, float] | None = None
+    thrower_yaw: float | None = Field(default=None, ge=-360.0, le=360.0)
+    enemies: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
+    mates: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
+    smokes: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
+    force_refresh: bool = False
 
 
 @router.get("/health")
@@ -361,6 +376,134 @@ async def simulate_flash_throw(
         raise HTTPException(503, "Map collision package is temporarily unavailable") from None
 
 
+@router.post("/flash/improve")
+async def improve_flash_throw(
+    payload: FlashImproveRequest,
+    request: Request,
+    user=Depends(current_user),
+):
+    """Find a calibrated 0-team-flash alternative throw (<=400 ms budget, 1 concurrent search)."""
+    uid = str(user.id)
+    store = _store(request)
+    replays_store = _replays(request)
+    assets_store = _assets(request)
+
+    def _run():
+        effective_map_id = payload.map_id
+        origin = payload.origin_cm
+        thrower_yaw = payload.thrower_yaw
+        enemies = list(payload.enemies)
+        mates = list(payload.mates)
+        smokes = list(payload.smokes)
+        cached_grade = None
+        used_snapshot = False
+        actual_path = None
+        actual_pop = None
+        actual_blinded_count = None
+
+        if payload.match_id and payload.grade_id:
+            match_row = store.get_match(uid, payload.game_id, payload.match_id)
+            if match_row is None:
+                raise LookupError(f"Match {payload.match_id} not found")
+            match_map_id = str(match_row.get("map_id") or "").strip().lower()
+            if match_map_id:
+                if payload.map_id.strip().lower() != match_map_id:
+                    raise ValueError(
+                        f"Map mismatch: match {payload.match_id} is on '{match_map_id}', not '{payload.map_id}'"
+                    )
+                effective_map_id = match_map_id
+
+            cached_grade = store.get_utility_grade(uid, payload.game_id, payload.match_id, payload.grade_id)
+            if cached_grade is None:
+                raise LookupError(f"Utility grade {payload.grade_id} not found for match {payload.match_id}")
+            bt = cached_grade.get("better_throw_json") or {}
+            used_snapshot = (
+                payload.origin_cm is None
+                and payload.thrower_yaw is None
+                and not payload.enemies
+                and not payload.mates
+                and not payload.smokes
+            )
+            if used_snapshot and not payload.force_refresh and isinstance(bt.get("alternative"), dict):
+                return {
+                    "game_id": payload.game_id,
+                    "map_id": effective_map_id,
+                    "alternative": bt["alternative"],
+                    "cached": True,
+                }
+            if origin is None and isinstance(bt.get("origin_cm"), list) and len(bt["origin_cm"]) == 3:
+                origin = (float(bt["origin_cm"][0]), float(bt["origin_cm"][1]), float(bt["origin_cm"][2]))
+            if thrower_yaw is None:
+                thrower_yaw = float(bt.get("yaw_deg") or 0.0)
+            actual_path = bt.get("path") if isinstance(bt.get("path"), list) else None
+            actual_pop = bt.get("pop") if isinstance(bt.get("pop"), list) else None
+            actual_blinded_count = int(bt.get("enemies_blinded") or 0)
+            if not enemies:
+                if not flash_service._REPLAY_PREP_SEMAPHORE.acquire(blocking=False):
+                    raise flash_service.FlashSearchBusyError("Replay snapshot worker is busy; retry in a moment.")
+                try:
+                    raw_gz = replays_store.download_replay(uid, payload.game_id, payload.match_id)
+                    doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+                finally:
+                    flash_service._REPLAY_PREP_SEMAPHORE.release()
+                focus_puuid = str((match_row.get("study_summary_json") or {}).get("focus_puuid") or "")
+                snap = study.build_throw_snapshot(doc, focus_puuid=focus_puuid, t_ms=int(bt.get("t_ms") or 0))
+                enemies = snap["enemies"]
+                mates = snap["mates"]
+                smokes = snap["smokes"]
+
+        if origin is None or thrower_yaw is None:
+            raise ValueError("Provide either (match_id + grade_id) or (origin_cm + thrower_yaw + enemies)")
+
+        res = flash_service.improve_throw(
+            assets_store,
+            game_id=payload.game_id,
+            map_id=effective_map_id,
+            origin_cm=origin,
+            thrower_yaw=thrower_yaw,
+            enemies=enemies,
+            mates=mates,
+            smokes=smokes,
+            actual_blinded_count=actual_blinded_count,
+            actual_path=actual_path,
+            actual_pop=actual_pop,
+            version_sha256=payload.version_sha256,
+        )
+        if (
+            cached_grade is not None
+            and used_snapshot
+            and not res.get("timed_out")
+            and res.get("alternative") is not None
+        ):
+            merged = {**(cached_grade.get("better_throw_json") or {}), "alternative": res["alternative"]}
+            store.cache_grade_alternative(uid, payload.game_id, payload.match_id, payload.grade_id, merged)
+        return res
+
+    try:
+        return await run_in_threadpool(_run)
+    except flash_service.FlashSearchBusyError as err:
+        raise HTTPException(429, str(err)) from None
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+
+
+@router.get("/insights")
+def get_coach_insights(
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """Return Before-Queue brief, playable Learning Reels, and Solo Trends."""
+    try:
+        return insights.build_insights(_supabase(request), str(user.id), game_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+
+
 @router.post("/matches/{match_id}/pin")
 def pin_match_replay(
     match_id: str,
@@ -527,16 +670,23 @@ def admin_publish_map_github(
                     asset_name=payload.asset_name,
                 ),
             }
-        return {
-            "dry_run": False,
-            **assets.publish_github(
-                payload.repo,
-                payload.tag,
-                str(user.id),
-                sha256=payload.sha256,
-                asset_name=payload.asset_name,
-            ),
-        }
+        published = assets.publish_github(
+            payload.repo,
+            payload.tag,
+            str(user.id),
+            sha256=payload.sha256,
+            asset_name=payload.asset_name,
+        )
+        try:
+            flash_service.warm_collision_index(
+                assets,
+                published["game_id"],
+                published["map_id"],
+                version_sha256=published["version_sha256"],
+            )
+        except Exception:
+            pass
+        return {"dry_run": False, **published}
     except github_releases.MissingAssetError as err:
         raise HTTPException(404, str(err)) from None
     except httpx.HTTPError as err:
