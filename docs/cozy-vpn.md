@@ -4,7 +4,12 @@ Design spec for exposing a home Tailscale exit node as a shared residential-IP
 VPN and proxy service for Cozy Commons members and remote cloud agents, hosted
 on the existing Cozy Commons OVH VPS.
 
-Status: **Proposed spec** (not yet implemented).
+Status: **HTTPS proxy implementation in [projects/vpn](../projects/vpn/README.md)**.
+The sections below are the original design proposal, including future features.
+The first implementation uses the dedicated dashboard at `vpn.cozycommons.dev`,
+a CONNECT endpoint at `proxy.cozycommons.dev:443`, and a private Tailscale
+relay on the Pi. Only verified global Commons admins can issue and use tokens.
+It does not grant members access, expose the LAN, or offer SOCKS or WireGuard.
 
 ## Goals
 

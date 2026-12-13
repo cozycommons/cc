@@ -1,0 +1,22 @@
+#!/bin/sh
+# Scope the proxy to one process tree. Never accept a token on the command line.
+set -eu
+case "${1:-}" in
+  run) shift; if [ "${1:-}" = -- ]; then shift; fi ;;
+  check) set -- curl --fail --silent --show-error --max-time 15 --noproxy '' https://api.ipify.org ;;
+  *) echo 'Usage: ccvpn check | ccvpn run -- command [args...]' >&2; exit 2 ;;
+esac
+[ "$#" -gt 0 ] || { echo 'Missing command' >&2; exit 2; }
+if [ -n "${CC_VPN_TOKEN_FILE:-}" ]; then
+  CC_VPN_TOKEN=$(cat "$CC_VPN_TOKEN_FILE")
+fi
+case "${CC_VPN_TOKEN:-}" in
+  *[!A-Za-z0-9_-]*|'') echo 'Set CC_VPN_TOKEN or CC_VPN_TOKEN_FILE' >&2; exit 2 ;;
+  ccvpn_*) [ "${#CC_VPN_TOKEN}" -eq 49 ] || { echo 'Invalid token length' >&2; exit 2; } ;;
+  *) echo 'Invalid token format' >&2; exit 2 ;;
+esac
+HTTPS_PROXY="https://cc:${CC_VPN_TOKEN}@proxy.cozycommons.dev:443"
+https_proxy=$HTTPS_PROXY
+export HTTPS_PROXY https_proxy
+unset CC_VPN_TOKEN CC_VPN_TOKEN_FILE
+exec "$@"
