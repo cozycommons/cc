@@ -31,6 +31,7 @@ const FloorPlannerApp = lazyWithRecovery(loadFloorPlannerApp);
 const Connect = lazyWithRecovery(() => import('./connect/Connect.jsx'));
 const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
+const CoachApp = lazyWithRecovery(() => import('./coach/CoachApp.jsx'));
 const Account = lazyWithRecovery(() => import('./account/Account.jsx'));
 const OAuthConsent = lazyWithRecovery(() => import('./auth/OAuthConsent.jsx'));
 
@@ -87,6 +88,7 @@ export default function App() {
           <Route path="/vital" element={<LegacyVitalRedirect />} />
           <Route path="/sousvide" element={<LegacySousVideRedirect />} />
           <Route path="/chefs/*" element={<React.Suspense fallback={null}><ChefsRoutes /></React.Suspense>} />
+          <Route path="/coach/*" element={<React.Suspense fallback={<p>Opening Cozy Coach…</p>}><SupabaseProvider><CoachApp /></SupabaseProvider></React.Suspense>} />
           <Route path="/fantasy/*" element={<React.Suspense fallback={null}><Fantasy /></React.Suspense>} />
           <Route path="/crowdset/:slug?" element={<React.Suspense fallback={<p>Opening Crowdset…</p>}><Crowdset /></React.Suspense>} />
           <Route path="/crowd-set" element={<LegacyCrowdsetRedirect />} />

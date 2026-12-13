@@ -10,7 +10,7 @@ import re
 import subprocess
 
 
-FRONTEND_PROJECTS = ("bikes", "chefs", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide")
+FRONTEND_PROJECTS = ("bikes", "chefs", "coach", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide")
 BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "coach", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips")
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
