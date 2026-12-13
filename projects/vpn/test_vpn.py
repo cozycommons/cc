@@ -139,3 +139,62 @@ class VPN(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ,ROLE_SOCKET='/nonexistent/cc-vpn-role.sock'):
             port = await self.listen(lambda r,w:g.proxy(self.db,r,w))
             self.assertIn(b'407',(await self.connect(port,self.token))[2])
+
+    async def test_device_flow(self):
+        port = await self.listen(lambda r,w:g.portal(self.db,r,w))
+        async def request(path, cookie='', form=None, browser=True):
+            r,w = await asyncio.open_connection('127.0.0.1',port)
+            method = 'GET' if form is None else 'POST'
+            body = form or ''
+            origin = f'Origin: {g.ORIGIN}\r\n' if browser else ''
+            w.write(f'{method} {path} HTTP/1.1\r\nHost: vpn.cozycommons.dev\r\nCookie: {cookie}\r\n{origin}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n\r\n{body}'.encode())
+            response = (await asyncio.wait_for(r.read(),2)).decode()
+            w.close()
+            return response
+        def cookie(response):
+            return response.split('Set-Cookie: ')[1].split(';')[0]
+        def body(response):
+            return response.split('\r\n\r\n',1)[1]
+        with patch.dict(os.environ, CC_PUBLISHABLE_KEY='test'), \
+             patch.object(g,'api',return_value={'access_token':'abc','expires_in':3600}), \
+             patch.object(g,'admin',return_value='user'), \
+             patch.object(g,'allowed',AsyncMock(return_value=True)):
+            code, proof = body(await request('/device/start',form='',browser=False)).split()
+            poll = f'code={code}&proof={proof}'
+            link = '/device?code='+code
+            self.assertNotIn(proof, await request(link))
+            self.assertEqual(body(await request('/device/poll',form=poll,browser=False)), 'pending')
+            self.assertEqual(body(await request('/device/poll',form=poll,browser=False)), 'slow_down')
+            flow = cookie(await request('/login',form='device='+code))
+            callback = await request('/callback?code=ok',flow)
+            self.assertIn('Location: '+link,callback)
+            session = cookie(callback)
+            self.assertIn('Approve for 1 hour',await request(link,session))
+            self.assertFalse(g.devices[code].owner)
+            form = 'code='+code+'&decision=allow'
+            self.assertIn('403 Forbidden',await request('/device',session,form,False))
+            self.assertFalse(g.devices[code].owner)
+            self.assertIn('Approved',await request('/device',session,form))
+            self.assertNotIn('ccvpn_',await request(link,session))
+            self.assertEqual(await g.redeem_device(self.db,code,'wrong'), 'expired')
+            g.devices[code].next_poll = 0
+            token = body(await request('/device/poll',form=poll,browser=False))
+            row = g.lookup(self.db,g.digest(token))
+            self.assertEqual(row['owner'],'user')
+            self.assertAlmostEqual(row['expires']-g.clock(),3600,delta=2)
+            self.assertEqual(await g.redeem_device(self.db,code,proof),'expired')
+            g.sessions.pop(session.split('=',1)[1])
+
+    async def test_device_denial_expiry_and_demotion(self):
+        with patch.dict(g.sessions, sid=('user','fake',g.clock()+60)):
+            code, proof = g.start_device().split()
+            await g.decide_device(code,'deny','user','sid')
+            self.assertEqual(await g.redeem_device(self.db,code,proof),'denied')
+            code, proof = g.start_device().split()
+            with patch.object(g,'clock',return_value=g.clock()+601):
+                self.assertEqual(await g.redeem_device(self.db,code,proof),'expired')
+            code,proof = g.start_device().split()
+            with patch.object(g,'allowed',AsyncMock(side_effect=[True,False])):
+                await g.decide_device(code,'allow','user','sid')
+                self.assertEqual(await g.redeem_device(self.db,code,proof),'denied')
+            self.assertEqual(self.db.execute('SELECT count(*) FROM tokens').fetchone()[0],1)
