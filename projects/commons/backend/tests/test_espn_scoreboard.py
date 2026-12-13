@@ -1160,6 +1160,35 @@ def test_stale_stored_payload_falls_back_to_nba(sb_server):
     assert client.teams_on(OCT26) == {27, 30}
 
 
+def test_stale_stored_month_payload_covers_a_day(monkeypatch):
+    # The month backstop accepts any age (the Dec 12, 2026 failure:
+    # the month fallback was TTL-bound, so once the relay had been
+    # down longer than 12h every run failed even though a stored
+    # month payload listed the day's games). A month payload lists
+    # the full month's games and a scheduled game's date/tip-off
+    # do not move, so a month-old month payload still answers.
+    _no_network(monkeypatch)
+    store = FakeStore({"202610": (ESPN_OCT_MONTH, _FETCHED)})
+    client = _relay_client(store, now=_FETCHED + timedelta(days=30))
+    assert client.teams_on(date(2026, 10, 21)) == {2, 4, 5, 16}
+    # day key tried first (stale/absent), then the month covers it
+    assert store.calls == ["20261021", "202610"]
+
+
+def test_stale_day_payload_falls_back_to_stale_month(monkeypatch):
+    # Both payloads stale: the day payload is NOT served (it is the
+    # freshest source; older than the TTL means the relay is down
+    # now), but the month payload from its last good batch is.
+    _no_network(monkeypatch)
+    stale = _FETCHED - timedelta(days=2)
+    store = FakeStore({
+        "20261026": ({"events": []}, stale),
+        "202610": (ESPN_OCT_MONTH, stale),
+    })
+    client = _relay_client(store)
+    assert client.teams_on(OCT26) == {27, 30}
+
+
 def test_future_stored_payload_falls_back_to_nba(sb_server):
     # A row stamped in the future (stored before the route refused
     # one) must not serve forever as fresh.
@@ -1208,8 +1237,10 @@ def test_stale_stored_months_still_answer_first_regular_season_date(monkeypatch)
     # and past game dates and season types do not change. So the
     # scan accepts stored month payloads of any age — a stale
     # November payload must not sink the run when the facts it
-    # carries cannot have changed. (Day slates stay TTL-bound:
-    # test_stale_stored_payload_falls_back_to_nba.)
+    # carries cannot have changed. (Day payloads stay TTL-bound:
+    # test_stale_stored_payload_falls_back_to_nba; the day-slate
+    # month backstop is any-age for the same reason:
+    # test_stale_stored_month_payload_covers_a_day.)
     _no_network(monkeypatch)
     store = FakeStore({
         "202610": (ESPN_OCT_MONTH, _FETCHED),
