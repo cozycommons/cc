@@ -127,7 +127,7 @@ function CoachWorkspace({ token }) {
       const existing = playbooks.find((p) => p.map_id === pbMapId && p.side === pbSide);
       await savePlaybook(token, pbMapId, pbSide, {
         gameId,
-        planJson: { ...(existing?.plan_json || {}), notes: pbNotes },
+        planJson: { ...existing?.plan_json, notes: pbNotes },
         savedThrowsJson: existing?.saved_throws_json || [],
       });
       setNotice(`Saved ${pbMapId} (${pbSide}) playbook`);
