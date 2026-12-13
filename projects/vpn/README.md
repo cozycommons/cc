@@ -1,0 +1,98 @@
+# Cozy VPN
+
+## Use an agent credential
+
+Connect at https://vpn.cozycommons.dev with a verified Commons admin account.
+Create one credential per machine and store the displayed token as a secret.
+Users do not need Tailscale. An HTTPS proxy is application-specific. Unaware
+applications, plain HTTP, UDP and hosts selected by NO_PROXY use their usual route.
+
+For clients that support HTTPS proxies, inject CC_VPN_TOKEN through a secret manager.
+
+```sh
+export HTTPS_PROXY="https://cc:${CC_VPN_TOKEN}@proxy.cozycommons.dev:443"
+curl --fail --silent --show-error https://api.ipify.org
+```
+
+Or put the included ccvpn executable on PATH, set CC_VPN_TOKEN_FILE to a
+mounted secret, then use `ccvpn check` or `ccvpn run -- curl https://example.com`.
+The wrapper sets upper- and lower-case HTTPS proxy variables only for that
+process tree. Treat both variables as credentials. Avoid environment dumps,
+debug tracing and verbose proxy logs. Keep ordinary certificate verification enabled.
+Revoke the old credential in the dashboard when rotating.
+
+## Boundaries
+
+Traefik terminates HTTPS at two hostnames. The dashboard is an HTTP service.
+The proxy is an HTTP/1.1 CONNECT protocol behind a TLS TCP router using SNI.
+Only the Traefik container should be able to reach the private, plaintext
+backend ports. Never publish them on a public interface. Do not log callback
+query strings, cookies or proxy authorization headers.
+
+The dashboard uses the Commons Supabase Google PKCE flow and verifies each
+management request via /admin/session. Sign-in state and bearer tokens are
+memory-only. The SQLite database contains credential hashes and metadata.
+The role check service runs under a separate UID. Only it can read role.env.
+It calls commons_get_role with the verified account ID. New connections
+require an active token and a current admin result. Open connections recheck
+within 30 seconds plus the lookup timeout. A credential revoke cancels the
+associated streams in the single gateway process. Do not run multiple workers.
+Signing out does not revoke independently issued machine credentials.
+Demotion blocks use while the account is a member. Revoke credentials before
+reassigning an account. Restarting the gateway disconnects streams and signs
+browsers out. Persist /var/lib/cc-vpn on the VPS.
+
+Only the CC gateway's Tailscale address may reach the Pi relay. An additional
+random secret authenticates it. The relay resolves the target on the Pi,
+requires public IPv4 addresses and connects to a checked numeric IP on port
+443. It cannot route to private home devices. TLS to the destination is
+end-to-end between the client and destination. The tunnel can carry any TCP
+protocol on that port. This is not a device-wide WireGuard or SOCKS service.
+
+## Deployment
+
+Use Python 3.11+ and one process per service. No pip packages are needed.
+
+1. On the Pi install relay.py under /etc/cc-vpn and cc-relay.service under
+   /etc/systemd/system. Set GATEWAY_IP, RELAY_IP and a random 32-byte hex
+   RELAY_KEY in root-only /etc/cc-vpn/relay.env. Allow only that Tailscale
+   source to reach the relay address on TCP 18742 before the personal VPN gate.
+   Enable cc-relay. Do not authorize the entire VPS as an exit node client.
+2. Add https://vpn.cozycommons.dev/callback to the Commons Supabase redirect
+   allowlist. Preserve all previous entries.
+3. On the CC VPS, install gateway.py, relay.py, role_check.py and page.html
+   under /opt/cc-vpn, root-owned and read-only to services. Create distinct
+   system users cc-vpn and cc-vpn-role, with group cc-vpn shared for the
+   role socket. Install the two corresponding systemd units. In root-only
+   /etc/cc-vpn/gateway.env set BIND to the private proxy bridge address,
+   CC_PUBLISHABLE_KEY to the public project key and RELAY_IP and RELAY_KEY
+   to the matching Pi settings. Supply SUPABASE_SERVICE_KEY only in the
+   separate root-only role.env. Neither the gateway nor Pi gets this key.
+4. Restrict bridge ports 18743 and 18744 to Traefik. Render traefik.yaml.in
+   with the private bridge address, matching entry point and ACME resolver.
+   Before activation confirm the CC server has an active Tailscale route
+   to the Pi and DNS for both public hosts resolves to the CC server.
+5. Run `python3 -B -m unittest -v test_vpn` and `python3 -B smoke.py` here.
+   The latter uses a temporary in-memory token, a fake admin check and a
+   real TLS request to example.com via loopback. Verify public endpoints
+   separately, including 407 without a token, live admin sign-in, egress,
+   revocation and private-address rejection.
+6. To roll back remove only the new Traefik configuration and stop
+   cc-gateway, cc-vpn-role and cc-relay. Preserve the credential database
+   unless a complete reset is intended. Leave personal Tailscale routes intact.
+
+## Production installation notes
+
+The supplied install-gateway.sh targets the current CC VPS bridge and checks
+the Tailscale address before installing. Use a private, root-only staging
+directory with the files here and a gateway.env provisioned separately.
+The installer copies the existing CC API's service credential into the
+isolated role checker environment. Re-run provisioning when rotating it.
+Do not put environment files or credential databases in source control.
+
+The gateway's startup guard resolves the current coolify-proxy IP and denies
+other sources at the bridge. The host also uses UFW with a single inbound
+exception on the Coolify bridge from the proxy container IP to the bridge
+gateway TCP ports 18743–18744. A change of proxy address requires updating
+that exception and restarting cc-gateway. Remove the exception when rolling
+back. The gateway does not redirect normal VPS traffic through the Pi.

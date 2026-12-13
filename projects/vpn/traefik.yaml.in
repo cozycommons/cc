@@ -1,0 +1,41 @@
+# Bind the two backend listeners only on the private proxy bridge.
+http:
+  routers:
+    cc-vpn-dashboard:
+      rule: Host(`vpn.cozycommons.dev`)
+      entryPoints: [https]
+      service: cc-vpn-dashboard
+      middlewares: [cc-vpn-limit]
+      tls:
+        certResolver: letsencrypt
+      observability:
+        accessLogs: false
+  middlewares:
+    cc-vpn-limit:
+      rateLimit:
+        average: 5
+        burst: 15
+  services:
+    cc-vpn-dashboard:
+      loadBalancer:
+        servers:
+          - url: http://BRIDGE_IP:18743
+tcp:
+  routers:
+    cc-vpn-proxy:
+      rule: HostSNI(`proxy.cozycommons.dev`)
+      entryPoints: [https]
+      service: cc-vpn-proxy
+      tls:
+        certResolver: letsencrypt
+        options: cc-vpn-http1
+  services:
+    cc-vpn-proxy:
+      loadBalancer:
+        servers:
+          - address: BRIDGE_IP:18744
+tls:
+  options:
+    cc-vpn-http1:
+      minVersion: VersionTLS12
+      alpnProtocols: [http/1.1, acme-tls/1]
