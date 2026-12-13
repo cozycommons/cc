@@ -28,4 +28,4 @@ case ":${PATH:-}:" in
   *":$dir:"*) ;;
   *) printf 'Add %s to PATH or invoke %s/ccvpn directly.\n' "$dir" "$dir" ;;
 esac
-printf 'Inject CC_VPN_TOKEN or CC_VPN_TOKEN_FILE, then run ccvpn check --json.\n'
+printf 'Run ccvpn login or use ccvpn login --start --json for a headless job.\n'
