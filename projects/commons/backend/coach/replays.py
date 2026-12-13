@@ -118,7 +118,7 @@ def validate_replay_payload(raw_gz: bytes, *, expected_sha256: str) -> dict[str,
         "map_id": str(doc.get("map_id") or doc.get("map") or "").strip().lower()[:64],
         "mode": str(doc.get("mode") or "").strip()[:64],
         "agent": str(doc.get("agent") or "").strip()[:64],
-        "played_at": _normalize_played_at(doc.get("played_at")),
+        "played_at": _normalize_played_at(doc.get("played_at") or doc.get("started_at")),
         "rounds_count": len(doc.get("rounds") or []) if isinstance(doc.get("rounds"), list) else None,
     }
 

@@ -7,6 +7,8 @@ all other routes carry `Cache-Control: private, no-store`.
 """
 from __future__ import annotations
 
+import gzip
+import json
 import tarfile
 from typing import Annotated, Any, Literal
 
@@ -21,7 +23,7 @@ from commons_account.routes import current_user
 from commons_roles import user_role
 
 from .assets import CoachMapAssetStore, shared_asset_store
-from . import flash_service
+from . import flash_service, study
 from .constants import (
     DEFAULT_GAME,
     DIGEST_RE,
@@ -294,6 +296,40 @@ def get_match_replay(
             "Cache-Control": "private, no-store",
         },
     )
+
+
+@router.post("/matches/{match_id}/analyze")
+async def analyze_match_endpoint(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """Extract Fight Study clips, gunfight metrics, and flash grades for a stored replay."""
+    store = _store(request)
+    replays_store = _replays(request)
+    uid = str(user.id)
+
+    def _run():
+        raw_gz = replays_store.download_replay(uid, game_id, match_id)
+        doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+        profile = store.get_profile(uid, game_id)
+        result = study.analyze_replay_document(doc, focus_handle=str(profile.get("handle") or ""))
+        return store.save_match_analysis(
+            uid,
+            game_id,
+            match_id,
+            summary=result["summary"],
+            fights=result["fights"],
+            utility_grades=result["utility_grades"],
+        )
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
 
 
 @router.post("/flash/simulate")

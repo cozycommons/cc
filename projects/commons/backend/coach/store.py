@@ -138,6 +138,90 @@ class CoachStore:
         )
         return {**match, "fights": fights, "utility_grades": grades}
 
+    def save_match_analysis(
+        self,
+        user_id: str,
+        game_id: str,
+        match_id: str,
+        *,
+        summary: dict[str, Any],
+        fights: list[dict[str, Any]],
+        utility_grades: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Persist extracted Fight Study clips, utility grades, and summary for one match."""
+        game_id = validate_game_id(game_id)
+        match_id = validate_match_id(match_id)
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        # Replace previous extracted clips/grades cleanly for idempotent re-analysis.
+        (
+            self.supabase.table("coach_fights")
+            .delete()
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .execute()
+        )
+        for fight in fights:
+            self.supabase.table("coach_fights").insert({
+                "user_id": user_id,
+                "game_id": game_id,
+                "match_id": match_id,
+                "fight_id": str(fight["fight_id"])[:64],
+                "round_num": int(fight["round_num"]),
+                "t_ms": int(fight["t_ms"]),
+                "category": str(fight["category"])[:32],
+                "metrics_json": dict(fight.get("metrics_json") or {}),
+                "reel_tags": list(fight.get("reel_tags") or []),
+            }).execute()
+
+        (
+            self.supabase.table("coach_utility_grades")
+            .delete()
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .execute()
+        )
+        for grade in utility_grades:
+            self.supabase.table("coach_utility_grades").insert({
+                "user_id": user_id,
+                "game_id": game_id,
+                "match_id": match_id,
+                "grade_id": str(grade["grade_id"])[:64],
+                "round_num": int(grade["round_num"]),
+                "ability": str(grade["ability"])[:64],
+                "grade": str(grade["grade"])[:16],
+                "better_throw_json": dict(grade.get("better_throw_json") or {}),
+                "lesson_steps_json": list(grade.get("lesson_steps_json") or []),
+            }).execute()
+
+        patch: dict[str, Any] = {
+            "analysis_status": "ready",
+            "study_summary_json": dict(summary),
+            "updated_at": now_iso,
+        }
+        if summary.get("map_id"):
+            patch["map_id"] = str(summary["map_id"])[:64]
+        if summary.get("focus_agent"):
+            patch["agent"] = str(summary["focus_agent"])[:64]
+        (
+            self.supabase.table("coach_matches")
+            .update(patch)
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .execute()
+        )
+        return {
+            "game_id": game_id,
+            "match_id": match_id,
+            "analysis_status": "ready",
+            "summary": summary,
+            "fights_count": len(fights),
+            "utility_grades_count": len(utility_grades),
+        }
+
     def list_playbooks(self, user_id: str, game_id: str = DEFAULT_GAME, *, map_id: str | None = None) -> list[dict[str, Any]]:
         game_id = validate_game_id(game_id)
         query = (

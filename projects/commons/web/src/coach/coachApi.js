@@ -46,6 +46,12 @@ export function getCoachMatchReplay(token, matchId, gameId = 'valorant') {
   return coachFetch(token, `/coach/matches/${encodeURIComponent(matchId)}/replay?game_id=${encodeURIComponent(gameId)}`);
 }
 
+export function analyzeCoachMatch(token, matchId, gameId = 'valorant') {
+  return coachFetch(token, `/coach/matches/${encodeURIComponent(matchId)}/analyze?game_id=${encodeURIComponent(gameId)}`, {
+    method: 'POST',
+  });
+}
+
 export function pinCoachReplay(token, matchId, pinned, gameId = 'valorant') {
   return coachFetch(token, `/coach/matches/${encodeURIComponent(matchId)}/pin`, {
     method: 'POST',
