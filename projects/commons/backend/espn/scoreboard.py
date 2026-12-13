@@ -18,12 +18,18 @@ tip off — comes, in order, from:
    in ESPN's canonical NBA team-id space — the same space as
    fantasy ``proTeamId`` — and each event carries a season type
    (1 = preseason, 2 = regular season, 3 = postseason). A stored
-   payload is served only while fresh (``STORED_PAYLOAD_TTL_S``);
-   the relay pushes every 6 hours, so the steady-state age is well
-   inside that. The one exception is the season-start scan (see
-   ``_stored_first_regular_season_date``): it reads historical
-   months only, whose game dates and season types are immutable
-   once scheduled, so it accepts stored month payloads of any age.
+   DAY payload is served only while fresh
+   (``STORED_PAYLOAD_TTL_S``); the relay pushes every 6 hours, so
+   the steady-state age is well inside that. Month payloads are
+   the exception: a month payload lists the full month's games,
+   and a scheduled game's date and tip-off are effectively
+   immutable, so when no fresh day payload covers a date, the
+   date's stored month payload serves it at any age — the same
+   principle the season-start scan (see
+   ``_stored_first_regular_season_date``) applies to its
+   historical months. A stale month slate beats no slate: the
+   alternative is a hard failure whenever the relay is down for
+   longer than the TTL.
 
 2. **The NBA's own schedule feed** (fallback). The NBA publishes
    its full-season schedule as one static JSON document on its
@@ -275,9 +281,11 @@ def parse_schedule(payload) -> dict:
 # payload, or a month payload fetched with limit=1000) into the same
 # per-date buckets parse_schedule produces for the NBA feed.
 
-# How old a relayed payload may be and still serve as the slate.
-# The relay pushes every 6 hours; 12 hours tolerates one missed
-# push without serving a slate whose tip-offs may have moved.
+# How old a relayed DAY payload may be and still serve as the
+# slate. The relay pushes every 6 hours; 12 hours tolerates one
+# missed push. Month payloads are exempt (see _stored_fetch_day):
+# they backstop the day payload at any age, because a scheduled
+# game's date and tip-off do not move.
 STORED_PAYLOAD_TTL_S = 12 * 3600.0
 # Clock skew tolerated for a relayed fetch time ahead of ours.
 STORED_PAYLOAD_FUTURE_SKEW_S = 5 * 60
@@ -363,8 +371,9 @@ class ScoreboardClient:
     slate unchanged.
 
     With a ``store`` (espn.scoreboard_store's protocol), dates are
-    served first from relayed ESPN scoreboard payloads while fresh;
-    the NBA schedule feed is the fallback, loaded whole (the season
+    served first from relayed ESPN scoreboard payloads — a fresh
+    day payload, then the date's month payload at any age; the NBA
+    schedule feed is the fallback, loaded whole (the season
     arrives in one document) and remembered for the life of the
     client — a failed load is remembered too (one attempt per run,
     never a hammer) and re-raised. Without a store, only the NBA
@@ -509,9 +518,19 @@ class ScoreboardClient:
     def _stored_fetch_day(self, day: _date) -> bool:
         """Ensure stored coverage for one date; True when covered.
 
-        A day payload covers its own date (absent from the parsed
-        buckets = a real no-games day); failing that, the date's
-        month payload covers it the same way.
+        A fresh day payload covers its own date (absent from the
+        parsed buckets = a real no-games day); failing that, the
+        date's month payload covers it the same way — at any age.
+        The month payload lists the full month's games, and a
+        scheduled game's date and tip-off are effectively
+        immutable, so a stale month slate is a trustworthy
+        backstop. The day payload stays TTL-bound: the relay
+        pushes every 6 hours, so a day payload older than the TTL
+        means the relay is down now, and the month payload from
+        its last good batch is the better source anyway. (Before
+        this, the month backstop was TTL-bound too, and a relay
+        outage longer than 12 hours failed every run outright —
+        Dec 12, 2026.)
         """
         if day in self._stored_covered_days or (
             (day.year, day.month) in self._stored_covered_months
@@ -524,7 +543,7 @@ class ScoreboardClient:
             self._stored_days.setdefault(day, _empty_bucket())
             self._stored_covered_days.add(day)
             return True
-        return self._stored_fetch_month(day.year, day.month)
+        return self._stored_fetch_month(day.year, day.month, max_age=None)
 
     def _stored_first_regular_season_date(self, start: _date, end: _date):
         """The stored-data season-start scan.
@@ -537,13 +556,13 @@ class ScoreboardClient:
         (or date) is a trustworthy answer; an uncovered span falls
         back to the NBA feed.
 
-        The scan fetches its months with no age limit, unlike the
-        day-to-day slate (``_stored_fetch_day`` keeps the 12h TTL):
-        the span is historical, a month payload lists the full
-        month's games (played and scheduled), and past game dates
-        and season types do not change — so a stale stored month
-        payload is a trustworthy answer here even though it must
-        never serve today's slate."""
+        The scan fetches its months with no age limit: the span is
+        historical, a month payload lists the full month's games
+        (played and scheduled), and past game dates and season
+        types do not change — so a stale stored month payload is a
+        trustworthy answer here. (``_stored_fetch_day`` applies
+        the same any-age rule to its month backstop; only day
+        payloads keep the 12h TTL.)"""
         months = []
         year, month = start.year, start.month
         while (year, month) <= (end.year, end.month):
