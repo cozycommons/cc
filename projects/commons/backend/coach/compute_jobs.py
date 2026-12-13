@@ -6,12 +6,16 @@ single-process Commons FastAPI event loop stays responsive.
 """
 from __future__ import annotations
 
+import gzip
+import json
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from compute import Job, Resources
+
+from . import flash_sim, study
 
 
 class AnalyzeMatchInput(BaseModel):
@@ -21,6 +25,9 @@ class AnalyzeMatchInput(BaseModel):
     replay_sha256: str
     map_id: str = ""
     map_version_sha256: str | None = None
+    focus_handle: str = ""
+    replay_path: str | None = None
+    collision_path: str | None = None
 
 
 class AnalyzeMatchOutput(BaseModel):
@@ -33,12 +40,26 @@ class AnalyzeMatchOutput(BaseModel):
 
 
 def analyze_match(value: AnalyzeMatchInput, workdir: Path) -> AnalyzeMatchOutput:
-    """Entrypoint for `coach.analyze_match@1`.
+    """Entrypoint for `coach.analyze_match@1` on the shared PC compute worker."""
+    if value.replay_path:
+        raw_path = Path(value.replay_path)
+        raw = gzip.decompress(raw_path.read_bytes()) if raw_path.name.endswith(".gz") else raw_path.read_bytes()
+        doc = json.loads(raw.decode("utf-8"))
+        mesh = flash_sim.CollisionMesh.load(Path(value.collision_path)) if value.collision_path else None
+        try:
+            analyzed = study.analyze_replay_document(doc, focus_handle=value.focus_handle, mesh=mesh)
+        finally:
+            if mesh is not None:
+                mesh.close()
+        return AnalyzeMatchOutput(
+            game_id=value.game_id,
+            match_id=value.match_id,
+            status="ready",
+            fights_count=len(analyzed["fights"]),
+            utility_grades_count=len(analyzed["utility_grades"]),
+            summary=analyzed["summary"],
+        )
 
-    Phase 1 registers the typed contract and lightweight aimkit verification;
-    Phase 2/3 will attach full flash_sim/fights/reels extraction once those
-    analytics modules are ported from playground.
-    """
     return AnalyzeMatchOutput(
         game_id=value.game_id,
         match_id=value.match_id,
