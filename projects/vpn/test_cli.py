@@ -27,6 +27,10 @@ case "$*" in
  *raw.githubusercontent.com/cozycommons/cc/*/projects/vpn/ccvpn*)
     while [ "$1" != -o ]; do shift; done
     cat "$SOURCE" > "$2" ;;
+ *device/start) printf 'ABCDE-23456 %064d' 1 ;;
+ *device/poll)
+    [ "$(cat)" = "code=ABCDE-23456&proof=$(printf '%064d' 1)" ] || exit 1
+    printf '%s' "$POLL" ;;
  *api.ipify.org*)
     [ "$https_proxy" = "$HTTPS_PROXY" ] || exit 1
     [ "$5" = --noproxy ] && [ "$6" = "" ] || exit 1
@@ -45,7 +49,7 @@ esac
         return p.stdout
 
     def test_install_and_failed_upgrade(self):
-        self.assertEqual(self.invoke('ccvpn', '--version'), 'ccvpn 1.0.0\n')
+        self.assertEqual(self.invoke('ccvpn', '--version'), 'ccvpn 1.1.0\n')
         self.invoke('sh', str(ROOT/'install.sh'), SOURCE='/dev/null', code=1)
         self.assertEqual((self.bin/'ccvpn').read_bytes(), (ROOT/'ccvpn').read_bytes())
         self.assertFalse(list(self.bin.glob('.ccvpn.*')))
@@ -90,3 +94,21 @@ test -z "${CC_VPN_TOKEN-}${CC_VPN_TOKEN_FILE-}" && exit 42'''
             out = self.invoke('ccvpn','check','--json',CC_VPN_TOKEN=TOKEN,
                               NO_PROXY='*',RESULT=result,code=code)
             self.assertEqual(json.loads(out),response)
+
+    def test_device(self):
+        start = self.invoke('ccvpn','login','--start','--json')
+        self.assertNotIn('1'.zfill(64),start)
+        self.assertEqual(json.loads(start)['verification_url'],
+                         'https://vpn.cozycommons.dev/device?code=ABCDE-23456')
+        pending = self.home/'.config/ccvpn/device'
+        self.assertEqual(pending.stat().st_mode & 0o777,0o600)
+        self.invoke('ccvpn','login','--finish',POLL='denied',code=3)
+        self.assertFalse(pending.exists())
+        self.invoke('ccvpn','login','--finish',code=2)
+        self.invoke('ccvpn','login','--start')
+        result = self.invoke('ccvpn','login','--finish','--json',POLL=TOKEN)
+        self.assertEqual(json.loads(result),{'ok':True,'expires_in':3600})
+        self.assertFalse(pending.exists())
+        self.assertEqual((pending.parent/'token').read_text().strip(),TOKEN)
+        self.invoke('ccvpn','login',POLL=TOKEN)
+        self.invoke('ccvpn','login','--start',CC_VPN_TOKEN=TOKEN,code=2)

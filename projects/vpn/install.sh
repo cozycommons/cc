@@ -9,9 +9,9 @@ mkdir -p "$dir"
 tmp=$(mktemp "$dir/.ccvpn.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
-url=https://raw.githubusercontent.com/cozycommons/cc/1caeea4ffdedfacdac5be9e63bab1386831f2406/projects/vpn/ccvpn
+url=https://raw.githubusercontent.com/cozycommons/cc/b4af4d9ff80c1eaeaf96ac2a8dcdcbdb2bea4584/projects/vpn/ccvpn
 curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 30 --retry 2 "$url" -o "$tmp"
-expected=faeb14306c8a6b1a92560a077678831a14c0ba933326bd06c501647dea6945da
+expected=506e674ca2a82d7c45ac664f1ec4cae7f738689db38d84afccf20c4862af49b1
 if command -v sha256sum >/dev/null; then
   actual=$(sha256sum < "$tmp")
 elif command -v shasum >/dev/null; then
@@ -28,4 +28,4 @@ case ":${PATH:-}:" in
   *":$dir:"*) ;;
   *) printf 'Add %s to PATH or invoke %s/ccvpn directly.\n' "$dir" "$dir" ;;
 esac
-printf 'Inject CC_VPN_TOKEN or CC_VPN_TOKEN_FILE, then run ccvpn check --json.\n'
+printf 'Run ccvpn login or use ccvpn login --start --json for a headless job.\n'

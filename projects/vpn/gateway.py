@@ -1,6 +1,7 @@
 """Cozy VPN's private HTTP dashboard and CONNECT listeners behind Traefik."""
 import asyncio
 import base64
+from dataclasses import dataclass
 import hashlib
 import hmac
 import html
@@ -204,10 +205,10 @@ def cookie(name, value, age):
     return f'Set-Cookie: {name}={value}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age={age}\r\n'
 
 
-def reply(writer, status, body='', extra=''):
+def reply(writer, status, body='', extra='', mime='text/html'):
     data = body.encode()
     writer.write((f'HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {len(data)}\r\n'
-                  'Content-Type: text/html; charset=utf-8\r\nCache-Control: private, no-store\r\n'
+                  f'Content-Type: {mime}; charset=utf-8\r\nCache-Control: private, no-store\r\n'
                   'Referrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\n'
                   "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://dhjnrnhjghsulbevfhno.supabase.co https://accounts.google.com\r\n"
                   + extra + '\r\n').encode('ascii') + data)
@@ -235,7 +236,9 @@ def dashboard(db, owner, token=None):
         durations += '<option value="86400">1 day</option><option value="604800">7 days</option><option value="2592000">30 days</option>'
     else:
         notice += '<p>Access requires an active dashboard session. Sign in again when it expires.</p>'
-    return page(notice + f'''<section><h2>Agent credentials</h2><form method="post" action="/create">
+    return page(notice + f'''<section><h2>Connect a machine</h2>
+    <p>Run <code>ccvpn login</code> in your job and follow its link, or <a href="/device">enter a device code</a>.</p>
+    </section><section><h2>Agent credentials</h2><form method="post" action="/create">
     <input aria-label="Machine name" name="label" required maxlength="48" pattern="[A-Za-z0-9 _.\\-]+" placeholder="Machine name">
     <select name="ttl" aria-label="Lifetime">{durations}</select><button>Create token</button></form>
     <ul>{items or '<li>No active credentials</li>'}</ul></section>
@@ -244,6 +247,98 @@ def dashboard(db, owner, token=None):
 curl --fail --silent --show-error https://api.ipify.org</pre>
     <p>HTTPS destinations on port 443 only. Apps must support an HTTPS proxy. Private networks are blocked.</p></section>
     <form method="post" action="/logout"><button class="quiet">Sign out</button></form>''')
+
+
+@dataclass
+class Device:
+    proof: str
+    deadline: float
+    owner: str = ''
+    denied: bool = False
+    next_poll: float = 0
+
+
+devices = {}
+DEVICE_CODE = re.compile(r'[A-Z2-9]{5}-[A-Z2-9]{5}')
+
+
+def expire_devices():
+    for code, request in list(devices.items()):
+        if request.deadline <= clock():
+            del devices[code]
+
+
+def start_device():
+    expire_devices()
+    if len(devices) >= 512:
+        return 'busy'
+    alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    while True:
+        raw = ''.join(secrets.choice(alphabet) for _ in range(10))
+        code = raw[:5] + '-' + raw[5:]
+        if code not in devices:
+            break
+    proof = secrets.token_hex(32)
+    devices[code] = Device(digest(proof), clock() + 600)
+    return code + ' ' + proof
+
+
+async def redeem_device(db, code, proof):
+    request = devices.get(code)
+    if (not request or request.deadline <= clock()
+            or not hmac.compare_digest(request.proof, digest(proof))):
+        return 'expired'
+    if request.denied:
+        del devices[code]
+        return 'denied'
+    if clock() < request.next_poll:
+        return 'slow_down'
+    request.next_poll = clock() + 3
+    if not request.owner:
+        return 'pending'
+    # Consume before yielding. Neither concurrent redeems nor a replay can
+    # issue a second credential. Approval alone never creates a token.
+    del devices[code]
+    if not await allowed(request.owner) or request.deadline <= clock():
+        return 'denied'
+    return issue(db, request.owner, 'CLI ' + code, 3600)
+
+
+def device_page(code):
+    if not code:
+        return page("""<section><h2>Connect a machine</h2>
+            <form method="get" action="/device"><input name="code" aria-label="Device code"
+            maxlength="11" placeholder="ABCDE-23456" required><button>Review</button></form></section>""")
+    request = devices.get(code)
+    if not request or request.owner or request.denied or request.deadline <= clock():
+        return page('<p>This request has expired or was already answered. Run ccvpn login again.</p>')
+    return page(f"""<section><h2>Allow this machine for one hour?</h2>
+        <p>Only approve a job you started. Check that its code matches.</p>
+        <pre>{html.escape(code)}</pre>
+        <p>The job can send traffic through the home IP to public destinations on TCP port 443.
+        It cannot access the private LAN. You can revoke access from the dashboard.</p>
+        <form method="post" action="/device"><input type="hidden" name="code" value="{html.escape(code)}">
+        <button name="decision" value="allow">Approve for 1 hour</button>
+        <button class="quiet" name="decision" value="deny">Deny</button></form></section>""")
+
+
+async def decide_device(code, decision, owner, sid):
+    request = devices.get(code)
+    if not request or decision not in ('allow', 'deny'):
+        raise ValueError()
+    if decision == 'allow' and not await allowed(owner):
+        raise PermissionError()
+    if (devices.get(code) is not request or request.deadline <= clock()
+            or request.owner or request.denied or sid not in sessions
+            or sessions[sid][-1] <= clock()):
+        raise PermissionError()
+    if decision == 'allow':
+        request.owner = owner
+        message = 'Approved. Return to your job to finish signing in.'
+    else:
+        request.denied = True
+        message = 'Access denied.'
+    return page(f'<section><h2>{message}</h2><a href="/">Dashboard</a></section>')
 
 
 async def portal(db, reader, writer):
@@ -258,24 +353,38 @@ async def portal(db, reader, writer):
             for k in list(store):
                 if store[k][-1] <= now:
                     del store[k]
+        device_api = route.path in ('/device/start', '/device/poll')
         if method == 'POST':
-            if fields.get('origin') != ORIGIN or fields.get('content-type') != 'application/x-www-form-urlencoded':
+            if fields.get('content-type') != 'application/x-www-form-urlencoded':
+                raise ValueError()
+            if (not device_api and fields.get('origin') != ORIGIN) or (device_api and 'origin' in fields):
                 raise ValueError()
             size = int(fields.get('content-length', '0'))
             if not 0 <= size <= 512:
                 raise ValueError()
             form = url.parse_qs((await asyncio.wait_for(reader.readexactly(size), 5)).decode(), max_num_fields=4)
+        if device_api:
+            if method != 'POST' or route.query:
+                return reply(writer, '400 Bad Request')
+            if route.path == '/device/start':
+                result = start_device()
+            else:
+                result = await redeem_device(db, form['code'][0], form['proof'][0])
+            return reply(writer, '200 OK', result, mime='text/plain')
         if method == 'POST' and route.path == '/login':
             if len(pending) >= 512:
                 raise ValueError()
             flow, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
-            pending[flow] = (verifier, now + 600)
+            code = form.get('device', [''])[0]
+            if code and not DEVICE_CODE.fullmatch(code):
+                raise ValueError()
+            pending[flow] = (verifier, code, now + 600)
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
             query = url.urlencode(dict(provider='google', redirect_to=ORIGIN + '/callback',
                                        code_challenge=challenge, code_challenge_method='s256'))
             return redirect(writer, AUTH + '/authorize?' + query, cookie(PENDING, flow, 600))
         if method == 'GET' and route.path == '/callback':
-            verifier, _ = pending.pop(cookies[PENDING].value)
+            verifier, device, _ = pending.pop(cookies[PENDING].value)
             code = url.parse_qs(route.query, max_num_fields=12)['code'][0]
             result = await asyncio.to_thread(api, AUTH + '/token?grant_type=pkce',
                 {'apikey': os.environ['CC_PUBLISHABLE_KEY']}, {'auth_code': code, 'code_verifier': verifier})
@@ -283,11 +392,21 @@ async def portal(db, reader, writer):
             owner = await asyncio.to_thread(admin, token)
             sid = secrets.token_urlsafe(32)
             sessions[sid] = (owner, token, now + min(3600, int(result['expires_in'])))
-            return redirect(writer, '/', cookie(COOKIE, sid, 3600) + cookie(PENDING, '', 0))
+            return redirect(writer, '/device?code=' + device if device else '/', cookie(COOKIE, sid, 3600) + cookie(PENDING, '', 0))
         sid = cookies[COOKIE].value if COOKIE in cookies else ''
         if method == 'POST' and route.path == '/logout':
             sessions.pop(sid, None)
             return redirect(writer, '/', cookie(COOKIE, '', 0))
+        if method == 'GET' and route.path == '/device':
+            code = url.parse_qs(route.query, max_num_fields=2).get('code', [''])[0].strip().upper()
+            if code and not DEVICE_CODE.fullmatch(code):
+                return reply(writer, '400 Bad Request', device_page(''))
+            if sid not in sessions and code:
+                return reply(writer, '200 OK', page(f'''<section><h2>Review device {code}</h2>
+                <form method="post" action="/login"><input name="device" type="hidden" value="{code}">
+                <button>Sign in with Cozy Commons</button></form></section>'''))
+            if not code:
+                return reply(writer, '200 OK', device_page(''))
         if sid not in sessions:
             return reply(writer, '200 OK', page('''<section><h2>HTTPS proxy</h2>
             <p>Manage access for your cloud machines and agents.</p>
@@ -296,6 +415,11 @@ async def portal(db, reader, writer):
         if await asyncio.to_thread(admin, access) != owner or sid not in sessions:
             sessions.pop(sid, None)
             raise PermissionError()
+        if route.path == '/device':
+            if method == 'GET':
+                return reply(writer, '200 OK', device_page(code))
+            body = await decide_device(form['code'][0], form['decision'][0], owner, sid)
+            return reply(writer, '200 OK', body)
         if method == 'POST' and route.path == '/create':
             ttl = int(form['ttl'][0])
             if not os.environ.get('ROLE_SOCKET') and ttl != 3600:

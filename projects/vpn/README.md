@@ -16,16 +16,47 @@ For CI, set `CCVPN_INSTALL_DIR` to an absolute path already on PATH before
 installing. Enable pipefail in shells that support it, or download the installer
 to a temporary file and run it only if curl succeeds.
 
-A verified Commons admin creates a token per machine at https://vpn.cozycommons.dev.
-Give the job a secret named `CC_VPN_TOKEN` or a mounted file referenced by
-`CC_VPN_TOKEN_FILE`. No Tailscale, browser or interactive prompt is needed in
-the job. Keep credentials out of chat, command arguments and build logs.
+## Approve a running job
+
+In an interactive terminal run `ccvpn login`. Follow the printed link on a
+trusted device, sign in as a verified CC admin and compare the code before
+approving. The job receives an hour of HTTPS proxy access. Only approve a
+request you started. A machine with that credential can use your home IP.
+
+For a cloud agent that needs to return a link before it can keep working,
+ask it to run the following in the job's own environment.
 
 ```sh
-ccvpn status --json
+ccvpn login --start --json
+```
+
+Show the user only the returned verification URL and code. After approval,
+run these commands in the same job with the same HOME or XDG_CONFIG_HOME.
+
+```sh
+ccvpn login --finish --json
 ccvpn check --json
 ccvpn run -- curl -qfsS https://example.com
 ```
+
+The link expires in ten minutes. Only the requesting job has the separate
+private proof needed to redeem approval. A new start replaces local pending
+state. Finish waits for approval, so it can run while the user opens the link.
+An interrupted polling command can resume with `--finish`. If the job or
+gateway restarted and lost its state, request a fresh code. The dashboard
+lists issued credentials as CLI followed by the code. Revoke one there to
+disconnect it early. Do not share the private configuration directory, cache
+it in a job artifact or commit it. Isolate concurrent jobs with separate
+private XDG_CONFIG_HOME directories. Run `ccvpn logout` when done.
+
+The job must already have permission to reach the installer, dashboard
+and HTTPS proxy. Cloud environments can restrict outbound access or require
+an existing proxy. Check the environment policy before use. This flow does
+not reuse MCP bearer tokens or grant Commons API access to the job.
+
+For unattended jobs, a verified Commons admin can still create a token at
+https://vpn.cozycommons.dev. Inject CC_VPN_TOKEN or CC_VPN_TOKEN_FILE
+through the secret manager. Unset both before device login.
 
 `status` validates local configuration only. `check` ignores NO_PROXY and curlrc,
 requires a successful CONNECT and HTTPS response, and returns the exit IPv4
