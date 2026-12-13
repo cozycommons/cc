@@ -14,12 +14,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.concurrency import run_in_threadpool
 
 from arcade import github_releases
 from commons_account.routes import current_user
 from commons_roles import user_role
 
 from .assets import CoachMapAssetStore, shared_asset_store
+from . import flash_service
 from .constants import (
     DEFAULT_GAME,
     DIGEST_RE,
@@ -135,6 +137,19 @@ class PublishMapGitHubRequest(BaseModel):
     asset_name: GitHubAsset
     sha256: Digest
     dry_run: bool = True
+
+
+class FlashSimulateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    map_id: MapId
+    version_sha256: Digest | None = None
+    origin_cm: tuple[float, float, float]
+    yaw_deg: float = Field(ge=-360.0, le=360.0)
+    pitch_deg: float = Field(ge=-89.9, le=89.9)
+    kind: Literal["overhand", "underhand"] = "overhand"
+    enemies: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
+    smokes: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
 
 
 @router.get("/health")
@@ -255,6 +270,59 @@ def get_match(
     if found is None:
         raise HTTPException(404, "Match not found")
     return found
+
+
+@router.get("/matches/{match_id}/replay")
+def get_match_replay(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """Stream the signed-in user's own stored replay JSON (gzip-encoded) to the 3D viewer."""
+    try:
+        raw_gz = _replays(request).download_replay(str(user.id), game_id, match_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    return Response(
+        content=raw_gz,
+        media_type="application/json",
+        headers={
+            "Content-Encoding": "gzip",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.post("/flash/simulate")
+async def simulate_flash_throw(
+    payload: FlashSimulateRequest,
+    request: Request,
+    user=Depends(current_user),
+):
+    """Simulate a single flash throw in a worker thread against the map's private collision BVH."""
+    try:
+        return await run_in_threadpool(
+            flash_service.simulate_throw,
+            _assets(request),
+            game_id=payload.game_id,
+            map_id=payload.map_id,
+            origin_cm=payload.origin_cm,
+            yaw_deg=payload.yaw_deg,
+            pitch_deg=payload.pitch_deg,
+            kind=payload.kind,
+            version_sha256=payload.version_sha256,
+            enemies=payload.enemies,
+            smokes=payload.smokes,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
 
 
 @router.post("/matches/{match_id}/pin")
