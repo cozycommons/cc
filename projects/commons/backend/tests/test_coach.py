@@ -284,6 +284,11 @@ def test_map_asset_store_publish_lru_and_private_stream(tmp_path: Path, monkeypa
     assert abyss_tex.is_file()
     assert not tex_path.exists()  # now drained safely!
 
+    # Reopening a just-evicted map (lotus) removes it from _retired so its live directory survives!
+    lotus_reopened, _, _ = store.resolve_map_file("valorant", "lotus", lotus_sha, "Lotus.tex.bin")
+    assert lotus_reopened.is_file()
+    assert lotus_reopened.parent.parent not in store._retired
+
 
 def test_replay_presigned_upload_isolation_and_ephemeral_retention():
     db = FakeSupabase()

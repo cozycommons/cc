@@ -363,6 +363,8 @@ class CoachMapAssetStore:
                 _unpack_verified_archive(raw, dest_dir)
 
             with self._lock:
+                if dest_dir in self._retired:
+                    self._retired.remove(dest_dir)
                 self._lru[key] = dest_dir
                 self._lru.move_to_end(key)
                 while len(self._lru) > self.max_cached:
@@ -384,11 +386,19 @@ class CoachMapAssetStore:
         root, row = self.ensure_unpacked(game_id, map_id, version_sha256=version_sha256)
         manifest = row.get("manifest_json") or {}
         files = manifest.get("files") or {}
-        meta = files.get(filename)
+        # Resolve the filename from the DB-verified manifest keys rather than raw request text.
+        matched_name = next((k for k in files if k == filename), None)
+        if matched_name is None:
+            raise LookupError(f"Asset {filename!r} is not part of {game_id}/{map_id}@{version_sha256[:12]}")
+        meta = files[matched_name]
         if not isinstance(meta, dict):
             raise LookupError(f"Asset {filename!r} is not part of {game_id}/{map_id}@{version_sha256[:12]}")
 
-        file_path = root / "files" / filename
+        base_dir = os.path.realpath(str(root / "files"))
+        resolved = os.path.realpath(os.path.join(base_dir, matched_name))
+        if not resolved.startswith(base_dir + os.sep):
+            raise ValueError(f"Invalid asset path: {filename!r}")
+        file_path = Path(resolved)
         if not file_path.is_file():
             raise LookupError(f"Unpacked asset missing: {filename!r}")
 
