@@ -2,8 +2,8 @@
 # Cozy VPN scopes an HTTPS proxy to one process tree.
 set +x
 set -eu
-unset token
-version=1.0.0
+unset token pair proof result
+version=1.1.0
 portal=https://vpn.cozycommons.dev
 config=${XDG_CONFIG_HOME:-${HOME:-}/.config}/ccvpn
 saved=$config/token
@@ -15,11 +15,14 @@ ccvpn — Cozy Commons HTTPS proxy for agents
   ccvpn status [--json]        Check local configuration without a network call
   ccvpn check [--json]         Verify proxy access and report the exit IPv4
   ccvpn run [--] CMD [ARG...]  Set HTTPS_PROXY and https_proxy for a command
+  ccvpn login                  Approve one hour of access in your browser
+  ccvpn login --start --json   Print the approval link and return immediately
+  ccvpn login --finish         Wait for approval and save the credential
   ccvpn login --token-stdin    Save a token from stdin for this user
   ccvpn logout                 Delete the saved token on this machine
   ccvpn --version              Print the installed version
 
-Create a token at https://vpn.cozycommons.dev. For unattended jobs inject
+For preconfigured jobs, inject
 CC_VPN_TOKEN_FILE (preferred) or CC_VPN_TOKEN. Both override saved login.
 Only HTTPS-proxy-aware applications use this route. NO_PROXY still applies.
 HELP
@@ -70,32 +73,117 @@ read_token() {
   validate
 }
 
+private_dir() {
+  require_home
+  umask 077
+  mkdir -p "$config"
+  [ ! -L "$config" ] || fail unsafe_path 'Unsafe credential directory.' 2
+  chmod 700 "$config"
+}
+
+write_private() {
+  [ ! -d "$1" ] || fail unsafe_path 'Unsafe credential path.' 2
+  tmp=$(mktemp "$config/.ccvpn.XXXXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  printf '%s\n' "$2" > "$tmp"
+  mv -f "$tmp" "$1"
+  trap - EXIT
+}
+
+device_post() {
+  # Keep the proof out of process arguments and URLs. Do not follow redirects.
+  curl -q --silent --fail --max-time 15 --max-filesize 512 --data-binary @- "$portal/device/$1"
+}
+
+device_login() {
+  mode=wait
+  case "${1:-}" in
+    --start) mode=start; shift ;;
+    --finish) mode=finish; shift ;;
+    --device) shift ;;
+  esac
+  if [ "${1:-}" = --json ]; then json=true; shift; fi
+  [ "$#" -eq 0 ] || fail usage 'Usage: ccvpn login [--start | --finish | --device] [--json]' 2
+  if [ -n "${CC_VPN_TOKEN_FILE:-}" ] || [ -n "${CC_VPN_TOKEN:-}" ]; then
+    fail override 'Unset CC_VPN_TOKEN_FILE and CC_VPN_TOKEN before device login. They override saved credentials.' 2
+  fi
+  command -v curl >/dev/null || fail missing_curl 'Install curl to sign in.' 2
+  private_dir
+  pending=$config/device
+  if [ "$mode" = finish ]; then
+    [ -f "$pending" ] && [ ! -L "$pending" ] || fail no_request 'Run ccvpn login --start first.' 2
+    pair=$(cat < "$pending")
+  else
+    pair=$(device_post start </dev/null) || fail unavailable 'Could not reach the VPN dashboard.' 4
+  fi
+  code=${pair%% *}
+  proof=${pair#* }
+  case "$code" in
+    *[!A-Z2-9-]*|'' ) fail invalid_request 'Invalid device response. Retry login.' 4 ;;
+    ?????-?????) ;;
+    *) fail invalid_request 'Invalid device response. Retry login.' 4 ;;
+  esac
+  case "$proof" in
+    *[!a-f0-9]*|'') fail invalid_request 'Invalid device proof. Retry login.' 4 ;;
+  esac
+  [ "${#proof}" -eq 64 ] || fail invalid_request 'Invalid device proof. Retry login.' 4
+  if [ "$mode" != finish ]; then
+    write_private "$pending" "$pair"
+    if [ "$json" = true ]; then
+      printf '{"status":"pending","verification_url":"%s/device?code=%s","user_code":"%s","expires_in":600}\n' "$portal" "$code" "$code"
+    else
+      printf 'Approve %s in your browser within 10 minutes:\n%s/device?code=%s\n' "$code" "$portal" "$code"
+    fi
+    if [ "$mode" = start ]; then exit 0; fi
+  fi
+  attempts=150
+  while [ "$attempts" -gt 0 ]; do
+    [ "$(cat < "$pending" 2>/dev/null || :)" = "$pair" ] || fail replaced 'This login was replaced.' 3
+    result=$(printf 'code=%s&proof=%s' "$code" "$proof" | device_post poll) ||
+      fail unavailable 'Connection interrupted. Retry ccvpn login --finish.' 4
+    case "$result" in
+      pending|slow_down) attempts=$((attempts - 1)); sleep 4 ;;
+      denied|expired) rm -f "$pending"; fail "$result" 'Request denied or expired. Start a new login.' 3 ;;
+      ccvpn_*)
+        token=$result
+        validate
+        [ "$(cat < "$pending" 2>/dev/null || :)" = "$pair" ] || fail replaced 'This login was replaced.' 3
+        write_private "$saved" "$token"
+        rm -f "$pending"
+        if [ "$json" = true ]; then
+          printf '{"ok":true,"expires_in":3600}\n'
+        else
+          printf 'Connected for one hour. Run ccvpn check to verify egress.\n'
+        fi
+        exit 0 ;;
+      *) fail unavailable 'Unexpected login response. Start a new login.' 4 ;;
+    esac
+  done
+  fail expired 'Request expired. Start a new login.' 3
+}
+
 action=${1:-help}
 if [ "$#" -gt 0 ]; then shift; fi
 case "$action" in
   help|-h|--help) usage; exit 0 ;;
   version|--version|-V) printf 'ccvpn %s\n' "$version"; exit 0 ;;
   login)
+    if [ "${1:-}" != --token-stdin ]; then device_login "$@"; fi
     [ "$#" -eq 1 ] && [ "$1" = --token-stdin ] || fail usage "Use ccvpn login --token-stdin < token-file. Get a token at $portal." 2
     require_home
     [ ! -t 0 ] || fail interactive_input 'Redirect stdin from a file or secret manager to avoid echoing the token.' 2
     token=$(cat)
     validate
-    umask 077
-    mkdir -p "$config"
-    [ ! -L "$config" ] && [ ! -d "$saved" ] || fail unsafe_path 'Unsafe credential path.' 2
-    chmod 700 "$config"
-    tmp=$(mktemp "$config/token.XXXXXXXX")
-    trap 'rm -f "$tmp"' EXIT
-    printf '%s\n' "$token" > "$tmp"
-    mv -f "$tmp" "$saved"
+    private_dir
+    write_private "$saved" "$token"
+    rm -f "$config/device"
     printf 'Saved locally. Run ccvpn check to verify access.\n'
     exit 0 ;;
   logout)
     [ "$#" -eq 0 ] || fail usage 'Usage: ccvpn logout' 2
     require_home
     [ ! -L "$config" ] || fail unsafe_path 'Unsafe credential path.' 2
-    rm -f "$saved"
+    rm -f "$saved" "$config/device"
     printf 'Local token removed. Environment credentials still apply. Revoke tokens at %s.\n' "$portal"
     exit 0 ;;
   status|check)
