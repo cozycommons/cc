@@ -8,6 +8,17 @@ through the meat, with one card on the home page. Sous vide
 its own backend module, and they share the sous vide heat model
 (`projects/commons/backend/sousvide/model.py`).
 
+## Science & Sources
+
+`/chefs/science` links the safety guidance, heat equations, assumptions and
+measured cook comparisons behind both planners. Each plan labels estimates
+and marks personalization when it uses fitted parameters. “Why this works”
+opens the supporting explanation. Neither planner checks pasteurization.
+
+When the defaults change, rerun the bath comparisons in
+`projects/commons/backend/sousvide/experiments/validate.py` and update the
+reported errors and source links in the science page and sous vide answer.
+
 ## Oven roast
 
 `/chefs/roast` plans two methods:

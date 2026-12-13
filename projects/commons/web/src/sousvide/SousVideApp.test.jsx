@@ -88,6 +88,10 @@ describe('Sous vide', () => {
     // The plan suspends; React 19 wants that render awaited inside act.
     await act(async () => { render(<SousVideApp />); });
     const answer = await toPlan();
+    expect(within(answer).getByText('Model estimate')).toBeInTheDocument();
+    expect(within(answer).queryByText('Personalized')).toBeNull();
+    fireEvent.click(within(answer).getByText('Why this works'));
+    expect(within(answer).getByRole('link', { name: 'Science & Sources' })).toHaveAttribute('href', '/chefs/science');
     expect(within(answer).getByRole('radio', { name: 'Hot, then pull, 19 min' }).checked).toBe(true);
     expect(within(answer).getByText('Recommended')).toBeTruthy();
     const step = (key) => answer.querySelector(`[data-step="${key}"]`).textContent;
@@ -104,7 +108,7 @@ describe('Sous vide', () => {
     // Cooling the bath before the steak is ready is its own step.
     fireEvent.click(within(answer).getByRole('radio', { name: 'Hot, then cool, 40 min' }));
     expect(step('cool')).toBe('Cool the bath to130°Fat 38 min. Ice works.');
-    expect(step('out')).toContain('about 40 min in, or any time after.');
+    expect(step('out')).toContain('about 40 min in. Check the center before finishing.');
     expect(within(answer).queryByText('Recommended')).toBeNull();
     fireEvent.click(within(answer).getByRole('radio', { name: 'Classic, 57 min' }));
     expect(step('bath')).toBe('Set the bath to130°F');
@@ -136,7 +140,7 @@ describe('Sous vide', () => {
     fireEvent.click(within(answer).getByRole('radio', { name: 'Hot, then cool, 4 h 10' }));
     expect(answer.textContent).not.toContain('can then wait');
     expect(answer.querySelector('[data-step="out"]').textContent).toContain('about 4 h 10 in. Below 130°F it can’t wait, so skip cooling');
-    expect(within(answer).getByRole('alert').textContent).toBe('Below 130°F, keep the whole cook under 4 h. This one takes 4 h 10.');
+    expect(within(answer).getByRole('alert').textContent).toBe('Planner limit below 130°F: 4 h in the bath. This plan takes 4 h 10.');
     fireEvent.click(within(answer).getByRole('radio', { name: 'Hot, then pull, 3 h 20' }));
     expect(within(answer).queryByRole('alert')).toBeNull();
   });

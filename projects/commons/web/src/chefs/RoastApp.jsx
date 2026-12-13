@@ -1,3 +1,4 @@
+import { Evidence } from './Evidence.jsx';
 import React, { Suspense, use, useDeferredValue, useEffect, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { getUrl } from '../api.js';
@@ -108,13 +109,18 @@ function Answer({ query, form, stale }) {
         <li>Rest {fmtMinutes(Math.max(5, plan.peak_after_min))}: the center climbs {Math.round(plan.carryover_c * 1.8)}°F
           to {fmtF(plan.peak_c)}.</li>
       </ol>
+      <Evidence personalized={new URLSearchParams(query).has('h')} lowOven={form.ovenF < 325}>
+        <p>Hotter outer layers keep warming the center after you pull the meat.
+          {reverse && ' The estimate includes a minute of searing per side.'}
+          {' '}We work back from the predicted peak to find the earliest pull{plan.reached ? '.' : ', but this plan falls short.'}</p>
+        <p>Use a thermometer to check the center. Oven tuning adjusts heating speed. Carryover still depends on
+          the surface temperature{reverse && ' and pan contact'}.</p>
+      </Evidence>
       <Chart trace={plan.trace} target={form.target} />
       <Slice profile={plan.profile} gray={plan.gray_mm} />
       <Sweep rows={plan.sweep} chosen={plan.oven_c} />
       {plan.oven_c >= HOT_OVEN_C && <p className="cc-help">Above 300°F the time and gray band are rough: a real oven this
         hot dries the surface, cooks faster and grays more than the planner shows. Trust the thermometer.</p>}
-      <p className="cc-help">Estimated. A home oven runs 15 to 25°F off its dial, so go by the thermometer; a cook
-        logged here tunes the next plan to your oven.</p>
     </section>
   );
 }

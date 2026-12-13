@@ -20,3 +20,10 @@
 .ch-sweep .is-chosen{font-weight:700;background:var(--paper,#f7f0e4)}
 .ch-end{display:flex;flex-wrap:wrap;gap:8px}
 .ch-tuned .sv-link{padding:0;border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
+.ch-evidence,.ch-evidence .cc-accordion__content,.ch-science section{display:grid;gap:10px;line-height:1.5}
+.ch-evidence{font-size:15px;border-top:1px solid var(--line,#e4d6bd);padding-top:12px}
+.ch-evidence a,.ch-science a,.ch-reference{color:inherit;text-underline-offset:3px}
+.ch-science.sv-main{max-width:72ch;padding-bottom:48px}
+.ch-science section{border-top:1px solid var(--line,#e4d6bd);padding-top:16px}
+.ch-science p{margin:0}
+.ch-science .cc-help{font:inherit;color:inherit}

@@ -23,6 +23,7 @@ export default function ChefsHome() {
               <span aria-hidden="true">{t.icon}</span><b>{t.name}</b><small>{t.what}</small></Link></li>
           ))}
         </ul>
+        <Link className="ch-reference" to="/chefs/science">Science &amp; Sources</Link>
       </main>
     </div>
   );
