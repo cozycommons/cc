@@ -101,7 +101,7 @@ class Query:
         if self.count is not None:
             rows = rows[:self.count]
         if self.columns is not None:
-            rows = [{key: row[key] for key in self.columns} for row in rows]
+            rows = [{key: row.get(key) for key in self.columns} for row in rows]
         return SimpleNamespace(data=deepcopy(rows))
 
 
@@ -111,7 +111,7 @@ class FakeSupabase:
             "espn_public_predictions": [{"received_at": "2026-10-23", "payload": deepcopy(SNAPSHOT)}],
             "espn_team_claims": [],
             "fantasy_leagues": [],
-            "commons_profiles": [{"user_id": "owner-id", "display_name": "Jord", "avatar_url": None}],
+            "commons_profiles": [{"user_id": "owner-id", "display_name": "Jord", "username": "jord", "avatar_url": None}],
             "dice_profiles": [{"user_id": "owner-id", "display_name": "Jord", "avatar_url": None}],
         }
         self.users = {
