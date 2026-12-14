@@ -1220,6 +1220,65 @@ def test_missing_stored_and_nba_down_names_both_sources(monkeypatch):
     assert "403" in message
 
 
+def _nba_down(monkeypatch):
+    def fail(req, timeout=None):
+        raise urllib.error.HTTPError(
+            req.full_url, 403, "denied", {}, io.BytesIO(b"Access Denied")
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+
+
+class LatestStore(FakeStore):
+    """FakeStore plus the store protocol's optional last-push
+    diagnostic (``latest_fetched_at``)."""
+
+    def __init__(self, rows=None, error=None, latest=None):
+        super().__init__(rows, error)
+        self._latest = latest
+
+    def latest_fetched_at(self):
+        return self._latest
+
+
+def test_missing_payload_names_the_disabled_relay(monkeypatch):
+    # The Dec 11-12, 2026 config drift: the relay token requirement
+    # shipped before the variable was set on the backend, pushes
+    # were refused with 503s for a day, and the only symptom was a
+    # generic "slate unavailable" lineup error. With the token
+    # unset, a missing payload must name the disabled relay as the
+    # cause, not just report that no payload is stored.
+    monkeypatch.delenv("ESPN_SCOREBOARD_RELAY_TOKEN", raising=False)
+    _nba_down(monkeypatch)
+    client = _relay_client(FakeStore())
+    with pytest.raises(EspnError) as excinfo:
+        client.teams_on(OCT26)
+    message = str(excinfo.value)
+    assert "scoreboard relay is disabled" in message
+    assert "ESPN_SCOREBOARD_RELAY_TOKEN" in message
+
+
+def test_missing_payload_names_the_last_relay_push(monkeypatch):
+    monkeypatch.setenv("ESPN_SCOREBOARD_RELAY_TOKEN", "relay-secret")
+    _nba_down(monkeypatch)
+    last_push = _FETCHED - timedelta(hours=30)
+    client = _relay_client(LatestStore(latest=last_push))
+    with pytest.raises(EspnError) as excinfo:
+        client.teams_on(OCT26)
+    message = str(excinfo.value)
+    assert "last relay push was" in message
+    assert last_push.isoformat() in message
+
+
+def test_missing_payload_names_a_relay_that_never_pushed(monkeypatch):
+    monkeypatch.setenv("ESPN_SCOREBOARD_RELAY_TOKEN", "relay-secret")
+    _nba_down(monkeypatch)
+    client = _relay_client(LatestStore(latest=None))
+    with pytest.raises(EspnError) as excinfo:
+        client.teams_on(OCT26)
+    assert "relay has never pushed a payload" in str(excinfo.value)
+
+
 def test_stored_months_answer_first_regular_season_date(monkeypatch):
     _no_network(monkeypatch)
     store = FakeStore({
