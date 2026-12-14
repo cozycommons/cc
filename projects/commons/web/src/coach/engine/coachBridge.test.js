@@ -527,6 +527,7 @@ describe('coachBridge contracts', () => {
     ];
     doc.tracks['p-mate'] = [
       [10000, 900, 1000, 200, 0, 0, 0],
+      [18000, 1480, 1200, 200, 0, 0, 0],
       [29000, 950, 1000, 200, 0, 0, 0],
       [35000, 900, 1000, 200, 0, 0, 0],
       [59000, 950, 1000, 200, 0, 0, 0],
@@ -560,6 +561,7 @@ describe('coachBridge contracts', () => {
     const r0 = await (await coachFetch('/api/replays/match-1/rounds/0?world=1')).json();
     expect(r0.winner).toBeNull();
     expect(r0.spike).toHaveLength(1);
+    expect(r0.spike[0].z).toBe(110); // derived from planter track z (200) - 90 cm body half-height
     const nonBullet = r0.kills.find((k) => k.victim === 'p-me');
     expect(nonBullet?.cause).toBe('non_bullet');
     expect(r0.intel.fights.find((f) => f.me === 'p-me')?.kind).toBe('death');

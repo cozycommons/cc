@@ -836,13 +836,37 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
 
   const spike = docSpikes
     .filter((sp) => sp && sp.t >= lo && sp.t <= hi && (sp.x != null || Array.isArray(sp.at)))
-    .map((sp) => ({
-      kind: sp.kind || 'plant',
-      t: rel(sp.t),
-      site: sp.site || '',
-      at: Array.isArray(sp.at) ? sp.at : [Math.round(sp.x || 0), Math.round(sp.y || 0)],
-      player: sp.player || null,
-    }));
+    .map((sp) => {
+      const sx = Array.isArray(sp.at) ? Number(sp.at[0] || 0) : Number(sp.x || 0);
+      const sy = Array.isArray(sp.at) ? Number(sp.at[1] || 0) : Number(sp.y || 0);
+      let zCm = sp.z != null ? Math.round(sp.z) : null;
+      if (zCm == null && sp.player && rawTracks[sp.player]) {
+        const sRow = sampleTrackAt(rawTracks[sp.player], sp.t);
+        if (sRow && Number.isFinite(Number(sRow[3]))) zCm = Math.round(Number(sRow[3]) - 90);
+      }
+      if (zCm == null) {
+        let bestD2 = Infinity;
+        for (const rows of Object.values(rawTracks)) {
+          const sRow = sampleTrackAt(rows, sp.t);
+          if (!sRow || !Number.isFinite(Number(sRow[3]))) continue;
+          const dx = Number(sRow[1] || 0) - sx;
+          const dy = Number(sRow[2] || 0) - sy;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            zCm = Math.round(Number(sRow[3]) - 90);
+          }
+        }
+      }
+      return {
+        kind: sp.kind || 'plant',
+        t: rel(sp.t),
+        site: sp.site || '',
+        at: Array.isArray(sp.at) ? sp.at : [Math.round(sx), Math.round(sy)],
+        z: zCm,
+        player: sp.player || null,
+      };
+    });
 
   return {
     match_id: matchId,

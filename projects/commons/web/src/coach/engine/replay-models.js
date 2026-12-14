@@ -544,7 +544,7 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       xrayOn = next;
       for (let i = 0; i < xrayMeshes.length; i++) xrayMeshes[i].visible = next;
     },
-    pose(yaw, pitch, speed, t, duck, fall, blind, phaseAt) {
+    pose(yaw, pitch, speed, t, duck, fall, blind, phaseAt, shotAge = Infinity) {
       if (options.models) {
         if (!player) {
           player = options.models.player(options.team, xrayMat, options.trackMesh);
@@ -566,7 +566,9 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       rig.rotation.y = -yaw * Math.PI / 180;
       rig.rotation.z = fall * 1.48;
       rig.position.y = -hip * fall * 0.80 - duck * 0.22;
-      gunPivot.rotation.z = pitch * Math.PI / 180;
+      const recoilKick = shotAge >= 0 && shotAge < 0.14 ? (1 - shotAge / 0.14) ** 2 : 0;
+      gunPivot.position.x = -0.055 * recoilKick;
+      gunPivot.rotation.z = pitch * Math.PI / 180 + 0.11 * recoilKick;
 
       const stride = speed < 0.2 ? 0 : speed < 3.0 ? 0.28 : 0.56;
       const phase = t * (speed < 3.0 ? 8.5 : 13.0);

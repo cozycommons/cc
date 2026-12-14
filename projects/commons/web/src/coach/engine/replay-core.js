@@ -1470,12 +1470,95 @@ export function runViewer(game, opening = null, options = {}) {
   const wallEdgesGeo = new THREE.EdgesGeometry(wallGeo);
   const mollyGeo = new THREE.CircleGeometry(1, 24);
   mollyGeo.rotateX(-Math.PI / 2);
+  const mollyRingGeo = new THREE.RingGeometry(0.86, 1.0, 28);
+  mollyRingGeo.rotateX(-Math.PI / 2);
   const knifeGeo = new THREE.SphereGeometry(1, 18, 12);
-  // Expanding 3D throw/cast ring & high-speed dash/satchel afterimage chevrons (zero per-frame allocs)
+  const knifeSpireGeo = new THREE.ConeGeometry(0.08, 0.55, 6);
+  const knifeRingGeo = new THREE.RingGeometry(0.92, 1.0, 32);
+  knifeRingGeo.rotateX(-Math.PI / 2);
+  // Expanding 3D throw/cast ring, footstep echo ring, impact spark ring & high-speed dash trails (zero per-frame allocs)
   const castRingGeo = new THREE.RingGeometry(0.45, 0.62, 24);
   castRingGeo.rotateX(-Math.PI / 2);
+  const stepRingGeo = new THREE.RingGeometry(0.86, 1.0, 24);
+  stepRingGeo.rotateX(-Math.PI / 2);
+  const impactRingGeo = new THREE.RingGeometry(0.55, 1.0, 16);
   const dashGhostGeo = new THREE.CylinderGeometry(0.18, 0.24, 1.35, 8);
+  // Shared additive radial glow texture for 3rd-person muzzle flashes & bullet impact sparks
+  const worldGlowCanvas = document.createElement("canvas");
+  worldGlowCanvas.width = worldGlowCanvas.height = 64;
+  const wgCtx = worldGlowCanvas.getContext("2d");
+  if (wgCtx) {
+    const g = wgCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(255,255,240,1)");
+    g.addColorStop(0.24, "rgba(255,220,130,0.92)");
+    g.addColorStop(0.55, "rgba(255,140,48,0.42)");
+    g.addColorStop(1, "rgba(255,90,10,0)");
+    wgCtx.fillStyle = g;
+    wgCtx.fillRect(0, 0, 64, 64);
+  }
+  const worldGlowTex = new THREE.CanvasTexture(worldGlowCanvas);
+  worldGlowTex.colorSpace = THREE.SRGBColorSpace;
   const smokePool = [], wallPool = [], mollyPool = [], knifePool = [], castRingPool = [], dashGhostPool = [];
+  const worldMuzzlePool = [], impactSparkPool = [], stepRingPool = [];
+  const lastShotByActor = new Map();
+  // Reusable 3D Planted Spike model + pulsing site countdown beacon
+  const spikeGroup = new THREE.Group();
+  const spikeBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.24, 0.24, 6),
+    new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.45, metalness: 0.65 }),
+  );
+  spikeBase.position.y = 0.12;
+  const spikeCoreMat = new THREE.MeshStandardMaterial({
+    color: 0xffc857, emissive: 0xff6b35, emissiveIntensity: 0.9, roughness: 0.25, metalness: 0.35,
+  });
+  const spikeCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), spikeCoreMat);
+  spikeCore.position.y = 0.36;
+  const spikeBeaconMat = new THREE.MeshBasicMaterial({
+    color: 0xff7043, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const spikeBeacon = new THREE.Mesh(stepRingGeo, spikeBeaconMat);
+  spikeBeacon.position.y = 0.04;
+  spikeGroup.add(spikeBase, spikeCore, spikeBeacon);
+  spikeGroup.visible = false;
+  fx.add(spikeGroup);
+  function getWorldMuzzleSprite(idx) {
+    if (!worldMuzzlePool[idx]) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: worldGlowTex, color: 0xfff2c6, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
+      }));
+      s.visible = false;
+      fx.add(s);
+      worldMuzzlePool[idx] = s;
+    }
+    return worldMuzzlePool[idx];
+  }
+  function getImpactSpark(idx) {
+    if (!impactSparkPool[idx]) {
+      const grp = new THREE.Group();
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: worldGlowTex, color: 0xffc864, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
+      }));
+      const ring = new THREE.Mesh(impactRingGeo, new THREE.MeshBasicMaterial({
+        color: 0xffd27a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      grp.add(sprite, ring);
+      grp.visible = false;
+      fx.add(grp);
+      impactSparkPool[idx] = { grp, sprite, ring };
+    }
+    return impactSparkPool[idx];
+  }
+  function getStepRingMesh(idx) {
+    if (!stepRingPool[idx]) {
+      const m = new THREE.Mesh(stepRingGeo, new THREE.MeshBasicMaterial({
+        color: 0xe6dccb, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      m.visible = false;
+      fx.add(m);
+      stepRingPool[idx] = m;
+    }
+    return stepRingPool[idx];
+  }
   function getCastRingMesh(idx) {
     if (!castRingPool[idx]) {
       const m = new THREE.Mesh(castRingGeo, new THREE.MeshBasicMaterial({
@@ -1504,13 +1587,16 @@ export function runViewer(game, opening = null, options = {}) {
       const dome = new THREE.Mesh(smokeGeo, new THREE.MeshStandardMaterial({
         color: 0x7c8a9e, roughness: 0.92, metalness: 0.0, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false,
       }));
+      const core = new THREE.Mesh(smokeGeo, new THREE.MeshStandardMaterial({
+        color: 0x4b5563, roughness: 0.96, metalness: 0.0, transparent: true, opacity: 0.65, side: THREE.FrontSide, depthWrite: false,
+      }));
       const rim = new THREE.Mesh(smokeRimGeo, new THREE.MeshBasicMaterial({
         color: 0xdce8fa, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false,
       }));
-      grp.add(dome, rim);
+      grp.add(dome, core, rim);
       grp.visible = false;
       fx.add(grp);
-      smokePool[idx] = { grp, dome, rim };
+      smokePool[idx] = { grp, dome, core, rim };
     }
     return smokePool[idx];
   }
@@ -1540,23 +1626,38 @@ export function runViewer(game, opening = null, options = {}) {
   }
   function getMollyMesh(idx) {
     if (!mollyPool[idx]) {
-      const m = new THREE.Mesh(mollyGeo, new THREE.MeshBasicMaterial({
-        color: 0xff8c38, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false,
+      const grp = new THREE.Group();
+      const core = new THREE.Mesh(mollyGeo, new THREE.MeshBasicMaterial({
+        color: 0xff6e28, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false,
       }));
-      m.visible = false;
-      fx.add(m);
-      mollyPool[idx] = m;
+      const ring = new THREE.Mesh(mollyRingGeo, new THREE.MeshBasicMaterial({
+        color: 0xffcb66, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      ring.position.y = 0.03;
+      grp.add(core, ring);
+      grp.visible = false;
+      fx.add(grp);
+      mollyPool[idx] = { grp, core, ring };
     }
     return mollyPool[idx];
   }
   function getKnifeMesh(idx) {
     if (!knifePool[idx]) {
-      const m = new THREE.Mesh(knifeGeo, new THREE.MeshBasicMaterial({
-        color: 0x7cb8ff, transparent: true, opacity: 0.18, wireframe: true, depthWrite: false,
+      const grp = new THREE.Group();
+      const pulse = new THREE.Mesh(knifeGeo, new THREE.MeshBasicMaterial({
+        color: 0x6ec1ff, transparent: true, opacity: 0.14, wireframe: true, depthWrite: false,
       }));
-      m.visible = false;
-      fx.add(m);
-      knifePool[idx] = m;
+      const ring = new THREE.Mesh(knifeRingGeo, new THREE.MeshBasicMaterial({
+        color: 0x7ad7ff, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      const spire = new THREE.Mesh(knifeSpireGeo, new THREE.MeshStandardMaterial({
+        color: 0x6ce5ff, emissive: 0x1b6d8a, emissiveIntensity: 0.8, roughness: 0.3, metalness: 0.5,
+      }));
+      spire.position.y = 0.28;
+      grp.add(pulse, ring, spire);
+      grp.visible = false;
+      fx.add(grp);
+      knifePool[idx] = { grp, pulse, ring, spire };
     }
     return knifePool[idx];
   }
@@ -2180,6 +2281,20 @@ export function runViewer(game, opening = null, options = {}) {
     let radarIdx = 0, vpState = null;
     if (overview) cut.n.value = 0;
 
+    // Pre-scan most recent shot per actor within [T - 0.15, T] for responsive 3rd-person recoil kick
+    lastShotByActor.clear();
+    const shotsAll = R.shots || [];
+    for (let i = 0; i < shotsAll.length; i++) {
+      const sh = shotsAll[i];
+      const st = sh[0];
+      if (st > T) continue;
+      if (T - st <= 0.15) {
+        const prevT = lastShotByActor.get(sh[1]);
+        if (prevT === undefined || st > prevT) lastShotByActor.set(sh[1], st);
+      }
+    }
+
+    let stepRingIdx = 0;
     for (const [p, a] of actors) {
       const rows = R.tracks[p];
       const death = deathAt(p, T);
@@ -2247,7 +2362,19 @@ export function runViewer(game, opening = null, options = {}) {
       }
       const prev = !isDead && sampleInto(rows, T - 0.1, scratchPrev);
       const moveSpeed = prev ? Math.hypot(s[1] - prev[1], s[2] - prev[2]) / (0.1 * unitsPerMetre) : 0;
-      a.pose(s[4], s[5], moveSpeed, T, s[6] || 0, death ? Math.min(1, (T - death.t) / 0.38) : 0, study?.gameFlash ? 0 : blind.get(p) || 0, a.phaseAt);
+      const actorLastShot = lastShotByActor.get(p);
+      const actorShotAge = actorLastShot !== undefined ? T - actorLastShot : Infinity;
+      a.pose(s[4], s[5], moveSpeed, T, s[6] || 0, death ? Math.min(1, (T - death.t) / 0.38) : 0, study?.gameFlash ? 0 : blind.get(p) || 0, a.phaseAt, actorShotAge);
+      // Subtle 3D floor footstep ripples for running actors in observer / 3rd-person view
+      if (!vp && !reference && !isDead && moveSpeed > 4.2 && stepRingIdx < 12) {
+        const stepPhase = ((T + (p.charCodeAt(0) % 7) * 0.13) % 0.44) / 0.44;
+        const sr = getStepRingMesh(stepRingIdx++);
+        sr.position.set(a.body.position.x, a.body.position.y - BODY + 0.04, a.body.position.z);
+        sr.scale.setScalar(0.35 + stepPhase * 1.45);
+        sr.material.color.setHex(a.team === myTeam ? 0x8be4d8 : 0xff9a8b);
+        sr.material.opacity = 0.34 * (1 - stepPhase);
+        sr.visible = true;
+      }
       if (overview && !isDead && cut.n.value < CUT) {
         cut.at.value[cut.n.value++].copy(a.body.position).y += HEADROOM;
       }
@@ -2273,35 +2400,69 @@ export function runViewer(game, opening = null, options = {}) {
     radarPlayersScratch.length = radarIdx;
     if (!follow || !actors.get(follow)?.body.visible) hasFollowPos = false;
 
-    // Shots: pre-allocated tracer buffer updated in-place (zero per-frame geometry allocation).
+    for (let i = stepRingIdx; i < stepRingPool.length; i++) stepRingPool[i].visible = false;
+
+    // Shots: pre-allocated tracer buffer + 3rd-person muzzle flashes + bullet impact sparks (zero per-frame allocs).
     const pausedShots = vp && !playing && !guided && !diagram.hidden ? (moment ? stillBurst() : burstNear(T)) : null;
     let segCount = 0;
+    let mfIdx = 0;
+    let impIdx = 0;
     const shots = R.shots;
-    const tMin = T - 0.15;
-    for (let i = 0; i < shots.length && segCount < MAX_TRACERS; i++) {
+    const tMin = T - 0.18;
+    for (let i = 0; i < shots.length; i++) {
       const sh = shots[i];
       const st = sh[0];
       if (st > T || st < tMin) continue;
+      const age = T - st;
       if (csgoReplay && sh[1] === vp && pausedShots?.length) continue;
       setW(segA, sh[2], sh[3], sh[4]);
-      if (csgoReplay && sh[1] === vp) segA.addScaledVector(setDir(segDir, sh[5], sh[6]), 1.2);
+      setDir(segDir, sh[5], sh[6]);
+      if (csgoReplay && sh[1] === vp) segA.addScaledVector(segDir, 1.2);
+
+      // 3rd-person muzzle flash burst at weapon barrel offset (0.055 s)
+      if (!reference && sh[1] !== vp && age <= 0.055 && mfIdx < 16) {
+        const mf = getWorldMuzzleSprite(mfIdx++);
+        mf.position.copy(segA).addScaledVector(segDir, 0.62);
+        mf.position.y -= 0.14;
+        const frac = 1 - age / 0.055;
+        mf.scale.setScalar(0.32 + 0.36 * frac);
+        mf.material.opacity = 0.92 * frac;
+        mf.visible = true;
+      }
+
       const impacts = sh[12];
       if (impacts?.length) {
         for (const impact of impacts) {
-          if (segCount >= MAX_TRACERS) break;
           setW(segB, ...impact.at);
-          tracerAttr.setXYZ(segCount * 2, segA.x, segA.y, segA.z);
-          tracerAttr.setXYZ(segCount * 2 + 1, segB.x, segB.y, segB.z);
-          segCount++;
+          if (age <= 0.15 && segCount < MAX_TRACERS) {
+            tracerAttr.setXYZ(segCount * 2, segA.x, segA.y, segA.z);
+            tracerAttr.setXYZ(segCount * 2 + 1, segB.x, segB.y, segB.z);
+            segCount++;
+          }
+          if (!reference && impIdx < 24) {
+            const sp = getImpactSpark(impIdx++);
+            const frac = age / 0.18;
+            const isHead = String(impact.part || "").toLowerCase() === "head";
+            sp.grp.position.copy(segB);
+            sp.sprite.scale.setScalar((isHead ? 0.44 : 0.28) * (1 - frac * 0.5));
+            sp.sprite.material.color.setHex(isHead ? 0xfff094 : 0xffb85c);
+            sp.sprite.material.opacity = (isHead ? 0.96 : 0.78) * (1 - frac);
+            sp.ring.scale.setScalar((isHead ? 0.14 : 0.08) + frac * (isHead ? 0.48 : 0.28));
+            sp.ring.material.color.setHex(isHead ? 0xff6e5e : 0xffd27a);
+            sp.ring.material.opacity = 0.82 * (1 - frac);
+            sp.ring.lookAt(camera.position);
+            sp.grp.visible = true;
+          }
         }
-      } else {
-        setDir(segDir, sh[5], sh[6]);
+      } else if (age <= 0.15 && segCount < MAX_TRACERS) {
         segB.copy(segA).addScaledVector(segDir, 30);
         tracerAttr.setXYZ(segCount * 2, segA.x, segA.y, segA.z);
         tracerAttr.setXYZ(segCount * 2 + 1, segB.x, segB.y, segB.z);
         segCount++;
       }
     }
+    for (let i = mfIdx; i < worldMuzzlePool.length; i++) worldMuzzlePool[i].visible = false;
+    for (let i = impIdx; i < impactSparkPool.length; i++) impactSparkPool[i].grp.visible = false;
     if (segCount > 0 || prevTracerCount > 0) {
       tracerGeo.setDrawRange(0, segCount * 2);
       tracerAttr.needsUpdate = true;
@@ -2324,6 +2485,7 @@ export function runViewer(game, opening = null, options = {}) {
         const sm = getSmokeMesh(smIdx++);
         setW(sm.grp.position, u.at[0], u.at[1], uz);
         sm.dome.scale.setScalar(rM);
+        sm.core.scale.setScalar(rM * 0.78);
         sm.rim.scale.setScalar(rM);
         sm.rim.position.y = -Math.min(1.4, rM * 0.35);
         const col = u.agent === "Clove" ? 0xa65c96
@@ -2333,9 +2495,11 @@ export function runViewer(game, opening = null, options = {}) {
                 : u.agent === "Harbor" ? 0x469bb8
                   : 0x7c8a9e;
         sm.dome.material.color.setHex(col);
+        sm.core.material.color.setHex(col).multiplyScalar(0.55);
         const camInside = camera.position.distanceTo(sm.grp.position) < rM + 0.6;
-        const baseOpacity = camInside ? 0.30 : xrayOn ? 0.58 : 0.88;
+        const baseOpacity = camInside ? 0.28 : xrayOn ? 0.56 : 0.88;
         sm.dome.material.opacity = baseOpacity * fade;
+        sm.core.material.opacity = (camInside ? 0.14 : xrayOn ? 0.38 : 0.72) * fade;
         sm.rim.material.opacity = 0.82 * fade;
         sm.grp.visible = true;
       } else if (u.kind === "wall") {
@@ -2361,23 +2525,60 @@ export function runViewer(game, opening = null, options = {}) {
         wm.grp.visible = true;
       } else if (u.kind === "molly") {
         const mm = getMollyMesh(mlIdx++);
-        setW(mm.position, u.at[0], u.at[1], uz + 0.12 * unitsPerMetre);
-        mm.scale.setScalar(rM);
-        mm.material.opacity = 0.35 * fade;
-        mm.visible = true;
+        const flicker = 0.88 + 0.12 * Math.sin(T * 12 + i * 1.7);
+        setW(mm.grp.position, u.at[0], u.at[1], uz + 0.10 * unitsPerMetre);
+        mm.grp.scale.setScalar(rM);
+        mm.core.material.opacity = 0.36 * fade * flicker;
+        mm.ring.material.opacity = 0.78 * fade * flicker;
+        mm.grp.visible = true;
       } else if (u.kind === "knife") {
         const km = getKnifeMesh(knIdx++);
         const frac = Math.min(1, Math.max(0.08, (T - u.t) / Math.max(0.4, u.end - u.t)));
-        setW(km.position, u.at[0], u.at[1], uz);
-        km.scale.setScalar(rM * frac);
-        km.material.opacity = 0.24 * (1 - frac * 0.75);
-        km.visible = true;
+        setW(km.grp.position, u.at[0], u.at[1], uz);
+        km.pulse.scale.setScalar(rM * frac);
+        km.pulse.material.opacity = 0.18 * (1 - frac * 0.75);
+        km.ring.scale.setScalar(rM * frac);
+        km.ring.material.opacity = 0.72 * (1 - frac * 0.7);
+        km.grp.visible = true;
       }
     }
     for (let i = smIdx; i < smokePool.length; i++) smokePool[i].grp.visible = false;
     for (let i = wlIdx; i < wallPool.length; i++) wallPool[i].grp.visible = false;
-    for (let i = mlIdx; i < mollyPool.length; i++) mollyPool[i].visible = false;
-    for (let i = knIdx; i < knifePool.length; i++) knifePool[i].visible = false;
+    for (let i = mlIdx; i < mollyPool.length; i++) mollyPool[i].grp.visible = false;
+    for (let i = knIdx; i < knifePool.length; i++) knifePool[i].grp.visible = false;
+
+    // 3D Planted Spike + pulsing countdown beacon (VALORANT rounds)
+    let plantedSpike = null, spikeDefused = false;
+    for (let i = 0; i < (R.spike || []).length; i++) {
+      const sp = R.spike[i];
+      if (!sp || sp.t > T) continue;
+      if (sp.kind === "plant" && Array.isArray(sp.at)) plantedSpike = sp;
+      else if (sp.kind === "defuse") spikeDefused = true;
+    }
+    if (plantedSpike && !reference) {
+      const plantAge = Math.max(0, T - plantedSpike.t);
+      const sz = plantedSpike.z ?? (plantedSpike.at[2] ?? 0);
+      setW(spikeGroup.position, plantedSpike.at[0], plantedSpike.at[1], sz);
+      spikeCore.rotation.y = T * (spikeDefused ? 0.8 : 2.6);
+      if (spikeDefused) {
+        spikeCoreMat.color.setHex(0x6cf5e8);
+        spikeCoreMat.emissive.setHex(0x28c7b8);
+        spikeBeaconMat.color.setHex(0x6cf5e8);
+        spikeBeacon.scale.setScalar(0.65);
+        spikeBeaconMat.opacity = 0.45;
+      } else {
+        const rate = plantAge > 35 ? 6.0 : plantAge > 20 ? 3.2 : 1.6;
+        const pulse = (T * rate) % 1;
+        spikeCoreMat.color.setHex(0xffd268);
+        spikeCoreMat.emissive.setHex(plantAge > 35 ? 0xff2e2e : 0xff6b35);
+        spikeBeaconMat.color.setHex(plantAge > 35 ? 0xff4040 : 0xff8c42);
+        spikeBeacon.scale.setScalar(0.35 + pulse * 1.9);
+        spikeBeaconMat.opacity = 0.78 * (1 - pulse);
+      }
+      spikeGroup.visible = true;
+    } else {
+      spikeGroup.visible = false;
+    }
 
     // 3D Ability throw/cast rings (flash casts, smoke/molly/wall spawns) — 0.55 s expanding pulse
     let crIdx = 0;
@@ -4330,6 +4531,7 @@ export function runViewer(game, opening = null, options = {}) {
     lifecycle.abort();
     if (animId) cancelAnimationFrame(animId);
     if (reelHoldTimer) clearTimeout(reelHoldTimer);
+    try { worldGlowTex.dispose(); } catch {}
     try { controls.dispose(); } catch {}
     try { replayAudio?.dispose?.(); } catch {}
     try {
