@@ -1,32 +1,32 @@
 import React from 'react';
 
-// Hand-placed 32x32 pixel-art Cozy Coach gamer boy — sibling of CozyMascot.jsx using
-// the exact same Cozy-wabi pixel grid, outlines, proportions, and warm palette:
-// terracotta & butter-gold over-ear gaming headset with mint LEDs, left-side boom mic,
-// and a tiny floating mint tactical ping sparkle instead of the sleepy 'z'.
+// Hand-placed 32x32 pixel-art Cozy Coach boy (Option C): exact Cozy Commons nightcap
+// pixel-art boy with sleek clip-on mint gaming headset, left-side boom mic, and floating
+// mint tactical ping sparkle — preserving his exact head silhouette, hair, face & warm palette.
 const GRID_32 = [
   '................................',
-  '................................',
-  '................................',
-  '..M.......AAAAAAA...............',
-  '.M+M....AaDEEDCCCCAA............',
-  '..M....AaDYYYYYYYYCCA...........',
-  '......AaYJJJJJJJJJJYCA..........',
-  '.....AaYJkkkkkkkkkkJYCA.........',
-  '....AaYJKkbbKkkkkkKkkJYA........',
-  '....aYJKkkKkkjkkkjkkkkJYa.......',
-  '...AYJKkkKkkjkkkkkjkkkkJYA......',
-  '...AYJKkkkkskkkksskkkskkJYA.....',
-  '...aCJksskkkkskssskkkkskJCa.....',
-  '..AACJTsssssssssssssssssJTCA....',
-  '..ADYTsssstttssssstttssssTYDA...',
-  '..ACMTsssseeessssseeessssTMCA...',
-  '..ACMTssssQehsssssQehssssTMCA...',
-  '..ACMTsssshehssssshehssssTMCA...',
-  '..ADYTsssssssssssssssssssTYDA...',
-  '..AACTTsscssssTssssscsssTTCAA...',
-  '...AALLtsssssLvssssssssstTAA....',
-  '.....LLLLLLLLTTuTTTTTTTT........',
+  '..........AAAAAA................',
+  '..M.....AaDEEDCCCCAA............',
+  '.M+M...AaDEDCCCCCCCCAA..........',
+  '..M...AaDDCCCCCCCCCaaCAA........',
+  '......AaDCCCCCCCCCCCCaaCCAhhhh..',
+  '.....AaDCCCCCCCCCCCCCaaaAAhQQPPh',
+  '....hyyyyyyyYYYYYYYYYYYYh.hQPPPh',
+  '....hYYYYYYYYcccYYYYYYYGh.hPPPph',
+  '....JjjjjjjjjjjjjjjjjjjjJ.hPPpph',
+  '...JKkbbKkkkkkkkkkkkKkkkkJ.hhhh.',
+  '...JKkkKkkjkkkkkjkkkkjkkkJ......',
+  '...JKkkkkskkkksskkkskkkkkJ......',
+  '..LLJksskkkkskssskkkkskkJLL.....',
+  '..LMJTsssssssssssssssssTJML.....',
+  '..LMTTssstttssssstttsssTTML.....',
+  '..LMTTssseeessssseeesssTTML.....',
+  '..LV.TsssQehsssssQehsssT.VL.....',
+  '...LLTssshehssssshehsssTLL......',
+  '....LTsssssssssssssssssT........',
+  '.....LLsscssssTssssscssT........',
+  '......LLvsssssssssssstT.........',
+  '.......TTTTTTTuTTTTTTT..........',
   '.........hmgggggggnh............',
   '........hmggoWWWoggnh...........',
   '........hsLUUUUUUULsh...........',
@@ -36,23 +36,21 @@ const GRID_32 = [
   '.......LvvvvvvvvvvvvvL..........',
   '.........aDCA...aDCA............',
   '.........AAAA...AAAA............',
-  '................................',
 ];
 
 const SHUT_ROWS = [
-  '..........ttt.....ttt...........',
-  '..........ttt.....ttt...........',
-  '..........eee.....eee...........',
+  '.........ttt.....ttt............',
+  '.........ttt.....ttt............',
+  '.........eee.....eee............',
 ];
-const SHUT_TOP = 15;
+const SHUT_TOP = 16;
 
-// Cozy-wabi tokens matching CozyMascot.jsx + mint headset LED & ping sparkle (M, +).
 const LIGHT = {
   M: '#4fd8b0',
   '+': '#d9fff3',
   A: '#6a2b1c', a: '#93492d', C: '#c4673f', D: '#e08a5c', E: '#f8c08f',
   Y: '#f0c477', y: '#fbe3a6', G: '#d39155',
-  Q: '#fffaf0',
+  P: '#f2eadb', p: '#d6c5a7', Q: '#fffaf0',
   J: '#1c1716', k: '#2b2421', K: '#3a3440', j: '#211b1a', b: '#8a97ad',
   h: '#6b4532',
   T: '#a85d43', s: '#fbd9b8', t: '#eab18c', e: '#3e2419',
@@ -68,7 +66,7 @@ const DARK = {
   '+': '#ecfff9',
 };
 
-const BODY_KEYS = [...'JThAaCDEYyGQkKjbtsegnmLvVUuoWcM+'];
+const BODY_KEYS = [...'JThAaCDEYyGPpkKjbtsegnmLvVQuUoWcM+'];
 const DARK_KEYS = Object.keys(DARK);
 
 function runs(grid, keys, top = 0) {
