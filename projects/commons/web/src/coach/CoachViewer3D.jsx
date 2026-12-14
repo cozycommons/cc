@@ -11,7 +11,10 @@ const ENGINE_MARKUP = `
   <h2 id="opening-title" aria-live="polite"></h2>
   <progress max="5" aria-label="Opening recording"></progress>
   <p></p>
-  <button hidden>Retry</button>
+  <div class="opening-actions">
+    <button type="button" class="opening-retry" hidden>Retry</button>
+    <button type="button" class="opening-back">Back to Coach</button>
+  </div>
 </dialog>
 <header>
   <button type="button" id="coach-back-btn">← Cozy Coach</button>
@@ -81,9 +84,9 @@ const ENGINE_MARKUP = `
       <div class="coach-row"><span class="coach-lbl">Happened</span><span class="coach-what" id="coach-what"></span></div>
       <div class="coach-row"><span class="coach-lbl">Next time</span><span class="coach-fix" id="coach-fix"></span></div>
       <div class="coach-actions">
-        <button type="button" class="coach-btn" id="coach-replay">Replay slow</button>
-        <button type="button" class="coach-btn accent" id="coach-action" hidden></button>
-        <button type="button" class="coach-btn primary" id="coach-next">Got it → Next</button>
+        <button type="button" class="eng-btn" id="coach-replay">Replay slow</button>
+        <button type="button" class="eng-btn accent" id="coach-action" hidden></button>
+        <button type="button" class="eng-btn primary" id="coach-next">Got it → Next</button>
       </div>
     </section>
     <section id="quiz-card" hidden aria-live="polite">
@@ -144,37 +147,134 @@ const ENGINE_MARKUP = `
 </div>
 `;
 
+function createOpeningDialog(rootEl, label, onRetry, onBack) {
+  const dlg = rootEl.querySelector('#opening');
+  if (!dlg) return null;
+  const badge = dlg.querySelector('.opening-row b');
+  const timeEl = dlg.querySelector('.opening-row time');
+  const titleEl = dlg.querySelector('#opening-title');
+  const progEl = dlg.querySelector('progress');
+  const detailEl = dlg.querySelector('p');
+  const retryBtn = dlg.querySelector('.opening-retry');
+  const backBtn = dlg.querySelector('.opening-back');
+  const startedAt = performance.now();
+  let closed = false;
+
+  if (badge) badge.textContent = label || 'COZY COACH 3D';
+  if (titleEl) titleEl.textContent = 'Opening 3D viewer…';
+  if (detailEl) detailEl.textContent = 'Reading local SSD cache & replay data';
+  if (progEl) progEl.value = 1;
+  if (retryBtn) {
+    retryBtn.hidden = true;
+    retryBtn.onclick = () => onRetry?.();
+  }
+  if (backBtn) {
+    backBtn.onclick = () => {
+      onBack?.();
+    };
+  }
+  try {
+    if (typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+    else dlg.setAttribute('open', '');
+  } catch {
+    dlg.setAttribute('open', '');
+  }
+
+  const timer = setInterval(() => {
+    if (closed || !timeEl) return;
+    const elapsed = Math.floor((performance.now() - startedAt) / 1000);
+    timeEl.textContent = `${elapsed} s`;
+  }, 500);
+
+  return {
+    advance(step, title, detail) {
+      if (closed) return;
+      if (progEl && Number.isFinite(step)) progEl.value = Math.max(1, Math.min(5, step));
+      if (titleEl && title) titleEl.textContent = title;
+      if (detailEl && detail != null) detailEl.textContent = detail;
+    },
+    fail(title, detail) {
+      if (closed) return;
+      clearInterval(timer);
+      if (titleEl) titleEl.textContent = title || 'Could not open 3D view';
+      if (detailEl) detailEl.textContent = detail || '';
+      if (retryBtn) retryBtn.hidden = false;
+    },
+    finish() {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer);
+      try {
+        if (typeof dlg.close === 'function' && dlg.open) dlg.close();
+      } catch {
+        // Ignore close errors if detached.
+      }
+      dlg.removeAttribute('open');
+    },
+  };
+}
+
 export default function CoachViewer3D({
   token,
   maps = [],
+  matches = [],
   mapMeta,
   matchId = null,
   initialClip = null,
+  initialMode = null,
   gameId = 'valorant',
   onBack,
 }) {
   const rootRef = useRef(null);
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const mapsRef = useRef(maps);
+  mapsRef.current = maps;
+  const matchesRef = useRef(matches);
+  matchesRef.current = matches;
+  const mapMetaRef = useRef(mapMeta);
+  mapMetaRef.current = mapMeta;
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
 
-  // Toggle between full Observer/Flash Lab view ("round") and focused Fight Study cinema ("study")
-  const [viewerMode, setViewerMode] = useState(() => (initialClip ? 'study' : 'round'));
+  // Toggle between full Observer/Flash Lab view ("round"), focused Fight Study ("study"), or standalone Flash Lab ("lab")
+  const [viewerMode, setViewerMode] = useState(() => {
+    if (initialMode) return initialMode;
+    if (!matchId) return 'lab';
+    return initialClip ? 'study' : 'round';
+  });
   const [startRound, setStartRound] = useState(() => Number(initialClip?.round_num ?? 0));
+  const [startTime, setStartTime] = useState(() => {
+    const tInRound = initialClip?.metrics_json?.t_in_round_ms;
+    return tInRound != null && Number.isFinite(Number(tInRound))
+      ? Math.max(0, Math.round(Number(tInRound) / 10) / 100)
+      : null;
+  });
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const mapKey = mapMeta?.map_id || mapMeta?.display_name || '';
 
   useEffect(() => {
     const rootEl = rootRef.current;
     if (!rootEl) return undefined;
 
+    const activeMapMeta = mapMetaRef.current;
     configureCoachBridge({
       getToken: () => tokenRef.current,
       gameId,
-      maps,
-      mapMeta,
+      maps: mapsRef.current,
+      mapMeta: activeMapMeta,
+      matches: matchesRef.current,
     });
 
     rootEl.innerHTML = ENGINE_MARKUP;
+
+    const opening = createOpeningDialog(
+      rootEl,
+      viewerMode === 'study' ? 'FIGHT STUDY' : viewerMode === 'lab' ? '3D FLASH LAB' : 'FULL REPLAY',
+      () => setRetryNonce((n) => n + 1),
+      () => onBackRef.current?.(),
+    );
 
     const backBtn = rootEl.querySelector('#coach-back-btn');
     if (backBtn) backBtn.onclick = () => onBackRef.current?.();
@@ -193,31 +293,43 @@ export default function CoachViewer3D({
     if (matchId) {
       qs.set('replay', matchId);
       qs.set('round', String(startRound));
+      if (startTime != null && Number.isFinite(startTime)) {
+        qs.set('t', String(startTime));
+      }
       if (viewerMode === 'study') {
         qs.set('view', 'study');
       } else {
         qs.set('view', 'round');
         qs.set('eyes', '1');
+        if (viewerMode === 'lab') qs.set('lab', '1');
       }
-    } else if (mapMeta?.display_name) {
-      qs.set('map', mapMeta.display_name);
+    } else if (activeMapMeta?.display_name) {
+      qs.set('map', activeMapMeta.display_name);
+      qs.set('lab', '1');
     }
 
-    const dispose = runViewer(valorant, null, {
+    const dispose = runViewer(valorant, opening, {
       query: qs.toString(),
       rootEl,
       onBack: () => onBackRef.current?.(),
-      onToggleFullTools: ({ round } = {}) => {
+      onOpenStudy: ({ round, t } = {}) => {
         if (Number.isFinite(Number(round))) setStartRound(Number(round));
+        if (t != null && Number.isFinite(Number(t))) setStartTime(Number(t));
+        setViewerMode('study');
+      },
+      onToggleFullTools: ({ round, t } = {}) => {
+        if (Number.isFinite(Number(round))) setStartRound(Number(round));
+        if (t != null && Number.isFinite(Number(t))) setStartTime(Number(t));
         setViewerMode('round');
       },
     });
 
     return () => {
+      opening?.finish();
       dispose?.();
       rootEl.innerHTML = '';
     };
-  }, [matchId, mapMeta, maps, gameId, viewerMode, startRound]);
+  }, [matchId, mapKey, gameId, viewerMode, startRound, startTime, retryNonce]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }

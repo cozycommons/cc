@@ -1232,8 +1232,12 @@ export function runViewer(game, opening = null, options = {}) {
     if (!game.source && !embed && !guided && !studying) {
       const link = $("study-link");
       link.hidden = false;
-      link.href = "/watch3d?" + new URLSearchParams({ replay: matchId, round: n, view: "study" });
-      link.onclick = () => { link.href = link.href.split("&t=")[0] + "&t=" + T.toFixed(2); };
+      if (typeof options.onOpenStudy === "function") {
+        link.onclick = () => options.onOpenStudy({ round: n, t: Number(T.toFixed(2)) });
+      } else {
+        link.href = "/watch3d?" + new URLSearchParams({ replay: matchId, round: n, view: "study" });
+        link.onclick = () => { link.href = link.href.split("&t=")[0] + "&t=" + T.toFixed(2); };
+      }
     }
     if (embed && qs.get("radar") !== "1") observerHud.toggleRadar(false);
     else if (qs.get("radar") === "0") observerHud.toggleRadar(false);
@@ -3574,8 +3578,13 @@ export function runViewer(game, opening = null, options = {}) {
 
   let firstFramePending = false;
   function showError(e) {
-    opening?.finish(e.message);
-    $("msg").textContent = "Could not load this replay: " + e.message;
+    const detail = e?.message || String(e || 'Unknown error');
+    if (opening && !R) {
+      opening.fail?.("Could not open 3D view", detail);
+    } else {
+      opening?.finish();
+    }
+    $("msg").textContent = "Could not load this replay: " + detail;
   }
   function setMode(active) {
     clearReelHold();
@@ -4007,8 +4016,14 @@ export function runViewer(game, opening = null, options = {}) {
   };
   addEventListener("keydown", (e) => {
     if (guided || studying) return;
-    if (!R || e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA" || (e.target.tagName === "INPUT" && e.target.type !== "range")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA" || (e.target.tagName === "INPUT" && e.target.type !== "range")) return;
     if ($("round-picker").open) return;
+    if (!reference) {
+      const k = e.key.toLowerCase();
+      if (flashLab && k === "f") { e.preventDefault(); flashLab.toggle(); frozenFrame = ""; return; }
+      if (k === "t" && flashLab?.isOpen) { e.preventDefault(); flashLab.runLabSimulate(); return; }
+    }
+    if (!R) return;
     if (game.source && !$("naming").checked && /^[0-9]$/.test(e.key)) {
       e.preventDefault();
       observerHud.selectSlot(e.key);
@@ -4029,8 +4044,6 @@ export function runViewer(game, opening = null, options = {}) {
       if (k === "p") { e.preventDefault(); elBtnPip?.click(); return; }
       if (k === "q") { e.preventDefault(); setQuizMode(!quizOn); return; }
       if (k === "r" && quizOn && !quizRevealed) { e.preventDefault(); revealQuiz(); return; }
-      if (flashLab && k === "f") { e.preventDefault(); flashLab.toggle(); frozenFrame = ""; return; }
-      if (k === "t" && flashLab?.isOpen) { e.preventDefault(); flashLab.runLabSimulate(); return; }
       if (k === "a") { e.preventDefault(); replayAudio.toggle(); return; }
     }
     if (e.key === "Escape" && flashInspectMode) {
@@ -4123,8 +4136,31 @@ export function runViewer(game, opening = null, options = {}) {
   }
   resize();
   animId = requestAnimationFrame(frame);
-  if (!guided && !matchId && !game.hasTour?.(qs)) $("msg").innerHTML = `Open a round from Cozy Coach or choose a 3D map.`;
-  else start().then(() => {
+  const standaloneMap = !guided && !matchId && !game.hasTour?.(qs) ? qs.get("map") : null;
+  if (standaloneMap) {
+    (async () => {
+      opening?.advance(2, `Loading ${standaloneMap}`, "Streaming 3D map geometry");
+      $("title").textContent = `${standaloneMap} · 3D Flash Lab`;
+      $("round").hidden = true;
+      $("study-link").hidden = true;
+      await map.load({ map: standaloneMap, tracks: {} });
+      if (disposed) return;
+      scene.updateMatrixWorld();
+      const center = map.center || new THREE.Vector3(0, 2, 0);
+      controls.target.copy(center);
+      camera.position.set(center.x + 18, center.y + 18, center.z + 18);
+      controls.update();
+      if (flashLab) {
+        flashLab.setRound({ map: standaloneMap, round: -1, players: {}, tracks: {}, flashes: [] });
+        flashLab.toggle(true, "lab");
+      }
+      $("msg").textContent = "";
+      opening?.finish();
+    })().catch((err) => { if (!disposed) showError(err); });
+  } else if (!guided && !matchId && !game.hasTour?.(qs)) {
+    $("msg").innerHTML = `Open a round from Cozy Coach or choose a 3D map.`;
+    opening?.finish();
+  } else start().then(() => {
     if (!opening || disposed) return;
     if (!R) { opening.finish(); return; }
     opening.advance(5,"Drawing the first frame","Preparing playback");
@@ -4139,7 +4175,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (animId) cancelAnimationFrame(animId);
     if (reelHoldTimer) clearTimeout(reelHoldTimer);
     try { controls.dispose(); } catch {}
-    try { audio?.close?.(); } catch {}
+    try { replayAudio?.dispose?.(); } catch {}
     try {
       renderer.dispose();
       renderer.forceContextLoss();

@@ -1,5 +1,5 @@
 .coach-engine-root.study{--mint:#84f2d1;background:#0b0e12;overflow:auto}
-.coach-engine-root.study>:not(#fs-shell),.coach-engine-root.study #stage>:not(canvas):not(#hud):not(#msg):not(#fs-view):not(#fs-state):not(#fs-place),
+.coach-engine-root.study>:not(#fs-shell):not(#opening),.coach-engine-root.study #stage>:not(canvas):not(#hud):not(#msg):not(#fs-view):not(#fs-state):not(#fs-place),
 .coach-engine-root.study #hud>:not(#reticle):not(#hud-blind):not(#hud-ability){display:none!important}
 #fs-shell{width:min(100%,1480px);margin:auto;display:flex;flex-direction:column;padding:0 clamp(12px,3vw,48px);height:100dvh;min-height:600px}
 #fs-shell [hidden]{display:none!important}

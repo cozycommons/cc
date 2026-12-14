@@ -34,7 +34,7 @@ MAP_SCHEMA_VERSION = 1
 MAP_PACKAGE_KIND = "coach-map"
 MAX_MAP_ARCHIVE_BYTES = 200 * 1024 * 1024  # 200 MiB (VALORANT maps are ~30-65 MiB)
 MAX_MAP_UNPACKED_BYTES = 300 * 1024 * 1024
-CACHED_MAPS = 4
+CACHED_MAPS = 12
 
 REQUIRED_MAP_ROLES: dict[str, frozenset[str]] = {
     "valorant": frozenset({"metadata", "scene_manifest", "scene_chunk", "textures", "collision", "mesh"}),

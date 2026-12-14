@@ -5,10 +5,10 @@
   .coach-engine-root { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; }
   .coach-engine-root header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); }
   .coach-engine-root header h1 { font-size: 15px; margin: 0 8px 0 0; }
-  .coach-engine-root select, button, input { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+  .coach-engine-root select, .coach-engine-root button, .coach-engine-root input { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
   .coach-engine-root button { cursor: pointer; }
   .coach-engine-root a { color: var(--accent); }
-  .muted { color: var(--muted); }
+  .coach-engine-root .muted { color: var(--muted); }
   #wrap { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 0; }
   @media (max-width: 800px) { #wrap { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } }
   #stage { position: relative; min-height: 0; overflow: hidden; background: #0b0d11; }
@@ -39,8 +39,8 @@
   .ev:hover { background: #ffffff0d; }
   .ev.past { opacity: .5; }
   .ev b.us { color: var(--accent); } .ev b.them { color: var(--warn); }
-  .key { font-size: 12px; margin-top: 14px; }
-  [hidden] { display:none !important; }
+  .coach-engine-root .key { font-size: 12px; margin-top: 14px; }
+  .coach-engine-root [hidden] { display:none !important; }
   .coach-engine-root { height:100dvh; }
   #story { width:min(100%, 960px); margin:auto; padding:14px clamp(14px,4vw,42px); }
   #credit { color:#9ab3d0; font-weight:650; }
@@ -94,7 +94,7 @@
   .intel-head-actions { display:flex; align-items:center; gap:4px; flex:none; }
   .intel-pager { display:inline-flex; align-items:center; gap:3px; font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
   .intel-step, .intel-close { padding:2px 6px; font-size:11px; border-radius:4px; background:#1a2230; border:1px solid #ffffff1f; color:var(--text); }
-  .intel-.coach-engine-root { overflow:auto; padding:7px 10px 9px; display:flex; flex-direction:column; gap:7px; }
+  .coach-engine-root .intel-body { overflow:auto; padding:7px 10px 9px; display:flex; flex-direction:column; gap:7px; }
   .intel-clues { display:flex; flex-direction:column; gap:4px; }
   .intel-jump { display:flex; align-items:baseline; gap:6px; width:100%; text-align:left; padding:5px 7px; border-radius:6px; background:#161e2b; border:1px solid #ffffff14; color:#e6ecf5; font-size:12px; }
   .intel-jump:hover { background:#1e2a3c; border-color:#5ad1c988; }
@@ -215,10 +215,10 @@
   .coach-what {color:#dce6f4}
   .coach-fix {color:#aefbe0;font-weight:600}
   .coach-actions {display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:2px}
-  #coach-card .coach-btn {min-height:34px;padding:0 12px;border-radius:7px;border:1px solid #374963;background:#152132;color:#e8effa;font:600 12.5px/1 system-ui,sans-serif;cursor:pointer}
-  #coach-card .coach-btn:hover {border-color:#7ee8d8}
-  #coach-card .coach-btn.primary {background:#4ef2a1;border-color:#4ef2a1;color:#081611;font-weight:700;margin-left:auto}
-  #coach-card .coach-btn.accent {background:#153238;border-color:#5ad1c9;color:#b8fce8}
+  #coach-card .eng-btn {min-height:34px;padding:0 12px;border-radius:7px;border:1px solid #374963;background:#152132;color:#e8effa;font:600 12.5px/1 system-ui,sans-serif;cursor:pointer;box-shadow:none}
+  #coach-card .eng-btn:hover {border-color:#7ee8d8}
+  #coach-card .eng-btn.primary {background:#4ef2a1;border-color:#4ef2a1;color:#081611;font-weight:700;margin-left:auto}
+  #coach-card .eng-btn.accent {background:#153238;border-color:#5ad1c9;color:#b8fce8}
   #flash-compare-bar {position:absolute;left:50%;bottom:18px;transform:translateX(-50%);width:min(620px, calc(100% - 24px));z-index:10;background:#0d1420f5;border:1px solid #35495f;border-top:2px solid #4ef2a1;border-radius:12px;padding:11px 13px;color:#edf2f9;box-shadow:0 14px 36px #000c;backdrop-filter:blur(8px);display:flex;flex-direction:column;gap:8px}
   .fc-top {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
   .fc-seg {display:flex;flex-wrap:wrap;gap:5px}
@@ -254,7 +254,7 @@
   .fl-tab {min-height:28px;padding:0 10px;border:1px solid #304158;border-radius:6px;background:#131d2c;color:#a8b7cc;font:600 12px/1 system-ui,sans-serif;cursor:pointer}
   .fl-tab.on {background:#16312d;border-color:#4ef2a1;color:#b8fce0}
   .fl-close {min-height:28px;min-width:28px;border:1px solid #304158;border-radius:6px;background:#131d2c;color:#c2cfe0;cursor:pointer}
-  .fl-.coach-engine-root {padding:10px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+  .coach-engine-root .fl-body {padding:10px;overflow:auto;display:flex;flex-direction:column;gap:8px}
   .fl-empty {font-size:12px;color:#9fb0c7;line-height:1.45;margin:0}
   .fl-card {border:1px solid #28364a;border-radius:8px;background:#121a27;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
   .fl-card.active {border-color:#4ef2a1}
@@ -402,6 +402,7 @@
     .gotv #seek-wrap { order:-1; flex-basis:100%; margin:5px; }
   }
   #opening{color:#ecf3f6;background:none;border:none;width:min(420px,90vw);padding:20px;overflow:visible;font:15px system-ui}
+  .coach-engine-root.study #opening[open],
   .coach-engine-root #opening[open]{display:block!important;outline:none}
   #opening::backdrop{background:#0b0e12}
   #opening .opening-row{display:flex;padding:0;border:none;justify-content:space-between;font:600 12px ui-monospace,monospace;color:#84f2d1}
@@ -412,4 +413,6 @@
   #opening progress::-webkit-progress-bar{background:#23313e}
   #opening progress::-webkit-progress-value{background:#84f2d1;border-radius:7px;transition:width .2s}
   #opening progress::-moz-progress-bar{background:#84f2d1;border-radius:7px}
-  #opening button{margin-top:20px;min-height:44px;padding:0 20px;color:#84f2d1}
+  #opening .opening-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
+  #opening button{min-height:44px;padding:0 18px;color:#84f2d1}
+  #opening button.opening-back{color:#d3dde8;border-color:#3a4859}

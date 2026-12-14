@@ -1,6 +1,7 @@
 """Per-user Postgres CRUD store for Cozy Coach profiles, matches, playbooks, practice, and cues."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -95,7 +96,14 @@ class CoachStore:
         )
         if has_replay_only:
             query = query.eq("has_replay", True)
-        return query.order("updated_at", desc=True).limit(limit).execute().data or []
+        return (
+            query.order("played_at", desc=True, nullsfirst=False)
+            .order("updated_at", desc=True)
+            .limit(limit)
+            .execute()
+            .data
+            or []
+        )
 
     def get_match(self, user_id: str, game_id: str, match_id: str) -> dict[str, Any] | None:
         game_id = validate_game_id(game_id)
@@ -114,28 +122,38 @@ class CoachStore:
         if not rows:
             return None
         match = rows[0]
-        fights = (
-            self.supabase.table("coach_fights")
-            .select("fight_id,round_num,t_ms,category,metrics_json,reel_tags")
-            .eq("user_id", user_id)
-            .eq("game_id", game_id)
-            .eq("match_id", match_id)
-            .order("round_num")
-            .execute()
-            .data
-            or []
-        )
-        grades = (
-            self.supabase.table("coach_utility_grades")
-            .select("grade_id,round_num,ability,grade,better_throw_json,lesson_steps_json")
-            .eq("user_id", user_id)
-            .eq("game_id", game_id)
-            .eq("match_id", match_id)
-            .order("round_num")
-            .execute()
-            .data
-            or []
-        )
+
+        def _get_fights():
+            return (
+                self.supabase.table("coach_fights")
+                .select("fight_id,round_num,t_ms,category,metrics_json,reel_tags")
+                .eq("user_id", user_id)
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .order("round_num")
+                .execute()
+                .data
+                or []
+            )
+
+        def _get_grades():
+            return (
+                self.supabase.table("coach_utility_grades")
+                .select("grade_id,round_num,ability,grade,better_throw_json,lesson_steps_json")
+                .eq("user_id", user_id)
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .order("round_num")
+                .execute()
+                .data
+                or []
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_fut = pool.submit(_get_fights)
+            g_fut = pool.submit(_get_grades)
+            fights = f_fut.result()
+            grades = g_fut.result()
         return {**match, "fights": fights, "utility_grades": grades}
 
     def save_match_analysis(

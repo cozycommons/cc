@@ -529,7 +529,7 @@ export function createFlashLab({
       const res = await coachFetch("/api/flash-lab/saved", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete", id }),
+        body: JSON.stringify({ action: "delete", id, map: currentMap }),
       });
       if (!res.ok) return;
       savedThrows = savedThrows.filter((it) => it.id !== id);

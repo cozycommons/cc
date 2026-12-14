@@ -19,6 +19,12 @@ CLIP_PRE_MS = 4500
 CLIP_POST_MS = 1800
 TRADE_WINDOW_MS = 4000
 MAX_TRACK_STALE_MS = 600
+ENEMY_FULL_BLIND_S = 1.50
+ENEMY_PARTIAL_BLIND_S = 0.60
+MATE_GRAZE_S = 0.60
+MATE_FULL_BLIND_S = 1.25
+SWING_READY_M = 20.0
+EYE_Z_CM = 76.0
 
 
 def _normalize_map_id(raw: Any) -> str:
@@ -82,59 +88,201 @@ def _round_timing(rounds: list[dict[str, Any]], round_num: int, *, match_end_ms:
     return 0, 0, max(match_end_ms, 240000)
 
 
+def _friendly_flash_kind(kind_raw: str, agent: str) -> str:
+    k = (kind_raw or "").lower()
+    if "kayo_flash" in k:
+        return "KAY/O Right-click" if "underhand" in k else "KAY/O Left-click"
+    if "phoenix_curveball" in k:
+        if "left" in k:
+            return "Phoenix Curveball (Left)"
+        if "right" in k:
+            return "Phoenix Curveball (Right)"
+        return "Phoenix Curveball"
+    if "skye" in k:
+        return "Skye Bird"
+    return f"{agent} flash" if agent else (kind_raw or "Flash")
+
+
 def _grade_flash(
     fl: dict[str, Any],
     *,
     players: dict[str, Any],
+    tracks: dict[str, Any],
+    kills_list: list[dict[str, Any]],
+    focus_puuid: str | None,
     focus_team: str,
     mesh: flash_sim.CollisionMesh | None = None,
 ) -> dict[str, Any]:
+    kind_raw = str(fl.get("kind") or "")
+    t_throw = float(fl.get("t") or 0)
+    pop = fl.get("pop") or []
+    path = fl.get("path") or []
     hits = fl.get("hits") or []
-    enemies_blinded = 0
-    allies_blinded = 0
+    t_pop = float(pop[0]) if pop else min((float(h.get("t") or t_throw + 1200) for h in hits if isinstance(h, dict)), default=t_throw + 1200)
+
+    enemy_full: list[dict[str, Any]] = []
+    enemy_partial: list[dict[str, Any]] = []
+    mate_full: list[dict[str, Any]] = []
+    mate_graze: list[dict[str, Any]] = []
+    self_full = False
+
     for h in hits:
         if isinstance(h, dict):
             target_id = str(h.get("puuid") or h.get("victim") or "")
+            sec = float(h.get("seconds") if h.get("seconds") is not None else 1.5)
         else:
             target_id = str(h)
-        t_team = str((players.get(target_id) or {}).get("team") or "")
+            sec = 1.5
+        p_info = players.get(target_id) or {}
+        t_team = str(p_info.get("team") or "")
+        agent = str(p_info.get("agent") or "Player")
+        if focus_puuid and target_id == focus_puuid:
+            if sec >= MATE_FULL_BLIND_S:
+                self_full = True
+            continue
         if not t_team:
             continue
         if focus_team and t_team == focus_team:
-            allies_blinded += 1
+            if sec >= MATE_FULL_BLIND_S:
+                mate_full.append({"puuid": target_id, "agent": agent, "seconds": round(sec, 2)})
+            elif sec >= MATE_GRAZE_S:
+                mate_graze.append({"puuid": target_id, "agent": agent, "seconds": round(sec, 2)})
         else:
-            enemies_blinded += 1
+            if sec >= ENEMY_FULL_BLIND_S:
+                enemy_full.append({"puuid": target_id, "agent": agent, "seconds": round(sec, 2)})
+            elif sec >= ENEMY_PARTIAL_BLIND_S:
+                enemy_partial.append({"puuid": target_id, "agent": agent, "seconds": round(sec, 2)})
 
-    if enemies_blinded >= 2 and allies_blinded == 0:
-        grade = "A"
-    elif enemies_blinded == 1 and allies_blinded == 0:
-        grade = "B"
-    elif enemies_blinded >= 1 and allies_blinded > 0:
-        grade = "C"
-    elif allies_blinded > 0:
-        grade = "F"
-    else:
-        grade = "D"
-
-    verdict = (
-        f"Blinded {enemies_blinded} enemy player(s)"
-        + (f" and {allies_blinded} teammate(s)." if allies_blinded else " with 0 team-flashes.")
-        if enemies_blinded or allies_blinded
-        else "No enemy was blinded by this flash."
+    # Follow-up kill conversion (blinded enemy killed within 4.5s of pop)
+    blinded_enemy_ids = {e["puuid"] for e in enemy_full + enemy_partial}
+    converted = any(
+        str(k.get("victim") or "") in blinded_enemy_ids
+        and 0 <= (float(k.get("t") or 0) - t_pop) <= 4500.0
+        for k in kills_list
     )
+    swing_ready = converted
+    if not swing_ready and blinded_enemy_ids:
+        for eid in blinded_enemy_ids:
+            epos = _track_sample_at(tracks.get(eid) or [], t_pop)
+            if not epos or len(epos) < 4:
+                continue
+            for pid, p_info in players.items():
+                if str((p_info or {}).get("team") or "") != focus_team:
+                    continue
+                if any(m["puuid"] == pid for m in mate_full):
+                    continue
+                mpos = _track_sample_at(tracks.get(pid) or [], t_pop)
+                if mpos and len(mpos) >= 4 and math.dist(mpos[1:4], epos[1:4]) <= SWING_READY_M * 100.0:
+                    swing_ready = True
+                    break
+            if swing_ready:
+                break
 
+    dodge_ms: int | None = None
+    if mesh is not None and len(pop) >= 4 and path:
+        dws: list[int] = []
+        for eid in blinded_enemy_ids or {
+            pid for pid, info in players.items()
+            if str((info or {}).get("team") or "") and str((info or {}).get("team") or "") != focus_team
+        }:
+            epos = _track_sample_at(tracks.get(eid) or [], t_pop)
+            if not epos or len(epos) < 5:
+                continue
+            dw = flash_sim.dodge_window_ms(
+                mesh,
+                path,
+                pop,
+                (float(epos[1]), float(epos[2]), float(epos[3]) + EYE_Z_CM),
+                float(epos[4]),
+                times_are_ms=True,
+            )
+            if dw is not None:
+                dws.append(dw)
+        if dws:
+            dodge_ms = max(dws)
+
+    if dodge_ms is None:
+        dodge_label = "Dodge time unknown"
+    elif dodge_ms <= flash_sim.POP_FLASH_MS:
+        dodge_label = "Pop-flash"
+    elif dodge_ms <= flash_sim.TIGHT_FLASH_MS:
+        dodge_label = "Tight"
+    else:
+        dodge_label = "Telegraphed"
+
+    score = 60
+    if enemy_full:
+        score += 25 + min(10, (len(enemy_full) - 1) * 8)
+    elif enemy_partial:
+        score += 8
+    else:
+        score -= 22
+    if dodge_ms is not None:
+        if dodge_ms <= flash_sim.POP_FLASH_MS:
+            score += 12
+        elif dodge_ms > flash_sim.TIGHT_FLASH_MS:
+            score -= 14
+    if converted:
+        score += 10
+    elif swing_ready and (enemy_full or enemy_partial):
+        score += 4
+    elif enemy_full or enemy_partial:
+        score -= 8
+    if mate_full:
+        score -= 25 * len(mate_full)
+    elif mate_graze and not enemy_full:
+        score -= 6
+    if self_full:
+        score -= 16
+    score = max(0, min(100, score))
+    grade = "A" if score >= 85 else "B" if score >= 70 else "C" if score >= 52 else "D" if score >= 35 else "F"
+
+    enemies_blinded = len(enemy_full) + len(enemy_partial)
+    allies_blinded = len(mate_full)
+    notes: list[str] = []
+    if enemy_full:
+        names = ", ".join(e["agent"] for e in enemy_full[:2])
+        notes.append(f"Full-blinded {names} ({enemy_full[0]['seconds']:.1f} s).")
+    elif enemy_partial:
+        names = ", ".join(e["agent"] for e in enemy_partial[:2])
+        notes.append(f"Partial blind on {names} ({enemy_partial[0]['seconds']:.1f} s).")
+    else:
+        notes.append("No enemy blind lasting at least 0.6 s was recorded.")
+    if mate_full:
+        names = ", ".join(m["agent"] for m in mate_full[:2])
+        notes.append(f"Full-blinded teammate {names} ({mate_full[0]['seconds']:.1f} s).")
+    if self_full:
+        notes.append("Blinded yourself on the pop.")
+    if (enemy_full or enemy_partial) and not swing_ready:
+        notes.append("No teammate was within swing range to trade the blind.")
+    verdict = " ".join(notes)
+
+    focus_agent = str((players.get(focus_puuid) or {}).get("agent") or "") if focus_puuid else ""
+    friendly_kind = _friendly_flash_kind(kind_raw, focus_agent)
     better_throw: dict[str, Any] = {
-        "t_ms": int(fl.get("t") or 0),
+        "t_ms": int(t_throw),
+        "pop_ms": int(t_pop),
         "origin_cm": [float(fl.get("x") or 0), float(fl.get("y") or 0), float(fl.get("z") or 0)],
         "yaw_deg": float(fl.get("yaw") or 0),
-        "pop": fl.get("pop"),
-        "path": fl.get("path") or [],
+        "pop": pop or None,
+        "path": path,
+        "path_source": "recorded" if len(path) >= 2 else "missing",
+        "kind_label": friendly_kind,
+        "score": score,
+        "dodge_ms": dodge_ms,
+        "dodge_label": dodge_label,
         "enemies_blinded": enemies_blinded,
+        "enemy_full": len(enemy_full),
+        "enemy_partial": len(enemy_partial),
         "allies_blinded": allies_blinded,
+        "mate_graze": len(mate_graze),
+        "self_full": self_full,
+        "converted": converted,
+        "swing_ready": swing_ready,
         "verdict": verdict,
     }
     lesson_steps = [
-        {"step": 1, "title": "Throw position", "detail": f"Thrown at yaw {round(float(fl.get('yaw') or 0))}°."},
+        {"step": 1, "title": "Throw position", "detail": f"{friendly_kind} thrown at yaw {round(float(fl.get('yaw') or 0))}°."},
         {"step": 2, "title": "Outcome", "detail": verdict},
     ]
 
@@ -151,7 +299,7 @@ def _grade_flash(
 
     return {
         "round_num": int(fl.get("round") or 0),
-        "ability": str(fl.get("kind") or "flash")[:64],
+        "ability": str(kind_raw or "flash")[:64],
         "grade": grade,
         "better_throw_json": better_throw,
         "lesson_steps_json": lesson_steps,
@@ -326,6 +474,7 @@ def analyze_replay_document(
                 "clip_start_ms": clip_start,
                 "clip_end_ms": clip_end,
                 "is_kill": is_kill,
+                "opponent_puuid": opp_id,
                 "opponent_name": str(opp_info.get("name") or opp_id[:8]),
                 "opponent_agent": str(opp_info.get("agent") or ""),
                 "weapon": weapon,
@@ -351,7 +500,15 @@ def analyze_replay_document(
     enemies_blinded_total = 0
     allies_blinded_total = 0
     for idx, fl in enumerate(focus_flashes):
-        graded = _grade_flash(fl, players=players, focus_team=focus_team, mesh=mesh)
+        graded = _grade_flash(
+            fl,
+            players=players,
+            tracks=tracks,
+            kills_list=kills_list,
+            focus_puuid=focus_puuid,
+            focus_team=focus_team,
+            mesh=mesh,
+        )
         enemies_blinded_total += int(graded["better_throw_json"].get("enemies_blinded") or 0)
         allies_blinded_total += int(graded["better_throw_json"].get("allies_blinded") or 0)
         utility_grades.append({
