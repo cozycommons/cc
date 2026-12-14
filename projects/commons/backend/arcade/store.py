@@ -54,11 +54,14 @@ class Store:
                 .eq("user_id", user_id).limit(1).execute().data)
         return rows[0]["display_name"] if rows else None
 
-    def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None):
+    def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None,
+                     avatar: str | None = None):
         self.profile(user_id)
         changes = {"settings": settings}
         if legacy_settings is not None:
             changes["legacy_settings"] = legacy_settings
+        if avatar is not None:
+            changes["avatar"] = avatar or None
         self.client.table("arcade_profiles").update(changes).eq("user_id", user_id).execute()
 
     def player_state(self, user_id: str) -> dict:

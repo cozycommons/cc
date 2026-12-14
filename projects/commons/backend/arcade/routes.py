@@ -86,6 +86,7 @@ class Settings(BaseModel):
     frame_rate: Literal[0, 60, 100, 144, 240] = 60
     opponent_level: int = Field(default=0, ge=0, le=21)
     nickname: str = Field(default="", max_length=16)
+    avatar: str | None = Field(default=None, pattern=r"^([1-9]\d{0,2}\.gif)?$")
 
     @field_validator("nickname")
     @classmethod
@@ -97,7 +98,8 @@ class Settings(BaseModel):
 
 @router.get("/profile")
 def get_profile(user=Depends(current_user), state=Depends(store)):
-    return state.profile(str(user.id))["settings"]
+    profile = state.profile(str(user.id))
+    return {**profile["settings"], "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
 
 @router.get("/handling")
 def get_handling(user=Depends(current_user), state=Depends(store)):
@@ -110,8 +112,10 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
     problem = controls.validate(payload.controls)
     if problem:
         raise HTTPException(400, problem)
-    state.save_profile(str(user.id), payload.model_dump())
-    return payload
+    data = payload.model_dump()
+    avatar = data.pop("avatar", None)
+    state.save_profile(str(user.id), data, avatar=avatar)
+    return {**data, "avatar": avatar or wire.DEFAULT_AVATAR}
 
 @router.get("/controls")
 def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=Depends(store)):
@@ -545,6 +549,28 @@ def require_package_admin(request: Request, user=Depends(current_user)):
         raise HTTPException(403, "Only a Commons admin can install game packages")
     return user
 
+AVATAR_PREFIX = "main/assets/images/avatars/"
+
+
+def package_avatars(bundle: Package) -> dict:
+    digest = getattr(bundle, "digest", None)
+    assets = getattr(bundle, "manifest", {}).get("assets", {}) if digest else {}
+    tiles = []
+    for key in assets:
+        if key.startswith(AVATAR_PREFIX) and key.endswith(".gif"):
+            name = key[len(AVATAR_PREFIX):]
+            stem = name[:-4]
+            if stem.isdigit() and int(stem) >= 1:
+                tiles.append((int(stem), name))
+    if not tiles:
+        return {}
+    tiles.sort()
+    return {
+        "avatar_base": f"/arcade/v/{digest}/assets/{AVATAR_PREFIX}",
+        "avatars": [name for _, name in tiles],
+    }
+
+
 @router.get("/package")
 def package_status(request: Request, user=Depends(current_user)):
     """The catalog: the games of the active package version."""
@@ -553,7 +579,8 @@ def package_status(request: Request, user=Depends(current_user)):
     extras = _portal_extras(request)
     if bundle is None:
         return {"installed": False, "can_install": can_install, "version": None, "games": [], **extras}
-    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": catalog_games(request, bundle), **extras}
+    return {"installed": True, "can_install": can_install, "version": bundle.digest,
+            "games": catalog_games(request, bundle), **package_avatars(bundle), **extras}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):

@@ -458,8 +458,11 @@ export default function Arcade() {
         </button>)}
       </nav>
       <div className="arcade-shell-tools">
-        {!ephemeral && settings && <button type="button" aria-expanded={panel === 'settings'} aria-controls="arcade-settings"
-          onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('settings', event)}>{settings.nickname ? settings.nickname : 'In-game name'}</button>}
+        {!ephemeral && settings && <button type="button" className="arcade-handle-btn" aria-expanded={panel === 'settings'} aria-controls="arcade-settings"
+          onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('settings', event)}>
+          {bundle?.avatar_base && settings.avatar && <img className="arcade-tile-mini" src={api + bundle.avatar_base + settings.avatar} alt="" width="20" height="20" />}
+          {settings.nickname ? settings.nickname : 'In-game name'}
+        </button>}
         {!ephemeral && <button type="button" aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel"
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('runs', event)}>Your runs</button>}
         {touchAvailable && touch && navigator.vibrate && <button type="button" aria-pressed={haptics}
@@ -576,6 +579,17 @@ export default function Arcade() {
                 value={settings.nickname || ''}
                 onChange={e => update('nickname', e.target.value)} />
             </label>
+            {bundle?.avatar_base && bundle?.avatars?.length > 0 && <div className="arcade-avatar-picker">
+              <span>In-game avatar</span>
+              <div className="arcade-avatar-grid" role="group" aria-label="In-game avatar">
+                {bundle.avatars.map(tile => <button type="button" key={tile}
+                  aria-label={'Avatar ' + tile.replace('.gif', '')}
+                  aria-pressed={(settings.avatar || '1.gif') === tile}
+                  onClick={() => update('avatar', tile)}>
+                  <img src={api + bundle.avatar_base + tile} alt="" width="34" height="34" loading="lazy" />
+                </button>)}
+              </div>
+            </div>}
             {shellSelection && handling && <p>DAS {handling.das_ms} ms · ARR {handling.arr_ms} ms</p>}
             {!shell && !shellSelection && <>
               <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>

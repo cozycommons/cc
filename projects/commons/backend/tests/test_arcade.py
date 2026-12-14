@@ -22,8 +22,13 @@ class Profiles:
     def profile(self, user_id):
         return self.profiles.setdefault(user_id, {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML})
 
-    def save_profile(self, user_id, settings, legacy_settings=None):
-        self.profiles[user_id] = {"settings": settings, "legacy_settings": legacy_settings or DEFAULT_XML}
+    def save_profile(self, user_id, settings, legacy_settings=None, avatar=None):
+        existing = self.profiles.get(user_id, {})
+        self.profiles[user_id] = {
+            "settings": settings,
+            "legacy_settings": legacy_settings or existing.get("legacy_settings") or DEFAULT_XML,
+            "avatar": avatar if avatar is not None else existing.get("avatar"),
+        }
 
     def display_name(self, user_id):
         return getattr(self, "names", {}).get(user_id)
@@ -838,8 +843,13 @@ def test_custom_in_game_nickname_overrides_commons_display_name():
     assert Store(FakeClient("", "Real Name")).display_name("u1") == "Real Name"
 
     from arcade.routes import Settings
-    assert Settings(nickname="  T-Spin  Pro  ").nickname == "T-Spin Pro"
+    assert Settings(nickname="  T-Spin  Pro  ", avatar="19.gif").nickname == "T-Spin Pro"
+    assert Settings(avatar="99.gif").avatar == "99.gif"
     with pytest.raises(Exception):
         Settings(nickname="Bad\x00Name")
     with pytest.raises(Exception):
         Settings(nickname="x" * 20)
+    with pytest.raises(Exception):
+        Settings(avatar="0.gif")
+    with pytest.raises(Exception):
+        Settings(avatar="../19.gif")
