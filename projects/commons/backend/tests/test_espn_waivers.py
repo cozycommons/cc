@@ -562,6 +562,27 @@ def test_period_underivable_when_scoreboard_down_and_no_anchor():
         )
 
 
+def test_period_underivable_error_names_the_scoreboard_failure():
+    """Same dead end as above, but the error must name the cause —
+    the public scoreboard was unavailable — not just the symptom
+    (no current period), so the failure is diagnosable from the
+    message alone."""
+    payload = _payload_without_period_or_schedule()
+
+    class _Client(FakeClient):
+        def get_league(self, views, max_age=0):
+            return payload
+
+    with pytest.raises(ValueError) as excinfo:
+        waivers.get_waivers(
+            _Client(), "{SWID-1}", scoreboard=DownScoreboard()
+        )
+    message = str(excinfo.value)
+    assert "no current scoring period" in message
+    assert "public scoreboard unavailable" in message
+    assert "403" in message
+
+
 # --- games_next_7d from the scoreboard (no pro-games block) ---------------------
 
 
