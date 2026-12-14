@@ -2,10 +2,13 @@ import { getUrl } from '../../api';
 import {
   getCoachMatch,
   getCoachMatchReplay,
+  getSharedCoachMatch,
+  getSharedCoachReplay,
   improveFlashThrow,
   listPlaybooks,
   savePlaybook,
   simulateFlashThrow,
+  simulateSharedFlashThrow,
 } from '../coachApi';
 import { VALORANT_MAPS, normalizeMapKey } from '../coachMaps';
 
@@ -22,6 +25,8 @@ const MAX_CACHED_REPLAYS = 8;
 
 const bridgeState = {
   getToken: () => '',
+  shareToken: null,
+  sharedMatch: null,
   gameId: 'valorant',
   mapsByKey: new Map(),
   replayShaByMatch: new Map(),
@@ -36,14 +41,24 @@ export function registerBridgeCacheClearer(fn) {
 }
 
 export function configureCoachBridge({
-  getToken,
+  getToken = () => '',
+  shareToken = null,
+  sharedMatch = null,
   gameId = 'valorant',
   maps = [],
   mapMeta = null,
   matches = [],
 }) {
+  const prevShare = bridgeState.shareToken;
   bridgeState.getToken = getToken;
+  bridgeState.shareToken = shareToken || null;
+  bridgeState.sharedMatch = sharedMatch || null;
   bridgeState.gameId = gameId;
+  if (prevShare !== bridgeState.shareToken) {
+    bridgeState.replayCache.clear();
+    bridgeState.matchCache.clear();
+    for (const fn of bridgeState.cacheClearers) fn(null);
+  }
   bridgeState.mapsByKey.clear();
   for (const m of maps || []) {
     if (m?.map_id) bridgeState.mapsByKey.set(String(m.map_id).toLowerCase(), m);
@@ -114,13 +129,25 @@ const ALLOWED_MAP_PART_SUFFIXES = new Map([
   ['json', 'json'],
 ]);
 
+const SHARED_ASSET_ROOT_RE = /^\/coach\/shared\/[A-Za-z0-9._:%-]{16,240}\/assets\/v\/[0-9a-f]{64}$/;
+
 function safeMapAssetUrl(meta, suffix) {
   const root = String(meta?.asset_root || '');
   const displayName = String(meta?.display_name || '');
-  if (!root.startsWith('/coach/assets/v/') || root.includes('..') || !displayName || displayName.includes('/')) {
+  const isAuthedRoot = root.startsWith('/coach/assets/v/');
+  const isSharedRoot = SHARED_ASSET_ROOT_RE.test(root);
+  if ((!isAuthedRoot && !isSharedRoot) || root.includes('..') || !displayName || displayName.includes('/')) {
     return null;
   }
   return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}`;
+}
+
+function mapAssetCacheKey(meta, assetUrl, suffix) {
+  if (meta?.version_sha256 && meta?.map_id && meta?.display_name) {
+    const game = String(meta.game_id || bridgeState.gameId || 'valorant').toLowerCase();
+    return `https://coach-assets.local/coach/assets/v/${encodeURIComponent(meta.version_sha256)}/${encodeURIComponent(game)}/${encodeURIComponent(meta.map_id)}/${encodeURIComponent(`${meta.display_name}.${suffix}`)}`;
+  }
+  return `https://coach-assets.local${new URL(assetUrl).pathname}`;
 }
 
 async function openCacheSafe(name) {
@@ -134,8 +161,8 @@ async function openCacheSafe(name) {
   return null;
 }
 
-async function fetchMapAssetCached(assetUrl, token, signal) {
-  const cacheKey = `https://coach-assets.local${new URL(assetUrl).pathname}`;
+async function fetchMapAssetCached(assetUrl, token, signal, cacheKeyOverride = null) {
+  const cacheKey = cacheKeyOverride || `https://coach-assets.local${new URL(assetUrl).pathname}`;
   const cache = await openCacheSafe(ASSET_CACHE_NAME);
   if (cache) {
     try {
@@ -149,9 +176,8 @@ async function fetchMapAssetCached(assetUrl, token, signal) {
   let pending = bridgeState.assetInflight.get(cacheKey);
   if (!pending) {
     pending = (async () => {
-      const res = await globalThis.fetch(assetUrl, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const fetchInit = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
+      const res = await globalThis.fetch(assetUrl, fetchInit);
       if (!res.ok) return res;
       if (cache) {
         try {
@@ -174,7 +200,10 @@ async function fetchMapAssetCached(assetUrl, token, signal) {
   return res.clone();
 }
 
-async function fetchReplayCached(token, matchId, gameId) {
+async function fetchReplayCached(token, matchId, gameId, shareToken = null) {
+  if (shareToken) {
+    return getSharedCoachReplay(shareToken);
+  }
   const sha = bridgeState.replayShaByMatch.get(matchId);
   const cache = sha ? await openCacheSafe(REPLAY_CACHE_NAME) : null;
   const cacheKey = sha ? `https://coach-replays.local/${encodeURIComponent(gameId)}/${encodeURIComponent(matchId)}/${sha}` : null;
@@ -205,28 +234,35 @@ async function fetchReplayCached(token, matchId, gameId) {
 
 async function getReplayAndMatch(matchId) {
   const token = bridgeState.getToken();
+  const shareToken = bridgeState.shareToken;
   const gameId = bridgeState.gameId;
-  if (!bridgeState.replayCache.has(matchId)) {
+  const cacheId = shareToken ? `shared:${shareToken}` : matchId;
+  if (!bridgeState.replayCache.has(cacheId)) {
     bridgeState.replayCache.set(
-      matchId,
-      fetchReplayCached(token, matchId, gameId).catch((err) => {
-        bridgeState.replayCache.delete(matchId);
+      cacheId,
+      fetchReplayCached(token, matchId, gameId, shareToken).catch((err) => {
+        bridgeState.replayCache.delete(cacheId);
         throw err;
       }),
     );
   }
-  if (!bridgeState.matchCache.has(matchId)) {
+  if (!bridgeState.matchCache.has(cacheId)) {
+    const matchPromise = shareToken
+      ? (bridgeState.sharedMatch
+          ? Promise.resolve(bridgeState.sharedMatch)
+          : getSharedCoachMatch(shareToken).then((d) => d?.match || null))
+      : getCoachMatch(token, matchId, gameId);
     bridgeState.matchCache.set(
-      matchId,
-      getCoachMatch(token, matchId, gameId).catch(() => {
-        bridgeState.matchCache.delete(matchId);
+      cacheId,
+      matchPromise.catch(() => {
+        bridgeState.matchCache.delete(cacheId);
         return null;
       }),
     );
   }
   const [doc, rec] = await Promise.all([
-    bridgeState.replayCache.get(matchId),
-    bridgeState.matchCache.get(matchId),
+    bridgeState.replayCache.get(cacheId),
+    bridgeState.matchCache.get(cacheId),
   ]);
   return { doc, rec };
 }
@@ -250,7 +286,7 @@ export function prefetchCoach3DSession({ token, gameId = 'valorant', maps = [], 
   if (mapMeta) {
     for (const suffix of ['json', 'scene.json.gz', 'scene0.bin.gz']) {
       const url = safeMapAssetUrl(mapMeta, suffix);
-      if (url) fetchMapAssetCached(url, token).catch(() => {});
+      if (url) fetchMapAssetCached(url, token, undefined, mapAssetCacheKey(mapMeta, url, suffix)).catch(() => {});
     }
   }
 }
@@ -787,6 +823,12 @@ function formatAlternative(alt, throwT) {
 }
 
 async function handleRoundFlashImprove(matchId, roundIdx, body) {
+  if (bridgeState.shareToken) {
+    return jsonResponse({
+      alternative: null,
+      note: 'Read-only shared replay — sign in to Cozy Coach to run new 3D throw searches.',
+    });
+  }
   const { doc, rec } = await getReplayAndMatch(matchId);
   const mapKey = String(rec?.map_id || doc?.map || '').trim().toLowerCase();
   const gradeId = String(body?.grade_id || '').trim();
@@ -915,8 +957,8 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     .filter((u) => u.kind === 'smoke' && u.t <= evalT && evalT <= u.end)
     .map((u) => ({ x: u.at[0], y: u.at[1], z: u.z || 0, radius: u.radius || 450 }));
 
-  const mapKey = String(world.map || '').toLowerCase();
-  const sim = await simulateFlashThrow(bridgeState.getToken(), {
+  const mapKey = normalizeMapKey(world.map || '');
+  const simPayload = {
     game_id: bridgeState.gameId,
     map_id: mapKey,
     origin_cm: eyeCm,
@@ -926,7 +968,10 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     enemies,
     mates,
     smokes,
-  });
+  };
+  const sim = bridgeState.shareToken
+    ? await simulateSharedFlashThrow(bridgeState.shareToken, simPayload)
+    : await simulateFlashThrow(bridgeState.getToken(), simPayload);
 
   const pop = sim.pop ? [flash.t + sim.pop[0], sim.pop[1], sim.pop[2], sim.pop[3]] : null;
   const path = (sim.path || []).map((pt) => [flash.t + pt[0], pt[1], pt[2], pt[3]]);
@@ -975,20 +1020,23 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
 }
 
 async function handleFlashLabSimulate(body) {
-  const mapKey = String(body?.map || '').trim().toLowerCase();
+  const mapKey = normalizeMapKey(body?.map || '');
   const hasXYZ = body?.x != null && body?.y != null && body?.z != null;
   const origin = hasXYZ
     ? [Number(body.x), Number(body.y), Number(body.z)]
     : body?.origin || body?.origin_cm || [0, 0, 160];
   const kind = body?.kind === 'underhand' ? 'underhand' : 'overhand';
-  const sim = await simulateFlashThrow(bridgeState.getToken(), {
+  const simPayload = {
     game_id: bridgeState.gameId,
     map_id: mapKey,
     origin_cm: [Number(origin[0]), Number(origin[1]), Number(origin[2])],
     yaw_deg: wrapDeg(body?.yaw ?? body?.yaw_deg ?? 0),
     pitch_deg: Math.max(-89, Math.min(89, Number(body?.pitch ?? body?.pitch_deg ?? 0))),
     kind,
-  });
+  };
+  const sim = bridgeState.shareToken
+    ? await simulateSharedFlashThrow(bridgeState.shareToken, simPayload)
+    : await simulateFlashThrow(bridgeState.getToken(), simPayload);
   return jsonResponse({
     ...sim,
     label: sim.label || (kind === 'underhand' ? 'KAY/O Right-click' : 'KAY/O Left-click'),
@@ -1026,6 +1074,13 @@ function normalizeSavedThrow(raw) {
 }
 
 async function handleFlashLabSaved(method, urlObj, body) {
+  if (bridgeState.shareToken) {
+    if (method === 'GET') {
+      const mapKey = String(urlObj.searchParams.get('map') || '').trim().toLowerCase();
+      return jsonResponse({ map: mapKey, items: [] });
+    }
+    return jsonResponse({ error: 'Read-only shared replay cannot save or delete throws.' }, 403);
+  }
   const token = bridgeState.getToken();
   const gameId = bridgeState.gameId;
   const mapKey = String(urlObj.searchParams.get('map') || body?.map || '').trim().toLowerCase();
@@ -1156,7 +1211,7 @@ export async function coachFetch(input, init = {}) {
     if (!suffix) return jsonResponse({ error: 'Unsupported map asset part' }, 404);
     const assetUrl = safeMapAssetUrl(meta, suffix);
     if (!assetUrl) return jsonResponse({ error: 'Invalid map asset path' }, 404);
-    return fetchMapAssetCached(assetUrl, token, init?.signal);
+    return fetchMapAssetCached(assetUrl, bridgeState.shareToken ? '' : token, init?.signal, mapAssetCacheKey(meta, assetUrl, suffix));
   }
 
   const mapMetaMatch = path.match(/^\/api\/maps3d\/([^/]+)$/);
@@ -1169,7 +1224,7 @@ export async function coachFetch(input, init = {}) {
     try {
       const jsonUrl = safeMapAssetUrl(meta, 'json');
       if (jsonUrl) {
-        const r = await fetchMapAssetCached(jsonUrl, token, init?.signal);
+        const r = await fetchMapAssetCached(jsonUrl, bridgeState.shareToken ? '' : token, init?.signal, mapAssetCacheKey(meta, jsonUrl, 'json'));
         if (r.ok) mapJson = await r.json();
       }
     } catch {

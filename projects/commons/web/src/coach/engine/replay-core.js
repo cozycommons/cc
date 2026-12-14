@@ -3905,7 +3905,7 @@ export function runViewer(game, opening = null, options = {}) {
       elNames.checked = elCalls.checked = false;
       flashVisual=createFlashVisual(THREE,fx,setW);
       study = createStudy({
-        qs, stage, hostEl, signal: lifecycle.signal, onBack: options.onBack, onToggleFullTools: options.onToggleFullTools,
+        qs, stage, hostEl, signal: lifecycle.signal, onBack: options.onBack, onToggleFullTools: options.onToggleFullTools, onShare: options.onShare,
         visual: createStudyScene({scene, camera, W, controls, walls: () => map.walls}),
         async load(n) {
           await loadRound(n);

@@ -25,7 +25,7 @@ export function createStudy(api) {
   let guide = null, review = null;
   let predicting = false, guess = null, hold = 0.5;
   let compared, comparison, pending = 0, loading = false, notice = "", lastPlaying, lastNote, lastGraph;
-  const { visual, qs, stage, hostEl, signal, onBack, onToggleFullTools } = api;
+  const { visual, qs, stage, hostEl, signal, onBack, onToggleFullTools, onShare } = api;
   const main = document.createElement("div");
   main.id = "fs-shell";
   (hostEl || document.body).append(main);
@@ -35,6 +35,7 @@ export function createStudy(api) {
       <strong id="fs-map"></strong>
       <select id="fs-round" aria-label="Round"></select>
       <button id="fs-clips" aria-expanded="false">Clips</button><div class="fs-fights">${button("back","Previous fight")}<select id="fs-fight" aria-label="Fight"></select>${button("forward","Next fight")}</div>
+      <button type="button" id="fs-share" hidden>Share clip</button>
       <button type="button" id="fs-full">Full tools ↗</button>
     </div>
     <div id="fs-modes">${["Watch","Aim","Movement","Utility","Opponent"].map(m=>'<button data-mode="'+m.toLowerCase()+'">'+m+'</button>').join("")}</div>
@@ -61,6 +62,33 @@ export function createStudy(api) {
     <div class="fs-actions"><button id="fs-check" hidden>Check coverage</button><button id="fs-predict">Call the angle</button><button id="fs-alt"></button><button hidden id="fs-compare"></button><button id="fs-replay">Replay approach</button></div></div>`;
   $("exit").onclick = () => onBack?.();
   $("full").onclick = () => onToggleFullTools?.();
+  const shareBtn = $("share");
+  if (shareBtn && typeof onShare === "function") {
+    shareBtn.hidden = false;
+    shareBtn.onclick = async () => {
+      const prev = shareBtn.textContent;
+      shareBtn.disabled = true;
+      shareBtn.textContent = "Copying…";
+      try {
+        const result = await onShare({ round: r?.round ?? 0, t: Number(api.time().toFixed(2)), mode: "study" });
+        const copied = typeof result === "object" ? result?.copied : Boolean(result);
+        const url = typeof result === "object" ? result?.url : "";
+        if (copied) {
+          shareBtn.textContent = "Link copied!";
+        } else if (url) {
+          window.prompt("Copy this unlisted share link:", url);
+          shareBtn.textContent = "Link ready";
+        } else {
+          shareBtn.textContent = "Copy failed";
+        }
+      } catch {
+        shareBtn.textContent = "Copy failed";
+      } finally {
+        shareBtn.disabled = false;
+        setTimeout(() => { if (shareBtn.isConnected) shareBtn.textContent = prev; }, 2200);
+      }
+    };
+  }
   $("film").append(stage);
   stage.insertAdjacentHTML("beforeend", '<div id="fs-view"></div><div id="fs-state"></div><button id="fs-place" aria-label="Mark the expected head position" hidden></button>');
   const pov=document.createElement("select");

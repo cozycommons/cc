@@ -1,9 +1,8 @@
 """FastAPI routes for Cozy Coach (/coach/*).
 
-All routes require a signed-in Commons user (`Depends(current_user)`).
-Private map assets (scenes, textures, meshes) are served strictly under
-immutable SHA-256-versioned paths with `Cache-Control: private, max-age=21600, immutable`;
-all other routes carry `Cache-Control: private, no-store`.
+Owner routes require a signed-in Commons user (`Depends(current_user)`).
+Unlisted read-only share routes (`/coach/shared/{share_token}/*`) validate a
+192-bit token scoped strictly to one match and that match's map assets.
 """
 from __future__ import annotations
 
@@ -11,7 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 import gzip
 import json
 import tarfile
+import threading
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -40,6 +41,7 @@ from .replays import CoachReplayStore
 from .store import CoachStore
 
 router = APIRouter()
+_SHARED_SIM_SEMAPHORE = threading.BoundedSemaphore(2)
 
 GameId = Annotated[str, StringConstraints(pattern=GAME_ID_RE.pattern)]
 MapId = Annotated[str, StringConstraints(pattern=MAP_ID_RE.pattern)]
@@ -107,6 +109,12 @@ class PinReplayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game_id: GameId = DEFAULT_GAME
     pinned: bool
+
+
+class ShareReplayRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    rotate: bool = False
 
 
 class PlaybookUpdate(BaseModel):
@@ -346,6 +354,171 @@ def get_match_replay(
             "Cache-Control": "private, no-store",
         },
     )
+
+
+@router.post("/matches/{match_id}/share")
+def create_match_share(
+    match_id: str,
+    request: Request,
+    payload: ShareReplayRequest | None = None,
+    user=Depends(current_user),
+):
+    """Create or return an unlisted read-only share link for one replay."""
+    body = payload or ShareReplayRequest()
+    try:
+        return _store(request).create_or_get_share(
+            str(user.id),
+            body.game_id,
+            match_id,
+            rotate=body.rotate,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+
+
+@router.delete("/matches/{match_id}/share")
+def delete_match_share(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """Revoke the unlisted share link for one replay."""
+    try:
+        return _store(request).revoke_share(str(user.id), game_id, match_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+
+
+@router.get("/shared/{share_token}")
+def get_shared_match(share_token: str, request: Request):
+    """Read-only metadata + single-map asset descriptor for an unlisted shared replay."""
+    resolved = _store(request).resolve_shared_match(share_token)
+    if resolved is None:
+        raise HTTPException(404, "Shared replay not found or link was revoked")
+    _owner_uid, match = resolved
+    game_id = str(match.get("game_id") or DEFAULT_GAME)
+    map_id = str(match.get("map_id") or "").strip().lower()
+    maps = _assets(request).list_maps(game_id=game_id, active_only=True)
+    map_meta = next((m for m in maps if str(m.get("map_id") or "").lower() == map_id), None)
+    shared_map = None
+    if map_meta:
+        encoded_token = quote(share_token, safe="._-:")
+        version_sha = str(map_meta["version_sha256"])
+        shared_map = {
+            **map_meta,
+            "asset_root": f"/coach/shared/{encoded_token}/assets/v/{version_sha}",
+        }
+    return {
+        "game_id": game_id,
+        "match": match,
+        "map": shared_map,
+    }
+
+
+@router.get("/shared/{share_token}/replay")
+def get_shared_match_replay(share_token: str, request: Request):
+    """Stream the gzipped parsed replay JSON for an unlisted shared match."""
+    resolved = _store(request).resolve_shared_match(share_token, include_details=False)
+    if resolved is None:
+        raise HTTPException(404, "Shared replay not found or link was revoked")
+    owner_uid, match = resolved
+    game_id = str(match.get("game_id") or DEFAULT_GAME)
+    match_id = str(match["match_id"])
+    try:
+        raw_gz = _replays(request).download_replay(owner_uid, game_id, match_id)
+    except (ValueError, LookupError):
+        raise HTTPException(404, "Shared replay not available") from None
+    return Response(
+        content=raw_gz,
+        media_type="application/json",
+        headers={
+            "Content-Encoding": "gzip",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.get("/shared/{share_token}/assets/v/{version_sha256}/{filename}")
+def get_shared_map_asset(share_token: str, version_sha256: str, filename: str, request: Request):
+    """Stream one verified versioned map asset file strictly scoped to the shared match's map."""
+    resolved = _store(request).resolve_shared_match(share_token, include_details=False)
+    if resolved is None:
+        raise HTTPException(404, "Shared replay not found or link was revoked")
+    _owner_uid, match = resolved
+    game_id = str(match.get("game_id") or DEFAULT_GAME)
+    map_id = str(match.get("map_id") or "").strip().lower()
+    try:
+        path, content_type, content_encoding = _assets(request).resolve_map_file(
+            game_id,
+            map_id,
+            version_sha256,
+            filename,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map asset package is temporarily unavailable") from None
+
+    headers = {"Cache-Control": "private, max-age=31536000, immutable"}
+    if content_encoding:
+        headers["Content-Encoding"] = content_encoding
+    return FileResponse(path, media_type=content_type, headers=headers)
+
+
+@router.post("/shared/{share_token}/flash/simulate")
+async def simulate_shared_flash_throw(
+    share_token: str,
+    payload: FlashSimulateRequest,
+    request: Request,
+):
+    """Allow bounded read-only Flash Lab single-throw simulation strictly on the shared match's map."""
+    store = _store(request)
+    assets_store = _assets(request)
+    if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
+        raise HTTPException(429, "Shared flash simulator is busy; please retry in a moment")
+
+    def _run():
+        resolved = store.resolve_shared_match(share_token, include_details=False)
+        if resolved is None:
+            raise HTTPException(404, "Shared replay not found or link was revoked")
+        _owner_uid, match = resolved
+        game_id = str(match.get("game_id") or DEFAULT_GAME)
+        map_id = str(match.get("map_id") or "").strip().lower()
+        if payload.map_id.strip().lower() != map_id or payload.game_id != game_id:
+            raise HTTPException(403, "Flash simulation is restricted to the shared match's map")
+        return flash_service.simulate_throw(
+            assets_store,
+            game_id=game_id,
+            map_id=map_id,
+            origin_cm=payload.origin_cm,
+            yaw_deg=payload.yaw_deg,
+            pitch_deg=payload.pitch_deg,
+            kind=payload.kind,
+            version_sha256=None,
+            enemies=payload.enemies,
+            mates=payload.mates,
+            smokes=payload.smokes,
+        )
+
+    try:
+        return await run_in_threadpool(_run)
+    except HTTPException:
+        raise
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    finally:
+        _SHARED_SIM_SEMAPHORE.release()
 
 
 @router.post("/matches/{match_id}/analyze")

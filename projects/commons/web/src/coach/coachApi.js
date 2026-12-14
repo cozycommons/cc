@@ -25,6 +25,21 @@ async function coachFetch(token, path, options = {}) {
   return response.json();
 }
 
+async function publicCoachFetch(path, options = {}) {
+  const response = await fetch(`${getUrl()}${path}`, options);
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const body = await response.json();
+      if (body?.detail) detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
+    } catch {
+      // Ignore non-JSON error bodies.
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
 export function getCoachHealth(token) {
   return coachFetch(token, '/coach/health');
 }
@@ -80,6 +95,38 @@ export function pinCoachReplay(token, matchId, pinned, gameId = 'valorant') {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ game_id: gameId, pinned }),
+  });
+}
+
+export function createCoachMatchShare(token, matchId, { gameId = 'valorant', rotate = false } = {}) {
+  return coachFetch(token, `/coach/matches/${encodeURIComponent(matchId)}/share`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ game_id: gameId, rotate }),
+  });
+}
+
+export function revokeCoachMatchShare(token, matchId, gameId = 'valorant') {
+  return coachFetch(
+    token,
+    `/coach/matches/${encodeURIComponent(matchId)}/share?game_id=${encodeURIComponent(gameId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function getSharedCoachMatch(shareToken) {
+  return publicCoachFetch(`/coach/shared/${encodeURIComponent(shareToken)}`);
+}
+
+export function getSharedCoachReplay(shareToken) {
+  return publicCoachFetch(`/coach/shared/${encodeURIComponent(shareToken)}/replay`);
+}
+
+export function simulateSharedFlashThrow(shareToken, payload) {
+  return publicCoachFetch(`/coach/shared/${encodeURIComponent(shareToken)}/flash/simulate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   });
 }
 

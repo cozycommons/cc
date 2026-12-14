@@ -1,5 +1,5 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   Check,
@@ -14,6 +14,7 @@ import {
   PinOff,
   Play,
   Plus,
+  Share2,
   Sparkles,
   StickyNote,
   TrendingUp,
@@ -26,15 +27,18 @@ import { lazyWithRecovery } from '../lazyWithRecovery.js';
 import {
   addPracticeRun,
   analyzeCoachMatch,
+  createCoachMatchShare,
   getCoachBootstrap,
   getCoachInsights,
   getCoachProfile,
   getCues,
+  getSharedCoachMatch,
   listCoachMaps,
   listCoachMatches,
   listPlaybooks,
   listPracticeRuns,
   pinCoachReplay,
+  revokeCoachMatchShare,
   saveCoachProfile,
   saveCues,
   savePlaybook,
@@ -156,6 +160,8 @@ function CoachWorkspace({ token, userId }) {
   const [bootstrapFresh, setBootstrapFresh] = useState(false);
   const [bootError, setBootError] = useState('');
   const [notice, setNotice] = useState('');
+  const [activeShare, setActiveShare] = useState(null); // { matchId, label, url }
+  const [sharingMatchId, setSharingMatchId] = useState(null);
 
   // Profile inline edit
   const [editingHandle, setEditingHandle] = useState(false);
@@ -599,6 +605,58 @@ function CoachWorkspace({ token, userId }) {
     }
   }
 
+  async function copyShareUrl(url) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        return true;
+      }
+    } catch {
+      // Clipboard API may be blocked on insecure origins or background tabs.
+    }
+    return false;
+  }
+
+  async function buildAndCopyShareLink(matchId, { mode = 'study', round = null, t = null, label = '' } = {}) {
+    const res = await createCoachMatchShare(tokenRef.current, matchId, { gameId });
+    const params = new URLSearchParams();
+    if (mode === 'study' || mode === 'round') params.set('mode', mode);
+    if (round != null && Number.isFinite(Number(round))) params.set('round', String(Math.max(0, Number(round))));
+    if (t != null && Number.isFinite(Number(t))) params.set('t', String(Number(Number(t).toFixed(2))));
+    const qs = params.toString();
+    const url = `${window.location.origin}/coach/share/${encodeURIComponent(res.share_token)}${qs ? `?${qs}` : ''}`;
+    const copied = await copyShareUrl(url);
+    setMatches((prev) => prev.map((m) => (m.match_id === matchId ? { ...m, share_enabled: true } : m)));
+    setActiveShare({ matchId, label: label || matchId, url });
+    return { url, copied };
+  }
+
+  async function handleShareMatch(match) {
+    setSharingMatchId(match.match_id);
+    setBootError('');
+    try {
+      const label = `${formatMapTitle(match.map_id)}${match.agent ? ` (${match.agent})` : ''}`;
+      const { copied } = await buildAndCopyShareLink(match.match_id, { mode: 'study', label });
+      setNotice(copied ? `Share link copied for ${label}. Anyone with this unlisted link can view the 3D replay.` : `Share link ready for ${label}.`);
+    } catch (err) {
+      setBootError(err.message || 'Could not create share link');
+    } finally {
+      setSharingMatchId(null);
+    }
+  }
+
+  async function handleRevokeShare(matchId) {
+    setBootError('');
+    try {
+      await revokeCoachMatchShare(tokenRef.current, matchId, gameId);
+      setMatches((prev) => prev.map((m) => (m.match_id === matchId ? { ...m, share_enabled: false } : m)));
+      setActiveShare((prev) => (prev?.matchId === matchId ? null : prev));
+      setNotice('Share link revoked — previous link no longer works.');
+    } catch (err) {
+      setBootError(err.message || 'Could not revoke share link');
+    }
+  }
+
   function warm3D(mapMeta, matchId = null, replaySha256 = null) {
     loadViewerChunk().catch(() => {});
     prefetchCoach3DSession({
@@ -741,6 +799,17 @@ function CoachWorkspace({ token, userId }) {
             initialMode={viewerTarget.initialMode || null}
             initialThrowId={viewerTarget.initialThrowId || null}
             gameId={gameId}
+            onShareClip={
+              viewerTarget.matchId
+                ? async ({ round, t, mode }) =>
+                    buildAndCopyShareLink(viewerTarget.matchId, {
+                      mode: mode || 'study',
+                      round,
+                      t,
+                      label: formatMapTitle(viewerTarget.mapMeta?.map_id || ''),
+                    })
+                : null
+            }
             onBack={() => {
               dismissedStudyRef.current = studyParam || '__closing__';
               setViewerTarget(null);
@@ -879,6 +948,46 @@ function CoachWorkspace({ token, userId }) {
 
         {bootError && <div className="coach-alert coach-alert-error">{bootError}</div>}
         {notice && <div className="coach-alert coach-alert-ok">{notice}</div>}
+        {activeShare && (
+          <div className="coach-share-banner" role="status">
+            <div className="coach-share-banner-copy">
+              <strong>Unlisted share link · {activeShare.label}</strong>
+              <input
+                type="text"
+                readOnly
+                aria-label="Unlisted share URL"
+                value={activeShare.url}
+                onFocus={(e) => e.target.select()}
+              />
+            </div>
+            <div className="coach-row-actions">
+              <button
+                type="button"
+                className="coach-btn coach-btn-sm coach-btn-accent"
+                onClick={async () => {
+                  const ok = await copyShareUrl(activeShare.url);
+                  if (ok) setNotice(`Copied share link for ${activeShare.label}.`);
+                }}
+              >
+                Copy link
+              </button>
+              <button
+                type="button"
+                className="coach-btn coach-btn-sm"
+                onClick={() => handleRevokeShare(activeShare.matchId)}
+              >
+                Revoke
+              </button>
+              <button
+                type="button"
+                className="coach-btn coach-btn-sm"
+                onClick={() => setActiveShare(null)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        )}
 
         {tab === 'matches' && (
           <div className="coach-grid">
@@ -1034,6 +1143,16 @@ function CoachWorkspace({ token, userId }) {
                               >
                                 <Play size={14} />
                                 Full Replay
+                              </button>
+                              <button
+                                type="button"
+                                className={`coach-btn coach-btn-sm coach-btn-icon${m.share_enabled ? ' is-shared' : ''}`}
+                                aria-label="Share replay"
+                                title={m.share_enabled ? 'Copy unlisted share link (sharing enabled)' : 'Create & copy unlisted share link'}
+                                disabled={sharingMatchId === m.match_id}
+                                onClick={() => handleShareMatch(m)}
+                              >
+                                <Share2 size={14} />
                               </button>
                               <button
                                 type="button"
@@ -1575,7 +1694,100 @@ function CoachWorkspace({ token, userId }) {
   );
 }
 
-export default function CoachApp() {
+function SharedCoachView() {
+  const { shareToken } = useParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [payload, setPayload] = useState(null);
+
+  const modeParam = searchParams.get('mode');
+  const roundParam = searchParams.get('round');
+  const timeParam = searchParams.get('t');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    loadViewerChunk().catch(() => {});
+    getSharedCoachMatch(shareToken || '')
+      .then((data) => {
+        if (!active) return;
+        if (!data?.match || !data?.map) {
+          setError('This shared replay is missing its 3D map pack or was revoked.');
+        } else {
+          setPayload(data);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err.message || 'Shared replay not found or link was revoked.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shareToken]);
+
+  if (loading) {
+    return (
+      <div className="coach-shell">
+        <div className="coach-viewer-loading">Opening shared 3D replay…</div>
+      </div>
+    );
+  }
+
+  if (error || !payload) {
+    return (
+      <div className="coach-shell">
+        <SiteHeader
+          product="Cozy Coach"
+          to="/coach"
+          icon={<CoachMascot size={26} tone="light" animated />}
+        />
+        <main className="coach-container">
+          <div className="coach-card coach-signin-card">
+            <div className="coach-brand-icon-wrap">
+              <CoachMascot size={46} tone="light" animated />
+            </div>
+            <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Shared Replay Unavailable</h1>
+            <p className="coach-muted" style={{ margin: 0 }}>
+              {error || 'This link may have been revoked or expired.'}
+            </p>
+            <Link to="/coach" className="coach-btn coach-btn-accent">
+              Open Cozy Coach
+            </Link>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="coach-shell">
+      <Suspense fallback={<div className="coach-viewer-loading">Opening shared 3D engine…</div>}>
+        <CoachViewer3D
+          shareToken={shareToken}
+          sharedMatch={payload.match}
+          maps={[payload.map]}
+          matches={[payload.match]}
+          mapMeta={payload.map}
+          matchId={payload.match.match_id}
+          initialMode={modeParam === 'round' ? 'round' : 'study'}
+          initialRound={roundParam != null && roundParam !== '' ? Number(roundParam) : 0}
+          initialTimeSec={timeParam != null && timeParam !== '' ? Number(timeParam) : null}
+          gameId={payload.game_id || 'valorant'}
+          onBack={() => navigate('/coach')}
+        />
+      </Suspense>
+    </div>
+  );
+}
+
+function AuthenticatedCoachApp() {
   const { supabase } = useSupabase();
   const [session, setSession] = useState(undefined);
   const location = useLocation();
@@ -1665,6 +1877,15 @@ export default function CoachApp() {
     <Routes>
       <Route path="cue" element={<CoachCueOverlay key={activeUserId} token={session.access_token} />} />
       <Route path="*" element={<CoachWorkspace key={activeUserId} userId={activeUserId} token={session.access_token} />} />
+    </Routes>
+  );
+}
+
+export default function CoachApp() {
+  return (
+    <Routes>
+      <Route path="share/:shareToken" element={<SharedCoachView />} />
+      <Route path="*" element={<AuthenticatedCoachApp />} />
     </Routes>
   );
 }

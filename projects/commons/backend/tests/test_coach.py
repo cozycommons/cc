@@ -470,6 +470,78 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     r_prac = client.post("/coach/practice", json={"game_id": "valorant", "drill_type": "guardian_dm", "score_json": {"hs": 42}})
     assert r_prac.status_code == 200 and r_prac.json()["drill_type"] == "guardian_dm"
 
+    # Unlisted share link lifecycle (owner creates -> anonymous viewer reads match, replay, map assets -> wrong map 403 -> revoke -> 404)
+    sample_doc = gzip.compress(json.dumps({"map": "Bind", "rounds": [{"start": 0, "buy_end": 1000}], "players": {}, "tracks": {}, "shots": [], "damage": [], "flashes": []}).encode("utf-8"))
+    sample_sha = hashlib.sha256(sample_doc).hexdigest()
+    began = client.post(
+        "/coach/uploads/begin",
+        json={"game_id": "valorant", "match_id": "share-m1", "expected_sha256": sample_sha, "expected_bytes": len(sample_doc)},
+    )
+    assert began.status_code == 200
+    upload_id = began.json()["upload_id"]
+    db.objects[f"uploads/{user.id}/{upload_id}.json.gz"] = sample_doc
+    fin = client.post(f"/coach/uploads/{upload_id}/finalize", json={"map_id": "bind", "agent": "KAY/O"})
+    assert fin.status_code == 200
+
+    sh = client.post("/coach/matches/share-m1/share", json={"game_id": "valorant"})
+    assert sh.status_code == 200
+    share_token = sh.json()["share_token"]
+    assert share_token.startswith("share-m1.")
+
+    # Owner list_matches never leaks share_secret in stats_json
+    listed = client.get("/coach/matches?game_id=valorant").json()["matches"]
+    m_row = next(m for m in listed if m["match_id"] == "share-m1")
+    assert m_row["share_enabled"] is True
+    assert "share_secret" not in (m_row.get("stats_json") or {})
+
+    # Anonymous viewer (no current_user override!) can open shared match, replay, and that map's versioned assets
+    app.dependency_overrides.clear()
+    anon = TestClient(app)
+    r_shared = anon.get(f"/coach/shared/{share_token}")
+    assert r_shared.status_code == 200
+    assert str(user.id) not in r_shared.text
+    assert "share_secret" not in r_shared.text
+    shared_body = r_shared.json()
+    assert shared_body["match"]["match_id"] == "share-m1"
+    assert "user_id" not in shared_body["match"]
+    assert "replay_object_key" not in shared_body["match"]
+    assert "stats_json" not in shared_body["match"]
+    assert shared_body["map"]["asset_root"] == f"/coach/shared/{share_token}/assets/v/{bind_sha}"
+
+    r_shared_rep = anon.get(f"/coach/shared/{share_token}/replay")
+    assert r_shared_rep.status_code == 200 and r_shared_rep.json()["map"] == "Bind"
+
+    r_shared_asset = anon.get(f"/coach/shared/{share_token}/assets/v/{bind_sha}/Bind.tex.bin")
+    assert r_shared_asset.status_code == 200 and r_shared_asset.content == b"TEX0\x00\x01\x02\x03"
+    assert anon.get(f"/coach/shared/{share_token}/assets/v/{'0' * 64}/Bind.tex.bin").status_code == 404
+
+    # Cross-map flash simulation blocked on shared token
+    r_wrong_map = anon.post(
+        f"/coach/shared/{share_token}/flash/simulate",
+        json={"game_id": "valorant", "map_id": "abyss", "origin_cm": [0, 0, 160], "yaw_deg": 0, "pitch_deg": 0, "kind": "overhand"},
+    )
+    assert r_wrong_map.status_code == 403
+
+    # Tampered token returns 404
+    assert anon.get("/coach/shared/share-m1.tampered_secret_value_here").status_code == 404
+
+    # Owner revokes -> previous share link immediately stops working, and re-uploading does not resurrect it
+    app.dependency_overrides[current_user] = lambda: user
+    began2 = client.post(
+        "/coach/uploads/begin",
+        json={"game_id": "valorant", "match_id": "share-m1", "expected_sha256": sample_sha, "expected_bytes": len(sample_doc)},
+    )
+    assert began2.status_code == 200
+    upload_id2 = began2.json()["upload_id"]
+    db.objects[f"uploads/{user.id}/{upload_id2}.json.gz"] = sample_doc
+    r_rev = client.delete("/coach/matches/share-m1/share?game_id=valorant")
+    assert r_rev.status_code == 200 and r_rev.json()["enabled"] is False
+    fin2 = client.post(f"/coach/uploads/{upload_id2}/finalize", json={"map_id": "bind", "agent": "KAY/O"})
+    assert fin2.status_code == 200
+    app.dependency_overrides.clear()
+    assert anon.get(f"/coach/shared/{share_token}").status_code == 404
+    assert anon.get(f"/coach/shared/{share_token}/assets/v/{bind_sha}/Bind.tex.bin").status_code == 404
+
 
 def test_aimkit_and_compute_job_smoke(tmp_path: Path):
     assert hasattr(aim_model, "Match")

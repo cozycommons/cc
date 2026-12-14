@@ -471,4 +471,45 @@ describe('CoachApp', () => {
     fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
     expect(await screen.findByLabelText(/Headshot and moving shot trend/i)).toBeInTheDocument();
   });
+
+  it('opens an unlisted /coach/share/:token replay without requiring sign-in', async () => {
+    mockRunViewer.mockClear();
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/shared/m-share.secretToken1234567890')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            match: { match_id: 'm-share', map_id: 'abyss', agent: 'KAY/O', has_replay: true },
+            map: {
+              map_id: 'abyss',
+              display_name: 'Abyss',
+              version_sha256: 'c'.repeat(64),
+              asset_root: `/coach/shared/m-share.secretToken1234567890/assets/v/${'c'.repeat(64)}`,
+            },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/coach/share/m-share.secretToken1234567890?mode=study&round=4&t=22.5']}>
+        <Routes>
+          <Route path="/coach/*" element={<CoachApp />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , viewerOpts] = mockRunViewer.mock.calls[0];
+    expect(viewerOpts.query).toContain('replay=m-share');
+    expect(viewerOpts.query).toContain('round=4');
+    expect(viewerOpts.query).toContain('t=22.5');
+    expect(viewerOpts.query).toContain('view=study');
+  });
 });

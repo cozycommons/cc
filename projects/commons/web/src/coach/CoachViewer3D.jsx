@@ -23,6 +23,7 @@ const ENGINE_MARKUP = `
   <select id="round" aria-label="Round"></select>
   <label class="muted" id="naming-wrap" hidden><input type="checkbox" id="naming"> Name places</label>
   <button type="button" id="study-link">Fight study</button>
+  <button type="button" id="coach-share-btn" hidden>Share</button>
   <button id="round-eyes" hidden>Your eyes</button>
   <button id="round-pov" hidden>Killer's eyes</button>
   <details class="hdr-more" id="tools-menu"><summary>Tools ▾</summary><div class="hdr-pop">
@@ -215,16 +216,21 @@ function createOpeningDialog(rootEl, label, onRetry, onBack) {
 }
 
 export default function CoachViewer3D({
-  token,
+  token = '',
+  shareToken = null,
+  sharedMatch = null,
   maps = [],
   matches = [],
   mapMeta,
   matchId = null,
   initialClip = null,
   initialMode = null,
+  initialRound = null,
+  initialTimeSec = null,
   initialThrowId = null,
   gameId = 'valorant',
   onBack,
+  onShareClip = null,
 }) {
   const rootRef = useRef(null);
   const tokenRef = useRef(token);
@@ -235,8 +241,12 @@ export default function CoachViewer3D({
   matchesRef.current = matches;
   const mapMetaRef = useRef(mapMeta);
   mapMetaRef.current = mapMeta;
+  const sharedMatchRef = useRef(sharedMatch);
+  sharedMatchRef.current = sharedMatch;
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
+  const onShareClipRef = useRef(onShareClip);
+  onShareClipRef.current = onShareClip;
 
   // Toggle between full Observer/Flash Lab view ("round"), focused Fight Study ("study"), or standalone Flash Lab ("lab")
   const [viewerMode, setViewerMode] = useState(() => {
@@ -244,8 +254,14 @@ export default function CoachViewer3D({
     if (!matchId) return 'lab';
     return initialClip ? 'study' : 'round';
   });
-  const [startRound, setStartRound] = useState(() => Number(initialClip?.round_num ?? 0));
+  const [startRound, setStartRound] = useState(() => {
+    if (initialRound != null && Number.isFinite(Number(initialRound))) return Math.max(0, Number(initialRound));
+    return Number(initialClip?.round_num ?? 0);
+  });
   const [startTime, setStartTime] = useState(() => {
+    if (initialTimeSec != null && Number.isFinite(Number(initialTimeSec))) {
+      return Math.max(0, Number(initialTimeSec));
+    }
     const tInRound = initialClip?.metrics_json?.t_in_round_ms;
     return tInRound != null && Number.isFinite(Number(tInRound))
       ? Math.max(0, Math.round(Number(tInRound) / 10) / 100)
@@ -262,6 +278,8 @@ export default function CoachViewer3D({
     const activeMapMeta = mapMetaRef.current;
     configureCoachBridge({
       getToken: () => tokenRef.current,
+      shareToken,
+      sharedMatch: sharedMatchRef.current,
       gameId,
       maps: mapsRef.current,
       mapMeta: activeMapMeta,
@@ -290,6 +308,42 @@ export default function CoachViewer3D({
       };
     }
 
+    const shareBtn = rootEl.querySelector('#coach-share-btn');
+    if (shareBtn && matchId && typeof onShareClipRef.current === 'function') {
+      shareBtn.hidden = false;
+      shareBtn.onclick = async () => {
+        const prev = shareBtn.textContent;
+        shareBtn.disabled = true;
+        shareBtn.textContent = 'Copying…';
+        try {
+          const roundSel = rootEl.querySelector('#round');
+          const seekEl = rootEl.querySelector('#seek');
+          const result = await onShareClipRef.current?.({
+            round: roundSel && roundSel.value !== '' ? Number(roundSel.value) || 0 : startRound,
+            t: seekEl && seekEl.value !== '' ? Number(Number(seekEl.value).toFixed(2)) : undefined,
+            mode: viewerMode,
+          });
+          const copied = typeof result === 'object' ? result?.copied : Boolean(result);
+          const url = typeof result === 'object' ? result?.url : '';
+          if (copied) {
+            shareBtn.textContent = 'Link copied!';
+          } else if (url) {
+            window.prompt('Copy this unlisted share link:', url);
+            shareBtn.textContent = 'Link ready';
+          } else {
+            shareBtn.textContent = 'Copy failed';
+          }
+        } catch {
+          shareBtn.textContent = 'Copy failed';
+        } finally {
+          shareBtn.disabled = false;
+          setTimeout(() => {
+            if (shareBtn.isConnected) shareBtn.textContent = prev;
+          }, 2200);
+        }
+      };
+    }
+
     const qs = new URLSearchParams();
     if (matchId) {
       qs.set('replay', matchId);
@@ -314,6 +368,7 @@ export default function CoachViewer3D({
       query: qs.toString(),
       rootEl,
       onBack: () => onBackRef.current?.(),
+      onShare: onShareClipRef.current ? (ctx) => onShareClipRef.current?.(ctx) : undefined,
       onOpenStudy: ({ round, t } = {}) => {
         if (Number.isFinite(Number(round))) setStartRound(Number(round));
         if (t != null && Number.isFinite(Number(t))) setStartTime(Number(t));
@@ -331,7 +386,7 @@ export default function CoachViewer3D({
       dispose?.();
       rootEl.innerHTML = '';
     };
-  }, [matchId, mapKey, gameId, viewerMode, startRound, startTime, initialThrowId, retryNonce]);
+  }, [matchId, mapKey, gameId, viewerMode, startRound, startTime, initialThrowId, shareToken, retryNonce]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }
