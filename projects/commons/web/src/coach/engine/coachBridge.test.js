@@ -495,4 +495,110 @@ describe('coachBridge contracts', () => {
       globalThis.caches = prevCaches;
     }
   });
+
+  it('handles final-round survivors, post-plant saves, revives, and ability deaths before next-round spawn cleanly', async () => {
+    const doc = sampleReplayDoc();
+    doc.rounds = [
+      { start: 0, buy_end: 10000 },
+      { start: 30000, buy_end: 35000 },
+      { start: 60000, buy_end: 65000 },
+    ];
+    // Spike telemetry exists: round 0 had a plant (defenders saving -> winner must stay null),
+    // round 1 had no plant (Blue revived survivor + Red dead -> Blue wins),
+    // round 2 is the final round ending at t=92000 (survivors must NOT get fake deaths!).
+    doc.spike = [{ kind: 'plant', t: 18000, x: 1500, y: 1200, site: 'A' }];
+    doc.damage = [
+      // Round 1: p-me killed at 40000, then revived and moves through 59000; p-foe killed at 50000
+      { t: 40000, puuid: 'p-foe', victim: 'p-me', part: 'body', damage: 150, killed: true, x: 1000, y: 1000, z: 200 },
+      { t: 50000, puuid: 'p-mate', victim: 'p-foe', part: 'head', damage: 160, killed: true, x: 2200, y: 1000, z: 200 },
+    ];
+    doc.tracks['p-me'] = [
+      // Round 0: dies to non-bullet ability at 16000, THEN has next-round respawn row at 30200 (inside hi+500!)
+      [10000, 1000, 1000, 200, 0, 0, 0],
+      [16000, 1050, 1000, 200, 0, 0, 0],
+      [30200, 1000, 1000, 200, 0, 0, 0],
+      // Round 1: dies at 40000, revived and survives to 59000
+      [35000, 1000, 1000, 200, 0, 0, 0],
+      [40000, 1050, 1000, 200, 0, 0, 0],
+      [59000, 1200, 1000, 200, 0, 0, 0],
+      // Round 2 (final round): survives until recording stops at 92000
+      [65000, 1000, 1000, 200, 0, 0, 0],
+      [92000, 1300, 1000, 200, 0, 0, 0],
+    ];
+    doc.tracks['p-mate'] = [
+      [10000, 900, 1000, 200, 0, 0, 0],
+      [29000, 950, 1000, 200, 0, 0, 0],
+      [35000, 900, 1000, 200, 0, 0, 0],
+      [59000, 950, 1000, 200, 0, 0, 0],
+      [65000, 900, 1000, 200, 0, 0, 0],
+      [92000, 980, 1000, 200, 0, 0, 0],
+    ];
+    doc.tracks['p-foe'] = [
+      // Round 0: survives (e.g. saving after bomb plant)
+      [10000, 2200, 1000, 200, 180, 0, 0],
+      [29000, 2200, 1000, 200, 180, 0, 0],
+      // Round 1: killed at 50000
+      [35000, 2200, 1000, 200, 180, 0, 0],
+      [50000, 2200, 1000, 200, 180, 0, 0],
+      // Round 2 (final round): survives until recording stops at 92000
+      [65000, 2200, 1000, 200, 180, 0, 0],
+      [92000, 2100, 1000, 200, 180, 0, 0],
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    // Round 0: planted -> winner stays null; p-me's non-bullet death at 16000 detected despite respawn row at 30200, NOT misclassified as fall
+    const r0 = await (await coachFetch('/api/replays/match-1/rounds/0?world=1')).json();
+    expect(r0.winner).toBeNull();
+    expect(r0.spike).toHaveLength(1);
+    const nonBullet = r0.kills.find((k) => k.victim === 'p-me');
+    expect(nonBullet?.cause).toBe('non_bullet');
+    expect(r0.intel.fights.find((f) => f.me === 'p-me')?.kind).toBe('death');
+
+    // Round 1: no plant, Blue revived survivor + mate survive while Red died -> Blue wins
+    const r1 = await (await coachFetch('/api/replays/match-1/rounds/1?world=1')).json();
+    expect(r1.winner).toBe('Blue');
+
+    // Round 2 (final round): recording stops at 92000 -> ZERO fake deaths on survivors!
+    const r2 = await (await coachFetch('/api/replays/match-1/rounds/2?world=1')).json();
+    expect(r2.kills).toHaveLength(0);
+    expect(r2.end).toBe(27);
+  });
+
+  it('skips synthetic non-bullet death on a 50 Hz fall so replay-core fall detection owns it', async () => {
+    const doc = sampleReplayDoc();
+    doc.rounds = [{ start: 0, buy_end: 10000 }, { start: 30000, buy_end: 35000 }];
+    doc.damage = [];
+    // 50 Hz (20 ms) track of p-foe dropping 3 m at 10 m/s between t=14000 and t=14300
+    const fallTrack = [[10000, 2200, 1000, 200, 180, 0, 0]];
+    for (let step = 0; step <= 15; step += 1) {
+      fallTrack.push([14000 + step * 20, 2200, 1000, 200 - step * 20, 180, 0, 0]);
+    }
+    doc.tracks['p-me'] = [[10000, 1000, 1000, 200, 0, 0, 0], [29000, 1100, 1000, 200, 0, 0, 0]];
+    doc.tracks['p-mate'] = [[10000, 900, 1000, 200, 0, 0, 0], [29000, 950, 1000, 200, 0, 0, 0]];
+    doc.tracks['p-foe'] = fallTrack;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const r0 = await (await coachFetch('/api/replays/match-1/rounds/0?world=1')).json();
+    expect(r0.kills.some((k) => k.victim === 'p-foe')).toBe(false);
+  });
 });

@@ -381,6 +381,24 @@ function buildRoundIntel({ focusPuuid, players, tracks, shots, kills, utility, r
   for (const k of kills) {
     if (k.killer !== focusPuuid && k.victim !== focusPuuid) continue;
     const t = k.t;
+    if (k.cause === 'non_bullet') {
+      fights.push({
+        t,
+        me: focusPuuid,
+        enemy: null,
+        enemy_agent: null,
+        kind: 'death',
+        weapon: k.weapon || 'Unknown',
+        clues: [],
+        enemy_saw: null,
+        timing: {
+          vulnerable: null,
+          teammate_sync: null,
+          summary: `Eliminated at ${fmtClock(t)} (no bullet kill recorded).`,
+        },
+      });
+      continue;
+    }
     if (!k.killer || k.killer === k.victim) {
       fights.push({
         t,
@@ -542,14 +560,26 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
   if (roundIdx < 0 || roundIdx >= rounds.length) {
     return { error: `Round ${roundIdx + 1} not found` };
   }
+  const rawTracks = doc?.tracks || {};
+  let maxTrackMs = 0;
+  for (const rows of Object.values(rawTracks)) {
+    if (Array.isArray(rows) && rows.length) {
+      const lastT = Number(rows[rows.length - 1][0] || 0);
+      if (lastT > maxTrackMs) maxTrackMs = lastT;
+    }
+  }
   const rInfo = rounds[roundIdx];
   const t0 = Number(rInfo.buy_end ?? rInfo.start ?? 0);
   const lo = t0 - 3000;
-  const hi = roundIdx + 1 < rounds.length ? Number(rounds[roundIdx + 1].start ?? t0 + 150000) : t0 + 150000;
+  const hi =
+    roundIdx + 1 < rounds.length
+      ? Number(rounds[roundIdx + 1].start ?? t0 + 150000)
+      : maxTrackMs > t0
+        ? Math.min(t0 + 150000, maxTrackMs)
+        : t0 + 150000;
   const rel = (t) => Math.round((Number(t) - t0) / 10) / 100;
 
   const focusPuuid = pickFocusPuuid(doc, rec);
-  const rawTracks = doc?.tracks || {};
   const tracks = {};
   for (const [pid, rows] of Object.entries(rawTracks)) {
     if (!Array.isArray(rows)) continue;
@@ -657,6 +687,46 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
   }
   kills.sort((a, b) => a.t - b.t);
 
+  // Detect non-bullet eliminations (e.g. ability kills) strictly inside the round window [lo, hi - 150 ms]
+  // so next-round spawn rows in [hi, hi + 500 ms] never hide deaths and final-round survivors never get fake deaths.
+  // Fast downward drops (vz < -5.5 m/s) are left to replay-core.js's dedicated velocity/floor fall detector.
+  const bulletVictims = new Set(kills.map((k) => k.victim));
+  const roundEndSec = rel(hi);
+  for (const [pid, rows] of Object.entries(tracks)) {
+    if (bulletVictims.has(pid) || !rows.length) continue;
+    const inRoundRows = rows.filter((r) => r[0] <= roundEndSec - 0.15);
+    if (inRoundRows.length < 2) continue;
+    const firstRow = inRoundRows[0];
+    const lastRow = inRoundRows[inRoundRows.length - 1];
+    if (firstRow[0] <= 2.5 && lastRow[0] > 1.0 && roundEndSec - lastRow[0] > 3.5) {
+      let prevRow = inRoundRows[0];
+      for (let j = inRoundRows.length - 2; j >= 0; j -= 1) {
+        if (lastRow[0] - inRoundRows[j][0] >= 0.1) {
+          prevRow = inRoundRows[j];
+          break;
+        }
+      }
+      const dtFall = lastRow[0] - prevRow[0];
+      const vzMps = dtFall >= 0.08 ? (Number(lastRow[3] || 0) - Number(prevRow[3] || 0)) / (dtFall * 100) : 0;
+      if (vzMps < -5.5) continue;
+      kills.push({
+        t: lastRow[0],
+        killer: null,
+        victim: pid,
+        cause: 'non_bullet',
+        weapon: 'Unknown',
+        weapon_id: null,
+        ability_kill: true,
+        head: false,
+        at: [Math.round(lastRow[1] || 0), Math.round(lastRow[2] || 0)],
+        from: null,
+        callout: '',
+        distance_m: null,
+      });
+    }
+  }
+  kills.sort((a, b) => a.t - b.t);
+
   const utility = [];
   for (const u of doc?.utility || []) {
     if (!u) continue;
@@ -703,13 +773,61 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     rel,
   });
 
+  // Infer round winners ONLY when spike data is present with no plant in that round (pure elimination),
+  // avoiding false winners on post-plant detonations/saves; resurrected players whose track resumes count as alive.
+  const docSpikes = Array.isArray(doc?.spike) ? doc.spike : [];
+  const hasSpikeTelemetry = docSpikes.length > 0;
+  const roundSummaries = rounds.map((r, i) => {
+    if (r?.winner) return { n: i, winner: r.winner };
+    if (!hasSpikeTelemetry) return { n: i, winner: null };
+    const rT0 = Number(r?.buy_end ?? r?.start ?? 0);
+    const rHi =
+      i + 1 < rounds.length
+        ? Number(rounds[i + 1].start ?? rT0 + 150000)
+        : maxTrackMs > rT0
+          ? Math.min(rT0 + 150000, maxTrackMs)
+          : rT0 + 150000;
+    const plantedInRound = docSpikes.some(
+      (sp) => sp && (sp.kind || 'plant') === 'plant' && sp.t >= rT0 - 2000 && sp.t <= rHi,
+    );
+    if (plantedInRound) return { n: i, winner: null };
+    const probeMs = Math.max(rT0 + 1000, rHi - 1200);
+    const aliveTeams = new Set();
+    for (const [pid, info] of Object.entries(players)) {
+      if (!info?.team) continue;
+      const rows = rawTracks[pid];
+      if (!Array.isArray(rows) || !rows.length) continue;
+      const s = sampleTrackAt(rows, probeMs);
+      if (s && Math.abs(s[0] - probeMs) <= 1500) {
+        const latestKill = damage
+          .filter((d) => d && d.killed && d.victim === pid && d.t >= rT0 - 2000 && d.t <= rHi)
+          .reduce((best, d) => Math.max(best, Number(d.t || 0)), -1);
+        // Track sample well after latest kill means player was revived (or Phoenix ult returned) and survived.
+        const stillDead = latestKill >= 0 && Number(s[0]) <= latestKill + 800;
+        if (!stillDead) aliveTeams.add(info.team);
+      }
+    }
+    const inferred = aliveTeams.size === 1 ? [...aliveTeams][0] : null;
+    return { n: i, winner: inferred };
+  });
+
+  const spike = docSpikes
+    .filter((sp) => sp && sp.t >= lo && sp.t <= hi && (sp.x != null || Array.isArray(sp.at)))
+    .map((sp) => ({
+      kind: sp.kind || 'plant',
+      t: rel(sp.t),
+      site: sp.site || '',
+      at: Array.isArray(sp.at) ? sp.at : [Math.round(sp.x || 0), Math.round(sp.y || 0)],
+      player: sp.player || null,
+    }));
+
   return {
     match_id: matchId,
     map: minimap.name || rawMapName,
     round: roundIdx,
-    rounds: rounds.map((r, i) => ({ n: i, winner: r.winner ?? null })),
+    rounds: roundSummaries,
     attackers: null,
-    winner: rInfo.winner ?? null,
+    winner: roundSummaries[roundIdx]?.winner ?? rInfo.winner ?? null,
     start: rel(lo),
     end: rel(hi),
     players,
@@ -719,7 +837,7 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     utility,
     abilities,
     kills,
-    spike: [],
+    spike,
     minimap: { image: minimap.image, xm: minimap.xm, ym: minimap.ym, xa: minimap.xa, ya: minimap.ya },
     intel,
   };
