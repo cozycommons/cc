@@ -83,6 +83,7 @@ class TapeLocalNodeTest(unittest.TestCase):
         self.assertTrue(tape_local.is_allowed_origin("https://box.tail1234.ts.net"))
         self.assertTrue(tape_local.is_allowed_origin("http://127.0.0.1:5173"))
         self.assertFalse(tape_local.is_allowed_origin("https://evil.example"))
+        self.assertFalse(tape_local.is_allowed_origin("https://cozycommons.dev\r\nX-Injected: 1"))
 
     def test_rounds_maps_models_and_radar_served(self):
         with self._get("/api/viewer-rounds") as resp:

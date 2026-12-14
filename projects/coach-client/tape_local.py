@@ -56,7 +56,7 @@ def default_data_dir() -> Path:
 
 
 def is_allowed_origin(origin: str, extra_origins: Iterable[str] = ()) -> bool:
-    if not origin:
+    if not origin or "\r" in origin or "\n" in origin:
         return False
     if origin in extra_origins:
         return True
@@ -200,9 +200,10 @@ def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]
 def make_handler(data_dir: Path, extra_origins: tuple[str, ...] = ()):
     class TapeLocalHandler(BaseHTTPRequestHandler):
         def _send_cors(self):
-            origin = self.headers.get("Origin", "")
-            if is_allowed_origin(origin, extra_origins):
-                self.send_header("Access-Control-Allow-Origin", origin)
+            raw_origin = self.headers.get("Origin", "")
+            safe_origin = raw_origin.replace("\r", "").replace("\n", "")
+            if safe_origin == raw_origin and is_allowed_origin(safe_origin, extra_origins):
+                self.send_header("Access-Control-Allow-Origin", safe_origin)
                 self.send_header("Vary", "Origin")
                 self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
