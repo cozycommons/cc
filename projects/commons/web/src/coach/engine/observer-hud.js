@@ -52,44 +52,54 @@ export function createObserverHud({
   let round = null;
   let minimap = null, source = false;
   let cards = [];
+  let rosterActive = false;
   function buildRoster() {
     const bar = document.getElementById("gotv");
-    bar.hidden = !source;
-    if (!source) return;
-    const slots = rosterSlots(round);
-    for (const team of ["CT", "T"]) document.getElementById("team-" + team).replaceChildren();
-    cards = slots.map(({ id, team, key }) => {
+    const slots = round ? rosterSlots(round, _myTeam) : [];
+    rosterActive = !isReference && (source || (!!round?.states && slots.length > 0));
+    bar.hidden = !rosterActive;
+    if (!rosterActive) {
+      cards = [];
+      return;
+    }
+    for (const side of ["CT", "T"]) document.getElementById("team-" + side).replaceChildren();
+    cards = slots.map(({ id, team, slotSide, key }) => {
       const button = document.createElement("button");
       button.className = "player-card";
       button.innerHTML = "<kbd></kbd><strong></strong><span></span><small></small><i></i>";
       const [slot, name, weapon, gear, hp] = button.children;
       slot.textContent = key;
-      name.textContent = round.players[id].name;
+      const pInfo = round.players[id];
+      name.textContent = pInfo.me ? `${pInfo.name} ★` : pInfo.name;
       button.onclick = () => onSwapToEnemy(id);
-      document.getElementById("team-" + team).append(button);
-      return { button, id, weapon, gear, hp, key, team };
+      document.getElementById("team-" + (slotSide || team)).append(button);
+      return { button, id, weapon, gear, hp, key, team, slotSide: slotSide || team };
     });
   }
 
   function updateRoster(t, { vp, players, bomb }) {
     const alive = { CT: 0, T: 0 };
     for (const card of cards) {
-      const { id, team, button, weapon, gear, hp } = card;
+      const { id, slotSide, button, weapon, gear, hp } = card;
       const player = players.find(p => p.id === id);
       if (!player) continue;
       const { dead, state: s } = player;
-      if (!dead) alive[team]++;
+      if (!dead) alive[slotSide]++;
       const selected = id === vp;
-      if (card.state === s?.time && card.dead === dead && card.selected === selected) continue;
+      const wLabel = dead ? "Out" : s?.defusing ? "Defusing" : (source ? weaponName(s?.weapon) : s?.weapon) || "—";
+      const hpVal = dead ? 0 : (s?.hp ?? 100);
+      if (card.state === s?.time && card.dead === dead && card.selected === selected && card.wLabel === wLabel && card.hpVal === hpVal) continue;
       card.state = s?.time;
       card.dead = dead;
       card.selected = selected;
+      card.wLabel = wLabel;
+      card.hpVal = hpVal;
       button.classList.toggle("dead", dead);
       button.setAttribute("aria-pressed", String(selected));
-      weapon.textContent = dead ? "Out" : s?.defusing ? "Defusing" : weaponName(s?.weapon) || "—";
-      gear.textContent = dead ? "" : s ? [s.hp + " HP", s.armor && "◆" + s.armor, s.helmet && "H", s.defuser && "Kit"].filter(Boolean).join(" ") : "";
-      hp.style.transform = "scaleX(" + (dead ? 0 : (s?.hp ?? 100) / 100) + ")";
-      button.title = [round.players[id].name, placeName(s?.place), weapon.textContent, gear.textContent.replace("◆", "Armor ").replace(/ H\b/, " Helmet")].filter(Boolean).join(" · ");
+      weapon.textContent = wLabel;
+      gear.textContent = dead ? "" : s ? [hpVal + " HP", s.armor && "◆" + s.armor, s.helmet && "H", s.defuser && "Kit"].filter(Boolean).join(" ") : "";
+      hp.style.transform = "scaleX(" + (hpVal / 100) + ")";
+      button.title = [round.players[id].name, source ? placeName(s?.place) : "", wLabel, gear.textContent.replace("◆", "Armor ").replace(/ H\b/, " Helmet")].filter(Boolean).join(" · ");
     }
     const info = round.roundInfo || {};
     const done = t >= (info.endTime ?? round.end);
@@ -101,12 +111,29 @@ export function createObserverHud({
       const el = document.getElementById(id);
       if (el.textContent !== text) el.textContent = text;
     };
-    set("gotv-score", "CT  " + (score?.[0] ?? "–") + " : " + (score?.[1] ?? "–") + "  T");
+    const leftLbl = source ? "CT" : (info.leftLabel || "ALLY");
+    const rightLbl = source ? "T" : (info.rightLabel || "ENEMY");
+    set("gotv-score", `${leftLbl}  ${score?.[0] ?? "–"} : ${score?.[1] ?? "–"}  ${rightLbl}`);
     set("gotv-alive", alive.CT + " vs " + alive.T + " alive");
     set("gotv-result", done && winner ? [winner + " win", reason].filter(Boolean).join(" · ") : "");
-    set("gotv-bomb", bomb?.label || "");
+    let bombLabel = bomb?.label || "";
+    let bombAction = bomb?.action || "";
+    if (!source && Array.isArray(round.spike) && round.spike.length) {
+      let spState = null;
+      for (const sp of round.spike) {
+        if (sp && sp.t <= t) spState = sp;
+      }
+      if (spState?.kind === "plant") {
+        bombLabel = spState.site ? `Spike · ${spState.site}` : "Spike planted";
+        bombAction = "plant";
+      } else if (spState?.kind === "defuse") {
+        bombLabel = "Spike defused";
+        bombAction = "defuse";
+      }
+    }
+    set("gotv-bomb", bombLabel);
     const pill = document.getElementById("gotv-bomb");
-    if (pill.dataset.action !== (bomb?.action || "")) pill.dataset.action = bomb?.action || "";
+    if (pill.dataset.action !== bombAction) pill.dataset.action = bombAction;
   }
   let unitsPerMetre = 100;
   let _myTeam = null;
@@ -727,6 +754,9 @@ export function createObserverHud({
   function setRound(R, opts = {}) {
     round = R;
     source = !!opts.source && !!R.id && !isReference;
+    unitsPerMetre = opts.unitsPerMetre || 100;
+    _myTeam = opts.myTeam ?? null;
+    meP = opts.meP ?? null;
     buildRoster();
     if (source && opts.csgo) {
       coachFetch("/api/csgo-radar/" + encodeURIComponent(R.map)).then(r => r.ok ? r.json() : null).then(data => {
@@ -737,9 +767,6 @@ export function createObserverHud({
         onInvalidate?.();
       }).catch(() => {}); // A local map export can omit its radar.
     }
-    unitsPerMetre = opts.unitsPerMetre || 100;
-    _myTeam = opts.myTeam ?? null;
-    meP = opts.meP ?? null;
     minimap = R?.minimap || opts.fallbackMinimap || null;
     soundRadiusM = R?.intel?.sound_radius_m || DEFAULT_SOUND_RADIUS_M;
     soundEvents = R ? buildSoundEvents(R, unitsPerMetre) : [];
@@ -784,7 +811,7 @@ export function createObserverHud({
         renderIntelPanel(activeFightIdx);
       }
     }
-    if (source) updateRoster(t, state);
+    if (rosterActive) updateRoster(t, state);
     drawRadar(t, state);
   }
 
@@ -840,6 +867,7 @@ export function createObserverHud({
     activeFight,
     get radarOn() { return !isReference && hasRadarData() && radarEnabled; },
     get intelOn() { return !isReference && hasIntelData() && intelOpen; },
+    get hasRoster() { return rosterActive; },
     invalidate() { lastRadarKey = ""; },
   };
 }

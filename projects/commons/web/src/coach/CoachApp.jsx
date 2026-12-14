@@ -216,7 +216,7 @@ function CoachWorkspace({ token, userId }) {
   const tabRefs = useRef({});
 
   useEffect(() => {
-    document.title = 'Cozy Coach · Cozy Commons';
+    document.title = 'Tape · Cozy Commons';
   }, []);
 
   const setTab = useCallback(
@@ -739,7 +739,7 @@ function CoachWorkspace({ token, userId }) {
     if (mode === 'study' || mode === 'round') params.set('mode', mode);
     if (round != null && Number.isFinite(Number(round))) params.set('round', String(Math.max(0, Number(round))));
     if (t != null && Number.isFinite(Number(t))) params.set('t', String(Number(Number(t).toFixed(2))));
-    const url = `${window.location.origin}/coach?${params.toString()}`;
+    const url = `${window.location.origin}/tape?${params.toString()}`;
     const copied = await copyShareUrl(url);
     setActiveShare({ matchId, label: label || matchId, url });
     return { url, copied };
@@ -767,11 +767,11 @@ function CoachWorkspace({ token, userId }) {
     if (personKey) params.set('player', personKey);
     if (gameId !== 'valorant') params.set('game', gameId);
     const qs = params.toString();
-    const url = `${window.location.origin}/coach${qs ? `?${qs}` : ''}`;
+    const url = `${window.location.origin}/tape${qs ? `?${qs}` : ''}`;
     const copied = await copyShareUrl(url);
     setActiveShare({
       matchId: '__profile__',
-      label: personKey ? `${personKey}'s Cozy Coach profile` : 'Cozy Coach replays',
+      label: personKey ? `${personKey}'s Tape profile` : 'Tape replays',
       url,
     });
     setNotice(
@@ -993,8 +993,8 @@ function CoachWorkspace({ token, userId }) {
   return (
     <div className="coach-shell" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
       <SiteHeader
-        product="Cozy Coach"
-        to="/coach"
+        product="Tape"
+        to="/tape"
         icon={<CoachMascot size={26} tone="light" animated />}
       >
         {isOwnerView ? (
@@ -1027,30 +1027,23 @@ function CoachWorkspace({ token, userId }) {
             <button
               type="button"
               className="coach-btn coach-btn-sm"
-              title="Copy your public Cozy Coach profile link to share all your matches & 3D replays"
+              title="Copy your public Tape profile link to share all your matches & 3D replays"
               onClick={handleShareProfile}
             >
               <Share2 size={13} />
               <span>Share Profile</span>
             </button>
-            <Link to={`/coach/cue?game=${encodeURIComponent(gameId)}`} className="coach-btn coach-btn-sm">
+            <Link to={`/tape/cue?game=${encodeURIComponent(gameId)}`} className="coach-btn coach-btn-sm">
               <StickyNote size={14} />
               <span>Sticky Note</span>
             </Link>
           </>
         ) : (
-          <>
-            {playerParam && isSignedIn && (
-              <Link to="/coach" className="coach-btn coach-btn-sm">
-                My Coach
-              </Link>
-            )}
-            {!isSignedIn && (
-              <Link to={signInHref} className="coach-btn coach-btn-sm coach-btn-accent">
-                Sign in
-              </Link>
-            )}
-          </>
+          playerParam && isSignedIn ? (
+            <Link to="/tape" className="coach-btn coach-btn-sm">
+              My Tape
+            </Link>
+          ) : null
         )}
       </SiteHeader>
 
@@ -1088,7 +1081,7 @@ function CoachWorkspace({ token, userId }) {
                 <Share2 size={13} />
                 Copy Profile Link
               </button>
-              <Link to="/coach" className="coach-btn coach-btn-sm">
+              <Link to="/tape" className="coach-btn coach-btn-sm">
                 All Players
               </Link>
             </div>
@@ -1105,7 +1098,7 @@ function CoachWorkspace({ token, userId }) {
                 return (
                   <Link
                     key={target}
-                    to={`/coach?player=${encodeURIComponent(target)}`}
+                    to={`/tape?player=${encodeURIComponent(target)}`}
                     className="coach-person-pill"
                   >
                     <span className="coach-person-avatar" aria-hidden="true">
@@ -1361,7 +1354,7 @@ function CoachWorkspace({ token, userId }) {
                             <span className="coach-map-pill">{m.agent || 'Agent'}</span>
                             {!isOwnerView && !playerParam && (m.player_name || m.player_handle) && (
                               <Link
-                                to={`/coach?player=${encodeURIComponent(m.player_name || m.player_handle)}`}
+                                to={`/tape?player=${encodeURIComponent(m.player_name || m.player_handle)}`}
                                 className="coach-muted"
                                 style={{ textDecoration: 'underline' }}
                               >
@@ -1569,7 +1562,7 @@ function CoachWorkspace({ token, userId }) {
                 <section className="coach-card">
                   <h2>
                     <BookOpen size={17} />
-                    Open Book 3D Replays
+                    Open Book Film Room
                   </h2>
                   <p className="coach-muted" style={{ marginTop: 0 }}>
                     Every replay and 3D map here is open to explore — jump straight into Fight Study, Full Replay, or Flash Lab without signing in.
@@ -2054,8 +2047,8 @@ function SharedCoachView() {
     return (
       <div className="coach-shell">
         <SiteHeader
-          product="Cozy Coach"
-          to="/coach"
+          product="Tape"
+          to="/tape"
           icon={<CoachMascot size={26} tone="light" animated />}
         />
         <main className="coach-container">
@@ -2067,8 +2060,8 @@ function SharedCoachView() {
             <p className="coach-muted" style={{ margin: 0 }}>
               {error || 'This link may have been revoked or expired.'}
             </p>
-            <Link to="/coach" className="coach-btn coach-btn-accent">
-              Open Cozy Coach
+            <Link to="/tape" className="coach-btn coach-btn-accent">
+              Open Tape
             </Link>
           </div>
         </main>
@@ -2090,7 +2083,7 @@ function SharedCoachView() {
           initialRound={roundParam != null && roundParam !== '' ? Number(roundParam) : 0}
           initialTimeSec={timeParam != null && timeParam !== '' ? Number(timeParam) : null}
           gameId={payload.game_id || 'valorant'}
-          onBack={() => navigate('/coach')}
+          onBack={() => navigate('/tape')}
         />
       </Suspense>
     </div>
@@ -2168,8 +2161,8 @@ function AuthenticatedCoachApp() {
           ) : (
             <div className="coach-shell">
               <SiteHeader
-                product="Cozy Coach"
-                to="/coach"
+                product="Tape"
+                to="/tape"
                 icon={<CoachMascot size={26} tone="light" animated />}
               />
               <main className="coach-container">
@@ -2177,7 +2170,7 @@ function AuthenticatedCoachApp() {
                   <div className="coach-brand-icon-wrap">
                     <CoachMascot size={46} tone="light" animated />
                   </div>
-                  <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Cozy Coach Sticky Note</h1>
+                  <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Tape Sticky Note</h1>
                   <p className="coach-muted" style={{ margin: 0 }}>
                     Sign in to sync your personal pre-round cues.
                   </p>

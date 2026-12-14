@@ -13,11 +13,11 @@ const ENGINE_MARKUP = `
   <p></p>
   <div class="opening-actions">
     <button type="button" class="opening-retry" hidden>Retry</button>
-    <button type="button" class="opening-back">Back to Coach</button>
+    <button type="button" class="opening-back">Back to Tape</button>
   </div>
 </dialog>
 <header>
-  <button type="button" id="coach-back-btn" class="coach-studio-back">← Cozy Coach</button>
+  <button type="button" id="coach-back-btn" class="coach-studio-back">← Tape</button>
   <h1 id="title">3D round</h1>
   <button type="button" id="browse-rounds" hidden>Rounds</button>
   <select id="round" aria-label="Round"></select>
@@ -166,7 +166,7 @@ function createOpeningDialog(rootEl, label, onRetry, onBack) {
   const startedAt = performance.now();
   let closed = false;
 
-  if (badge) badge.textContent = label || 'COZY COACH 3D';
+  if (badge) badge.textContent = label || 'TAPE 3D';
   if (titleEl) titleEl.textContent = 'Opening 3D viewer…';
   if (detailEl) detailEl.textContent = 'Reading local SSD cache & replay data';
   if (progEl) progEl.value = 1;

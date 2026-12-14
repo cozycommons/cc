@@ -252,10 +252,25 @@ export function radarLevel(levels, feet) {
   return levels.find(l => z >= l.minZ && z < l.maxZ) || levels.find(l => l.name === "default") || levels[0];
 }
 
-export function rosterSlots(round) {
-  return ["CT", "T"].flatMap((team, side) => Object.keys(round.players)
-    .filter(id => round.players[id].team === team && round.tracks[id]?.length)
-    .map((id, i) => ({ id, team, key: i < 5 ? String((side * 5 + i + 1) % 10) : "" })));
+export function rosterSlots(round, myTeam = null) {
+  const players = round?.players || {};
+  const tracks = round?.tracks || {};
+  const teamNames = [...new Set(Object.values(players).map(p => p?.team).filter(Boolean))];
+  let sides = ["CT", "T"];
+  if (!teamNames.includes("CT") && !teamNames.includes("T") && teamNames.length) {
+    const left = myTeam && teamNames.includes(myTeam) ? myTeam : teamNames[0];
+    const right = teamNames.find(t => t !== left) || "";
+    sides = right ? [left, right] : [left];
+  }
+  return sides.flatMap((team, side) => Object.keys(players)
+    .filter(id => players[id]?.team === team && tracks[id]?.length)
+    .sort((a, b) => Number(Boolean(players[b]?.me)) - Number(Boolean(players[a]?.me)))
+    .map((id, i) => ({
+      id,
+      team,
+      slotSide: side === 0 ? "CT" : "T",
+      key: i < 5 ? String((side * 5 + i + 1) % 10) : "",
+    })));
 }
 
 export function allowedEmbedOrigin(origin, ownOrigin) {
