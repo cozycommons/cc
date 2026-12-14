@@ -77,6 +77,7 @@ from zoneinfo import ZoneInfo
 
 from .errors import scrub
 from .espn_client import EspnError, ReadCache, RequestCooldown, USER_AGENT
+from .scoreboard_store import relay_configured
 
 NBA_SCHEDULE_URL = (
     "https://cdn.nba.com/static/json/staticData/scheduleLeagueV2.json"
@@ -481,9 +482,7 @@ class ScoreboardClient:
             )
             return None
         if got is None:
-            self._stored_note = (
-                f"no relayed ESPN scoreboard payload stored for {request_key}"
-            )
+            self._stored_note = self._missing_note(request_key)
             return None
         payload, fetched_at = got
         age = (self._now() - fetched_at).total_seconds()
@@ -500,6 +499,53 @@ class ScoreboardClient:
             )
             return None
         return payload
+
+    def _last_relay_push(self):
+        """``(known, fetched_at)`` for the newest stored payload.
+
+        ``known`` is False when the answer is unavailable — the
+        store does not offer the diagnostic (``latest_fetched_at``
+        is an optional part of the duck-typed store protocol) or
+        the read failed — so the caller stays silent about the last
+        push rather than guessing. When ``known`` is True,
+        ``fetched_at`` is the newest payload's fetch instant, or
+        None when the relay has never pushed. Storage errors
+        degrade to unknown: a diagnostic must never become a
+        failure of its own.
+        """
+        getter = getattr(self._store, "latest_fetched_at", None)
+        if getter is None:
+            return False, None
+        try:
+            return True, getter()
+        except Exception:  # storage boundary: degrade, don't raise
+            return False, None
+
+    def _missing_note(self, request_key: str) -> str:
+        """Why no stored payload covers ``request_key``, naming the cause.
+
+        A missing row is a symptom; the actionable causes are the
+        relay being disabled on this backend (its token unset, so
+        pushes are refused — the Dec 11-12, 2026 drift, which
+        surfaced only as this missing row a day later) and the
+        relay simply not having pushed. Name whichever applies,
+        with the last successful push when the store knows it.
+        """
+        note = (
+            f"no relayed ESPN scoreboard payload stored for {request_key}"
+        )
+        if not relay_configured():
+            return (
+                f"{note}: the scoreboard relay is disabled on the "
+                "backend (ESPN_SCOREBOARD_RELAY_TOKEN is not set), "
+                "so relay pushes are refused"
+            )
+        known, last = self._last_relay_push()
+        if not known:
+            return note
+        if last is None:
+            return f"{note}; the relay has never pushed a payload"
+        return f"{note}; last relay push was {last.isoformat()}"
 
     def _stored_fetch_month(
         self, year: int, month: int, max_age=STORED_PAYLOAD_TTL_S
