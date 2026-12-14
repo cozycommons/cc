@@ -4515,7 +4515,7 @@ export function runViewer(game, opening = null, options = {}) {
       opening?.finish();
     })().catch((err) => { if (!disposed) showError(err); });
   } else if (!guided && !matchId && !game.hasTour?.(qs)) {
-    $("msg").innerHTML = `Open a round from Cozy Coach or choose a 3D map.`;
+    $("msg").innerHTML = `Open a round from Tape or choose a 3D map.`;
     opening?.finish();
   } else start().then(() => {
     if (!opening || disposed) return;

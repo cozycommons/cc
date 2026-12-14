@@ -1,0 +1,122 @@
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import tape_local
+
+
+class TapeLocalNodeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self.tmp.name)
+        (self.data / "viewer-rounds").mkdir(parents=True)
+        (self.data / "geometry" / "csgo" / "models" / "weapons").mkdir(parents=True)
+        (self.data / "geometry" / "csgo" / "radar").mkdir(parents=True)
+        (self.data / "geometry" / "cs2").mkdir(parents=True)
+
+        (self.data / "viewer-rounds" / "highrise_r1.json").write_text(
+            json.dumps(
+                {
+                    "game": "csgo",
+                    "map": "de_highrise",
+                    "round": 0,
+                    "title": "Highrise pistol",
+                    "roundInfo": {"scoreBefore": [0, 0]},
+                    "kills": [{"t": 12.4}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (self.data / "geometry" / "csgo" / "de_highrise.glb").write_bytes(b"glTF-csgo")
+        (self.data / "geometry" / "cs2" / "de_mirage.glb").write_bytes(b"glTF-cs2")
+        (self.data / "geometry" / "csgo" / "models" / "manifest.json").write_text(
+            json.dumps({"version": 1, "players": {}, "arms": {}, "weapons": {}, "props": {}}),
+            encoding="utf-8",
+        )
+        (self.data / "geometry" / "csgo" / "models" / "weapons" / "ak47.glb").write_bytes(b"glTF-ak")
+        (self.data / "geometry" / "csgo" / "radar" / "de_highrise.radar.json").write_text(
+            json.dumps({"size": 1024, "scale": 5.0, "levels": [{"url": "/api/csgo-radar/de_highrise/upper"}]}),
+            encoding="utf-8",
+        )
+        (self.data / "geometry" / "csgo" / "radar" / "de_highrise_upper.webp").write_bytes(b"WEBP")
+
+        self.server = tape_local.ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            tape_local.make_handler(self.data),
+        )
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.tmp.cleanup()
+
+    def _get(self, path: str, origin: str = "https://cozycommons.dev"):
+        req = Request(f"http://127.0.0.1:{self.port}{path}", headers={"Origin": origin})
+        return urlopen(req)
+
+    def test_health_and_cors_headers(self):
+        with self._get("/api/health", origin="https://cozycommons.dev") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "https://cozycommons.dev")
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Private-Network"), "true")
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["rounds_count"], 1)
+        self.assertEqual(data["maps"]["csgo"], ["de_highrise"])
+        self.assertEqual(data["maps"]["cs2"], ["de_mirage"])
+        self.assertTrue(data["has_csgo_models"])
+
+    def test_untrusted_origin_receives_no_cors_allow_header(self):
+        with self._get("/api/health", origin="https://evil.example") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+
+    def test_tailnet_origin_allowed(self):
+        self.assertTrue(tape_local.is_allowed_origin("https://box.tail1234.ts.net"))
+        self.assertTrue(tape_local.is_allowed_origin("http://127.0.0.1:5173"))
+        self.assertFalse(tape_local.is_allowed_origin("https://evil.example"))
+
+    def test_rounds_maps_models_and_radar_served(self):
+        with self._get("/api/viewer-rounds") as resp:
+            listing = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(len(listing["rounds"]), 1)
+        self.assertEqual(listing["rounds"][0]["id"], "highrise_r1")
+
+        with self._get("/api/viewer-rounds/highrise_r1") as resp:
+            rec = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(rec["map"], "de_highrise")
+
+        with self._get("/api/csgo-maps/de_highrise") as resp:
+            self.assertEqual(resp.read(), b"glTF-csgo")
+
+        with self._get("/api/cs2-maps/de_mirage") as resp:
+            self.assertEqual(resp.read(), b"glTF-cs2")
+
+        with self._get("/api/csgo-models/weapons/ak47.glb") as resp:
+            self.assertEqual(resp.read(), b"glTF-ak")
+
+        with self._get("/api/csgo-radar/de_highrise/upper") as resp:
+            self.assertEqual(resp.read(), b"WEBP")
+
+    def test_traversal_and_unknown_routes_rejected(self):
+        for bad in (
+            "/api/viewer-rounds/../secret",
+            "/api/csgo-models/../../etc/passwd",
+            "/api/csgo-maps/de_highrise.glb",
+            "/api/unknown",
+        ):
+            with self.assertRaises(HTTPError) as ctx:
+                self._get(bad)
+            self.assertEqual(ctx.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

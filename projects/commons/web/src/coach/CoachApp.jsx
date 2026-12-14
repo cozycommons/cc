@@ -45,7 +45,16 @@ import {
   uploadParsedReplayFile,
 } from './coachApi';
 import { formatMapTitle, getAgentIconUrl, getMapVisual } from './coachMaps.js';
-import { clearCoachBridgeCache, clearUserReplayDiskCache, prefetchCoach3DSession } from './engine/coachBridge.js';
+import {
+  clearCoachBridgeCache,
+  clearUserReplayDiskCache,
+  fetchLocalNodeHealth,
+  fetchLocalNodeRounds,
+  getSavedLocalNodeUrl,
+  normalizeLocalNodeUrl,
+  prefetchCoach3DSession,
+  saveLocalNodeUrl,
+} from './engine/coachBridge.js';
 import CoachCueOverlay from './CoachCueOverlay.jsx';
 import CoachMascot from './CoachMascot.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
@@ -139,10 +148,11 @@ function CoachWorkspace({ token, userId }) {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const gameId = (searchParams.get('game') || 'valorant').toLowerCase();
+  const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
   const playerParam = (searchParams.get('player') || '').trim();
   const isOwnerView = isSignedIn && !playerParam;
   const rawTab = (searchParams.get('tab') || 'matches').toLowerCase();
-  const allowedTabs = isOwnerView ? TAB_ORDER : ['matches', 'maps'];
+  const allowedTabs = isSourceGame ? ['matches'] : isOwnerView ? TAB_ORDER : ['matches', 'maps'];
   const tab = allowedTabs.includes(rawTab) ? rawTab : 'matches';
 
   const cachedInit = useMemo(
@@ -207,6 +217,14 @@ function CoachWorkspace({ token, userId }) {
   const [uploading, setUploading] = useState(false);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [analyzingAll, setAnalyzingAll] = useState(false);
+
+  // Hybrid Local / Tailnet Tape Node state for CS:GO & CS2 local assets/rounds
+  const [localNodeUrl, setLocalNodeUrl] = useState(() => getSavedLocalNodeUrl());
+  const [localNodeDraft, setLocalNodeDraft] = useState(() => getSavedLocalNodeUrl() || 'http://127.0.0.1:8765');
+  const [localNodeLoading, setLocalNodeLoading] = useState(false);
+  const [localNodeError, setLocalNodeError] = useState('');
+  const [localHealth, setLocalHealth] = useState(null);
+  const [localRounds, setLocalRounds] = useState([]);
 
   const tokenRef = useRef(token);
   tokenRef.current = token;
@@ -276,9 +294,68 @@ function CoachWorkspace({ token, userId }) {
     }
   }, [studyParam, gameId, loadPlaybooks]);
 
+  const setGame = useCallback(
+    (nextGame) => {
+      pushedStudyRef.current = false;
+      setViewerTarget(null);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextGame === 'valorant') next.delete('game');
+          else next.set('game', nextGame);
+          next.delete('tab');
+          next.delete('study');
+          next.delete('mode');
+          next.delete('round');
+          next.delete('t');
+          next.delete('throw');
+          return next;
+        },
+        { replace: false },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const connectLocalNode = useCallback(async (rawUrl, { silent = false } = {}) => {
+    const normalized = normalizeLocalNodeUrl(rawUrl);
+    if (!normalized) {
+      if (!silent) setLocalNodeError('Enter a valid http:// or https:// address (e.g. http://127.0.0.1:8765).');
+      return;
+    }
+    setLocalNodeLoading(true);
+    setLocalNodeError('');
+    try {
+      const [health, roundsRes] = await Promise.all([
+        fetchLocalNodeHealth(normalized).catch(() => null),
+        fetchLocalNodeRounds(normalized),
+      ]);
+      const saved = saveLocalNodeUrl(normalized);
+      setLocalNodeUrl(saved);
+      setLocalNodeDraft(saved);
+      setLocalHealth(health);
+      setLocalRounds(Array.isArray(roundsRes?.rounds) ? roundsRes.rounds : []);
+    } catch (err) {
+      setLocalHealth(null);
+      setLocalRounds([]);
+      if (!silent) {
+        setLocalNodeError(
+          err?.message || 'Could not reach the Local / Tailnet Tape node. Make sure tape_local.py is running.',
+        );
+      }
+    } finally {
+      setLocalNodeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isSourceGame || !localNodeUrl) return;
+    connectLocalNode(localNodeUrl, { silent: true });
+  }, [isSourceGame, localNodeUrl, connectLocalNode]);
+
   // Restore 3D viewer from ?study=... on reload, direct open-book link, or browser Forward once maps load
   useEffect(() => {
-    if (!studyParam || viewerTarget || !maps.length) return undefined;
+    if (!studyParam || viewerTarget) return undefined;
     if (dismissedStudyRef.current === studyParam) return undefined;
     const initialRound = roundParam != null && roundParam !== '' && Number.isFinite(Number(roundParam))
       ? Math.max(0, Number(roundParam))
@@ -286,6 +363,19 @@ function CoachWorkspace({ token, userId }) {
     const initialTimeSec = timeParam != null && timeParam !== '' && Number.isFinite(Number(timeParam))
       ? Math.max(0, Number(timeParam))
       : null;
+    if (isSourceGame) {
+      if (!localNodeUrl) return undefined;
+      setViewerTarget({
+        mapMeta: { map_id: studyParam, display_name: studyParam },
+        matchId: studyParam,
+        initialClip: null,
+        initialMode: 'round',
+        initialRound,
+        initialTimeSec,
+      });
+      return undefined;
+    }
+    if (!maps.length) return undefined;
     const matched = matches.find((m) => m.match_id === studyParam);
     if (matched) {
       const mapMeta = maps.find((item) => item.map_id === (matched.map_id || '').toLowerCase());
@@ -332,7 +422,7 @@ function CoachWorkspace({ token, userId }) {
     return () => {
       active = false;
     };
-  }, [studyParam, modeParam, roundParam, timeParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, gameId]);
+  }, [studyParam, modeParam, roundParam, timeParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, gameId, isSourceGame, localNodeUrl]);
 
   const loadBootstrap = useCallback(
     async (activeGame = gameId) => {
@@ -391,7 +481,7 @@ function CoachWorkspace({ token, userId }) {
         writeBootstrapCache(userId, activeGame, boot);
       } catch (err) {
         if (activeGameRef.current !== activeGame) return;
-        setBootError(err.message || 'Failed to load Cozy Coach data');
+        setBootError(err.message || 'Failed to load Tape data');
       } finally {
         if (activeGameRef.current === activeGame) setBootLoading(false);
       }
@@ -911,6 +1001,20 @@ function CoachWorkspace({ token, userId }) {
     return { count: ready.length, avgHs, avgMv, topFocus };
   }, [matches]);
 
+  const sourceRounds = useMemo(() => {
+    if (!isSourceGame) return [];
+    return localRounds.filter((r) => {
+      const g = String(r?.game || 'csgo').toLowerCase();
+      return g === gameId;
+    });
+  }, [isSourceGame, localRounds, gameId]);
+
+  const sourceMaps = useMemo(() => {
+    if (!isSourceGame) return [];
+    const list = localHealth?.maps?.[gameId];
+    return Array.isArray(list) ? list : [];
+  }, [isSourceGame, localHealth, gameId]);
+
   if (viewerTarget) {
     return (
       <div className="coach-shell">
@@ -927,8 +1031,9 @@ function CoachWorkspace({ token, userId }) {
             initialTimeSec={viewerTarget.initialTimeSec ?? null}
             initialThrowId={viewerTarget.initialThrowId || null}
             gameId={gameId}
+            localNodeUrl={localNodeUrl}
             onShareClip={
-              viewerTarget.matchId
+              viewerTarget.matchId && !isSourceGame
                 ? async ({ round, t, mode }) =>
                     buildAndCopyShareLink(viewerTarget.matchId, {
                       mode: mode || 'study',
@@ -965,20 +1070,22 @@ function CoachWorkspace({ token, userId }) {
     );
   }
 
-  const tabsConfig = isOwnerView
-    ? [
-        { id: 'matches', label: 'Matches', count: matches.length, icon: Play },
-        { id: 'queue', label: 'Before Queue', icon: Flame },
-        { id: 'reels', label: 'Reels', count: insights?.reels?.length || 0, icon: Film },
-        { id: 'trends', label: 'Trends', icon: TrendingUp },
-        { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
-        { id: 'playbooks', label: 'Playbooks', icon: BookOpen },
-        { id: 'practice', label: 'Practice', count: practiceRuns.length, icon: Dumbbell },
-      ]
-    : [
-        { id: 'matches', label: 'Replays', count: matches.length, icon: Play },
-        { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
-      ];
+  const tabsConfig = isSourceGame
+    ? [{ id: 'matches', label: `${gameId.toUpperCase()} Local Node`, count: sourceRounds.length, icon: Play }]
+    : isOwnerView
+      ? [
+          { id: 'matches', label: 'Matches', count: matches.length, icon: Play },
+          { id: 'queue', label: 'Before Queue', icon: Flame },
+          { id: 'reels', label: 'Reels', count: insights?.reels?.length || 0, icon: Film },
+          { id: 'trends', label: 'Trends', icon: TrendingUp },
+          { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
+          { id: 'playbooks', label: 'Playbooks', icon: BookOpen },
+          { id: 'practice', label: 'Practice', count: practiceRuns.length, icon: Dumbbell },
+        ]
+      : [
+          { id: 'matches', label: 'Replays', count: matches.length, icon: Play },
+          { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
+        ];
 
   const playbookMapOptions = maps.length
     ? maps.map((m) => m.map_id)
@@ -1205,23 +1312,42 @@ function CoachWorkspace({ token, userId }) {
           </section>
         )}
 
-        <nav className="coach-tabs" aria-label="Coach sections">
-          {tabsConfig.map(({ id, label, count, icon: Icon }) => (
-            <button
-              key={id}
-              ref={(node) => {
-                tabRefs.current[id] = node;
-              }}
-              type="button"
-              className={tab === id ? 'coach-tab is-active' : 'coach-tab'}
-              onClick={() => setTab(id)}
-            >
-              <Icon size={15} />
-              <span>{label}</span>
-              {typeof count === 'number' && <span className="coach-tab-badge">{count}</span>}
-            </button>
-          ))}
-        </nav>
+        <div className="coach-tabs-row">
+          <nav className="coach-tabs" aria-label="Tape sections">
+            {tabsConfig.map(({ id, label, count, icon: Icon }) => (
+              <button
+                key={id}
+                ref={(node) => {
+                  tabRefs.current[id] = node;
+                }}
+                type="button"
+                className={tab === id ? 'coach-tab is-active' : 'coach-tab'}
+                onClick={() => setTab(id)}
+              >
+                <Icon size={15} />
+                <span>{label}</span>
+                {typeof count === 'number' && <span className="coach-tab-badge">{count}</span>}
+              </button>
+            ))}
+          </nav>
+          <div className="coach-game-switcher" role="group" aria-label="Game">
+            {[
+              { id: 'valorant', label: 'VALORANT' },
+              { id: 'csgo', label: 'CS:GO' },
+              { id: 'cs2', label: 'CS2' },
+            ].map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                className={gameId === g.id ? 'coach-game-pill is-active' : 'coach-game-pill'}
+                aria-pressed={gameId === g.id}
+                onClick={() => setGame(g.id)}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {bootError && <div className="coach-alert coach-alert-error">{bootError}</div>}
         {notice && <div className="coach-alert coach-alert-ok">{notice}</div>}
@@ -1259,7 +1385,141 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {tab === 'matches' && (
+        {tab === 'matches' && isSourceGame && (
+          <div className="coach-grid">
+            <section className="coach-card">
+              <div className="coach-section-head">
+                <h2>
+                  <Play size={18} />
+                  {gameId === 'csgo' ? 'CS:GO' : 'CS2'} Local / Tailnet Replays
+                </h2>
+                {localNodeUrl && (
+                  <span className="coach-pill is-good">
+                    Connected · {sourceRounds.length} {sourceRounds.length === 1 ? 'round' : 'rounds'}
+                  </span>
+                )}
+              </div>
+
+              <form
+                className="coach-node-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  connectLocalNode(localNodeDraft);
+                }}
+              >
+                <input
+                  type="text"
+                  aria-label="Local or Tailnet Tape node URL"
+                  value={localNodeDraft}
+                  onChange={(e) => setLocalNodeDraft(e.target.value)}
+                  placeholder="http://127.0.0.1:8765 or http://gaming-pc:8765"
+                />
+                <button type="submit" className="coach-btn coach-btn-sm coach-btn-accent" disabled={localNodeLoading}>
+                  {localNodeLoading ? 'Connecting…' : localNodeUrl ? 'Refresh' : 'Connect Node'}
+                </button>
+                {localNodeUrl && (
+                  <button
+                    type="button"
+                    className="coach-btn coach-btn-sm"
+                    onClick={() => {
+                      saveLocalNodeUrl('');
+                      setLocalNodeUrl('');
+                      setLocalHealth(null);
+                      setLocalRounds([]);
+                      setLocalNodeError('');
+                    }}
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </form>
+
+              {localNodeError && <div className="coach-alert coach-alert-error">{localNodeError}</div>}
+
+              {sourceMaps.length > 0 && (
+                <div className="coach-node-maps">
+                  <span className="coach-muted">Local 3D maps:</span>
+                  {sourceMaps.map((mapName) => (
+                    <button
+                      key={mapName}
+                      type="button"
+                      className="coach-btn coach-btn-sm"
+                      onClick={() => {
+                        enter3D({
+                          mapMeta: { map_id: mapName, display_name: mapName },
+                          matchId: null,
+                          initialMode: 'round',
+                        });
+                      }}
+                    >
+                      <Compass size={13} />
+                      {mapName}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {sourceRounds.length > 0 ? (
+                <ul className="coach-list">
+                  {sourceRounds.map((r) => {
+                    const score = Array.isArray(r.scoreBefore) ? r.scoreBefore.join(' : ') : '';
+                    return (
+                      <li key={r.id} className="coach-match-card">
+                        <div className="coach-match-main">
+                          <div className="coach-match-head">
+                            <span className="coach-match-title">{r.map || 'Source Map'}</span>
+                            <span className="coach-map-pill">Round {Number(r.round || 0) + 1}</span>
+                            {score && <span className="coach-muted">Score {score}</span>}
+                            {typeof r.kills === 'number' && <span className="coach-muted">{r.kills} kills</span>}
+                          </div>
+                          {r.title && <div className="coach-muted" style={{ marginTop: 4 }}>{r.title}</div>}
+                        </div>
+                        <div className="coach-row-actions">
+                          <button
+                            type="button"
+                            className="coach-btn coach-btn-sm coach-btn-accent"
+                            onClick={() => {
+                              enter3D({
+                                mapMeta: { map_id: r.map || r.id, display_name: r.map || r.id },
+                                matchId: r.id,
+                                initialMode: 'round',
+                              });
+                            }}
+                          >
+                            <Play size={13} />
+                            Full Replay
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="coach-muted">
+                  {localNodeUrl
+                    ? `No ${gameId.toUpperCase()} rounds found in viewer-rounds on ${localNodeUrl}.`
+                    : 'Heavy CS:GO and CS2 BSP maps, rigged GLB skeletons, and radars stream straight from your PC or Tailnet node — zero copyrighted assets on the public VPS.'}
+                </p>
+              )}
+            </section>
+
+            <aside className="coach-card">
+              <h3>Run Your Local / Tailnet Node</h3>
+              <p className="coach-muted">
+                Start the zero-dependency Tape node on the PC that holds your local exported BSP maps, rigged models, and
+                <code>viewer-rounds</code>:
+              </p>
+              <pre className="coach-cli-code">{`# Local machine only:\npython projects/coach-client/tape_local.py\n\n# Serve across Tailnet:\npython projects/coach-client/tape_local.py --host 0.0.0.0 --port 8765`}</pre>
+              <p className="coach-muted" style={{ marginTop: 10 }}>
+                Defaults to <code>%LOCALAPPDATA%\kayo-lab\data</code> (or pass <code>--data-dir</code>). Once running, click{' '}
+                <strong>Connect Node</strong> to stream baked lightmaps, 3D skyboxes, rigged players, and multi-level radars
+                directly into Tape.
+              </p>
+            </aside>
+          </div>
+        )}
+
+        {tab === 'matches' && !isSourceGame && (
           <div className="coach-grid">
             <section className="coach-card">
               <div className="coach-section-head">
@@ -2133,8 +2393,8 @@ function AuthenticatedCoachApp() {
     return (
       <div className="coach-shell">
         <SiteHeader
-          product="Cozy Coach"
-          to="/coach"
+          product="Tape"
+          to="/tape"
           icon={<CoachMascot size={26} tone="light" animated />}
         />
         <main className="coach-container">

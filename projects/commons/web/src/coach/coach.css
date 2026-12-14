@@ -1,4 +1,4 @@
-/* Cozy Coach — Cozy Wabi Paper (aligned to Cozy Commons shared Wabi tokens) */
+/* Tape — Cozy Wabi Paper (aligned to Cozy Commons shared Wabi tokens) */
 
 .coach-shell,
 .coach-cue-page {
@@ -1141,6 +1141,94 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.coach-tabs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.coach-tabs-row .coach-tabs {
+  margin-bottom: 0;
+  flex: 1 1 auto;
+}
+
+.coach-game-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--coach-raised);
+  border: 1px solid var(--coach-line);
+}
+
+.coach-game-pill {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--coach-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.coach-game-pill:hover {
+  color: var(--coach-ink);
+}
+
+.coach-game-pill.is-active {
+  background: var(--coach-walnut);
+  color: #fbf7f0;
+}
+
+.coach-node-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.coach-node-form input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--coach-line);
+  background: var(--coach-paper);
+  color: var(--coach-ink);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.coach-node-maps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.coach-cli-code {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--coach-raised);
+  border: 1px solid var(--coach-line);
+  font-size: 0.78rem;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .coach-legend-dot {

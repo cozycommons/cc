@@ -1,4 +1,4 @@
-import { coachFetch } from "./coachBridge.js";
+import { coachFetch, resolveBridgeAssetUrl } from "./coachBridge.js";
 // CS:GO GOTV / VCT-style observer HUD: live 2D tactical minimap radar with
 // sound rings, "How could I have known?" / "What timing instead?" intel panel,
 // and timeline clue pins.
@@ -186,7 +186,7 @@ export function createObserverHud({
         lastRadarKey = "";
       }
     };
-    entry.img.src = url;
+    entry.img.src = resolveBridgeAssetUrl(url);
     imgCache.set(url, entry);
     return entry;
   }
@@ -762,6 +762,7 @@ export function createObserverHud({
       coachFetch("/api/csgo-radar/" + encodeURIComponent(R.map)).then(r => r.ok ? r.json() : null).then(data => {
         if (round !== R || !data?.levels?.length) return;
         minimap = { ...data, xm: 1 / (0.0254 * data.scale * data.size) };
+        preloadMinimapLevels(minimap);
         lastRadarKey = "";
         syncButtons();
         onInvalidate?.();

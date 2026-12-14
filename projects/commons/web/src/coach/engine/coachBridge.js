@@ -24,13 +24,52 @@ export const VALORANT_MINIMAPS = Object.fromEntries(
 
 const ASSET_CACHE_NAME = 'cozy-coach-assets-v1';
 const REPLAY_CACHE_NAME = 'cozy-coach-replays-v1';
+const LOCAL_NODE_STORAGE_KEY = 'tape-local-node-url';
 const MAX_CACHED_REPLAYS = 8;
+
+const LOCAL_SOURCE_ROUTE_RE =
+  /^\/api\/(?:health|viewer-rounds(?:\/[A-Za-z0-9_-]+)?|(?:csgo-maps|cs2-maps|csgo-places)\/[A-Za-z0-9_-]+|csgo-radar\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)?|csgo-models\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:glb|json))$/;
+
+export function normalizeLocalNodeUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password) return '';
+    if (!/^[a-zA-Z0-9._-]+(?::\d{1,5})?$/.test(parsed.host)) return '';
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return '';
+  }
+}
+
+export function getSavedLocalNodeUrl() {
+  try {
+    return normalizeLocalNodeUrl(localStorage.getItem(LOCAL_NODE_STORAGE_KEY) || '');
+  } catch {
+    return '';
+  }
+}
+
+export function saveLocalNodeUrl(raw) {
+  const normalized = normalizeLocalNodeUrl(raw);
+  try {
+    if (normalized) localStorage.setItem(LOCAL_NODE_STORAGE_KEY, normalized);
+    else localStorage.removeItem(LOCAL_NODE_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors in private mode or test environments.
+  }
+  return normalized;
+}
 
 const bridgeState = {
   getToken: () => '',
   shareToken: null,
   sharedMatch: null,
   gameId: 'valorant',
+  localNodeUrl: '',
   mapsByKey: new Map(),
   replayShaByMatch: new Map(),
   replayCache: new Map(),
@@ -38,6 +77,32 @@ const bridgeState = {
   assetInflight: new Map(),
   cacheClearers: new Set(),
 };
+
+export function resolveBridgeAssetUrl(url) {
+  const raw = String(url || '');
+  if (!raw.startsWith('/api/')) return raw;
+  const origin = bridgeState.localNodeUrl;
+  if (!origin) return raw;
+  const [pathname] = raw.split('?');
+  if (!LOCAL_SOURCE_ROUTE_RE.test(pathname)) return raw;
+  return `${origin}${pathname}`;
+}
+
+export async function fetchLocalNodeHealth(nodeUrl) {
+  const origin = normalizeLocalNodeUrl(nodeUrl);
+  if (!origin) throw new Error('Enter a valid http:// or https:// Tape node address (e.g. http://127.0.0.1:8765).');
+  const res = await fetch(`${origin}/api/health`, { method: 'GET', mode: 'cors' });
+  if (!res.ok) throw new Error(`Local Tape node responded HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function fetchLocalNodeRounds(nodeUrl) {
+  const origin = normalizeLocalNodeUrl(nodeUrl);
+  if (!origin) throw new Error('Enter a valid http:// or https:// Tape node address.');
+  const res = await fetch(`${origin}/api/viewer-rounds`, { method: 'GET', mode: 'cors' });
+  if (!res.ok) throw new Error(`Could not list local rounds (HTTP ${res.status})`);
+  return res.json();
+}
 
 export function registerBridgeCacheClearer(fn) {
   if (typeof fn === 'function') bridgeState.cacheClearers.add(fn);
@@ -48,16 +113,20 @@ export function configureCoachBridge({
   shareToken = null,
   sharedMatch = null,
   gameId = 'valorant',
+  localNodeUrl = null,
   maps = [],
   mapMeta = null,
   matches = [],
 }) {
   const prevShare = bridgeState.shareToken;
+  const prevNode = bridgeState.localNodeUrl;
   bridgeState.getToken = getToken;
   bridgeState.shareToken = shareToken || null;
   bridgeState.sharedMatch = sharedMatch || null;
   bridgeState.gameId = gameId;
-  if (prevShare !== bridgeState.shareToken) {
+  bridgeState.localNodeUrl =
+    localNodeUrl != null ? normalizeLocalNodeUrl(localNodeUrl) : getSavedLocalNodeUrl();
+  if (prevShare !== bridgeState.shareToken || prevNode !== bridgeState.localNodeUrl) {
     bridgeState.replayCache.clear();
     bridgeState.matchCache.clear();
     for (const fn of bridgeState.cacheClearers) fn(null);
@@ -1064,8 +1133,8 @@ async function handleRoundFlashImprove(matchId, roundIdx, body) {
     return jsonResponse({
       alternative: null,
       note: bridgeState.shareToken
-        ? 'Read-only shared replay — sign in to Cozy Coach to run new 3D throw searches.'
-        : 'Sign in to Cozy Coach to run new 3D throw searches.',
+        ? 'Read-only shared replay — sign in to Tape to run new 3D throw searches.'
+        : 'Sign in to Tape to run new 3D throw searches.',
     });
   }
   const { doc, rec } = await getReplayAndMatch(matchId);
@@ -1449,6 +1518,19 @@ export async function coachFetch(input, init = {}) {
   const path = urlObj.pathname;
   const method = String(init?.method || 'GET').toUpperCase();
   const token = bridgeState.getToken();
+
+  // 0. Hybrid Local / Tailnet Node routes for CS:GO & CS2 rounds, BSP maps, rigged GLBs, and radars
+  if (method === 'GET' && LOCAL_SOURCE_ROUTE_RE.test(path)) {
+    const origin = bridgeState.localNodeUrl;
+    if (!origin) {
+      return jsonResponse(
+        { error: 'Connect a Local / Tailnet Tape node to load CS:GO / CS2 rounds and 3D assets.' },
+        503,
+      );
+    }
+    const target = `${origin}${path}`;
+    return fetch(target, { method: 'GET', mode: 'cors', signal: init?.signal });
+  }
 
   // 1. Map assets: /api/maps3d/:name and /api/maps3d/:name/:part (SSD-cached via Cache API)
   const mapPartMatch = path.match(/^\/api\/maps3d\/([^/]+)\/(.+)$/);

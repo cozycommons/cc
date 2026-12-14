@@ -15,7 +15,7 @@ export default function CoachCueOverlay({ token, gameId: propGameId = 'valorant'
   const [error, setError] = useState('');
 
   useEffect(() => {
-    document.title = 'Sticky Cues · Cozy Coach';
+    document.title = 'Sticky Cues · Tape';
   }, []);
 
   useEffect(() => {
@@ -63,8 +63,8 @@ export default function CoachCueOverlay({ token, gameId: propGameId = 'valorant'
   return (
     <div className="coach-cue-page">
       <SiteHeader
-        product="Cozy Coach"
-        to="/coach"
+        product="Tape"
+        to="/tape"
         icon={<CoachMascot size={26} tone="light" animated />}
       />
       <main className="coach-cue-card">
@@ -78,8 +78,8 @@ export default function CoachCueOverlay({ token, gameId: propGameId = 'valorant'
               Keep 1–2 crisp reminders visible on a second monitor while you queue.
             </p>
           </div>
-          <Link to="/coach" className="coach-btn">
-            Back to Coach
+          <Link to="/tape" className="coach-btn">
+            Back to Tape
           </Link>
         </div>
 

@@ -3,9 +3,12 @@ import {
   clearCoachBridgeCache,
   coachFetch,
   configureCoachBridge,
+  normalizeLocalNodeUrl,
   prefetchCoach3DSession,
   registerBridgeCacheClearer,
+  resolveBridgeAssetUrl,
 } from './coachBridge.js';
+import { sourceCamera } from './source-camera.js';
 import { analyze, fights } from './study-analysis.js';
 
 function sampleReplayDoc() {
@@ -606,5 +609,53 @@ describe('coachBridge contracts', () => {
 
     const r0 = await (await coachFetch('/api/replays/match-1/rounds/0?world=1')).json();
     expect(r0.kills.some((k) => k.victim === 'p-foe')).toBe(false);
+  });
+
+  it('normalizes Local/Tailnet node URLs and forwards Source routes safely', async () => {
+    expect(normalizeLocalNodeUrl('127.0.0.1:8765/')).toBe('http://127.0.0.1:8765');
+    expect(normalizeLocalNodeUrl('https://box.tail123.ts.net:8765/foo')).toBe('https://box.tail123.ts.net:8765');
+    expect(normalizeLocalNodeUrl('javascript:alert(1)')).toBe('');
+    expect(normalizeLocalNodeUrl('http://user:pass@127.0.0.1:8765')).toBe('');
+
+    configureCoachBridge({ localNodeUrl: '' });
+    const disconnected = await coachFetch('/api/viewer-rounds');
+    expect(disconnected.status).toBe(503);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      if (String(url) === 'http://127.0.0.1:8765/api/viewer-rounds') {
+        return Promise.resolve(new Response(JSON.stringify({ rounds: [{ id: 'r1', map: 'de_highrise' }] }), { status: 200 }));
+      }
+      if (String(url) === 'http://127.0.0.1:8765/api/csgo-maps/de_highrise') {
+        return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    configureCoachBridge({ localNodeUrl: 'http://127.0.0.1:8765' });
+    expect(resolveBridgeAssetUrl('/api/csgo-radar/de_highrise/upper')).toBe(
+      'http://127.0.0.1:8765/api/csgo-radar/de_highrise/upper',
+    );
+    expect(resolveBridgeAssetUrl('/api/csgo-radar/../../etc/passwd')).toBe('/api/csgo-radar/../../etc/passwd');
+
+    const roundsRes = await coachFetch('/api/viewer-rounds');
+    expect(roundsRes.ok).toBe(true);
+    expect((await roundsRes.json()).rounds[0].id).toBe('r1');
+
+    const mapRes = await coachFetch('/api/csgo-maps/de_highrise');
+    expect(mapRes.ok).toBe(true);
+
+    const badTraversal = await coachFetch('/api/csgo-models/../../secret.json');
+    expect(badTraversal.status).toBe(404);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('parses Source standing camera poses via sourceCamera', () => {
+    const cam = sourceCamera('100,200,0,15,-90,90');
+    expect(cam.eye[0]).toBeCloseTo(2.54, 4);
+    expect(cam.eye[1]).toBeCloseTo(-5.08, 4);
+    expect(cam.eye[2]).toBeCloseTo(64 * 0.0254, 4);
+    expect(cam.angles).toEqual([90, -15]);
+    expect(cam.verticalFov).toBeCloseTo(73.7398, 2);
+    expect(() => sourceCamera('bad')).toThrow();
   });
 });
