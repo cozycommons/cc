@@ -197,3 +197,11 @@ def test_analyze_match_route_persists_fights_and_grades(tmp_path):
     assert ins["before_queue"]["analyzed_matches"] == 3
     assert ins["before_queue"]["playable_replays"] == 1
     assert any(item["id"] == "moving-shots" for item in ins["before_queue"]["focus_items"])
+
+    # MCP agent_tools set_profile + analyze_match works end-to-end
+    from coach import agent_tools
+    prof = agent_tools.set_profile(db, user, handle="Matt#NA1", game_id="valorant")
+    assert prof["handle"] == "Matt#NA1"
+    mcp_res = agent_tools.analyze_match(db, user, match_id="m-study-42", game_id="valorant")
+    assert mcp_res["analysis_status"] == "ready"
+    assert mcp_res["fights_count"] == 2

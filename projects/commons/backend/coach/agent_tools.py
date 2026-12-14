@@ -11,6 +11,8 @@ Verified Commons admins can also publish private per-map packs from
 """
 from __future__ import annotations
 
+import gzip
+import json
 import tarfile
 from typing import Annotated, Any
 
@@ -36,6 +38,7 @@ from .constants import (
 )
 from .replays import CoachReplayStore
 from .store import CoachStore
+from . import study
 
 GameId = Annotated[str, StringConstraints(pattern=GAME_ID_RE.pattern)]
 MapId = Annotated[str, StringConstraints(pattern=MAP_ID_RE.pattern)]
@@ -181,6 +184,42 @@ def pin_replay(client, user, match_id: str, pinned: bool = True, game_id: str = 
         raise ToolError(str(err)) from None
 
 
+def set_profile(
+    client,
+    user,
+    handle: str = "",
+    game_id: str = DEFAULT_GAME,
+):
+    try:
+        return store_for(client).upsert_profile(
+            str(user.id),
+            game_id,
+            handle=handle,
+        )
+    except ValueError as err:
+        raise ToolError(str(err)) from None
+
+
+def analyze_match(client, user, match_id: str, game_id: str = DEFAULT_GAME):
+    uid = str(user.id)
+    try:
+        raw_gz = replays_for(client).download_replay(uid, game_id, match_id)
+        doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+        store = store_for(client)
+        profile = store.get_profile(uid, game_id)
+        result = study.analyze_replay_document(doc, focus_handle=str(profile.get("handle") or ""))
+        return store.save_match_analysis(
+            uid,
+            game_id,
+            match_id,
+            summary=result["summary"],
+            fights=result["fights"],
+            utility_grades=result["utility_grades"],
+        )
+    except (LookupError, ValueError, OSError) as err:
+        raise ToolError(str(err)) from None
+
+
 def get_playbook(client, user, game_id: str = DEFAULT_GAME, map_id: str | None = None):
     try:
         return {"playbooks": store_for(client).list_playbooks(str(user.id), game_id, map_id=map_id)}
@@ -272,6 +311,22 @@ def register_tools(mcp, context):
         return await invoke(EDIT_SCOPE, pin_replay, match_id, pinned, game_id)
 
     @mcp.tool()
+    async def coach_set_profile(
+        handle: Annotated[str, Field(max_length=120)],
+        game_id: GameId = DEFAULT_GAME,
+    ) -> dict:
+        """Set the signed-in user's in-game handle (e.g. 'name#tag') used to focus Fight Study analysis."""
+        return await invoke(EDIT_SCOPE, set_profile, handle, game_id)
+
+    @mcp.tool()
+    async def coach_analyze_match(
+        match_id: MatchId,
+        game_id: GameId = DEFAULT_GAME,
+    ) -> dict:
+        """Run Fight Study and flash-grade analysis on one of the signed-in user's stored replays."""
+        return await invoke(EDIT_SCOPE, analyze_match, match_id, game_id)
+
+    @mcp.tool()
     async def coach_get_playbook(
         game_id: GameId = DEFAULT_GAME,
         map_id: MapId | None = None,
@@ -299,6 +354,8 @@ provider = ToolProvider(
         "coach_begin_replay_upload": "edit",
         "coach_finalize_replay": "edit",
         "coach_pin_replay": "edit",
+        "coach_set_profile": "edit",
+        "coach_analyze_match": "edit",
         "coach_get_playbook": "read",
         "coach_update_cues": "edit",
     },
