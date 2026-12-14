@@ -38,16 +38,74 @@ describe('CoachApp', () => {
     mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
   });
 
-  it('prompts signed-out visitors to sign in', async () => {
+  it('loads Open Book replays & 3D maps for signed-out visitors and opens direct ?study= links without sign-in', async () => {
+    mockRunViewer.mockClear();
     mockGetSession.mockResolvedValue({ data: { session: null } });
-    render(
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/public/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            maps: [
+              {
+                game_id: 'valorant',
+                map_id: 'summit',
+                display_name: 'Summit',
+                version_sha256: 'd'.repeat(64),
+                asset_root: `/coach/public/assets/v/${'d'.repeat(64)}/valorant/summit`,
+              },
+            ],
+            matches: [
+              {
+                match_id: 'm-open-1',
+                map_id: 'summit',
+                agent: 'Phoenix',
+                player_handle: 'bubbal#ooloo',
+                has_replay: true,
+                analysis_status: 'ready',
+                study_summary_json: { kills: 12, deaths: 22, headshot_pct: 20.4, moving_shot_pct: 25.0, fights_count: 34, flashes_thrown: 26 },
+              },
+            ],
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    const { unmount } = render(
       <MemoryRouter initialEntries={['/coach']}>
         <Routes>
           <Route path="/coach/*" element={<CoachApp />} />
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText(/Sign in with Cozy Commons/i)).toBeInTheDocument();
+
+    expect(await screen.findByText('Open Book 3D Replays')).toBeInTheDocument();
+    expect(await screen.findByText('bubbal#ooloo')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Full Replay/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pin' })).not.toBeInTheDocument();
+    unmount();
+
+    // Direct URL copied from address bar opens 3D viewer immediately for anyone without signing in
+    render(
+      <MemoryRouter initialEntries={['/coach?study=m-open-1&mode=round&round=5&t=31.2']}>
+        <Routes>
+          <Route path="/coach/*" element={<CoachApp />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , viewerOpts] = mockRunViewer.mock.calls[0];
+    expect(viewerOpts.query).toContain('replay=m-open-1');
+    expect(viewerOpts.query).toContain('view=round');
+    expect(viewerOpts.query).toContain('round=5');
+    expect(viewerOpts.query).toContain('t=31.2');
   });
 
   it('bootstraps matches, maps, profile, cues, and toggles replay pin for signed-in users', async () => {

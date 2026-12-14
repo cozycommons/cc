@@ -130,6 +130,28 @@ export function simulateSharedFlashThrow(shareToken, payload) {
   });
 }
 
+export function getPublicCoachBootstrap(gameId = 'valorant', player = '') {
+  const params = new URLSearchParams({ game_id: gameId });
+  if (player) params.set('player', player);
+  return publicCoachFetch(`/coach/public/bootstrap?${params.toString()}`);
+}
+
+export function getPublicCoachMatch(matchId, gameId = 'valorant') {
+  return publicCoachFetch(`/coach/public/matches/${encodeURIComponent(matchId)}?game_id=${encodeURIComponent(gameId)}`);
+}
+
+export function getPublicCoachReplay(matchId, gameId = 'valorant') {
+  return publicCoachFetch(`/coach/public/matches/${encodeURIComponent(matchId)}/replay?game_id=${encodeURIComponent(gameId)}`);
+}
+
+export function simulatePublicFlashThrow(payload) {
+  return publicCoachFetch('/coach/public/flash/simulate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function beginReplayUpload(token, { gameId = 'valorant', matchId, expectedSha256, expectedBytes }) {
   return coachFetch(token, '/coach/uploads/begin', {
     method: 'POST',

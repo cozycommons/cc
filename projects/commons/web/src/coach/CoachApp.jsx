@@ -27,18 +27,18 @@ import { lazyWithRecovery } from '../lazyWithRecovery.js';
 import {
   addPracticeRun,
   analyzeCoachMatch,
-  createCoachMatchShare,
   getCoachBootstrap,
   getCoachInsights,
   getCoachProfile,
   getCues,
+  getPublicCoachBootstrap,
+  getPublicCoachMatch,
   getSharedCoachMatch,
   listCoachMaps,
   listCoachMatches,
   listPlaybooks,
   listPracticeRuns,
   pinCoachReplay,
-  revokeCoachMatchShare,
   saveCoachProfile,
   saveCues,
   savePlaybook,
@@ -134,14 +134,23 @@ function matchTakeaway(m) {
 }
 
 function CoachWorkspace({ token, userId }) {
+  const isSignedIn = Boolean(token);
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const gameId = (searchParams.get('game') || 'valorant').toLowerCase();
+  const playerParam = (searchParams.get('player') || '').trim();
+  const isOwnerView = isSignedIn && !playerParam;
   const rawTab = (searchParams.get('tab') || 'matches').toLowerCase();
-  const tab = TAB_ORDER.includes(rawTab) ? rawTab : 'matches';
+  const allowedTabs = isOwnerView ? TAB_ORDER : ['matches', 'maps'];
+  const tab = allowedTabs.includes(rawTab) ? rawTab : 'matches';
 
-  const cachedInit = useMemo(() => readBootstrapCache(userId, gameId), [userId, gameId]);
+  const cachedInit = useMemo(
+    () => (isOwnerView && userId ? readBootstrapCache(userId, gameId) : null),
+    [isOwnerView, userId, gameId],
+  );
   const [profile, setProfile] = useState(() => cachedInit?.profile || null);
+  const [publicProfile, setPublicProfile] = useState(null);
   const [maps, setMaps] = useState(() => cachedInit?.maps || []);
   const [matches, setMatches] = useState(() => cachedInit?.matches || []);
   const [cues, setCues] = useState(() => cachedInit?.cues?.active_cues_json || []);
@@ -177,6 +186,8 @@ function CoachWorkspace({ token, userId }) {
   const [viewerTarget, setViewerTarget] = useState(null);
   const studyParam = searchParams.get('study');
   const modeParam = searchParams.get('mode');
+  const roundParam = searchParams.get('round');
+  const timeParam = searchParams.get('t');
   const throwParam = searchParams.get('throw');
   const prevStudyParamRef = useRef(studyParam);
   const dismissedStudyRef = useRef(null);
@@ -215,6 +226,8 @@ function CoachWorkspace({ token, userId }) {
           next.set('tab', nextTab);
           next.delete('study');
           next.delete('mode');
+          next.delete('round');
+          next.delete('t');
           next.delete('throw');
           return next;
         },
@@ -257,14 +270,20 @@ function CoachWorkspace({ token, userId }) {
       dismissedStudyRef.current = null;
       pushedStudyRef.current = false;
       setViewerTarget(null);
-      loadPlaybooks(gameId);
+      if (tokenRef.current) loadPlaybooks(gameId);
     }
   }, [studyParam, gameId, loadPlaybooks]);
 
-  // Restore 3D viewer from ?study=... on reload, shared link, or browser Forward once maps load
+  // Restore 3D viewer from ?study=... on reload, direct open-book link, or browser Forward once maps load
   useEffect(() => {
-    if (!studyParam || viewerTarget || !maps.length) return;
-    if (dismissedStudyRef.current === studyParam) return;
+    if (!studyParam || viewerTarget || !maps.length) return undefined;
+    if (dismissedStudyRef.current === studyParam) return undefined;
+    const initialRound = roundParam != null && roundParam !== '' && Number.isFinite(Number(roundParam))
+      ? Math.max(0, Number(roundParam))
+      : null;
+    const initialTimeSec = timeParam != null && timeParam !== '' && Number.isFinite(Number(timeParam))
+      ? Math.max(0, Number(timeParam))
+      : null;
     const matched = matches.find((m) => m.match_id === studyParam);
     if (matched) {
       const mapMeta = maps.find((item) => item.map_id === (matched.map_id || '').toLowerCase());
@@ -274,9 +293,11 @@ function CoachWorkspace({ token, userId }) {
           matchId: matched.has_replay ? matched.match_id : null,
           initialClip: null,
           initialMode: modeParam === 'round' || modeParam === 'lab' ? modeParam : 'study',
+          initialRound,
+          initialTimeSec,
         });
       }
-      return;
+      return undefined;
     }
     const mapMeta = maps.find((item) => item.map_id === studyParam.toLowerCase());
     if (mapMeta) {
@@ -287,15 +308,49 @@ function CoachWorkspace({ token, userId }) {
         initialMode: 'lab',
         initialThrowId: throwParam || null,
       });
+      return undefined;
     }
-  }, [studyParam, modeParam, throwParam, viewerTarget, maps, matches]);
+    if (!bootstrapFresh) return undefined;
+    let active = true;
+    getPublicCoachMatch(studyParam, gameId)
+      .then((res) => {
+        if (!active || !res?.match || !res?.map) return;
+        setViewerTarget({
+          mapMeta: res.map,
+          matchId: res.match.match_id,
+          initialClip: null,
+          initialMode: modeParam === 'round' || modeParam === 'lab' ? modeParam : 'study',
+          initialRound,
+          initialTimeSec,
+        });
+      })
+      .catch(() => {
+        if (active) setBootError('Could not find that 3D replay.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [studyParam, modeParam, roundParam, timeParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, gameId]);
 
   const loadBootstrap = useCallback(
     async (activeGame = gameId) => {
-      const hasWarm = Boolean(readBootstrapCache(userId, activeGame));
+      const usePublic = !tokenRef.current || Boolean(playerParam);
+      const hasWarm = Boolean(!usePublic && userId && readBootstrapCache(userId, activeGame));
       if (!hasWarm) setBootLoading(true);
       setBootError('');
       try {
+        if (usePublic) {
+          const pub = await getPublicCoachBootstrap(activeGame, playerParam);
+          if (activeGameRef.current !== activeGame) return;
+          setProfile(null);
+          setPublicProfile(pub.player_profile || (playerParam ? { handle: playerParam } : null));
+          setMaps(pub.maps || []);
+          setMatches(pub.matches || []);
+          setCues([]);
+          setBootstrapFresh(true);
+          return;
+        }
+        setPublicProfile(null);
         let boot = null;
         try {
           const res = await getCoachBootstrap(tokenRef.current, activeGame);
@@ -337,7 +392,7 @@ function CoachWorkspace({ token, userId }) {
         if (activeGameRef.current === activeGame) setBootLoading(false);
       }
     },
-    [gameId, userId],
+    [gameId, userId, playerParam],
   );
 
   const loadInsights = useCallback(
@@ -379,7 +434,7 @@ function CoachWorkspace({ token, userId }) {
     setBootstrapFresh(false);
     setHandleBannerDismissed(false);
     pbDirtyRef.current = false;
-    const cached = readBootstrapCache(userId, gameId);
+    const cached = isOwnerView && userId ? readBootstrapCache(userId, gameId) : null;
     if (cached) {
       setProfile(cached.profile || null);
       setMaps(cached.maps || []);
@@ -388,6 +443,7 @@ function CoachWorkspace({ token, userId }) {
       setBootLoading(false);
     } else {
       setProfile(null);
+      setPublicProfile(null);
       setMaps([]);
       setMatches([]);
       setCues([]);
@@ -401,20 +457,21 @@ function CoachWorkspace({ token, userId }) {
     setPracticeRuns([]);
     setPracticeLoaded(false);
     loadBootstrap(gameId);
-    loadInsights(gameId);
-    // Re-run when game or user changes.
+    if (isOwnerView) loadInsights(gameId);
+    // Re-run when game, user, or public ?player= profile changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameId, userId]);
+  }, [gameId, userId, playerParam]);
 
   // Lazy-load playbooks & practice when those tabs open (and playbooks on 3D Maps for saved-throw counts)
   useEffect(() => {
+    if (!isOwnerView) return;
     if ((tab === 'playbooks' || tab === 'maps') && !playbooksLoaded && !playbooksError) {
       loadPlaybooks(gameId);
     }
     if (tab === 'practice' && !practiceLoaded) {
       loadPractice(gameId);
     }
-  }, [tab, gameId, playbooksLoaded, playbooksError, practiceLoaded, loadPlaybooks, loadPractice]);
+  }, [tab, gameId, isOwnerView, playbooksLoaded, playbooksError, practiceLoaded, loadPlaybooks, loadPractice]);
 
   useEffect(() => {
     if (maps.length && !maps.some((m) => m.map_id === pbMapId)) {
@@ -618,15 +675,13 @@ function CoachWorkspace({ token, userId }) {
   }
 
   async function buildAndCopyShareLink(matchId, { mode = 'study', round = null, t = null, label = '' } = {}) {
-    const res = await createCoachMatchShare(tokenRef.current, matchId, { gameId });
     const params = new URLSearchParams();
+    params.set('study', matchId);
     if (mode === 'study' || mode === 'round') params.set('mode', mode);
     if (round != null && Number.isFinite(Number(round))) params.set('round', String(Math.max(0, Number(round))));
     if (t != null && Number.isFinite(Number(t))) params.set('t', String(Number(Number(t).toFixed(2))));
-    const qs = params.toString();
-    const url = `${window.location.origin}/coach/share/${encodeURIComponent(res.share_token)}${qs ? `?${qs}` : ''}`;
+    const url = `${window.location.origin}/coach?${params.toString()}`;
     const copied = await copyShareUrl(url);
-    setMatches((prev) => prev.map((m) => (m.match_id === matchId ? { ...m, share_enabled: true } : m)));
     setActiveShare({ matchId, label: label || matchId, url });
     return { url, copied };
   }
@@ -637,24 +692,32 @@ function CoachWorkspace({ token, userId }) {
     try {
       const label = `${formatMapTitle(match.map_id)}${match.agent ? ` (${match.agent})` : ''}`;
       const { copied } = await buildAndCopyShareLink(match.match_id, { mode: 'study', label });
-      setNotice(copied ? `Share link copied for ${label}. Anyone with this unlisted link can view the 3D replay.` : `Share link ready for ${label}.`);
+      setNotice(copied ? `Direct link copied for ${label} — anyone can open it in 3D.` : `Direct link ready for ${label}.`);
     } catch (err) {
-      setBootError(err.message || 'Could not create share link');
+      setBootError(err.message || 'Could not copy replay link');
     } finally {
       setSharingMatchId(null);
     }
   }
 
-  async function handleRevokeShare(matchId) {
-    setBootError('');
-    try {
-      await revokeCoachMatchShare(tokenRef.current, matchId, gameId);
-      setMatches((prev) => prev.map((m) => (m.match_id === matchId ? { ...m, share_enabled: false } : m)));
-      setActiveShare((prev) => (prev?.matchId === matchId ? null : prev));
-      setNotice('Share link revoked — previous link no longer works.');
-    } catch (err) {
-      setBootError(err.message || 'Could not revoke share link');
-    }
+  async function handleShareProfile() {
+    const handle = String(playerParam || profile?.handle || '').trim();
+    const params = new URLSearchParams();
+    if (handle) params.set('player', handle);
+    if (gameId !== 'valorant') params.set('game', gameId);
+    const qs = params.toString();
+    const url = `${window.location.origin}/coach${qs ? `?${qs}` : ''}`;
+    const copied = await copyShareUrl(url);
+    setActiveShare({
+      matchId: '__profile__',
+      label: handle ? `${handle}'s profile` : 'Cozy Coach replays',
+      url,
+    });
+    setNotice(
+      copied
+        ? `Profile link copied (${handle || 'Open Book'}) — anyone can browse your matches & 3D replays.`
+        : `Profile link ready (${handle || 'Open Book'}).`,
+    );
   }
 
   function warm3D(mapMeta, matchId = null, replaySha256 = null) {
@@ -686,6 +749,8 @@ function CoachWorkspace({ token, userId }) {
         const next = new URLSearchParams(prev);
         next.set('study', matchId || mapMeta.map_id);
         next.set('mode', initialMode);
+        next.delete('round');
+        next.delete('t');
         if (initialThrowId) next.set('throw', initialThrowId);
         else next.delete('throw');
         return next;
@@ -797,6 +862,8 @@ function CoachWorkspace({ token, userId }) {
             matchId={viewerTarget.matchId}
             initialClip={viewerTarget.initialClip || null}
             initialMode={viewerTarget.initialMode || null}
+            initialRound={viewerTarget.initialRound ?? null}
+            initialTimeSec={viewerTarget.initialTimeSec ?? null}
             initialThrowId={viewerTarget.initialThrowId || null}
             gameId={gameId}
             onShareClip={
@@ -822,6 +889,8 @@ function CoachWorkspace({ token, userId }) {
                     const next = new URLSearchParams(prev);
                     next.delete('study');
                     next.delete('mode');
+                    next.delete('round');
+                    next.delete('t');
                     next.delete('throw');
                     return next;
                   },
@@ -835,15 +904,20 @@ function CoachWorkspace({ token, userId }) {
     );
   }
 
-  const tabsConfig = [
-    { id: 'matches', label: 'Matches', count: matches.length, icon: Play },
-    { id: 'queue', label: 'Before Queue', icon: Flame },
-    { id: 'reels', label: 'Reels', count: insights?.reels?.length || 0, icon: Film },
-    { id: 'trends', label: 'Trends', icon: TrendingUp },
-    { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
-    { id: 'playbooks', label: 'Playbooks', icon: BookOpen },
-    { id: 'practice', label: 'Practice', count: practiceRuns.length, icon: Dumbbell },
-  ];
+  const tabsConfig = isOwnerView
+    ? [
+        { id: 'matches', label: 'Matches', count: matches.length, icon: Play },
+        { id: 'queue', label: 'Before Queue', icon: Flame },
+        { id: 'reels', label: 'Reels', count: insights?.reels?.length || 0, icon: Film },
+        { id: 'trends', label: 'Trends', icon: TrendingUp },
+        { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
+        { id: 'playbooks', label: 'Playbooks', icon: BookOpen },
+        { id: 'practice', label: 'Practice', count: practiceRuns.length, icon: Dumbbell },
+      ]
+    : [
+        { id: 'matches', label: 'Replays', count: matches.length, icon: Play },
+        { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
+      ];
 
   const playbookMapOptions = maps.length
     ? maps.map((m) => m.map_id)
@@ -851,8 +925,9 @@ function CoachWorkspace({ token, userId }) {
       ? ['abyss', 'bind', 'lotus', 'summit']
       : [];
 
+  const signInHref = `/account?next=${encodeURIComponent(location.pathname + location.search)}`;
   const showHandleEditor =
-    editingHandle || (!handleBannerDismissed && bootstrapFresh && profile && !profile.handle);
+    isOwnerView && (editingHandle || (!handleBannerDismissed && bootstrapFresh && profile && !profile.handle));
 
   return (
     <div className="coach-shell" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
@@ -861,31 +936,78 @@ function CoachWorkspace({ token, userId }) {
         to="/coach"
         icon={<CoachMascot size={26} tone="light" animated />}
       >
-        <button
-          type="button"
-          className={`coach-header-handle${bootstrapFresh && profile && !profile.handle ? ' is-missing' : ''}`}
-          aria-expanded={showHandleEditor}
-          title="Set the Riot ID used to track your POV in replays"
-          onClick={() => {
-            if (showHandleEditor && !editingHandle) {
-              handleInputRef.current?.focus();
-              return;
-            }
-            if (!editingHandle) setHandleDraft(profile?.handle || '');
-            setEditingHandle((prev) => !prev);
-          }}
-        >
-          <User size={13} />
-          <span>{profile?.handle || 'Set Riot ID'}</span>
-          <Edit3 size={11} />
-        </button>
-        <Link to={`/coach/cue?game=${encodeURIComponent(gameId)}`} className="coach-btn coach-btn-sm">
-          <StickyNote size={14} />
-          <span>Sticky Note</span>
-        </Link>
+        {isOwnerView ? (
+          <>
+            <button
+              type="button"
+              className={`coach-header-handle${bootstrapFresh && profile && !profile.handle ? ' is-missing' : ''}`}
+              aria-expanded={showHandleEditor}
+              title="Set the Riot ID used to track your POV in replays"
+              onClick={() => {
+                if (showHandleEditor && !editingHandle) {
+                  handleInputRef.current?.focus();
+                  return;
+                }
+                if (!editingHandle) setHandleDraft(profile?.handle || '');
+                setEditingHandle((prev) => !prev);
+              }}
+            >
+              <User size={13} />
+              <span>{profile?.handle || 'Set Riot ID'}</span>
+              <Edit3 size={11} />
+            </button>
+            <button
+              type="button"
+              className="coach-btn coach-btn-sm"
+              title="Copy your public Cozy Coach profile link to share all your matches & 3D replays"
+              onClick={handleShareProfile}
+            >
+              <Share2 size={13} />
+              <span>Share Profile</span>
+            </button>
+            <Link to={`/coach/cue?game=${encodeURIComponent(gameId)}`} className="coach-btn coach-btn-sm">
+              <StickyNote size={14} />
+              <span>Sticky Note</span>
+            </Link>
+          </>
+        ) : (
+          <>
+            {playerParam && isSignedIn && (
+              <Link to="/coach" className="coach-btn coach-btn-sm">
+                My Coach
+              </Link>
+            )}
+            {!isSignedIn && (
+              <Link to={signInHref} className="coach-btn coach-btn-sm coach-btn-accent">
+                Sign in
+              </Link>
+            )}
+          </>
+        )}
       </SiteHeader>
 
       <main className="coach-container">
+        {playerParam && (
+          <section className="coach-handle-banner" aria-label="Shared player profile">
+            <div>
+              <strong>{publicProfile?.handle || playerParam}</strong>
+              <div className="coach-meta">
+                Public {gameId.toUpperCase()} replay library · {matches.length} playable{' '}
+                {matches.length === 1 ? 'match' : 'matches'}
+              </div>
+            </div>
+            <div className="coach-row-actions">
+              <button type="button" className="coach-btn coach-btn-sm" onClick={handleShareProfile}>
+                <Share2 size={13} />
+                Copy Profile Link
+              </button>
+              <Link to="/coach" className="coach-btn coach-btn-sm">
+                All Replays
+              </Link>
+            </div>
+          </section>
+        )}
+
         {showHandleEditor && (
           <section className="coach-handle-banner">
             <div>
@@ -951,11 +1073,11 @@ function CoachWorkspace({ token, userId }) {
         {activeShare && (
           <div className="coach-share-banner" role="status">
             <div className="coach-share-banner-copy">
-              <strong>Unlisted share link · {activeShare.label}</strong>
+              <strong>Direct replay link · {activeShare.label}</strong>
               <input
                 type="text"
                 readOnly
-                aria-label="Unlisted share URL"
+                aria-label="Direct replay URL"
                 value={activeShare.url}
                 onFocus={(e) => e.target.select()}
               />
@@ -966,17 +1088,10 @@ function CoachWorkspace({ token, userId }) {
                 className="coach-btn coach-btn-sm coach-btn-accent"
                 onClick={async () => {
                   const ok = await copyShareUrl(activeShare.url);
-                  if (ok) setNotice(`Copied share link for ${activeShare.label}.`);
+                  if (ok) setNotice(`Copied replay link for ${activeShare.label}.`);
                 }}
               >
                 Copy link
-              </button>
-              <button
-                type="button"
-                className="coach-btn coach-btn-sm"
-                onClick={() => handleRevokeShare(activeShare.matchId)}
-              >
-                Revoke
               </button>
               <button
                 type="button"
@@ -997,7 +1112,7 @@ function CoachWorkspace({ token, userId }) {
                   <Play size={18} />
                   Recent Matches &amp; Replays
                 </h2>
-                {matches.some((m) => m.has_replay && m.analysis_status !== 'ready') && (
+                {isOwnerView && matches.some((m) => m.has_replay && m.analysis_status !== 'ready') && (
                   <button
                     type="button"
                     className="coach-btn coach-btn-sm coach-btn-accent"
@@ -1082,6 +1197,15 @@ function CoachWorkspace({ token, userId }) {
                           <div className="coach-match-head">
                             <span className="coach-match-title">{formatMapTitle(m.map_id)}</span>
                             <span className="coach-map-pill">{m.agent || 'Agent'}</span>
+                            {!isOwnerView && !playerParam && m.player_handle && (
+                              <Link
+                                to={`/coach?player=${encodeURIComponent(m.player_handle)}`}
+                                className="coach-muted"
+                                style={{ textDecoration: 'underline' }}
+                              >
+                                {m.player_handle}
+                              </Link>
+                            )}
                             {m.played_at && <span className="coach-muted">{formatShortDate(m.played_at)}</span>}
                             {!m.has_replay && <span className="coach-muted">Summary only</span>}
                             {isReady && (s.fights_count > 0 || s.flashes_thrown > 0) && (
@@ -1146,24 +1270,26 @@ function CoachWorkspace({ token, userId }) {
                               </button>
                               <button
                                 type="button"
-                                className={`coach-btn coach-btn-sm coach-btn-icon${m.share_enabled ? ' is-shared' : ''}`}
+                                className="coach-btn coach-btn-sm coach-btn-icon"
                                 aria-label="Share replay"
-                                title={m.share_enabled ? 'Copy unlisted share link (sharing enabled)' : 'Create & copy unlisted share link'}
+                                title="Copy direct 3D replay link"
                                 disabled={sharingMatchId === m.match_id}
                                 onClick={() => handleShareMatch(m)}
                               >
                                 <Share2 size={14} />
                               </button>
-                              <button
-                                type="button"
-                                className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
-                                aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
-                                aria-pressed={Boolean(m.replay_pinned)}
-                                title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
-                                onClick={() => handleTogglePin(m)}
-                              >
-                                {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                              </button>
+                              {isOwnerView && (
+                                <button
+                                  type="button"
+                                  className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
+                                  aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
+                                  aria-pressed={Boolean(m.replay_pinned)}
+                                  title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
+                                  onClick={() => handleTogglePin(m)}
+                                >
+                                  {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                                </button>
+                              )}
                             </>
                           )}
                         </div>
@@ -1175,100 +1301,117 @@ function CoachWorkspace({ token, userId }) {
             </section>
 
             <div className="coach-sidebar-stack">
-              <section className="coach-card">
-                <h2>
-                  <Sparkles size={17} />
-                  Active Cues
-                </h2>
-                <div className="coach-cue-chips" style={{ marginBottom: 12 }}>
-                  {cues.map((c, idx) => (
-                    <span key={`${c.text}-${idx}`} className={`coach-chip${c.done ? ' is-done' : ''}`}>
-                      <button
-                        type="button"
-                        className="coach-chip-toggle"
-                        title="Toggle done"
+              {isOwnerView ? (
+                <>
+                  <section className="coach-card">
+                    <h2>
+                      <Sparkles size={17} />
+                      Active Cues
+                    </h2>
+                    <div className="coach-cue-chips" style={{ marginBottom: 12 }}>
+                      {cues.map((c, idx) => (
+                        <span key={`${c.text}-${idx}`} className={`coach-chip${c.done ? ' is-done' : ''}`}>
+                          <button
+                            type="button"
+                            className="coach-chip-toggle"
+                            title="Toggle done"
+                            disabled={!bootstrapFresh}
+                            onClick={() =>
+                              persistCues(cues.map((item, i) => (i === idx ? { ...item, done: !item.done } : item)))
+                            }
+                          >
+                            {c.text}
+                          </button>
+                          <button
+                            type="button"
+                            className="coach-chip-remove"
+                            aria-label={`Remove ${c.text}`}
+                            disabled={!bootstrapFresh}
+                            onClick={() => persistCues(cues.filter((_, i) => i !== idx))}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      {!cues.length && <span className="coach-muted">Add 1–2 pre-round reminders.</span>}
+                    </div>
+                    <form onSubmit={handleAddCue} className="coach-inline-form">
+                      <input
+                        type="text"
+                        value={cueInput}
+                        onChange={(e) => setCueInput(e.target.value)}
+                        placeholder={bootstrapFresh ? 'Quick cue…' : 'Syncing cues…'}
                         disabled={!bootstrapFresh}
-                        onClick={() =>
-                          persistCues(cues.map((item, i) => (i === idx ? { ...item, done: !item.done } : item)))
-                        }
-                      >
-                        {c.text}
-                      </button>
+                        maxLength={100}
+                      />
                       <button
-                        type="button"
-                        className="coach-chip-remove"
-                        aria-label={`Remove ${c.text}`}
-                        disabled={!bootstrapFresh}
-                        onClick={() => persistCues(cues.filter((_, i) => i !== idx))}
+                        type="submit"
+                        className="coach-btn coach-btn-sm"
+                        aria-label="Add cue"
+                        disabled={!bootstrapFresh || !cueInput.trim()}
                       >
-                        ×
+                        <Plus size={15} />
                       </button>
-                    </span>
-                  ))}
-                  {!cues.length && <span className="coach-muted">Add 1–2 pre-round reminders.</span>}
-                </div>
-                <form onSubmit={handleAddCue} className="coach-inline-form">
-                  <input
-                    type="text"
-                    value={cueInput}
-                    onChange={(e) => setCueInput(e.target.value)}
-                    placeholder={bootstrapFresh ? 'Quick cue…' : 'Syncing cues…'}
-                    disabled={!bootstrapFresh}
-                    maxLength={100}
-                  />
-                  <button
-                    type="submit"
-                    className="coach-btn coach-btn-sm"
-                    aria-label="Add cue"
-                    disabled={!bootstrapFresh || !cueInput.trim()}
-                  >
-                    <Plus size={15} />
-                  </button>
-                </form>
-              </section>
+                    </form>
+                  </section>
 
-              <section className="coach-card">
-                <h2>
-                  <Upload size={17} />
-                  Sync Local Demos
-                </h2>
-                <p className="coach-muted" style={{ marginTop: 0 }}>
-                  Latest 15 unpinned + 5 pinned VODs stay playable in 3D; summaries persist permanently.
-                </p>
-                <label
-                  className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDraggingFiles(true);
-                  }}
-                  onDragLeave={() => setDraggingFiles(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDraggingFiles(false);
-                    const dropped = Array.from(e.dataTransfer?.files || []);
-                    processUploadedFiles(dropped);
-                  }}
-                >
-                  <Upload size={22} />
-                  <span>{uploading ? 'Uploading & analyzing…' : 'Drop or pick .json.gz replays'}</span>
-                  <input
-                    type="file"
-                    className="coach-sr-input"
-                    multiple
-                    accept=".gz,.json.gz"
-                    disabled={uploading}
-                    onChange={handleFileUpload}
-                  />
-                </label>
-                <details className="coach-details">
-                  <summary>Local CLI Sync (no stored credentials)</summary>
-                  <pre className="coach-code">
+                  <section className="coach-card">
+                    <h2>
+                      <Upload size={17} />
+                      Sync Local Demos
+                    </h2>
+                    <p className="coach-muted" style={{ marginTop: 0 }}>
+                      Latest 15 unpinned + 5 pinned VODs stay playable in 3D; summaries persist permanently.
+                    </p>
+                    <label
+                      className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDraggingFiles(true);
+                      }}
+                      onDragLeave={() => setDraggingFiles(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDraggingFiles(false);
+                        const dropped = Array.from(e.dataTransfer?.files || []);
+                        processUploadedFiles(dropped);
+                      }}
+                    >
+                      <Upload size={22} />
+                      <span>{uploading ? 'Uploading & analyzing…' : 'Drop or pick .json.gz replays'}</span>
+                      <input
+                        type="file"
+                        className="coach-sr-input"
+                        multiple
+                        accept=".gz,.json.gz"
+                        disabled={uploading}
+                        onChange={handleFileUpload}
+                      />
+                    </label>
+                    <details className="coach-details">
+                      <summary>Local CLI Sync (no stored credentials)</summary>
+                      <pre className="coach-code">
 {`python projects/coach-client/client.py list
 # Upload pre-parsed .json.gz via Cozy Commons MCP:
 # coach_begin_replay_upload -> client.py upload -> coach_finalize_replay`}
-                  </pre>
-                </details>
-              </section>
+                      </pre>
+                    </details>
+                  </section>
+                </>
+              ) : (
+                <section className="coach-card">
+                  <h2>
+                    <BookOpen size={17} />
+                    Open Book 3D Replays
+                  </h2>
+                  <p className="coach-muted" style={{ marginTop: 0 }}>
+                    Every replay and 3D map here is open to explore — jump straight into Fight Study, Full Replay, or Flash Lab without signing in.
+                  </p>
+                  <Link to={signInHref} className="coach-btn coach-btn-sm coach-btn-accent">
+                    Sign in to upload &amp; save playbooks
+                  </Link>
+                </section>
+              )}
             </div>
           </div>
         )}
@@ -1846,37 +1989,50 @@ function AuthenticatedCoachApp() {
     );
   }
 
-  if (!session?.access_token) {
-    const signInHref = `/account?next=${encodeURIComponent(location.pathname + location.search)}`;
-    return (
-      <div className="coach-shell">
-        <SiteHeader
-          product="Cozy Coach"
-          to="/coach"
-          icon={<CoachMascot size={26} tone="light" animated />}
-        />
-        <main className="coach-container">
-          <div className="coach-card coach-signin-card">
-            <div className="coach-brand-icon-wrap">
-              <CoachMascot size={46} tone="light" animated />
-            </div>
-            <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Cozy Coach</h1>
-            <p className="coach-muted" style={{ margin: 0 }}>
-              Sign in to access your 3D replays, Fight Study, Flash Lab, and personal playbooks.
-            </p>
-            <Link to={signInHref} className="coach-btn coach-btn-accent">
-              Sign in with Cozy Commons
-            </Link>
-          </div>
-        </main>
-      </div>
-    );
-  }
+  const signInHref = `/account?next=${encodeURIComponent(location.pathname + location.search)}`;
 
   return (
     <Routes>
-      <Route path="cue" element={<CoachCueOverlay key={activeUserId} token={session.access_token} />} />
-      <Route path="*" element={<CoachWorkspace key={activeUserId} userId={activeUserId} token={session.access_token} />} />
+      <Route
+        path="cue"
+        element={
+          session?.access_token ? (
+            <CoachCueOverlay key={activeUserId} token={session.access_token} />
+          ) : (
+            <div className="coach-shell">
+              <SiteHeader
+                product="Cozy Coach"
+                to="/coach"
+                icon={<CoachMascot size={26} tone="light" animated />}
+              />
+              <main className="coach-container">
+                <div className="coach-card coach-signin-card">
+                  <div className="coach-brand-icon-wrap">
+                    <CoachMascot size={46} tone="light" animated />
+                  </div>
+                  <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Cozy Coach Sticky Note</h1>
+                  <p className="coach-muted" style={{ margin: 0 }}>
+                    Sign in to sync your personal pre-round cues.
+                  </p>
+                  <Link to={signInHref} className="coach-btn coach-btn-accent">
+                    Sign in with Cozy Commons
+                  </Link>
+                </div>
+              </main>
+            </div>
+          )
+        }
+      />
+      <Route
+        path="*"
+        element={
+          <CoachWorkspace
+            key={activeUserId || 'public'}
+            userId={activeUserId}
+            token={session?.access_token || ''}
+          />
+        }
+      />
     </Routes>
   );
 }

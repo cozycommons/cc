@@ -139,7 +139,10 @@ export function createObserverHud({
   function cacheMinimapImage(url) {
     if (!url || imgCache.has(url)) return imgCache.get(url) || null;
     const entry = { img: new Image(), ready: false };
-    entry.img.crossOrigin = "anonymous";
+    // Never set crossOrigin="anonymous": media.valorant-api.com omits Vary: Origin and
+    // Access-Control-Allow-Origin on non-CORS <img> fetches, so Chrome's disk cache fails CORS
+    // image loads. Radar only calls drawImage() and never reads canvas pixels.
+    entry.img.referrerPolicy = "no-referrer";
     entry.img.onload = () => {
       entry.ready = true;
       if (imgUrl === url) {

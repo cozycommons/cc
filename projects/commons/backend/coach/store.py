@@ -313,8 +313,18 @@ class CoachStore:
         owner_uid = str(matched["user_id"])
         game_id = str(matched.get("game_id") or DEFAULT_GAME)
         sanitized = _sanitize_match_row(matched, include_owner=False)
+        return owner_uid, self._hydrate_public_match(owner_uid, game_id, match_id, sanitized, include_details)
+
+    def _hydrate_public_match(
+        self,
+        owner_uid: str,
+        game_id: str,
+        match_id: str,
+        sanitized: dict[str, Any],
+        include_details: bool,
+    ) -> dict[str, Any]:
         if not include_details:
-            return owner_uid, sanitized
+            return sanitized
 
         def _get_fights():
             return (
@@ -348,7 +358,130 @@ class CoachStore:
             fights = f_fut.result()
             grades = g_fut.result()
 
-        return owner_uid, {**sanitized, "fights": fights, "utility_grades": grades}
+        return {**sanitized, "fights": fights, "utility_grades": grades}
+
+    def list_public_matches(
+        self,
+        game_id: str = DEFAULT_GAME,
+        *,
+        limit: int = 30,
+        player_handle: str | None = None,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+        """List recent playable replays across Cozy Coach for open-book browsing (optionally filtered by player handle)."""
+        game_id = validate_game_id(game_id)
+        limit = max(1, min(100, int(limit)))
+        clean_handle = str(player_handle or "").strip()
+        filter_uids: set[str] | None = None
+        matched_profile: dict[str, Any] | None = None
+
+        if clean_handle:
+            target_lower = clean_handle.lower()
+            prof_rows = (
+                self.supabase.table("coach_profiles")
+                .select("user_id,handle,region,primary_role,primary_agents")
+                .eq("game_id", game_id)
+                .execute()
+                .data
+                or []
+            )
+            filter_uids = set()
+            for p in prof_rows:
+                h = str(p.get("handle") or "").strip()
+                if h and h.lower() == target_lower:
+                    uid = str(p.get("user_id") or "")
+                    if uid:
+                        filter_uids.add(uid)
+                        if matched_profile is None:
+                            matched_profile = {
+                                "handle": h,
+                                "region": str(p.get("region") or ""),
+                                "primary_role": str(p.get("primary_role") or ""),
+                                "primary_agents": list(p.get("primary_agents") or []),
+                            }
+            if not filter_uids:
+                return [], None
+
+        query = (
+            self.supabase.table("coach_matches")
+            .select(
+                "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
+                "replay_sha256,analysis_status,study_summary_json,updated_at"
+            )
+            .eq("game_id", game_id)
+            .eq("has_replay", True)
+        )
+        if filter_uids is not None:
+            query = query.in_("user_id", sorted(filter_uids))
+        rows = (
+            query.order("played_at", desc=True, nullsfirst=False)
+            .order("updated_at", desc=True)
+            .limit(limit)
+            .execute()
+            .data
+            or []
+        )
+        owner_ids = sorted({str(r.get("user_id") or "") for r in rows if r.get("user_id")})
+        handles_by_uid: dict[str, str] = {}
+        if owner_ids:
+            try:
+                prof_rows = (
+                    self.supabase.table("coach_profiles")
+                    .select("user_id,handle")
+                    .eq("game_id", game_id)
+                    .in_("user_id", owner_ids)
+                    .execute()
+                    .data
+                    or []
+                )
+                for p in prof_rows:
+                    uid = str(p.get("user_id") or "")
+                    h = str(p.get("handle") or "").strip()
+                    if uid and h:
+                        handles_by_uid[uid] = h
+            except Exception:
+                # Profiles lookup is optional metadata; never break public listing.
+                handles_by_uid = {}
+
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            sanitized = _sanitize_match_row(r, include_owner=False)
+            handle = handles_by_uid.get(str(r.get("user_id") or ""))
+            if handle:
+                sanitized["player_handle"] = handle
+            out.append(sanitized)
+        return out, matched_profile
+
+    def resolve_public_match(
+        self,
+        game_id: str,
+        match_id: str,
+        *,
+        include_details: bool = True,
+    ) -> tuple[str, dict[str, Any]] | None:
+        """Resolve any playable match directly by match_id for open-book viewing."""
+        game_id = validate_game_id(game_id)
+        match_id = validate_match_id(match_id)
+        rows = (
+            self.supabase.table("coach_matches")
+            .select(
+                "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
+                "replay_sha256,analysis_status,study_summary_json,updated_at"
+            )
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .eq("has_replay", True)
+            .order("updated_at", desc=True)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        owner_uid = str(row["user_id"])
+        sanitized = _sanitize_match_row(row, include_owner=False)
+        return owner_uid, self._hydrate_public_match(owner_uid, game_id, match_id, sanitized, include_details)
 
     def save_match_analysis(
         self,

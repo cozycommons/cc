@@ -229,7 +229,7 @@ export function runViewer(game, opening = null, options = {}) {
     const flat = flatView();
     sun.intensity = flat ? 1.2 : full.sun;
     sun.color.set(flat ? 0xffffff : (full.sunColor ?? 0xffffff));
-    sun.shadow.intensity = flat ? 0 : 1;
+    sun.shadow.intensity = flat ? 0 : 0.65;
     sky.intensity = flat ? 3.8 : full.sky;
     sky.color.set(flat ? 0xdfe6ff : (full.skyColor ?? 0xdfe6ff));
     sky.groundColor.set(flat ? 0x8a9099 : (full.groundColor ?? 0x30343c));
@@ -2128,6 +2128,9 @@ export function runViewer(game, opening = null, options = {}) {
     // Diffed seek bar, clock and event feed updates.
     if (!playing || Math.abs(T - lastSeekVal) >= 0.05 || Number.isNaN(lastSeekVal)) {
       elSeek.value = T;
+      const span = Math.max(0.01, (R.end ?? 1) - (R.start ?? 0));
+      const pct = Math.max(0, Math.min(100, ((T - (R.start ?? 0)) / span) * 100));
+      elSeek.style.setProperty("--seek-pct", `${pct.toFixed(2)}%`);
       lastSeekVal = T;
     }
     const clockStr = clock(T);
@@ -3745,7 +3748,7 @@ export function runViewer(game, opening = null, options = {}) {
       $("moment-nav").hidden = false;
       renderMomentStrip();
     }
-    $("mode").hidden = !moments.length;
+    $("mode").hidden = !moments.length || (!active && typeof options.onOpenStudy === "function");
     $("mode").textContent = active ? "Full round" : "Key moments";
     controls.enabled = flashInspectMode || !active;
     playing = false; hasFollowPos = false;

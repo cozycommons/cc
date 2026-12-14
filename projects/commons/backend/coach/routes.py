@@ -521,6 +521,167 @@ async def simulate_shared_flash_throw(
         _SHARED_SIM_SEMAPHORE.release()
 
 
+def _public_map_descriptor(map_meta: dict[str, Any], game_id: str) -> dict[str, Any]:
+    version_sha = str(map_meta["version_sha256"])
+    map_id = str(map_meta["map_id"])
+    return {
+        **map_meta,
+        "asset_root": f"/coach/public/assets/v/{version_sha}/{game_id}/{map_id}",
+    }
+
+
+@router.get("/public/bootstrap")
+async def coach_public_bootstrap(
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    player: str | None = Query(None, max_length=80),
+    limit: int = Query(30, ge=1, le=60),
+):
+    """Open-book public bootstrap: active 3D maps + recent playable replays (optionally scoped to one player handle)."""
+    try:
+        norm_game = validate_game_id(game_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+
+    store = _store(request)
+    assets = _assets(request)
+
+    def _load():
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_maps = pool.submit(assets.list_maps, game_id=norm_game, active_only=True)
+            f_matches = pool.submit(store.list_public_matches, norm_game, limit=limit, player_handle=player)
+            raw_maps = f_maps.result()
+            public_matches, player_profile = f_matches.result()
+            return {
+                "game_id": norm_game,
+                "player_profile": player_profile,
+                "maps": [_public_map_descriptor(m, norm_game) for m in raw_maps],
+                "matches": public_matches,
+            }
+
+    return await run_in_threadpool(_load)
+
+
+@router.get("/public/matches/{match_id}")
+def get_public_match(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+):
+    """Open-book read-only match details, fight clips, utility grades, and map descriptor."""
+    try:
+        norm_game = validate_game_id(game_id)
+        resolved = _store(request).resolve_public_match(norm_game, match_id, include_details=True)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if resolved is None:
+        raise HTTPException(404, "Replay not found")
+    _owner_uid, match = resolved
+    map_id = str(match.get("map_id") or "").strip().lower()
+    maps = _assets(request).list_maps(game_id=norm_game, active_only=True)
+    map_meta = next((m for m in maps if str(m.get("map_id") or "").lower() == map_id), None)
+    return {
+        "game_id": norm_game,
+        "match": match,
+        "map": _public_map_descriptor(map_meta, norm_game) if map_meta else None,
+    }
+
+
+@router.get("/public/matches/{match_id}/replay")
+def get_public_match_replay(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+):
+    """Stream the gzipped parsed replay JSON for any playable open-book match."""
+    try:
+        norm_game = validate_game_id(game_id)
+        resolved = _store(request).resolve_public_match(norm_game, match_id, include_details=False)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if resolved is None:
+        raise HTTPException(404, "Replay not found")
+    owner_uid, match = resolved
+    try:
+        raw_gz = _replays(request).download_replay(owner_uid, norm_game, str(match["match_id"]))
+    except (ValueError, LookupError):
+        raise HTTPException(404, "Replay not available") from None
+    return Response(
+        content=raw_gz,
+        media_type="application/json",
+        headers={
+            "Content-Encoding": "gzip",
+            "Cache-Control": "public, max-age=300",
+        },
+    )
+
+
+@router.get("/public/assets/v/{version_sha256}/{game_id}/{map_id}/{filename}")
+def get_public_map_asset(
+    version_sha256: str,
+    game_id: str,
+    map_id: str,
+    filename: str,
+    request: Request,
+):
+    """Stream one verified versioned 3D map asset file publicly with immutable CDN caching."""
+    try:
+        path, content_type, content_encoding = _assets(request).resolve_map_file(
+            game_id,
+            map_id,
+            version_sha256,
+            filename,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map asset package is temporarily unavailable") from None
+
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+    if content_encoding:
+        headers["Content-Encoding"] = content_encoding
+    return FileResponse(path, media_type=content_type, headers=headers)
+
+
+@router.post("/public/flash/simulate")
+async def simulate_public_flash_throw(
+    payload: FlashSimulateRequest,
+    request: Request,
+):
+    """Allow bounded public read-only Flash Lab simulation on any active 3D map."""
+    assets_store = _assets(request)
+    if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
+        raise HTTPException(429, "Flash simulator is busy; please retry in a moment")
+
+    def _run():
+        return flash_service.simulate_throw(
+            assets_store,
+            game_id=payload.game_id,
+            map_id=payload.map_id,
+            origin_cm=payload.origin_cm,
+            yaw_deg=payload.yaw_deg,
+            pitch_deg=payload.pitch_deg,
+            kind=payload.kind,
+            version_sha256=payload.version_sha256,
+            enemies=payload.enemies,
+            mates=payload.mates,
+            smokes=payload.smokes,
+        )
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    finally:
+        _SHARED_SIM_SEMAPHORE.release()
+
+
 @router.post("/matches/{match_id}/analyze")
 async def analyze_match_endpoint(
     match_id: str,

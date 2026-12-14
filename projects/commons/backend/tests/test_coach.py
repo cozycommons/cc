@@ -525,6 +525,41 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     # Tampered token returns 404
     assert anon.get("/coach/shared/share-m1.tampered_secret_value_here").status_code == 404
 
+    # Open-book public routes work without any auth or share token, while never leaking owner secrets
+    r_pub_boot = anon.get("/coach/public/bootstrap?game_id=valorant")
+    assert r_pub_boot.status_code == 200
+    assert str(user.id) not in r_pub_boot.text
+    assert "share_secret" not in r_pub_boot.text
+    pub_boot = r_pub_boot.json()
+    assert len(pub_boot["maps"]) == 1
+    assert pub_boot["maps"][0]["asset_root"] == f"/coach/public/assets/v/{bind_sha}/valorant/bind"
+    pub_m1 = next(m for m in pub_boot["matches"] if m["match_id"] == "share-m1")
+    assert pub_m1["player_handle"] == "Matt#NA1"
+    assert "user_id" not in pub_m1 and "replay_object_key" not in pub_m1
+
+    # Player-scoped public profile lookup (case-insensitive)
+    r_prof_boot = anon.get("/coach/public/bootstrap?game_id=valorant&player=matt%23na1")
+    assert r_prof_boot.status_code == 200
+    assert str(user.id) not in r_prof_boot.text
+    prof_boot = r_prof_boot.json()
+    assert prof_boot["player_profile"]["handle"] == "Matt#NA1"
+    assert [m["match_id"] for m in prof_boot["matches"]] == ["share-m1"]
+    r_prof_miss = anon.get("/coach/public/bootstrap?game_id=valorant&player=nobody%23000")
+    assert r_prof_miss.status_code == 200 and r_prof_miss.json()["matches"] == []
+
+    r_pub_match = anon.get("/coach/public/matches/share-m1?game_id=valorant")
+    assert r_pub_match.status_code == 200
+    assert str(user.id) not in r_pub_match.text
+    assert r_pub_match.json()["match"]["match_id"] == "share-m1"
+    assert r_pub_match.json()["map"]["asset_root"] == f"/coach/public/assets/v/{bind_sha}/valorant/bind"
+
+    r_pub_rep = anon.get("/coach/public/matches/share-m1/replay?game_id=valorant")
+    assert r_pub_rep.status_code == 200 and r_pub_rep.json()["map"] == "Bind"
+
+    r_pub_asset = anon.get(f"/coach/public/assets/v/{bind_sha}/valorant/bind/Bind.tex.bin")
+    assert r_pub_asset.status_code == 200 and r_pub_asset.content == b"TEX0\x00\x01\x02\x03"
+    assert "public" in r_pub_asset.headers.get("cache-control", "")
+
     # Owner revokes -> previous share link immediately stops working, and re-uploading does not resurrect it
     app.dependency_overrides[current_user] = lambda: user
     began2 = client.post(
