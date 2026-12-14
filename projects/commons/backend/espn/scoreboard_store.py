@@ -31,10 +31,28 @@ identically.
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timedelta, timezone
 
 TABLE = "espn_scoreboard_payloads"
+
+# The environment variable that enables the relay: the relay route
+# (espn/routes.py) refuses pushes with a 503 while it is unset, so a
+# backend missing it silently stops receiving payloads. The slate
+# layer reads this through ``relay_configured`` so a missing-payload
+# error can name the disabled relay as its cause instead of only
+# reporting that no payload is stored (the Dec 11-12, 2026 drift:
+# the token requirement shipped before the variable was set, and
+# the failure surfaced a day later as a generic "slate
+# unavailable").
+RELAY_TOKEN_ENV = "ESPN_SCOREBOARD_RELAY_TOKEN"
+
+
+def relay_configured() -> bool:
+    """True when this backend accepts relay pushes (token is set)."""
+    return bool(os.getenv(RELAY_TOKEN_ENV, ""))
+
 
 # A day key (YYYYMMDD) or a month key (YYYYMM) — the two `dates`
 # forms ESPN's scoreboard accepts for a bounded fetch.
@@ -168,6 +186,25 @@ def get_scoreboard_payload(supabase, request_key) -> dict | None:
     return rows[0] if rows else None
 
 
+def latest_scoreboard_payload(supabase) -> dict | None:
+    """The most recently fetched stored row, or None.
+
+    Answers "is the relay alive, and when did it last push?" for
+    the slate layer's error messages. Only the key and timestamps
+    are selected — the payload itself is the bulk of the row and
+    nothing here needs it. None means the relay has never pushed.
+    """
+    res = (
+        supabase.table(TABLE)
+        .select("request_key, fetched_at, received_at")
+        .order("fetched_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    return rows[0] if rows else None
+
+
 class SupabaseScoreboardStore:
     """The ScoreboardClient store protocol over Supabase.
 
@@ -175,6 +212,8 @@ class SupabaseScoreboardStore:
     with ``fetched_at`` an aware datetime, or None when no row is
     stored. Storage errors propagate to the client, which treats
     them as "stored slate unavailable" and falls back.
+    ``latest_fetched_at()`` is the optional diagnostic half of the
+    protocol (see its docstring).
     """
 
     def __init__(self, supabase):
@@ -189,3 +228,17 @@ class SupabaseScoreboardStore:
         if fetched_at is None or not isinstance(payload, dict):
             return None
         return payload, fetched_at
+
+    def latest_fetched_at(self):
+        """The newest stored payload's fetch instant, or None.
+
+        None means the relay has never pushed a payload. The slate
+        layer uses this only to name the cause in a missing-payload
+        error, so it is an optional part of the store protocol:
+        ``ScoreboardClient`` duck-types it and stays silent about
+        the last push when a store does not provide it.
+        """
+        row = latest_scoreboard_payload(self._supabase)
+        if row is None:
+            return None
+        return _parse_ts(row.get("fetched_at"))

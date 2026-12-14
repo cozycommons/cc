@@ -17,6 +17,8 @@ class _Query:
         self._table = table
         self._row = None
         self._eq = None
+        self._order = None
+        self._limit = None
 
     def upsert(self, row, on_conflict=None):
         assert on_conflict == "request_key"
@@ -31,12 +33,27 @@ class _Query:
         self._eq = (col, val)
         return self
 
-    def limit(self, _n):
+    def order(self, col, desc=False):
+        self._order = (col, desc)
+        return self
+
+    def limit(self, n):
+        self._limit = n
         return self
 
     def execute(self):
         if self._row is not None:
             return SimpleNamespace(data=[dict(self._row)])
+        if self._order is not None:
+            col, desc = self._order
+            rows = sorted(
+                self._db[self._table].values(),
+                key=lambda r: r.get(col) or "",
+                reverse=desc,
+            )
+            if self._limit is not None:
+                rows = rows[: self._limit]
+            return SimpleNamespace(data=[dict(r) for r in rows])
         col, val = self._eq
         row = self._db[self._table].get(val) if col == "request_key" else None
         return SimpleNamespace(data=[dict(row)] if row else [])
@@ -166,6 +183,50 @@ def test_slim_keeps_events_that_only_carry_a_season_type():
                            "season": {"type": 1}}]}
     slim = scoreboard_store.slim_scoreboard_payload(payload)
     assert parse_espn_scoreboard(slim) == parse_espn_scoreboard(payload)
+
+
+def test_latest_scoreboard_payload_returns_the_newest_row():
+    supabase = FakeSupabase()
+    scoreboard_store.record_scoreboard_payload(
+        supabase, "20261205", {"events": []}, "2026-12-05T08:00:00Z"
+    )
+    scoreboard_store.record_scoreboard_payload(
+        supabase, "202612", {"events": []}, "2026-12-05T14:00:00Z"
+    )
+    scoreboard_store.record_scoreboard_payload(
+        supabase, "20261204", {"events": []}, "2026-12-04T14:00:00Z"
+    )
+    row = scoreboard_store.latest_scoreboard_payload(supabase)
+    assert row["request_key"] == "202612"
+    assert row["fetched_at"] == "2026-12-05T14:00:00+00:00"
+
+
+def test_latest_scoreboard_payload_none_when_never_pushed():
+    assert scoreboard_store.latest_scoreboard_payload(FakeSupabase()) is None
+
+
+def test_store_latest_fetched_at():
+    supabase = FakeSupabase()
+    store = SupabaseScoreboardStore(supabase)
+    assert store.latest_fetched_at() is None  # the relay never pushed
+    scoreboard_store.record_scoreboard_payload(
+        supabase, "20261205", {"events": []}, "2026-12-05T08:00:00Z"
+    )
+    scoreboard_store.record_scoreboard_payload(
+        supabase, "202612", {"events": []}, "2026-12-05T14:00:00Z"
+    )
+    assert store.latest_fetched_at() == datetime(
+        2026, 12, 5, 14, 0, tzinfo=timezone.utc
+    )
+
+
+def test_relay_configured_reflects_the_token_env(monkeypatch):
+    monkeypatch.delenv(scoreboard_store.RELAY_TOKEN_ENV, raising=False)
+    assert scoreboard_store.relay_configured() is False
+    monkeypatch.setenv(scoreboard_store.RELAY_TOKEN_ENV, "relay-secret")
+    assert scoreboard_store.relay_configured() is True
+    monkeypatch.setenv(scoreboard_store.RELAY_TOKEN_ENV, "")
+    assert scoreboard_store.relay_configured() is False
 
 
 def test_record_rejects_a_bad_fetched_at():

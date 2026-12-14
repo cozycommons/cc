@@ -349,6 +349,7 @@ def get_waivers(client, swid, scoreboard=None, run_anchor=None) -> dict:
         # reality and falls back identically): derive today's period
         # from the pro-games block's period->date map.
         today = datetime.now(lineup._ET).date()
+        scoreboard_error = None  # set when the scoreboard branch fails
         if isinstance(payload.get("proGamesByScoringPeriod"), dict):
             current = lineup.resolve_scoring_period(
                 payload, date=today.isoformat()
@@ -376,8 +377,9 @@ def get_waivers(client, swid, scoreboard=None, run_anchor=None) -> dict:
                     season_start = scoreboard.first_regular_season_date(
                         start, end
                     )
-                except EspnError:
+                except EspnError as e:
                     season_start = None
+                    scoreboard_error = e
             if season_start is not None:
                 derived = first + (today - season_start).days
                 if derived >= first:
@@ -415,6 +417,15 @@ def get_waivers(client, swid, scoreboard=None, run_anchor=None) -> dict:
                         "(America/New_York)"
                     )
         if current is None:
+            if scoreboard_error is not None:
+                # Name the cause, not just the symptom: the period
+                # is underivable because the scoreboard — the last
+                # source before the run anchor, which was also
+                # absent — could not be read.
+                raise ValueError(
+                    "league payload has no current scoring period "
+                    f"(public scoreboard unavailable: {scoreboard_error})"
+                )
             raise ValueError("league payload has no current scoring period")
     last15_start = max(first, current - (LAST15_PERIODS - 1))
     last7_start = max(first, current - (LAST7_PERIODS - 1))
