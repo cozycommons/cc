@@ -17,33 +17,38 @@ const ENGINE_MARKUP = `
   </div>
 </dialog>
 <header>
-  <button type="button" id="coach-back-btn">← Cozy Coach</button>
+  <button type="button" id="coach-back-btn" class="coach-studio-back">← Cozy Coach</button>
   <h1 id="title">3D round</h1>
   <button type="button" id="browse-rounds" hidden>Rounds</button>
   <select id="round" aria-label="Round"></select>
   <label class="muted" id="naming-wrap" hidden><input type="checkbox" id="naming"> Name places</label>
-  <button type="button" id="study-link">Fight study</button>
-  <button type="button" id="coach-share-btn" hidden>Share</button>
+  <div class="coach-mode-seg" id="coach-mode-seg" role="group" aria-label="Viewer mode">
+    <button type="button" id="study-link">Fight Study</button>
+    <button type="button" class="is-active" aria-pressed="true" disabled>Full Replay</button>
+  </div>
   <button id="round-eyes" hidden>Your eyes</button>
   <button id="round-pov" hidden>Killer's eyes</button>
-  <details class="hdr-more" id="tools-menu"><summary>Tools ▾</summary><div class="hdr-pop">
-    <div class="hdr-tools-grid">
-      <button id="btn-punch" class="obs-btn" aria-pressed="true" hidden>Aim punch</button>
-      <button id="btn-xray" class="obs-btn" aria-pressed="true" hidden title="Toggle X-ray outlines (X)">X-ray</button>
-      <button id="btn-radar" class="obs-btn" aria-pressed="false" hidden title="Toggle tactical radar (M)">Radar</button>
-      <button id="btn-pip" class="obs-btn" aria-pressed="false" hidden title="Toggle enemy picture-in-picture (P)">Enemy PiP</button>
-      <button id="btn-intel" class="obs-btn" aria-pressed="false" hidden title="Toggle fight intel (I)">Intel</button>
-      <button id="btn-quiz" class="obs-btn" aria-pressed="false" hidden title="Pause 2 s before a fight and read the clues first (Q)">Quiz me</button>
-      <button id="btn-flash-lab" class="obs-btn" aria-pressed="false" hidden title="Grade your flashes and test 3D bounce trajectories (F)">Flash Lab</button>
-      <button id="btn-audio" class="obs-btn" aria-pressed="false" hidden title="Toggle stereo footsteps, shots, and hit cues (A)">Sound</button>
-    </div>
-    <div class="hdr-sep"></div>
-    <label class="muted">Follow <select id="follow"></select></label>
-    <label class="muted"><input type="checkbox" id="names" checked> Names</label>
-    <label class="muted"><input type="checkbox" id="calls" checked> Callouts</label>
-    <a id="flat" class="muted" href="#" hidden>2D map</a>
-  </div></details>
-  <button id="mode" hidden>Full round</button>
+  <div class="coach-hdr-right">
+    <button type="button" id="coach-share-btn" hidden>Share</button>
+    <details class="hdr-more" id="tools-menu"><summary>Tools ▾</summary><div class="hdr-pop">
+      <div class="hdr-tools-grid">
+        <button id="btn-punch" class="obs-btn" aria-pressed="true" hidden>Aim punch</button>
+        <button id="btn-xray" class="obs-btn" aria-pressed="true" hidden title="Toggle X-ray outlines (X)">X-ray</button>
+        <button id="btn-radar" class="obs-btn" aria-pressed="false" hidden title="Toggle tactical radar (M)">Radar</button>
+        <button id="btn-pip" class="obs-btn" aria-pressed="false" hidden title="Toggle enemy picture-in-picture (P)">Enemy PiP</button>
+        <button id="btn-intel" class="obs-btn" aria-pressed="false" hidden title="Toggle fight intel (I)">Intel</button>
+        <button id="btn-quiz" class="obs-btn" aria-pressed="false" hidden title="Pause 2 s before a fight and read the clues first (Q)">Quiz me</button>
+        <button id="btn-flash-lab" class="obs-btn" aria-pressed="false" hidden title="Grade your flashes and test 3D bounce trajectories (F)">Flash Lab</button>
+        <button id="btn-audio" class="obs-btn" aria-pressed="false" hidden title="Toggle stereo footsteps, shots, and hit cues (A)">Sound</button>
+      </div>
+      <div class="hdr-sep"></div>
+      <label class="muted">Follow <select id="follow"></select></label>
+      <label class="muted"><input type="checkbox" id="names" checked> Names</label>
+      <label class="muted"><input type="checkbox" id="calls" checked> Callouts</label>
+      <a id="flat" class="muted" href="#" hidden>2D map</a>
+    </div></details>
+    <button id="mode" hidden>Full round</button>
+  </div>
 </header>
 <dialog id="round-picker" aria-label="Local demos and rounds">
   <form method="dialog"><strong>Rounds</strong><button>Close</button></form>
@@ -298,6 +303,8 @@ export default function CoachViewer3D({
     const backBtn = rootEl.querySelector('#coach-back-btn');
     if (backBtn) backBtn.onclick = () => onBackRef.current?.();
 
+    const modeSeg = rootEl.querySelector('#coach-mode-seg');
+    if (modeSeg) modeSeg.hidden = !matchId;
     const studyBtn = rootEl.querySelector('#study-link');
     if (studyBtn) {
       studyBtn.hidden = !matchId;

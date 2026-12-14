@@ -8,7 +8,15 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
   let mapDetails = Promise.resolve();
   let mapMinimap = null;
 
-  function createSkyDome() {
+  const MAP_SKIES = {
+    abyss: { top: 0x1e2c44, mid: 0x3b4f6e, horizon: 0x74859c, ground: 0x262e3a, sun: 0xfff0d8, skyCol: 0xbfd4f5, groundCol: 0x5c687a, fog: 0x4b5c74, sunI: 2.0, skyI: 1.95 },
+    bind: { top: 0x3f78b8, mid: 0x99bcd9, horizon: 0xebd7b8, ground: 0x6b5c4d, sun: 0xfff0cf, skyCol: 0xd9e8ff, groundCol: 0x6e6255, fog: 0xc2b8a8, sunI: 2.35, skyI: 1.75 },
+    lotus: { top: 0x366996, mid: 0x8cb3c4, horizon: 0xe6d4bc, ground: 0x525d58, sun: 0xfff1d4, skyCol: 0xd2e5f5, groundCol: 0x5d675f, fog: 0xb2bdb8, sunI: 2.2, skyI: 1.85 },
+    summit: { top: 0x2f68b0, mid: 0x7faed6, horizon: 0xd9e4ee, ground: 0x4c5866, sun: 0xfff6e5, skyCol: 0xd2e4ff, groundCol: 0x5c6776, fog: 0xa6b9cc, sunI: 2.25, skyI: 1.85 },
+    corrode: { top: 0x385e82, mid: 0x82a3b8, horizon: 0xd6d4ca, ground: 0x4b535c, sun: 0xfff2dc, skyCol: 0xcfe0f0, groundCol: 0x5c636d, fog: 0x9faab5, sunI: 2.15, skyI: 1.85 },
+  };
+
+  function createSkyDome(preset) {
     const skyEye = new THREE.Vector3();
     const geo = new THREE.SphereGeometry(900, 24, 16);
     const mat = new THREE.ShaderMaterial({
@@ -17,10 +25,10 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
       depthTest: false,
       fog: false,
       uniforms: {
-        uTop: { value: new THREE.Color(0x3a73b8) },
-        uMid: { value: new THREE.Color(0x88b3d6) },
-        uHorizon: { value: new THREE.Color(0xdcd3c6) },
-        uGround: { value: new THREE.Color(0x525d6c) },
+        uTop: { value: new THREE.Color(preset?.top ?? 0x3a73b8) },
+        uMid: { value: new THREE.Color(preset?.mid ?? 0x88b3d6) },
+        uHorizon: { value: new THREE.Color(preset?.horizon ?? 0xdcd3c6) },
+        uGround: { value: new THREE.Color(preset?.ground ?? 0x525d6c) },
       },
       vertexShader: `
         varying vec3 vDir;
@@ -196,24 +204,29 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     const lo = W(play[0], play[1], play[2]), hi = W(play[3], play[4], play[5]);
     const playBox = new THREE.Box3().setFromPoints([lo, hi]);
     const centre = lo.clone().add(hi).multiplyScalar(0.5), reach = lo.distanceTo(hi) / 2;
+    const preset = MAP_SKIES[String(name || "").trim().toLowerCase()] || null;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    const skyDome = createSkyDome();
+    renderer.toneMappingExposure = 1.12;
+    const skyDome = createSkyDome(preset);
     mapGroup.add(skyDome);
+    // Soft indoor fill light prevents shadowed rooms & corridors (especially Abyss) from crushing to pitch black.
+    const indoorFill = new THREE.AmbientLight(0xdce6f2, 0.42);
+    mapGroup.add(indoorFill);
     Object.assign(full, {
-      sun: 2.35,
-      sky: 1.25,
-      back: 0x9fb4c8,
-      sunColor: 0xfff3dc,
-      skyColor: 0xc9deff,
-      groundColor: 0x3e4856,
-      fog: new THREE.FogExp2(0x9fb4c8, 0.0045),
+      sun: preset?.sunI ?? 2.25,
+      sky: preset?.skyI ?? 1.85,
+      back: preset?.fog ?? 0x9fb4c8,
+      sunColor: preset?.sun ?? 0xfff3dc,
+      skyColor: preset?.skyCol ?? 0xc9deff,
+      groundColor: preset?.groundCol ?? 0x5a6575,
+      fog: new THREE.FogExp2(preset?.fog ?? 0x9fb4c8, 0.0036),
       skyDome,
     });
     light();
     sun.target.position.copy(centre);
     sun.position.copy(centre).add(new THREE.Vector3(0.45, 1, 0.3).normalize().multiplyScalar(reach * 1.5));
     sun.castShadow = true;
+    sun.shadow.intensity = 0.65;
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: reach * 4 });
     sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);

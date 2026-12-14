@@ -31,12 +31,15 @@ export function createStudy(api) {
   (hostEl || document.body).append(main);
   main.innerHTML = `
     <div class="fs-top">
-      <button type="button" id="fs-exit" aria-label="Back to Cozy Coach">${icon("back")}</button>
+      <button type="button" id="fs-exit" class="coach-studio-back" aria-label="Back to Cozy Coach">← Cozy Coach</button>
       <strong id="fs-map"></strong>
       <select id="fs-round" aria-label="Round"></select>
       <button id="fs-clips" aria-expanded="false">Clips</button><div class="fs-fights">${button("back","Previous fight")}<select id="fs-fight" aria-label="Fight"></select>${button("forward","Next fight")}</div>
-      <button type="button" id="fs-share" hidden>Share clip</button>
-      <button type="button" id="fs-full">Full tools ↗</button>
+      <div class="coach-mode-seg" role="group" aria-label="Viewer mode">
+        <button type="button" class="is-active" aria-pressed="true" disabled>Fight Study</button>
+        <button type="button" id="fs-full">Full Replay</button>
+      </div>
+      <button type="button" id="fs-share" hidden>Share</button>
     </div>
     <div id="fs-modes">${["Watch","Aim","Movement","Utility","Opponent"].map(m=>'<button data-mode="'+m.toLowerCase()+'">'+m+'</button>').join("")}</div>
     <div id="fs-unavailable" role="status" hidden></div>

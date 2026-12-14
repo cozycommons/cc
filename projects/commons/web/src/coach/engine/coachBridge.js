@@ -2,12 +2,15 @@ import { getUrl } from '../../api';
 import {
   getCoachMatch,
   getCoachMatchReplay,
+  getPublicCoachMatch,
+  getPublicCoachReplay,
   getSharedCoachMatch,
   getSharedCoachReplay,
   improveFlashThrow,
   listPlaybooks,
   savePlaybook,
   simulateFlashThrow,
+  simulatePublicFlashThrow,
   simulateSharedFlashThrow,
 } from '../coachApi';
 import { VALORANT_MAPS, normalizeMapKey } from '../coachMaps';
@@ -135,11 +138,17 @@ function safeMapAssetUrl(meta, suffix) {
   const root = String(meta?.asset_root || '');
   const displayName = String(meta?.display_name || '');
   const isAuthedRoot = root.startsWith('/coach/assets/v/');
+  const isPublicRoot = root.startsWith('/coach/public/assets/v/');
   const isSharedRoot = SHARED_ASSET_ROOT_RE.test(root);
-  if ((!isAuthedRoot && !isSharedRoot) || root.includes('..') || !displayName || displayName.includes('/')) {
+  if ((!isAuthedRoot && !isPublicRoot && !isSharedRoot) || root.includes('..') || !displayName || displayName.includes('/')) {
     return null;
   }
   return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}`;
+}
+
+function assetNeedsAuth(meta) {
+  const root = String(meta?.asset_root || '');
+  return root.startsWith('/coach/assets/v/');
 }
 
 function mapAssetCacheKey(meta, assetUrl, suffix) {
@@ -217,7 +226,17 @@ async function fetchReplayCached(token, matchId, gameId, shareToken = null) {
     }
   }
 
-  const doc = await getCoachMatchReplay(token, matchId, gameId);
+  let doc;
+  if (token) {
+    try {
+      doc = await getCoachMatchReplay(token, matchId, gameId);
+    } catch {
+      // Allow signed-in friends to open any public match URL seamlessly.
+      doc = await getPublicCoachReplay(matchId, gameId);
+    }
+  } else {
+    doc = await getPublicCoachReplay(matchId, gameId);
+  }
   if (cache && cacheKey && doc && typeof doc === 'object') {
     try {
       await cache.put(cacheKey, jsonResponse(doc));
@@ -251,7 +270,11 @@ async function getReplayAndMatch(matchId) {
       ? (bridgeState.sharedMatch
           ? Promise.resolve(bridgeState.sharedMatch)
           : getSharedCoachMatch(shareToken).then((d) => d?.match || null))
-      : getCoachMatch(token, matchId, gameId);
+      : token
+        ? getCoachMatch(token, matchId, gameId).catch(() =>
+            getPublicCoachMatch(matchId, gameId).then((d) => d?.match || null),
+          )
+        : getPublicCoachMatch(matchId, gameId).then((d) => d?.match || null);
     bridgeState.matchCache.set(
       cacheId,
       matchPromise.catch(() => {
@@ -271,8 +294,7 @@ async function getReplayAndMatch(matchId) {
  * Parallel prefetch triggered on click/hover before the 3D canvas mounts, so replay JSON,
  * match record, and the first map geometry chunks stream simultaneously off disk or network.
  */
-export function prefetchCoach3DSession({ token, gameId = 'valorant', maps = [], mapMeta = null, matchId = null, replaySha256 = null }) {
-  if (!token) return;
+export function prefetchCoach3DSession({ token = '', gameId = 'valorant', maps = [], mapMeta = null, matchId = null, replaySha256 = null }) {
   configureCoachBridge({
     getToken: () => token,
     gameId,
@@ -284,9 +306,10 @@ export function prefetchCoach3DSession({ token, gameId = 'valorant', maps = [], 
     getReplayAndMatch(matchId).catch(() => {});
   }
   if (mapMeta) {
+    const assetToken = assetNeedsAuth(mapMeta) ? token : '';
     for (const suffix of ['json', 'scene.json.gz', 'scene0.bin.gz']) {
       const url = safeMapAssetUrl(mapMeta, suffix);
-      if (url) fetchMapAssetCached(url, token, undefined, mapAssetCacheKey(mapMeta, url, suffix)).catch(() => {});
+      if (url) fetchMapAssetCached(url, assetToken, undefined, mapAssetCacheKey(mapMeta, url, suffix)).catch(() => {});
     }
   }
 }
@@ -941,10 +964,13 @@ function formatAlternative(alt, throwT) {
 }
 
 async function handleRoundFlashImprove(matchId, roundIdx, body) {
-  if (bridgeState.shareToken) {
+  const token = bridgeState.getToken();
+  if (bridgeState.shareToken || !token) {
     return jsonResponse({
       alternative: null,
-      note: 'Read-only shared replay — sign in to Cozy Coach to run new 3D throw searches.',
+      note: bridgeState.shareToken
+        ? 'Read-only shared replay — sign in to Cozy Coach to run new 3D throw searches.'
+        : 'Sign in to Cozy Coach to run new 3D throw searches.',
     });
   }
   const { doc, rec } = await getReplayAndMatch(matchId);
@@ -954,7 +980,7 @@ async function handleRoundFlashImprove(matchId, roundIdx, body) {
   if (!mapKey || !gradeId) {
     return jsonResponse({ error: 'Missing map or flash grade id' }, 400);
   }
-  const res = await improveFlashThrow(bridgeState.getToken(), {
+  const res = await improveFlashThrow(token, {
     game_id: bridgeState.gameId,
     map_id: mapKey,
     match_id: matchId,
@@ -1087,9 +1113,12 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     mates,
     smokes,
   };
+  const token = bridgeState.getToken();
   const sim = bridgeState.shareToken
     ? await simulateSharedFlashThrow(bridgeState.shareToken, simPayload)
-    : await simulateFlashThrow(bridgeState.getToken(), simPayload);
+    : token
+      ? await simulateFlashThrow(token, simPayload)
+      : await simulatePublicFlashThrow(simPayload);
 
   const pop = sim.pop ? [flash.t + sim.pop[0], sim.pop[1], sim.pop[2], sim.pop[3]] : null;
   const path = (sim.path || []).map((pt) => [flash.t + pt[0], pt[1], pt[2], pt[3]]);
@@ -1152,9 +1181,12 @@ async function handleFlashLabSimulate(body) {
     pitch_deg: Math.max(-89, Math.min(89, Number(body?.pitch ?? body?.pitch_deg ?? 0))),
     kind,
   };
+  const token = bridgeState.getToken();
   const sim = bridgeState.shareToken
     ? await simulateSharedFlashThrow(bridgeState.shareToken, simPayload)
-    : await simulateFlashThrow(bridgeState.getToken(), simPayload);
+    : token
+      ? await simulateFlashThrow(token, simPayload)
+      : await simulatePublicFlashThrow(simPayload);
   return jsonResponse({
     ...sim,
     label: sim.label || (kind === 'underhand' ? 'KAY/O Right-click' : 'KAY/O Left-click'),
@@ -1192,14 +1224,17 @@ function normalizeSavedThrow(raw) {
 }
 
 async function handleFlashLabSaved(method, urlObj, body) {
-  if (bridgeState.shareToken) {
+  const token = bridgeState.getToken();
+  if (bridgeState.shareToken || !token) {
     if (method === 'GET') {
       const mapKey = String(urlObj.searchParams.get('map') || '').trim().toLowerCase();
       return jsonResponse({ map: mapKey, items: [] });
     }
-    return jsonResponse({ error: 'Read-only shared replay cannot save or delete throws.' }, 403);
+    return jsonResponse(
+      { error: bridgeState.shareToken ? 'Read-only shared replay cannot save or delete throws.' : 'Sign in to save throws to your Playbook.' },
+      403,
+    );
   }
-  const token = bridgeState.getToken();
   const gameId = bridgeState.gameId;
   const mapKey = String(urlObj.searchParams.get('map') || body?.map || '').trim().toLowerCase();
 
@@ -1329,7 +1364,8 @@ export async function coachFetch(input, init = {}) {
     if (!suffix) return jsonResponse({ error: 'Unsupported map asset part' }, 404);
     const assetUrl = safeMapAssetUrl(meta, suffix);
     if (!assetUrl) return jsonResponse({ error: 'Invalid map asset path' }, 404);
-    return fetchMapAssetCached(assetUrl, bridgeState.shareToken ? '' : token, init?.signal, mapAssetCacheKey(meta, assetUrl, suffix));
+    const assetToken = assetNeedsAuth(meta) && !bridgeState.shareToken ? token : '';
+    return fetchMapAssetCached(assetUrl, assetToken, init?.signal, mapAssetCacheKey(meta, assetUrl, suffix));
   }
 
   const mapMetaMatch = path.match(/^\/api\/maps3d\/([^/]+)$/);
@@ -1342,7 +1378,8 @@ export async function coachFetch(input, init = {}) {
     try {
       const jsonUrl = safeMapAssetUrl(meta, 'json');
       if (jsonUrl) {
-        const r = await fetchMapAssetCached(jsonUrl, bridgeState.shareToken ? '' : token, init?.signal, mapAssetCacheKey(meta, jsonUrl, 'json'));
+        const assetToken = assetNeedsAuth(meta) && !bridgeState.shareToken ? token : '';
+        const r = await fetchMapAssetCached(jsonUrl, assetToken, init?.signal, mapAssetCacheKey(meta, jsonUrl, 'json'));
         if (r.ok) mapJson = await r.json();
       }
     } catch {
