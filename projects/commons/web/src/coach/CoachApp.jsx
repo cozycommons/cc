@@ -151,6 +151,7 @@ function CoachWorkspace({ token, userId }) {
   );
   const [profile, setProfile] = useState(() => cachedInit?.profile || null);
   const [publicProfile, setPublicProfile] = useState(null);
+  const [publicPeople, setPublicPeople] = useState([]);
   const [maps, setMaps] = useState(() => cachedInit?.maps || []);
   const [matches, setMatches] = useState(() => cachedInit?.matches || []);
   const [cues, setCues] = useState(() => cachedInit?.cues?.active_cues_json || []);
@@ -172,10 +173,11 @@ function CoachWorkspace({ token, userId }) {
   const [activeShare, setActiveShare] = useState(null); // { matchId, label, url }
   const [sharingMatchId, setSharingMatchId] = useState(null);
 
-  // Profile inline edit
+  // Profile & multi-account inline manager
   const [editingHandle, setEditingHandle] = useState(false);
   const [handleBannerDismissed, setHandleBannerDismissed] = useState(false);
   const [handleDraft, setHandleDraft] = useState('');
+  const [accountLabelDraft, setAccountLabelDraft] = useState('');
   const [savingHandle, setSavingHandle] = useState(false);
   const handleInputRef = useRef(null);
 
@@ -343,7 +345,8 @@ function CoachWorkspace({ token, userId }) {
           const pub = await getPublicCoachBootstrap(activeGame, playerParam);
           if (activeGameRef.current !== activeGame) return;
           setProfile(null);
-          setPublicProfile(pub.player_profile || (playerParam ? { handle: playerParam } : null));
+          setPublicProfile(pub.player_profile || (playerParam ? { display_name: playerParam, handle: playerParam, accounts: [] } : null));
+          setPublicPeople(Array.isArray(pub.people) ? pub.people : []);
           setMaps(pub.maps || []);
           setMatches(pub.matches || []);
           setCues([]);
@@ -351,6 +354,7 @@ function CoachWorkspace({ token, userId }) {
           return;
         }
         setPublicProfile(null);
+        setPublicPeople([]);
         let boot = null;
         try {
           const res = await getCoachBootstrap(tokenRef.current, activeGame);
@@ -562,28 +566,83 @@ function CoachWorkspace({ token, userId }) {
     }
   }
 
-  async function handleSaveHandle(e) {
-    e.preventDefault();
+  const linkedAccounts = useMemo(() => {
+    if (Array.isArray(profile?.accounts) && profile.accounts.length) return profile.accounts;
+    if (profile?.handle) return [{ handle: profile.handle, label: 'Main' }];
+    return [];
+  }, [profile]);
+
+  async function persistAccounts(nextAccounts, noticeMsg) {
     setSavingHandle(true);
     setBootError('');
     try {
       const updated = await saveCoachProfile(tokenRef.current, {
         gameId,
-        handle: handleDraft.trim(),
+        handle: nextAccounts[0]?.handle || '',
+        accounts: nextAccounts,
         region: profile?.region || '',
         primaryRole: profile?.primary_role || '',
         primaryAgents: profile?.primary_agents || [],
         cueSettings: profile?.cue_settings || {},
       });
       setProfile(updated);
-      setEditingHandle(false);
+      const cached = readBootstrapCache(userId, gameId);
+      if (cached) writeBootstrapCache(userId, gameId, { ...cached, profile: updated });
       if (!updated.handle) setHandleBannerDismissed(true);
-      setNotice(`Studying as ${updated.handle || 'auto-detect'} — re-analyze matches if your handle changed.`);
+      setNotice(noticeMsg || `Linked ${updated.accounts?.length || 0} ${gameId.toUpperCase()} account(s).`);
+      return updated;
     } catch (err) {
-      setBootError(err.message || 'Could not save handle');
+      setBootError(err.message || 'Could not update game accounts');
+      return null;
     } finally {
       setSavingHandle(false);
     }
+  }
+
+  async function handleSaveHandle(e) {
+    e.preventDefault();
+    const raw = handleDraft.trim();
+    if (!raw) {
+      if (!linkedAccounts.length) {
+        setEditingHandle(false);
+        setHandleBannerDismissed(true);
+        return;
+      }
+      setEditingHandle(false);
+      return;
+    }
+    const lbl = accountLabelDraft.trim() || (linkedAccounts.length === 0 ? 'Main' : 'Alt');
+    const existsIdx = linkedAccounts.findIndex((a) => a.handle.toLowerCase() === raw.toLowerCase());
+    const nextAccounts =
+      existsIdx >= 0
+        ? linkedAccounts.map((a, i) => (i === existsIdx ? { handle: raw, label: lbl || a.label } : a))
+        : [...linkedAccounts, { handle: raw, label: lbl }];
+    const saved = await persistAccounts(
+      nextAccounts,
+      `Linked ${raw} — replays from any of your ${nextAccounts.length} account${nextAccounts.length === 1 ? '' : 's'} will lock onto your POV.`,
+    );
+    if (saved) {
+      setHandleDraft('');
+      setAccountLabelDraft('');
+      if (linkedAccounts.length === 0) setEditingHandle(false);
+    }
+  }
+
+  async function handleRemoveAccount(handleToRemove) {
+    const nextAccounts = linkedAccounts.filter((a) => a.handle.toLowerCase() !== handleToRemove.toLowerCase());
+    await persistAccounts(
+      nextAccounts,
+      nextAccounts.length
+        ? `Removed ${handleToRemove}. Active primary: ${nextAccounts[0].handle}.`
+        : 'Removed game account.',
+    );
+  }
+
+  async function handlePromoteAccount(handleToPromote) {
+    const target = linkedAccounts.find((a) => a.handle.toLowerCase() === handleToPromote.toLowerCase());
+    if (!target) return;
+    const rest = linkedAccounts.filter((a) => a.handle.toLowerCase() !== handleToPromote.toLowerCase());
+    await persistAccounts([target, ...rest], `${target.handle} is now your primary ${gameId.toUpperCase()} account.`);
   }
 
   async function persistCues(nextCues) {
@@ -701,22 +760,24 @@ function CoachWorkspace({ token, userId }) {
   }
 
   async function handleShareProfile() {
-    const handle = String(playerParam || profile?.handle || '').trim();
+    const personKey = String(
+      playerParam || profile?.display_name || publicProfile?.display_name || profile?.handle || '',
+    ).trim();
     const params = new URLSearchParams();
-    if (handle) params.set('player', handle);
+    if (personKey) params.set('player', personKey);
     if (gameId !== 'valorant') params.set('game', gameId);
     const qs = params.toString();
     const url = `${window.location.origin}/coach${qs ? `?${qs}` : ''}`;
     const copied = await copyShareUrl(url);
     setActiveShare({
       matchId: '__profile__',
-      label: handle ? `${handle}'s profile` : 'Cozy Coach replays',
+      label: personKey ? `${personKey}'s Cozy Coach profile` : 'Cozy Coach replays',
       url,
     });
     setNotice(
       copied
-        ? `Profile link copied (${handle || 'Open Book'}) — anyone can browse your matches & 3D replays.`
-        : `Profile link ready (${handle || 'Open Book'}).`,
+        ? `Profile link copied (${personKey || 'Open Book'}) — anyone can browse all your accounts & 3D replays.`
+        : `Profile link ready (${personKey || 'Open Book'}).`,
     );
   }
 
@@ -940,20 +1001,27 @@ function CoachWorkspace({ token, userId }) {
           <>
             <button
               type="button"
-              className={`coach-header-handle${bootstrapFresh && profile && !profile.handle ? ' is-missing' : ''}`}
+              className={`coach-header-handle${bootstrapFresh && profile && !linkedAccounts.length ? ' is-missing' : ''}`}
               aria-expanded={showHandleEditor}
-              title="Set the Riot ID used to track your POV in replays"
+              title="Manage your linked game accounts for this Cozy Commons profile"
               onClick={() => {
                 if (showHandleEditor && !editingHandle) {
                   handleInputRef.current?.focus();
                   return;
                 }
-                if (!editingHandle) setHandleDraft(profile?.handle || '');
+                if (!editingHandle) {
+                  setHandleDraft('');
+                  setAccountLabelDraft('');
+                }
                 setEditingHandle((prev) => !prev);
               }}
             >
               <User size={13} />
-              <span>{profile?.handle || 'Set Riot ID'}</span>
+              <span>
+                {linkedAccounts.length
+                  ? `${linkedAccounts[0].handle}${linkedAccounts.length > 1 ? ` +${linkedAccounts.length - 1}` : ''}`
+                  : 'Set Riot ID'}
+              </span>
               <Edit3 size={11} />
             </button>
             <button
@@ -988,12 +1056,31 @@ function CoachWorkspace({ token, userId }) {
 
       <main className="coach-container">
         {playerParam && (
-          <section className="coach-handle-banner" aria-label="Shared player profile">
-            <div>
-              <strong>{publicProfile?.handle || playerParam}</strong>
-              <div className="coach-meta">
-                Public {gameId.toUpperCase()} replay library · {matches.length} playable{' '}
-                {matches.length === 1 ? 'match' : 'matches'}
+          <section className="coach-handle-banner coach-person-banner" aria-label="Shared player profile">
+            <div className="coach-person-banner-main">
+              <div className="coach-person-avatar is-lg" aria-hidden="true">
+                {publicProfile?.avatar_url ? (
+                  <img src={publicProfile.avatar_url} alt="" />
+                ) : (
+                  (publicProfile?.display_name || playerParam).slice(0, 1).toUpperCase()
+                )}
+              </div>
+              <div>
+                <strong>{publicProfile?.display_name || playerParam}</strong>
+                <div className="coach-meta">
+                  Cozy Commons · {gameId.toUpperCase()} · {matches.length} playable{' '}
+                  {matches.length === 1 ? 'match' : 'matches'}
+                </div>
+                {Array.isArray(publicProfile?.accounts) && publicProfile.accounts.length > 0 && (
+                  <div className="coach-accounts-list" style={{ marginTop: 6 }}>
+                    {publicProfile.accounts.map((acc) => (
+                      <span key={acc.handle} className="coach-account-pill">
+                        {acc.handle}
+                        {acc.label ? <small>{acc.label}</small> : null}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
             <div className="coach-row-actions">
@@ -1002,21 +1089,87 @@ function CoachWorkspace({ token, userId }) {
                 Copy Profile Link
               </button>
               <Link to="/coach" className="coach-btn coach-btn-sm">
-                All Replays
+                All Players
               </Link>
             </div>
           </section>
         )}
 
+        {!isOwnerView && !playerParam && publicPeople.length > 0 && (
+          <section className="coach-people-strip" aria-label="Cozy Commons players">
+            <span className="coach-people-label">Players</span>
+            <div className="coach-people-list">
+              {publicPeople.map((person) => {
+                const target = person.display_name || person.handle;
+                const acctCount = Array.isArray(person.accounts) ? person.accounts.length : 0;
+                return (
+                  <Link
+                    key={target}
+                    to={`/coach?player=${encodeURIComponent(target)}`}
+                    className="coach-person-pill"
+                  >
+                    <span className="coach-person-avatar" aria-hidden="true">
+                      {person.avatar_url ? (
+                        <img src={person.avatar_url} alt="" />
+                      ) : (
+                        target.slice(0, 1).toUpperCase()
+                      )}
+                    </span>
+                    <span className="coach-person-pill-text">
+                      <strong>{person.display_name}</strong>
+                      <small>
+                        {person.handle || `${person.matches_count} replays`}
+                        {acctCount > 1 ? ` +${acctCount - 1}` : ''}
+                      </small>
+                    </span>
+                    <span className="coach-tab-badge">{person.matches_count}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {showHandleEditor && (
-          <section className="coach-handle-banner">
-            <div>
+          <section className="coach-handle-banner coach-accounts-drawer">
+            <div style={{ flex: '1 1 260px' }}>
               <strong>
-                {profile?.handle
-                  ? `Update your ${gameId.toUpperCase()} handle`
-                  : `Set your ${gameId.toUpperCase()} handle`}
+                {profile?.display_name ? `${profile.display_name}'s ` : ''}
+                {gameId.toUpperCase()} accounts
               </strong>
-              <div className="coach-meta">Used to lock Fight Study &amp; flash grades onto your POV.</div>
+              <div className="coach-meta">
+                Link your main and any alt accounts — replays from any linked Riot ID automatically lock onto your POV.
+              </div>
+              {linkedAccounts.length > 0 && (
+                <div className="coach-accounts-list" style={{ marginTop: 8 }}>
+                  {linkedAccounts.map((acc, idx) => (
+                    <span key={acc.handle} className={`coach-account-pill${idx === 0 ? ' is-primary' : ''}`}>
+                      <span>{acc.handle}</span>
+                      {acc.label ? <small>{acc.label}</small> : null}
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          className="coach-account-action"
+                          title={`Set ${acc.handle} as primary`}
+                          disabled={savingHandle}
+                          onClick={() => handlePromoteAccount(acc.handle)}
+                        >
+                          Primary
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="coach-account-remove"
+                        aria-label={`Remove account ${acc.handle}`}
+                        disabled={savingHandle}
+                        onClick={() => handleRemoveAccount(acc.handle)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
             <form onSubmit={handleSaveHandle} className="coach-profile-form">
               <input
@@ -1025,17 +1178,26 @@ function CoachWorkspace({ token, userId }) {
                 aria-label="Player handle"
                 value={handleDraft}
                 onChange={(e) => setHandleDraft(e.target.value)}
-                placeholder="Riot ID (e.g. bubbal#ooloo)"
+                placeholder={linkedAccounts.length ? 'Add alt Riot ID (e.g. smurf#NA1)' : 'Riot ID (e.g. bubbal#ooloo)'}
                 maxLength={80}
                 autoFocus={editingHandle}
               />
+              <input
+                type="text"
+                aria-label="Account label"
+                value={accountLabelDraft}
+                onChange={(e) => setAccountLabelDraft(e.target.value)}
+                placeholder={linkedAccounts.length ? 'Label (Alt)' : 'Label (Main)'}
+                maxLength={24}
+                style={{ width: 112 }}
+              />
               <button type="submit" className="coach-btn coach-btn-sm coach-btn-accent" disabled={savingHandle}>
                 <Check size={14} />
-                Save
+                {linkedAccounts.length ? 'Add' : 'Save'}
               </button>
               {editingHandle ? (
                 <button type="button" className="coach-btn coach-btn-sm" onClick={() => setEditingHandle(false)}>
-                  Cancel
+                  Done
                 </button>
               ) : (
                 <button
@@ -1197,15 +1359,20 @@ function CoachWorkspace({ token, userId }) {
                           <div className="coach-match-head">
                             <span className="coach-match-title">{formatMapTitle(m.map_id)}</span>
                             <span className="coach-map-pill">{m.agent || 'Agent'}</span>
-                            {!isOwnerView && !playerParam && m.player_handle && (
+                            {!isOwnerView && !playerParam && (m.player_name || m.player_handle) && (
                               <Link
-                                to={`/coach?player=${encodeURIComponent(m.player_handle)}`}
+                                to={`/coach?player=${encodeURIComponent(m.player_name || m.player_handle)}`}
                                 className="coach-muted"
                                 style={{ textDecoration: 'underline' }}
                               >
-                                {m.player_handle}
+                                {m.player_name || m.player_handle}
                               </Link>
                             )}
+                            {((isOwnerView && linkedAccounts.length > 1) ||
+                              (playerParam && (publicProfile?.accounts?.length || 0) > 1)) &&
+                              (s.focus_name || m.player_handle) && (
+                                <span className="coach-account-pill is-compact">{s.focus_name || m.player_handle}</span>
+                              )}
                             {m.played_at && <span className="coach-muted">{formatShortDate(m.played_at)}</span>}
                             {!m.has_replay && <span className="coach-muted">Summary only</span>}
                             {isReady && (s.fights_count > 0 || s.flashes_thrown > 0) && (

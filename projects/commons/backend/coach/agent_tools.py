@@ -207,7 +207,12 @@ def analyze_match(client, user, match_id: str, game_id: str = DEFAULT_GAME):
         doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
         store = store_for(client)
         profile = store.get_profile(uid, game_id)
-        result = study.analyze_replay_document(doc, focus_handle=str(profile.get("handle") or ""))
+        handles = [a["handle"] for a in (profile.get("accounts") or []) if a.get("handle")]
+        result = study.analyze_replay_document(
+            doc,
+            focus_handle=str(profile.get("handle") or ""),
+            focus_handles=handles,
+        )
         return store.save_match_analysis(
             uid,
             game_id,

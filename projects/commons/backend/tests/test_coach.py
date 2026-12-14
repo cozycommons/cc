@@ -525,6 +525,47 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     # Tampered token returns 404
     assert anon.get("/coach/shared/share-m1.tampered_secret_value_here").status_code == 404
 
+    # Seed Cozy Commons person identity + multiple linked game accounts for this person
+    app.dependency_overrides[current_user] = lambda: user
+    db.tables.setdefault("commons_profiles", []).append({"user_id": str(user.id), "display_name": "Matt"})
+    db.tables.setdefault("dice_profiles", []).append({"user_id": str(user.id), "avatar_url": "https://cdn.cozy.test/matt.png"})
+    r_prof_multi = client.put(
+        "/coach/profile",
+        json={
+            "game_id": "valorant",
+            "accounts": [
+                {"handle": "Matt#NA1", "label": "Main"},
+                {"handle": "Smurf#ALT", "label": "Alt"},
+            ],
+            "primary_agents": ["KAY/O"],
+        },
+    )
+    assert r_prof_multi.status_code == 200
+    prof_multi = r_prof_multi.json()
+    assert prof_multi["handle"] == "Matt#NA1"
+    assert len(prof_multi["accounts"]) == 2
+    assert prof_multi["display_name"] == "Matt"
+    assert prof_multi["avatar_url"] == "https://cdn.cozy.test/matt.png"
+    app.dependency_overrides.clear()
+
+    # Multi-account study analyzer locks onto secondary alt account automatically
+    from coach import study as coach_study
+    alt_doc = {
+        "map": "Bind",
+        "rounds": [{"start": 0, "buy_end": 1000}],
+        "players": {
+            "p-other": {"name": "Other#111", "agent": "Jett", "team": "Blue"},
+            "p-alt": {"name": "Smurf#ALT", "agent": "Phoenix", "team": "Blue"},
+        },
+        "tracks": {},
+        "shots": [],
+        "damage": [],
+        "flashes": [],
+    }
+    alt_res = coach_study.analyze_replay_document(alt_doc, focus_handles=["Matt#NA1", "Smurf#ALT"])
+    assert alt_res["summary"]["focus_puuid"] == "p-alt"
+    assert alt_res["summary"]["focus_name"] == "Smurf#ALT"
+
     # Open-book public routes work without any auth or share token, while never leaking owner secrets
     r_pub_boot = anon.get("/coach/public/bootstrap?game_id=valorant")
     assert r_pub_boot.status_code == 200
@@ -533,17 +574,24 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     pub_boot = r_pub_boot.json()
     assert len(pub_boot["maps"]) == 1
     assert pub_boot["maps"][0]["asset_root"] == f"/coach/public/assets/v/{bind_sha}/valorant/bind"
+    assert len(pub_boot["people"]) == 1
+    assert pub_boot["people"][0]["display_name"] == "Matt"
+    assert pub_boot["people"][0]["avatar_url"] == "https://cdn.cozy.test/matt.png"
+    assert [a["handle"] for a in pub_boot["people"][0]["accounts"]] == ["Matt#NA1", "Smurf#ALT"]
     pub_m1 = next(m for m in pub_boot["matches"] if m["match_id"] == "share-m1")
+    assert pub_m1["player_name"] == "Matt"
     assert pub_m1["player_handle"] == "Matt#NA1"
     assert "user_id" not in pub_m1 and "replay_object_key" not in pub_m1
 
-    # Player-scoped public profile lookup (case-insensitive)
-    r_prof_boot = anon.get("/coach/public/bootstrap?game_id=valorant&player=matt%23na1")
-    assert r_prof_boot.status_code == 200
-    assert str(user.id) not in r_prof_boot.text
-    prof_boot = r_prof_boot.json()
-    assert prof_boot["player_profile"]["handle"] == "Matt#NA1"
-    assert [m["match_id"] for m in prof_boot["matches"]] == ["share-m1"]
+    # Player-scoped public profile lookup matches BOTH Cozy Commons display_name AND any alt account handle
+    for query_val in ("matt", "matt%23na1", "smurf%23alt"):
+        r_prof_boot = anon.get(f"/coach/public/bootstrap?game_id=valorant&player={query_val}")
+        assert r_prof_boot.status_code == 200
+        assert str(user.id) not in r_prof_boot.text
+        prof_boot = r_prof_boot.json()
+        assert prof_boot["player_profile"]["display_name"] == "Matt"
+        assert [a["handle"] for a in prof_boot["player_profile"]["accounts"]] == ["Matt#NA1", "Smurf#ALT"]
+        assert [m["match_id"] for m in prof_boot["matches"]] == ["share-m1"]
     r_prof_miss = anon.get("/coach/public/bootstrap?game_id=valorant&player=nobody%23000")
     assert r_prof_miss.status_code == 200 and r_prof_miss.json()["matches"] == []
 

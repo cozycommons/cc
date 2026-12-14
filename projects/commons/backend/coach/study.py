@@ -33,15 +33,34 @@ def _normalize_map_id(raw: Any) -> str:
     return out[:64]
 
 
-def _pick_focus_puuid(doc: dict[str, Any], focus_handle: str = "") -> str | None:
+def _pick_focus_puuid(
+    doc: dict[str, Any],
+    focus_handle: str = "",
+    focus_handles: list[str] | None = None,
+) -> str | None:
     players = doc.get("players") or {}
     if not isinstance(players, dict) or not players:
         return None
-    wanted = (focus_handle or "").strip().lower()
-    if wanted:
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for raw in [focus_handle, *(focus_handles or [])]:
+        h = str(raw or "").strip().lower()
+        if h and h not in seen:
+            seen.add(h)
+            candidates.append(h)
+    # Exact handle match first across all of the person's linked accounts
+    for wanted in candidates:
         for puuid, info in players.items():
             name = str((info or {}).get("name") or "").strip().lower()
-            if name == wanted or (wanted in name and "#" not in wanted):
+            if name == wanted:
+                return str(puuid)
+    # Prefix/name match for handles without tag
+    for wanted in candidates:
+        if "#" in wanted:
+            continue
+        for puuid, info in players.items():
+            name = str((info or {}).get("name") or "").strip().lower()
+            if wanted in name:
                 return str(puuid)
     # Prefer a tracked KAY/O player if present, otherwise first tracked player.
     for puuid, info in players.items():
@@ -310,6 +329,7 @@ def analyze_replay_document(
     doc: dict[str, Any],
     *,
     focus_handle: str = "",
+    focus_handles: list[str] | None = None,
     mesh: flash_sim.CollisionMesh | None = None,
 ) -> dict[str, Any]:
     """Extract fight clips, aim/movement summary, and graded flashes from one parsed replay."""
@@ -321,7 +341,7 @@ def analyze_replay_document(
     flashes = doc.get("flashes") if isinstance(doc.get("flashes"), list) else []
     utility = doc.get("utility") if isinstance(doc.get("utility"), list) else []
 
-    focus_puuid = _pick_focus_puuid(doc, focus_handle)
+    focus_puuid = _pick_focus_puuid(doc, focus_handle, focus_handles)
     focus_info = (players.get(focus_puuid) or {}) if focus_puuid else {}
     focus_team = str(focus_info.get("team") or "")
 

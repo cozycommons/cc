@@ -9,8 +9,56 @@ import secrets
 from typing import Any
 from uuid import uuid4
 
+from commons_account import profile as commons_profile
+
 SHARE_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 MAX_SHARE_TOKEN_LEN = 200
+MAX_ACCOUNTS_PER_GAME = 12
+
+
+def _normalize_accounts(handle: str = "", raw_accounts: Any = None) -> list[dict[str, str]]:
+    """Normalize a person's linked game accounts (deduplicated case-insensitively, capped to 12)."""
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(raw_h: Any, raw_label: Any = "") -> None:
+        h = str(raw_h or "").strip()[:80]
+        if not h:
+            return
+        key = h.lower()
+        if key in seen or len(out) >= MAX_ACCOUNTS_PER_GAME:
+            return
+        seen.add(key)
+        lbl = str(raw_label or "").strip()[:24]
+        out.append({"handle": h, "label": lbl})
+
+    if isinstance(raw_accounts, list):
+        for item in raw_accounts:
+            if isinstance(item, str):
+                _add(item, "")
+            elif isinstance(item, dict):
+                _add(item.get("handle"), item.get("label"))
+        # Preserve legacy handle if caller updated only `handle` without listing it
+        if handle and str(handle).strip().lower() not in seen:
+            h = str(handle).strip()[:80]
+            out.insert(0, {"handle": h, "label": "Main"})
+            out = out[:MAX_ACCOUNTS_PER_GAME]
+        return out
+
+    if handle:
+        _add(handle, "Main")
+    return out
+
+
+def _load_commons_identities(supabase, user_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Fetch public Cozy Commons display names & avatars safely (no private emails/user_ids exposed)."""
+    clean_ids = [str(uid) for uid in user_ids if uid]
+    if not clean_ids:
+        return {}
+    try:
+        return commons_profile.public_profiles(supabase, clean_ids) or {}
+    except Exception:
+        return {}
 
 _PUBLIC_SHARED_MATCH_FIELDS = (
     "match_id",
@@ -68,12 +116,26 @@ class CoachStore:
             .data
             or []
         )
+        commons_map = _load_commons_identities(self.supabase, [user_id])
+        commons_info = commons_map.get(str(user_id)) or {}
         if rows:
-            return rows[0]
+            row = dict(rows[0])
+            cue_settings = dict(row.get("cue_settings") or {})
+            accounts = _normalize_accounts(str(row.get("handle") or ""), cue_settings.get("accounts"))
+            row["accounts"] = accounts
+            row["handle"] = accounts[0]["handle"] if accounts else str(row.get("handle") or "")
+            if commons_info.get("display_name"):
+                row["display_name"] = commons_info["display_name"]
+            if commons_info.get("avatar_url"):
+                row["avatar_url"] = commons_info["avatar_url"]
+            return row
         return {
             "user_id": user_id,
             "game_id": game_id,
             "handle": "",
+            "accounts": [],
+            "display_name": commons_info.get("display_name") or "",
+            "avatar_url": commons_info.get("avatar_url"),
             "region": "",
             "primary_role": "",
             "primary_agents": [],
@@ -86,20 +148,30 @@ class CoachStore:
         game_id: str,
         *,
         handle: str = "",
+        accounts: list[dict[str, Any]] | None = None,
         region: str = "",
         primary_role: str = "",
         primary_agents: list[str] | None = None,
         cue_settings: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         game_id = validate_game_id(game_id)
+        merged_settings = dict(cue_settings or {})
+        if accounts is not None:
+            norm_accounts = _normalize_accounts("", accounts)
+        else:
+            # Preserve any existing linked accounts if caller only passed handle + cue_settings without accounts
+            existing_raw = merged_settings.get("accounts")
+            norm_accounts = _normalize_accounts(handle, existing_raw if isinstance(existing_raw, list) else None)
+        merged_settings["accounts"] = norm_accounts
+        primary_handle = norm_accounts[0]["handle"] if norm_accounts else handle.strip()[:80]
         row = {
             "user_id": user_id,
             "game_id": game_id,
-            "handle": handle.strip()[:80],
+            "handle": primary_handle,
             "region": region.strip()[:32],
             "primary_role": primary_role.strip()[:40],
             "primary_agents": list(primary_agents or []),
-            "cue_settings": dict(cue_settings or {}),
+            "cue_settings": merged_settings,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         (
@@ -107,7 +179,13 @@ class CoachStore:
             .upsert(row, on_conflict="user_id,game_id")
             .execute()
         )
-        return row
+        commons_info = _load_commons_identities(self.supabase, [user_id]).get(str(user_id)) or {}
+        return {
+            **row,
+            "accounts": norm_accounts,
+            "display_name": commons_info.get("display_name") or "",
+            "avatar_url": commons_info.get("avatar_url"),
+        }
 
     def list_matches(
         self,
@@ -366,42 +444,13 @@ class CoachStore:
         *,
         limit: int = 30,
         player_handle: str | None = None,
-    ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-        """List recent playable replays across Cozy Coach for open-book browsing (optionally filtered by player handle)."""
+    ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, list[dict[str, Any]]]:
+        """List recent playable replays and Cozy Commons people directory (optionally filtered by person name or any linked account)."""
         game_id = validate_game_id(game_id)
         limit = max(1, min(100, int(limit)))
-        clean_handle = str(player_handle or "").strip()
-        filter_uids: set[str] | None = None
-        matched_profile: dict[str, Any] | None = None
+        clean_query = str(player_handle or "").strip()
 
-        if clean_handle:
-            target_lower = clean_handle.lower()
-            prof_rows = (
-                self.supabase.table("coach_profiles")
-                .select("user_id,handle,region,primary_role,primary_agents")
-                .eq("game_id", game_id)
-                .execute()
-                .data
-                or []
-            )
-            filter_uids = set()
-            for p in prof_rows:
-                h = str(p.get("handle") or "").strip()
-                if h and h.lower() == target_lower:
-                    uid = str(p.get("user_id") or "")
-                    if uid:
-                        filter_uids.add(uid)
-                        if matched_profile is None:
-                            matched_profile = {
-                                "handle": h,
-                                "region": str(p.get("region") or ""),
-                                "primary_role": str(p.get("primary_role") or ""),
-                                "primary_agents": list(p.get("primary_agents") or []),
-                            }
-            if not filter_uids:
-                return [], None
-
-        query = (
+        all_rows = (
             self.supabase.table("coach_matches")
             .select(
                 "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
@@ -409,24 +458,21 @@ class CoachStore:
             )
             .eq("game_id", game_id)
             .eq("has_replay", True)
-        )
-        if filter_uids is not None:
-            query = query.in_("user_id", sorted(filter_uids))
-        rows = (
-            query.order("played_at", desc=True, nullsfirst=False)
+            .order("played_at", desc=True, nullsfirst=False)
             .order("updated_at", desc=True)
-            .limit(limit)
+            .limit(max(limit, 100))
             .execute()
             .data
             or []
         )
-        owner_ids = sorted({str(r.get("user_id") or "") for r in rows if r.get("user_id")})
-        handles_by_uid: dict[str, str] = {}
+
+        owner_ids = sorted({str(r.get("user_id") or "") for r in all_rows if r.get("user_id")})
+        coach_by_uid: dict[str, dict[str, Any]] = {}
         if owner_ids:
             try:
                 prof_rows = (
                     self.supabase.table("coach_profiles")
-                    .select("user_id,handle")
+                    .select("user_id,handle,region,primary_role,primary_agents,cue_settings")
                     .eq("game_id", game_id)
                     .in_("user_id", owner_ids)
                     .execute()
@@ -435,21 +481,88 @@ class CoachStore:
                 )
                 for p in prof_rows:
                     uid = str(p.get("user_id") or "")
-                    h = str(p.get("handle") or "").strip()
-                    if uid and h:
-                        handles_by_uid[uid] = h
+                    if uid:
+                        coach_by_uid[uid] = p
             except Exception:
-                # Profiles lookup is optional metadata; never break public listing.
-                handles_by_uid = {}
+                coach_by_uid = {}
+
+        commons_by_uid = _load_commons_identities(self.supabase, owner_ids)
+
+        # Build public person profiles keyed by internal uid (never emitted in responses)
+        person_by_uid: dict[str, dict[str, Any]] = {}
+        counts_by_uid: dict[str, int] = {}
+        latest_by_uid: dict[str, str] = {}
+        for r in all_rows:
+            uid = str(r.get("user_id") or "")
+            if not uid:
+                continue
+            counts_by_uid[uid] = counts_by_uid.get(uid, 0) + 1
+            if uid not in latest_by_uid:
+                latest_by_uid[uid] = str(r.get("played_at") or r.get("updated_at") or "")
+
+        for uid in owner_ids:
+            cp = coach_by_uid.get(uid) or {}
+            cm = commons_by_uid.get(uid) or {}
+            cue_s = cp.get("cue_settings") if isinstance(cp.get("cue_settings"), dict) else {}
+            accounts = _normalize_accounts(str(cp.get("handle") or ""), cue_s.get("accounts"))
+            primary_handle = accounts[0]["handle"] if accounts else str(cp.get("handle") or "").strip()
+            display_name = str(cm.get("display_name") or "").strip() or primary_handle or "Player"
+            person_by_uid[uid] = {
+                "display_name": display_name,
+                "avatar_url": cm.get("avatar_url"),
+                "handle": primary_handle,
+                "accounts": accounts,
+                "region": str(cp.get("region") or ""),
+                "primary_role": str(cp.get("primary_role") or ""),
+                "primary_agents": list(cp.get("primary_agents") or []),
+                "matches_count": counts_by_uid.get(uid, 0),
+                "latest_played_at": latest_by_uid.get(uid) or None,
+            }
+
+        people = sorted(
+            person_by_uid.values(),
+            key=lambda p: (p.get("latest_played_at") or "", p.get("matches_count") or 0),
+            reverse=True,
+        )
+
+        matched_uids: set[str] | None = None
+        matched_profile: dict[str, Any] | None = None
+        if clean_query:
+            target = clean_query.lower()
+            matched_uids = set()
+            for uid, person in person_by_uid.items():
+                names_to_match = [person["display_name"].lower()]
+                if person["handle"]:
+                    names_to_match.append(person["handle"].lower())
+                for acc in person["accounts"]:
+                    names_to_match.append(acc["handle"].lower())
+                if target in names_to_match:
+                    matched_uids.add(uid)
+                    if matched_profile is None:
+                        matched_profile = person
+            if not matched_uids:
+                return [], None, people
 
         out: list[dict[str, Any]] = []
-        for r in rows:
+        for r in all_rows:
+            uid = str(r.get("user_id") or "")
+            if matched_uids is not None and uid not in matched_uids:
+                continue
             sanitized = _sanitize_match_row(r, include_owner=False)
-            handle = handles_by_uid.get(str(r.get("user_id") or ""))
-            if handle:
-                sanitized["player_handle"] = handle
+            person = person_by_uid.get(uid)
+            summary = sanitized.get("study_summary_json") if isinstance(sanitized.get("study_summary_json"), dict) else {}
+            focus_name = str(summary.get("focus_name") or "").strip()
+            if person:
+                sanitized["player_name"] = person["display_name"]
+                if person.get("avatar_url"):
+                    sanitized["player_avatar_url"] = person["avatar_url"]
+                sanitized["player_handle"] = focus_name or person["handle"] or person["display_name"]
+            elif focus_name:
+                sanitized["player_handle"] = focus_name
             out.append(sanitized)
-        return out, matched_profile
+            if len(out) >= limit:
+                break
+        return out, matched_profile, people
 
     def resolve_public_match(
         self,

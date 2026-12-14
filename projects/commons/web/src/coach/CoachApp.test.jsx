@@ -48,6 +48,18 @@ describe('CoachApp', () => {
           ok: true,
           json: async () => ({
             game_id: 'valorant',
+            people: [
+              {
+                display_name: 'Matt',
+                avatar_url: null,
+                handle: 'bubbal#ooloo',
+                accounts: [
+                  { handle: 'bubbal#ooloo', label: 'Main' },
+                  { handle: 'smurf#na1', label: 'Alt' },
+                ],
+                matches_count: 1,
+              },
+            ],
             maps: [
               {
                 game_id: 'valorant',
@@ -62,6 +74,7 @@ describe('CoachApp', () => {
                 match_id: 'm-open-1',
                 map_id: 'summit',
                 agent: 'Phoenix',
+                player_name: 'Matt',
                 player_handle: 'bubbal#ooloo',
                 has_replay: true,
                 analysis_status: 'ready',
@@ -83,7 +96,8 @@ describe('CoachApp', () => {
     );
 
     expect(await screen.findByText('Open Book 3D Replays')).toBeInTheDocument();
-    expect(await screen.findByText('bubbal#ooloo')).toBeInTheDocument();
+    expect(await screen.findByText(/bubbal#ooloo \+1/)).toBeInTheDocument();
+    expect(screen.getAllByText('Matt').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Full Replay/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Pin' })).not.toBeInTheDocument();
