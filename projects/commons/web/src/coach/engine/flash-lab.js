@@ -1,0 +1,783 @@
+import { coachFetch } from "./coachBridge.js";
+// 3D KAY/O Flash Grader overlay, forgiving green pop-flash alternative arcs,
+// and interactive Flash Lab trajectory sandbox inside /watch3d.
+import * as THREE from "three";
+
+const MAX_DOTS = 96;
+
+function fmtClock(t) {
+  const s = Math.max(0, Math.round(Number(t) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function esc(s) {
+  return String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function makeTubeMesh(colorHex, opacity = 0.94) {
+  const geo = new THREE.BufferGeometry();
+  const mat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 10;
+  return mesh;
+}
+
+export function createFlashLab({
+  scene,
+  camera,
+  _controls,
+  W,
+  dir,
+  unitsPerMetre,
+  panel,
+  compareBar,
+  btnToggle,
+  matchId,
+  onSeek,
+  onTeleportCamera,
+  onLookFromEye,
+  onOrbitPoint,
+  onReturnEyes,
+  onGetPlayerEye,
+  onToggleOpen,
+  onInspectChange,
+  onFlashesLoaded,
+  onInvalidate,
+  enabled,
+}) {
+  if (!enabled) {
+    if (btnToggle) btnToggle.hidden = true;
+    return null;
+  }
+  const group = new THREE.Group();
+  scene.add(group);
+
+  const actualTube = makeTubeMesh(0xff9d47, 0.78);
+  const altTube = makeTubeMesh(0x4ef2a1, 0.96);
+  const actualPopMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.28, 14, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff9d47, transparent: true, opacity: 0.85, depthWrite: false })
+  );
+  const altPopMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.36, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0.95, depthWrite: false })
+  );
+  const altPopRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.45, 0.65, 24),
+    new THREE.MeshBasicMaterial({ color: 0x4ef2a1, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false })
+  );
+  altPopRing.rotation.x = -Math.PI / 2;
+  // Floating aim ring 4.5 m out along the suggested throw's aim direction so you see where to aim.
+  const aimRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.14, 0.22, 24),
+    new THREE.MeshBasicMaterial({ color: 0x4ef2a1, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false })
+  );
+  aimRing.renderOrder = 12;
+  // Animated flash orb + pop burst so you can WATCH the throw fly, bounce, and pop live.
+  const simOrbMat = new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0.98, depthWrite: false });
+  const simOrb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), simOrbMat);
+  simOrb.renderOrder = 11;
+  const simBurstMat = new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0, depthWrite: false });
+  const simBurst = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), simBurstMat);
+  simBurst.renderOrder = 11;
+  actualPopMesh.visible = false;
+  altPopMesh.visible = false;
+  altPopRing.visible = false;
+  aimRing.visible = false;
+  simOrb.visible = false;
+  simBurst.visible = false;
+  group.add(actualTube, altTube, actualPopMesh, altPopMesh, altPopRing, aimRing, simOrb, simBurst);
+
+  // Pooled bounce rings (up to 4)
+  const bounceGeo = new THREE.RingGeometry(0.18, 0.30, 18);
+  const bounceMat = new THREE.MeshBasicMaterial({ color: 0xffd166, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+  const bounceRings = Array.from({ length: 4 }, () => {
+    const m = new THREE.Mesh(bounceGeo, bounceMat);
+    m.visible = false;
+    group.add(m);
+    return m;
+  });
+
+  // Pooled coverage dots for Flash Lab (green = pop-flash <=250 ms, amber = >250 ms)
+  const dotGeo = new THREE.SphereGeometry(0.22, 10, 8);
+  const dotMatPop = new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0.88 });
+  const dotMatSlow = new THREE.MeshBasicMaterial({ color: 0xffc65c, transparent: true, opacity: 0.72 });
+  const dotPool = Array.from({ length: MAX_DOTS }, () => {
+    const m = new THREE.Mesh(dotGeo, dotMatPop);
+    m.visible = false;
+    group.add(m);
+    return m;
+  });
+
+  let open = false;
+  let activeTab = "grade"; // "grade" | "lab"
+  let currentMap = "";
+  let currentMatchId = matchId || "";
+  let currentRound = -1;
+  let gradedFlashes = [];
+  let loadingFlashes = false;
+  let flashFetchPromise = null;
+  let selectedFlashIdx = -1;
+  let compareMode = "better"; // "yours" | "better" | "both"
+  let camMode = "eyes"; // "eyes" | "orbit"
+  let inspecting = false;
+  let animPath = null; // [[t, x, y, z], ...]
+  let animColor = 0x4ef2a1;
+  let animElapsed = 0;
+  let labKind = "underhand";
+  let lastLabResult = null;
+  let lastLabOrigin = null;
+  let savedThrows = [];
+  let flashFetchSeq = 0;
+
+  function setInspecting(next) {
+    const val = !!next;
+    if (val === inspecting) return;
+    inspecting = val;
+    if (!val && compareBar) compareBar.hidden = true;
+    onInspectChange?.(val);
+  }
+
+  function clear3d() {
+    actualTube.visible = false;
+    altTube.visible = false;
+    actualPopMesh.visible = false;
+    altPopMesh.visible = false;
+    altPopRing.visible = false;
+    aimRing.visible = false;
+    simOrb.visible = false;
+    simBurst.visible = false;
+    animPath = null;
+    animElapsed = 0;
+    for (const r of bounceRings) r.visible = false;
+    for (const d of dotPool) d.visible = false;
+    setInspecting(false);
+    onInvalidate?.();
+  }
+
+  function tick(dt) {
+    if (!animPath || animPath.length < 2) {
+      if (simOrb.visible || simBurst.visible) {
+        simOrb.visible = false;
+        simBurst.visible = false;
+      }
+      return false;
+    }
+    const t0 = animPath[0][0];
+    const tEnd = animPath[animPath.length - 1][0];
+    const flight = Math.max(0.35, tEnd - t0);
+    const popDur = 0.55;
+    const holdDur = 0.55;
+    const cycle = flight + popDur + holdDur;
+    animElapsed = (animElapsed + Math.max(0, dt)) % cycle;
+    simOrbMat.color.setHex(animColor);
+    simBurstMat.color.setHex(animColor);
+    if (animElapsed <= flight) {
+      const targetT = t0 + animElapsed;
+      let idx = 0;
+      while (idx + 1 < animPath.length && animPath[idx + 1][0] < targetT) idx++;
+      const a = animPath[idx];
+      const b = animPath[Math.min(animPath.length - 1, idx + 1)];
+      const span = Math.max(1e-4, b[0] - a[0]);
+      const f = Math.max(0, Math.min(1, (targetT - a[0]) / span));
+      const x = a[1] + (b[1] - a[1]) * f;
+      const y = a[2] + (b[2] - a[2]) * f;
+      const z = a[3] + (b[3] - a[3]) * f;
+      simOrb.position.copy(W(x, y, z));
+      simOrb.visible = true;
+      simBurst.visible = false;
+    } else if (animElapsed <= flight + popDur) {
+      const k = (animElapsed - flight) / popDur;
+      const lastPt = animPath[animPath.length - 1];
+      simOrb.visible = false;
+      simBurst.position.copy(W(lastPt[1], lastPt[2], lastPt[3]));
+      simBurst.scale.setScalar(0.35 + 2.4 * k);
+      simBurstMat.opacity = 0.72 * (1 - k);
+      simBurst.visible = true;
+    } else {
+      simOrb.visible = false;
+      simBurst.visible = false;
+    }
+    return true;
+  }
+
+  function setArc(mesh, pts, radius = 0.045) {
+    if (!Array.isArray(pts) || pts.length < 2) {
+      mesh.visible = false;
+      return;
+    }
+    const raw = pts.map((p) => W(p[1], p[2], p[3]));
+    // Deduplicate identical consecutive points so TubeGeometry never sees zero-length tangents.
+    const verts = [raw[0]];
+    for (let i = 1; i < raw.length; i++) {
+      if (raw[i].distanceToSquared(verts[verts.length - 1]) > 1e-4) verts.push(raw[i]);
+    }
+    if (verts.length < 2) {
+      mesh.visible = false;
+      return;
+    }
+    const curve = new THREE.CatmullRomCurve3(verts, false, "centripetal", 0.25);
+    const segs = Math.min(96, Math.max(16, verts.length * 4));
+    mesh.geometry.dispose();
+    mesh.geometry = new THREE.TubeGeometry(curve, segs, radius, 8, false);
+    mesh.visible = true;
+  }
+
+  function renderCompareBar(f) {
+    if (!compareBar || !f) return;
+    const alt = f.alternative;
+    const hasAlt = !!alt;
+    const kindLabel = f.kind || (f.agent ? `${f.agent} flash` : "Flash");
+    const yoursNote = f.reason || "Your throw.";
+    const betterNote = alt
+      ? alt.summary
+      : (f.is_kayo === false
+          ? `3D green bounce solver is calibrated for KAY/O flashes. Watch this ${kindLabel} arc in Orbit 3D to check your corner spacing and teammates.`
+          : "The simulator has no verified alternative for this throw.");
+    compareBar.innerHTML =
+      `<div class="fc-top">` +
+      `<div class="fc-seg" role="group" aria-label="Compare flash throws">` +
+      `<button type="button" class="fc-btn yours${compareMode === "yours" ? " on" : ""}" data-fc-mode="yours">${esc(kindLabel)} (${f.path_source === "estimated" ? "Estimated arc" : "Orange"})</button>` +
+      (hasAlt ? `<button type="button" class="fc-btn${compareMode === "better" ? " on" : ""}" data-fc-mode="better">Better KAY/O throw (Green)</button>` : "") +
+      (hasAlt ? `<button type="button" class="fc-btn${compareMode === "both" ? " on" : ""}" data-fc-mode="both">Both</button>` : "") +
+      `</div>` +
+      `<div class="fc-seg" role="group" aria-label="Camera angle">` +
+      `<button type="button" class="fc-btn${camMode === "eyes" ? " on" : ""}" data-fc-cam="eyes">Your eyes</button>` +
+      `<button type="button" class="fc-btn${camMode === "orbit" ? " on" : ""}" data-fc-cam="orbit">Orbit 3D</button>` +
+      `<button type="button" class="fc-btn" data-fc-exit="1">Back to clip</button>` +
+      `</div>` +
+      `</div>` +
+      `<div class="fc-diff">` +
+      `<div class="fc-col yours"><strong>${esc(kindLabel)} · Grade ${esc(f.grade)}</strong>${esc(yoursNote)}</div>` +
+      `<div class="fc-col better"><strong>${hasAlt ? `Better throw${alt?.forgiving ? " · Forgiving (±1°)" : ""}` : "Next time"}</strong>${esc(betterNote)}</div>` +
+      `</div>` +
+      `<div class="fc-hint">${camMode === "eyes" ? "Standing at your exact throw spot · Drag to look around · Watch the glowing orb fly and pop" : "Orbiting around the flash pop · Drag to spin, scroll to zoom · Press Esc to return"}</div>`;
+    compareBar.hidden = false;
+    for (const b of compareBar.querySelectorAll("[data-fc-mode]")) {
+      b.onclick = () => {
+        compareMode = b.dataset.fcMode;
+        showReplayFlash(selectedFlashIdx, compareMode !== "yours", { mode: compareMode, cam: camMode });
+      };
+    }
+    for (const b of compareBar.querySelectorAll("[data-fc-cam]")) {
+      b.onclick = () => {
+        camMode = b.dataset.fcCam;
+        showReplayFlash(selectedFlashIdx, compareMode !== "yours", { mode: compareMode, cam: camMode });
+      };
+    }
+    const exitBtn = compareBar.querySelector("[data-fc-exit]");
+    if (exitBtn) {
+      exitBtn.onclick = () => {
+        clear3d();
+        onReturnEyes?.();
+        if (open) renderPanel();
+      };
+    }
+  }
+
+  function placeFlashCamera(origin, yaw, pitch, popPt) {
+    if (!origin) return;
+    const oW = W(origin.x, origin.y, origin.z);
+    if (camMode === "orbit" && Array.isArray(popPt) && popPt.length >= 4) {
+      const pW = W(popPt[1], popPt[2], popPt[3]);
+      const mid = oW.clone().add(pW).multiplyScalar(0.5);
+      const span = pW.clone().sub(oW);
+      span.y = 0;
+      const dist = Math.max(4.5, Math.min(12, span.length() * 0.9 + 3.0));
+      const side = span.lengthSq() > 0.05 ? new THREE.Vector3(-span.z, 0, span.x).normalize() : new THREE.Vector3(1, 0, 0);
+      const camW = mid.clone().addScaledVector(side, dist * 0.72).addScaledVector(span.lengthSq() > 0.05 ? span.clone().normalize() : new THREE.Vector3(0, 0, 1), -dist * 0.55);
+      camW.y = Math.max(oW.y, pW.y) + 3.4;
+      onOrbitPoint?.(camW, mid);
+    } else if (typeof yaw === "number" && typeof pitch === "number") {
+      onLookFromEye?.({ x: origin.x, y: origin.y, z: origin.z, yaw, pitch });
+    }
+  }
+
+  function showReplayFlash(idx, showAlt = true, opts = {}) {
+    clear3d();
+    const f = gradedFlashes[idx];
+    if (!f) return;
+    selectedFlashIdx = idx;
+    const hasAlt = !!f.alternative;
+    compareMode = opts.mode || (showAlt && hasAlt ? "better" : "yours");
+    if (!hasAlt && compareMode !== "yours") compareMode = "yours";
+    camMode = opts.cam || "eyes";
+    setInspecting(true);
+
+    const showYours = compareMode === "yours" || compareMode === "both";
+    const showBetter = hasAlt && (compareMode === "better" || compareMode === "both");
+
+    if (showYours && Array.isArray(f.actual_path) && f.actual_path.length >= 2) {
+      setArc(actualTube, f.actual_path, compareMode === "yours" ? 0.05 : 0.032);
+    }
+    if (showYours && Array.isArray(f.actual_pop) && f.actual_pop.length >= 4) {
+      actualPopMesh.position.copy(W(f.actual_pop[1], f.actual_pop[2], f.actual_pop[3]));
+      actualPopMesh.visible = true;
+    }
+    if (showBetter) {
+      const alt = f.alternative;
+      setArc(altTube, alt.path, 0.052);
+      if (Array.isArray(alt.pop) && alt.pop.length >= 4) {
+        const pv = W(alt.pop[1], alt.pop[2], alt.pop[3]);
+        altPopMesh.position.copy(pv);
+        altPopRing.position.copy(pv);
+        altPopMesh.visible = true;
+        altPopRing.visible = true;
+      }
+      const bs = Array.isArray(alt.bounces) ? alt.bounces : [];
+      for (let i = 0; i < bounceRings.length; i++) {
+        if (i < bs.length) {
+          bounceRings[i].position.copy(W(bs[i][1], bs[i][2], bs[i][3]));
+          bounceRings[i].visible = true;
+        } else {
+          bounceRings[i].visible = false;
+        }
+      }
+    }
+
+    onSeek?.(f.t, "");
+    const playerEye = onGetPlayerEye?.();
+    const fallbackStart = (showBetter ? f.alternative?.path : f.actual_path)?.[0];
+    const origin = playerEye
+      ? { x: playerEye.x, y: playerEye.y, z: playerEye.z }
+      : (Array.isArray(fallbackStart) ? { x: fallbackStart[1], y: fallbackStart[2], z: fallbackStart[3] } : null);
+
+    if (showBetter && f.alternative) {
+      const alt = f.alternative;
+      animPath = Array.isArray(alt.path) && alt.path.length >= 2 ? alt.path : null;
+      animColor = 0x4ef2a1;
+      animElapsed = 0;
+      if (origin && typeof alt.yaw === "number" && typeof alt.pitch === "number") {
+        const oW = W(origin.x, origin.y, origin.z);
+        const lookDir = dir(alt.yaw, alt.pitch);
+        aimRing.position.copy(oW).addScaledVector(lookDir, 4.5);
+        aimRing.lookAt(oW);
+        aimRing.visible = true;
+        placeFlashCamera(origin, alt.yaw, alt.pitch, alt.pop);
+      }
+    } else {
+      animPath = Array.isArray(f.actual_path) && f.actual_path.length >= 2 ? f.actual_path : null;
+      animColor = 0xff9d47;
+      animElapsed = 0;
+      if (origin) {
+        let yaw = playerEye?.yaw ?? 0;
+        let pitch = playerEye?.pitch ?? 0;
+        if (Array.isArray(f.actual_path) && f.actual_path.length >= 2) {
+          const p0 = f.actual_path[0];
+          const p1 = f.actual_path[Math.min(3, f.actual_path.length - 1)];
+          const dx = p1[1] - p0[1], dy = p1[2] - p0[2], dz = p1[3] - p0[3];
+          if (Math.hypot(dx, dy, dz) > 5) {
+            yaw = Math.atan2(dy, dx) * (180 / Math.PI);
+            pitch = Math.atan2(dz, Math.hypot(dx, dy)) * (180 / Math.PI);
+          }
+        }
+        placeFlashCamera(origin, yaw, pitch, f.actual_pop);
+      }
+    }
+    for (const r of bounceRings) {
+      if (r.visible) r.lookAt(camera.position);
+    }
+    renderCompareBar(f);
+    onInvalidate?.();
+    if (open) renderPanel();
+  }
+
+  async function openBestComparison(targetT = null) {
+    if (loadingFlashes && flashFetchPromise) {
+      try { await flashFetchPromise; } catch {}
+    }
+    if (!gradedFlashes.length) return false;
+    let idx = 0;
+    if (typeof targetT === "number") {
+      let bestDist = Infinity;
+      for (let i = 0; i < gradedFlashes.length; i++) {
+        const d = Math.abs(gradedFlashes[i].t - targetT);
+        if (d < bestDist) { bestDist = d; idx = i; }
+      }
+    }
+    const f = gradedFlashes[idx];
+    // If no clean green pop-flash existed from this spot, open Orbit 3D on the orange throw so you clearly see who got blinded!
+    showReplayFlash(idx, !!f.alternative, {
+      mode: f.alternative ? "better" : "yours",
+      cam: f.alternative ? "eyes" : "orbit",
+    });
+    return true;
+  }
+
+  function showLabResult(res) {
+    clear3d();
+    if (!res) return;
+    setArc(altTube, res.path, 0.05);
+    if (Array.isArray(res.pop) && res.pop.length >= 4) {
+      const pv = W(res.pop[1], res.pop[2], res.pop[3]);
+      altPopMesh.position.copy(pv);
+      altPopRing.position.copy(pv);
+      altPopMesh.visible = true;
+      altPopRing.visible = true;
+    }
+    const bs = Array.isArray(res.bounces) ? res.bounces : [];
+    for (let i = 0; i < bounceRings.length; i++) {
+      if (i < bs.length) {
+        bounceRings[i].position.copy(W(bs[i][1], bs[i][2], bs[i][3]));
+        bounceRings[i].lookAt(camera.position);
+        bounceRings[i].visible = true;
+      } else {
+        bounceRings[i].visible = false;
+      }
+    }
+    const cov = Array.isArray(res.coverage) ? res.coverage : [];
+    for (let i = 0; i < dotPool.length; i++) {
+      if (i < cov.length) {
+        const c = cov[i];
+        dotPool[i].position.copy(W(c[0], c[1], c[2]));
+        dotPool[i].material = c[3] <= 250 ? dotMatPop : dotMatSlow;
+        dotPool[i].visible = true;
+      } else {
+        dotPool[i].visible = false;
+      }
+    }
+    onInvalidate?.();
+  }
+
+  function currentCameraPoseCm() {
+    const v = camera.getWorldDirection(new THREE.Vector3());
+    const pitch = Math.asin(Math.max(-1, Math.min(1, v.y))) * (180 / Math.PI);
+    const yaw = Math.atan2(v.z, v.x) * (180 / Math.PI);
+    return {
+      x: camera.position.x * unitsPerMetre,
+      y: camera.position.z * unitsPerMetre,
+      z: camera.position.y * unitsPerMetre,
+      yaw,
+      pitch,
+    };
+  }
+
+  async function runLabSimulate(customPose = null) {
+    if (!currentMap) return;
+    const pose = customPose || currentCameraPoseCm();
+    lastLabOrigin = pose;
+    try {
+      const res = await coachFetch("/api/flash-lab/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          map: currentMap,
+          x: pose.x,
+          y: pose.y,
+          z: pose.z,
+          yaw: pose.yaw,
+          pitch: pose.pitch,
+          kind: labKind,
+        }),
+      });
+      if (!res.ok) return;
+      lastLabResult = await res.json();
+      showLabResult(lastLabResult);
+      renderPanel();
+    } catch {}
+  }
+
+  async function loadSavedThrows() {
+    if (!currentMap) return;
+    try {
+      const res = await coachFetch("/api/flash-lab/saved?" + new URLSearchParams({ map: currentMap }));
+      if (!res.ok) return;
+      const d = await res.json();
+      savedThrows = Array.isArray(d.items) ? d.items : [];
+      if (open && activeTab === "lab") renderPanel();
+    } catch {}
+  }
+
+  async function saveCurrentThrow(name) {
+    if (!currentMap || !lastLabOrigin || !name.trim()) return;
+    try {
+      const res = await coachFetch("/api/flash-lab/saved", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          map: currentMap,
+          name: name.trim(),
+          kind: labKind,
+          x: lastLabOrigin.x,
+          y: lastLabOrigin.y,
+          z: lastLabOrigin.z,
+          yaw: lastLabOrigin.yaw,
+          pitch: lastLabOrigin.pitch,
+          verdict: lastLabResult?.verdict || "",
+        }),
+      });
+      if (!res.ok) return;
+      const d = await res.json();
+      savedThrows = Array.isArray(d.items) ? d.items : savedThrows;
+      renderPanel();
+    } catch {}
+  }
+
+  async function deleteSavedThrow(id) {
+    try {
+      const res = await coachFetch("/api/flash-lab/saved", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", id }),
+      });
+      if (!res.ok) return;
+      savedThrows = savedThrows.filter((it) => it.id !== id);
+      renderPanel();
+    } catch {}
+  }
+
+  function teleportToSaved(item) {
+    if (!item || !Array.isArray(item.eye)) return;
+    labKind = item.kind === "underhand" ? "underhand" : "overhand";
+    const pose = { x: item.eye[0], y: item.eye[1], z: item.eye[2], yaw: item.yaw, pitch: item.pitch };
+    onTeleportCamera?.(pose);
+    runLabSimulate(pose);
+  }
+
+  function syncButton() {
+    if (!btnToggle) return;
+    const canShow = !!currentMap;
+    btnToggle.hidden = !canShow;
+    btnToggle.setAttribute("aria-pressed", String(canShow && open));
+    if (gradedFlashes.length) {
+      btnToggle.textContent = `Flash Lab (${gradedFlashes.length})`;
+    } else {
+      btnToggle.textContent = "Flash Lab";
+    }
+    if (panel) panel.hidden = !(canShow && open);
+  }
+
+  function renderGradeTab() {
+    if (loadingFlashes) return `<div class="fl-empty">Grading flashes on 3D walls...</div>`;
+    if (!gradedFlashes.length) {
+      return `<div class="fl-empty">No flash casts were recorded for you this round. Switch to Sandbox to test your own bounce angles on ${esc(currentMap)}.</div>`;
+    }
+    return gradedFlashes
+      .map((f, idx) => {
+        const cls = `fl-grade fl-g-${f.grade.toLowerCase()}`;
+        const active = idx === selectedFlashIdx ? " active" : "";
+        const dodgeTxt = f.dodge_ms != null ? `${f.dodge_ms} ms · ${f.dodge_label}` : f.dodge_label;
+        const pathNote = f.path_source === "estimated" ? "Estimated path" : f.path_source === "recorded" ? "Recorded path" : "Path unavailable";
+        const altHtml = f.alternative
+          ? `<div class="fl-alt">` +
+            `<div class="fl-alt-head">Better throw ${f.alternative.forgiving ? "· forgiving (±1°)" : ""}</div>` +
+            `<p>${esc(f.alternative.summary)}</p>` +
+            `<div class="fl-seg">` +
+            `<button type="button" class="fl-btn primary" data-alt="${idx}">Aim at green arc in 3D</button>` +
+            (idx === selectedFlashIdx ? `<button type="button" class="fl-btn" data-back-eyes="1">Back to Your eyes</button>` : "") +
+            `</div>` +
+            `</div>`
+          : "";
+        return (
+          `<article class="fl-card${active}">` +
+          `<div class="fl-card-head">` +
+          `<span class="${cls}">${esc(f.grade)}</span>` +
+          `<span class="fl-meta">${esc(fmtClock(f.t))} · ${esc(f.kind)} · ${pathNote} · ${esc(dodgeTxt)}</span>` +
+          `<button type="button" class="fl-btn" data-watch="${idx}">Watch</button>` +
+          `</div>` +
+          `<p class="fl-reason">${esc(f.reason)}</p>` +
+          altHtml +
+          `</article>`
+        );
+      })
+      .join("");
+  }
+
+  function renderLabTab() {
+    const resHtml = lastLabResult
+      ? `<div class="fl-res">` +
+        `<strong>${esc(lastLabResult.label)} · ${lastLabResult.fuse_s} s${lastLabResult.bounces?.length ? ` · ${lastLabResult.bounces.length} bounce` : ""}</strong>` +
+        `<p>${esc(lastLabResult.verdict)}</p>` +
+        `<div class="fl-legend"><span><i style="background:#4ef2a1"></i>Pop-flash (&le;250 ms)</span><span><i style="background:#ffc65c"></i>Telegraphed</span></div>` +
+        `<form class="fl-save-row" id="fl-save-form">` +
+        `<input id="fl-save-name" maxlength="60" placeholder="Name this throw (e.g. A Lamps RMB bank)" aria-label="Throw name">` +
+        `<button type="submit" class="fl-btn primary">Save</button>` +
+        `</form>` +
+        `</div>`
+      : `<p class="fl-empty">Move the 3D camera to any spot on ${esc(currentMap)}, aim at a wall or doorframe, and press T to simulate a live bounce arc and blind zones.</p>`;
+
+    const savedHtml = savedThrows.length
+      ? `<div class="fl-saved"><div class="fl-alt-head">Saved throws on ${esc(currentMap)}</div>` +
+        savedThrows
+          .map(
+            (s) =>
+              `<div class="fl-saved-row">` +
+              `<button type="button" class="fl-saved-go" data-load="${esc(s.id)}"><strong>${esc(s.name)}</strong><span>${s.kind === "underhand" ? "Right-click" : "Left-click"}</span></button>` +
+              `<button type="button" class="fl-del" data-del="${esc(s.id)}" aria-label="Delete">✕</button>` +
+              `</div>`
+          )
+          .join("") +
+        `</div>`
+      : "";
+
+    return (
+      `<div class="fl-lab-controls">` +
+      `<div class="fl-seg">` +
+      `<button type="button" class="fl-btn${labKind === "underhand" ? " primary" : ""}" data-kind="underhand">Right-click (1.0 s)</button>` +
+      `<button type="button" class="fl-btn${labKind === "overhand" ? " primary" : ""}" data-kind="overhand">Left-click (1.6 s)</button>` +
+      `</div>` +
+      `<div class="fl-seg">` +
+      `<button type="button" class="fl-btn primary" id="fl-sim-btn">Throw preview (T)</button>` +
+      `<button type="button" class="fl-btn" id="fl-snap-btn" title="Snap camera to your player position right now">My spot</button>` +
+      `<button type="button" class="fl-btn" id="fl-clear-btn">Clear</button>` +
+      `</div>` +
+      `</div>` +
+      resHtml +
+      savedHtml
+    );
+  }
+
+  function renderPanel() {
+    if (!panel) return;
+    panel.innerHTML =
+      `<div class="fl-head">` +
+      `<div class="fl-tabs">` +
+      `<button type="button" class="fl-tab${activeTab === "grade" ? " on" : ""}" data-tab="grade">Round grades${gradedFlashes.length ? ` (${gradedFlashes.length})` : ""}</button>` +
+      `<button type="button" class="fl-tab${activeTab === "lab" ? " on" : ""}" data-tab="lab">Sandbox</button>` +
+      `</div>` +
+      `<button type="button" class="fl-close" aria-label="Close Flash Lab">✕</button>` +
+      `</div>` +
+      `<div class="fl-body">${activeTab === "grade" ? renderGradeTab() : renderLabTab()}</div>`;
+
+    for (const b of panel.querySelectorAll("[data-tab]")) {
+      b.onclick = () => {
+        activeTab = b.dataset.tab;
+        renderPanel();
+      };
+    }
+    const closeBtn = panel.querySelector(".fl-close");
+    if (closeBtn) closeBtn.onclick = () => toggle(false);
+
+    for (const b of panel.querySelectorAll("[data-watch]")) {
+      b.onclick = () => showReplayFlash(Number(b.dataset.watch), false);
+    }
+    for (const b of panel.querySelectorAll("[data-alt]")) {
+      b.onclick = () => showReplayFlash(Number(b.dataset.alt), true);
+    }
+    for (const b of panel.querySelectorAll("[data-back-eyes]")) {
+      b.onclick = () => {
+        clear3d();
+        onReturnEyes?.();
+        renderPanel();
+      };
+    }
+    for (const b of panel.querySelectorAll("[data-kind]")) {
+      b.onclick = () => {
+        labKind = b.dataset.kind;
+        renderPanel();
+        if (lastLabOrigin) runLabSimulate();
+      };
+    }
+    const simBtn = panel.querySelector("#fl-sim-btn");
+    if (simBtn) simBtn.onclick = () => runLabSimulate();
+    const snapBtn = panel.querySelector("#fl-snap-btn");
+    if (snapBtn) {
+      snapBtn.onclick = () => {
+        const eye = onGetPlayerEye?.();
+        if (eye) {
+          onTeleportCamera?.(eye);
+          runLabSimulate(eye);
+        }
+      };
+    }
+    const clearBtn = panel.querySelector("#fl-clear-btn");
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        lastLabResult = null;
+        clear3d();
+        renderPanel();
+      };
+    }
+    const saveForm = panel.querySelector("#fl-save-form");
+    if (saveForm) {
+      saveForm.onsubmit = (e) => {
+        e.preventDefault();
+        const inp = panel.querySelector("#fl-save-name");
+        if (inp?.value.trim()) saveCurrentThrow(inp.value);
+      };
+    }
+    for (const b of panel.querySelectorAll("[data-load]")) {
+      b.onclick = () => {
+        const it = savedThrows.find((x) => x.id === b.dataset.load);
+        if (it) teleportToSaved(it);
+      };
+    }
+    for (const b of panel.querySelectorAll("[data-del]")) {
+      b.onclick = () => deleteSavedThrow(b.dataset.del);
+    }
+  }
+
+  async function setRound(R) {
+    if (!R) return;
+    currentMap = R.map || currentMap;
+    currentMatchId = R.match_id || currentMatchId;
+    currentRound = R.round ?? -1;
+    gradedFlashes = [];
+    selectedFlashIdx = -1;
+    clear3d();
+    syncButton();
+    if (currentMap) loadSavedThrows();
+    if (!currentMatchId || currentRound < 0) return;
+
+    const seq = ++flashFetchSeq;
+    loadingFlashes = true;
+    if (open) renderPanel();
+    flashFetchPromise = (async () => {
+      try {
+        const res = await coachFetch(`/api/replays/${currentMatchId}/rounds/${currentRound}/flashes`);
+        if (!res.ok || seq !== flashFetchSeq) return;
+        const d = await res.json();
+        if (seq !== flashFetchSeq) return;
+        gradedFlashes = Array.isArray(d.flashes) ? d.flashes : [];
+      } catch {
+        if (seq === flashFetchSeq) gradedFlashes = [];
+      } finally {
+        if (seq === flashFetchSeq) {
+          loadingFlashes = false;
+          syncButton();
+          onFlashesLoaded?.(gradedFlashes);
+          if (open) renderPanel();
+        }
+      }
+    })();
+    await flashFetchPromise;
+  }
+
+  function toggle(force, tab) {
+    if (!currentMap) return false;
+    open = force !== undefined ? !!force : !open;
+    if (tab) activeTab = tab;
+    if (!open) clear3d();
+    syncButton();
+    onToggleOpen?.(open);
+    if (open) renderPanel();
+    return open;
+  }
+
+  if (btnToggle) btnToggle.onclick = () => toggle();
+  syncButton();
+
+  return {
+    setRound,
+    toggle,
+    clear3d,
+    tick,
+    openBestComparison,
+    runLabSimulate,
+    get isOpen() { return open; },
+    get isInspecting() { return inspecting; },
+    get tab() { return activeTab; },
+    get flashes() { return gradedFlashes; },
+  };
+}
