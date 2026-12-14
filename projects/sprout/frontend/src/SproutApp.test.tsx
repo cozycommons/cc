@@ -1,0 +1,181 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createAgent } from "@ui-sdk/react/agent";
+import SproutApp from "./SproutApp";
+import { parseChatGptExportClientSide } from "./exportParser";
+
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+const MOCK_STATE = {
+  prefs: {
+    primary_lane: "cantonese",
+    bridge_visible: true,
+    script_mode: "traditional",
+    local_plugin_url: "",
+    updated_at: "2026-12-14T00:00:00Z",
+  },
+  level_profiles: {},
+  ear_cards: [],
+  tutor_sessions: [],
+  stats: {
+    total_cards: 0,
+    due_cards: 0,
+    mastered_cards: 0,
+    total_reviews: 0,
+    personal_corpus_count: 0,
+    open_phrase_packs: 1,
+  },
+};
+
+const MOCK_PACKS = {
+  license: "CC-BY 2.0 (Tatoeba)",
+  packs: [
+    {
+      id: "pack-l1-checkin",
+      level: "L1",
+      band: 1,
+      title: "Checking In & Questions",
+      focus: "Short everyday questions.",
+      character_hooks: [{ char: "點解 / 為什麼", note: "Everyday Cantonese for why." }],
+      license: "CC-BY 2.0 (Tatoeba)",
+      saved_count: 0,
+      mastered_count: 0,
+      items: [
+        {
+          id: "tat-bridge-10756030",
+          band: 1,
+          canto_trad: "你講乜嘢呀？",
+          canto_jyutping: "nei5 gong2 mat1 je5 aa3",
+          canto_units: [
+            ["你", "nei5"],
+            ["講", "gong2"],
+          ],
+          mando_trad: "你說什麼？",
+          mando_pinyin: "nǐ shuō shén me",
+          mando_units: [
+            ["你", "nǐ"],
+            ["說", "shuō"],
+          ],
+          english: "What did you say?",
+          bridge_notes: [{ canto: "講", mando: "說", kind: "verb", note: "講 ↔ 說" }],
+          in_review: false,
+          mastered: false,
+        },
+      ],
+    },
+  ],
+};
+
+const MOCK_BANK = {
+  license: "CC-BY 2.0 (Tatoeba) + CC-BY 4.0 (HKCanCor) + Taiwan MOE TBCL",
+  minimal_pairs: { cantonese: [], mandarin: [] },
+  learn_shelf: [],
+};
+
+describe("Sprout frontend", () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    if (!Element.prototype.getAnimations) {
+      Element.prototype.getAnimations = () => [];
+    }
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    window.localStorage.clear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
+        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
+        if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/sprout/brief")) return Response.json({ lane: "cantonese", profile: null, markdown: "# Brief" });
+        if (url.includes("/api/sprout/corpus")) return Response.json({ items: [], total: 0, open_matches: [] });
+        return Response.json({ ok: true });
+      }),
+    );
+  });
+
+  afterEach(() => {
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  test("renders Speak phrase packs, preserved clickable Roadmap/Courses/Library tabs, and exposes UI SDK agent snapshot", async () => {
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<SproutApp />);
+    });
+
+    expect(container.textContent).toContain("Checking In & Questions");
+    expect(container.textContent).toContain("你講乜嘢呀？");
+    expect(container.textContent).toContain("講 ↔ 說");
+    expect(container.textContent).not.toContain("[object Object]");
+    expect(container.textContent).toContain("Roadmap");
+    expect(container.textContent).toContain("Courses");
+    expect(container.textContent).toContain("Library");
+
+    const agent = createAgent();
+    const snap = agent.snapshot();
+    expect(JSON.stringify(snap)).toContain("Roadmap");
+    expect(JSON.stringify(snap)).toContain("Courses");
+
+    const roadmapTab = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Roadmap"),
+    );
+    expect(roadmapTab).toBeTruthy();
+    await act(async () => {
+      roadmapTab?.click();
+    });
+    expect(container.textContent).toContain("Visual stepping-stone path");
+    expect(container.textContent).toContain("Coming soon");
+
+    const coursesTab = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Courses"),
+    );
+    await act(async () => {
+      coursesTab?.click();
+    });
+    expect(container.textContent).toContain("Course Library");
+    expect(container.textContent).toContain("Coming soon");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test("parses ChatGPT conversations.json strictly client-side and filters non-Chinese chats", () => {
+    const sample = JSON.stringify([
+      {
+        id: "en-only",
+        title: "Work notes",
+        update_time: 1700000000,
+        mapping: {
+          n1: { message: { author: { role: "user" }, content: { parts: ["Just English text"] } } },
+        },
+      },
+      {
+        id: "hk-chat",
+        title: "Cantonese ordering",
+        update_time: 1700005000,
+        mapping: {
+          n1: {
+            message: {
+              author: { role: "assistant" },
+              content: { parts: ["唔該我要一杯凍檸茶\n點解咁貴呀"] },
+            },
+          },
+        },
+      },
+    ]);
+    const parsed = parseChatGptExportClientSide(sample);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].detectedLane).toBe("cantonese");
+    expect(parsed[0].chineseLineCount).toBe(2);
+  });
+});

@@ -188,6 +188,22 @@ FIXTURES = {
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
         no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),
     ),
+    'sprout': Fixture(
+        args=lambda db: {
+            'sprout_overview': {},
+            'sprout_phrase_packs': {},
+            'sprout_search_corpus': {},
+            'sprout_tutor_brief': {},
+            'sprout_ingest_corpus': {'items': [{'language': 'cantonese', 'text': '唔該借借'}]},
+            'sprout_review_card': {'card_id': 'card-1', 'rating': 3},
+            'sprout_sql': {'sql': 'SELECT 1'},
+        },
+        no_resource={
+            name: 'The signed-in bearer determines the sole Durable Object, including for supplied card IDs and SQL.'
+            for name in ('sprout_overview', 'sprout_phrase_packs', 'sprout_search_corpus',
+                         'sprout_tutor_brief', 'sprout_ingest_corpus', 'sprout_review_card', 'sprout_sql')
+        },
+    ),
     'workout': Fixture(
         args=lambda db: {
             'workout_overview': {},

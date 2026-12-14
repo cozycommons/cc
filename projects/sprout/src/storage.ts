@@ -1,0 +1,181 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+
+export const sproutSchemaStatements = [
+  `CREATE TABLE IF NOT EXISTS learner_prefs (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    primary_lane TEXT NOT NULL DEFAULT 'cantonese',
+    bridge_visible INTEGER NOT NULL DEFAULT 1,
+    script_mode TEXT NOT NULL DEFAULT 'traditional',
+    local_plugin_url TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS level_profiles (
+    lane TEXT PRIMARY KEY,
+    ear_band INTEGER NOT NULL DEFAULT 1,
+    tone_score REAL NOT NULL DEFAULT 0,
+    read_band INTEGER NOT NULL DEFAULT 1,
+    speak_band INTEGER NOT NULL DEFAULT 1,
+    summary TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ear_cards (
+    id TEXT PRIMARY KEY,
+    source_kind TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    pack_id TEXT NOT NULL DEFAULT '',
+    canto_trad TEXT NOT NULL DEFAULT '',
+    canto_jyutping TEXT NOT NULL DEFAULT '',
+    mando_trad TEXT NOT NULL DEFAULT '',
+    mando_pinyin TEXT NOT NULL DEFAULT '',
+    english TEXT NOT NULL,
+    bridge_note TEXT NOT NULL DEFAULT '',
+    stability REAL NOT NULL DEFAULT 1.0,
+    difficulty REAL NOT NULL DEFAULT 5.0,
+    reps INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    due_at REAL NOT NULL,
+    last_reviewed_at TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS review_logs (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    reviewed_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS user_corpus (
+    id TEXT PRIMARY KEY,
+    language TEXT NOT NULL,
+    text TEXT NOT NULL,
+    reading TEXT NOT NULL DEFAULT '',
+    english TEXT NOT NULL DEFAULT '',
+    source_label TEXT NOT NULL DEFAULT 'personal',
+    notes TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    UNIQUE(language, text)
+  )`,
+  `CREATE TABLE IF NOT EXISTS tutor_sessions (
+    id TEXT PRIMARY KEY,
+    lane TEXT NOT NULL,
+    title TEXT NOT NULL,
+    raw_notes TEXT NOT NULL,
+    extracted_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
+];
+
+export const sproutIndexes = [
+  "CREATE UNIQUE INDEX IF NOT EXISTS ear_cards_source_unique ON ear_cards(source_kind, source_id) WHERE source_id != ''",
+  "CREATE INDEX IF NOT EXISTS ear_cards_due_idx ON ear_cards(due_at)",
+  "CREATE INDEX IF NOT EXISTS user_corpus_lang_created_idx ON user_corpus(language, created_at DESC)",
+  "CREATE INDEX IF NOT EXISTS tutor_sessions_created_idx ON tutor_sessions(created_at DESC)",
+];
+
+export type SqlValue = string | number | null;
+export type SqlRow = Record<string, SqlValue>;
+
+export interface SproutStorage {
+  query<T extends SqlRow = SqlRow>(sql: string, ...bindings: SqlValue[]): T[];
+  transaction<T>(callback: () => T): T;
+}
+
+export function json(data: unknown, status = 200): Response {
+  return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+export function hasMigrationToken(request: Request, token?: string): boolean {
+  if (!token) return false;
+  const authorization = request.headers.get("Authorization") ?? "";
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(authorization), digest(`Bearer ${token}`));
+}
+
+const EXPORT_TABLES = [
+  "learner_prefs",
+  "level_profiles",
+  "ear_cards",
+  "review_logs",
+  "user_corpus",
+  "tutor_sessions",
+] as const;
+
+type ExportTable = (typeof EXPORT_TABLES)[number];
+
+export async function migrationRequest(
+  request: Request,
+  path: string,
+  storage: SproutStorage,
+  token?: string,
+): Promise<Response> {
+  if (!hasMigrationToken(request, token)) {
+    return json({ detail: "Not Found" }, 404);
+  }
+  if (request.method === "GET" && path === "/_admin/export") {
+    const dump: Record<string, SqlRow[]> = {};
+    for (const table of EXPORT_TABLES) {
+      dump[table] = storage.query(`SELECT * FROM ${table}`);
+    }
+    return json({ version: 1, tables: dump });
+  }
+  if (request.method !== "POST" || path !== "/_admin/import") {
+    return json({ detail: "Not Found" }, 404);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ detail: "Invalid JSON body" }, 422);
+  }
+  if (!body || typeof body !== "object" || !("tables" in body)) {
+    return json({ detail: "Expected { tables: { ... } }" }, 422);
+  }
+  const tables = (body as { tables: unknown }).tables;
+  if (!tables || typeof tables !== "object" || Array.isArray(tables)) {
+    return json({ detail: "Expected tables object" }, 422);
+  }
+
+  const allowedColumns: Record<ExportTable, readonly string[]> = {
+    learner_prefs: ["id", "primary_lane", "bridge_visible", "script_mode", "local_plugin_url", "updated_at"],
+    level_profiles: ["lane", "ear_band", "tone_score", "read_band", "speak_band", "summary", "updated_at"],
+    ear_cards: [
+      "id", "source_kind", "source_id", "pack_id", "canto_trad", "canto_jyutping",
+      "mando_trad", "mando_pinyin", "english", "bridge_note", "stability",
+      "difficulty", "reps", "lapses", "due_at", "last_reviewed_at", "created_at",
+    ],
+    review_logs: ["id", "card_id", "rating", "reviewed_at"],
+    user_corpus: ["id", "language", "text", "reading", "english", "source_label", "notes", "tags", "created_at"],
+    tutor_sessions: ["id", "lane", "title", "raw_notes", "extracted_count", "created_at"],
+  };
+
+  try {
+    const imported = storage.transaction(() => {
+      const counts: Record<string, number> = {};
+      for (const table of EXPORT_TABLES) {
+        const rows = (tables as Record<string, unknown>)[table];
+        if (!Array.isArray(rows)) continue;
+        if (rows.length > 500) throw new Error("Too many rows");
+        const cols = allowedColumns[table];
+        const placeholders = cols.map(() => "?").join(", ");
+        const stmt = `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`;
+        for (const row of rows) {
+          if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Invalid row");
+          const rec = row as Record<string, unknown>;
+          const values: SqlValue[] = cols.map((col) => {
+            const val = rec[col];
+            if (val === undefined || val === null) return null;
+            if (typeof val === "string" || typeof val === "number") return val;
+            throw new Error("Invalid column value");
+          });
+          storage.query(stmt, ...values);
+        }
+        counts[table] = rows.length;
+      }
+      return counts;
+    });
+    return json({ imported });
+  } catch {
+    return json({ detail: "Import payload rejected" }, 422);
+  }
+}

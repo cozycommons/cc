@@ -1,0 +1,348 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { ArrowLeft } from "lucide-react";
+import {
+  setAccountScope,
+  sproutApi,
+  type Lane,
+  type OpenBank,
+  type PhrasePack,
+  type SproutState,
+} from "./api";
+import { CorpusView } from "./components/CorpusView";
+import { LevelSetDialog } from "./components/LevelSetDialog";
+import { CoursesView, LibraryView, RoadmapView } from "./components/ReferenceViews";
+import { ReviewView } from "./components/ReviewView";
+import { SpeakView } from "./components/SpeakView";
+import { ToneMirrorView } from "./components/ToneMirrorView";
+
+type TabKey = "speak" | "review" | "tone" | "corpus" | "roadmap" | "courses" | "library";
+
+export default function SproutApp() {
+  const [state, setState] = useState<SproutState | null>(null);
+  const [packs, setPacks] = useState<PhrasePack[]>([]);
+  const [openBank, setOpenBank] = useState<OpenBank | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabKey>("speak");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [tonePhrase, setTonePhrase] = useState<{
+    hanzi: string;
+    reading: string;
+    units: [string, string][];
+  } | null>(null);
+
+  const loadAll = useCallback(async () => {
+    const [st, pk, bank] = await Promise.all([
+      sproutApi.state(),
+      sproutApi.phrasePacks(),
+      sproutApi.openBank(),
+    ]);
+    setState(st);
+    setPacks(pk.packs);
+    setOpenBank(bank);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const health = await sproutApi.health();
+        if (!active) return;
+        setUserId(health.user_id);
+        setAccountScope(health.user_id);
+        if (health.user_id) {
+          const savedTab = window.localStorage.getItem(`sprout:${health.user_id}:tab`) as TabKey | null;
+          if (savedTab && ["speak", "review", "tone", "corpus", "roadmap", "courses", "library"].includes(savedTab)) {
+            setTab(savedTab);
+          }
+        }
+        await loadAll();
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Could not load Sprout");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadAll]);
+
+  function handleTabChange(next: string | null) {
+    if (!next) return;
+    const nextTab = next as TabKey;
+    setTab(nextTab);
+    if (userId) {
+      try {
+        window.localStorage.setItem(`sprout:${userId}:tab`, nextTab);
+      } catch {
+        // Ignore storage quota errors.
+      }
+    }
+  }
+
+  const lane: Lane = state?.prefs.primary_lane ?? "cantonese";
+  const bridgeVisible = state?.prefs.bridge_visible ?? true;
+
+  const defaultTonePhrase = useMemo(() => {
+    const first = packs[0]?.items[0];
+    if (!first) {
+      return {
+        hanzi: lane === "cantonese" ? "你講乜嘢呀？" : "你說什麼？",
+        reading: lane === "cantonese" ? "nei5 gong2 mat1 je5 aa3" : "nǐ shuō shén me",
+        units: (lane === "cantonese"
+          ? [["你", "nei5"], ["講", "gong2"], ["乜", "mat1"], ["嘢", "je5"], ["呀", "aa3"]]
+          : [["你", "nǐ"], ["說", "shuō"], ["什", "shén"], ["麼", "me"]]) as [string, string][],
+      };
+    }
+    return lane === "cantonese"
+      ? { hanzi: first.canto_trad, reading: first.canto_jyutping, units: first.canto_units }
+      : { hanzi: first.mando_trad, reading: first.mando_pinyin, units: first.mando_units };
+  }, [packs, lane]);
+
+  function flash(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2800);
+  }
+
+  async function handleLaneSwitch(nextLane: Lane) {
+    if (!state || state.prefs.primary_lane === nextLane) return;
+    try {
+      const prefs = await sproutApi.updatePrefs({ primary_lane: nextLane });
+      setState((prev) => (prev ? { ...prev, prefs } : prev));
+      setTonePhrase(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update lane");
+    }
+  }
+
+  async function handleBridgeToggle(checked: boolean) {
+    try {
+      const prefs = await sproutApi.updatePrefs({ bridge_visible: checked });
+      setState((prev) => (prev ? { ...prev, prefs } : prev));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update bridge toggle");
+    }
+  }
+
+  async function handleImportPack(packId: string, itemId?: string) {
+    const res = await sproutApi.importPack(packId, itemId);
+    await loadAll();
+    flash(
+      res.inserted > 0
+        ? `Added ${res.inserted} phrase${res.inserted === 1 ? "" : "s"} to Ear Review.`
+        : "Already queued in Ear Review.",
+    );
+  }
+
+  async function handleReview(cardId: string, rating: 1 | 2 | 3 | 4) {
+    const res = await sproutApi.review(cardId, rating);
+    await loadAll();
+    flash(`Next review in ${res.interval_days}d.`);
+  }
+
+  async function handleDeleteCard(cardId: string) {
+    await sproutApi.deleteCard(cardId);
+    await loadAll();
+    flash("Removed from Ear Review.");
+  }
+
+  async function handleCreateCard(card: Parameters<typeof sproutApi.createCard>[0]) {
+    await sproutApi.createCard(card);
+    await loadAll();
+    flash("Added custom phrase to Ear Review.");
+  }
+
+  async function handleSaveLevelSet(input: Parameters<typeof sproutApi.saveLevelSet>[0]) {
+    await sproutApi.saveLevelSet(input);
+    await loadAll();
+    flash("Saved 4-axis level calibration.");
+  }
+
+  async function handleSavePluginUrl(url: string) {
+    const prefs = await sproutApi.updatePrefs({ local_plugin_url: url });
+    setState((prev) => (prev ? { ...prev, prefs } : prev));
+  }
+
+  return (
+    <div className="sp-page">
+      <div className="sp-shell">
+        <header className="sp-top">
+          <a className="sp-back" href="https://cozycommons.dev">
+            <ArrowLeft size={16} aria-hidden="true" />
+            Cozy Commons
+          </a>
+          {state && (
+            <div className="sp-row">
+              <span className="sp-pill">
+                {state.stats.due_cards} due · {state.stats.personal_corpus_count} in lake
+              </span>
+            </div>
+          )}
+        </header>
+
+        <section className="sp-hero">
+          <div>
+            <h1>Sprout</h1>
+            <p className="sp-subtitle">
+              Hong Kong Cantonese and Taiwan Mandarin — ear-first phrase packs, tone contour feedback, and your personal corpus lake.
+            </p>
+          </div>
+
+          {state && (
+            <div className="sp-controls">
+              <div className="sp-seg" role="group" aria-label="Active language lane">
+                <Button
+                  data-active={lane === "cantonese"}
+                  aria-pressed={lane === "cantonese"}
+                  onClick={() => handleLaneSwitch("cantonese")}
+                >
+                  HK Cantonese
+                </Button>
+                <Button
+                  data-active={lane === "mandarin"}
+                  aria-pressed={lane === "mandarin"}
+                  onClick={() => handleLaneSwitch("mandarin")}
+                >
+                  Taiwan Mandarin
+                </Button>
+              </div>
+
+              <label className="sp-switch-label">
+                HK ↔ TW Bridge
+                <Switch
+                  className="sp-switch"
+                  checked={bridgeVisible}
+                  onCheckedChange={handleBridgeToggle}
+                >
+                  <SwitchThumb className="sp-switch-thumb" />
+                </Switch>
+              </label>
+
+              <LevelSetDialog
+                lane={lane}
+                current={state.level_profiles[lane] ?? null}
+                onSave={handleSaveLevelSet}
+              />
+            </div>
+          )}
+        </section>
+
+        {error && (
+          <div className="sp-alert" role="alert">
+            {error}
+          </div>
+        )}
+        {toast && (
+          <div className="sp-banner" role="status">
+            {toast}
+          </div>
+        )}
+
+        {loading ? (
+          <section className="sp-card">
+            <p className="sp-muted" style={{ margin: 0 }}>
+              Loading Sprout studio...
+            </p>
+          </section>
+        ) : state ? (
+          <main>
+            <Tabs value={tab} onValueChange={handleTabChange}>
+              <TabsList className="sp-tabs-list" aria-label="Sprout sections">
+                <TabsTab className="sp-tab" value="speak">
+                  Speak
+                </TabsTab>
+                <TabsTab className="sp-tab" value="review">
+                  Review <span className="sp-tab-badge">{state.stats.due_cards}</span>
+                </TabsTab>
+                <TabsTab className="sp-tab" value="tone">
+                  Tone Mirror
+                </TabsTab>
+                <TabsTab className="sp-tab" value="corpus">
+                  Corpus &amp; Brief
+                </TabsTab>
+                <TabsTab className="sp-tab" value="roadmap">
+                  Roadmap <span className="sp-tab-badge">Soon</span>
+                </TabsTab>
+                <TabsTab className="sp-tab" value="courses">
+                  Courses <span className="sp-tab-badge">Soon</span>
+                </TabsTab>
+                <TabsTab className="sp-tab" value="library">
+                  Library <span className="sp-tab-badge">Soon</span>
+                </TabsTab>
+              </TabsList>
+
+              <div style={{ marginTop: 14 }}>
+                <TabsPanel value="speak">
+                  <SpeakView
+                    lane={lane}
+                    bridgeVisible={bridgeVisible}
+                    packs={packs}
+                    minimalPairs={openBank?.minimal_pairs[lane] ?? []}
+                    onImportPack={handleImportPack}
+                    onSelectTonePhrase={(hanzi, reading, units) => {
+                      setTonePhrase({ hanzi, reading, units });
+                      handleTabChange("tone");
+                    }}
+                  />
+                </TabsPanel>
+
+                <TabsPanel value="review">
+                  <ReviewView
+                    lane={lane}
+                    bridgeVisible={bridgeVisible}
+                    cards={state.ear_cards}
+                    onReview={handleReview}
+                    onDeleteCard={handleDeleteCard}
+                    onCreateCard={handleCreateCard}
+                    onJumpSpeak={() => handleTabChange("speak")}
+                  />
+                </TabsPanel>
+
+                <TabsPanel value="tone">
+                  <ToneMirrorView lane={lane} phrase={tonePhrase ?? defaultTonePhrase} />
+                </TabsPanel>
+
+                <TabsPanel value="corpus">
+                  <CorpusView
+                    lane={lane}
+                    tutorSessions={state.tutor_sessions}
+                    learnShelf={openBank?.learn_shelf ?? []}
+                    onRefreshState={loadAll}
+                  />
+                </TabsPanel>
+
+                <TabsPanel value="roadmap">
+                  <RoadmapView
+                    localPluginUrl={state.prefs.local_plugin_url}
+                    onSavePluginUrl={handleSavePluginUrl}
+                    onJumpSpeak={() => handleTabChange("speak")}
+                  />
+                </TabsPanel>
+
+                <TabsPanel value="courses">
+                  <CoursesView
+                    onOpenRoadmap={() => handleTabChange("roadmap")}
+                    onJumpSpeak={() => handleTabChange("speak")}
+                  />
+                </TabsPanel>
+
+                <TabsPanel value="library">
+                  <LibraryView onJumpCorpus={() => handleTabChange("corpus")} />
+                </TabsPanel>
+              </div>
+            </Tabs>
+          </main>
+        ) : null}
+
+        <footer className="sp-provenance">
+          Open corpus data: {openBank?.license ?? "CC-BY 2.0 (Tatoeba) + CC-BY 4.0 (HKCanCor) + Taiwan MOE TBCL"}. No paid courses or scraped dictionaries are bundled.
+        </footer>
+      </div>
+    </div>
+  );
+}
