@@ -468,6 +468,23 @@ async function handleFlashLabSaved(method, urlObj, body) {
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
+const ALLOWED_MAP_PART_SUFFIXES = new Map([
+  ['scene.json.gz', 'scene.json.gz'],
+  ['scene0.bin.gz', 'scene0.bin.gz'],
+  ['scene1.bin.gz', 'scene1.bin.gz'],
+  ['tex.bin', 'tex.bin'],
+  ['mesh', 'tri.gz'],
+]);
+
+function safeMapAssetUrl(meta, suffix) {
+  const root = String(meta?.asset_root || '');
+  const displayName = String(meta?.display_name || '');
+  if (!root.startsWith('/coach/assets/v/') || root.includes('..') || !displayName || displayName.includes('/')) {
+    return null;
+  }
+  return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}`;
+}
+
 /**
  * Drop-in fetch replacement for ported engine modules: intercepts `/api/...` routes
  * and serves them from Cozy Commons' authenticated `/coach/...` backend & private map store.
@@ -475,7 +492,7 @@ async function handleFlashLabSaved(method, urlObj, body) {
 export async function coachFetch(input, init = {}) {
   const rawUrl = typeof input === 'string' ? input : input?.url || '';
   if (!rawUrl.startsWith('/api/')) {
-    return globalThis.fetch(input, init);
+    return jsonResponse({ error: 'Unsupported bridge route' }, 404);
   }
 
   const urlObj = new URL(rawUrl, 'https://coach.local');
@@ -488,9 +505,11 @@ export async function coachFetch(input, init = {}) {
   if (mapPartMatch) {
     const meta = resolveMapMeta(mapPartMatch[1]);
     if (!meta) return jsonResponse({ error: `Map "${mapPartMatch[1]}" is not installed` }, 404);
-    const part = mapPartMatch[2];
-    const filename = part === 'mesh' ? `${meta.display_name}.tri.gz` : `${meta.display_name}.${part}`;
-    return globalThis.fetch(`${getUrl()}${meta.asset_root}/${encodeURIComponent(filename)}`, {
+    const suffix = ALLOWED_MAP_PART_SUFFIXES.get(mapPartMatch[2]);
+    if (!suffix) return jsonResponse({ error: 'Unsupported map asset part' }, 404);
+    const assetUrl = safeMapAssetUrl(meta, suffix);
+    if (!assetUrl) return jsonResponse({ error: 'Invalid map asset path' }, 404);
+    return globalThis.fetch(assetUrl, {
       headers: { Authorization: `Bearer ${token}` },
       signal: init?.signal,
     });
@@ -504,11 +523,14 @@ export async function coachFetch(input, init = {}) {
     const mm = VALORANT_MINIMAPS[key] || VALORANT_MINIMAPS.bind;
     let mapJson = {};
     try {
-      const r = await globalThis.fetch(`${getUrl()}${meta.asset_root}/${encodeURIComponent(`${meta.display_name}.json`)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: init?.signal,
-      });
-      if (r.ok) mapJson = await r.json();
+      const jsonUrl = safeMapAssetUrl(meta, 'json');
+      if (jsonUrl) {
+        const r = await globalThis.fetch(jsonUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: init?.signal,
+        });
+        if (r.ok) mapJson = await r.json();
+      }
     } catch {
       mapJson = {};
     }
