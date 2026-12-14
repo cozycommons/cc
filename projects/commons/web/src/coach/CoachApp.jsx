@@ -64,6 +64,7 @@ function CoachWorkspace({ token }) {
   const [drillType, setDrillType] = useState('guardian_dm');
   const [drillScore, setDrillScore] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [analyzingAll, setAnalyzingAll] = useState(false);
 
   // Touch swipe between tabs on mobile
   const swipeStartRef = useRef(null);
@@ -133,6 +134,26 @@ function CoachWorkspace({ token }) {
     } finally {
       setUploading(false);
       e.target.value = '';
+    }
+  }
+
+  async function handleAnalyzeQueued() {
+    const queued = matches.filter((m) => m.has_replay && m.analysis_status !== 'ready');
+    if (!queued.length) return;
+    setAnalyzingAll(true);
+    setError('');
+    setNotice('');
+    try {
+      for (let i = 0; i < queued.length; i += 1) {
+        setNotice(`Analyzing ${i + 1}/${queued.length} (${queued[i].map_id || queued[i].match_id.slice(0, 8)})…`);
+        await analyzeCoachMatch(token, queued[i].match_id, gameId);
+      }
+      setNotice(`Analyzed ${queued.length} match${queued.length === 1 ? '' : 'es'} — Reels, Trends & 3D Study are ready.`);
+      await refreshAll(gameId);
+    } catch (err) {
+      setError(err.message || 'Analysis failed');
+    } finally {
+      setAnalyzingAll(false);
     }
   }
 
@@ -503,10 +524,23 @@ function CoachWorkspace({ token }) {
             {tab === 'matches' && (
               <div className="coach-grid">
                 <section className="coach-card">
-                  <h2>
-                    <Play size={18} />
-                    Recent Matches &amp; Replays
-                  </h2>
+                  <div className="coach-study-sidebar-head" style={{ marginBottom: 10 }}>
+                    <h2 style={{ margin: 0 }}>
+                      <Play size={18} />
+                      Recent Matches &amp; Replays
+                    </h2>
+                    {matches.some((m) => m.has_replay && m.analysis_status !== 'ready') && (
+                      <button
+                        type="button"
+                        className="coach-btn coach-btn-accent"
+                        disabled={analyzingAll}
+                        onClick={handleAnalyzeQueued}
+                      >
+                        <Sparkles size={14} />
+                        {analyzingAll ? 'Analyzing…' : 'Analyze All'}
+                      </button>
+                    )}
+                  </div>
                   {!matches.length ? (
                     <p className="coach-muted">No replays uploaded yet. Drop one or more parsed demos to start studying in 3D.</p>
                   ) : (
