@@ -141,8 +141,31 @@ export const VALORANT_AGENT_IDS = {
   waylay: 'df1cb487-4902-002e-5c17-d28e83e78588',
 };
 
+export const MAP_CODENAME_ALIASES = {
+  infinity: 'abyss',
+  ascent: 'ascent',
+  duality: 'bind',
+  foxtrot: 'breeze',
+  rook: 'corrode',
+  canyon: 'fracture',
+  triad: 'haven',
+  port: 'icebox',
+  jam: 'lotus',
+  pitt: 'pearl',
+  bonsai: 'split',
+  plummet: 'summit',
+  juliett: 'sunset',
+};
+
+export function normalizeMapKey(mapId) {
+  const raw = String(mapId || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (VALORANT_MAPS[raw]) return raw;
+  return MAP_CODENAME_ALIASES[raw] || raw;
+}
+
 export function getMapVisual(mapId) {
-  const key = String(mapId || '').trim().toLowerCase();
+  const key = normalizeMapKey(mapId);
   return VALORANT_MAPS[key] || null;
 }
 

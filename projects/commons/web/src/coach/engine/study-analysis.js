@@ -31,16 +31,17 @@ export function fights(r) {
 export function analyze(r, f) {
   const { me, enemy, t, enemy_saw: sight } = f;
   // An earlier encounter with the same player isn't evidence of this peek.
-  const contact = !sight?.smoked && sight?.you_t != null && t - sight.you_t <= 5 && sight.you_t <= t
+  const contact = !sight?.smoked && sight?.you_t != null && t - sight.you_t <= 3.5 && sight.you_t <= t
     ? sight.you_t : null;
-  const start = contact ?? Math.max(r.start, t - 2);
+  const start = contact ?? Math.max(r.start, t - 1.6);
   const shots = r.shots.filter(s => s[1] === me && s[0] >= start && s[0] <= t + 0.01);
   const hit = shots.findIndex(s => s[12]?.some(h => h.victim === enemy && h.damage > 0));
   const first = shots[0], at = contact == null ? null : measure(r, me, enemy, contact);
   const fire = first && measure(r, me, enemy, first[0], first);
-  const flash = r.flashes.filter(a => a.player === me && a.t <= t && a.t >= start - 8).at(-1);
-  const from = Math.max(r.start, Math.min(start - 1.4, flash ? flash.t - 0.85 : Infinity));
-  const to = Math.min(r.end, t + 0.75);
+  // Only include a flash that actually set up this duel (within 3.5 s before contact), keeping clips tight.
+  const flash = r.flashes.filter(a => a.player === me && a.t <= t && a.t >= start - 3.5).at(-1);
+  const from = Math.max(r.start, Math.min(start - 1.0, flash ? flash.t - 0.55 : Infinity));
+  const to = Math.min(r.end, t + 0.65);
   const marks = [];
   function mark(label, time) {
     if (time == null || time < from || time > to) return;

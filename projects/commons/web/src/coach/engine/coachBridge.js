@@ -7,7 +7,7 @@ import {
   savePlaybook,
   simulateFlashThrow,
 } from '../coachApi';
-import { VALORANT_MAPS } from '../coachMaps';
+import { VALORANT_MAPS, normalizeMapKey } from '../coachMaps';
 
 export const VALORANT_MINIMAPS = Object.fromEntries(
   Object.entries(VALORANT_MAPS).map(([k, v]) => [
@@ -421,10 +421,17 @@ function buildRoundIntel({ focusPuuid, players, tracks, shots, kills, utility, r
       });
     }
 
-    // 4. Estimate contact time (when both players first faced each other cleanly inside 4 s)
+    // 4. Estimate contact time tightly so Fight Study clips jump straight into the duel:
+    // anchor on the first shot exchanged between you and this enemy (within 2.5 s), else mutual facing within 2.0 s.
     let contactT = null;
     let smokedAtContact = false;
-    for (let probe = Math.max(0, t - 4); probe <= t; probe += 0.1) {
+    const exchangeShot = shots.find(
+      (s) => (s[1] === focusPuuid || s[1] === enemy) && s[0] >= Math.max(0, t - 2.5) && s[0] <= t,
+    );
+    const probeStart = exchangeShot
+      ? Math.max(0, exchangeShot[0] - 0.45)
+      : Math.max(0, t - 2.0);
+    for (let probe = probeStart; probe <= t; probe += 0.1) {
       const meAt = sampleSlicedAt(myRows, probe);
       const enAt = sampleSlicedAt(eRows, probe);
       if (!meAt || !enAt) continue;
@@ -433,8 +440,10 @@ function buildRoundIntel({ focusPuuid, players, tracks, shots, kills, utility, r
       const distM = Math.hypot(dx, dy) / 100;
       if (distM > 55) continue;
       const bearingToEnemy = (Math.atan2(dy, dx) * 180) / Math.PI;
+      const bearingToMe = (Math.atan2(-dy, -dx) * 180) / Math.PI;
       const myErr = Math.abs(wrapDeg((meAt[4] || 0) - bearingToEnemy));
-      if (myErr <= 38) {
+      const enErr = Math.abs(wrapDeg((enAt[4] || 0) - bearingToMe));
+      if (myErr <= 32 && (exchangeShot || enErr <= 55)) {
         if (segmentNearSmoke(meAt, enAt, smokes, probe)) {
           smokedAtContact = true;
         } else {
@@ -442,6 +451,9 @@ function buildRoundIntel({ focusPuuid, players, tracks, shots, kills, utility, r
           break;
         }
       }
+    }
+    if (contactT == null && exchangeShot) {
+      contactT = Math.round(Math.max(0, exchangeShot[0] - 0.3) * 100) / 100;
     }
 
     // 5. Closest living teammate for trade spacing
@@ -639,9 +651,9 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     players[pid] = { ...info, me: pid === focusPuuid };
   }
 
-  const mapName = String(doc?.map || rec?.map_id || 'Bind');
-  const mapKey = mapName.toLowerCase();
-  const minimap = VALORANT_MINIMAPS[mapKey] || VALORANT_MINIMAPS.bind;
+  const rawMapName = String(doc?.map || rec?.map_id || 'Bind');
+  const mapKey = normalizeMapKey(rawMapName) || normalizeMapKey(rec?.map_id) || 'bind';
+  const minimap = VALORANT_MINIMAPS[mapKey] || VALORANT_MINIMAPS[normalizeMapKey(rec?.map_id)] || VALORANT_MINIMAPS.bind;
 
   const intel = buildRoundIntel({
     focusPuuid,
@@ -657,7 +669,7 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
 
   return {
     match_id: matchId,
-    map: minimap.name || mapName,
+    map: minimap.name || rawMapName,
     round: roundIdx,
     rounds: rounds.map((r, i) => ({ n: i, winner: r.winner ?? null })),
     attackers: null,
@@ -1151,7 +1163,7 @@ export async function coachFetch(input, init = {}) {
   if (mapMetaMatch) {
     const meta = resolveMapMeta(mapMetaMatch[1]);
     if (!meta) return jsonResponse({ error: `Map "${mapMetaMatch[1]}" is not installed` }, 404);
-    const key = String(meta.map_id || mapMetaMatch[1]).toLowerCase();
+    const key = normalizeMapKey(meta.map_id || mapMetaMatch[1]);
     const mm = VALORANT_MINIMAPS[key] || VALORANT_MINIMAPS.bind;
     let mapJson = {};
     try {
