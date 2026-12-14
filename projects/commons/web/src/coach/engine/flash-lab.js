@@ -139,7 +139,12 @@ export function createFlashLab({
   let lastLabResult = null;
   let lastLabOrigin = null;
   let savedThrows = [];
+  let pendingAutoThrowId = null;
+  let labError = "";
+  let improvingIdx = -1;
+  let improveNoteByIdx = new Map();
   let flashFetchSeq = 0;
+  let roundToken = 0;
 
   function setInspecting(next) {
     const val = !!next;
@@ -466,13 +471,15 @@ export function createFlashLab({
   async function runLabSimulate(customPose = null) {
     if (!currentMap) return;
     const pose = customPose || currentCameraPoseCm();
+    const reqMap = currentMap;
     lastLabOrigin = pose;
+    labError = "";
     try {
       const res = await coachFetch("/api/flash-lab/simulate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          map: currentMap,
+          map: reqMap,
           x: pose.x,
           y: pose.y,
           z: pose.z,
@@ -481,22 +488,99 @@ export function createFlashLab({
           kind: labKind,
         }),
       });
-      if (!res.ok) return;
+      if (reqMap !== currentMap) return;
+      if (!res.ok) {
+        let msg = `Simulation failed (HTTP ${res.status}).`;
+        try {
+          const errData = await res.json();
+          if (errData?.error || errData?.detail) msg = errData.error || errData.detail;
+        } catch {}
+        labError = msg;
+        if (open && activeTab === "lab") renderPanel();
+        return;
+      }
       lastLabResult = await res.json();
+      if (reqMap !== currentMap) return;
       showLabResult(lastLabResult);
       renderPanel();
-    } catch {}
+    } catch (err) {
+      if (reqMap !== currentMap) return;
+      labError = err?.message || "Could not simulate throw right now.";
+      if (open && activeTab === "lab") renderPanel();
+    }
   }
 
   async function loadSavedThrows() {
     if (!currentMap) return;
+    const reqMap = currentMap;
     try {
-      const res = await coachFetch("/api/flash-lab/saved?" + new URLSearchParams({ map: currentMap }));
-      if (!res.ok) return;
+      const res = await coachFetch("/api/flash-lab/saved?" + new URLSearchParams({ map: reqMap }));
+      if (reqMap !== currentMap) return;
+      if (!res.ok) {
+        labError = `Could not load saved throws (HTTP ${res.status}).`;
+        if (open && activeTab === "lab") renderPanel();
+        return;
+      }
       const d = await res.json();
+      if (reqMap !== currentMap) return;
       savedThrows = Array.isArray(d.items) ? d.items : [];
+      if (pendingAutoThrowId) {
+        const wantedId = pendingAutoThrowId;
+        pendingAutoThrowId = null;
+        const target = savedThrows.find((it) => it.id === wantedId);
+        if (target) {
+          labError = "";
+          if (open && activeTab === "lab") renderPanel();
+          teleportToSaved(target);
+          return;
+        }
+        labError = "Saved throw was not found on this map (it may have been deleted).";
+      }
       if (open && activeTab === "lab") renderPanel();
-    } catch {}
+    } catch (err) {
+      if (reqMap !== currentMap) return;
+      labError = err?.message || "Could not load saved throws.";
+      if (open && activeTab === "lab") renderPanel();
+    }
+  }
+
+  async function requestBetterThrow(idx) {
+    const f = gradedFlashes[idx];
+    if (!f || !currentMatchId || currentRound < 0 || !f.grade_id || improvingIdx >= 0) return;
+    const reqToken = roundToken;
+    const startSelected = selectedFlashIdx;
+    improvingIdx = idx;
+    improveNoteByIdx.delete(idx);
+    renderPanel();
+    try {
+      const res = await coachFetch(`/api/replays/${encodeURIComponent(currentMatchId)}/rounds/${currentRound}/flashes/improve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ grade_id: f.grade_id, throw_t: f.t }),
+      });
+      if (reqToken !== roundToken) return;
+      const d = await res.json();
+      if (reqToken !== roundToken) return;
+      if (!res.ok) throw new Error(d?.error || `HTTP ${res.status}`);
+      if (d.alternative) {
+        if (!gradedFlashes[idx]) return;
+        gradedFlashes[idx] = { ...gradedFlashes[idx], alternative: d.alternative };
+        improvingIdx = -1;
+        if (open && activeTab === "grade" && selectedFlashIdx === startSelected) {
+          showReplayFlash(idx, true);
+        }
+        return;
+      }
+      improveNoteByIdx.set(idx, d.note || "No cleaner 0-team-flash angle found from this spot.");
+    } catch (err) {
+      if (reqToken !== roundToken) return;
+      improveNoteByIdx.set(idx, err?.message || "Could not search alternative throw.");
+    } finally {
+      if (reqToken === roundToken) {
+        improvingIdx = -1;
+        if (open && activeTab === "grade") renderPanel();
+      }
+    }
   }
 
   async function saveCurrentThrow(name) {
@@ -569,6 +653,8 @@ export function createFlashLab({
         const active = idx === selectedFlashIdx ? " active" : "";
         const dodgeTxt = f.dodge_ms != null ? `${f.dodge_ms} ms · ${f.dodge_label}` : f.dodge_label;
         const pathNote = f.path_source === "estimated" ? "Estimated path" : f.path_source === "recorded" ? "Recorded path" : "Path unavailable";
+        const noteTxt = improveNoteByIdx.get(idx);
+        const canImprove = !f.alternative && f.is_kayo && f.grade_id && ["C", "D", "F"].includes(String(f.grade || "").toUpperCase());
         const altHtml = f.alternative
           ? `<div class="fl-alt">` +
             `<div class="fl-alt-head">Better throw ${f.alternative.forgiving ? "· forgiving (±1°)" : ""}</div>` +
@@ -578,7 +664,14 @@ export function createFlashLab({
             (idx === selectedFlashIdx ? `<button type="button" class="fl-btn" data-back-eyes="1">Back to Your eyes</button>` : "") +
             `</div>` +
             `</div>`
-          : "";
+          : canImprove
+            ? `<div class="fl-alt">` +
+              `<div class="fl-seg">` +
+              `<button type="button" class="fl-btn primary" data-improve="${idx}"${improvingIdx >= 0 ? " disabled" : ""}>${improvingIdx === idx ? "Searching 3D walls…" : "Find better throw in 3D"}</button>` +
+              `</div>` +
+              (noteTxt ? `<p class="fl-empty">${esc(noteTxt)}</p>` : "") +
+              `</div>`
+            : "";
         return (
           `<article class="fl-card${active}">` +
           `<div class="fl-card-head">` +
@@ -621,6 +714,8 @@ export function createFlashLab({
         `</div>`
       : "";
 
+    const errHtml = labError ? `<p class="fl-empty" role="alert">${esc(labError)}</p>` : "";
+
     return (
       `<div class="fl-lab-controls">` +
       `<div class="fl-seg">` +
@@ -633,6 +728,7 @@ export function createFlashLab({
       `<button type="button" class="fl-btn" id="fl-clear-btn">Clear</button>` +
       `</div>` +
       `</div>` +
+      errHtml +
       resHtml +
       savedHtml
     );
@@ -665,6 +761,9 @@ export function createFlashLab({
     for (const b of panel.querySelectorAll("[data-alt]")) {
       b.onclick = () => showReplayFlash(Number(b.dataset.alt), true);
     }
+    for (const b of panel.querySelectorAll("[data-improve]")) {
+      b.onclick = () => requestBetterThrow(Number(b.dataset.improve));
+    }
     for (const b of panel.querySelectorAll("[data-back-eyes]")) {
       b.onclick = () => {
         clear3d();
@@ -695,6 +794,7 @@ export function createFlashLab({
     if (clearBtn) {
       clearBtn.onclick = () => {
         lastLabResult = null;
+        labError = "";
         clear3d();
         renderPanel();
       };
@@ -718,13 +818,18 @@ export function createFlashLab({
     }
   }
 
-  async function setRound(R) {
+  async function setRound(R, opts = {}) {
     if (!R) return;
+    roundToken += 1;
     currentMap = R.map || currentMap;
     currentMatchId = R.match_id || currentMatchId;
     currentRound = R.round ?? -1;
+    pendingAutoThrowId = opts?.autoThrowId || null;
+    labError = "";
     gradedFlashes = [];
     selectedFlashIdx = -1;
+    improvingIdx = -1;
+    improveNoteByIdx.clear();
     clear3d();
     syncButton();
     if (currentMap) loadSavedThrows();

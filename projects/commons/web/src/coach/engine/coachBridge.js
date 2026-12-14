@@ -756,6 +756,50 @@ function friendlyFlashKind(kindRaw, agent = '') {
   return agent ? `${agent} flash` : kindRaw || 'Flash';
 }
 
+function formatAlternative(alt, throwT) {
+  if (!alt || typeof alt !== 'object') return null;
+  const pop = Array.isArray(alt.pop) && alt.pop.length >= 4
+    ? [throwT + Number(alt.pop[0]), alt.pop[1], alt.pop[2], alt.pop[3]]
+    : null;
+  return {
+    kind: alt.kind || 'overhand',
+    yaw: alt.yaw_deg ?? alt.yaw ?? 0,
+    pitch: alt.pitch_deg ?? alt.pitch ?? 0,
+    summary: alt.summary || alt.verdict || 'Calibrated 0-team-flash alternative throw.',
+    forgiving: Boolean(alt.forgiving),
+    dodge_ms: alt.dodge_ms ?? null,
+    pop,
+    path: (alt.path || []).map((pt) => [throwT + Number(pt[0]), pt[1], pt[2], pt[3]]),
+    bounces: (alt.bounces || []).map((pt) => [throwT + Number(pt[0]), pt[1], pt[2], pt[3]]),
+  };
+}
+
+async function handleRoundFlashImprove(matchId, roundIdx, body) {
+  const { doc, rec } = await getReplayAndMatch(matchId);
+  const mapKey = String(rec?.map_id || doc?.map || '').trim().toLowerCase();
+  const gradeId = String(body?.grade_id || '').trim();
+  const throwT = Number(body?.throw_t ?? 0);
+  if (!mapKey || !gradeId) {
+    return jsonResponse({ error: 'Missing map or flash grade id' }, 400);
+  }
+  const res = await improveFlashThrow(bridgeState.getToken(), {
+    game_id: bridgeState.gameId,
+    map_id: mapKey,
+    match_id: matchId,
+    grade_id: gradeId,
+  });
+  bridgeState.matchCache.delete(matchId);
+  const alt = formatAlternative(res?.alternative, throwT);
+  if (!alt) {
+    return jsonResponse({
+      alternative: null,
+      timed_out: Boolean(res?.timed_out),
+      note: res?.note || res?.verdict || 'No 0-team-flash improvement found from this position.',
+    });
+  }
+  return jsonResponse({ alternative: alt, cached: Boolean(res?.cached) });
+}
+
 async function handleRoundFlashesGet(matchId, roundIdx) {
   const { doc, rec } = await getReplayAndMatch(matchId);
   const world = sliceWorldRound(matchId, doc, rec, roundIdx);
@@ -808,19 +852,7 @@ async function handleRoundFlashesGet(matchId, roundIdx) {
       allies_blinded: bt.allies_blinded ?? 0,
       actual_path: actualPath,
       actual_pop: rawPop,
-      alternative: alt
-        ? {
-            kind: alt.kind,
-            yaw: alt.yaw_deg,
-            pitch: alt.pitch_deg,
-            summary: alt.verdict || '',
-            forgiving: Boolean(alt.forgiving),
-            dodge_ms: alt.dodge_ms,
-            pop: alt.pop ? [throwT + alt.pop[0], alt.pop[1], alt.pop[2], alt.pop[3]] : null,
-            path: (alt.path || []).map((pt) => [throwT + pt[0], pt[1], pt[2], pt[3]]),
-            bounces: (alt.bounces || []).map((pt) => [throwT + pt[0], pt[1], pt[2], pt[3]]),
-          }
-        : null,
+      alternative: formatAlternative(alt, throwT),
     };
   });
   return jsonResponse({ match_id: matchId, round: roundIdx, map: mapName, flashes });
@@ -986,40 +1018,56 @@ async function handleFlashLabSaved(method, urlObj, body) {
   const gameId = bridgeState.gameId;
   const mapKey = String(urlObj.searchParams.get('map') || body?.map || '').trim().toLowerCase();
 
-  // Delete via POST { action: 'delete', id, map? } or HTTP DELETE
+  function collectMapThrows(playbooks, filterMap) {
+    const ordered = (Array.isArray(playbooks) ? playbooks : [])
+      .filter((p) => !filterMap || p.map_id === filterMap)
+      .sort((a, b) => (a.side === 'attack' ? -1 : b.side === 'attack' ? 1 : 0));
+    const seen = new Set();
+    const items = [];
+    for (const pb of ordered) {
+      for (const raw of Array.isArray(pb.saved_throws_json) ? pb.saved_throws_json : []) {
+        const norm = normalizeSavedThrow(raw);
+        if (norm && !seen.has(norm.id)) {
+          seen.add(norm.id);
+          items.push({ ...norm, side: pb.side });
+        }
+      }
+    }
+    return items;
+  }
+
+  // Delete via POST { action: 'delete', id, map? } or HTTP DELETE (scans both Attack and Defense)
   const isDelete = method === 'DELETE' || (method === 'POST' && body?.action === 'delete');
   if (isDelete) {
     const id = String(body?.id || urlObj.searchParams.get('id') || '');
     if (!id) return jsonResponse({ error: 'Missing throw id' }, 400);
     const res = await listPlaybooks(token, gameId, mapKey || null);
-    const candidates = (res.playbooks || []).filter((p) => p.side === 'attack' && (!mapKey || p.map_id === mapKey));
-    let updatedItems = [];
+    const playbooks = res.playbooks || [];
+    const candidates = playbooks.filter((p) => !mapKey || p.map_id === mapKey);
     for (const pb of candidates) {
       const cleaned = (Array.isArray(pb.saved_throws_json) ? pb.saved_throws_json : [])
         .map(normalizeSavedThrow)
         .filter(Boolean);
       const next = cleaned.filter((item) => item.id !== id);
       if (next.length !== cleaned.length) {
-        await savePlaybook(token, pb.map_id, 'attack', {
+        await savePlaybook(token, pb.map_id, pb.side || 'attack', {
           gameId,
           planJson: pb.plan_json || {},
           savedThrowsJson: next,
         });
-        updatedItems = next;
+        pb.saved_throws_json = next;
       }
     }
-    return jsonResponse({ ok: true, items: updatedItems });
+    return jsonResponse({ ok: true, items: collectMapThrows(playbooks, mapKey || null) });
   }
 
   if (!mapKey) return jsonResponse({ error: 'Missing map name' }, 400);
   const res = await listPlaybooks(token, gameId, mapKey);
-  const existing = (res.playbooks || []).find((p) => p.map_id === mapKey && p.side === 'attack');
-  const saved = (Array.isArray(existing?.saved_throws_json) ? existing.saved_throws_json : [])
-    .map(normalizeSavedThrow)
-    .filter(Boolean);
+  const playbooks = res.playbooks || [];
+  const allSaved = collectMapThrows(playbooks, mapKey);
 
   if (method === 'GET') {
-    return jsonResponse({ map: mapKey, items: saved });
+    return jsonResponse({ map: mapKey, items: allSaved });
   }
   if (method === 'POST') {
     const hasXYZ = body?.x != null && body?.y != null && body?.z != null;
@@ -1034,6 +1082,11 @@ async function handleFlashLabSaved(method, urlObj, body) {
     if (!name || !eye) {
       return jsonResponse({ error: 'Saved throw requires name and camera coordinates' }, 400);
     }
+    const targetSide = body?.side === 'defense' ? 'defense' : 'attack';
+    const existing = playbooks.find((p) => p.map_id === mapKey && p.side === targetSide);
+    const sideSaved = (Array.isArray(existing?.saved_throws_json) ? existing.saved_throws_json : [])
+      .map(normalizeSavedThrow)
+      .filter(Boolean);
     const yaw = wrapDeg(body?.yaw ?? body?.yaw_deg ?? 0);
     const pitch = Number(body?.pitch ?? body?.pitch_deg ?? 0);
     const entry = {
@@ -1050,13 +1103,18 @@ async function handleFlashLabSaved(method, urlObj, body) {
       verdict: String(body?.verdict || ''),
       saved_at: new Date().toISOString(),
     };
-    const next = [...saved, entry].slice(-64);
-    await savePlaybook(token, mapKey, 'attack', {
+    const nextSide = [...sideSaved, entry].slice(-64);
+    await savePlaybook(token, mapKey, targetSide, {
       gameId,
       planJson: existing?.plan_json || {},
-      savedThrowsJson: next,
+      savedThrowsJson: nextSide,
     });
-    return jsonResponse({ ok: true, items: next });
+    if (existing) {
+      existing.saved_throws_json = nextSide;
+    } else {
+      playbooks.push({ map_id: mapKey, side: targetSide, plan_json: {}, saved_throws_json: nextSide });
+    }
+    return jsonResponse({ ok: true, items: collectMapThrows(playbooks, mapKey) });
   }
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
@@ -1114,6 +1172,15 @@ export async function coachFetch(input, init = {}) {
       callouts: mapJson.callouts || [],
       floors: mapJson.floors || [],
     });
+  }
+
+  // 2a. Round flash improve: POST /api/replays/:id/rounds/:n/flashes/improve
+  const roundFlashImproveMatch = path.match(/^\/api\/replays\/([^/]+)\/rounds\/(\d+)\/flashes\/improve$/);
+  if (roundFlashImproveMatch && method === 'POST') {
+    const matchId = decodeURIComponent(roundFlashImproveMatch[1]);
+    const n = Number(roundFlashImproveMatch[2]);
+    const body = init?.body ? JSON.parse(init.body) : {};
+    return handleRoundFlashImprove(matchId, n, body);
   }
 
   // 2. Round flashes: GET / POST /api/replays/:id/rounds/:n/flashes
