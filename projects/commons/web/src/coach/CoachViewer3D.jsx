@@ -269,11 +269,14 @@ export default function CoachViewer3D({
     if (initialTimeSec != null && Number.isFinite(Number(initialTimeSec))) {
       return Math.max(0, Number(initialTimeSec));
     }
+    return null;
+  });
+  const clipFightAt = (() => {
     const tInRound = initialClip?.metrics_json?.t_in_round_ms;
     return tInRound != null && Number.isFinite(Number(tInRound))
       ? Math.max(0, Math.round(Number(tInRound) / 10) / 100)
       : null;
-  });
+  })();
   const [retryNonce, setRetryNonce] = useState(0);
 
   const mapKey = mapMeta?.map_id || mapMeta?.display_name || '';
@@ -380,6 +383,12 @@ export default function CoachViewer3D({
       qs.set('round', String(startRound));
       if (startTime != null && Number.isFinite(startTime)) {
         qs.set('t', String(startTime));
+      } else if (clipFightAt != null && Number.isFinite(clipFightAt)) {
+        if (viewerMode === 'study') {
+          qs.set('fightAt', String(clipFightAt));
+        } else {
+          qs.set('t', String(Math.max(0, Number((clipFightAt - 3.5).toFixed(2)))));
+        }
       }
       if (viewerMode === 'study') {
         qs.set('view', 'study');
@@ -417,7 +426,7 @@ export default function CoachViewer3D({
       dispose?.();
       rootEl.innerHTML = '';
     };
-  }, [matchId, mapKey, gameId, localNodeUrl, viewerMode, startRound, startTime, initialThrowId, shareToken, retryNonce]);
+  }, [matchId, mapKey, gameId, localNodeUrl, viewerMode, startRound, startTime, clipFightAt, initialThrowId, shareToken, retryNonce]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }
