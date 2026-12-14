@@ -170,6 +170,45 @@
   border-color: var(--coach-walnut);
 }
 
+.coach-btn-icon.is-shared {
+  background: #e7f0e2;
+  color: #2f4a28;
+  border-color: var(--coach-moss-deep);
+}
+
+.coach-share-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 12px 15px;
+  border-radius: 14px;
+  background: var(--coach-surface);
+  border: 1.5px solid var(--coach-moss);
+  box-shadow: 0 6px 16px rgba(61, 47, 41, 0.07);
+}
+
+.coach-share-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.coach-share-banner-copy strong {
+  font-size: 0.86rem;
+  color: var(--coach-ink);
+}
+
+.coach-share-banner-copy input {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+}
+
 .coach-btn-accent {
   background: var(--coach-terra);
   color: #fffaf2;

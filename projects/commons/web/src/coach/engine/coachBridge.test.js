@@ -3,6 +3,8 @@ import {
   clearCoachBridgeCache,
   coachFetch,
   configureCoachBridge,
+  prefetchCoach3DSession,
+  registerBridgeCacheClearer,
 } from './coachBridge.js';
 import { analyze, fights } from './study-analysis.js';
 
@@ -388,5 +390,109 @@ describe('coachBridge contracts', () => {
     expect(data.alternative).toBeNull();
     expect(data.timed_out).toBe(true);
     expect(data.note).toContain('400 ms time budget');
+  });
+
+  it('serves read-only shared replays and versioned map assets without Authorization headers, shares prefetch cache key, and clears roundCache on mode switch', async () => {
+    const ver = 'b'.repeat(64);
+    const token = 'val:match-1.secretTokenForJason1234567890';
+    const clearer = vi.fn();
+    registerBridgeCacheClearer(clearer);
+
+    const store = new Map();
+    const fakeCache = {
+      match: async (k) => store.get(k)?.clone() || undefined,
+      put: async (k, v) => { store.set(k, v.clone()); },
+      keys: async () => [...store.keys()],
+      delete: async (k) => store.delete(k),
+    };
+    const prevCaches = globalThis.caches;
+    globalThis.caches = { open: async () => fakeCache, delete: async () => true };
+
+    try {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+        const s = String(url);
+        if (s.includes('/coach/assets/v/')) {
+          return Promise.resolve(new Response('{"meshes":[]}', { status: 200 }));
+        }
+        if (s.includes(`/coach/shared/${encodeURIComponent(token)}/replay`)) {
+          return Promise.resolve(new Response(JSON.stringify(sampleReplayDoc()), { status: 200 }));
+        }
+        if (s.includes(`/coach/shared/${token}/assets/v/${ver}/Bind.scene.json.gz`)) {
+          return Promise.resolve(new Response('{"meshes":[]}', { status: 200 }));
+        }
+        return Promise.resolve(new Response('{}', { status: 404 }));
+      });
+
+      // Prefetch as signed-in user populates the versioned asset cache
+      const authedMap = {
+        game_id: 'valorant',
+        map_id: 'bind',
+        display_name: 'Bind',
+        version_sha256: ver,
+        asset_root: `/coach/assets/v/${ver}/valorant/bind`,
+      };
+      prefetchCoach3DSession({ token: 'tok-owner', gameId: 'valorant', maps: [authedMap], mapMeta: authedMap });
+      await new Promise((r) => setTimeout(r, 10));
+      const beforeViewerFetches = fetchSpy.mock.calls.filter(([u]) => String(u).includes('Bind.scene.json.gz')).length;
+      expect(beforeViewerFetches).toBe(1);
+
+      // Opening the viewer hits the exact same cache entry (no duplicate fetch!)
+      const hitRes = await coachFetch('/api/maps3d/Bind/scene.json.gz');
+      expect(hitRes.ok).toBe(true);
+      const afterViewerFetches = fetchSpy.mock.calls.filter(([u]) => String(u).includes('Bind.scene.json.gz')).length;
+      expect(afterViewerFetches).toBe(1);
+
+      // Switching to shareToken clears registered round caches and works without Authorization
+      clearer.mockClear();
+      store.clear();
+      configureCoachBridge({
+        getToken: () => '',
+        shareToken: token,
+        sharedMatch: sampleMatchRec(),
+        gameId: 'valorant',
+        maps: [
+          {
+            game_id: 'valorant',
+            map_id: 'bind',
+            display_name: 'Bind',
+            version_sha256: ver,
+            asset_root: `/coach/shared/${token}/assets/v/${ver}`,
+          },
+        ],
+      });
+      expect(clearer).toHaveBeenCalledWith(null);
+
+      const assetRes = await coachFetch('/api/maps3d/Bind/scene.json.gz');
+      expect(assetRes.ok).toBe(true);
+      const assetCall = fetchSpy.mock.calls.find(([u]) => String(u).includes(`/assets/v/${ver}/Bind.scene.json.gz`));
+      expect(assetCall[1]?.headers?.Authorization).toBeUndefined();
+
+      const roundRes = await coachFetch('/api/replays/match-1/rounds/0?world=1');
+      expect(roundRes.ok).toBe(true);
+      const roundData = await roundRes.json();
+      expect(roundData.map).toBe('Bind');
+
+      // Read-only protections in share mode
+      const saveRes = await coachFetch('/api/flash-lab/saved', {
+        method: 'POST',
+        body: JSON.stringify({ map: 'Bind', name: 'Test', x: 0, y: 0, z: 100 }),
+      });
+      expect(saveRes.status).toBe(403);
+
+      const impRes = await coachFetch('/api/replays/match-1/rounds/0/flashes/improve', {
+        method: 'POST',
+        body: JSON.stringify({ grade_id: 'r1-u1', throw_t: 3.2 }),
+      });
+      const impData = await impRes.json();
+      expect(impData.alternative).toBeNull();
+      expect(impData.note).toMatch(/Read-only shared replay/i);
+
+      // Switching back from share mode to own copy clears round caches again
+      clearer.mockClear();
+      configureCoachBridge({ getToken: () => 'tok-owner', shareToken: null, gameId: 'valorant', maps: [authedMap] });
+      expect(clearer).toHaveBeenCalledWith(null);
+    } finally {
+      globalThis.caches = prevCaches;
+    }
   });
 });

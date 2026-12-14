@@ -3,8 +3,42 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import hmac
+import re
+import secrets
 from typing import Any
 from uuid import uuid4
+
+SHARE_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+MAX_SHARE_TOKEN_LEN = 200
+
+_PUBLIC_SHARED_MATCH_FIELDS = (
+    "match_id",
+    "game_id",
+    "map_id",
+    "mode",
+    "played_at",
+    "agent",
+    "has_replay",
+    "replay_sha256",
+    "analysis_status",
+    "study_summary_json",
+    "updated_at",
+)
+
+
+def _sanitize_match_row(row: dict[str, Any], *, include_owner: bool = True) -> dict[str, Any]:
+    if not include_owner:
+        return {k: row.get(k) for k in _PUBLIC_SHARED_MATCH_FIELDS if k in row}
+    out = dict(row)
+    stats = dict(out.get("stats_json") or {})
+    has_share = bool(stats.pop("share_secret", None))
+    share_created_at = stats.pop("share_created_at", None)
+    out["stats_json"] = stats
+    out["share_enabled"] = has_share
+    if share_created_at:
+        out["share_created_at"] = share_created_at
+    return out
 
 from .constants import (
     DEFAULT_GAME,
@@ -96,7 +130,7 @@ class CoachStore:
         )
         if has_replay_only:
             query = query.eq("has_replay", True)
-        return (
+        rows = (
             query.order("played_at", desc=True, nullsfirst=False)
             .order("updated_at", desc=True)
             .limit(limit)
@@ -104,6 +138,7 @@ class CoachStore:
             .data
             or []
         )
+        return [_sanitize_match_row(r) for r in rows]
 
     def get_match(self, user_id: str, game_id: str, match_id: str) -> dict[str, Any] | None:
         game_id = validate_game_id(game_id)
@@ -154,7 +189,166 @@ class CoachStore:
             g_fut = pool.submit(_get_grades)
             fights = f_fut.result()
             grades = g_fut.result()
-        return {**match, "fights": fights, "utility_grades": grades}
+        return {**_sanitize_match_row(match), "fights": fights, "utility_grades": grades}
+
+    def create_or_get_share(
+        self,
+        user_id: str,
+        game_id: str,
+        match_id: str,
+        *,
+        rotate: bool = False,
+    ) -> dict[str, Any]:
+        """Enable (or rotate) an unlisted read-only share token for one match with a replay."""
+        game_id = validate_game_id(game_id)
+        match_id = validate_match_id(match_id)
+        rows = (
+            self.supabase.table("coach_matches")
+            .select("match_id,game_id,has_replay,stats_json")
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not rows:
+            raise LookupError("Match not found")
+        row = rows[0]
+        if not row.get("has_replay"):
+            raise ValueError("Only matches with an uploaded 3D replay can be shared")
+
+        stats = dict(row.get("stats_json") or {})
+        secret = str(stats.get("share_secret") or "")
+        created_at = str(stats.get("share_created_at") or "")
+        if rotate or not SHARE_SECRET_RE.fullmatch(secret):
+            secret = secrets.token_urlsafe(24)
+            created_at = datetime.now(timezone.utc).isoformat()
+            stats["share_secret"] = secret
+            stats["share_created_at"] = created_at
+            (
+                self.supabase.table("coach_matches")
+                .update({"stats_json": stats, "updated_at": created_at})
+                .eq("user_id", user_id)
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .execute()
+            )
+        token = f"{match_id}.{secret}"
+        return {
+            "match_id": match_id,
+            "game_id": game_id,
+            "share_token": token,
+            "share_path": f"/coach/share/{token}",
+            "share_created_at": created_at,
+            "enabled": True,
+        }
+
+    def revoke_share(self, user_id: str, game_id: str, match_id: str) -> dict[str, Any]:
+        """Immediately revoke any unlisted share link for this match."""
+        game_id = validate_game_id(game_id)
+        match_id = validate_match_id(match_id)
+        rows = (
+            self.supabase.table("coach_matches")
+            .select("match_id,game_id,stats_json")
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not rows:
+            raise LookupError("Match not found")
+        stats = dict(rows[0].get("stats_json") or {})
+        stats.pop("share_secret", None)
+        stats.pop("share_created_at", None)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        (
+            self.supabase.table("coach_matches")
+            .update({"stats_json": stats, "updated_at": now_iso})
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .execute()
+        )
+        return {"match_id": match_id, "game_id": game_id, "enabled": False}
+
+    def resolve_shared_match(
+        self,
+        share_token: str,
+        *,
+        include_details: bool = True,
+    ) -> tuple[str, dict[str, Any]] | None:
+        """Resolve an unlisted `<match_id>.<secret>` token in constant time; returns (owner_uid, sanitized_match)."""
+        if not share_token or "." not in share_token or len(share_token) > MAX_SHARE_TOKEN_LEN:
+            return None
+        match_id_raw, _sep, secret = share_token.rpartition(".")
+        if not SHARE_SECRET_RE.fullmatch(secret):
+            return None
+        try:
+            match_id = validate_match_id(match_id_raw)
+        except ValueError:
+            return None
+
+        rows = (
+            self.supabase.table("coach_matches")
+            .select("*")
+            .eq("match_id", match_id)
+            .execute()
+            .data
+            or []
+        )
+        matched = None
+        for row in rows:
+            stored = str((row.get("stats_json") or {}).get("share_secret") or "")
+            if stored and hmac.compare_digest(stored, secret):
+                matched = row
+                break
+        if matched is None or not matched.get("has_replay"):
+            return None
+
+        owner_uid = str(matched["user_id"])
+        game_id = str(matched.get("game_id") or DEFAULT_GAME)
+        sanitized = _sanitize_match_row(matched, include_owner=False)
+        if not include_details:
+            return owner_uid, sanitized
+
+        def _get_fights():
+            return (
+                self.supabase.table("coach_fights")
+                .select("fight_id,round_num,t_ms,category,metrics_json,reel_tags")
+                .eq("user_id", owner_uid)
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .order("round_num")
+                .execute()
+                .data
+                or []
+            )
+
+        def _get_grades():
+            return (
+                self.supabase.table("coach_utility_grades")
+                .select("grade_id,round_num,ability,grade,better_throw_json,lesson_steps_json")
+                .eq("user_id", owner_uid)
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .order("round_num")
+                .execute()
+                .data
+                or []
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_fut = pool.submit(_get_fights)
+            g_fut = pool.submit(_get_grades)
+            fights = f_fut.result()
+            grades = g_fut.result()
+
+        return owner_uid, {**sanitized, "fights": fights, "utility_grades": grades}
 
     def save_match_analysis(
         self,

@@ -343,7 +343,7 @@ class CoachReplayStore:
         # Preserve existing pin flag & note any superseded replay object key before upsert.
         existing_rows = (
             self.supabase.table("coach_matches")
-            .select("replay_pinned,replay_object_key,stats_json,study_summary_json,played_at")
+            .select("replay_object_key,played_at")
             .eq("user_id", user_id)
             .eq("game_id", game_id)
             .eq("match_id", match_id)
@@ -352,8 +352,8 @@ class CoachReplayStore:
             .data
             or []
         )
-        existing = existing_rows[0] if existing_rows else {}
-        previous_key = existing.get("replay_object_key")
+        existing = existing_rows[0] if existing_rows else None
+        previous_key = existing.get("replay_object_key") if existing else None
 
         # 1. Promote to canonical per-upload key.
         self._bucket().upload(
@@ -362,31 +362,44 @@ class CoachReplayStore:
             {"content-type": "application/gzip", "upsert": "true"},
         )
 
-        # 2. Upsert match row BEFORE marking finalized or deleting staged bytes (safe to retry on error).
-        match_row = {
-            "user_id": user_id,
-            "game_id": game_id,
-            "match_id": match_id,
+        # 2. Update/insert match row BEFORE marking finalized or deleting staged bytes.
+        # Never overwrite stats_json (holds share_secret) or replay_pinned on re-upload.
+        replay_patch = {
             "map_id": (map_id or parsed["map_id"] or "")[:64],
             "mode": (mode or parsed["mode"] or "")[:64],
             "agent": (agent or parsed["agent"] or "")[:64],
-            "played_at": parsed["played_at"] or existing.get("played_at"),
-            "stats_json": existing.get("stats_json") or {},
+            "played_at": parsed["played_at"] or (existing.get("played_at") if existing else None),
             "has_replay": True,
             "replay_object_key": final_key,
             "replay_sha256": parsed["sha256"],
             "replay_bytes": parsed["bytes"],
-            "replay_pinned": bool(existing.get("replay_pinned", False)),
             "replay_uploaded_at": now.isoformat(),
             "analysis_status": "queued",
-            "study_summary_json": existing.get("study_summary_json") or {},
             "updated_at": now.isoformat(),
         }
-        (
-            self.supabase.table("coach_matches")
-            .upsert(match_row, on_conflict="user_id,game_id,match_id")
-            .execute()
-        )
+        if existing is not None:
+            (
+                self.supabase.table("coach_matches")
+                .update(replay_patch)
+                .eq("user_id", user_id)
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .execute()
+            )
+        else:
+            match_row = {
+                "user_id": user_id,
+                "game_id": game_id,
+                "match_id": match_id,
+                "replay_pinned": False,
+                "study_summary_json": {},
+                **replay_patch,
+            }
+            (
+                self.supabase.table("coach_matches")
+                .upsert(match_row, on_conflict="user_id,game_id,match_id")
+                .execute()
+            )
 
         # 3. Mark upload finalized, then delete staged object and any superseded replay object.
         (
@@ -408,7 +421,7 @@ class CoachReplayStore:
         return {
             "game_id": game_id,
             "match_id": match_id,
-            "map_id": match_row["map_id"],
+            "map_id": replay_patch["map_id"],
             "replay_sha256": parsed["sha256"],
             "replay_bytes": parsed["bytes"],
             "analysis_status": "queued",
