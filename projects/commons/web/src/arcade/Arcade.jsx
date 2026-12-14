@@ -458,6 +458,8 @@ export default function Arcade() {
         </button>)}
       </nav>
       <div className="arcade-shell-tools">
+        {!ephemeral && settings && <button type="button" aria-expanded={panel === 'settings'} aria-controls="arcade-settings"
+          onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('settings', event)}>{settings.nickname ? settings.nickname : 'In-game name'}</button>}
         {!ephemeral && <button type="button" aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel"
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('runs', event)}>Your runs</button>}
         {touchAvailable && touch && navigator.vibrate && <button type="button" aria-pressed={haptics}
@@ -566,20 +568,25 @@ export default function Arcade() {
         {launch && coopSupported && session && panel === 'coop' && <CoopDrawer
           gameId={launch.game || game} room={coopRoom} creating={creatingCoop}
           onCreateRoom={openCoopRoom} onClose={closePanel} closeRef={panelClose} />}
-        {!shell && !unranked && session && settings && panel === 'settings' && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
+        {!unranked && session && settings && panel === 'settings' && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
-          <section className="arcade-settings" aria-label="Handling">
+          <section className="arcade-settings" aria-label="Player & Handling">
+            <label>In-game name
+              <input type="text" maxLength={16} placeholder="Uses your Commons name"
+                value={settings.nickname || ''}
+                onChange={e => update('nickname', e.target.value)} />
+            </label>
             {shellSelection && handling && <p>DAS {handling.das_ms} ms · ARR {handling.arr_ms} ms</p>}
-            {!shellSelection && <>
+            {!shell && !shellSelection && <>
               <label>DAS <select value={settings.das_ms} onChange={e => update('das_ms', Number(e.target.value))}>{[280,200,150,133,120].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
               <label>ARR <select value={settings.arr_ms} onChange={e => update('arr_ms', Number(e.target.value))}>{[50,35,17,7,0].map(ms => <option key={ms} value={ms}>{ms} ms</option>)}</select></label>
             </>}
-            {!shellSelection && <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>}
+            {!shell && !shellSelection && <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>}
             <label className="arcade-check"><input type="checkbox" checked={settings.sound} onChange={e => update('sound', e.target.checked)}/>Sound</label>
           </section>
-          {controls?.game === game && <Controls actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
-          <p className="arcade-note">{shellSelection
-            ? 'DAS, ARR and frame rate are set in the game’s own Settings, from its pause menu.'
+          {!shell && controls?.game === game && <Controls actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
+          <p className="arcade-note">{shell || shellSelection
+            ? 'In-game name applies on next game launch. DAS, ARR and frame rate are set in the game’s own Settings, from its pause menu.'
             : 'Settings and controls apply to the next game.'}</p>
           <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}</div>
           {bundle?.installed && installer}

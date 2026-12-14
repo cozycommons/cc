@@ -13,7 +13,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from commons_account.routes import current_user
 from commons_roles import user_role
@@ -85,6 +85,15 @@ class Settings(BaseModel):
     sound: bool = True
     frame_rate: Literal[0, 60, 100, 144, 240] = 60
     opponent_level: int = Field(default=0, ge=0, le=21)
+    nickname: str = Field(default="", max_length=16)
+
+    @field_validator("nickname")
+    @classmethod
+    def clean_nickname(cls, value: str) -> str:
+        cleaned = " ".join(ch for ch in value.strip().split())
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("In-game name must use printable characters")
+        return cleaned[:16]
 
 @router.get("/profile")
 def get_profile(user=Depends(current_user), state=Depends(store)):

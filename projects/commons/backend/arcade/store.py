@@ -11,7 +11,7 @@ from .controls import DEFAULT_PAD, SPRINT
 
 # `controls` holds bindings per game id; a game without one uses controls.default_binding().
 DEFAULTS = {"das_ms": 200, "arr_ms": 35, "controls": {},
-            "sound": True, "opponent_level": 0, "frame_rate": 60}
+            "sound": True, "opponent_level": 0, "frame_rate": 60, "nickname": ""}
 DEFAULT_XML = "<UserSettings><CurDas>9001</CurDas><CurArr>9007</CurArr></UserSettings>"
 
 def upgrade(settings: dict) -> dict:
@@ -43,7 +43,13 @@ class Store:
                 "avatar": row["avatar"]}
 
     def display_name(self, user_id: str) -> str | None:
-        """The Commons profile name, the one players edit on their profile page."""
+        """Custom Arcade in-game nickname if set, otherwise the Commons profile name."""
+        arows = (self.client.table("arcade_profiles").select("settings")
+                 .eq("user_id", user_id).limit(1).execute().data)
+        if arows and isinstance(arows[0].get("settings"), dict):
+            nick = str(arows[0]["settings"].get("nickname") or "").strip()
+            if nick:
+                return nick[:16]
         rows = (self.client.table("commons_profiles").select("display_name")
                 .eq("user_id", user_id).limit(1).execute().data)
         return rows[0]["display_name"] if rows else None

@@ -812,3 +812,34 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
 
     bad = client.post("/arcade/package/prune?keep_recent=99")
     assert bad.status_code == 400
+
+
+def test_custom_in_game_nickname_overrides_commons_display_name():
+    from arcade.store import Store
+
+    class FakeTable:
+        def __init__(self, rows):
+            self._rows = rows
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self): return SimpleNamespace(data=self._rows)
+
+    class FakeClient:
+        def __init__(self, nick, commons_name):
+            self._nick = nick
+            self._commons_name = commons_name
+        def table(self, name):
+            if name == "arcade_profiles":
+                return FakeTable([{"settings": {"nickname": self._nick}}])
+            return FakeTable([{"display_name": self._commons_name}])
+
+    assert Store(FakeClient("  BlockKing  ", "Real Name")).display_name("u1") == "BlockKing"
+    assert Store(FakeClient("", "Real Name")).display_name("u1") == "Real Name"
+
+    from arcade.routes import Settings
+    assert Settings(nickname="  T-Spin  Pro  ").nickname == "T-Spin Pro"
+    with pytest.raises(Exception):
+        Settings(nickname="Bad\x00Name")
+    with pytest.raises(Exception):
+        Settings(nickname="x" * 20)
