@@ -1,6 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
+  ArrowLeft,
+  Compass,
+  Eye,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
   analyzeCoachMatch,
   getCoachMatch,
   getCoachMatchReplay,
@@ -136,6 +148,8 @@ export default function CoachViewer3D({
 
   const playTimeRef = useRef(0);
   const playingRef = useRef(false);
+  const speedRef = useRef(1);
+  const stageSwipeRef = useRef(null);
   const lastAudioMsRef = useRef(-1);
   const lastUiSyncRef = useRef(0);
   const sceneStateRef = useRef({});
@@ -153,6 +167,7 @@ export default function CoachViewer3D({
   const [roundIndex, setRoundIndex] = useState(0);
   const [uiPlayTimeMs, setUiPlayTimeMs] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [cameraMode, setCameraMode] = useState('free');
   const [povPuuid, setPovPuuid] = useState('');
   const [audioMuted, setAudioMuted] = useState(false);
@@ -162,6 +177,7 @@ export default function CoachViewer3D({
   const [hud, setHud] = useState({ speedMs: 0, weapon: '', kills: [] });
 
   playingRef.current = playing;
+  speedRef.current = playbackSpeed;
 
   const rounds = useMemo(() => {
     if (!replay) return [];
@@ -369,7 +385,7 @@ export default function CoachViewer3D({
       if (playingRef.current && st.replay) {
         const clipEndRel = st.activeClip ? Math.max(0, st.activeClip.clip_end_ms - st.roundStartMs) : st.roundDurationMs;
         const limit = Math.min(st.roundDurationMs, clipEndRel);
-        const next = playTimeRef.current + dtMs;
+        const next = playTimeRef.current + dtMs * speedRef.current;
         if (next >= limit) {
           playTimeRef.current = limit;
           playingRef.current = false;
@@ -732,15 +748,73 @@ export default function CoachViewer3D({
     }
   }
 
-  const fights = matchRecord?.fights || [];
+  const fights = useMemo(() => matchRecord?.fights || [], [matchRecord?.fights]);
   const grades = matchRecord?.utility_grades || [];
   const intelClues = activeClip?.metrics_json?.intel_clues || [];
+  const currentClipIdx = activeClip ? fights.findIndex((f) => f.fight_id === activeClip.fight_id) : -1;
+  const roundFights = useMemo(
+    () => fights.filter((f) => Number(f.round_num ?? 0) === roundIndex),
+    [fights, roundIndex],
+  );
+  const progressPct = roundDurationMs > 0 ? Math.min(100, Math.max(0, (uiPlayTimeMs / roundDurationMs) * 100)) : 0;
+
+  function stepClip(delta) {
+    if (!fights.length) return;
+    const base = currentClipIdx >= 0 ? currentClipIdx : delta > 0 ? -1 : fights.length;
+    const nextIdx = (base + delta + fights.length) % fights.length;
+    const target = fights[nextIdx];
+    jumpToFight(target);
+    setNotice(`Clip ${nextIdx + 1}/${fights.length} · R${target.round_num + 1} ${target.category}`);
+  }
+
+  function cycleSpeed() {
+    setPlaybackSpeed((s) => (s === 1 ? 0.5 : s === 0.5 ? 0.25 : 1));
+  }
+
+  function handleStageTouchStart(e) {
+    if (cameraMode !== 'pov' || !fights.length || e.touches.length !== 1) return;
+    if (e.target.closest('.coach-cinema-bar, button, select, input')) {
+      stageSwipeRef.current = null;
+      return;
+    }
+    stageSwipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }
+
+  function handleStageTouchEnd(e) {
+    const start = stageSwipeRef.current;
+    stageSwipeRef.current = null;
+    if (!start || !e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    stepClip(dx < 0 ? 1 : -1);
+  }
+
+  useEffect(() => {
+    const onPresentationKey = (e) => {
+      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(e.target.tagName)) return;
+      if (e.code === 'ArrowRight' && fights.length) {
+        e.preventDefault();
+        stepClip(1);
+      } else if (e.code === 'ArrowLeft' && fights.length) {
+        e.preventDefault();
+        stepClip(-1);
+      } else if (e.code === 'Space' && cameraMode === 'pov' && replay) {
+        e.preventDefault();
+        handleTogglePlay();
+      }
+    };
+    window.addEventListener('keydown', onPresentationKey);
+    return () => window.removeEventListener('keydown', onPresentationKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fights, currentClipIdx, cameraMode, replay, playing, activeClip, roundStartMs, roundDurationMs]);
 
   return (
     <section className="coach-viewer-wrap">
       <div className="coach-viewer-toolbar">
         <button type="button" className="coach-btn" onClick={onBack}>
-          ← Back
+          <ArrowLeft size={15} />
+          Back
         </button>
         <strong>
           {mapMeta?.display_name || 'Map'}
@@ -748,25 +822,13 @@ export default function CoachViewer3D({
         </strong>
         <div className="coach-viewer-actions">
           {replay && (
-            <>
-              <button
-                type="button"
-                className={cameraMode === 'pov' ? 'coach-btn coach-btn-accent' : 'coach-btn'}
-                onClick={() => setCameraMode((m) => (m === 'pov' ? 'free' : 'pov'))}
-              >
-                {cameraMode === 'pov' ? 'Game View (POV)' : 'Analysis View (Free)'}
-              </button>
-              <select aria-label="POV Player" value={povPuuid} onChange={(e) => setPovPuuid(e.target.value)}>
-                {Object.entries(replay.players || {}).map(([pid, info]) => (
-                  <option key={pid} value={pid}>
-                    {info.agent || '?'} · {info.name || pid.slice(0, 6)}
-                  </option>
-                ))}
-              </select>
-              <button type="button" className="coach-btn" onClick={() => setAudioMuted((m) => !m)}>
-                {audioMuted ? 'Audio Off' : '3D Audio On'}
-              </button>
-            </>
+            <select aria-label="POV Player" value={povPuuid} onChange={(e) => setPovPuuid(e.target.value)}>
+              {Object.entries(replay.players || {}).map(([pid, info]) => (
+                <option key={pid} value={pid}>
+                  {info.agent || '?'} · {info.name || pid.slice(0, 6)}
+                </option>
+              ))}
+            </select>
           )}
           <button
             type="button"
@@ -774,6 +836,7 @@ export default function CoachViewer3D({
             disabled={simulating}
             onClick={() => handleSimulateFlash('overhand')}
           >
+            <Sparkles size={14} />
             {simulating ? 'Simulating…' : 'Left-click Flash'}
           </button>
           <button type="button" className="coach-btn" disabled={simulating} onClick={() => handleSimulateFlash('underhand')}>
@@ -783,7 +846,11 @@ export default function CoachViewer3D({
       </div>
 
       <div className={matchId ? 'coach-study-layout' : ''}>
-        <div className="coach-viewer-stage">
+        <div
+          className="coach-viewer-stage"
+          onTouchStart={handleStageTouchStart}
+          onTouchEnd={handleStageTouchEnd}
+        >
           <div ref={mountRef} className="coach-viewer-canvas" />
           {status && <div className="coach-viewer-banner">{status}</div>}
           {error && <div className="coach-viewer-banner coach-viewer-error">{error}</div>}
@@ -792,6 +859,7 @@ export default function CoachViewer3D({
           {cameraMode === 'pov' && replay && (
             <>
               <div className="coach-crosshair" aria-hidden="true" />
+              {fights.length > 1 && <div className="coach-swipe-hint">Swipe ◀ ▶ clips</div>}
               <div className={hud.speedMs > 1.35 ? 'coach-speed-pill is-moving' : 'coach-speed-pill'}>
                 {hud.speedMs > 1.35 ? `MOVING ${hud.speedMs.toFixed(1)} m/s` : `STOPPED ${hud.speedMs.toFixed(1)} m/s`}
                 {hud.weapon ? ` · ${hud.weapon}` : ''}
@@ -832,6 +900,127 @@ export default function CoachViewer3D({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {replay && (
+            <div className="coach-cinema-bar">
+              <div className="coach-scrubber-wrap">
+                <input
+                  type="range"
+                  aria-label="Replay timeline"
+                  className="coach-scrubber"
+                  style={{ '--progress': `${progressPct}%` }}
+                  min={0}
+                  max={Math.round(roundDurationMs)}
+                  step={100}
+                  value={Math.min(Math.round(roundDurationMs), Math.round(uiPlayTimeMs))}
+                  onChange={(e) => {
+                    setActiveClip(null);
+                    seekTo(Number(e.target.value));
+                  }}
+                />
+                {roundFights.length > 0 && (
+                  <div className="coach-scrubber-pins">
+                    {roundFights.map((f) => {
+                      const pct = Math.min(99, Math.max(1, ((f.t_ms - roundStartMs) / Math.max(1, roundDurationMs)) * 100));
+                      const cls =
+                        f.category === 'kill'
+                          ? 'coach-scrubber-pin is-kill'
+                          : f.category === 'death' || f.category === 'fall'
+                            ? 'coach-scrubber-pin is-death'
+                            : 'coach-scrubber-pin';
+                      return (
+                        <button
+                          key={f.fight_id}
+                          type="button"
+                          className={cls}
+                          style={{ left: `${pct}%` }}
+                          title={`Jump to ${f.category} vs ${f.metrics_json?.opponent_agent || 'enemy'}`}
+                          aria-label={`Jump to ${f.category}`}
+                          onClick={() => jumpToFight(f)}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="coach-cinema-controls">
+                <div className="coach-cinema-left">
+                  <select
+                    aria-label="Round"
+                    className="coach-cinema-pill"
+                    value={roundIndex}
+                    onChange={(e) => {
+                      setActiveClip(null);
+                      setRoundIndex(Number(e.target.value));
+                      seekTo(0);
+                      playingRef.current = false;
+                      setPlaying(false);
+                    }}
+                  >
+                    {rounds.map((r, i) => (
+                      <option key={i} value={i}>
+                        R{r.round ?? i + 1}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="coach-timecode">{(uiPlayTimeMs / 1000).toFixed(1)}s</span>
+                </div>
+
+                <div className="coach-cinema-center">
+                  <button
+                    type="button"
+                    className="coach-transport-btn"
+                    aria-label="Previous clip"
+                    disabled={!fights.length}
+                    onClick={() => stepClip(-1)}
+                  >
+                    <SkipBack size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="coach-play-orb"
+                    aria-label={playing ? 'Pause' : 'Play'}
+                    onClick={handleTogglePlay}
+                  >
+                    {playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="coach-transport-btn"
+                    aria-label="Next clip"
+                    disabled={!fights.length}
+                    onClick={() => stepClip(1)}
+                  >
+                    <SkipForward size={16} />
+                  </button>
+                </div>
+
+                <div className="coach-cinema-right">
+                  <button type="button" className="coach-cinema-pill" aria-label="Playback speed" onClick={cycleSpeed}>
+                    {playbackSpeed}×
+                  </button>
+                  <button
+                    type="button"
+                    className={cameraMode === 'pov' ? 'coach-cinema-pill is-on' : 'coach-cinema-pill'}
+                    aria-label={cameraMode === 'pov' ? 'Switch to Free Camera' : 'Switch to POV Camera'}
+                    onClick={() => setCameraMode((m) => (m === 'pov' ? 'free' : 'pov'))}
+                  >
+                    {cameraMode === 'pov' ? <Eye size={14} /> : <Compass size={14} />}
+                    <span>{cameraMode === 'pov' ? 'POV' : 'Free'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={audioMuted ? 'coach-cinema-pill' : 'coach-cinema-pill is-on'}
+                    aria-label={audioMuted ? 'Unmute 3D Audio' : 'Mute 3D Audio'}
+                    onClick={() => setAudioMuted((m) => !m)}
+                  >
+                    {audioMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -965,7 +1154,7 @@ export default function CoachViewer3D({
                     </div>
                     <button
                       type="button"
-                      className="coach-btn"
+                      className="coach-btn coach-btn-gold"
                       onClick={() => {
                         setActiveClip(null);
                         setActiveLessonGrade(g);
@@ -987,46 +1176,6 @@ export default function CoachViewer3D({
           </aside>
         )}
       </div>
-
-      {replay && (
-        <div className="coach-replay-bar">
-          <button type="button" className="coach-btn" onClick={handleTogglePlay}>
-            {playing ? 'Pause' : 'Play'}
-          </button>
-          <label className="coach-inline-field">
-            Round
-            <select
-              value={roundIndex}
-              onChange={(e) => {
-                setActiveClip(null);
-                setRoundIndex(Number(e.target.value));
-                seekTo(0);
-                playingRef.current = false;
-                setPlaying(false);
-              }}
-            >
-              {rounds.map((r, i) => (
-                <option key={i} value={i}>
-                  R{r.round ?? i + 1}
-                </option>
-              ))}
-            </select>
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={Math.round(roundDurationMs)}
-            step={100}
-            value={Math.min(Math.round(roundDurationMs), Math.round(uiPlayTimeMs))}
-            onChange={(e) => {
-              setActiveClip(null);
-              seekTo(Number(e.target.value));
-            }}
-            style={{ flex: 1 }}
-          />
-          <span>{(uiPlayTimeMs / 1000).toFixed(1)}s</span>
-        </div>
-      )}
     </section>
   );
 }

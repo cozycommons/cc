@@ -40,7 +40,9 @@ export default function CozyWabiLanding() {
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
             <Link className="cc-home-project" to="/coach" aria-label="Open Cozy Coach 3D replay study and flash lab">
-              <span className="cc-home-project__icon" aria-hidden="true">⌖</span>
+              <span className="cc-home-project__icon" aria-hidden="true">
+                <img src="/coach-icon.png" alt="" width="28" height="28" className="cc-home-arcade-icon" />
+              </span>
               <div className="cc-home-project__body">
                 <h2>Cozy Coach</h2>
                 <p>3D replay study, flash physics, and personal playbooks.</p>
