@@ -10,6 +10,7 @@ Follows a strict two-query design over existing Postgres tables (no new tables):
 from __future__ import annotations
 
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -43,20 +44,57 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
     game_id = validate_game_id(game_id)
     now = now or datetime.now(timezone.utc)
 
-    # 1. Trends query: analyzed matches ordered by actual played_at (nulls last, updated_at tie-breaker).
-    match_rows = (
-        supabase.table("coach_matches")
-        .select("match_id,map_id,agent,mode,played_at,updated_at,has_replay,replay_pinned,study_summary_json")
-        .eq("user_id", user_id)
-        .eq("game_id", game_id)
-        .eq("analysis_status", "ready")
-        .order("played_at", desc=True, nullsfirst=False)
-        .order("updated_at", desc=True)
-        .limit(MAX_TREND_MATCHES)
-        .execute()
-        .data
-        or []
-    )
+    # 1. Fetch analyzed matches, recent 7d practice runs, and active cues in parallel.
+    week_ago = now - timedelta(days=7)
+
+    def _fetch_matches():
+        return (
+            supabase.table("coach_matches")
+            .select("match_id,map_id,agent,mode,played_at,updated_at,has_replay,replay_pinned,study_summary_json")
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("analysis_status", "ready")
+            .order("played_at", desc=True, nullsfirst=False)
+            .order("updated_at", desc=True)
+            .limit(MAX_TREND_MATCHES)
+            .execute()
+            .data
+            or []
+        )
+
+    def _fetch_practice():
+        return (
+            supabase.table("coach_practice_runs")
+            .select("id,drill_type,played_at")
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .gte("played_at", week_ago.isoformat())
+            .order("played_at", desc=True)
+            .limit(200)
+            .execute()
+            .data
+            or []
+        )
+
+    def _fetch_cues():
+        return (
+            supabase.table("coach_cues")
+            .select("active_cues_json")
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        m_fut = pool.submit(_fetch_matches)
+        p_fut = pool.submit(_fetch_practice)
+        c_fut = pool.submit(_fetch_cues)
+        match_rows = m_fut.result()
+        practice_rows = p_fut.result()
+        cue_rows = c_fut.result()
 
     trends: list[dict[str, Any]] = []
     match_lookup: dict[str, dict[str, Any]] = {}
@@ -146,34 +184,10 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
         })
 
     # 3. Before-Queue brief: recent 7-day practice count + active cues + top habit leaks.
-    week_ago = now - timedelta(days=7)
-    practice_rows = (
-        supabase.table("coach_practice_runs")
-        .select("id,drill_type,played_at")
-        .eq("user_id", user_id)
-        .eq("game_id", game_id)
-        .gte("played_at", week_ago.isoformat())
-        .order("played_at", desc=True)
-        .limit(200)
-        .execute()
-        .data
-        or []
-    )
     practice_7d = sum(
         1
         for r in practice_rows
         if (dt := _parse_iso(r.get("played_at"))) is not None and dt >= week_ago
-    )
-
-    cue_rows = (
-        supabase.table("coach_cues")
-        .select("active_cues_json")
-        .eq("user_id", user_id)
-        .eq("game_id", game_id)
-        .limit(1)
-        .execute()
-        .data
-        or []
     )
     active_cues = (cue_rows[0].get("active_cues_json") or []) if cue_rows else []
 

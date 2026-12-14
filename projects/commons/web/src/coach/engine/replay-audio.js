@@ -271,22 +271,36 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
     lastT = t;
   }
 
+  let unlockHandler = null;
   if (btnToggle) btnToggle.onclick = () => toggle();
   if (!isReference) {
-    const unlock = () => {
+    unlockHandler = () => {
       if (enabled) ensureCtx();
-      removeEventListener("pointerdown", unlock);
-      removeEventListener("keydown", unlock);
+      removeEventListener("pointerdown", unlockHandler);
+      removeEventListener("keydown", unlockHandler);
     };
-    addEventListener("pointerdown", unlock, { passive: true });
-    addEventListener("keydown", unlock, { passive: true });
+    addEventListener("pointerdown", unlockHandler, { passive: true });
+    addEventListener("keydown", unlockHandler, { passive: true });
   }
   syncButton();
+
+  function dispose() {
+    if (unlockHandler) {
+      removeEventListener("pointerdown", unlockHandler);
+      removeEventListener("keydown", unlockHandler);
+      unlockHandler = null;
+    }
+    if (ctx) {
+      ctx.close().catch(() => {});
+      ctx = null;
+    }
+  }
 
   return {
     setRound,
     toggle,
     update,
+    dispose,
     get enabled() { return enabled; },
   };
 }

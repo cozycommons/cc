@@ -1,8 +1,13 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import CoachApp from './CoachApp.jsx';
+
+const mockRunViewer = vi.fn(() => vi.fn());
+vi.mock('./engine/replay-core.js', () => ({
+  runViewer: (...args) => mockRunViewer(...args),
+}));
 
 const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
@@ -17,9 +22,19 @@ vi.mock('../contexts/SupabaseContext', () => ({
   useSupabase: () => ({ supabase: mockSupabase }),
 }));
 
+vi.mock('../components/commonsIdentity.js', () => ({
+  useCommonsIdentity: () => ({
+    status: 'signed-in',
+    profile: { display_name: 'Matt', avatar_url: null },
+  }),
+  signInToCommons: vi.fn(),
+  signOutOfCommons: vi.fn(),
+}));
+
 describe('CoachApp', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    sessionStorage.clear();
     mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
   });
 
@@ -35,15 +50,46 @@ describe('CoachApp', () => {
     expect(await screen.findByText(/Sign in with Cozy Commons/i)).toBeInTheDocument();
   });
 
-  it('renders matches, maps, cues, and toggles replay pin for signed-in users', async () => {
-    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123' } } });
+  it('bootstraps matches, maps, profile, cues, and toggles replay pin for signed-in users', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123', user: { id: 'u-1' } } } });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, opts = {}) => {
       const target = String(url);
-      if (target.includes('/coach/maps')) {
+      if (target.includes('/coach/bootstrap')) {
         return Promise.resolve({
           ok: true,
           json: async () => ({
-            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', archive_size: 31000000, files: ['Bind.tex.bin'], asset_root: '/coach/assets/v/abc/valorant/bind' }],
+            game_id: 'valorant',
+            profile: { handle: 'bubbal#ooloo', game_id: 'valorant' },
+            maps: [
+              {
+                game_id: 'valorant',
+                map_id: 'bind',
+                display_name: 'Bind',
+                archive_size: 31000000,
+                files: ['Bind.tex.bin'],
+                asset_root: '/coach/assets/v/abc/valorant/bind',
+              },
+            ],
+            matches: [
+              {
+                match_id: 'm-1',
+                map_id: 'bind',
+                agent: 'KAY/O',
+                mode: 'Competitive',
+                has_replay: true,
+                replay_pinned: false,
+                analysis_status: 'ready',
+                study_summary_json: {
+                  kills: 18,
+                  deaths: 12,
+                  headshot_pct: 32.0,
+                  moving_shot_pct: 24.5,
+                  fights_count: 19,
+                  flashes_thrown: 9,
+                },
+              },
+            ],
+            cues: { active_cues_json: [{ text: 'Stop before firing', done: false }] },
           }),
         });
       }
@@ -53,22 +99,11 @@ describe('CoachApp', () => {
           json: async () => ({ game_id: 'valorant', match_id: 'm-1', replay_pinned: true }),
         });
       }
-      if (target.includes('/coach/matches')) {
-        return Promise.resolve({
-          ok: true,
-          json: async () => ({
-            matches: [{ match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', mode: 'Competitive', has_replay: true, replay_pinned: false, analysis_status: 'ready' }],
-          }),
-        });
-      }
       if (target.includes('/coach/playbooks')) {
         return Promise.resolve({ ok: true, json: async () => ({ playbooks: [] }) });
       }
       if (target.includes('/coach/practice')) {
         return Promise.resolve({ ok: true, json: async () => ({ runs: [] }) });
-      }
-      if (target.includes('/coach/cues')) {
-        return Promise.resolve({ ok: true, json: async () => ({ active_cues_json: [{ text: 'Stop before firing', done: false }] }) });
       }
       if (target.includes('/coach/insights')) {
         return Promise.resolve({
@@ -76,7 +111,19 @@ describe('CoachApp', () => {
           json: async () => ({
             game_id: 'valorant',
             trends: [
-              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', played_at: '2026-12-13T10:00:00Z', kills: 18, deaths: 12, headshot_pct: 32.0, moving_shot_pct: 24.5, flashes_thrown: 9, enemies_blinded: 7, has_replay: true },
+              {
+                match_id: 'm-1',
+                map_id: 'bind',
+                agent: 'KAY/O',
+                played_at: '2026-12-13T10:00:00Z',
+                kills: 18,
+                deaths: 12,
+                headshot_pct: 32.0,
+                moving_shot_pct: 24.5,
+                flashes_thrown: 9,
+                enemies_blinded: 7,
+                has_replay: true,
+              },
             ],
             reels: [
               {
@@ -84,7 +131,18 @@ describe('CoachApp', () => {
                 title: 'Moving Shots',
                 description: 'Fights where you fired above accurate stop-to-shoot speed.',
                 count: 1,
-                clips: [{ match_id: 'm-1', map_id: 'bind', fight_id: 'f-1', round_num: 3, t_ms: 42000, category: 'death', metrics_json: { weapon: 'Guardian' }, reel_tags: ['moving_shot'] }],
+                clips: [
+                  {
+                    match_id: 'm-1',
+                    map_id: 'bind',
+                    fight_id: 'f-1',
+                    round_num: 3,
+                    t_ms: 42000,
+                    category: 'death',
+                    metrics_json: { weapon: 'Guardian', opponent_agent: 'Jett' },
+                    reel_tags: ['moving_shot'],
+                  },
+                ],
               },
             ],
             before_queue: {
@@ -94,7 +152,13 @@ describe('CoachApp', () => {
               avg_moving_shot_pct: 24.5,
               avg_headshot_pct: 32.0,
               active_cues: [{ text: 'Stop before firing', done: false }],
-              focus_items: [{ id: 'moving-shots', title: 'Stop before firing (24.5% moving shots)', action: 'Open Moving Shots reel.' }],
+              focus_items: [
+                {
+                  id: 'moving-shots',
+                  title: 'Stop before firing (24.5% moving shots)',
+                  action: 'Open Moving Shots reel.',
+                },
+              ],
             },
           }),
         });
@@ -111,7 +175,11 @@ describe('CoachApp', () => {
     );
 
     expect(await screen.findByText('Stop before firing')).toBeInTheDocument();
+    expect(screen.getByText('bubbal#ooloo')).toBeInTheDocument();
     expect(screen.getByText(/KAY\/O/)).toBeInTheDocument();
+    expect(screen.getByText('18 / 12 K/D')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Full Replay/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Pin' }));
     await waitFor(() => {
@@ -132,5 +200,166 @@ describe('CoachApp', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /3D Maps/i }));
     expect(await screen.findByText('Bind')).toBeInTheDocument();
+  });
+
+  it('opens 3D Fight Study on the very first click under BrowserRouter', async () => {
+    mockRunViewer.mockClear();
+    window.history.pushState({}, '', '/coach');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123', user: { id: 'u-1' } } } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: 'bubbal#ooloo', game_id: 'valorant' },
+            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', files: [], asset_root: '/coach/assets/v/a/valorant/bind' }],
+            matches: [{ match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', has_replay: true, analysis_status: 'ready', study_summary_json: {} }],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/coach/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    const studyBtn = await screen.findByRole('button', { name: /Fight Study/i });
+    fireEvent.click(studyBtn);
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , viewerOpts] = mockRunViewer.mock.calls[0];
+    expect(viewerOpts.query).toContain('replay=m-1');
+    expect(viewerOpts.query).toContain('view=study');
+    expect(window.location.search).toContain('study=m-1');
+    // Touch/modal escape hatch inside #opening dialog
+    expect(screen.getByRole('button', { name: /Back to Coach/i })).toBeInTheDocument();
+
+    // Clicking in-app Back returns cleanly without remounting the 3D engine
+    fireEvent.click(screen.getByRole('button', { name: /Cozy Coach/i }));
+    expect(await screen.findByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
+    expect(mockRunViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves unsaved playbook notes on Flash Lab exit and disables Save when playbooks fail to load', async () => {
+    window.history.pushState({}, '', '/coach?tab=playbooks');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123', user: { id: 'u-2' } } } });
+    let failPlaybooks = true;
+    let playbookFetches = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: 'bubbal#ooloo', game_id: 'valorant' },
+            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', files: [], asset_root: '/coach/assets/v/a/valorant/bind' }],
+            matches: [],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      if (target.includes('/coach/playbooks')) {
+        playbookFetches += 1;
+        if (failPlaybooks) {
+          return Promise.resolve({ ok: false, status: 503, json: async () => ({ detail: 'Unavailable' }) });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            playbooks: [{ map_id: 'bind', side: 'attack', plan_json: { notes: 'Server notes' }, saved_throws_json: [] }],
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/coach/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    // On 503: error + Retry shown, Save disabled so server notes can never be wiped
+    expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Save Playbook/i })).toBeDisabled();
+
+    // Retry succeeds -> loads server notes, user edits draft, opens Flash Lab, exits -> draft preserved even AFTER reload settles!
+    failPlaybooks = false;
+    fireEvent.click(screen.getByRole('button', { name: /Retry/i }));
+    const textarea = await screen.findByDisplayValue('Server notes');
+    fireEvent.change(textarea, { target: { value: 'Unsaved draft line' } });
+
+    const fetchesBeforeOpen = playbookFetches;
+    fireEvent.click(screen.getByRole('button', { name: /Open Bind Flash Lab/i }));
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Cozy Coach/i }));
+    await waitFor(() => {
+      expect(playbookFetches).toBeGreaterThan(fetchesBeforeOpen);
+    });
+    expect(screen.getByDisplayValue('Unsaved draft line')).toBeInTheDocument();
+  });
+
+  it('locks cue editing while showing warm sessionStorage cache until live bootstrap resolves', async () => {
+    window.history.pushState({}, '', '/coach');
+    sessionStorage.setItem(
+      'cozy-coach-bootstrap-v1:u-3:valorant',
+      JSON.stringify({
+        game_id: 'valorant',
+        profile: { handle: 'bubbal#ooloo' },
+        maps: [],
+        matches: [],
+        cues: { active_cues_json: [{ text: 'Cached cue', done: false }] },
+      }),
+    );
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123', user: { id: 'u-3' } } } });
+    let resolveBootstrap;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return new Promise((resolve) => {
+          resolveBootstrap = () =>
+            resolve({
+              ok: true,
+              json: async () => ({
+                game_id: 'valorant',
+                profile: { handle: 'bubbal#ooloo' },
+                maps: [],
+                matches: [],
+                cues: { active_cues_json: [{ text: 'Cached cue', done: false }, { text: 'Fresh cue', done: false }] },
+              }),
+            });
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/coach/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    expect(await screen.findByText('Cached cue')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Syncing cues/i)).toBeDisabled();
+
+    resolveBootstrap();
+    expect(await screen.findByText('Fresh cue')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Quick cue/i)).not.toBeDisabled();
   });
 });

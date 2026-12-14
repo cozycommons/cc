@@ -1,0 +1,310 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import {
+  clearCoachBridgeCache,
+  coachFetch,
+  configureCoachBridge,
+} from './coachBridge.js';
+import { analyze, fights } from './study-analysis.js';
+
+function sampleReplayDoc() {
+  return {
+    map: 'Bind',
+    rounds: [{ start: 0, buy_end: 10000 }],
+    players: {
+      'p-me': { name: 'bubbal#ooloo', agent: 'KAY/O', team: 'Blue', tracked: true },
+      'p-foe': { name: 'Rival#NA1', agent: 'Raze', team: 'Red', tracked: true },
+      'p-mate': { name: 'Ally#NA1', agent: 'Omen', team: 'Blue', tracked: true },
+    },
+    tracks: {
+      'p-me': [
+        [14000, 1000, 1000, 200, 0, 0, 0],
+        [14500, 1000, 1000, 200, 0, 0, 0],
+        [15000, 1000, 1000, 200, 0, 0, 0],
+      ],
+      'p-foe': [
+        [14000, 2500, 1000, 200, 180, 0, 520],
+        [14500, 2400, 1000, 200, 180, 0, 520],
+        [15000, 2300, 1000, 200, 180, 0, 100],
+      ],
+      'p-mate': [
+        [14000, 800, 1200, 200, 0, 0, 0],
+        [15000, 900, 1100, 200, 0, 0, 0],
+      ],
+    },
+    shots: [
+      { t: 14950, puuid: 'p-me', x: 1000, y: 1000, z: 276, yaw: 0, pitch: 0, view_yaw: 0, view_pitch: 0, weapon: 'Guardian' },
+    ],
+    damage: [
+      { t: 14950, shot: 0, puuid: 'p-me', victim: 'p-foe', x: 2300, y: 1000, z: 276, part: 'head', damage: 195, killed: true },
+    ],
+    flashes: [
+      {
+        t: 13200,
+        round: 0,
+        puuid: 'p-me',
+        kind: 'kayo_flash',
+        x: 1000,
+        y: 1000,
+        z: 276,
+        yaw: 340,
+        path: [
+          [13200, 1000, 1000, 276],
+          [14400, 2100, 1000, 290],
+        ],
+        pop: [14400, 2100, 1000, 290],
+        hits: [{ puuid: 'p-foe', seconds: 2.0, t: 14400 }],
+      },
+    ],
+    utility: [],
+    abilities: [],
+  };
+}
+
+function sampleMatchRec() {
+  return {
+    match_id: 'match-1',
+    map_id: 'bind',
+    study_summary_json: { focus_puuid: 'p-me' },
+    fights: [
+      {
+        fight_id: 'r1-f1',
+        round_num: 0,
+        t_ms: 14950,
+        category: 'kill',
+        metrics_json: {
+          t_in_round_ms: 4950,
+          is_kill: true,
+          opponent_puuid: 'p-foe',
+          opponent_agent: 'Raze',
+          weapon: 'Guardian',
+          distance_m: 13.0,
+          intel_clues: [],
+        },
+        reel_tags: ['kill', 'headshot'],
+      },
+    ],
+    utility_grades: [
+      {
+        grade_id: 'r1-u1',
+        round_num: 0,
+        ability: 'kayo_flash',
+        grade: 'A',
+        better_throw_json: {
+          t_ms: 13200,
+          origin_cm: [1000, 1000, 276],
+          path: [
+            [13200, 1000, 1000, 276],
+            [14400, 2100, 1000, 290],
+          ],
+          pop: [14400, 2100, 1000, 290],
+          enemies_blinded: 1,
+          allies_blinded: 0,
+          verdict: 'Full-blinded Raze (2.0 s).',
+        },
+      },
+    ],
+  };
+}
+
+describe('coachBridge contracts', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    clearCoachBridgeCache();
+    configureCoachBridge({
+      getToken: () => 'tok-test',
+      gameId: 'valorant',
+      maps: [
+        {
+          game_id: 'valorant',
+          map_id: 'bind',
+          display_name: 'Bind',
+          asset_root: '/coach/assets/v/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/valorant/bind',
+        },
+      ],
+    });
+  });
+
+  it('produces round intel accepted by Fight Study analysis and moments with positions', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleReplayDoc()), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const roundRes = await coachFetch('/api/replays/match-1/rounds/0?world=1');
+    expect(roundRes.ok).toBe(true);
+    const round = await roundRes.json();
+
+    const acceptedFights = fights(round);
+    expect(acceptedFights).toHaveLength(1);
+    expect(acceptedFights[0].me).toBe('p-me');
+    expect(acceptedFights[0].enemy).toBe('p-foe');
+    expect(acceptedFights[0].clues.some((c) => c.kind === 'footsteps')).toBe(true);
+
+    const study = analyze(round, acceptedFights[0]);
+    expect(study.contact).not.toBeNull();
+    expect(study.shots.length).toBeGreaterThan(0);
+
+    const momentsRes = await coachFetch('/api/replays/match-1/moments');
+    const momentsData = await momentsRes.json();
+    expect(momentsData.moments).toHaveLength(1);
+    expect(Object.keys(momentsData.moments[0].positions)).toContain('p-me');
+    expect(momentsData.moments[0].sentence).toContain('Raze');
+  });
+
+  it('maps Flash Lab x/y/z coordinates, saved throw items, and POST delete without junk writes', async () => {
+    let savedOnServer = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const s = String(url);
+      if (s.includes('/coach/flash/simulate')) {
+        const body = JSON.parse(init.body);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              kind: body.kind,
+              label: 'KAY/O Left-click',
+              fuse_s: 1.6,
+              pop: [1.6, body.origin_cm[0] + 100, body.origin_cm[1], body.origin_cm[2]],
+              path: [[0, ...body.origin_cm]],
+              bounces: [],
+              verdict: 'Pop-flash',
+              verdicts: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (s.includes('/coach/playbooks') && (!init.method || init.method === 'GET')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              playbooks: [{ map_id: 'bind', side: 'attack', plan_json: {}, saved_throws_json: savedOnServer }],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (s.includes('/coach/playbooks/bind/attack') && init.method === 'PUT') {
+        const body = JSON.parse(init.body);
+        savedOnServer = body.saved_throws_json;
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    // Simulate sends x, y, z and wraps yaw > 360
+    const simRes = await coachFetch('/api/flash-lab/simulate', {
+      method: 'POST',
+      body: JSON.stringify({ map: 'Bind', x: 1234, y: -567, z: 200, yaw: 415, pitch: 12, kind: 'overhand' }),
+    });
+    const simData = await simRes.json();
+    expect(simData.label).toBe('KAY/O Left-click');
+    const simCall = fetchSpy.mock.calls.find(([u]) => String(u).includes('/coach/flash/simulate'));
+    const sent = JSON.parse(simCall[1].body);
+    expect(sent.origin_cm).toEqual([1234, -567, 200]);
+    expect(sent.yaw_deg).toBe(55);
+
+    // Save throw -> returns { items } with name & eye
+    const saveRes = await coachFetch('/api/flash-lab/saved', {
+      method: 'POST',
+      body: JSON.stringify({ map: 'Bind', name: 'A Lamps bank', kind: 'underhand', x: 100, y: 200, z: 300, yaw: 15, pitch: 5 }),
+    });
+    const saveData = await saveRes.json();
+    expect(saveData.items).toHaveLength(1);
+    expect(saveData.items[0].name).toBe('A Lamps bank');
+    expect(saveData.items[0].eye).toEqual([100, 200, 300]);
+
+    // Delete via POST { action: 'delete' } removes it cleanly instead of appending junk
+    const delRes = await coachFetch('/api/flash-lab/saved', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'delete', id: saveData.items[0].id, map: 'Bind' }),
+    });
+    const delData = await delRes.json();
+    expect(delData.items).toHaveLength(0);
+    expect(savedOnServer).toHaveLength(0);
+  });
+
+  it('returns actual_path on round flashes and explicit 501 on unavailable cloud stubs', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleReplayDoc()), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const flRes = await coachFetch('/api/replays/match-1/rounds/0/flashes');
+    const flData = await flRes.json();
+    expect(flData.flashes).toHaveLength(1);
+    expect(flData.flashes[0].actual_path).toHaveLength(2);
+    expect(flData.flashes[0].path_source).toBe('recorded');
+
+    const covRes = await coachFetch('/api/replays/match-1/rounds/0/coverage');
+    expect(covRes.status).toBe(501);
+
+    const extRes = await coachFetch('https://evil.example/ssrf');
+    expect(extRes.status).toBe(404);
+  });
+
+  it('evaluates adjusted throws by round flash index and returns player ID strings for exposed and missing', async () => {
+    const doc = sampleReplayDoc();
+    // Put an enemy flash at index 0, my first flash at index 1 (t=13200), my second flash at index 2 (t=14200)
+    doc.flashes = [
+      { t: 12000, round: 0, puuid: 'p-foe', kind: 'phoenix_curveball', x: 2400, y: 1000, z: 276, yaw: 180, path: [], pop: null, hits: [] },
+      doc.flashes[0],
+      { t: 14200, round: 0, puuid: 'p-me', kind: 'kayo_flash', x: 1050, y: 1000, z: 276, yaw: 10, path: [], pop: null, hits: [] },
+    ];
+    // Add an untracked living teammate to verify `missing` only includes missing-track IDs
+    doc.players['p-no-track'] = { name: 'Ghost#NA1', agent: 'Sova', team: 'Blue', tracked: false };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      if (s.includes('/coach/flash/simulate')) {
+        const body = JSON.parse(init.body);
+        expect(body.yaw_deg).toBeGreaterThanOrEqual(-180);
+        expect(body.yaw_deg).toBeLessThanOrEqual(180);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              kind: body.kind,
+              pop: [1.6, 2000, 1000, 290],
+              path: [[0, ...body.origin_cm], [1.6, 2000, 1000, 290]],
+              bounces: [],
+              verdicts: [{ id: 'p-foe', label: 'Raze', blinded: true, dodge_ms: 140, pop_flash: true }],
+              mate_verdicts: [{ id: 'p-mate', label: 'Omen', blinded: true, dodge_ms: 210, pop_flash: true }],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const res = await coachFetch('/api/replays/match-1/rounds/0/flashes', {
+      method: 'POST',
+      body: JSON.stringify({ index: 1, yaw: 75, pitch: 8, kind: 'overhand' }),
+    });
+    expect(res.ok).toBe(true);
+    const data = await res.json();
+    // Selected index 1 (t=13200 -> 3.2 s relative to buy_end=10000), NOT index 2 (4.2 s)
+    expect(data.t).toBe(3.2);
+    // exposed holds player ID strings for BOTH blinded enemies and blinded teammates
+    expect(data.exposed).toEqual(['p-foe', 'p-mate']);
+    // missing holds ONLY players lacking track samples
+    expect(data.missing).toEqual(['p-no-track']);
+  });
+});

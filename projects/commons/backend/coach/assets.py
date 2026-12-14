@@ -21,6 +21,7 @@ import shutil
 import tarfile
 import tempfile
 import threading
+import time
 from typing import Any
 
 from arcade import github_releases
@@ -153,7 +154,7 @@ def _unpack_verified_archive(raw: bytes, dest_dir: Path) -> Path:
     dest_dir.parent.mkdir(parents=True, exist_ok=True)
     if (dest_dir / "manifest.json").is_file():
         return dest_dir
-    tmp_dir = Path(tempfile.mkdtemp(prefix=f"{dest_dir.name}-", dir=str(dest_dir.parent)))
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f".tmp-{dest_dir.name}-", dir=str(dest_dir.parent)))
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
             for member in tar.getmembers():
@@ -195,14 +196,41 @@ class CoachMapAssetStore:
         self._lock = threading.RLock()
         self._load_locks: dict[tuple[str, str, str], threading.Lock] = {}
         self._lru: OrderedDict[tuple[str, str, str], Path] = OrderedDict()
+        self._pkg_cache: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self._active_maps_cache: dict[str | None, tuple[float, list[dict[str, Any]]]] = {}
         self._retired: list[Path] = []
         self._sweep_disk_cache()
 
     def _sweep_disk_cache(self) -> None:
-        """Clean leftover cache directories from prior processes on startup."""
+        """Clean leftover temp/retiring directories and re-index verified cached map packs."""
         if not self.cache_dir.is_dir():
             return
-        shutil.rmtree(self.cache_dir, ignore_errors=True)
+        found: list[tuple[float, tuple[str, str, str], Path]] = []
+        for entry in list(self.cache_dir.rglob("*")):
+            if not entry.is_dir():
+                continue
+            name = entry.name
+            if name.startswith(".tmp-") or name.startswith(".retiring-"):
+                shutil.rmtree(entry, ignore_errors=True)
+        for manifest_path in self.cache_dir.glob("*/*/*/manifest.json"):
+            pkg_dir = manifest_path.parent
+            try:
+                rel = pkg_dir.relative_to(self.cache_dir)
+                if len(rel.parts) != 3:
+                    continue
+                game_id, map_id, digest = rel.parts
+                validate_game_id(game_id)
+                validate_map_id(map_id)
+                validate_digest(digest)
+                found.append((manifest_path.stat().st_mtime, (game_id, map_id, digest), pkg_dir))
+            except (ValueError, OSError):
+                continue
+        found.sort(key=lambda item: item[0])
+        for _, key, pkg_dir in found:
+            self._lru[key] = pkg_dir
+        while len(self._lru) > self.max_cached:
+            _, evicted = self._lru.popitem(last=False)
+            shutil.rmtree(evicted, ignore_errors=True)
 
     def _drain_retired(self, *, keep: int = 1) -> None:
         """Delay deleting evicted cache directories so in-flight FileResponses finish streaming."""
@@ -276,6 +304,8 @@ class CoachMapAssetStore:
                 "p_installed_by": installed_by,
             },
         ).execute()
+        with self._lock:
+            self._active_maps_cache.clear()
         return {
             "game_id": game_id,
             "map_id": map_id,
@@ -289,11 +319,19 @@ class CoachMapAssetStore:
         }
 
     def list_maps(self, *, game_id: str | None = None, active_only: bool = True) -> list[dict[str, Any]]:
+        norm_game = validate_game_id(game_id) if game_id is not None else None
+        now_m = time.monotonic()
+        if active_only:
+            with self._lock:
+                cached = self._active_maps_cache.get(norm_game)
+                if cached is not None and (now_m - cached[0]) < 60.0:
+                    return [dict(item) for item in cached[1]]
+
         query = self.supabase.table("coach_map_packages").select(
             "game_id,map_id,version_sha256,display_name,github_repo,release_tag,asset_name,archive_size,active,installed_at,manifest_json"
         )
-        if game_id is not None:
-            query = query.eq("game_id", validate_game_id(game_id))
+        if norm_game is not None:
+            query = query.eq("game_id", norm_game)
         if active_only:
             query = query.eq("active", True)
         rows = query.order("map_id").execute().data or []
@@ -313,23 +351,38 @@ class CoachMapAssetStore:
                 "files": sorted((manifest.get("files") or {}).keys()),
                 "asset_root": f"/coach/assets/v/{row['version_sha256']}/{row['game_id']}/{row['map_id']}",
             })
+        if active_only:
+            with self._lock:
+                self._active_maps_cache[norm_game] = (now_m, [dict(item) for item in out])
         return out
 
     def get_package_row(self, game_id: str, map_id: str, *, version_sha256: str | None = None) -> dict[str, Any] | None:
         game_id = validate_game_id(game_id)
         map_id = validate_map_id(map_id)
+        validated_sha = validate_digest(version_sha256) if version_sha256 is not None else None
+        if validated_sha is not None:
+            cache_key = (game_id, map_id, validated_sha)
+            with self._lock:
+                cached = self._pkg_cache.get(cache_key)
+                if cached is not None:
+                    return cached
+
         query = (
             self.supabase.table("coach_map_packages")
             .select("*")
             .eq("game_id", game_id)
             .eq("map_id", map_id)
         )
-        if version_sha256 is not None:
-            query = query.eq("version_sha256", validate_digest(version_sha256))
+        if validated_sha is not None:
+            query = query.eq("version_sha256", validated_sha)
         else:
             query = query.eq("active", True)
         rows = query.limit(1).execute().data or []
-        return rows[0] if rows else None
+        row = rows[0] if rows else None
+        if row is not None and row.get("version_sha256"):
+            with self._lock:
+                self._pkg_cache[(game_id, map_id, str(row["version_sha256"]))] = row
+        return row
 
     def ensure_unpacked(self, game_id: str, map_id: str, *, version_sha256: str | None = None) -> tuple[Path, dict[str, Any]]:
         """Ensure the requested map package is unpacked in the local disk LRU cache."""

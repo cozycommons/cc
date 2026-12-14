@@ -95,8 +95,23 @@ def test_study_extracts_kills_falls_smoke_and_flash_grades():
 
     grades = analyzed["utility_grades"]
     assert len(grades) == 1
-    assert grades[0]["grade"] == "B"
+    assert grades[0]["grade"] == "A"
     assert grades[0]["better_throw_json"]["enemies_blinded"] == 1
+    assert grades[0]["better_throw_json"]["converted"] is True
+    assert fights[0]["metrics_json"]["opponent_puuid"] == "p-foe"
+
+    # Self-blind should not be counted as an ally blind, and <0.6s enemy graze is ignored.
+    doc_self = _sample_replay()
+    doc_self["flashes"][0]["hits"] = [
+        {"puuid": "p-me", "seconds": 1.6},
+        {"puuid": "p-foe", "seconds": 0.35},
+    ]
+    self_res = study.analyze_replay_document(doc_self, focus_handle="Matt#NA1")
+    self_bt = self_res["utility_grades"][0]["better_throw_json"]
+    assert self_bt["self_full"] is True
+    assert self_bt["allies_blinded"] == 0
+    assert self_bt["enemies_blinded"] == 0
+    assert self_res["utility_grades"][0]["grade"] == "F"
 
     # build_throw_snapshot returns active enemies and smokes with eye height (+76 cm)
     snap = study.build_throw_snapshot(_sample_replay(), focus_puuid="p-me", t_ms=15000)
@@ -205,3 +220,28 @@ def test_analyze_match_route_persists_fights_and_grades(tmp_path):
     mcp_res = agent_tools.analyze_match(db, user, match_id="m-study-42", game_id="valorant")
     assert mcp_res["analysis_status"] == "ready"
     assert mcp_res["fights_count"] == 2
+
+    # Single-auth parallel bootstrap returns profile, maps, matches, cues in one call
+    boot_res = client.get("/coach/bootstrap?game_id=valorant")
+    assert boot_res.status_code == 200, boot_res.text
+    boot = boot_res.json()
+    assert boot["profile"]["handle"] == "Matt#NA1"
+    assert len(boot["matches"]) == 3
+    assert isinstance(boot["maps"], list)
+    assert isinstance(boot["cues"], dict)
+
+
+def test_asset_store_preserves_verified_cache_across_restarts(tmp_path):
+    db = FakeSupabase()
+    cache_root = tmp_path / "maps"
+    sha = "a" * 64
+    verified_dir = cache_root / "valorant" / "bind" / sha
+    verified_dir.mkdir(parents=True)
+    (verified_dir / "manifest.json").write_text('{"kind":"coach-map"}', encoding="utf-8")
+    stale_tmp = cache_root / "valorant" / "bind" / f".tmp-{sha}-abcd"
+    stale_tmp.mkdir(parents=True)
+
+    store = assets.CoachMapAssetStore(db, cache_dir=cache_root)
+    assert verified_dir.is_dir()
+    assert not stale_tmp.exists()
+    assert ("valorant", "bind", sha) in store._lru

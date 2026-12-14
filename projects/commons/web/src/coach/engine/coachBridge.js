@@ -7,33 +7,41 @@ import {
   savePlaybook,
   simulateFlashThrow,
 } from '../coachApi';
+import { VALORANT_MAPS } from '../coachMaps';
 
-// Public VALORANT minimap coordinate transforms (zero bundled textures; images stream from public CDN).
-export const VALORANT_MINIMAPS = {
-  abyss: { name: 'Abyss', xm: 8.1e-5, ym: -8.1e-5, xa: 0.5, ya: 0.5, image: 'https://media.valorant-api.com/maps/224b0a95-48b9-f703-1bd8-67aca101a61f/displayicon.png' },
-  ascent: { name: 'Ascent', xm: 7e-5, ym: -7e-5, xa: 0.813895, ya: 0.573242, image: 'https://media.valorant-api.com/maps/7eaecc1b-4337-bbf6-6ab9-04b8f06b3319/displayicon.png' },
-  bind: { name: 'Bind', xm: 5.9e-5, ym: -5.9e-5, xa: 0.576941, ya: 0.967566, image: 'https://media.valorant-api.com/maps/2c9d57ec-4431-9c5e-2939-8f9ef6dd5cba/displayicon.png' },
-  breeze: { name: 'Breeze', xm: 7e-5, ym: -7e-5, xa: 0.465123, ya: 0.833078, image: 'https://media.valorant-api.com/maps/2fb9a4fd-47b8-4e7d-a969-74b4046ebd53/displayicon.png' },
-  corrode: { name: 'Corrode', xm: 7e-5, ym: -7e-5, xa: 0.526158, ya: 0.5, image: 'https://media.valorant-api.com/maps/1c18ab1f-420d-0d8b-71d0-77ad3c439115/displayicon.png' },
-  fracture: { name: 'Fracture', xm: 7.8e-5, ym: -7.8e-5, xa: 0.556952, ya: 1.155886, image: 'https://media.valorant-api.com/maps/b529448b-4d60-346e-e89e-00a4c527a405/displayicon.png' },
-  haven: { name: 'Haven', xm: 7.5e-5, ym: -7.5e-5, xa: 1.09345, ya: 0.642728, image: 'https://media.valorant-api.com/maps/2bee0dc9-4ffe-519b-1cbd-7fbe763a6047/displayicon.png' },
-  icebox: { name: 'Icebox', xm: 7.2e-5, ym: -7.2e-5, xa: 0.460214, ya: 0.304687, image: 'https://media.valorant-api.com/maps/e2ad5c54-4114-a870-9641-8ea21279579a/displayicon.png' },
-  lotus: { name: 'Lotus', xm: 7.2e-5, ym: -7.2e-5, xa: 0.454789, ya: 0.917752, image: 'https://media.valorant-api.com/maps/2fe4ed3a-450a-948b-6d6b-e89a78e680a9/displayicon.png' },
-  pearl: { name: 'Pearl', xm: 7.8e-5, ym: -7.8e-5, xa: 0.480469, ya: 0.916016, image: 'https://media.valorant-api.com/maps/fd267378-4d1d-484f-ff52-77821ed10dc2/displayicon.png' },
-  split: { name: 'Split', xm: 7.8e-5, ym: -7.8e-5, xa: 0.842188, ya: 0.697578, image: 'https://media.valorant-api.com/maps/d960549e-485c-e861-8d71-aa9d1aed12a2/displayicon.png' },
-  summit: { name: 'Summit', xm: 7.5e-5, ym: -7.5e-5, xa: 0.047401, ya: 0.978891, image: 'https://media.valorant-api.com/maps/756da597-416b-c0f2-f47b-afbdf28670bc/displayicon.png' },
-  sunset: { name: 'Sunset', xm: 7.8e-5, ym: -7.8e-5, xa: 0.5, ya: 0.515625, image: 'https://media.valorant-api.com/maps/92584fbe-486a-b1b2-9faa-39b0f486b498/displayicon.png' },
-};
+export const VALORANT_MINIMAPS = Object.fromEntries(
+  Object.entries(VALORANT_MAPS).map(([k, v]) => [
+    k,
+    { name: v.name, xm: v.xm, ym: v.ym, xa: v.xa, ya: v.ya, image: v.minimap },
+  ]),
+);
+
+const ASSET_CACHE_NAME = 'cozy-coach-assets-v1';
+const REPLAY_CACHE_NAME = 'cozy-coach-replays-v1';
+const MAX_CACHED_REPLAYS = 8;
 
 const bridgeState = {
   getToken: () => '',
   gameId: 'valorant',
   mapsByKey: new Map(),
+  replayShaByMatch: new Map(),
   replayCache: new Map(),
   matchCache: new Map(),
+  assetInflight: new Map(),
+  cacheClearers: new Set(),
 };
 
-export function configureCoachBridge({ getToken, gameId = 'valorant', maps = [], mapMeta = null }) {
+export function registerBridgeCacheClearer(fn) {
+  if (typeof fn === 'function') bridgeState.cacheClearers.add(fn);
+}
+
+export function configureCoachBridge({
+  getToken,
+  gameId = 'valorant',
+  maps = [],
+  mapMeta = null,
+  matches = [],
+}) {
   bridgeState.getToken = getToken;
   bridgeState.gameId = gameId;
   bridgeState.mapsByKey.clear();
@@ -45,11 +53,35 @@ export function configureCoachBridge({ getToken, gameId = 'valorant', maps = [],
     bridgeState.mapsByKey.set(String(mapMeta.map_id).toLowerCase(), mapMeta);
     if (mapMeta.display_name) bridgeState.mapsByKey.set(String(mapMeta.display_name).toLowerCase(), mapMeta);
   }
+  for (const match of matches || []) {
+    if (match?.match_id && match?.replay_sha256) {
+      bridgeState.replayShaByMatch.set(match.match_id, match.replay_sha256);
+    }
+  }
 }
 
-export function clearCoachBridgeCache() {
+export function clearCoachBridgeCache(matchId = null) {
+  if (matchId) {
+    bridgeState.replayCache.delete(matchId);
+    bridgeState.matchCache.delete(matchId);
+    for (const fn of bridgeState.cacheClearers) fn(matchId);
+    return;
+  }
   bridgeState.replayCache.clear();
   bridgeState.matchCache.clear();
+  bridgeState.replayShaByMatch.clear();
+  for (const fn of bridgeState.cacheClearers) fn(null);
+}
+
+export async function clearUserReplayDiskCache() {
+  clearCoachBridgeCache();
+  try {
+    if (typeof globalThis.caches?.delete === 'function') {
+      await globalThis.caches.delete(REPLAY_CACHE_NAME);
+    }
+  } catch {
+    // Ignore storage deletion failures in private mode or test environments.
+  }
 }
 
 function jsonResponse(payload, status = 200) {
@@ -59,9 +91,116 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+function wrapDeg(angle) {
+  return (((Number(angle) || 0) % 360) + 540) % 360 - 180;
+}
+
+function fmtClock(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 function resolveMapMeta(name) {
   const key = decodeURIComponent(String(name || '')).trim().toLowerCase();
   return bridgeState.mapsByKey.get(key) || null;
+}
+
+const ALLOWED_MAP_PART_SUFFIXES = new Map([
+  ['scene.json.gz', 'scene.json.gz'],
+  ['scene0.bin.gz', 'scene0.bin.gz'],
+  ['scene1.bin.gz', 'scene1.bin.gz'],
+  ['tex.bin', 'tex.bin'],
+  ['mesh', 'tri.gz'],
+  ['json', 'json'],
+]);
+
+function safeMapAssetUrl(meta, suffix) {
+  const root = String(meta?.asset_root || '');
+  const displayName = String(meta?.display_name || '');
+  if (!root.startsWith('/coach/assets/v/') || root.includes('..') || !displayName || displayName.includes('/')) {
+    return null;
+  }
+  return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}`;
+}
+
+async function openCacheSafe(name) {
+  try {
+    if (typeof globalThis.caches?.open === 'function') {
+      return await globalThis.caches.open(name);
+    }
+  } catch {
+    // Cache API unavailable (private browsing / non-secure origin / test env).
+  }
+  return null;
+}
+
+async function fetchMapAssetCached(assetUrl, token, signal) {
+  const cacheKey = `https://coach-assets.local${new URL(assetUrl).pathname}`;
+  const cache = await openCacheSafe(ASSET_CACHE_NAME);
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) return hit;
+    } catch {
+      // Ignore cache read failures and fall through to network.
+    }
+  }
+
+  let pending = bridgeState.assetInflight.get(cacheKey);
+  if (!pending) {
+    pending = (async () => {
+      const res = await globalThis.fetch(assetUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return res;
+      if (cache) {
+        try {
+          await cache.put(cacheKey, res.clone());
+        } catch {
+          // Ignore quota or storage errors.
+        }
+      }
+      return res;
+    })().finally(() => {
+      bridgeState.assetInflight.delete(cacheKey);
+    });
+    bridgeState.assetInflight.set(cacheKey, pending);
+  }
+
+  const res = await pending;
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+  return res.clone();
+}
+
+async function fetchReplayCached(token, matchId, gameId) {
+  const sha = bridgeState.replayShaByMatch.get(matchId);
+  const cache = sha ? await openCacheSafe(REPLAY_CACHE_NAME) : null;
+  const cacheKey = sha ? `https://coach-replays.local/${encodeURIComponent(gameId)}/${encodeURIComponent(matchId)}/${sha}` : null;
+
+  if (cache && cacheKey) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) return await hit.json();
+    } catch {
+      // Fall through to network.
+    }
+  }
+
+  const doc = await getCoachMatchReplay(token, matchId, gameId);
+  if (cache && cacheKey && doc && typeof doc === 'object') {
+    try {
+      await cache.put(cacheKey, jsonResponse(doc));
+      const keys = await cache.keys();
+      if (keys.length > MAX_CACHED_REPLAYS) {
+        await Promise.all(keys.slice(0, keys.length - MAX_CACHED_REPLAYS).map((k) => cache.delete(k)));
+      }
+    } catch {
+      // Ignore browser storage quota errors.
+    }
+  }
+  return doc;
 }
 
 async function getReplayAndMatch(matchId) {
@@ -70,7 +209,7 @@ async function getReplayAndMatch(matchId) {
   if (!bridgeState.replayCache.has(matchId)) {
     bridgeState.replayCache.set(
       matchId,
-      getCoachMatchReplay(token, matchId, gameId).catch((err) => {
+      fetchReplayCached(token, matchId, gameId).catch((err) => {
         bridgeState.replayCache.delete(matchId);
         throw err;
       }),
@@ -79,7 +218,10 @@ async function getReplayAndMatch(matchId) {
   if (!bridgeState.matchCache.has(matchId)) {
     bridgeState.matchCache.set(
       matchId,
-      getCoachMatch(token, matchId, gameId).catch(() => null),
+      getCoachMatch(token, matchId, gameId).catch(() => {
+        bridgeState.matchCache.delete(matchId);
+        return null;
+      }),
     );
   }
   const [doc, rec] = await Promise.all([
@@ -87,6 +229,30 @@ async function getReplayAndMatch(matchId) {
     bridgeState.matchCache.get(matchId),
   ]);
   return { doc, rec };
+}
+
+/**
+ * Parallel prefetch triggered on click/hover before the 3D canvas mounts, so replay JSON,
+ * match record, and the first map geometry chunks stream simultaneously off disk or network.
+ */
+export function prefetchCoach3DSession({ token, gameId = 'valorant', maps = [], mapMeta = null, matchId = null, replaySha256 = null }) {
+  if (!token) return;
+  configureCoachBridge({
+    getToken: () => token,
+    gameId,
+    maps,
+    mapMeta,
+    matches: matchId && replaySha256 ? [{ match_id: matchId, replay_sha256: replaySha256 }] : [],
+  });
+  if (matchId) {
+    getReplayAndMatch(matchId).catch(() => {});
+  }
+  if (mapMeta) {
+    for (const suffix of ['json', 'scene.json.gz', 'scene0.bin.gz']) {
+      const url = safeMapAssetUrl(mapMeta, suffix);
+      if (url) fetchMapAssetCached(url, token).catch(() => {});
+    }
+  }
 }
 
 function pickFocusPuuid(doc, rec) {
@@ -110,6 +276,217 @@ function sampleTrackAt(rows, tMs) {
   const prev = lo > 0 ? rows[lo - 1] : null;
   const best = prev && Math.abs(prev[0] - tMs) < Math.abs(cur[0] - tMs) ? prev : cur;
   return Math.abs(best[0] - tMs) <= 1000 ? best : null;
+}
+
+function sampleSlicedAt(rows, tSec) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  let lo = 0;
+  let hi = rows.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid][0] < tSec) lo = mid + 1;
+    else hi = mid;
+  }
+  const cur = rows[lo];
+  const prev = lo > 0 ? rows[lo - 1] : null;
+  const best = prev && Math.abs(prev[0] - tSec) < Math.abs(cur[0] - tSec) ? prev : cur;
+  return Math.abs(best[0] - tSec) <= 0.6 ? best : null;
+}
+
+function segmentNearSmoke(a, b, smokes, tSec) {
+  for (const sm of smokes) {
+    if (tSec < sm.t || tSec > sm.end) continue;
+    const ax = a[1], ay = a[2], bx = b[1], by = b[2];
+    const cx = sm.at[0], cy = sm.at[1];
+    const dx = bx - ax, dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const u = len2 > 1 ? Math.max(0, Math.min(1, ((cx - ax) * dx + (cy - ay) * dy) / len2)) : 0;
+    const px = ax + u * dx, py = ay + u * dy;
+    if (Math.hypot(px - cx, py - cy) <= (sm.radius || 420)) return true;
+  }
+  return false;
+}
+
+function buildRoundSteps(tracks, kills) {
+  const deathAt = new Map();
+  for (const k of kills) {
+    if (k.victim && (!deathAt.has(k.victim) || k.t < deathAt.get(k.victim))) {
+      deathAt.set(k.victim, k.t);
+    }
+  }
+  const steps = [];
+  for (const [pid, rows] of Object.entries(tracks)) {
+    const deadT = deathAt.get(pid) ?? Infinity;
+    let lastEmit = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
+      if (r[0] >= deadT) break;
+      const spd = r[7];
+      if (spd == null || spd < 350) continue;
+      if (r[0] - lastEmit < 0.34) continue;
+      lastEmit = r[0];
+      steps.push([r[0], pid, r[1], r[2], r[3]]);
+    }
+  }
+  steps.sort((a, b) => a[0] - b[0]);
+  return steps;
+}
+
+function buildRoundIntel({ focusPuuid, players, tracks, shots, kills, utility, rec, roundIdx, rel }) {
+  const steps = buildRoundSteps(tracks, kills);
+  if (!focusPuuid || !players[focusPuuid]) {
+    return { sound_radius_m: 32.5, steps, falls: [], fights: [] };
+  }
+  const myTeam = players[focusPuuid].team;
+  const smokes = utility.filter((u) => u.kind === 'smoke');
+  const recFights = (rec?.fights || []).filter((f) => Number(f.round_num) === roundIdx);
+
+  const fights = [];
+  for (const k of kills) {
+    if (k.killer !== focusPuuid && k.victim !== focusPuuid) continue;
+    const t = k.t;
+    if (!k.killer || k.killer === k.victim) {
+      fights.push({
+        t,
+        me: focusPuuid,
+        enemy: null,
+        enemy_agent: null,
+        kind: 'fall',
+        weapon: null,
+        clues: [],
+        enemy_saw: null,
+        timing: { vulnerable: null, teammate_sync: null, summary: `You fell off the map at ${fmtClock(t)}.` },
+      });
+      continue;
+    }
+
+    const kind = k.victim === focusPuuid ? 'death' : 'kill';
+    const enemy = kind === 'death' ? k.killer : k.victim;
+    const enemyAgent = players[enemy]?.agent || 'Enemy';
+    const lookLo = Math.max(0, t - 6);
+    const clues = [];
+
+    // 1. Audible enemy footsteps within 32.5 m before the duel
+    const myRows = tracks[focusPuuid] || [];
+    const eRows = tracks[enemy] || [];
+    let bestStepDist = Infinity;
+    let firstStepT = null;
+    let lastStepT = null;
+    for (const r of eRows) {
+      if (r[0] < lookLo) continue;
+      if (r[0] > t - 0.15) break;
+      if ((r[7] ?? 0) < 350) continue;
+      const meAt = sampleSlicedAt(myRows, r[0]);
+      if (!meAt) continue;
+      const dM = Math.hypot(r[1] - meAt[1], r[2] - meAt[2]) / 100;
+      if (dM <= 32.5) {
+        if (firstStepT == null) firstStepT = r[0];
+        lastStepT = r[0];
+        if (dM < bestStepDist) bestStepDist = dM;
+      }
+    }
+    if (firstStepT != null) {
+      clues.push({
+        t: firstStepT,
+        t_end: lastStepT,
+        kind: 'footsteps',
+        m: Math.round(bestStepDist * 10) / 10,
+        label: `${enemyAgent} footsteps (${Math.round(bestStepDist)} m)`,
+        text: `${enemyAgent} ran within ${bestStepDist.toFixed(1)} m at ${fmtClock(firstStepT)} (audible footsteps).`,
+      });
+    }
+
+    // 2. Enemy shots before the duel burst
+    const enemyShots = shots.filter((s) => s[1] === enemy && s[0] >= lookLo && s[0] <= t - 0.7);
+    if (enemyShots.length) {
+      const st = enemyShots[enemyShots.length - 1][0];
+      clues.push({
+        t: st,
+        kind: 'shot',
+        label: `${enemyAgent} fired (${enemyShots.length} shots)`,
+        text: `${enemyAgent} fired ${enemyShots.length} ${enemyShots.length === 1 ? 'shot' : 'shots'} by ${fmtClock(st)}.`,
+      });
+    }
+
+    // 3. Stored server intel clues (smokes, etc.)
+    const matchedRec = recFights.find((rf) => Math.abs(rel(rf.t_ms) - t) <= 0.6);
+    for (const c of matchedRec?.metrics_json?.intel_clues || []) {
+      const ct = rel(c.t_ms);
+      if (clues.some((existing) => Math.abs(existing.t - ct) < 0.4 && existing.kind === c.kind)) continue;
+      clues.push({
+        t: ct,
+        kind: c.kind === 'smoke' ? 'ability' : 'shot',
+        label: c.kind === 'smoke' ? 'Smoke deployed' : 'Audio cue',
+        text: c.text,
+      });
+    }
+
+    // 4. Estimate contact time (when both players first faced each other cleanly inside 4 s)
+    let contactT = null;
+    let smokedAtContact = false;
+    for (let probe = Math.max(0, t - 4); probe <= t; probe += 0.1) {
+      const meAt = sampleSlicedAt(myRows, probe);
+      const enAt = sampleSlicedAt(eRows, probe);
+      if (!meAt || !enAt) continue;
+      const dx = enAt[1] - meAt[1];
+      const dy = enAt[2] - meAt[2];
+      const distM = Math.hypot(dx, dy) / 100;
+      if (distM > 55) continue;
+      const bearingToEnemy = (Math.atan2(dy, dx) * 180) / Math.PI;
+      const myErr = Math.abs(wrapDeg((meAt[4] || 0) - bearingToEnemy));
+      if (myErr <= 38) {
+        if (segmentNearSmoke(meAt, enAt, smokes, probe)) {
+          smokedAtContact = true;
+        } else {
+          contactT = Math.round(probe * 100) / 100;
+          break;
+        }
+      }
+    }
+
+    // 5. Closest living teammate for trade spacing
+    const meAtFight = sampleSlicedAt(myRows, t);
+    let nearestMateM = Infinity;
+    if (meAtFight) {
+      for (const [pid, info] of Object.entries(players)) {
+        if (pid === focusPuuid || info.team !== myTeam) continue;
+        const dead = kills.some((other) => other.victim === pid && other.t <= t);
+        if (dead) continue;
+        const mp = sampleSlicedAt(tracks[pid], t);
+        if (!mp) continue;
+        const dm = Math.hypot(mp[1] - meAtFight[1], mp[2] - meAtFight[2]) / 100;
+        if (dm < nearestMateM) nearestMateM = dm;
+      }
+    }
+    const mateSync = Number.isFinite(nearestMateM)
+      ? {
+          nearest_m: Math.round(nearestMateM * 10) / 10,
+          better_t: null,
+          text:
+            nearestMateM <= 18
+              ? `Closest teammate was ${nearestMateM.toFixed(1)} m away (in trade range).`
+              : `Closest living teammate was ${nearestMateM.toFixed(1)} m away (outside trade range).`,
+        }
+      : null;
+
+    fights.push({
+      t,
+      me: focusPuuid,
+      enemy,
+      enemy_agent: enemyAgent,
+      kind,
+      weapon: k.weapon || null,
+      clues,
+      enemy_saw: contactT != null ? { you_t: contactT, smoked: false } : smokedAtContact ? { you_t: null, smoked: true } : null,
+      timing: {
+        vulnerable: null,
+        teammate_sync: mateSync,
+        summary: mateSync ? mateSync.text : `${kind === 'kill' ? 'Eliminated' : 'Eliminated by'} ${enemyAgent} at ${fmtClock(t)}.`,
+      },
+    });
+  }
+
+  return { sound_radius_m: 32.5, steps, falls: [], fights };
 }
 
 function sliceWorldRound(matchId, doc, rec, roundIdx) {
@@ -139,7 +516,6 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     if (sliced.length) tracks[pid] = sliced;
   }
 
-  // Build shot -> damage hits map (matching biden/server.py _world_shots)
   const damage = Array.isArray(doc?.damage) ? doc.damage : [];
   const byShot = new Map();
   for (const hit of damage) {
@@ -267,17 +643,17 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
   const mapKey = mapName.toLowerCase();
   const minimap = VALORANT_MINIMAPS[mapKey] || VALORANT_MINIMAPS.bind;
 
-  // Build lightweight intel object from analyzed fights in this round
-  const roundFights = (rec?.fights || []).filter((f) => Number(f.round_num) === roundIdx);
-  const intelFights = roundFights.map((f) => ({
-    t: rel(f.t_ms),
-    kind: f.category,
-    clues: (f.metrics_json?.intel_clues || []).map((c) => ({
-      t: rel(c.t_ms),
-      kind: c.kind === 'smoke' ? 'ability' : 'shot',
-      label: c.text,
-    })),
-  }));
+  const intel = buildRoundIntel({
+    focusPuuid,
+    players,
+    tracks,
+    shots,
+    kills,
+    utility,
+    rec,
+    roundIdx,
+    rel,
+  });
 
   return {
     match_id: matchId,
@@ -297,61 +673,141 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     kills,
     spike: [],
     minimap: { image: minimap.image, xm: minimap.xm, ym: minimap.ym, xa: minimap.xa, ya: minimap.ya },
-    intel: { fights: intelFights },
+    intel,
   };
 }
 
 function buildMomentsPayload(matchId, doc, rec) {
   const focusPuuid = pickFocusPuuid(doc, rec);
   const rounds = doc?.rounds || [];
+  const rawTracks = doc?.tracks || {};
+  const players = doc?.players || {};
   const fights = rec?.fights || [];
   const mapName = String(doc?.map || rec?.map_id || 'Map');
+
   const moments = fights.map((f) => {
     const rIdx = Number(f.round_num ?? 0);
     const t0 = Number(rounds[rIdx]?.buy_end ?? rounds[rIdx]?.start ?? 0);
-    const tRel = Math.round((Number(f.t_ms || t0) - t0) / 10) / 100;
+    const tMs = Number(f.t_ms || t0);
+    const tRel = Math.round((tMs - t0) / 10) / 100;
     const isKill = Boolean(f.metrics_json?.is_kill);
+    const oppId = f.metrics_json?.opponent_puuid || null;
+    const oppAgent = f.metrics_json?.opponent_agent || f.metrics_json?.opponent_name || 'Enemy';
+    const weapon = f.metrics_json?.weapon || 'rifle';
+    const distM = f.metrics_json?.distance_m ?? null;
+
+    const positions = {};
+    for (const [pid, rows] of Object.entries(rawTracks)) {
+      const sample = sampleTrackAt(rows, tMs);
+      if (sample && sample.length >= 5) {
+        positions[pid] = [Math.round(sample[1]), Math.round(sample[2]), Math.round(sample[3]), sample[4]];
+      }
+    }
+
+    const focusTeam = players[focusPuuid]?.team;
+    let nearestMate = null;
+    let bestMateD = Infinity;
+    const mePos = positions[focusPuuid];
+    if (mePos && focusTeam) {
+      for (const [pid, pos] of Object.entries(positions)) {
+        if (pid === focusPuuid || players[pid]?.team !== focusTeam) continue;
+        const dm = Math.hypot(pos[0] - mePos[0], pos[1] - mePos[1]) / 100;
+        if (dm < bestMateD) {
+          bestMateD = dm;
+          nearestMate = pid;
+        }
+      }
+    }
+
+    const verb = isKill ? `Killed ${oppAgent}` : f.category === 'fall' ? 'Fell off the map' : `Died to ${oppAgent}`;
+    const sentence = `Round ${rIdx + 1} (${fmtClock(tRel)}): ${verb}${weapon && f.category !== 'fall' ? ` with ${weapon}` : ''}${distM != null ? ` at ${distM} m` : ''}.`;
+
     return {
       match_id: matchId,
       map: mapName,
       round: rIdx,
       t: tRel,
+      link_time: tRel,
       me: focusPuuid,
-      killer: isKill ? focusPuuid : null,
-      victim: isKill ? null : focusPuuid,
+      killer: isKill ? focusPuuid : oppId,
+      victim: isKill ? oppId : focusPuuid,
+      mate: nearestMate,
+      distance_m: distM,
+      positions,
+      source: `${mapName} · Fight Study`,
+      sentence,
       category: f.category,
-      label: `R${rIdx + 1} · ${f.category} vs ${f.metrics_json?.opponent_agent || f.metrics_json?.opponent_name || 'Enemy'}`,
+      label: `R${rIdx + 1} · ${verb}`,
       tags: f.reel_tags || [],
     };
   });
   return {
-    title: `${mapName} · Fight Study`,
+    title: `${mapName} · Key Moments`,
     moments,
     top: moments.length,
   };
 }
 
+function friendlyFlashKind(kindRaw, agent = '') {
+  const k = String(kindRaw || '').toLowerCase();
+  if (k.includes('kayo_flash')) return k.includes('underhand') ? 'KAY/O Right-click' : 'KAY/O Left-click';
+  if (k.includes('phoenix_curveball')) return k.includes('left') ? 'Phoenix Curveball (Left)' : 'Phoenix Curveball (Right)';
+  if (k.includes('skye')) return 'Skye Bird';
+  return agent ? `${agent} flash` : kindRaw || 'Flash';
+}
+
 async function handleRoundFlashesGet(matchId, roundIdx) {
   const { doc, rec } = await getReplayAndMatch(matchId);
+  const world = sliceWorldRound(matchId, doc, rec, roundIdx);
   const rounds = doc?.rounds || [];
   const rInfo = rounds[roundIdx] || { start: 0, buy_end: 0 };
   const t0 = Number(rInfo.buy_end ?? rInfo.start ?? 0);
   const rel = (t) => Math.round((Number(t) - t0) / 10) / 100;
-  const mapName = String(doc?.map || rec?.map_id || 'Bind');
+  const focusPuuid = pickFocusPuuid(doc, rec);
+  const focusAgent = doc?.players?.[focusPuuid]?.agent || '';
+  const mapName = String(world?.map || doc?.map || rec?.map_id || 'Bind');
   const grades = (rec?.utility_grades || []).filter((g) => Number(g.round_num) === roundIdx);
+  const roundRawFlashes = (world?.flashes || []).filter((f) => f.puuid === focusPuuid);
 
   const flashes = grades.map((g, idx) => {
     const bt = g.better_throw_json || {};
     const alt = bt.alternative || null;
+    const rawMatch = roundRawFlashes[idx] || null;
+    const throwT = rel(bt.t_ms ?? t0);
+    const rawPath = Array.isArray(bt.path) && bt.path.length
+      ? bt.path.map((pt) => [rel(pt[0]), pt[1], pt[2], pt[3]])
+      : rawMatch?.path || [];
+    const rawPop = Array.isArray(bt.pop) && bt.pop.length >= 4
+      ? [rel(bt.pop[0]), bt.pop[1], bt.pop[2], bt.pop[3]]
+      : rawMatch?.pop || null;
+
+    let actualPath = rawPath;
+    let pathSource = rawPath.length >= 2 ? 'recorded' : 'missing';
+    if (actualPath.length < 2 && rawPop && Array.isArray(bt.origin_cm) && bt.origin_cm.length >= 3) {
+      actualPath = [
+        [Math.max(0, throwT), bt.origin_cm[0], bt.origin_cm[1], bt.origin_cm[2]],
+        rawPop,
+      ];
+      pathSource = 'estimated';
+    }
+
     return {
       index: idx,
       grade_id: g.grade_id,
-      t: rel(bt.t_ms ?? t0),
-      kind: g.ability || 'kayo_flash',
+      t: Math.max(0, throwT),
+      pop_t: rawPop ? Math.max(0, rawPop[0]) : Math.max(0, throwT + 1.2),
+      kind: bt.kind_label || friendlyFlashKind(g.ability, focusAgent),
+      is_kayo: String(g.ability || '').toLowerCase().includes('kayo'),
       grade: g.grade || 'C',
+      score: bt.score ?? 50,
       reason: bt.verdict || '',
+      path_source: pathSource,
+      dodge_ms: bt.dodge_ms ?? null,
+      dodge_label: bt.dodge_label || 'Dodge time unknown',
       enemies_blinded: bt.enemies_blinded ?? 0,
       allies_blinded: bt.allies_blinded ?? 0,
+      actual_path: actualPath,
+      actual_pop: rawPop,
       alternative: alt
         ? {
             kind: alt.kind,
@@ -360,9 +816,9 @@ async function handleRoundFlashesGet(matchId, roundIdx) {
             summary: alt.verdict || '',
             forgiving: Boolean(alt.forgiving),
             dodge_ms: alt.dodge_ms,
-            pop: alt.pop ? [rel(bt.t_ms ?? t0) + alt.pop[0], alt.pop[1], alt.pop[2], alt.pop[3]] : null,
-            path: (alt.path || []).map((pt) => [rel(bt.t_ms ?? t0) + pt[0], pt[1], pt[2], pt[3]]),
-            bounces: (alt.bounces || []).map((pt) => [rel(bt.t_ms ?? t0) + pt[0], pt[1], pt[2], pt[3]]),
+            pop: alt.pop ? [throwT + alt.pop[0], alt.pop[1], alt.pop[2], alt.pop[3]] : null,
+            path: (alt.path || []).map((pt) => [throwT + pt[0], pt[1], pt[2], pt[3]]),
+            bounces: (alt.bounces || []).map((pt) => [throwT + pt[0], pt[1], pt[2], pt[3]]),
           }
         : null,
     };
@@ -379,21 +835,41 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
   if (!flash) return jsonResponse({ error: 'Recorded flash not found' }, 400);
 
   const casterTracks = world.tracks[flash.puuid] || [];
-  let originRow = casterTracks[0];
-  let bestDt = Infinity;
-  for (const row of casterTracks) {
-    const dt = Math.abs(row[0] - flash.t);
-    if (dt < bestDt) {
-      bestDt = dt;
-      originRow = row;
-    }
-  }
+  const originRow = sampleSlicedAt(casterTracks, flash.t) || casterTracks[0];
   if (!originRow) return jsonResponse({ error: 'Missing thrower position' }, 422);
 
   const eyeCm = [originRow[1], originRow[2], originRow[3] + 76];
-  const yawDeg = (originRow[4] || 0) + Number(body?.yaw || 0);
+  const yawDeg = wrapDeg((originRow[4] || 0) + Number(body?.yaw || 0));
   const pitchDeg = Math.max(-89, Math.min(89, (originRow[5] || 0) + Number(body?.pitch || 0)));
   const kind = body?.kind === 'underhand' ? 'underhand' : 'overhand';
+
+  // Gather living enemies, teammates, and active smokes at flash pop time (~t + fuse)
+  const myTeam = world.players[flash.puuid]?.team || '';
+  const evalT = flash.t + (kind === 'underhand' ? 1.0 : 1.6);
+  const enemies = [];
+  const mates = [];
+  const missing = [];
+  for (const [pid, info] of Object.entries(world.players || {})) {
+    if (pid === flash.puuid || !info?.team) continue;
+    const dead = world.kills.some((k) => k.victim === pid && k.t <= evalT);
+    if (dead) continue;
+    const row = sampleSlicedAt(world.tracks[pid], evalT);
+    if (!row) {
+      missing.push(pid);
+      continue;
+    }
+    const actor = {
+      id: pid,
+      label: info.agent || 'Player',
+      eye_cm: [row[1], row[2], row[3] + 76],
+      yaw_deg: wrapDeg(row[4] || 0),
+    };
+    if (info.team === myTeam) mates.push(actor);
+    else enemies.push(actor);
+  }
+  const smokes = (world.utility || [])
+    .filter((u) => u.kind === 'smoke' && u.t <= evalT && evalT <= u.end)
+    .map((u) => ({ x: u.at[0], y: u.at[1], z: u.z || 0, radius: u.radius || 450 }));
 
   const mapKey = String(world.map || '').toLowerCase();
   const sim = await simulateFlashThrow(bridgeState.getToken(), {
@@ -403,48 +879,175 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     yaw_deg: yawDeg,
     pitch_deg: pitchDeg,
     kind,
+    enemies,
+    mates,
+    smokes,
   });
 
   const pop = sim.pop ? [flash.t + sim.pop[0], sim.pop[1], sim.pop[2], sim.pop[3]] : null;
   const path = (sim.path || []).map((pt) => [flash.t + pt[0], pt[1], pt[2], pt[3]]);
   const bounces = (sim.bounces || []).map((pt) => [flash.t + pt[0], pt[1], pt[2], pt[3]]);
-  return jsonResponse({ t: flash.t, pop, path, bounces, exposed: [], missing: [], hits: [] });
+
+  const enemyVerdicts = Array.isArray(sim.verdicts) ? sim.verdicts : [];
+  const mateVerdicts = Array.isArray(sim.mate_verdicts) ? sim.mate_verdicts : [];
+  const blindedEnemies = enemyVerdicts.filter((v) => v.blinded && v.id);
+  const blindedMates = mateVerdicts.filter((v) => v.blinded && v.id);
+
+  // Fight Study (fight-study.js:632-637) expects `exposed` to be an array of player ID strings
+  // containing both blinded enemies and blinded teammates, and `missing` to be IDs lacking tracks.
+  const exposed = [
+    ...blindedEnemies.map((v) => v.id),
+    ...blindedMates.map((v) => v.id),
+  ];
+  const hits = [
+    ...blindedEnemies.map((v) => ({
+      player: v.id,
+      puuid: v.id,
+      agent: v.label || 'Enemy',
+      team: 'enemy',
+      seconds: v.pop_flash ? 2.0 : 1.5,
+      dodge_ms: v.dodge_ms,
+    })),
+    ...blindedMates.map((v) => ({
+      player: v.id,
+      puuid: v.id,
+      agent: v.label || 'Teammate',
+      team: 'ally',
+      seconds: 1.5,
+      dodge_ms: v.dodge_ms,
+    })),
+  ];
+
+  return jsonResponse({
+    t: flash.t,
+    pop,
+    path,
+    bounces,
+    exposed,
+    missing,
+    hits,
+    verdicts: { enemies: enemyVerdicts, mates: mateVerdicts },
+  });
 }
 
 async function handleFlashLabSimulate(body) {
   const mapKey = String(body?.map || '').trim().toLowerCase();
-  const origin = body?.origin || body?.origin_cm || [0, 0, 160];
+  const hasXYZ = body?.x != null && body?.y != null && body?.z != null;
+  const origin = hasXYZ
+    ? [Number(body.x), Number(body.y), Number(body.z)]
+    : body?.origin || body?.origin_cm || [0, 0, 160];
+  const kind = body?.kind === 'underhand' ? 'underhand' : 'overhand';
   const sim = await simulateFlashThrow(bridgeState.getToken(), {
     game_id: bridgeState.gameId,
     map_id: mapKey,
     origin_cm: [Number(origin[0]), Number(origin[1]), Number(origin[2])],
-    yaw_deg: Number(body?.yaw ?? body?.yaw_deg ?? 0),
-    pitch_deg: Number(body?.pitch ?? body?.pitch_deg ?? 0),
-    kind: body?.kind === 'underhand' ? 'underhand' : 'overhand',
+    yaw_deg: wrapDeg(body?.yaw ?? body?.yaw_deg ?? 0),
+    pitch_deg: Math.max(-89, Math.min(89, Number(body?.pitch ?? body?.pitch_deg ?? 0))),
+    kind,
   });
-  return jsonResponse(sim);
+  return jsonResponse({
+    ...sim,
+    label: sim.label || (kind === 'underhand' ? 'KAY/O Right-click' : 'KAY/O Left-click'),
+  });
+}
+
+function normalizeSavedThrow(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const eye = Array.isArray(raw.eye) && raw.eye.length === 3
+    ? raw.eye.map(Number)
+    : Array.isArray(raw.origin_cm) && raw.origin_cm.length === 3
+      ? raw.origin_cm.map(Number)
+      : null;
+  const name = String(raw.name || raw.label || '').trim();
+  // Filter out corrupted [0,0,0] placeholder entries left by earlier delete bug
+  if (!name || !eye || (eye[0] === 0 && eye[1] === 0 && eye[2] === 0 && !raw.name)) {
+    return null;
+  }
+  const yaw = Number(raw.yaw ?? raw.yaw_deg ?? 0);
+  const pitch = Number(raw.pitch ?? raw.pitch_deg ?? 0);
+  return {
+    id: String(raw.id || `fl-${Date.now()}`),
+    name,
+    label: name,
+    kind: raw.kind === 'underhand' ? 'underhand' : 'overhand',
+    eye,
+    origin_cm: eye,
+    yaw,
+    pitch,
+    yaw_deg: yaw,
+    pitch_deg: pitch,
+    verdict: String(raw.verdict || ''),
+    saved_at: raw.saved_at || new Date().toISOString(),
+  };
 }
 
 async function handleFlashLabSaved(method, urlObj, body) {
   const token = bridgeState.getToken();
   const gameId = bridgeState.gameId;
-  const mapKey = String(urlObj.searchParams.get('map') || body?.map || 'bind').toLowerCase();
+  const mapKey = String(urlObj.searchParams.get('map') || body?.map || '').trim().toLowerCase();
+
+  // Delete via POST { action: 'delete', id, map? } or HTTP DELETE
+  const isDelete = method === 'DELETE' || (method === 'POST' && body?.action === 'delete');
+  if (isDelete) {
+    const id = String(body?.id || urlObj.searchParams.get('id') || '');
+    if (!id) return jsonResponse({ error: 'Missing throw id' }, 400);
+    const res = await listPlaybooks(token, gameId, mapKey || null);
+    const candidates = (res.playbooks || []).filter((p) => p.side === 'attack' && (!mapKey || p.map_id === mapKey));
+    let updatedItems = [];
+    for (const pb of candidates) {
+      const cleaned = (Array.isArray(pb.saved_throws_json) ? pb.saved_throws_json : [])
+        .map(normalizeSavedThrow)
+        .filter(Boolean);
+      const next = cleaned.filter((item) => item.id !== id);
+      if (next.length !== cleaned.length) {
+        await savePlaybook(token, pb.map_id, 'attack', {
+          gameId,
+          planJson: pb.plan_json || {},
+          savedThrowsJson: next,
+        });
+        updatedItems = next;
+      }
+    }
+    return jsonResponse({ ok: true, items: updatedItems });
+  }
+
+  if (!mapKey) return jsonResponse({ error: 'Missing map name' }, 400);
   const res = await listPlaybooks(token, gameId, mapKey);
   const existing = (res.playbooks || []).find((p) => p.map_id === mapKey && p.side === 'attack');
-  const saved = Array.isArray(existing?.saved_throws_json) ? existing.saved_throws_json : [];
+  const saved = (Array.isArray(existing?.saved_throws_json) ? existing.saved_throws_json : [])
+    .map(normalizeSavedThrow)
+    .filter(Boolean);
 
   if (method === 'GET') {
-    return jsonResponse({ map: mapKey, throws: saved });
+    return jsonResponse({ map: mapKey, items: saved });
   }
   if (method === 'POST') {
+    const hasXYZ = body?.x != null && body?.y != null && body?.z != null;
+    const eye = hasXYZ
+      ? [Number(body.x), Number(body.y), Number(body.z)]
+      : Array.isArray(body?.eye) && body.eye.length === 3
+        ? body.eye.map(Number)
+        : Array.isArray(body?.origin_cm) && body.origin_cm.length === 3
+          ? body.origin_cm.map(Number)
+          : null;
+    const name = String(body?.name || body?.label || '').trim();
+    if (!name || !eye) {
+      return jsonResponse({ error: 'Saved throw requires name and camera coordinates' }, 400);
+    }
+    const yaw = wrapDeg(body?.yaw ?? body?.yaw_deg ?? 0);
+    const pitch = Number(body?.pitch ?? body?.pitch_deg ?? 0);
     const entry = {
       id: body?.id || `fl-${Date.now()}`,
-      label: body?.label || `${body?.kind || 'overhand'} (${Math.round(body?.yaw || 0)}° / ${Math.round(body?.pitch || 0)}°)`,
-      kind: body?.kind || 'overhand',
-      origin_cm: body?.origin || body?.origin_cm || [0, 0, 0],
-      yaw_deg: Number(body?.yaw ?? body?.yaw_deg ?? 0),
-      pitch_deg: Number(body?.pitch ?? body?.pitch_deg ?? 0),
-      verdict: body?.verdict || '',
+      name,
+      label: name,
+      kind: body?.kind === 'underhand' ? 'underhand' : 'overhand',
+      eye,
+      origin_cm: eye,
+      yaw,
+      pitch,
+      yaw_deg: yaw,
+      pitch_deg: pitch,
+      verdict: String(body?.verdict || ''),
       saved_at: new Date().toISOString(),
     };
     const next = [...saved, entry].slice(-64);
@@ -453,41 +1056,15 @@ async function handleFlashLabSaved(method, urlObj, body) {
       planJson: existing?.plan_json || {},
       savedThrowsJson: next,
     });
-    return jsonResponse({ ok: true, throws: next });
-  }
-  if (method === 'DELETE') {
-    const id = body?.id || urlObj.searchParams.get('id');
-    const next = saved.filter((item) => item.id !== id);
-    await savePlaybook(token, mapKey, 'attack', {
-      gameId,
-      planJson: existing?.plan_json || {},
-      savedThrowsJson: next,
-    });
-    return jsonResponse({ ok: true, throws: next });
+    return jsonResponse({ ok: true, items: next });
   }
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
-const ALLOWED_MAP_PART_SUFFIXES = new Map([
-  ['scene.json.gz', 'scene.json.gz'],
-  ['scene0.bin.gz', 'scene0.bin.gz'],
-  ['scene1.bin.gz', 'scene1.bin.gz'],
-  ['tex.bin', 'tex.bin'],
-  ['mesh', 'tri.gz'],
-]);
-
-function safeMapAssetUrl(meta, suffix) {
-  const root = String(meta?.asset_root || '');
-  const displayName = String(meta?.display_name || '');
-  if (!root.startsWith('/coach/assets/v/') || root.includes('..') || !displayName || displayName.includes('/')) {
-    return null;
-  }
-  return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}`;
-}
-
 /**
  * Drop-in fetch replacement for ported engine modules: intercepts `/api/...` routes
- * and serves them from Cozy Commons' authenticated `/coach/...` backend & private map store.
+ * and serves them from Cozy Commons' authenticated `/coach/...` backend, private map store,
+ * and local browser Cache API SSD cache.
  */
 export async function coachFetch(input, init = {}) {
   const rawUrl = typeof input === 'string' ? input : input?.url || '';
@@ -500,7 +1077,7 @@ export async function coachFetch(input, init = {}) {
   const method = String(init?.method || 'GET').toUpperCase();
   const token = bridgeState.getToken();
 
-  // 1. Map assets: /api/maps3d/:name and /api/maps3d/:name/:part
+  // 1. Map assets: /api/maps3d/:name and /api/maps3d/:name/:part (SSD-cached via Cache API)
   const mapPartMatch = path.match(/^\/api\/maps3d\/([^/]+)\/(.+)$/);
   if (mapPartMatch) {
     const meta = resolveMapMeta(mapPartMatch[1]);
@@ -509,10 +1086,7 @@ export async function coachFetch(input, init = {}) {
     if (!suffix) return jsonResponse({ error: 'Unsupported map asset part' }, 404);
     const assetUrl = safeMapAssetUrl(meta, suffix);
     if (!assetUrl) return jsonResponse({ error: 'Invalid map asset path' }, 404);
-    return globalThis.fetch(assetUrl, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: init?.signal,
-    });
+    return fetchMapAssetCached(assetUrl, token, init?.signal);
   }
 
   const mapMetaMatch = path.match(/^\/api\/maps3d\/([^/]+)$/);
@@ -525,10 +1099,7 @@ export async function coachFetch(input, init = {}) {
     try {
       const jsonUrl = safeMapAssetUrl(meta, 'json');
       if (jsonUrl) {
-        const r = await globalThis.fetch(jsonUrl, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: init?.signal,
-        });
+        const r = await fetchMapAssetCached(jsonUrl, token, init?.signal);
         if (r.ok) mapJson = await r.json();
       }
     } catch {
@@ -538,9 +1109,10 @@ export async function coachFetch(input, init = {}) {
       map: meta.display_name,
       mesh: mapJson,
       scene: mapJson.scene || null,
+      cover: mapJson.cover || [],
       minimap: { image: mm.image, xm: mm.xm, ym: mm.ym, xa: mm.xa, ya: mm.ya },
-      callouts: [],
-      floors: [],
+      callouts: mapJson.callouts || [],
+      floors: mapJson.floors || [],
     });
   }
 
@@ -584,12 +1156,16 @@ export async function coachFetch(input, init = {}) {
     return handleFlashLabSaved(method, urlObj, body);
   }
 
-  // 6. Optional helper endpoints (graceful fallbacks so playback never stalls)
-  if (path.endsWith('/coverage') || path.endsWith('/hold')) {
-    return jsonResponse({ cells: [], spots: [], note: 'Coverage preview unavailable for this throw.' });
-  }
-  if (path === '/api/my-flashes') {
-    return jsonResponse({ flashes: [] });
+  // 6. Optional local-only endpoints: return explicit 501 so the engine displays a clean unavailable state
+  if (
+    path.endsWith('/coverage') ||
+    path.endsWith('/hold') ||
+    path === '/api/my-flashes' ||
+    path === '/api/caught' ||
+    path === '/api/spray' ||
+    path === '/api/reel'
+  ) {
+    return jsonResponse({ error: 'Not available in cloud replay view yet.' }, 501);
   }
   if (path === '/api/replays') {
     return jsonResponse({ files: [] });

@@ -109,51 +109,64 @@ def simulate_throw(
     kind: str = "overhand",
     version_sha256: str | None = None,
     enemies: list[dict[str, Any]] | None = None,
+    mates: list[dict[str, Any]] | None = None,
     smokes: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run one calibrated flash simulation + floor coverage + smoke-aware enemy dodge checks."""
+    """Run one calibrated flash simulation + floor coverage + smoke-aware enemy/mate dodge checks."""
     game_id = validate_game_id(game_id)
     map_id = validate_map_id(map_id)
     if kind not in ("overhand", "underhand"):
         raise ValueError("kind must be 'overhand' or 'underhand'")
 
+    wrapped_yaw = ((float(yaw_deg) % 360.0) + 540.0) % 360.0 - 180.0
     root, row = assets.ensure_unpacked(game_id, map_id, version_sha256=version_sha256)
     collision_gz = _find_collision_file(root, row.get("manifest_json") or {})
     mesh = _MESH_CACHE.get(collision_gz)
     smokes_m = flash_sim._normalize_smokes_m(smokes)
 
-    lab = flash_sim.evaluate_flash_lab(mesh, origin_cm, yaw_deg, pitch_deg, kind=kind)
+    lab = flash_sim.evaluate_flash_lab(mesh, origin_cm, wrapped_yaw, pitch_deg, kind=kind)
     verdicts: list[dict[str, Any]] = []
+    mate_verdicts: list[dict[str, Any]] = []
     pop = lab.get("pop")
-    if pop and enemies:
-        for enemy in enemies[:10]:
-            pos = enemy.get("eye_cm") or enemy.get("pos_cm")
+
+    def _eval_actors(actors: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        if not pop or not actors:
+            return out
+        for actor in actors[:10]:
+            pos = actor.get("eye_cm") or actor.get("pos_cm")
             if not (isinstance(pos, (list, tuple)) and len(pos) == 3):
                 continue
             eye = (float(pos[0]), float(pos[1]), float(pos[2]))
-            enemy_yaw = float(enemy["yaw_deg"]) if enemy.get("yaw_deg") is not None else None
+            actor_yaw = float(actor["yaw_deg"]) if actor.get("yaw_deg") is not None else None
             dw = flash_sim.dodge_window_ms(
                 mesh,
                 lab["path"],
                 pop,
                 eye,
-                enemy_yaw,
+                actor_yaw,
                 times_are_ms=False,
                 smokes_m=smokes_m,
             )
-            verdicts.append({
-                "id": str(enemy.get("id") or ""),
-                "label": str(enemy.get("label") or ""),
+            out.append({
+                "id": str(actor.get("id") or ""),
+                "label": str(actor.get("label") or actor.get("agent") or ""),
                 "blinded": dw is not None,
                 "dodge_ms": dw,
                 "pop_flash": dw is not None and dw <= flash_sim.POP_FLASH_MS,
             })
+        return out
+
+    verdicts = _eval_actors(enemies)
+    mate_verdicts = _eval_actors(mates)
+    label = "KAY/O Right-click" if kind == "underhand" else "KAY/O Left-click"
 
     return {
         "game_id": game_id,
         "map_id": map_id,
         "version_sha256": str(row["version_sha256"]),
         "kind": kind,
+        "label": label,
         "fuse_s": lab.get("fuse_s"),
         "bounces": lab.get("bounces", []),
         "pop": pop,
@@ -163,6 +176,7 @@ def simulate_throw(
         "pop_spots": lab.get("pop_spots", 0),
         "verdict": lab.get("verdict", ""),
         "verdicts": verdicts,
+        "mate_verdicts": mate_verdicts,
     }
 
 

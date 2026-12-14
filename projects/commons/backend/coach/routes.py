@@ -7,6 +7,7 @@ all other routes carry `Cache-Control: private, no-store`.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import json
 import tarfile
@@ -147,10 +148,11 @@ class FlashSimulateRequest(BaseModel):
     map_id: MapId
     version_sha256: Digest | None = None
     origin_cm: tuple[float, float, float]
-    yaw_deg: float = Field(ge=-360.0, le=360.0)
+    yaw_deg: float = Field(ge=-720.0, le=720.0)
     pitch_deg: float = Field(ge=-89.9, le=89.9)
     kind: Literal["overhand", "underhand"] = "overhand"
     enemies: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
+    mates: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
     smokes: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
 
 
@@ -178,6 +180,39 @@ def coach_health(request: Request, user=Depends(current_user)):
         "supported_games": sorted(SUPPORTED_GAMES),
         "installed_maps": len(maps),
     }
+
+
+@router.get("/bootstrap")
+async def coach_bootstrap(
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """Single-auth, parallel initial payload (profile, maps, matches, cues) for fast first paint."""
+    try:
+        norm_game = validate_game_id(game_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+
+    uid = str(user.id)
+    store = _store(request)
+    assets = _assets(request)
+
+    def _load():
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_profile = pool.submit(store.get_profile, uid, norm_game)
+            f_maps = pool.submit(assets.list_maps, game_id=norm_game, active_only=True)
+            f_matches = pool.submit(store.list_matches, uid, norm_game, limit=25)
+            f_cues = pool.submit(store.get_cues, uid, norm_game)
+            return {
+                "game_id": norm_game,
+                "profile": f_profile.result(),
+                "maps": f_maps.result(),
+                "matches": f_matches.result(),
+                "cues": f_cues.result(),
+            }
+
+    return await run_in_threadpool(_load)
 
 
 @router.get("/profile")
@@ -246,7 +281,7 @@ def get_map_asset_file(
     except (github_releases.MissingAssetError, httpx.HTTPError):
         raise HTTPException(503, "Map asset package is temporarily unavailable") from None
 
-    headers = {"Cache-Control": "private, max-age=21600, immutable"}
+    headers = {"Cache-Control": "private, max-age=31536000, immutable"}
     if content_encoding:
         headers["Content-Encoding"] = content_encoding
     return FileResponse(path, media_type=content_type, headers=headers)
@@ -366,6 +401,7 @@ async def simulate_flash_throw(
             kind=payload.kind,
             version_sha256=payload.version_sha256,
             enemies=payload.enemies,
+            mates=payload.mates,
             smokes=payload.smokes,
         )
     except ValueError as err:

@@ -130,9 +130,11 @@ def coach_foreign(db, monkeypatch):
         'has_replay': True, 'replay_pinned': False,
     }]
     monkeypatch.setattr(coach_tools, 'replays_for', lambda _client: CoachReplayStore(fake))
+    monkeypatch.setattr(coach_tools, 'store_for', lambda _client: coach_tools.CoachStore(fake))
     return {
         'coach_finalize_replay': {'upload_id': upload_id},
         'coach_pin_replay': {'match_id': 'match-foreign', 'pinned': True},
+        'coach_analyze_match': {'match_id': 'match-foreign'},
     }
 
 
@@ -264,6 +266,8 @@ FIXTURES = {
             },
             'coach_finalize_replay': {'upload_id': 'a' * 32},
             'coach_pin_replay': {'match_id': 'match-1', 'pinned': True},
+            'coach_set_profile': {'handle': 'Matt#NA1'},
+            'coach_analyze_match': {'match_id': 'match-1'},
             'coach_get_playbook': {},
             'coach_update_cues': {'active_cues': [{'text': 'Stop before firing'}]},
         },
@@ -271,12 +275,14 @@ FIXTURES = {
         foreign_error={
             'coach_finalize_replay': 'No pending replay upload',
             'coach_pin_replay': 'not found for your account',
+            'coach_analyze_match': 'is not stored',
         },
         no_resource={
             'coach_list_maps': 'shared installed map catalog visible to signed-in users',
             'coach_publish_map_github': 'fetches allowlisted private GitHub releases; only verified admins may publish them',
             'coach_list_matches': 'reads only the signed-in user’s own matches',
             'coach_begin_replay_upload': 'mints a single-use upload URL under the caller’s own prefix',
+            'coach_set_profile': 'writes only the signed-in user’s own profile',
             'coach_get_playbook': 'reads only the signed-in user’s own playbooks',
             'coach_update_cues': 'writes only the signed-in user’s own cues',
         },

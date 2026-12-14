@@ -29,6 +29,29 @@ export function getCoachHealth(token) {
   return coachFetch(token, '/coach/health');
 }
 
+export function getCoachBootstrap(token, gameId = 'valorant') {
+  return coachFetch(token, `/coach/bootstrap?game_id=${encodeURIComponent(gameId)}`);
+}
+
+export function getCoachProfile(token, gameId = 'valorant') {
+  return coachFetch(token, `/coach/profile?game_id=${encodeURIComponent(gameId)}`);
+}
+
+export function saveCoachProfile(token, { gameId = 'valorant', handle = '', region = '', primaryRole = '', primaryAgents = [], cueSettings = {} }) {
+  return coachFetch(token, '/coach/profile', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      game_id: gameId,
+      handle,
+      region,
+      primary_role: primaryRole,
+      primary_agents: primaryAgents,
+      cue_settings: cueSettings,
+    }),
+  });
+}
+
 export function listCoachMaps(token, gameId = 'valorant') {
   const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : '';
   return coachFetch(token, `/coach/maps${qs}`);

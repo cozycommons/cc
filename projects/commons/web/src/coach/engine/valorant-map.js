@@ -83,7 +83,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
 
   const ABOUT_FLOORS = $("about-map").textContent;
   const DOOR = 0xf08a24;  // doors and other pieces the game moves during a round
-  const ABOUT_SCENE = "The map is drawn from the game files on this PC, with the game's textures. Doors are orange and stay where the map starts them, because the replay does not record when they open or close.";
+  const ABOUT_SCENE = "The map is drawn from your installed private 3D map pack, with map textures. Doors are orange and stay where the map starts them, because the replay does not record when they open or close.";
 
   // The game's static levels as Biden's extractor writes them (geometry/Extractor/Program.cs, Scene):
   // each mesh once plus instance matrices, in two tiers (structure near the play area first, then the
@@ -317,7 +317,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     placeCallouts(M);
     realGeometry = true;
     mapName = name;
-    $("about-map").textContent = "The map is drawn from the game files on this PC, in one colour. Doors and other moving objects are left out.";
+    $("about-map").textContent = "The map is drawn from your installed private 3D map pack, in one colour. Doors and other moving objects are left out.";
     $("msg").textContent = "";
   }
 

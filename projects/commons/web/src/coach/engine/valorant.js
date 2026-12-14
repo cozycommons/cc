@@ -1,9 +1,20 @@
-import { coachFetch } from "./coachBridge.js";
+import { coachFetch, registerBridgeCacheClearer } from "./coachBridge.js";
 import { abilityEvents, abilityCue, flashLabel, duringBlind } from "./ability-events.js";
 import { createMap } from "./valorant-map.js";
 
 const MAX_CACHED_ROUNDS = 8;
 const roundCache = new Map();
+
+registerBridgeCacheClearer((matchId) => {
+  if (!matchId) {
+    roundCache.clear();
+    return;
+  }
+  const prefix = `${matchId}:`;
+  for (const key of roundCache.keys()) {
+    if (key.startsWith(prefix)) roundCache.delete(key);
+  }
+});
 
 function fetchRound(id, n) {
   const key = `${id}:${n}`;
@@ -47,7 +58,7 @@ export const valorant = {
   hasTour: qs => !!qs.get("caught") || qs.has("spray") || qs.has("reel"),
   defaultEyes: qs => qs.has("spray") || qs.has("reel"),
   expectMoments: true,
-  flatLink: (id, n) => `/tools?replay=${encodeURIComponent(id)}&round=${n}`,
+  flatLink: null,
   round(id, n) {
     return fetchRound(id, n);
   },
