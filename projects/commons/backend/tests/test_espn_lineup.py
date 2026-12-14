@@ -1793,6 +1793,164 @@ def test_write_409_lock_reconciles_retained_slot_before_retry():
         assert occupancy[slot] <= counts[slot]
 
 
+_SLOT_NAMES = {
+    PG: "PG", SG: "SG", SF: "SF", PF: "PF", C: "C", G: "G", F: "F",
+    UTIL: "UTIL", BE: "bench", IR: "IR",
+}
+
+
+class ConcurrentApplyClient(StatefulClient):
+    """Simulates the 2026-12-14 two-trigger race.
+
+    The first post finds a concurrent run has already applied the
+    first ``apply_count`` of the submitted items, so ESPN rejects the
+    whole batch with a 409 "<name> is already in the … slot" naming
+    the first applied player. Later posts behave normally.
+    """
+
+    def __init__(self, payload, apply_count=1):
+        super().__init__(payload)
+        self._apply_count = apply_count
+        self._attempts = 0
+
+    def post_lineup_transaction(self, member_id, team_id,
+                                scoring_period_id, items):
+        self._attempts += 1
+        if self._attempts > 1:
+            return super().post_lineup_transaction(
+                member_id, team_id, scoring_period_id, items
+            )
+        self.posts.append(
+            {
+                "member_id": member_id,
+                "team_id": team_id,
+                "scoring_period_id": scoring_period_id,
+                "items": items,
+            }
+        )
+        entries = self.payload["teams"][0]["roster"]["entries"]
+        by_id = {e["playerId"]: e for e in entries}
+        applied = items[: self._apply_count]
+        for item in applied:
+            by_id[item["playerId"]]["lineupSlotId"] = item["toLineupSlotId"]
+        first = applied[0]
+        name = by_id[first["playerId"]]["playerPoolEntry"]["player"][
+            "fullName"
+        ]
+        slot = _SLOT_NAMES[first["toLineupSlotId"]]
+        raise EspnError(
+            "ESPN lineup transaction -> 409 "
+            f'{{"messages":["{name} is already in the {slot} slot"]}}',
+            status=409,
+        )
+
+
+def test_write_409_already_applied_replans_to_noop():
+    # The 2026-12-14 morning shape: a concurrent run applied the
+    # identical plan first and ESPN 409'd the duplicate batch with
+    # "already in the F slot". The run must re-plan against live
+    # state, find nothing left, and record a noop — not an error.
+    db = FakeSupabase()
+    client = ConcurrentApplyClient(_full_coverage_payload(), apply_count=99)
+    run = lineup.run_lineup(db, dict(ACCOUNT), client)
+    assert run["status"] == "noop"
+    assert run["error"] is None
+    assert run["moves"] == []
+    assert run["conflicts"] == []
+    assert len(client.posts) == 1  # no resubmit: nothing left to do
+    assert run["plan"]["replanned_after_stale_409"] is True
+    assert run["plan"]["moves"] == []
+
+
+def test_write_409_partially_applied_replans_and_resubmits_rest():
+    # Only the first move landed concurrently; the re-plan must keep
+    # exactly the still-needed moves and submit those — the applied
+    # move must not be re-sent to ESPN.
+    db = FakeSupabase()
+    client = ConcurrentApplyClient(_full_coverage_payload(), apply_count=1)
+    run = lineup.run_lineup(db, dict(ACCOUNT), client)
+    assert run["status"] == "ok"
+    assert run["conflicts"] == []
+    assert len(client.posts) == 2
+    first_items = client.posts[0]["items"]
+    second_items = client.posts[1]["items"]
+    assert len(first_items) > 1
+    assert len(second_items) == len(first_items) - 1
+    applied_pid = first_items[0]["playerId"]
+    assert all(m["playerId"] != applied_pid for m in second_items)
+    assert {m["playerId"] for m in run["moves"]} == {
+        m["playerId"] for m in second_items
+    }
+    assert run["plan"]["replanned_after_stale_409"] is True
+
+
+class AlwaysStale409Client(StatefulClient):
+    """Every post 409s "already in the … slot"; nothing ever lands."""
+
+    def post_lineup_transaction(self, member_id, team_id,
+                                scoring_period_id, items):
+        self.posts.append(
+            {
+                "member_id": member_id,
+                "team_id": team_id,
+                "scoring_period_id": scoring_period_id,
+                "items": items,
+            }
+        )
+        first = items[0]
+        entries = self.payload["teams"][0]["roster"]["entries"]
+        name = {e["playerId"]: e for e in entries}[first["playerId"]][
+            "playerPoolEntry"
+        ]["player"]["fullName"]
+        slot = _SLOT_NAMES[first["toLineupSlotId"]]
+        raise EspnError(
+            "ESPN lineup transaction -> 409 "
+            f'{{"messages":["{name} is already in the {slot} slot"]}}',
+            status=409,
+        )
+
+
+def test_write_409_already_in_slot_twice_fails_loudly():
+    # The re-plan/resubmit happens at most once: a second identical
+    # rejection is a real error, recorded as one.
+    db = FakeSupabase()
+    client = AlwaysStale409Client(_full_coverage_payload())
+    run = lineup.run_lineup(db, dict(ACCOUNT), client)
+    assert run["status"] == "error"
+    assert "already in the" in run["error"]
+    assert len(client.posts) == 2  # original + exactly one resubmit
+
+
+class Other409Client(StatefulClient):
+    """Every post 409s for an unrelated reason (roster cap)."""
+
+    def post_lineup_transaction(self, member_id, team_id,
+                                scoring_period_id, items):
+        self.posts.append(
+            {
+                "member_id": member_id,
+                "team_id": team_id,
+                "scoring_period_id": scoring_period_id,
+                "items": items,
+            }
+        )
+        raise EspnError(
+            "ESPN lineup transaction -> 409 "
+            '{"messages":["Too many players on roster (maximum 13)"]}',
+            status=409,
+        )
+
+
+def test_write_409_other_reason_does_not_replan():
+    # Only the "already in the … slot" shape triggers the re-plan;
+    # any other 409 keeps failing immediately, as before.
+    client = Other409Client(_full_coverage_payload())
+    run = lineup.run_lineup(FakeSupabase(), dict(ACCOUNT), client)
+    assert run["status"] == "error"
+    assert len(client.posts) == 1
+    assert "replanned_after_stale_409" not in run["plan"]
+
+
 def test_completed_period_guard_skips_without_write_or_run_log():
     db = FakeSupabase()
     client = StatefulClient(_full_coverage_payload())
