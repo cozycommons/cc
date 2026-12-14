@@ -96,6 +96,161 @@
   flex-wrap: wrap;
 }
 
+.coach-person-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.coach-person-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--coach-walnut);
+  color: var(--coach-raised);
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex: none;
+}
+
+.coach-person-avatar.is-lg {
+  width: 44px;
+  height: 44px;
+  font-size: 1.05rem;
+}
+
+.coach-person-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.coach-people-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.coach-people-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--coach-muted);
+  flex: none;
+}
+
+.coach-people-list {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.coach-person-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 999px;
+  border: 1.5px solid var(--coach-line);
+  background: var(--coach-surface);
+  color: var(--coach-ink);
+  text-decoration: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.coach-person-pill:hover {
+  border-color: var(--coach-walnut);
+  background: var(--coach-raised);
+}
+
+.coach-person-pill-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.coach-person-pill-text strong {
+  font-size: 0.82rem;
+}
+
+.coach-person-pill-text small {
+  font-size: 0.7rem;
+  color: var(--coach-muted);
+}
+
+.coach-accounts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coach-account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--coach-tint);
+  border: 1px solid var(--coach-line);
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--coach-ink);
+}
+
+.coach-account-pill.is-primary {
+  background: #f6e7cb;
+  border-color: var(--coach-terra);
+}
+
+.coach-account-pill.is-compact {
+  padding: 2px 7px;
+  font-size: 0.71rem;
+  font-weight: 600;
+}
+
+.coach-account-pill small {
+  font-size: 0.68rem;
+  color: var(--coach-muted);
+  font-weight: 700;
+}
+
+.coach-account-action {
+  border: 0;
+  background: transparent;
+  color: var(--coach-terra);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.coach-account-action:hover {
+  text-decoration: underline;
+}
+
+.coach-account-remove {
+  border: 0;
+  background: transparent;
+  color: var(--coach-muted);
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.coach-account-remove:hover {
+  color: var(--coach-danger);
+}
+
 .coach-row-actions {
   display: flex;
   align-items: center;

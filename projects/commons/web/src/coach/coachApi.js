@@ -52,18 +52,25 @@ export function getCoachProfile(token, gameId = 'valorant') {
   return coachFetch(token, `/coach/profile?game_id=${encodeURIComponent(gameId)}`);
 }
 
-export function saveCoachProfile(token, { gameId = 'valorant', handle = '', region = '', primaryRole = '', primaryAgents = [], cueSettings = {} }) {
+export function saveCoachProfile(
+  token,
+  { gameId = 'valorant', handle = '', accounts, region = '', primaryRole = '', primaryAgents = [], cueSettings = {} },
+) {
+  const payload = {
+    game_id: gameId,
+    handle,
+    region,
+    primary_role: primaryRole,
+    primary_agents: primaryAgents,
+    cue_settings: cueSettings,
+  };
+  if (accounts !== undefined) {
+    payload.accounts = accounts;
+  }
   return coachFetch(token, '/coach/profile', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      game_id: gameId,
-      handle,
-      region,
-      primary_role: primaryRole,
-      primary_agents: primaryAgents,
-      cue_settings: cueSettings,
-    }),
+    body: JSON.stringify(payload),
   });
 }
 

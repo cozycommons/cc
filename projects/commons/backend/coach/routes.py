@@ -80,10 +80,17 @@ def _require_verified_admin(request: Request, user) -> None:
         raise HTTPException(403, "Only a verified Commons admin can manage Coach map packages")
 
 
+class ProfileAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    handle: str = Field(min_length=1, max_length=80)
+    label: str = Field(default="", max_length=24)
+
+
 class ProfileUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game_id: GameId = DEFAULT_GAME
     handle: str = Field(default="", max_length=80)
+    accounts: list[ProfileAccount] | None = Field(default=None, max_length=12)
     region: str = Field(default="", max_length=32)
     primary_role: str = Field(default="", max_length=40)
     primary_agents: list[str] = Field(default_factory=list, max_length=16)
@@ -242,6 +249,7 @@ def put_profile(request: Request, payload: ProfileUpdate, user=Depends(current_u
             str(user.id),
             payload.game_id,
             handle=payload.handle,
+            accounts=[a.model_dump() for a in payload.accounts] if payload.accounts is not None else None,
             region=payload.region,
             primary_role=payload.primary_role,
             primary_agents=payload.primary_agents,
@@ -551,10 +559,11 @@ async def coach_public_bootstrap(
             f_maps = pool.submit(assets.list_maps, game_id=norm_game, active_only=True)
             f_matches = pool.submit(store.list_public_matches, norm_game, limit=limit, player_handle=player)
             raw_maps = f_maps.result()
-            public_matches, player_profile = f_matches.result()
+            public_matches, player_profile, people = f_matches.result()
             return {
                 "game_id": norm_game,
                 "player_profile": player_profile,
+                "people": people,
                 "maps": [_public_map_descriptor(m, norm_game) for m in raw_maps],
                 "matches": public_matches,
             }
@@ -698,7 +707,12 @@ async def analyze_match_endpoint(
         raw_gz = replays_store.download_replay(uid, game_id, match_id)
         doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
         profile = store.get_profile(uid, game_id)
-        result = study.analyze_replay_document(doc, focus_handle=str(profile.get("handle") or ""))
+        handles = [a["handle"] for a in (profile.get("accounts") or []) if a.get("handle")]
+        result = study.analyze_replay_document(
+            doc,
+            focus_handle=str(profile.get("handle") or ""),
+            focus_handles=handles,
+        )
         return store.save_match_analysis(
             uid,
             game_id,
