@@ -95,7 +95,7 @@ describe('CoachApp', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Open Book 3D Replays')).toBeInTheDocument();
+    expect(await screen.findByText('Open Book Film Room')).toBeInTheDocument();
     expect(await screen.findByText(/bubbal#ooloo \+1/)).toBeInTheDocument();
     expect(screen.getAllByText('Matt').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
@@ -313,10 +313,10 @@ describe('CoachApp', () => {
     expect(viewerOpts.query).toContain('view=study');
     expect(window.location.search).toContain('study=m-1');
     // Touch/modal escape hatch inside #opening dialog
-    expect(screen.getByRole('button', { name: /Back to Coach/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Back to Tape/i })).toBeInTheDocument();
 
     // Clicking in-app Back returns cleanly without remounting the 3D engine
-    fireEvent.click(screen.getByRole('button', { name: /Cozy Coach/i }));
+    fireEvent.click(screen.getByRole('button', { name: /← Tape/i }));
     expect(await screen.findByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
     expect(mockRunViewer).toHaveBeenCalledTimes(1);
   });
@@ -378,7 +378,7 @@ describe('CoachApp', () => {
     await waitFor(() => {
       expect(mockRunViewer).toHaveBeenCalled();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Cozy Coach/i }));
+    fireEvent.click(screen.getByRole('button', { name: /← Tape/i }));
     await waitFor(() => {
       expect(playbookFetches).toBeGreaterThan(fetchesBeforeOpen);
     });

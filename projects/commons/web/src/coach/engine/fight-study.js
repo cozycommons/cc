@@ -31,7 +31,7 @@ export function createStudy(api) {
   (hostEl || document.body).append(main);
   main.innerHTML = `
     <div class="fs-top">
-      <button type="button" id="fs-exit" class="coach-studio-back" aria-label="Back to Cozy Coach">← Cozy Coach</button>
+      <button type="button" id="fs-exit" class="coach-studio-back" aria-label="Back to Tape">← Tape</button>
       <strong id="fs-map"></strong>
       <select id="fs-round" aria-label="Round"></select>
       <button id="fs-clips" aria-expanded="false">Clips</button><div class="fs-fights">${button("back","Previous fight")}<select id="fs-fight" aria-label="Fight"></select>${button("forward","Next fight")}</div>
@@ -710,8 +710,8 @@ export function createStudy(api) {
         "Look at the edge of cover. If the opponent disappeared, hold where they can reappear. A blind alone doesn’t give you a clear shot."];
       return ["Your view · setup","Pick the angle before you throw","Choose one edge to clear. Compare My POV with the opponent’s view at the pop."];
     }
-    if (!duel.enemy) return duel.flash ? ["Recorded","Watch the release","Select Utility to follow the flash. Full tools opens the round feed."] :
-      ["Round review","Explore this round","No tracked duel for your POV. Use Full tools for the round feed and free camera."];
+    if (!duel.enemy) return duel.flash ? ["Recorded","Watch the release","Select Utility to follow the flash. Switch to Full Replay for the round feed."] :
+      ["Round review","Explore this round","No tracked duel for your POV. Switch to Full Replay for the round feed and free camera."];
     if (t>=duel.t) return ["Review · "+duel.enemy_agent,duel.kind==="death"?"What could you change?":"What would you repeat?",
       at?"Open Aim at contact, then compare a different hold or a shorter peek.":"No clear first sight for this exchange. Compare both perspectives."];
     return ["Watch · recorded","Where would you hold?", "Follow the approach first. "+(at?"Jump to Contact to compare your crosshair with the opening.":"Switch to Opponent to watch their setup.")];

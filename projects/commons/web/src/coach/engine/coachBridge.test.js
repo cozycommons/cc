@@ -569,6 +569,10 @@ describe('coachBridge contracts', () => {
     // Round 1: no plant, Blue revived survivor + mate survive while Red died -> Blue wins
     const r1 = await (await coachFetch('/api/replays/match-1/rounds/1?world=1')).json();
     expect(r1.winner).toBe('Blue');
+    expect(r1.states?.['p-foe']?.length).toBeGreaterThanOrEqual(2);
+    expect(r1.states['p-foe'][0][2]).toBe(100);
+    expect(r1.states['p-foe'].at(-1)[2]).toBe(0);
+    expect(r1.roundInfo?.scoreAfter).toEqual([1, 0]);
 
     // Round 2 (final round): recording stops at 92000 -> ZERO fake deaths on survivors!
     const r2 = await (await coachFetch('/api/replays/match-1/rounds/2?world=1')).json();

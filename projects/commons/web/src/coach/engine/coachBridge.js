@@ -868,17 +868,88 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
       };
     });
 
+  // Synthesize per-player state transitions (live HP from damage events + equipped weapon from shots/kills)
+  // so VALORANT shares the exact same #gotv 5v5 broadcast roster bar and 1–0 POV hotkeys as CS:GO/CS2.
+  const states = {};
+  const roundDamage = damage
+    .filter((d) => d && d.t >= lo && d.t <= hi && d.victim)
+    .sort((a, b) => a.t - b.t);
+  for (const pid of Object.keys(players)) {
+    if (!tracks[pid]?.length) continue;
+    const firstShotWeapon = shots.find((s) => s[1] === pid && s[10])?.[10]
+      || kills.find((k) => k.killer === pid && k.weapon)?.weapon
+      || '';
+    const events = [];
+    for (const s of shots) {
+      if (s[1] === pid && s[10]) events.push({ t: s[0], kind: 'weapon', weapon: s[10] });
+    }
+    for (const d of roundDamage) {
+      if (d.victim === pid) events.push({ t: rel(d.t), kind: 'dmg', dmg: Number(d.damage || 0), killed: Boolean(d.killed) });
+    }
+    for (const k of kills) {
+      if (k.victim === pid) events.push({ t: k.t, kind: 'kill' });
+    }
+    events.sort((a, b) => a.t - b.t);
+    let hp = 100;
+    let curWeapon = firstShotWeapon;
+    const rows = [[rel(lo), curWeapon, hp, 0, false, false, 0, '', false, false]];
+    for (const ev of events) {
+      let changed = false;
+      if (ev.kind === 'weapon' && ev.weapon && ev.weapon !== curWeapon) {
+        curWeapon = ev.weapon;
+        changed = true;
+      } else if (ev.kind === 'dmg') {
+        const nextHp = ev.killed ? 0 : Math.max(1, hp - Math.max(0, Math.round(ev.dmg)));
+        if (nextHp !== hp) {
+          hp = nextHp;
+          changed = true;
+        }
+      } else if (ev.kind === 'kill' && hp !== 0) {
+        hp = 0;
+        changed = true;
+      }
+      if (changed) {
+        rows.push([ev.t, curWeapon, hp, 0, false, false, 0, '', false, false]);
+      }
+    }
+    states[pid] = rows;
+  }
+
+  const focusTeam = players[focusPuuid]?.team || Object.values(players).find((p) => p?.team)?.team || 'Blue';
+  const oppTeam = Object.values(players).find((p) => p?.team && p.team !== focusTeam)?.team || 'Red';
+  let usBefore = 0;
+  let themBefore = 0;
+  for (let i = 0; i < roundIdx; i += 1) {
+    const w = roundSummaries[i]?.winner;
+    if (w === focusTeam) usBefore += 1;
+    else if (w === oppTeam) themBefore += 1;
+  }
+  const curWinner = roundSummaries[roundIdx]?.winner ?? rInfo.winner ?? null;
+  const usAfter = usBefore + (curWinner === focusTeam ? 1 : 0);
+  const themAfter = themBefore + (curWinner === oppTeam ? 1 : 0);
+  const roundInfo = {
+    demoId: matchId,
+    leftLabel: 'ALLY',
+    rightLabel: 'ENEMY',
+    scoreBefore: [usBefore, themBefore],
+    scoreAfter: [usAfter, themAfter],
+    winner: curWinner === focusTeam ? 'Allies' : curWinner === oppTeam ? 'Enemies' : curWinner,
+    endTime: rel(hi),
+  };
+
   return {
     match_id: matchId,
     map: minimap.name || rawMapName,
     round: roundIdx,
     rounds: roundSummaries,
+    roundInfo,
     attackers: null,
-    winner: roundSummaries[roundIdx]?.winner ?? rInfo.winner ?? null,
+    winner: curWinner,
     start: rel(lo),
     end: rel(hi),
     players,
     tracks,
+    states,
     shots,
     flashes,
     utility,

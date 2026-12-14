@@ -40,13 +40,13 @@ export default function CozyWabiLanding() {
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>
-            <Link className="cc-home-project" to="/coach" aria-label="Open Cozy Coach 3D replay study and flash lab">
+            <Link className="cc-home-project" to="/tape" aria-label="Open Tape 3D FPS film room and flash lab">
               <span className="cc-home-project__icon" aria-hidden="true">
                 <CoachMascot size={38} tone="light" />
               </span>
               <div className="cc-home-project__body">
-                <h2>Cozy Coach</h2>
-                <p>3D replay study, flash physics, and personal playbooks.</p>
+                <h2>Tape</h2>
+                <p>3D FPS film room, flash physics, and team replay study.</p>
               </div>
               <span className="cc-home-project__arrow" aria-hidden="true">↗</span>
             </Link>

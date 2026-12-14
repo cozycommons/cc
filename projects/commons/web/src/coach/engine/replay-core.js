@@ -2300,10 +2300,10 @@ export function runViewer(game, opening = null, options = {}) {
       const death = deathAt(p, T);
       const fall = fallsByPlayer.get(p);
       const isFallen = !!fall && T >= fall.t + 0.35;
-      const state = game.source ? stateAt(R.states?.[p], T) : null;
+      const state = R.states?.[p] ? stateAt(R.states[p], T) : null;
       if (p === vp) vpState = state;
       const isDead = !!death || isFallen || state?.hp === 0;
-      if (game.source) a.setWeapon(state?.weapon || a.defaultWeapon);
+      if (game.source || state?.weapon) a.setWeapon(state?.weapon || a.defaultWeapon);
       if (!isDead) {
         if (a.team === myTeam) aliveUs++;
         else aliveThem++;
@@ -4378,7 +4378,7 @@ export function runViewer(game, opening = null, options = {}) {
       if (k === "t" && flashLab?.isOpen) { e.preventDefault(); flashLab.runLabSimulate(); return; }
     }
     if (!R) return;
-    if (game.source && !$("naming").checked && /^[0-9]$/.test(e.key)) {
+    if ((game.source || observerHud.hasRoster) && !$("naming").checked && /^[0-9]$/.test(e.key)) {
       e.preventDefault();
       observerHud.selectSlot(e.key);
       return;

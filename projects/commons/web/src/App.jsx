@@ -70,8 +70,8 @@ function LegacySousVideRedirect() {
 // Shown before the Trips bundle (and its stylesheet) arrives, so it carries its own paper colours.
 const TripsSplash = () => <p role="status" style={{ boxSizing: 'border-box', minHeight: '100svh', margin: 0, padding: '28px 24px',
   background: '#e7dcc5', color: '#6f6256', font: '15px/1.5 system-ui, -apple-system, sans-serif' }}>Opening Cozy Trips…</p>;
-const CoachSplash = () => <p role="status" style={{ boxSizing: 'border-box', minHeight: '100svh', margin: 0, padding: '28px 24px',
-  background: '#f2eadb', color: '#6d5e52', font: '15px/1.5 "Trebuchet MS", system-ui, sans-serif' }}>Opening Cozy Coach…</p>;
+const TapeSplash = () => <p role="status" style={{ boxSizing: 'border-box', minHeight: '100svh', margin: 0, padding: '28px 24px',
+  background: '#f2eadb', color: '#6d5e52', font: '15px/1.5 "Trebuchet MS", system-ui, sans-serif' }}>Opening Tape…</p>;
 
 export default function App() {
   return (
@@ -91,7 +91,8 @@ export default function App() {
           <Route path="/vital" element={<LegacyVitalRedirect />} />
           <Route path="/sousvide" element={<LegacySousVideRedirect />} />
           <Route path="/chefs/*" element={<React.Suspense fallback={null}><ChefsRoutes /></React.Suspense>} />
-          <Route path="/coach/*" element={<React.Suspense fallback={<CoachSplash />}><PreloadedSupabaseRoute load={loadCoachApp}><CoachApp /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/tape/*" element={<React.Suspense fallback={<TapeSplash />}><PreloadedSupabaseRoute load={loadCoachApp}><CoachApp /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/coach/*" element={<React.Suspense fallback={<TapeSplash />}><PreloadedSupabaseRoute load={loadCoachApp}><CoachApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/fantasy/*" element={<React.Suspense fallback={null}><Fantasy /></React.Suspense>} />
           <Route path="/crowdset/:slug?" element={<React.Suspense fallback={<p>Opening Crowdset…</p>}><Crowdset /></React.Suspense>} />
           <Route path="/crowd-set" element={<LegacyCrowdsetRedirect />} />
