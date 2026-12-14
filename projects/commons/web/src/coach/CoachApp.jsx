@@ -32,6 +32,7 @@ import {
   uploadParsedReplayFile,
 } from './coachApi';
 import CoachCueOverlay from './CoachCueOverlay.jsx';
+import CoachMascot from './CoachMascot.jsx';
 import './coach.css';
 
 const CoachViewer3D = lazyWithRecovery(() => import('./CoachViewer3D.jsx'));
@@ -293,9 +294,9 @@ function CoachWorkspace({ token }) {
       <div className="coach-container">
         <header className="coach-header">
           <div className="coach-brand">
-            <div className="coach-brand-icon-wrap">
-              <img src="/coach-icon.png" alt="Cozy Coach" className="coach-brand-icon" />
-            </div>
+            <Link to="/" className="coach-brand-icon-wrap" aria-label="Back to Cozy Commons">
+              <CoachMascot size={40} tone="dark" animated className="coach-brand-icon" />
+            </Link>
             <div>
               <h1 className="coach-title">Cozy Coach</h1>
               <p className="coach-subtitle">3D replay study, flash physics &amp; personal playbooks</p>
@@ -780,7 +781,7 @@ export default function CoachApp() {
       <main className="coach-shell">
         <div className="coach-card coach-signin-card">
           <div className="coach-brand-icon-wrap" style={{ width: 68, height: 68, borderRadius: 20 }}>
-            <img src="/coach-icon.png" alt="Cozy Coach" className="coach-brand-icon" />
+            <CoachMascot size={56} tone="dark" animated className="coach-brand-icon" />
           </div>
           <h1 className="coach-title">Cozy Coach</h1>
           <p className="coach-muted" style={{ margin: 0 }}>

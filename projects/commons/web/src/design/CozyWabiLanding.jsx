@@ -4,6 +4,7 @@ import '@cozy/design-system/cozy-wabi/components.css';
 import './cozy-home.css';
 import { Bike, LayoutGrid } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
+import CoachMascot from '../coach/CoachMascot.jsx';
 
 export default function CozyWabiLanding() {
   React.useEffect(() => {
@@ -41,7 +42,7 @@ export default function CozyWabiLanding() {
             </Link>
             <Link className="cc-home-project" to="/coach" aria-label="Open Cozy Coach 3D replay study and flash lab">
               <span className="cc-home-project__icon" aria-hidden="true">
-                <img src="/coach-icon.png" alt="" width="28" height="28" className="cc-home-arcade-icon" />
+                <CoachMascot size={38} tone="light" />
               </span>
               <div className="cc-home-project__body">
                 <h2>Cozy Coach</h2>
