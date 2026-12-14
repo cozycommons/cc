@@ -56,13 +56,19 @@ class ProfileChanges(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     display_name: Optional[str] = Field(default=None, min_length=1, max_length=profile.NAME_LIMIT)
+    username: Optional[str] = Field(default=None, min_length=2, max_length=profile.USERNAME_LIMIT + 1)
     avatar_url: Optional[str] = None
 
 
 def identity(user, row):
     """What every project header shows for the signed-in user."""
-    return {'user_id': str(user.id), 'email': user.email,
-            'display_name': row['display_name'], 'avatar_url': avatar_url(row['avatar_url'])}
+    return {
+        'user_id': str(user.id),
+        'email': user.email,
+        'display_name': row['display_name'],
+        'username': row.get('username'),
+        'avatar_url': avatar_url(row['avatar_url']),
+    }
 
 
 @router.get('')
@@ -81,6 +87,8 @@ def patch_profile(changes: ProfileChanges, request: Request, user=Depends(curren
         return identity(user, profile.own_profile(client(request), user))
     try:
         return identity(user, profile.update_profile(client(request), user.id, write, user=user))
+    except profile.UsernameTakenError as error:
+        raise HTTPException(409, str(error))
     except ValueError as error:
         raise HTTPException(400, str(error))
 

@@ -126,6 +126,8 @@ class CoachStore:
             row["handle"] = accounts[0]["handle"] if accounts else str(row.get("handle") or "")
             if commons_info.get("display_name"):
                 row["display_name"] = commons_info["display_name"]
+            if commons_info.get("username"):
+                row["username"] = commons_info["username"]
             if commons_info.get("avatar_url"):
                 row["avatar_url"] = commons_info["avatar_url"]
             return row
@@ -135,6 +137,7 @@ class CoachStore:
             "handle": "",
             "accounts": [],
             "display_name": commons_info.get("display_name") or "",
+            "username": commons_info.get("username") or "",
             "avatar_url": commons_info.get("avatar_url"),
             "region": "",
             "primary_role": "",
@@ -507,8 +510,10 @@ class CoachStore:
             accounts = _normalize_accounts(str(cp.get("handle") or ""), cue_s.get("accounts"))
             primary_handle = accounts[0]["handle"] if accounts else str(cp.get("handle") or "").strip()
             display_name = str(cm.get("display_name") or "").strip() or primary_handle or "Player"
+            username = str(cm.get("username") or "").strip().lower()
             person_by_uid[uid] = {
                 "display_name": display_name,
+                "username": username,
                 "avatar_url": cm.get("avatar_url"),
                 "handle": primary_handle,
                 "accounts": accounts,
@@ -529,17 +534,27 @@ class CoachStore:
         matched_profile: dict[str, Any] | None = None
         if clean_query:
             target = clean_query.lower()
+            slug_target = target.lstrip("@").strip()
             matched_uids = set()
-            for uid, person in person_by_uid.items():
-                names_to_match = [person["display_name"].lower()]
-                if person["handle"]:
-                    names_to_match.append(person["handle"].lower())
-                for acc in person["accounts"]:
-                    names_to_match.append(acc["handle"].lower())
-                if target in names_to_match:
-                    matched_uids.add(uid)
-                    if matched_profile is None:
+            # 1. Exact unique username match always wins with zero ambiguity.
+            if slug_target:
+                for uid, person in person_by_uid.items():
+                    if person["username"] and person["username"] == slug_target:
+                        matched_uids.add(uid)
                         matched_profile = person
+                        break
+            # 2. Backwards-compatible fallback by display name or linked game handle.
+            if not matched_uids:
+                for uid, person in person_by_uid.items():
+                    names_to_match = [person["display_name"].lower()]
+                    if person["handle"]:
+                        names_to_match.append(person["handle"].lower())
+                    for acc in person["accounts"]:
+                        names_to_match.append(acc["handle"].lower())
+                    if target in names_to_match or slug_target in names_to_match:
+                        matched_uids.add(uid)
+                        if matched_profile is None:
+                            matched_profile = person
             if not matched_uids:
                 return [], None, people
 
@@ -554,6 +569,8 @@ class CoachStore:
             focus_name = str(summary.get("focus_name") or "").strip()
             if person:
                 sanitized["player_name"] = person["display_name"]
+                if person.get("username"):
+                    sanitized["player_username"] = person["username"]
                 if person.get("avatar_url"):
                     sanitized["player_avatar_url"] = person["avatar_url"]
                 sanitized["player_handle"] = focus_name or person["handle"] or person["display_name"]

@@ -9,6 +9,8 @@ The Commons avatar is shared, not public: for Dice players without a Dice photo 
 readers get the Dice avatar instead, which dice_profiles already serves to anyone.
 """
 from datetime import datetime, timezone
+import re
+import secrets
 
 from postgrest.exceptions import APIError
 
@@ -17,6 +19,7 @@ from trips.venmo import account_venmo
 TABLE = 'commons_profiles'
 FIELDS = {
     'display_name': 'public',
+    'username': 'public',
     'avatar_url': 'shared',
     'venmo_username': 'shared',
     'venmo_owner_confirmed': 'shared',
@@ -26,6 +29,37 @@ PUBLIC_FIELDS = tuple(name for name, visibility in FIELDS.items() if visibility 
 SHARED_FIELDS = tuple(FIELDS)
 NAME_LIMIT = 80
 AVATAR_LIMIT = 2048
+USERNAME_LIMIT = 30
+USERNAME_RE = re.compile(r'^[a-z0-9](?:[a-z0-9_-]{0,28}[a-z0-9])$')
+RESERVED_USERNAMES = frozenset({
+    'account', 'admin', 'api', 'arcade', 'bikes', 'chat', 'chefs', 'coach', 'connect', 'cue',
+    'design', 'dice', 'fantasy', 'login', 'logout', 'maps', 'matches', 'playbooks', 'practice',
+    'profile', 'reels', 'settings', 'share', 'tape', 'trends', 'trips',
+})
+
+
+class UsernameTakenError(ValueError):
+    """Raised when a requested unique Commons username already belongs to another account."""
+
+
+def normalize_username(value) -> str:
+    if not isinstance(value, str):
+        raise ValueError('Username must be 2–30 characters using letters, numbers, hyphens, or underscores.')
+    cleaned = value.strip().lstrip('@').lower()
+    if not USERNAME_RE.fullmatch(cleaned):
+        raise ValueError('Username must be 2–30 characters, start and end with a letter or number, and use only letters, numbers, hyphens, or underscores.')
+    if cleaned in RESERVED_USERNAMES:
+        raise ValueError('That username is reserved. Please pick another.')
+    return cleaned
+
+
+def suggest_username(display_name: str) -> str:
+    raw = re.sub(r'[^a-z0-9]+', '-', (display_name or '').lower()).strip('-')[:24].strip('-')
+    if not raw:
+        return 'player'
+    if len(raw) < 2 or raw in RESERVED_USERNAMES:
+        return f'{raw}-u'
+    return raw
 
 
 def _rows(client, fields, user_ids):
@@ -81,6 +115,7 @@ def default_profile(user, dice_row=None) -> dict:
     return {
         'user_id': str(user.id),
         'display_name': name,
+        'username': suggest_username(name),
         'avatar_url': avatar if avatar is not None else _avatar(metadata.get('avatar_url')),
         'venmo_username': venmo['venmo_username'].lower() if venmo['venmo_username'] else None,
         'venmo_owner_confirmed': venmo['venmo_confirmed'],
@@ -98,12 +133,21 @@ def own_profile(client, user) -> dict:
     dice_rows = (client.table('dice_profiles').select('display_name,avatar_url')
                  .eq('user_id', str(user.id)).limit(1).execute().data)
     row = default_profile(user, dice_rows[0] if dice_rows else None)
-    try:
-        client.table(TABLE).insert(row).execute()
-    except APIError as error:
-        if error.code != '23505':
-            raise
-        # A concurrent first request inserted first; keep whichever row won.
+    base_username = row['username']
+    for attempt in range(25):
+        candidate = base_username if attempt == 0 else (
+            f'{base_username[:24]}-{attempt + 1}' if attempt < 20
+            else f'{base_username[:22]}-{secrets.token_hex(3)}'
+        )
+        try:
+            client.table(TABLE).insert({**row, 'username': candidate}).execute()
+            break
+        except APIError as error:
+            if error.code != '23505':
+                raise
+            raced = shared_profiles(client, [user.id]).get(str(user.id))
+            if raced:
+                return raced
     return shared_profiles(client, [user.id])[str(user.id)]
 
 
@@ -114,13 +158,21 @@ def update_profile(client, user_id, changes, user=None) -> dict:
     own_profile, so the update fires the Dice mirror. Pass ``user`` when the caller
     already holds the Auth user; otherwise it is read by ID.
     """
-    if 'display_name' in changes and not _name(changes['display_name']):
+    normalized = dict(changes)
+    if 'display_name' in normalized and not _name(normalized['display_name']):
         raise ValueError('display name cannot be blank')
-    if 'avatar_url' in changes and changes['avatar_url'] is not None and _avatar(changes['avatar_url']) is None:
+    if 'username' in normalized:
+        normalized['username'] = normalize_username(normalized['username'])
+    if 'avatar_url' in normalized and normalized['avatar_url'] is not None and _avatar(normalized['avatar_url']) is None:
         raise ValueError(f'avatar URL must be at most {AVATAR_LIMIT} characters')
-    write = {**changes, 'updated_at': datetime.now(timezone.utc).isoformat()}
-    rows = client.table(TABLE).update(write).eq('user_id', str(user_id)).execute().data
-    if not rows:
-        own_profile(client, user or client.auth.admin.get_user_by_id(str(user_id)).user)
+    write = {**normalized, 'updated_at': datetime.now(timezone.utc).isoformat()}
+    try:
         rows = client.table(TABLE).update(write).eq('user_id', str(user_id)).execute().data
+        if not rows:
+            own_profile(client, user or client.auth.admin.get_user_by_id(str(user_id)).user)
+            rows = client.table(TABLE).update(write).eq('user_id', str(user_id)).execute().data
+    except APIError as error:
+        if error.code == '23505' and 'username' in normalized:
+            raise UsernameTakenError('That username is already taken.') from None
+        raise
     return {name: rows[0].get(name) for name in SHARED_FIELDS}
