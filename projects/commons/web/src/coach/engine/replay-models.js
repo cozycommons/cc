@@ -40,16 +40,17 @@ function cyl(xyz, rTop, rBot, len, color, axis = "y", tiltZ = 0, segs = 12) {
   return paint(g, color);
 }
 
-const GUNMETAL = 0x3b4654;
-const RECEIVER = 0x2a3340;
-const DARK = 0x1d232d;
-const POLYMER = 0x262e39;
-const RAIL = 0x627080;
-const STEEL_HI = 0x7b8a9b;
-const WOOD = 0x6d4a32;
-const GLOVE = 0x3d4856;
-const SLEEVE = 0x244a5c;
-const OPTIC_GLASS = 0x4fd4e8;
+const GUNMETAL = 0x353f4c;
+const RECEIVER = 0x222a34;
+const DARK = 0x151a22;
+const POLYMER = 0x1e242d;
+const RAIL = 0x586676;
+const STEEL_HI = 0x8090a2;
+const WOOD = 0x5b3f2b;
+const GLOVE = 0x2b323d;
+const SLEEVE = 0x1e242d;
+const CUFF = 0x303945;
+const OPTIC_GLASS = 0x43d4e8;
 
 const AGENT_ACCENTS = {
   "kay/o": 0x4ef6ff,
@@ -92,14 +93,14 @@ function agentAccent(agent, fallbackColor, me) {
 
 const bodyMaterialBase = new THREE.MeshStandardMaterial({
   vertexColors: true,
-  roughness: 0.56,
-  metalness: 0.16,
+  roughness: 0.68,
+  metalness: 0.14,
 });
 
 const weaponMaterial = new THREE.MeshStandardMaterial({
   vertexColors: true,
-  roughness: 0.36,
-  metalness: 0.34,
+  roughness: 0.44,
+  metalness: 0.42,
 });
 
 let sharedShadowMat = null;
@@ -153,11 +154,11 @@ function buildWeapon(kind, withHands) {
   let tip = 0.48;
 
   if (withHands) {
-    // Right trigger hand and forearm
+    // Sleek faceted tactical glove & matte charcoal forearm (keeps focus on the weapon silhouette)
     parts.push(
-      oval([-0.025, -0.145, 0.032], [0.16, 0.105, 0.115], GLOVE, -0.3),
-      cyl([-0.15, -0.22, 0.07], 0.056, 0.068, 0.28, SLEEVE, "x", 0.36, 10),
-      oval([0.045, -0.095, 0.012], [0.11, 0.105, 0.095], GLOVE, 0, 10)
+      box([0.032, -0.095, 0.008], [0.088, 0.072, 0.074], GLOVE, -0.22),
+      box([-0.035, -0.14, 0.036], [0.11, 0.068, 0.072], CUFF, -0.34),
+      cyl([-0.155, -0.205, 0.078], 0.044, 0.052, 0.24, SLEEVE, "x", 0.38, 8)
     );
   }
 
@@ -206,12 +207,13 @@ function buildWeapon(kind, withHands) {
     return { geometry: mergeGeometries(parts), tip, kind };
   }
 
-  // Two-handed weapons: add left support hand in first-person
+  // Two-handed weapons: add sleek matte tactical support hand in first-person
   const addLeftHand = (x, y = -0.052, z = -0.028) => {
     if (!withHands) return;
     parts.push(
-      oval([x, y, z], [0.115, 0.095, 0.105], GLOVE, 0, 10),
-      cyl([x - 0.13, y - 0.10, z - 0.08], 0.052, 0.062, 0.24, SLEEVE, "x", 0.42, 10)
+      box([x, y, z], [0.088, 0.066, 0.078], GLOVE, 0.06),
+      box([x - 0.06, y - 0.035, z - 0.03], [0.07, 0.058, 0.068], CUFF, 0.28),
+      cyl([x - 0.145, y - 0.10, z - 0.085], 0.042, 0.05, 0.22, SLEEVE, "x", 0.44, 8)
     );
   };
 
@@ -418,10 +420,13 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
   root.add(rig);
 
   const baseCol = new THREE.Color(color);
-  const darkUniform = baseCol.clone().multiplyScalar(0.45).getHex();
-  const vestColor = 0x262f3b;
+  // Grounded matte charcoal-slate uniform with team-tinted ballistic panels (instant friend/foe readability without neon toy look)
+  const jacketColor = baseCol.clone().lerp(new THREE.Color(0x27303c), 0.52).getHex();
+  const darkUniform = baseCol.clone().lerp(new THREE.Color(0x181e26), 0.72).getHex();
+  const vestColor = 0x1e252f;
   const trim = agentAccent(options.agent, color, me);
-  const skin = 0xb8a898;
+  const helmetColor = baseCol.clone().lerp(new THREE.Color(0x222933), 0.58).getHex();
+  const skin = 0x8f8276;
 
   function makeMesh(parent, parts) {
     const geo = mergeGeometries(parts);
@@ -439,38 +444,38 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
     return m;
   }
 
-  // Sculpted tactical torso, plate carrier, high collar, pack, belt, helmet & visor
+  // Sculpted low-poly tactical torso, plate carrier, high collar, pack, belt, helmet & visor
   const headY = eye;
   makeMesh(rig, [
-    // Athletic tapered chest + waist
-    cyl([0, 0.30, 0], 0.185, 0.145, 0.44, color, "y", 0, 12),
-    oval([0, 0.44, 0], [0.30, 0.22, 0.44], color, 0, 12),
+    // Athletic tapered chest + waist (matte team-tinted ballistic jacket)
+    cyl([0, 0.30, 0], 0.18, 0.14, 0.44, jacketColor, "y", 0, 8),
+    box([0, 0.43, 0], [0.27, 0.18, 0.42], jacketColor),
     // Pelvis / tactical belt + hip holster
-    cyl([0, 0.03, 0], 0.155, 0.15, 0.16, darkUniform, "y", 0, 12),
-    box([0, 0.06, 0], [0.31, 0.065, 0.35], DARK),
+    cyl([0, 0.03, 0], 0.15, 0.145, 0.16, darkUniform, "y", 0, 8),
+    box([0, 0.06, 0], [0.30, 0.065, 0.35], DARK),
     box([0.02, -0.01, 0.19], [0.09, 0.14, 0.055], DARK, 0.12),
-    // Tactical chest rig / plate carrier + mag pouches + accent stripe
-    box([0.095, 0.31, 0], [0.135, 0.31, 0.31], vestColor),
-    box([0.165, 0.22, -0.08], [0.04, 0.10, 0.06], DARK),
-    box([0.165, 0.22, 0.0], [0.04, 0.10, 0.06], DARK),
-    box([0.165, 0.22, 0.08], [0.04, 0.10, 0.06], DARK),
-    box([0.168, 0.38, 0], [0.022, 0.036, 0.24], trim),
-    // Shoulder pads with subtle agent trim
-    oval([0.0, 0.48, -0.22], [0.16, 0.13, 0.13], vestColor, 0, 10),
-    oval([0.0, 0.48, 0.22], [0.16, 0.13, 0.13], vestColor, 0, 10),
-    box([0.02, 0.49, -0.265], [0.08, 0.028, 0.035], trim),
-    box([0.02, 0.49, 0.265], [0.08, 0.028, 0.035], trim),
+    // Tactical chest rig / plate carrier + mag pouches + crisp team/agent accent bar
+    box([0.095, 0.31, 0], [0.13, 0.31, 0.30], vestColor),
+    box([0.162, 0.22, -0.08], [0.038, 0.095, 0.058], DARK),
+    box([0.162, 0.22, 0.0], [0.038, 0.095, 0.058], DARK),
+    box([0.162, 0.22, 0.08], [0.038, 0.095, 0.058], DARK),
+    box([0.166, 0.38, 0], [0.02, 0.032, 0.24], color),
+    // Faceted armored shoulder pauldrons with team & agent trim
+    box([0.0, 0.475, -0.22], [0.15, 0.12, 0.12], vestColor),
+    box([0.0, 0.475, 0.22], [0.15, 0.12, 0.12], vestColor),
+    box([0.02, 0.485, -0.265], [0.08, 0.03, 0.032], color),
+    box([0.02, 0.485, 0.265], [0.08, 0.03, 0.032], color),
     // High collar & neck
-    cyl([0, 0.54, 0], 0.095, 0.11, 0.11, DARK, "y", 0, 10),
-    cyl([0, 0.61, 0], 0.065, 0.075, 0.12, skin, "y", 0, 10),
+    cyl([0, 0.54, 0], 0.092, 0.108, 0.11, DARK, "y", 0, 8),
+    cyl([0, 0.61, 0], 0.062, 0.072, 0.11, skin, "y", 0, 8),
     // Compact tactical backpack / radio pack
-    box([-0.155, 0.31, 0], [0.125, 0.32, 0.26], vestColor),
-    box([-0.22, 0.39, -0.07], [0.03, 0.07, 0.05], trim),
-    // Head + tactical helmet shell + glowing accent visor
-    oval([0.0, headY, 0], [0.22, 0.25, 0.21], skin, 0, 12),
-    oval([-0.015, headY + 0.045, 0], [0.255, 0.195, 0.245], color, 0, 12),
-    box([0.105, headY + 0.014, 0], [0.044, 0.056, 0.195], DARK),
-    box([0.124, headY + 0.014, 0], [0.014, 0.028, 0.165], trim),
+    box([-0.152, 0.31, 0], [0.12, 0.31, 0.25], vestColor),
+    box([-0.215, 0.39, -0.07], [0.028, 0.068, 0.048], trim),
+    // Faceted low-poly tactical helmet + balaclava jaw + crisp glowing visor slit
+    box([0.0, headY - 0.015, 0], [0.18, 0.19, 0.175], DARK),
+    box([-0.012, headY + 0.052, 0], [0.225, 0.145, 0.215], helmetColor),
+    box([0.105, headY + 0.014, 0], [0.042, 0.052, 0.185], DARK),
+    box([0.124, headY + 0.014, 0], [0.014, 0.024, 0.155], trim),
   ]);
 
   // Articulated upper + lower legs with knee pivot so stride & crouch bend naturally
@@ -498,14 +503,14 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
   gunPivot.position.set(0, 0.44, 0.085);
   rig.add(gunPivot);
   makeMesh(gunPivot, [
-    // Right upper arm + forearm + glove
-    cyl([0.03, -0.095, 0.14], 0.065, 0.056, 0.25, color, "y", 0.36, 10),
-    cyl([0.145, -0.155, 0.105], 0.054, 0.048, 0.24, vestColor, "x", 0.30, 10),
-    oval([0.23, -0.11, 0.04], [0.095, 0.09, 0.09], GLOVE, 0, 10),
-    // Left upper arm + forearm + support glove
-    cyl([0.10, -0.095, -0.27], 0.065, 0.056, 0.26, color, "y", -0.52, 10),
-    cyl([0.28, -0.135, -0.16], 0.054, 0.046, 0.28, vestColor, "x", 0.24, 10),
-    oval([0.40, -0.09, -0.03], [0.095, 0.09, 0.09], GLOVE, 0, 10),
+    // Right upper arm + forearm + faceted tactical glove
+    cyl([0.03, -0.095, 0.14], 0.062, 0.054, 0.25, jacketColor, "y", 0.36, 8),
+    cyl([0.145, -0.155, 0.105], 0.052, 0.046, 0.24, vestColor, "x", 0.30, 8),
+    box([0.23, -0.11, 0.04], [0.086, 0.078, 0.08], GLOVE),
+    // Left upper arm + forearm + support tactical glove
+    cyl([0.10, -0.095, -0.27], 0.062, 0.054, 0.26, jacketColor, "y", -0.52, 8),
+    cyl([0.28, -0.135, -0.16], 0.052, 0.044, 0.28, vestColor, "x", 0.24, 8),
+    box([0.40, -0.09, -0.03], [0.086, 0.078, 0.08], GLOVE),
   ]);
 
   let weapon = options.weapon || "vandal", player;

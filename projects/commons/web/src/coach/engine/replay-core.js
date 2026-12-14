@@ -191,6 +191,8 @@ export function runViewer(game, opening = null, options = {}) {
     };
   }
   renderer.setPixelRatio(currentDpr);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
   stage.prepend(renderer.domElement);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b0d11);
@@ -1365,7 +1367,17 @@ export function runViewer(game, opening = null, options = {}) {
   const feedClass = id => ours(id) ? "us" : "them";
   function feed() {
     const items = [
-      ...R.kills.map((k) => ({ t: k.t, focus: game.source ? k.killer : k.ability_kill && k.victim, html: `<b class="${feedClass(k.killer)}">${escapeText(name(k.killer))}${R.players[k.killer]?.me ? " (you)" : ""}</b> killed <b class="${feedClass(k.victim)}">${escapeText(name(k.victim))}${R.players[k.victim]?.me ? " (you)" : ""}</b> · ${escapeText(displayWeapon(k.weapon) || "?")}${game.source && killTags(k) ? " · " + killTags(k) : ""}${k.callout?.trim() ? " · " + escapeText(displayPlace(k.callout)) : ""}` })),
+      ...R.kills.map((k) => {
+        const victimHtml = `<b class="${feedClass(k.victim)}">${escapeText(name(k.victim))}${R.players[k.victim]?.me ? " (you)" : ""}</b>`;
+        const bodyHtml = !k.killer
+          ? `${victimHtml} eliminated · ${escapeText(displayWeapon(k.weapon) || "Non-bullet")}`
+          : `<b class="${feedClass(k.killer)}">${escapeText(name(k.killer))}${R.players[k.killer]?.me ? " (you)" : ""}</b> killed ${victimHtml} · ${escapeText(displayWeapon(k.weapon) || "?")}`;
+        return {
+          t: k.t,
+          focus: game.source ? k.killer : k.ability_kill && k.victim,
+          html: `${bodyHtml}${game.source && killTags(k) ? " · " + killTags(k) : ""}${k.callout?.trim() ? " · " + escapeText(displayPlace(k.callout)) : ""}`,
+        };
+      }),
       ...R.flashes.flatMap((f) => [
         { t: f.t, focus: f.label && f.player,
           html: `${escapeText(name(f.player))}${R.players[f.player]?.me ? " (you)" : ""}${f.label ? " · " + escapeText(f.label) : " threw a flash."}` },
@@ -1459,7 +1471,33 @@ export function runViewer(game, opening = null, options = {}) {
   const mollyGeo = new THREE.CircleGeometry(1, 24);
   mollyGeo.rotateX(-Math.PI / 2);
   const knifeGeo = new THREE.SphereGeometry(1, 18, 12);
-  const smokePool = [], wallPool = [], mollyPool = [], knifePool = [];
+  // Expanding 3D throw/cast ring & high-speed dash/satchel afterimage chevrons (zero per-frame allocs)
+  const castRingGeo = new THREE.RingGeometry(0.45, 0.62, 24);
+  castRingGeo.rotateX(-Math.PI / 2);
+  const dashGhostGeo = new THREE.CylinderGeometry(0.18, 0.24, 1.35, 8);
+  const smokePool = [], wallPool = [], mollyPool = [], knifePool = [], castRingPool = [], dashGhostPool = [];
+  function getCastRingMesh(idx) {
+    if (!castRingPool[idx]) {
+      const m = new THREE.Mesh(castRingGeo, new THREE.MeshBasicMaterial({
+        color: 0xffe77a, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      m.visible = false;
+      fx.add(m);
+      castRingPool[idx] = m;
+    }
+    return castRingPool[idx];
+  }
+  function getDashGhostMesh(idx) {
+    if (!dashGhostPool[idx]) {
+      const m = new THREE.Mesh(dashGhostGeo, new THREE.MeshBasicMaterial({
+        color: 0x7ad7ff, transparent: true, opacity: 0.32, depthWrite: false,
+      }));
+      m.visible = false;
+      fx.add(m);
+      dashGhostPool[idx] = m;
+    }
+    return dashGhostPool[idx];
+  }
   function getSmokeMesh(idx) {
     if (!smokePool[idx]) {
       const grp = new THREE.Group();
@@ -2303,7 +2341,8 @@ export function runViewer(game, opening = null, options = {}) {
         const rise = Math.min(1, Math.max(0.15, (T - u.t) / 0.45));
         const halfH = 1.475 * rise;
         setW(wm.grp.position, u.at[0], u.at[1], uz + halfH * unitsPerMetre);
-        wm.grp.scale.set(isVyse ? 0.48 : 1.0, rise, Math.max(isVyse ? 2.8 : 2.15, rM));
+        // 2.38 m Sage segment width bridges micro-gaps between adjacent intact Barrier Orb blocks while keeping destroyed gaps accurate
+        wm.grp.scale.set(isVyse ? 0.48 : 1.04, rise, Math.max(isVyse ? 2.8 : 2.38, rM));
         wm.grp.rotation.set(0, -((u.yaw || 0) * Math.PI) / 180, 0);
         wm.mat.color.setHex(isVyse ? 0x9c72e8 : 0x7ee6ee);
         wm.mat.emissive.setHex(isVyse ? 0x2a184a : 0x123942);
@@ -2336,6 +2375,65 @@ export function runViewer(game, opening = null, options = {}) {
     for (let i = wlIdx; i < wallPool.length; i++) wallPool[i].grp.visible = false;
     for (let i = mlIdx; i < mollyPool.length; i++) mollyPool[i].visible = false;
     for (let i = knIdx; i < knifePool.length; i++) knifePool[i].visible = false;
+
+    // 3D Ability throw/cast rings (flash casts, smoke/molly/wall spawns) — 0.55 s expanding pulse
+    let crIdx = 0;
+    const CAST_RING_LIFE = 0.55;
+    for (let i = 0; i < (R.flashes || []).length; i++) {
+      const f = R.flashes[i];
+      const age = T - f.t;
+      if (age < 0 || age > CAST_RING_LIFE || !Array.isArray(f.at)) continue;
+      const frac = age / CAST_RING_LIFE;
+      const ring = getCastRingMesh(crIdx++);
+      setW(ring.position, f.at[0], f.at[1], (f.z ?? 120) - 0.5 * unitsPerMetre);
+      ring.scale.setScalar(0.6 + frac * 2.2);
+      ring.material.color.setHex(0xffe77a);
+      ring.material.opacity = 0.82 * (1 - frac);
+      ring.visible = true;
+    }
+    for (let i = 0; i < utilList.length; i++) {
+      const u = utilList[i];
+      const age = T - u.t;
+      if (age < 0 || age > CAST_RING_LIFE || !Array.isArray(u.at)) continue;
+      const frac = age / CAST_RING_LIFE;
+      const ring = getCastRingMesh(crIdx++);
+      setW(ring.position, u.at[0], u.at[1], (u.z ?? 0) + 0.15 * unitsPerMetre);
+      ring.scale.setScalar(0.8 + frac * 3.0);
+      ring.material.color.setHex(
+        u.kind === "wall" ? 0x7ee6ee : u.kind === "molly" ? 0xff8438 : u.kind === "knife" ? 0x68c4ff : 0xa88ef0,
+      );
+      ring.material.opacity = 0.72 * (1 - frac);
+      ring.visible = true;
+    }
+    for (let i = crIdx; i < castRingPool.length; i++) castRingPool[i].visible = false;
+
+    // High-speed dash / satchel / slide motion trails (8.4–28 m/s; skips knife running, teleports, and hidden coverage actors)
+    let dgIdx = 0;
+    if (!reference && !study?.coverage) {
+      for (const [p, a] of actors) {
+        if (a.dead || !a.hasPose || !a.body.visible || p === vp) continue;
+        const rows = R.tracks[p];
+        if (!rows?.length) continue;
+        const cur = sampleInto(rows, T, scratchPrev);
+        if (!cur) continue;
+        const prev = sampleInto(rows, T - 0.1, scratchFoe);
+        if (!prev) continue;
+        const speedMps = Math.hypot(cur[1] - prev[1], cur[2] - prev[2]) / (0.1 * unitsPerMetre);
+        if (speedMps < 8.4 || speedMps > 28.0) continue;
+        const trailCol = a.team === myTeam ? 0x68e8ff : 0xff7082;
+        for (let step = 1; step <= 3; step++) {
+          const past = sampleInto(rows, T - step * 0.055, scratchFoe);
+          if (!past) continue;
+          const gm = getDashGhostMesh(dgIdx++);
+          setW(gm.position, past[1], past[2], past[3] - 0.12 * unitsPerMetre);
+          gm.scale.setScalar(1 - step * 0.14);
+          gm.material.color.setHex(trailCol);
+          gm.material.opacity = 0.34 * (1 - step * 0.24);
+          gm.visible = true;
+        }
+      }
+    }
+    for (let i = dgIdx; i < dashGhostPool.length; i++) dashGhostPool[i].visible = false;
 
     let kNow = null;
     if (vp) {
@@ -2553,7 +2651,10 @@ export function runViewer(game, opening = null, options = {}) {
     for (let i = R.kills.length - 1; i >= 0 && shownKills < 2; i--) {
       const kl = R.kills[i];
       if (kl.t <= T && kl.t > T - 5) {
-        const line = [feedName(kl.killer) + "  ›  " + feedName(kl.victim), game.source && escapeText(displayWeapon(kl.weapon)), game.source && killTags(kl)].filter(Boolean).join(" · ");
+        const pair = kl.killer
+          ? feedName(kl.killer) + "  ›  " + feedName(kl.victim)
+          : feedName(kl.victim) + " eliminated";
+        const line = [pair, game.source && escapeText(displayWeapon(kl.weapon)), game.source && killTags(kl)].filter(Boolean).join(" · ");
         feedText = shownKills ? line + "\n" + feedText : line;
         shownKills++;
       }
@@ -2694,11 +2795,13 @@ export function runViewer(game, opening = null, options = {}) {
       const isFall = !!fallEv && Math.abs(vpDeath.t - fallEv.t) <= 2.0;
       const kId = !isFall && dk.killer && dk.killer !== vp && R.tracks[dk.killer]?.length ? dk.killer : "";
       const headTxt = dk.head || dk.headshot ? " (Headshot)" : "";
-      const wepTxt = dk.weapon ? ` · ${displayWeapon(dk.weapon)}` : "";
+      const wepTxt = dk.weapon && dk.weapon !== "Unknown" ? ` · ${displayWeapon(dk.weapon)}` : "";
       const who = vp === meP ? "Eliminated" : `${name(vp)} eliminated`;
       const dText = isFall
         ? `${vp === meP ? "You" : name(vp)} fell off the map`
-        : `${who} by ${kId ? name(kId) : "enemy"}${wepTxt}${headTxt}`;
+        : dk.killer
+          ? `${who} by ${kId ? name(kId) : "enemy"}${wepTxt}${headTxt}`
+          : `${who}${wepTxt}`;
       if (dText !== lastDeathText) {
         elHudDeathText.textContent = dText;
         lastDeathText = dText;
