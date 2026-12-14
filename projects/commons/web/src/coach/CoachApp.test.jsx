@@ -584,4 +584,46 @@ describe('CoachApp', () => {
     expect(viewerOpts.query).toContain('t=22.5');
     expect(viewerOpts.query).toContain('view=study');
   });
+
+  it('resolves canonical /tape/@username profile URLs and copies /tape/@username on share', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/public/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            player_profile: {
+              display_name: 'Matt Ho',
+              username: 'matt',
+              avatar_url: null,
+              handle: 'bubbal#ooloo',
+              accounts: [{ handle: 'bubbal#ooloo', label: 'Main' }],
+            },
+            people: [],
+            maps: [],
+            matches: [],
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/tape/@matt']}>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Matt Ho')).toBeInTheDocument();
+    expect(screen.getByText('@matt')).toBeInTheDocument();
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('player=matt'))).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /Copy Profile Link/i }));
+    const urlInput = await screen.findByLabelText(/Direct replay URL/i);
+    expect(urlInput.value).toMatch(/\/tape\/@matt$/);
+  });
 });

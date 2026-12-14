@@ -414,3 +414,6 @@ SELECT public.commons_project_memberships_readiness();
 
 -- 0108: Cozy Coach multi-game state, private map packages, and ephemeral per-user replay bucket.
 SELECT public.coach_readiness();
+
+-- 0109: Unique mutable Cozy Commons profile username slug.
+SELECT public.commons_profile_username_readiness();

@@ -149,7 +149,8 @@ function CoachWorkspace({ token, userId }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const gameId = (searchParams.get('game') || 'valorant').toLowerCase();
   const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
-  const playerParam = (searchParams.get('player') || '').trim();
+  const pathHandleMatch = location.pathname.match(/^\/(?:tape|coach)\/@([a-zA-Z0-9_-]{2,30})\/?$/);
+  const playerParam = (pathHandleMatch ? pathHandleMatch[1] : searchParams.get('player') || '').trim();
   const isOwnerView = isSignedIn && !playerParam;
   const rawTab = (searchParams.get('tab') || 'matches').toLowerCase();
   const allowedTabs = isSourceGame ? ['matches'] : isOwnerView ? TAB_ORDER : ['matches', 'maps'];
@@ -850,24 +851,32 @@ function CoachWorkspace({ token, userId }) {
   }
 
   async function handleShareProfile() {
+    const usernameSlug = String(
+      (playerParam ? publicProfile?.username : profile?.username) ||
+        (pathHandleMatch ? pathHandleMatch[1].toLowerCase() : ''),
+    )
+      .trim()
+      .replace(/^@+/, '');
     const personKey = String(
       playerParam || profile?.display_name || publicProfile?.display_name || profile?.handle || '',
     ).trim();
     const params = new URLSearchParams();
-    if (personKey) params.set('player', personKey);
+    if (!usernameSlug && personKey) params.set('player', personKey);
     if (gameId !== 'valorant') params.set('game', gameId);
     const qs = params.toString();
-    const url = `${window.location.origin}/tape${qs ? `?${qs}` : ''}`;
+    const basePath = usernameSlug ? `/tape/@${encodeURIComponent(usernameSlug)}` : '/tape';
+    const url = `${window.location.origin}${basePath}${qs ? `?${qs}` : ''}`;
     const copied = await copyShareUrl(url);
+    const label = usernameSlug ? `@${usernameSlug}` : personKey || 'Open Book';
     setActiveShare({
       matchId: '__profile__',
-      label: personKey ? `${personKey}'s Tape profile` : 'Tape replays',
+      label: `${label}'s Tape profile`,
       url,
     });
     setNotice(
       copied
-        ? `Profile link copied (${personKey || 'Open Book'}) — anyone can browse all your accounts & 3D replays.`
-        : `Profile link ready (${personKey || 'Open Book'}).`,
+        ? `Profile link copied (${label}) — anyone can browse all your accounts & 3D replays.`
+        : `Profile link ready (${label}).`,
     );
   }
 
@@ -1166,7 +1175,14 @@ function CoachWorkspace({ token, userId }) {
                 )}
               </div>
               <div>
-                <strong>{publicProfile?.display_name || playerParam}</strong>
+                <strong>
+                  {publicProfile?.display_name || playerParam}
+                  {publicProfile?.username ? (
+                    <span className="coach-muted" style={{ fontWeight: 500, marginLeft: 8 }}>
+                      @{publicProfile.username}
+                    </span>
+                  ) : null}
+                </strong>
                 <div className="coach-meta">
                   Cozy Commons · {gameId.toUpperCase()} · {matches.length} playable{' '}
                   {matches.length === 1 ? 'match' : 'matches'}
@@ -1201,11 +1217,14 @@ function CoachWorkspace({ token, userId }) {
             <div className="coach-people-list">
               {publicPeople.map((person) => {
                 const target = person.display_name || person.handle;
+                const href = person.username
+                  ? `/tape/@${encodeURIComponent(person.username)}`
+                  : `/tape?player=${encodeURIComponent(target)}`;
                 const acctCount = Array.isArray(person.accounts) ? person.accounts.length : 0;
                 return (
                   <Link
-                    key={target}
-                    to={`/tape?player=${encodeURIComponent(target)}`}
+                    key={person.username || target}
+                    to={href}
                     className="coach-person-pill"
                   >
                     <span className="coach-person-avatar" aria-hidden="true">
@@ -1218,7 +1237,7 @@ function CoachWorkspace({ token, userId }) {
                     <span className="coach-person-pill-text">
                       <strong>{person.display_name}</strong>
                       <small>
-                        {person.handle || `${person.matches_count} replays`}
+                        {person.username ? `@${person.username}` : person.handle || `${person.matches_count} replays`}
                         {acctCount > 1 ? ` +${acctCount - 1}` : ''}
                       </small>
                     </span>
@@ -1239,6 +1258,16 @@ function CoachWorkspace({ token, userId }) {
               </strong>
               <div className="coach-meta">
                 Link your main and any alt accounts — replays from any linked Riot ID automatically lock onto your POV.
+                {profile?.username ? (
+                  <>
+                    {' '}
+                    Public URL:{' '}
+                    <Link to={`/tape/@${encodeURIComponent(profile.username)}`} style={{ textDecoration: 'underline' }}>
+                      /tape/@{profile.username}
+                    </Link>{' '}
+                    (<Link to="/account" style={{ textDecoration: 'underline' }}>change handle</Link>)
+                  </>
+                ) : null}
               </div>
               {linkedAccounts.length > 0 && (
                 <div className="coach-accounts-list" style={{ marginTop: 8 }}>
@@ -1614,7 +1643,11 @@ function CoachWorkspace({ token, userId }) {
                             <span className="coach-map-pill">{m.agent || 'Agent'}</span>
                             {!isOwnerView && !playerParam && (m.player_name || m.player_handle) && (
                               <Link
-                                to={`/tape?player=${encodeURIComponent(m.player_name || m.player_handle)}`}
+                                to={
+                                  m.player_username
+                                    ? `/tape/@${encodeURIComponent(m.player_username)}`
+                                    : `/tape?player=${encodeURIComponent(m.player_name || m.player_handle)}`
+                                }
                                 className="coach-muted"
                                 style={{ textDecoration: 'underline' }}
                               >

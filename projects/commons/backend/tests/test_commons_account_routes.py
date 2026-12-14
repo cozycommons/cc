@@ -39,7 +39,7 @@ def test_first_read_creates_the_profile_and_returns_only_identity_fields():
     assert response.status_code == 200
     # Venmo stays out of the header payload; only Trips shows it.
     assert response.json() == {'user_id': 'u1', 'email': 'sam@example.test', 'display_name': 'Dice Sam',
-                               'avatar_url': None}
+                               'username': 'dice-sam', 'avatar_url': None}
     assert len(db.db['commons_profiles']) == 1
 
 
@@ -58,8 +58,22 @@ def test_profile_edits_write_the_commons_row_only():
 def test_profile_edits_refuse_bad_values_and_unknown_fields():
     client, _ = app(dice_profiles=[], commons_profiles=[])
     for body in ({'display_name': ''}, {'display_name': 'x' * 81}, {'avatar_url': 'javascript:alert(1)'},
-                 {'venmo_username': 'sam'}, {'user_id': 'u2'}):
+                 {'username': 'a'}, {'username': 'admin'}, {'venmo_username': 'sam'}, {'user_id': 'u2'}):
         assert client.patch('/account/profile', headers=SAM, json=body).status_code in {400, 422}, body
+
+
+def test_username_can_be_mutated_and_conflicts_return_409():
+    client, _ = app(
+        dice_profiles=[],
+        commons_profiles=[{'user_id': 'u-other', 'display_name': 'Other', 'username': 'taken-slug', 'avatar_url': None}],
+    )
+    ok = client.patch('/account/profile', headers=SAM, json={'username': '@Sam_Ho'})
+    assert ok.status_code == 200
+    assert ok.json()['username'] == 'sam_ho'
+
+    conflict = client.patch('/account/profile', headers=SAM, json={'username': 'taken-slug'})
+    assert conflict.status_code == 409
+    assert 'taken' in conflict.json()['detail'].lower()
 
 
 def test_account_needs_a_real_signed_in_session():

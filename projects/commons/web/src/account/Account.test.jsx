@@ -16,7 +16,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
   returnToFromReferrer: () => mocked.referrer ?? null,
 }));
 
-const sam = { user_id: 'u1', display_name: 'Sam', email: 'sam@example.test', avatar_url: null };
+const sam = { user_id: 'u1', display_name: 'Sam', username: 'sam', email: 'sam@example.test', avatar_url: null };
 const claude = { id: 'c1', client_name: 'Claude', redirect_host: 'claude.ai', scopes: ['commons:read', 'commons:edit'],
   approved_at: '2026-10-04T12:00:00Z', last_used_at: '2026-11-02T12:00:00Z' };
 
@@ -47,6 +47,17 @@ it('renames the Commons profile and shows it in the header', async () => {
   expect(mocked.request).toHaveBeenCalledWith('/profile', { method: 'PATCH', body: { display_name: 'Sam H' } });
   expect(await screen.findByRole('button', { name: 'Edit name' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Arcade' })).toHaveAttribute('href', '/arcade');
+});
+
+it('updates the mutable unique profile handle and links to Tape', async () => {
+  mocked.request.mockImplementation(async (path) => (path === '/connections' ? [] : { ...sam, username: 'sam-ho' }));
+  open();
+  expect(screen.getByRole('link', { name: '@sam' })).toHaveAttribute('href', '/tape/@sam');
+  fireEvent.click(screen.getByRole('button', { name: 'Edit handle' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Profile handle' }), { target: { value: ' @Sam-Ho ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save handle' }));
+  await waitFor(() => expect(mocked.shown).toHaveBeenCalledWith(expect.objectContaining({ username: 'sam-ho' })));
+  expect(mocked.request).toHaveBeenCalledWith('/profile', { method: 'PATCH', body: { username: 'sam-ho' } });
 });
 
 it('lists connected agents and disconnects one after confirming', async () => {

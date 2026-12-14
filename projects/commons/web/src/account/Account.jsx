@@ -18,9 +18,12 @@ const day = (value) => (value ? new Date(value).toLocaleDateString([], { month: 
 function Profile({ profile }) {
   const [name, setName] = useState(profile.display_name);
   const [editing, setEditing] = useState(false);
+  const [username, setUsername] = useState(profile.username || '');
+  const [editingUsername, setEditingUsername] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   useEffect(() => { if (!editing) setName(profile.display_name); }, [profile.display_name, editing]);
+  useEffect(() => { if (!editingUsername) setUsername(profile.username || ''); }, [profile.username, editingUsername]);
 
   const save = async (changes, what) => {
     setBusy(what); setError('');
@@ -35,6 +38,11 @@ function Profile({ profile }) {
   const saveName = async (event) => {
     event.preventDefault();
     if (await save({ display_name: name.trim() }, 'name')) setEditing(false);
+  };
+  const saveUsername = async (event) => {
+    event.preventDefault();
+    const cleaned = username.trim().replace(/^@+/, '').toLowerCase();
+    if (await save({ username: cleaned }, 'username')) setEditingUsername(false);
   };
   const uploadPhoto = async (event) => {
     const file = event.target.files?.[0];
@@ -67,6 +75,23 @@ function Profile({ profile }) {
           <button type="button" className="cc-button cc-button--ghost" disabled={busy === 'name'} onClick={() => setEditing(false)}>Cancel</button>
         </form> : <p className="cc-account-name"><strong>{profile.display_name}</strong>
           <button type="button" className="cc-button cc-button--ghost" onClick={() => setEditing(true)}>Edit name</button></p>}
+        {editingUsername ? <form onSubmit={saveUsername} className="cc-account-name-form">
+          <input className="cc-input" aria-label="Profile handle" autoFocus required minLength={2} maxLength={30}
+            placeholder="matt" value={username} onChange={(event) => setUsername(event.target.value)} />
+          <button type="submit" className="cc-button cc-button--primary" disabled={busy !== '' || username.trim().replace(/^@+/, '').length < 2}>
+            {busy === 'username' ? 'Saving…' : 'Save handle'}
+          </button>
+          <button type="button" className="cc-button cc-button--ghost" disabled={busy === 'username'} onClick={() => setEditingUsername(false)}>Cancel</button>
+        </form> : <p className="cc-account-name">
+          <span className="cc-account-muted">
+            {profile.username
+              ? <Link to={`/tape/@${encodeURIComponent(profile.username)}`}>@{profile.username}</Link>
+              : 'No profile handle set'}
+          </span>
+          <button type="button" className="cc-button cc-button--ghost" onClick={() => setEditingUsername(true)}>
+            {profile.username ? 'Edit handle' : 'Claim handle'}
+          </button>
+        </p>}
         {profile.email && <p className="cc-account-muted">{profile.email}</p>}
         <div className="cc-account-photo">
           <label className="cc-button cc-button--secondary" aria-disabled={busy !== '' || undefined}>
