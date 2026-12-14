@@ -161,7 +161,8 @@ export function createStudy(api) {
   function syncStyle(){
     const enabled=mode==="opponent" && selectedOpponent() && duel.flash.kind?.startsWith("kayo_flash_drive_");
     $("style").hidden=!enabled;
-    cover.hidden=mode!=="opponent" || pair.active;
+    // Hide local-only tucked-hold control (not backed in cloud mode).
+    cover.hidden = true;
     $("listen").hidden=!enabled || !useGame || !pair.active;
     main.classList.toggle("game-pov",!!enabled && useGame);
     $("game").setAttribute("aria-pressed",useGame);
@@ -212,6 +213,7 @@ export function createStudy(api) {
   let tucked=null, holdRequest=null;
   const cover=document.createElement("div");
   cover.id="fs-cover";
+  cover.hidden=true;
   cover.innerHTML='<button aria-pressed="false">What if they tucked?</button><span role="status"></span>';
   $("film").before(cover);
   const tuck=cover.querySelector("button"), coverNote=cover.querySelector("span");
@@ -271,7 +273,6 @@ export function createStudy(api) {
   }
   function sync() {
     clearCover();
-    cover.hidden=mode!=="opponent";
     const { me, flash } = duel;
     const enemy = selectedOpponent()?.id || duel.enemy;
     if (mode==="opponent") duel.lastOpponent=enemy;
@@ -297,9 +298,9 @@ export function createStudy(api) {
     put("view", mode === "opponent" ? (selectedOpponent()?.agent || duel.enemy_agent) + "  /  POV" :
       mode === "movement" ? "Approach  /  3D" : mode === "utility" ? "Flash  /  Follow" :
       (r.players[me]?.agent || "Player") + "  /  POV");
-    $("check").hidden=!flash?.pop;
-    put("check",mode==="utility" && alt?"Check trial coverage":"Check coverage");
-    const canSim = flash?.kind?.startsWith("kayo_flash_drive_");
+    // Hide local-only coverage button (not backed in cloud mode).
+    $("check").hidden = true;
+    const canSim = Boolean(flash?.kind && String(flash.kind).toLowerCase().includes("kayo_flash"));
     $("alt").hidden = mode === "opponent" || mode === "watch" || (mode === "aim" && (Math.abs(duel.at.x)>=80 || Math.abs(duel.at.y)>=80)) || (mode === "utility" && !canSim);
     $("predict").hidden = mode!=="watch" || !duel.at;
     $("hold").hidden = mode!=="aim" || !alt;
@@ -308,7 +309,8 @@ export function createStudy(api) {
     $("adjust").hidden = !(mode === "utility" && alt);
     $("chart").hidden = !$("adjust").hidden;
     main.dataset.mode = mode;
-    pair.sync(r,flash,mode==="opponent"?selectedOpponent():null);
+    // Keep local-only What-if / Teach / Coverage comparison bar hidden in cloud mode.
+    pair.sync(r, null, null);
     syncStyle();
     lastNote = lastGraph = null;
     api.invalidate();

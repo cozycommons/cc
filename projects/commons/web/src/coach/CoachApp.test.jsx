@@ -362,4 +362,113 @@ describe('CoachApp', () => {
     expect(await screen.findByText('Fresh cue')).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Quick cue/i)).not.toBeDisabled();
   });
+
+  it('launches a saved playbook lineup directly in 3D Flash Lab with its throw id', async () => {
+    mockRunViewer.mockClear();
+    window.history.pushState({}, '', '/coach?tab=playbooks');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123', user: { id: 'u-4' } } } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: 'bubbal#ooloo', game_id: 'valorant' },
+            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', files: [], asset_root: '/coach/assets/v/a/valorant/bind' }],
+            matches: [],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      if (target.includes('/coach/playbooks')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            playbooks: [
+              {
+                map_id: 'bind',
+                side: 'attack',
+                plan_json: { notes: 'A Lamps flash' },
+                saved_throws_json: [{ id: 'fl-lamps-1', name: 'A Lamps RMB', kind: 'underhand', eye: [100, 200, 300], yaw: 12, pitch: 8 }],
+              },
+            ],
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/coach/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    const openBtn = await screen.findByRole('button', { name: /Open in 3D/i });
+    fireEvent.click(openBtn);
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , viewerOpts] = mockRunViewer.mock.calls[0];
+    expect(viewerOpts.query).toContain('map=Bind');
+    expect(viewerOpts.query).toContain('lab=1');
+    expect(viewerOpts.query).toContain('throw=fl-lamps-1');
+  });
+
+  it('focuses the Riot ID input without wiping draft when Set Riot ID is clicked, and renders the Trends SVG chart', async () => {
+    window.history.pushState({}, '', '/coach');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123', user: { id: 'u-5' } } } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: '', game_id: 'valorant' },
+            maps: [],
+            matches: [],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      if (target.includes('/coach/insights')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            trends: [
+              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', kills: 10, deaths: 10, headshot_pct: 22, moving_shot_pct: 26, flashes_thrown: 5, enemies_blinded: 2 },
+              { match_id: 'm-2', map_id: 'abyss', agent: 'KAY/O', kills: 14, deaths: 9, headshot_pct: 29, moving_shot_pct: 17, flashes_thrown: 8, enemies_blinded: 5 },
+            ],
+            reels: [],
+            before_queue: {},
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], runs: [] }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/coach/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    const handleInput = await screen.findByLabelText('Player handle');
+    const handleBtn = screen.getByRole('button', { name: /Set Riot ID/i });
+    expect(handleBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.change(handleInput, { target: { value: 'bubbal#oo' } });
+    fireEvent.click(handleBtn);
+    expect(handleInput).toHaveValue('bubbal#oo');
+    expect(document.activeElement).toBe(handleInput);
+
+    fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
+    expect(await screen.findByLabelText(/Headshot and moving shot trend/i)).toBeInTheDocument();
+  });
 });

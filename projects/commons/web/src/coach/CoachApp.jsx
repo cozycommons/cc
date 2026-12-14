@@ -44,6 +44,7 @@ import { formatMapTitle, getAgentIconUrl, getMapVisual } from './coachMaps.js';
 import { clearCoachBridgeCache, clearUserReplayDiskCache, prefetchCoach3DSession } from './engine/coachBridge.js';
 import CoachCueOverlay from './CoachCueOverlay.jsx';
 import CoachMascot from './CoachMascot.jsx';
+import CoachTrendChart from './CoachTrendChart.jsx';
 import './coach.css';
 
 const loadViewerChunk = () => import('./CoachViewer3D.jsx');
@@ -131,8 +132,10 @@ function CoachWorkspace({ token, userId }) {
 
   // Profile inline edit
   const [editingHandle, setEditingHandle] = useState(false);
+  const [handleBannerDismissed, setHandleBannerDismissed] = useState(false);
   const [handleDraft, setHandleDraft] = useState('');
   const [savingHandle, setSavingHandle] = useState(false);
+  const handleInputRef = useRef(null);
 
   // Cue strip input
   const [cueInput, setCueInput] = useState('');
@@ -141,6 +144,7 @@ function CoachWorkspace({ token, userId }) {
   const [viewerTarget, setViewerTarget] = useState(null);
   const studyParam = searchParams.get('study');
   const modeParam = searchParams.get('mode');
+  const throwParam = searchParams.get('throw');
   const prevStudyParamRef = useRef(studyParam);
   const dismissedStudyRef = useRef(null);
   const pushedStudyRef = useRef(false);
@@ -178,24 +182,11 @@ function CoachWorkspace({ token, userId }) {
           next.set('tab', nextTab);
           next.delete('study');
           next.delete('mode');
+          next.delete('throw');
           return next;
         },
         { replace: false },
       );
-    },
-    [setSearchParams],
-  );
-
-  const setGameId = useCallback(
-    (nextGame) => {
-      pushedStudyRef.current = false;
-      setSearchParams((prev) => {
-        const next = new URLSearchParams(prev);
-        next.set('game', nextGame);
-        next.delete('study');
-        next.delete('mode');
-        return next;
-      });
     },
     [setSearchParams],
   );
@@ -261,9 +252,10 @@ function CoachWorkspace({ token, userId }) {
         matchId: null,
         initialClip: null,
         initialMode: 'lab',
+        initialThrowId: throwParam || null,
       });
     }
-  }, [studyParam, modeParam, viewerTarget, maps, matches]);
+  }, [studyParam, modeParam, throwParam, viewerTarget, maps, matches]);
 
   const loadBootstrap = useCallback(
     async (activeGame = gameId) => {
@@ -352,6 +344,7 @@ function CoachWorkspace({ token, userId }) {
   // Initial load: single fast bootstrap first, then insights in background (never blocks Matches!)
   useEffect(() => {
     setBootstrapFresh(false);
+    setHandleBannerDismissed(false);
     pbDirtyRef.current = false;
     const cached = readBootstrapCache(userId, gameId);
     if (cached) {
@@ -494,6 +487,7 @@ function CoachWorkspace({ token, userId }) {
       });
       setProfile(updated);
       setEditingHandle(false);
+      if (!updated.handle) setHandleBannerDismissed(true);
       setNotice(`Studying as ${updated.handle || 'auto-detect'} — re-analyze matches if your handle changed.`);
     } catch (err) {
       setBootError(err.message || 'Could not save handle');
@@ -590,16 +584,25 @@ function CoachWorkspace({ token, userId }) {
     });
   }
 
-  function enter3D({ mapMeta, matchId = null, initialClip = null, initialMode = 'round', replaySha256 = null }) {
+  function enter3D({
+    mapMeta,
+    matchId = null,
+    initialClip = null,
+    initialMode = 'round',
+    initialThrowId = null,
+    replaySha256 = null,
+  }) {
     warm3D(mapMeta, matchId, replaySha256);
     dismissedStudyRef.current = null;
     pushedStudyRef.current = true;
-    setViewerTarget({ mapMeta, matchId, initialClip, initialMode });
+    setViewerTarget({ mapMeta, matchId, initialClip, initialMode, initialThrowId });
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
         next.set('study', matchId || mapMeta.map_id);
         next.set('mode', initialMode);
+        if (initialThrowId) next.set('throw', initialThrowId);
+        else next.delete('throw');
         return next;
       },
       { replace: false },
@@ -639,12 +642,13 @@ function CoachWorkspace({ token, userId }) {
     });
   }
 
-  function openMapFlashLab(mapMeta) {
+  function openMapFlashLab(mapMeta, throwId = null) {
     enter3D({
       mapMeta,
       matchId: null,
       initialClip: null,
       initialMode: 'lab',
+      initialThrowId: throwId,
     });
   }
 
@@ -690,6 +694,7 @@ function CoachWorkspace({ token, userId }) {
             matchId={viewerTarget.matchId}
             initialClip={viewerTarget.initialClip || null}
             initialMode={viewerTarget.initialMode || null}
+            initialThrowId={viewerTarget.initialThrowId || null}
             gameId={gameId}
             onBack={() => {
               dismissedStudyRef.current = studyParam || '__closing__';
@@ -703,6 +708,7 @@ function CoachWorkspace({ token, userId }) {
                     const next = new URLSearchParams(prev);
                     next.delete('study');
                     next.delete('mode');
+                    next.delete('throw');
                     return next;
                   },
                   { replace: true },
@@ -731,6 +737,9 @@ function CoachWorkspace({ token, userId }) {
       ? ['abyss', 'bind', 'lotus', 'summit']
       : [];
 
+  const showHandleEditor =
+    editingHandle || (!handleBannerDismissed && bootstrapFresh && profile && !profile.handle);
+
   return (
     <div className="coach-shell" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
       <SiteHeader
@@ -738,6 +747,24 @@ function CoachWorkspace({ token, userId }) {
         to="/coach"
         icon={<CoachMascot size={26} tone="light" animated />}
       >
+        <button
+          type="button"
+          className={`coach-header-handle${bootstrapFresh && profile && !profile.handle ? ' is-missing' : ''}`}
+          aria-expanded={showHandleEditor}
+          title="Set the Riot ID used to track your POV in replays"
+          onClick={() => {
+            if (showHandleEditor && !editingHandle) {
+              handleInputRef.current?.focus();
+              return;
+            }
+            if (!editingHandle) setHandleDraft(profile?.handle || '');
+            setEditingHandle((prev) => !prev);
+          }}
+        >
+          <User size={13} />
+          <span>{profile?.handle || 'Set Riot ID'}</span>
+          <Edit3 size={11} />
+        </button>
         <Link to={`/coach/cue?game=${encodeURIComponent(gameId)}`} className="coach-btn coach-btn-sm">
           <StickyNote size={14} />
           <span>Sticky Note</span>
@@ -745,131 +772,47 @@ function CoachWorkspace({ token, userId }) {
       </SiteHeader>
 
       <main className="coach-container">
-        <section className="coach-subbar">
-          <div className="coach-profile-bar">
-            {editingHandle ? (
-              <form onSubmit={handleSaveHandle} className="coach-profile-form">
-                <input
-                  type="text"
-                  value={handleDraft}
-                  onChange={(e) => setHandleDraft(e.target.value)}
-                  placeholder="Riot ID (e.g. bubbal#ooloo)"
-                  maxLength={80}
-                  autoFocus
-                />
-                <button type="submit" className="coach-btn coach-btn-sm coach-btn-accent" disabled={savingHandle}>
-                  <Check size={14} />
-                  Save
+        {showHandleEditor && (
+          <section className="coach-handle-banner">
+            <div>
+              <strong>
+                {profile?.handle
+                  ? `Update your ${gameId.toUpperCase()} handle`
+                  : `Set your ${gameId.toUpperCase()} handle`}
+              </strong>
+              <div className="coach-meta">Used to lock Fight Study &amp; flash grades onto your POV.</div>
+            </div>
+            <form onSubmit={handleSaveHandle} className="coach-profile-form">
+              <input
+                ref={handleInputRef}
+                type="text"
+                aria-label="Player handle"
+                value={handleDraft}
+                onChange={(e) => setHandleDraft(e.target.value)}
+                placeholder="Riot ID (e.g. bubbal#ooloo)"
+                maxLength={80}
+                autoFocus={editingHandle}
+              />
+              <button type="submit" className="coach-btn coach-btn-sm coach-btn-accent" disabled={savingHandle}>
+                <Check size={14} />
+                Save
+              </button>
+              {editingHandle ? (
+                <button type="button" className="coach-btn coach-btn-sm" onClick={() => setEditingHandle(false)}>
+                  Cancel
                 </button>
+              ) : (
                 <button
                   type="button"
                   className="coach-btn coach-btn-sm"
-                  onClick={() => setEditingHandle(false)}
+                  onClick={() => setHandleBannerDismissed(true)}
                 >
-                  Cancel
+                  Dismiss
                 </button>
-              </form>
-            ) : (
-              <span className={`coach-profile-pill${profile && !profile.handle ? ' is-missing' : ''}`}>
-                <User size={14} />
-                {profile?.handle ? (
-                  <span>Studying as <strong>{profile.handle}</strong></span>
-                ) : (
-                  <span>Set your {gameId.toUpperCase()} handle for accurate player tracking</span>
-                )}
-                <button
-                  type="button"
-                  className="coach-chip-remove"
-                  aria-label="Edit player handle"
-                  title="Edit player handle"
-                  onClick={() => {
-                    setHandleDraft(profile?.handle || '');
-                    setEditingHandle(true);
-                  }}
-                >
-                  <Edit3 size={12} />
-                </button>
-              </span>
-            )}
-          </div>
-
-          <div className="coach-header-controls">
-            <select aria-label="Game" value={gameId} onChange={(e) => setGameId(e.target.value)}>
-              <option value="valorant">VALORANT</option>
-              <option value="cs2">CS2 (beta)</option>
-            </select>
-            <label className="coach-btn coach-btn-accent coach-upload-pill">
-              <Upload size={15} />
-              <span>{uploading ? 'Syncing…' : 'Upload Demo'}</span>
-              <input
-                type="file"
-                className="coach-sr-input"
-                multiple
-                accept=".gz,.json.gz"
-                disabled={uploading}
-                onChange={handleFileUpload}
-              />
-            </label>
-          </div>
-        </section>
-
-        {gameId !== 'valorant' && (
-          <div className="coach-hint-banner">
-            <strong>CS2 support is in beta:</strong> Playbooks, Cues, and Practice logs are isolated per game; 3D Fight Study &amp; Flash Lab currently run on VALORANT map packs.
-          </div>
+              )}
+            </form>
+          </section>
         )}
-
-        <section className="coach-cue-strip">
-          <span className="coach-cue-label">
-            <Sparkles size={13} />
-            Active Cues
-          </span>
-          <div className="coach-cue-chips">
-            {cues.map((c, idx) => (
-              <span key={`${c.text}-${idx}`} className={`coach-chip${c.done ? ' is-done' : ''}`}>
-                <button
-                  type="button"
-                  className="coach-chip-toggle"
-                  title="Toggle done"
-                  disabled={!bootstrapFresh}
-                  onClick={() =>
-                    persistCues(cues.map((item, i) => (i === idx ? { ...item, done: !item.done } : item)))
-                  }
-                >
-                  {c.text}
-                </button>
-                <button
-                  type="button"
-                  className="coach-chip-remove"
-                  aria-label={`Remove ${c.text}`}
-                  disabled={!bootstrapFresh}
-                  onClick={() => persistCues(cues.filter((_, i) => i !== idx))}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-            {!cues.length && <span className="coach-muted">Add a pre-game focus cue</span>}
-          </div>
-          <form onSubmit={handleAddCue} className="coach-cue-form">
-            <input
-              type="text"
-              value={cueInput}
-              onChange={(e) => setCueInput(e.target.value)}
-              placeholder={bootstrapFresh ? 'Quick cue…' : 'Syncing cues…'}
-              disabled={!bootstrapFresh}
-              maxLength={100}
-            />
-            <button
-              type="submit"
-              className="coach-btn coach-btn-sm"
-              aria-label="Add cue"
-              disabled={!bootstrapFresh || !cueInput.trim()}
-            >
-              <Plus size={15} />
-            </button>
-          </form>
-        </section>
 
         <nav className="coach-tabs" aria-label="Coach sections">
           {tabsConfig.map(({ id, label, count, icon: Icon }) => (
@@ -912,12 +855,6 @@ function CoachWorkspace({ token, userId }) {
                   </button>
                 )}
               </div>
-
-              {matches.length > 0 && (
-                <p className="coach-hint-banner">
-                  Click <strong>Fight Study</strong> to step through your duels &amp; flash grades, or <strong>Full Replay</strong> for all 10 players, radar &amp; Flash Lab. Map packs cache locally on your SSD after the first load.
-                </p>
-              )}
 
               {bootLoading && !matches.length ? (
                 <div className="coach-skeleton-list">
@@ -1036,49 +973,102 @@ function CoachWorkspace({ token, userId }) {
               )}
             </section>
 
-            <section className="coach-card">
-              <h2>
-                <Upload size={18} />
-                Sync Local Demos
-              </h2>
-              <p className="coach-muted">
-                Drop one or multiple parsed replays at once. Latest 15 unpinned + 5 pinned VODs stay playable in 3D;
-                summaries &amp; trends persist permanently.
-              </p>
-              <label
-                className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDraggingFiles(true);
-                }}
-                onDragLeave={() => setDraggingFiles(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDraggingFiles(false);
-                  const dropped = Array.from(e.dataTransfer?.files || []);
-                  processUploadedFiles(dropped);
-                }}
-              >
-                <Upload size={22} />
-                <span>{uploading ? 'Uploading & analyzing…' : 'Drop or pick .json.gz replays'}</span>
-                <input
-                  type="file"
-                  className="coach-sr-input"
-                  multiple
-                  accept=".gz,.json.gz"
-                  disabled={uploading}
-                  onChange={handleFileUpload}
-                />
-              </label>
-              <details className="coach-details">
-                <summary>Local CLI Sync (no stored credentials)</summary>
-                <pre className="coach-code">
+            <div className="coach-sidebar-stack">
+              <section className="coach-card">
+                <h2>
+                  <Sparkles size={17} />
+                  Active Cues
+                </h2>
+                <div className="coach-cue-chips" style={{ marginBottom: 12 }}>
+                  {cues.map((c, idx) => (
+                    <span key={`${c.text}-${idx}`} className={`coach-chip${c.done ? ' is-done' : ''}`}>
+                      <button
+                        type="button"
+                        className="coach-chip-toggle"
+                        title="Toggle done"
+                        disabled={!bootstrapFresh}
+                        onClick={() =>
+                          persistCues(cues.map((item, i) => (i === idx ? { ...item, done: !item.done } : item)))
+                        }
+                      >
+                        {c.text}
+                      </button>
+                      <button
+                        type="button"
+                        className="coach-chip-remove"
+                        aria-label={`Remove ${c.text}`}
+                        disabled={!bootstrapFresh}
+                        onClick={() => persistCues(cues.filter((_, i) => i !== idx))}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {!cues.length && <span className="coach-muted">Add 1–2 pre-round reminders.</span>}
+                </div>
+                <form onSubmit={handleAddCue} className="coach-inline-form">
+                  <input
+                    type="text"
+                    value={cueInput}
+                    onChange={(e) => setCueInput(e.target.value)}
+                    placeholder={bootstrapFresh ? 'Quick cue…' : 'Syncing cues…'}
+                    disabled={!bootstrapFresh}
+                    maxLength={100}
+                  />
+                  <button
+                    type="submit"
+                    className="coach-btn coach-btn-sm"
+                    aria-label="Add cue"
+                    disabled={!bootstrapFresh || !cueInput.trim()}
+                  >
+                    <Plus size={15} />
+                  </button>
+                </form>
+              </section>
+
+              <section className="coach-card">
+                <h2>
+                  <Upload size={17} />
+                  Sync Local Demos
+                </h2>
+                <p className="coach-muted" style={{ marginTop: 0 }}>
+                  Latest 15 unpinned + 5 pinned VODs stay playable in 3D; summaries persist permanently.
+                </p>
+                <label
+                  className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDraggingFiles(true);
+                  }}
+                  onDragLeave={() => setDraggingFiles(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDraggingFiles(false);
+                    const dropped = Array.from(e.dataTransfer?.files || []);
+                    processUploadedFiles(dropped);
+                  }}
+                >
+                  <Upload size={22} />
+                  <span>{uploading ? 'Uploading & analyzing…' : 'Drop or pick .json.gz replays'}</span>
+                  <input
+                    type="file"
+                    className="coach-sr-input"
+                    multiple
+                    accept=".gz,.json.gz"
+                    disabled={uploading}
+                    onChange={handleFileUpload}
+                  />
+                </label>
+                <details className="coach-details">
+                  <summary>Local CLI Sync (no stored credentials)</summary>
+                  <pre className="coach-code">
 {`python projects/coach-client/client.py list
 # Upload pre-parsed .json.gz via Cozy Commons MCP:
 # coach_begin_replay_upload -> client.py upload -> coach_finalize_replay`}
-                </pre>
-              </details>
-            </section>
+                  </pre>
+                </details>
+              </section>
+            </div>
           </div>
         )}
 
@@ -1168,11 +1158,8 @@ function CoachWorkspace({ token, userId }) {
           <section className="coach-card">
             <h2>
               <Film size={18} />
-              Learning Reels (Playable VODs)
+              Learning Reels
             </h2>
-            <p className="coach-hint-banner">
-              Every clip jumps straight to the exact duel timestamp in <strong>Fight Study</strong>.
-            </p>
             {insightsError && <div className="coach-alert coach-alert-error">{insightsError}</div>}
             {insightsLoading && !insights ? (
               <div className="coach-skeleton-list">
@@ -1250,40 +1237,43 @@ function CoachWorkspace({ token, userId }) {
             ) : !(insights?.trends?.length) ? (
               <p className="coach-muted">Analyze matches to track headshot %, moving-shot %, and flash impact over time.</p>
             ) : (
-              <div className="coach-trends-table-wrap">
-                <table className="coach-trends-table">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Map</th>
-                      <th>Agent</th>
-                      <th>K / D</th>
-                      <th>HS %</th>
-                      <th>Moving %</th>
-                      <th>Flashes (Blinded)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {insights.trends.map((t) => (
-                      <tr key={t.match_id}>
-                        <td>{formatShortDate(t.played_at) || '—'}</td>
-                        <td>
-                          <span className="coach-map-pill">{formatMapTitle(t.map_id)}</span>
-                        </td>
-                        <td>{t.agent || '—'}</td>
-                        <td>
-                          {t.kills} / {t.deaths}
-                        </td>
-                        <td>{t.headshot_pct}%</td>
-                        <td>{t.moving_shot_pct}%</td>
-                        <td>
-                          {t.flashes_thrown} ({t.enemies_blinded})
-                        </td>
+              <>
+                <CoachTrendChart trends={insights.trends} />
+                <div className="coach-trends-table-wrap">
+                  <table className="coach-trends-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Map</th>
+                        <th>Agent</th>
+                        <th>K / D</th>
+                        <th>HS %</th>
+                        <th>Moving %</th>
+                        <th>Flashes (Blinded)</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {insights.trends.map((t) => (
+                        <tr key={t.match_id}>
+                          <td>{formatShortDate(t.played_at) || '—'}</td>
+                          <td>
+                            <span className="coach-map-pill">{formatMapTitle(t.map_id)}</span>
+                          </td>
+                          <td>{t.agent || '—'}</td>
+                          <td>
+                            {t.kills} / {t.deaths}
+                          </td>
+                          <td>{t.headshot_pct}%</td>
+                          <td>{t.moving_shot_pct}%</td>
+                          <td>
+                            {t.flashes_thrown} ({t.enemies_blinded})
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         )}
@@ -1292,11 +1282,8 @@ function CoachWorkspace({ token, userId }) {
           <section className="coach-card">
             <h2>
               <Compass size={18} />
-              Installed 3D Maps &amp; Flash Lab
+              3D Maps &amp; Flash Lab
             </h2>
-            <p className="coach-hint-banner">
-              Pick any map to fly around in 3D, aim at a wall, and press <strong>T</strong> to simulate live pop-flash bounce arcs and blind zones.
-            </p>
             {!maps.length ? (
               <p className="coach-muted">
                 No 3D map packs installed for {gameId.toUpperCase()} yet.
@@ -1432,6 +1419,7 @@ function CoachWorkspace({ token, userId }) {
             {(() => {
               const cur = playbooks.find((p) => p.map_id === pbMapId && p.side === pbSide);
               const saved = cur?.saved_throws_json || [];
+              const pbMapMeta = maps.find((m) => m.map_id === pbMapId);
               if (!saved.length) return null;
               return (
                 <div className="coach-grades-section">
@@ -1443,6 +1431,17 @@ function CoachWorkspace({ token, userId }) {
                           <strong>{th.name || th.label || `${th.kind} throw`}</strong>
                           {th.verdict && <div className="coach-meta">{th.verdict}</div>}
                         </div>
+                        {pbMapMeta && th.id && (
+                          <button
+                            type="button"
+                            className="coach-btn coach-btn-sm coach-btn-gold"
+                            onMouseEnter={() => warm3D(pbMapMeta, null)}
+                            onClick={() => openMapFlashLab(pbMapMeta, th.id)}
+                          >
+                            <Play size={13} />
+                            Open in 3D
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>

@@ -1,0 +1,219 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import * as THREE from 'three';
+
+const mockCoachFetch = vi.fn();
+vi.mock('./coachBridge.js', () => ({
+  coachFetch: (...args) => mockCoachFetch(...args),
+}));
+
+import { createFlashLab } from './flash-lab.js';
+
+function createLabHarness() {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1000);
+  const panel = document.createElement('div');
+  const compareBar = document.createElement('div');
+  const btnToggle = document.createElement('button');
+  document.body.append(panel, compareBar, btnToggle);
+  const onSeek = vi.fn();
+  const onTeleportCamera = vi.fn();
+  const onLookFromEye = vi.fn();
+  const lab = createFlashLab({
+    scene,
+    camera,
+    _controls: null,
+    W: (x, y, z) => new THREE.Vector3(x / 100, z / 100, y / 100),
+    dir: () => new THREE.Vector3(1, 0, 0),
+    unitsPerMetre: 100,
+    panel,
+    compareBar,
+    btnToggle,
+    matchId: 'match-1',
+    onSeek,
+    onTeleportCamera,
+    onLookFromEye,
+    onOrbitPoint: vi.fn(),
+    onReturnEyes: vi.fn(),
+    onGetPlayerEye: () => ({ x: 0, y: 0, z: 160, yaw: 0, pitch: 0 }),
+    onToggleOpen: vi.fn(),
+    onInspectChange: vi.fn(),
+    onFlashesLoaded: vi.fn(),
+    onInvalidate: vi.fn(),
+    enabled: true,
+  });
+  return { lab, panel, onSeek, onTeleportCamera, onLookFromEye };
+}
+
+function flushMicrotasks() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe('flash-lab async safety & auto-throw', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    mockCoachFetch.mockReset();
+  });
+
+  it('does not hijack camera or wipe Sandbox when user switches tabs mid-search', async () => {
+    let resolveImprove;
+    mockCoachFetch.mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/api/flash-lab/saved')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      }
+      if (s.includes('/rounds/0/flashes/improve')) {
+        return new Promise((resolve) => {
+          resolveImprove = () =>
+            resolve(
+              new Response(
+                JSON.stringify({
+                  alternative: {
+                    kind: 'underhand',
+                    yaw: 18,
+                    pitch: 6,
+                    summary: 'Blinds Raze cleanly.',
+                    forgiving: true,
+                    pop: [4.2, 2000, 1000, 280],
+                    path: [[3.2, 1000, 1000, 276], [4.2, 2000, 1000, 280]],
+                    bounces: [],
+                  },
+                }),
+                { status: 200 },
+              ),
+            );
+        });
+      }
+      if (s.includes('/rounds/0/flashes')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              flashes: [
+                {
+                  grade: 'D',
+                  grade_id: 'r1-u1',
+                  is_kayo: true,
+                  t: 3.2,
+                  kind: 'KAY/O Left-click',
+                  path_source: 'recorded',
+                  dodge_ms: null,
+                  dodge_label: 'No enemies',
+                  reason: 'Missed.',
+                  origin: [1000, 1000, 276],
+                  actual_path: [[3.2, 1000, 1000, 276]],
+                  actual_pop: [4.8, 2000, 1000, 280],
+                  alternative: null,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const { lab, panel, onSeek, onLookFromEye } = createLabHarness();
+    await lab.setRound({ map: 'Bind', match_id: 'match-1', round: 0 });
+    lab.toggle(true, 'grade');
+
+    const improveBtn = panel.querySelector('[data-improve="0"]');
+    expect(improveBtn).not.toBeNull();
+    improveBtn.click();
+
+    // Switch to Sandbox before improve resolves
+    panel.querySelector('[data-tab="lab"]').click();
+    expect(lab.tab).toBe('lab');
+
+    resolveImprove();
+    await flushMicrotasks();
+
+    // Alternative was saved, but Sandbox stayed active and camera/seek were NOT hijacked
+    expect(lab.flashes[0].alternative?.summary).toBe('Blinds Raze cleanly.');
+    expect(lab.tab).toBe('lab');
+    expect(onSeek).not.toHaveBeenCalled();
+    expect(onLookFromEye).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale improve response if the user switches rounds before it resolves', async () => {
+    let resolveImprove;
+    mockCoachFetch.mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/api/flash-lab/saved')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      }
+      if (s.includes('/rounds/0/flashes/improve')) {
+        return new Promise((resolve) => {
+          resolveImprove = () =>
+            resolve(
+              new Response(
+                JSON.stringify({
+                  alternative: { kind: 'underhand', yaw: 10, pitch: 5, summary: 'Stale R1 alt', pop: [4, 1, 2, 3], path: [], bounces: [] },
+                }),
+                { status: 200 },
+              ),
+            );
+        });
+      }
+      if (s.includes('/rounds/0/flashes')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              flashes: [{ grade: 'D', grade_id: 'r1-u1', is_kayo: true, t: 3.2, kind: 'KAY/O', reason: 'Miss', alternative: null }],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (s.includes('/rounds/1/flashes')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              flashes: [{ grade: 'C', grade_id: 'r2-u1', is_kayo: true, t: 5.0, kind: 'KAY/O', reason: 'Slow', alternative: null }],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const { lab, panel, onSeek } = createLabHarness();
+    await lab.setRound({ map: 'Bind', match_id: 'match-1', round: 0 });
+    lab.toggle(true, 'grade');
+    panel.querySelector('[data-improve="0"]').click();
+
+    // Move to round 2 before round 1 search returns
+    await lab.setRound({ map: 'Bind', match_id: 'match-1', round: 1 });
+    resolveImprove();
+    await flushMicrotasks();
+
+    expect(lab.flashes[0].grade_id).toBe('r2-u1');
+    expect(lab.flashes[0].alternative).toBeNull();
+    expect(onSeek).not.toHaveBeenCalled();
+  });
+
+  it('surfaces an alert error and still renders saved throws when autoThrowId is missing', async () => {
+    mockCoachFetch.mockImplementation((url) => {
+      if (String(url).includes('/api/flash-lab/saved')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [{ id: 'fl-real', name: 'A Lamps RMB', kind: 'underhand', eye: [100, 200, 300], yaw: 12, pitch: 8 }],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const { lab, panel } = createLabHarness();
+    lab.toggle(true, 'lab');
+    await lab.setRound({ map: 'Bind', round: -1 }, { autoThrowId: 'fl-deleted' });
+    lab.toggle(true, 'lab');
+    await flushMicrotasks();
+
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain('not found');
+    expect(panel.textContent).toContain('A Lamps RMB');
+  });
+});

@@ -4151,7 +4151,10 @@ export function runViewer(game, opening = null, options = {}) {
       camera.position.set(center.x + 18, center.y + 18, center.z + 18);
       controls.update();
       if (flashLab) {
-        flashLab.setRound({ map: standaloneMap, round: -1, players: {}, tracks: {}, flashes: [] });
+        flashLab.setRound(
+          { map: standaloneMap, round: -1, players: {}, tracks: {}, flashes: [] },
+          { autoThrowId: qs.get("throw") || null },
+        );
         flashLab.toggle(true, "lab");
       }
       $("msg").textContent = "";

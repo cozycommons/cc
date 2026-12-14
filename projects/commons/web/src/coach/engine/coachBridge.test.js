@@ -307,4 +307,86 @@ describe('coachBridge contracts', () => {
     // missing holds ONLY players lacking track samples
     expect(data.missing).toEqual(['p-no-track']);
   });
+
+  it('triggers /coach/flash/improve on demand and returns a formatted green-arc alternative', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleReplayDoc()), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      if (s.includes('/coach/flash/improve') && init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        expect(body.grade_id).toBe('r1-u1');
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              cached: false,
+              alternative: {
+                kind: 'underhand',
+                yaw_deg: 24,
+                pitch_deg: 10,
+                verdict: 'Blinds Raze with 0 team-flashes.',
+                forgiving: true,
+                dodge_ms: 110,
+                pop: [1.0, 2100, 1050, 285],
+                path: [[0, 1000, 1000, 276], [1.0, 2100, 1050, 285]],
+                bounces: [[0.4, 1500, 1020, 290]],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const res = await coachFetch('/api/replays/match-1/rounds/0/flashes/improve', {
+      method: 'POST',
+      body: JSON.stringify({ grade_id: 'r1-u1', throw_t: 3.2 }),
+    });
+    expect(res.ok).toBe(true);
+    const data = await res.json();
+    expect(data.alternative.kind).toBe('underhand');
+    expect(data.alternative.forgiving).toBe(true);
+    expect(data.alternative.pop[0]).toBeCloseTo(4.2, 2);
+    expect(data.alternative.bounces).toHaveLength(1);
+  });
+
+  it('propagates timed_out and backend note when /coach/flash/improve hits the search budget', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleReplayDoc()), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      if (s.includes('/coach/flash/improve') && init.method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              alternative: null,
+              timed_out: true,
+              note: 'Search hit the 400 ms time budget; try Flash Lab Sandbox.',
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const res = await coachFetch('/api/replays/match-1/rounds/0/flashes/improve', {
+      method: 'POST',
+      body: JSON.stringify({ grade_id: 'r1-u1', throw_t: 3.2 }),
+    });
+    expect(res.ok).toBe(true);
+    const data = await res.json();
+    expect(data.alternative).toBeNull();
+    expect(data.timed_out).toBe(true);
+    expect(data.note).toContain('400 ms time budget');
+  });
 });

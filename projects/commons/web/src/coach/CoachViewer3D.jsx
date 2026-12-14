@@ -222,6 +222,7 @@ export default function CoachViewer3D({
   matchId = null,
   initialClip = null,
   initialMode = null,
+  initialThrowId = null,
   gameId = 'valorant',
   onBack,
 }) {
@@ -306,6 +307,7 @@ export default function CoachViewer3D({
     } else if (activeMapMeta?.display_name) {
       qs.set('map', activeMapMeta.display_name);
       qs.set('lab', '1');
+      if (initialThrowId) qs.set('throw', initialThrowId);
     }
 
     const dispose = runViewer(valorant, opening, {
@@ -329,7 +331,7 @@ export default function CoachViewer3D({
       dispose?.();
       rootEl.innerHTML = '';
     };
-  }, [matchId, mapKey, gameId, viewerMode, startRound, startTime, retryNonce]);
+  }, [matchId, mapKey, gameId, viewerMode, startRound, startTime, initialThrowId, retryNonce]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }
