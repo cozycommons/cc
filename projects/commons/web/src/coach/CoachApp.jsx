@@ -102,6 +102,33 @@ function clipVerb(clip) {
   return `Died to ${opp}`;
 }
 
+function matchTakeaway(m) {
+  const s = m?.study_summary_json || {};
+  const hs = Number(s.headshot_pct || 0);
+  const mv = Number(s.moving_shot_pct || 0);
+  const kills = Number(s.kills || 0);
+  const deaths = Number(s.deaths || 0);
+  const flashes = Number(s.flashes_thrown || 0);
+  const enemiesBlinded = Number(s.enemies_blinded || 0);
+  const alliesBlinded = Number(s.allies_blinded || 0);
+  if (mv >= 24) {
+    return { tone: 'warn', text: `Priority: ${mv}% moving shots — drill full stops in Fight Study` };
+  }
+  if (hs < 15 && kills + deaths >= 8) {
+    return { tone: 'warn', text: `Priority: ${hs}% HS (${kills}/${deaths}) — check crosshair height in Fight Study` };
+  }
+  if (alliesBlinded >= 4) {
+    return { tone: 'warn', text: `${alliesBlinded} team-flashes — inspect cleaner pop angles in Flash Lab` };
+  }
+  if (flashes >= 10 && enemiesBlinded <= Math.floor(flashes * 0.35)) {
+    return { tone: 'neutral', text: `${flashes} flashes (${enemiesBlinded} enemy blinds) — test green arcs in Flash Lab` };
+  }
+  if (mv <= 16 && hs >= 22) {
+    return { tone: 'good', text: `Clean gunplay (${mv}% moving · ${hs}% HS) — review key trade timings` };
+  }
+  return { tone: 'neutral', text: `${s.fights_count || 0} duels & ${flashes} graded flashes ready to review` };
+}
+
 function CoachWorkspace({ token, userId }) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -682,6 +709,24 @@ function CoachWorkspace({ token, userId }) {
     return counts;
   }, [playbooks]);
 
+  const sessionPulse = useMemo(() => {
+    const ready = matches.filter((m) => m.analysis_status === 'ready' && m.study_summary_json);
+    if (!ready.length) return null;
+    const avgHs =
+      Math.round((ready.reduce((acc, m) => acc + Number(m.study_summary_json.headshot_pct || 0), 0) / ready.length) * 10) / 10;
+    const avgMv =
+      Math.round((ready.reduce((acc, m) => acc + Number(m.study_summary_json.moving_shot_pct || 0), 0) / ready.length) * 10) / 10;
+    const playable = ready.filter((m) => m.has_replay);
+    const topFocus =
+      playable
+        .slice()
+        .sort(
+          (a, b) =>
+            Number(b.study_summary_json.moving_shot_pct || 0) - Number(a.study_summary_json.moving_shot_pct || 0),
+        )[0] || null;
+    return { count: ready.length, avgHs, avgMv, topFocus };
+  }, [matches]);
+
   if (viewerTarget) {
     return (
       <div className="coach-shell">
@@ -856,6 +901,33 @@ function CoachWorkspace({ token, userId }) {
                 )}
               </div>
 
+              {sessionPulse && (
+                <div className="coach-session-pulse">
+                  <span>
+                    <strong>{sessionPulse.count} analyzed</strong> · Avg {sessionPulse.avgHs}% HS ·{' '}
+                    <span className={sessionPulse.avgMv >= 20 ? 'is-warn' : 'is-good'}>
+                      {sessionPulse.avgMv}% Moving
+                    </span>
+                    {sessionPulse.topFocus && (
+                      <>
+                        {' '}
+                        · Start with <strong>{formatMapTitle(sessionPulse.topFocus.map_id)}</strong>
+                      </>
+                    )}
+                  </span>
+                  {sessionPulse.topFocus && (
+                    <button
+                      type="button"
+                      className="coach-btn coach-btn-sm coach-btn-accent"
+                      onClick={() => openMatchIn3D(sessionPulse.topFocus, 'study')}
+                    >
+                      <Crosshair size={13} />
+                      Study Top Focus
+                    </button>
+                  )}
+                </div>
+              )}
+
               {bootLoading && !matches.length ? (
                 <div className="coach-skeleton-list">
                   <div className="coach-skeleton-line" />
@@ -877,11 +949,11 @@ function CoachWorkspace({ token, userId }) {
                     return (
                       <li key={m.match_id} className="coach-match-card">
                         <div className="coach-map-thumb">
-                          {vis?.minimap ? (
+                          {vis?.splash || vis?.minimap ? (
                             <img
-                              src={vis.minimap}
+                              src={vis.splash || vis.minimap}
                               alt={formatMapTitle(m.map_id)}
-                              className="coach-map-thumb-minimap"
+                              className={vis.splash ? 'coach-map-thumb-art' : 'coach-map-thumb-minimap'}
                               loading="lazy"
                             />
                           ) : (
@@ -902,29 +974,37 @@ function CoachWorkspace({ token, userId }) {
                             <span className="coach-match-title">{formatMapTitle(m.map_id)}</span>
                             <span className="coach-map-pill">{m.agent || 'Agent'}</span>
                             {m.played_at && <span className="coach-muted">{formatShortDate(m.played_at)}</span>}
-                            <span className="coach-muted">
-                              {m.has_replay ? (m.replay_pinned ? 'Pinned VOD' : 'Playable VOD') : 'Summary only'}
-                            </span>
+                            {!m.has_replay && <span className="coach-muted">Summary only</span>}
+                            {isReady && (s.fights_count > 0 || s.flashes_thrown > 0) && (
+                              <span className="coach-match-submeta">
+                                {[
+                                  s.fights_count > 0 ? `${s.fights_count} fights` : '',
+                                  s.flashes_thrown > 0 ? `${s.flashes_thrown} flashes` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            )}
                           </div>
 
                           {isReady ? (
-                            <div className="coach-stat-pills">
-                              <span className="coach-stat-pill">
-                                {s.kills ?? 0} / {s.deaths ?? 0} K/D
-                              </span>
-                              <span className={`coach-stat-pill${(s.headshot_pct || 0) >= 25 ? ' is-good' : ''}`}>
-                                {s.headshot_pct ?? 0}% HS
-                              </span>
-                              <span className={`coach-stat-pill${(s.moving_shot_pct || 0) >= 22 ? ' is-warn' : ''}`}>
-                                {s.moving_shot_pct ?? 0}% Moving
-                              </span>
-                              {s.fights_count > 0 && (
-                                <span className="coach-stat-pill">{s.fights_count} fights</span>
-                              )}
-                              {s.flashes_thrown > 0 && (
-                                <span className="coach-stat-pill">{s.flashes_thrown} flashes</span>
-                              )}
-                            </div>
+                            <>
+                              <div className="coach-stat-pills">
+                                <span className="coach-stat-pill">
+                                  {s.kills ?? 0} / {s.deaths ?? 0} K/D
+                                </span>
+                                <span className={`coach-stat-pill${(s.headshot_pct || 0) >= 25 ? ' is-good' : ''}`}>
+                                  {s.headshot_pct ?? 0}% HS
+                                </span>
+                                <span className={`coach-stat-pill${(s.moving_shot_pct || 0) >= 22 ? ' is-warn' : ''}`}>
+                                  {s.moving_shot_pct ?? 0}% Moving
+                                </span>
+                              </div>
+                              {(() => {
+                                const tip = matchTakeaway(m);
+                                return <div className={`coach-match-takeaway is-${tip.tone}`}>{tip.text}</div>;
+                              })()}
+                            </>
                           ) : (
                             <div className="coach-meta">
                               Status: {m.analysis_status} — click Analyze All to extract fight clips &amp; flash grades.
@@ -957,11 +1037,13 @@ function CoachWorkspace({ token, userId }) {
                               </button>
                               <button
                                 type="button"
-                                className="coach-btn coach-btn-sm"
+                                className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
+                                aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
+                                aria-pressed={Boolean(m.replay_pinned)}
+                                title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
                                 onClick={() => handleTogglePin(m)}
                               >
-                                {m.replay_pinned ? <PinOff size={13} /> : <Pin size={13} />}
-                                {m.replay_pinned ? 'Unpin' : 'Pin'}
+                                {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
                               </button>
                             </>
                           )}

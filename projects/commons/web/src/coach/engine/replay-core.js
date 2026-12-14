@@ -910,6 +910,20 @@ export function runViewer(game, opening = null, options = {}) {
       if (list[i].t <= t) found = list[i];
       else break;
     }
+    if (!found) return null;
+    // Phoenix Run It Back return or Sage Resurrection: if tracked movement resumes > 0.8 s after death, player is alive again.
+    if (t > found.t + 0.8) {
+      const rows = R?.tracks?.[p];
+      if (rows?.length && sampleInto(rows, t, scratchPrev)) {
+        const prev = sampleInto(rows, found.t + 0.5, scratchFoe);
+        if (prev) {
+          const moved = Math.hypot(scratchPrev[1] - prev[1], scratchPrev[2] - prev[2]);
+          if (moved > 35) return null;
+        } else {
+          return null;
+        }
+      }
+    }
     return found;
   }
 
@@ -1435,11 +1449,13 @@ export function runViewer(game, opening = null, options = {}) {
   const flashBallPool = [];
   const popBurstPool = [];
   const flashLinePool = [];
-  // Pooled 3D tactical utility meshes (smokes, walls, mollies, KAY/O knife pulse): zero per-frame allocations.
-  const smokeGeo = new THREE.SphereGeometry(1, 22, 14);
-  const smokeRimGeo = new THREE.RingGeometry(0.95, 1.0, 28);
+  // Pooled 3D tactical utility meshes (smokes, solid Sage/Vyse wall blocks, mollies, KAY/O knife pulse): zero per-frame allocations.
+  const smokeGeo = new THREE.SphereGeometry(1, 24, 16);
+  const smokeRimGeo = new THREE.RingGeometry(0.94, 1.0, 32);
   smokeRimGeo.rotateX(-Math.PI / 2);
-  const wallGeo = new THREE.BoxGeometry(1, 2.9, 0.38);
+  // Wall segment: local X = wall normal (thickness 1.15 m for chunky Sage ice blocks), local Z = span (scaled by segment width).
+  const wallGeo = new THREE.BoxGeometry(1.15, 2.95, 1);
+  const wallEdgesGeo = new THREE.EdgesGeometry(wallGeo);
   const mollyGeo = new THREE.CircleGeometry(1, 24);
   mollyGeo.rotateX(-Math.PI / 2);
   const knifeGeo = new THREE.SphereGeometry(1, 18, 12);
@@ -1448,10 +1464,10 @@ export function runViewer(game, opening = null, options = {}) {
     if (!smokePool[idx]) {
       const grp = new THREE.Group();
       const dome = new THREE.Mesh(smokeGeo, new THREE.MeshStandardMaterial({
-        color: 0x8ea4c4, roughness: 0.9, metalness: 0.0, transparent: true, opacity: 0.56, side: THREE.DoubleSide, depthWrite: false,
+        color: 0x7c8a9e, roughness: 0.92, metalness: 0.0, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false,
       }));
       const rim = new THREE.Mesh(smokeRimGeo, new THREE.MeshBasicMaterial({
-        color: 0xdce8fa, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false,
+        color: 0xdce8fa, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false,
       }));
       grp.add(dome, rim);
       grp.visible = false;
@@ -1462,12 +1478,25 @@ export function runViewer(game, opening = null, options = {}) {
   }
   function getWallMesh(idx) {
     if (!wallPool[idx]) {
-      const m = new THREE.Mesh(wallGeo, new THREE.MeshStandardMaterial({
-        color: 0x76e0f0, roughness: 0.35, metalness: 0.1, transparent: true, opacity: 0.72,
-      }));
-      m.visible = false;
-      fx.add(m);
-      wallPool[idx] = m;
+      const grp = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x7ee6ee,
+        emissive: 0x123942,
+        emissiveIntensity: 0.35,
+        roughness: 0.42,
+        metalness: 0.08,
+        transparent: false,
+        opacity: 1.0,
+      });
+      const block = new THREE.Mesh(wallGeo, mat);
+      const edges = new THREE.LineSegments(
+        wallEdgesGeo,
+        new THREE.LineBasicMaterial({ color: 0x1c5966, transparent: true, opacity: 0.85 }),
+      );
+      grp.add(block, edges);
+      grp.visible = false;
+      fx.add(grp);
+      wallPool[idx] = { grp, block, mat, edges };
     }
     return wallPool[idx];
   }
@@ -2256,20 +2285,38 @@ export function runViewer(game, opening = null, options = {}) {
         sm.dome.scale.setScalar(rM);
         sm.rim.scale.setScalar(rM);
         sm.rim.position.y = -Math.min(1.4, rM * 0.35);
-        const col = (u.agent === "Clove" || u.agent === "Omen" || u.agent === "Astra") ? 0x8e72c8
-          : u.agent === "Viper" ? 0x4bc484 : 0x9ab0cc;
+        const col = u.agent === "Clove" ? 0xa65c96
+          : u.agent === "Omen" ? 0x6856a4
+            : u.agent === "Astra" ? 0x7d54c4
+              : u.agent === "Viper" ? 0x3ba870
+                : u.agent === "Harbor" ? 0x469bb8
+                  : 0x7c8a9e;
         sm.dome.material.color.setHex(col);
-        sm.dome.material.opacity = 0.56 * fade;
-        sm.rim.material.opacity = 0.78 * fade;
+        const camInside = camera.position.distanceTo(sm.grp.position) < rM + 0.6;
+        const baseOpacity = camInside ? 0.30 : xrayOn ? 0.58 : 0.88;
+        sm.dome.material.opacity = baseOpacity * fade;
+        sm.rim.material.opacity = 0.82 * fade;
         sm.grp.visible = true;
       } else if (u.kind === "wall") {
         const wm = getWallMesh(wlIdx++);
-        setW(wm.position, u.at[0], u.at[1], uz + 1.45 * unitsPerMetre);
-        wm.scale.set(rM, 1, 1);
-        wm.rotation.set(0, -((u.yaw || 0) * Math.PI) / 180, 0);
-        wm.material.color.setHex(u.agent === "Vyse" ? 0xc299ff : 0x76e0f0);
-        wm.material.opacity = 0.72 * fade;
-        wm.visible = true;
+        const isVyse = u.agent === "Vyse";
+        const rise = Math.min(1, Math.max(0.15, (T - u.t) / 0.45));
+        const halfH = 1.475 * rise;
+        setW(wm.grp.position, u.at[0], u.at[1], uz + halfH * unitsPerMetre);
+        wm.grp.scale.set(isVyse ? 0.48 : 1.0, rise, Math.max(isVyse ? 2.8 : 2.15, rM));
+        wm.grp.rotation.set(0, -((u.yaw || 0) * Math.PI) / 180, 0);
+        wm.mat.color.setHex(isVyse ? 0x9c72e8 : 0x7ee6ee);
+        wm.mat.emissive.setHex(isVyse ? 0x2a184a : 0x123942);
+        wm.edges.material.color.setHex(isVyse ? 0x3f246e : 0x1c5966);
+        const fading = fade < 0.99;
+        if (wm.mat.transparent !== fading) {
+          wm.mat.transparent = fading;
+          wm.mat.depthWrite = !fading;
+          wm.mat.needsUpdate = true;
+        }
+        wm.mat.opacity = fading ? fade : 1.0;
+        wm.edges.material.opacity = 0.85 * fade;
+        wm.grp.visible = true;
       } else if (u.kind === "molly") {
         const mm = getMollyMesh(mlIdx++);
         setW(mm.position, u.at[0], u.at[1], uz + 0.12 * unitsPerMetre);
@@ -2286,7 +2333,7 @@ export function runViewer(game, opening = null, options = {}) {
       }
     }
     for (let i = smIdx; i < smokePool.length; i++) smokePool[i].grp.visible = false;
-    for (let i = wlIdx; i < wallPool.length; i++) wallPool[i].visible = false;
+    for (let i = wlIdx; i < wallPool.length; i++) wallPool[i].grp.visible = false;
     for (let i = mlIdx; i < mollyPool.length; i++) mollyPool[i].visible = false;
     for (let i = knIdx; i < knifePool.length; i++) knifePool[i].visible = false;
 
