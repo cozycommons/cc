@@ -1,30 +1,30 @@
 import React from 'react';
 
-// Hand-placed 32x32 pixel-art Cozy Coach boy (Option C): exact Cozy Commons nightcap
-// pixel-art boy with sleek clip-on mint gaming headset, left-side boom mic, and floating
-// mint tactical ping sparkle — preserving his exact head silhouette, hair, face & warm palette.
+// Hand-placed 32x32 pixel-art Cozy Coach boy (Option A): exact Cozy Commons pixel-art
+// boy hair, face, hoodie, laptop & boots with a slim arching slate headband, crisp square
+// terracotta/gold over-ear cups with mint LEDs, left-side boom mic, and floating mint ping.
 const GRID_32 = [
   '................................',
-  '..........AAAAAA................',
-  '..M.....AaDEEDCCCCAA............',
-  '.M+M...AaDEDCCCCCCCCAA..........',
-  '..M...AaDDCCCCCCCCCaaCAA........',
-  '......AaDCCCCCCCCCCCCaaCCAhhhh..',
-  '.....AaDCCCCCCCCCCCCCaaaAAhQQPPh',
-  '....hyyyyyyyYYYYYYYYYYYYh.hQPPPh',
-  '....hYYYYYYYYcccYYYYYYYGh.hPPPph',
-  '....JjjjjjjjjjjjjjjjjjjjJ.hPPpph',
-  '...JKkbbKkkkkkkkkkkkKkkkkJ.hhhh.',
-  '...JKkkKkkjkkkkkjkkkkjkkkJ......',
-  '...JKkkkkskkkksskkkskkkkkJ......',
-  '..LLJksskkkkskssskkkkskkJLL.....',
-  '..LMJTsssssssssssssssssTJML.....',
-  '..LMTTssstttssssstttsssTTML.....',
-  '..LMTTssseeessssseeesssTTML.....',
-  '..LV.TsssQehsssssQehsssT.VL.....',
-  '...LLTssshehssssshehsssTLL......',
-  '....LTsssssssssssssssssT........',
-  '.....LLsscssssTssssscssT........',
+  '................................',
+  '................................',
+  '........LLLLLLLLLLLL............',
+  '..M....LvvVVVVVVVVvvL...........',
+  '.M+M..LvL..........LvL..........',
+  '..M..LvL.JJJJJJJJJJ.LvL.........',
+  '....LvL.JkkkkkkkkkkJ.LvL........',
+  '....LL.JjjjjjjjjjjjjJ.LL........',
+  '...LL.JjjjjjjjjjjjjjjJ.LL.......',
+  '...L.JKkbbKkkkkkkkkkkkK.L.......',
+  '...L.JKkkKkkjkkkkkjkkkk.L.......',
+  '..AALJKkkkkskkkksskkkskLAA......',
+  '..ADLJsskkkkskssskkkkskLDA......',
+  '..ACMTsssssssssssssssssMCA......',
+  '..ACMTssstttssssstttsssMCA......',
+  '..ACMTssseeessssseeesssMCA......',
+  '..ADYTsssQehsssssQehsssYDA......',
+  '..AACTssshehssssshehsssCAA......',
+  '...AA.TsssssssssssssssTAA.......',
+  '.....LTsscssssTssssscssT........',
   '......LLvsssssssssssstT.........',
   '.......TTTTTTTuTTTTTTT..........',
   '.........hmgggggggnh............',
@@ -50,7 +50,7 @@ const LIGHT = {
   '+': '#d9fff3',
   A: '#6a2b1c', a: '#93492d', C: '#c4673f', D: '#e08a5c', E: '#f8c08f',
   Y: '#f0c477', y: '#fbe3a6', G: '#d39155',
-  P: '#f2eadb', p: '#d6c5a7', Q: '#fffaf0',
+  Q: '#fffaf0',
   J: '#1c1716', k: '#2b2421', K: '#3a3440', j: '#211b1a', b: '#8a97ad',
   h: '#6b4532',
   T: '#a85d43', s: '#fbd9b8', t: '#eab18c', e: '#3e2419',
@@ -66,7 +66,7 @@ const DARK = {
   '+': '#ecfff9',
 };
 
-const BODY_KEYS = [...'JThAaCDEYyGPpkKjbtsegnmLvVQuUoWcM+'];
+const BODY_KEYS = [...'JThAaCDEYyGQkKjbtsegnmLvVUuoWcM+'];
 const DARK_KEYS = Object.keys(DARK);
 
 function runs(grid, keys, top = 0) {
