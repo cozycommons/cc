@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { configureCoachBridge } from './engine/coachBridge.js';
+import { cs2, csgo } from './engine/cs2-viewer.js';
 import { runViewer } from './engine/replay-core.js';
 import { valorant } from './engine/valorant.js';
 import './engine/replay3d.css';
@@ -234,6 +235,7 @@ export default function CoachViewer3D({
   initialTimeSec = null,
   initialThrowId = null,
   gameId = 'valorant',
+  localNodeUrl = null,
   onBack,
   onShareClip = null,
 }) {
@@ -267,11 +269,14 @@ export default function CoachViewer3D({
     if (initialTimeSec != null && Number.isFinite(Number(initialTimeSec))) {
       return Math.max(0, Number(initialTimeSec));
     }
+    return null;
+  });
+  const clipFightAt = (() => {
     const tInRound = initialClip?.metrics_json?.t_in_round_ms;
     return tInRound != null && Number.isFinite(Number(tInRound))
       ? Math.max(0, Math.round(Number(tInRound) / 10) / 100)
       : null;
-  });
+  })();
   const [retryNonce, setRetryNonce] = useState(0);
 
   const mapKey = mapMeta?.map_id || mapMeta?.display_name || '';
@@ -281,11 +286,14 @@ export default function CoachViewer3D({
     if (!rootEl) return undefined;
 
     const activeMapMeta = mapMetaRef.current;
+    const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
+    const activeGame = gameId === 'csgo' ? csgo : gameId === 'cs2' ? cs2 : valorant;
     configureCoachBridge({
       getToken: () => tokenRef.current,
       shareToken,
       sharedMatch: sharedMatchRef.current,
       gameId,
+      localNodeUrl,
       maps: mapsRef.current,
       mapMeta: activeMapMeta,
       matches: matchesRef.current,
@@ -295,7 +303,13 @@ export default function CoachViewer3D({
 
     const opening = createOpeningDialog(
       rootEl,
-      viewerMode === 'study' ? 'FIGHT STUDY' : viewerMode === 'lab' ? '3D FLASH LAB' : 'FULL REPLAY',
+      isSourceGame
+        ? `${gameId.toUpperCase()} 3D REPLAY`
+        : viewerMode === 'study'
+          ? 'FIGHT STUDY'
+          : viewerMode === 'lab'
+            ? '3D FLASH LAB'
+            : 'FULL REPLAY',
       () => setRetryNonce((n) => n + 1),
       () => onBackRef.current?.(),
     );
@@ -304,10 +318,10 @@ export default function CoachViewer3D({
     if (backBtn) backBtn.onclick = () => onBackRef.current?.();
 
     const modeSeg = rootEl.querySelector('#coach-mode-seg');
-    if (modeSeg) modeSeg.hidden = !matchId;
+    if (modeSeg) modeSeg.hidden = !matchId || isSourceGame;
     const studyBtn = rootEl.querySelector('#study-link');
     if (studyBtn) {
-      studyBtn.hidden = !matchId;
+      studyBtn.hidden = !matchId || isSourceGame;
       studyBtn.onclick = () => {
         const roundSel = rootEl.querySelector('#round');
         if (roundSel && roundSel.value !== '') setStartRound(Number(roundSel.value) || 0);
@@ -352,11 +366,29 @@ export default function CoachViewer3D({
     }
 
     const qs = new URLSearchParams();
-    if (matchId) {
+    if (isSourceGame) {
+      if (matchId) {
+        qs.set('replay', matchId);
+        if (startRound > 0) qs.set('round', String(startRound));
+        if (startTime != null && Number.isFinite(startTime)) {
+          qs.set('t', String(startTime));
+        }
+        qs.set('view', 'round');
+        qs.set('eyes', '1');
+      } else if (activeMapMeta?.map_id || activeMapMeta?.display_name) {
+        qs.set('map', activeMapMeta.map_id || activeMapMeta.display_name);
+      }
+    } else if (matchId) {
       qs.set('replay', matchId);
       qs.set('round', String(startRound));
       if (startTime != null && Number.isFinite(startTime)) {
         qs.set('t', String(startTime));
+      } else if (clipFightAt != null && Number.isFinite(clipFightAt)) {
+        if (viewerMode === 'study') {
+          qs.set('fightAt', String(clipFightAt));
+        } else {
+          qs.set('t', String(Math.max(0, Number((clipFightAt - 3.5).toFixed(2)))));
+        }
       }
       if (viewerMode === 'study') {
         qs.set('view', 'study');
@@ -371,12 +403,13 @@ export default function CoachViewer3D({
       if (initialThrowId) qs.set('throw', initialThrowId);
     }
 
-    const dispose = runViewer(valorant, opening, {
+    const dispose = runViewer(activeGame, opening, {
       query: qs.toString(),
       rootEl,
       onBack: () => onBackRef.current?.(),
       onShare: onShareClipRef.current ? (ctx) => onShareClipRef.current?.(ctx) : undefined,
       onOpenStudy: ({ round, t } = {}) => {
+        if (isSourceGame) return;
         if (Number.isFinite(Number(round))) setStartRound(Number(round));
         if (t != null && Number.isFinite(Number(t))) setStartTime(Number(t));
         setViewerMode('study');
@@ -393,7 +426,7 @@ export default function CoachViewer3D({
       dispose?.();
       rootEl.innerHTML = '';
     };
-  }, [matchId, mapKey, gameId, viewerMode, startRound, startTime, initialThrowId, shareToken, retryNonce]);
+  }, [matchId, mapKey, gameId, localNodeUrl, viewerMode, startRound, startTime, clipFightAt, initialThrowId, shareToken, retryNonce]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }

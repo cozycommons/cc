@@ -518,6 +518,60 @@ export function runViewer(game, opening = null, options = {}) {
   const aimTrackCache = new Map();  // puuid -> { keys, shots, defaultWeapon, clampT }
   let currentAimTrack = null;
   let indexedFlashes = [];
+  const indexedAbilityAnims = new Map();
+  const scratchAbilityAnim = { kind: "ability_flash", style: "overhand", accent: 0x7dd3fc, dt: 0 };
+
+  function classifyFlashAnim(kind) {
+    const k = String(kind || "").toLowerCase();
+    if (k.includes("skye")) return { kind: "ability_hawk", style: "cast", accent: 0x34d399 };
+    if (k.includes("phoenix") && k.includes("left")) return { kind: "ability_orb", style: "curve_left", accent: 0xfb923c };
+    if (k.includes("phoenix")) return { kind: "ability_orb", style: "curve_right", accent: 0xfb923c };
+    if (k.includes("breach")) return { kind: "ability_cast", style: "cast", accent: 0xf59e0b };
+    if (k.includes("underhand")) return { kind: "ability_flash", style: "underhand", accent: 0x67e8f9 };
+    return { kind: "ability_flash", style: "overhand", accent: 0x67e8f9 };
+  }
+
+  function classifyEventAbilityAnim(ev) {
+    const a = String(ev?.ability || "").toLowerCase();
+    if (a.includes("zero/point") || a === "knife") return { kind: "ability_blade", style: "blade", accent: 0x818cf8 };
+    if (a.includes("frag/ment") || a.includes("hot hands") || a.includes("incendiary") || a.includes("nanoswarm") || a.includes("snake bite") || a.includes("razorvine") || a === "molly") {
+      return { kind: "ability_molly", style: "overhand", accent: 0xf97316 };
+    }
+    if (a.includes("barrier") || a.includes("shear") || a === "wall") {
+      return { kind: "ability_orb", style: "cast", accent: 0x5eead4 };
+    }
+    if (a.includes("dark cover") || a.includes("ruse") || a.includes("sky smoke") || a.includes("nebula") || a.includes("cloudburst") || a.includes("poison") || a.includes("cove") || a === "smoke") {
+      return { kind: "ability_orb", style: "cast", accent: 0xa78bfa };
+    }
+    if (a.includes("guiding light")) return { kind: "ability_hawk", style: "cast", accent: 0x34d399 };
+    if (a.includes("trailblazer") || a.includes("regrowth") || a.includes("seekers")) return { kind: "ability_cast", style: "cast", accent: 0x34d399 };
+    if (a.includes("blaze") || a.includes("run it back")) return { kind: "ability_cast", style: "cast", accent: 0xfb923c };
+    return { kind: "ability_cast", style: "cast", accent: 0x7dd3fc };
+  }
+
+  function activeAbilityAnim(pid, t, recentShotAge) {
+    if (!pid || recentShotAge < 0.14) return null;
+    const list = indexedAbilityAnims.get(pid);
+    if (!list?.length) return null;
+    let best = null;
+    let bestAbs = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      const dt = t - item.t;
+      if (dt < -0.40 || dt > 0.46) continue;
+      const abs = Math.abs(dt);
+      if (abs < bestAbs) {
+        bestAbs = abs;
+        best = item;
+      }
+    }
+    if (!best) return null;
+    scratchAbilityAnim.kind = best.kind;
+    scratchAbilityAnim.style = best.style;
+    scratchAbilityAnim.accent = best.accent;
+    scratchAbilityAnim.dt = t - best.t;
+    return scratchAbilityAnim;
+  }
   let feedRows = [];
   const radarPlayersScratch = [];
   const models = game.csgo && !reference ? csgoModels(() => { frozenFrame = ""; }) : null;
@@ -1161,6 +1215,40 @@ export function runViewer(game, opening = null, options = {}) {
       const end = f.pop || pts[pts.length - 1];
       return { f, pts, padded, end };
     });
+
+    // Pre-index first-person ability throw/cast windows per player once per round.
+    indexedAbilityAnims.clear();
+    if (!game.source) {
+      const pushAnim = (pid, t, spec) => {
+        if (!pid || !Number.isFinite(t)) return;
+        let arr = indexedAbilityAnims.get(pid);
+        if (!arr) { arr = []; indexedAbilityAnims.set(pid, arr); }
+        arr.push({ t, ...spec });
+      };
+      for (const f of R.flashes || []) {
+        const pid = f.player || f.puuid;
+        if (pid && Number.isFinite(f.t)) pushAnim(pid, f.t, classifyFlashAnim(f.kind));
+      }
+      const explicitCastByKey = [];
+      for (const ev of R.events || []) {
+        if (!ev?.focus || !Number.isFinite(ev.t)) continue;
+        if (ev.phase === "launch" || ev.phase === "cast") {
+          const spec = classifyEventAbilityAnim(ev);
+          pushAnim(ev.focus, ev.t, spec);
+          explicitCastByKey.push({ pid: ev.focus, ability: ev.ability || "", t: ev.t });
+        }
+      }
+      for (const ev of R.events || []) {
+        if (!ev?.focus || !Number.isFinite(ev.t)) continue;
+        if (ev.phase !== "scan" && ev.phase !== "zone") continue;
+        const covered = explicitCastByKey.some(c => c.pid === ev.focus && Math.abs(ev.t - c.t) < 2.8);
+        if (covered) continue;
+        const spec = classifyEventAbilityAnim(ev);
+        const lead = spec.kind === "ability_blade" ? 0.62 : spec.kind === "ability_molly" ? 0.55 : 0.20;
+        pushAnim(ev.focus, Math.max(0, ev.t - lead), spec);
+      }
+      for (const arr of indexedAbilityAnims.values()) arr.sort((a, b) => a.t - b.t);
+    }
 
     const nextMatchKey = `${R.roundInfo?.demoId || matchId || ""}:${R.map}`;
     const trackPids = Object.keys(R.players).filter((p) => R.tracks[p]?.length);
@@ -2669,6 +2757,7 @@ export function runViewer(game, opening = null, options = {}) {
       gunState.t = T;
       gunState.speed = vpSpeed;
       gunState.duck = kNow ? (kNow[6] || 0) : 0;
+      gunState.abilityAnim = !csgoReplay ? activeAbilityAnim(vp, T, shotAge) : null;
       if (csgoReplay && kNow) {
         gunState.team = R.players[vp].team;
         gunState.deployAge = deployAge(R.states?.[vp], T);
@@ -4515,7 +4604,7 @@ export function runViewer(game, opening = null, options = {}) {
       opening?.finish();
     })().catch((err) => { if (!disposed) showError(err); });
   } else if (!guided && !matchId && !game.hasTour?.(qs)) {
-    $("msg").innerHTML = `Open a round from Cozy Coach or choose a 3D map.`;
+    $("msg").innerHTML = `Open a round from Tape or choose a 3D map.`;
     opening?.finish();
   } else start().then(() => {
     if (!opening || disposed) return;

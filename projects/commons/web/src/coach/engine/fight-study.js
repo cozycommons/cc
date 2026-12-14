@@ -452,7 +452,8 @@ export function createStudy(api) {
     $("back").disabled = !index && !r.round;
     $("forward").disabled = index >= (all.length || $("fight").length)-1 && r.round >= r.rounds.length-1;
     switchMode(isolated && (isolated.path?.length || isolated.pop) ? "utility" : "watch");
-    jump(t ?? duel.from);
+    const safeT = t != null && t < duel.to - 0.15 ? t : null;
+    jump(safeT ?? duel.from);
   }
   function renderMarks(){
     ruler = timeline(duel);
@@ -466,7 +467,7 @@ export function createStudy(api) {
       $("marks").append(b);
     }
   }
-  async function open(n, t, last=false, requested=null) {
+  async function open(n, t, last=false, requested=null, fightAt=null) {
     if (loading) return;
     loading = true;
     pending++;
@@ -481,7 +482,8 @@ export function createStudy(api) {
       if (!all.length) $("fight").add(new Option("Full round",0));
       const mine = r.flashes.filter(a=>a.player && r.players[a.player]?.me);
       for (const flash of mine) $("fight").add(new Option(clock(flash.t)+" · "+flash.label,$("fight").length));
-      const index = t != null && all.length ? all.reduce((best,f,i)=>Math.abs(t-f.t)<Math.abs(t-all[best].t)?i:best,0)
+      const targetT = fightAt ?? t;
+      const index = targetT != null && all.length ? all.reduce((best,f,i)=>Math.abs(targetT-f.t)<Math.abs(targetT-all[best].t)?i:best,0)
         : last ? (all.length || $("fight").length)-1 : 0;
       select(Number.isInteger(requested) && requested>=0 && requested<$("fight").length ? requested : index,t);
     } finally {
@@ -759,7 +761,14 @@ export function createStudy(api) {
     get begin(){return duel?.from ?? 0;}, get end(){return stopAt ?? duel?.to ?? Infinity;}, get loop(){return stopAt==null && looping;},
     async start() {
       const t = qs.has("t") ? Number(qs.get("t")) : null;
-      await open(Number(qs.get("round")||0),Number.isFinite(t)?t:null,false,qs.has("clip")?Number(qs.get("clip")):null);
+      const fightAt = qs.has("fightAt") ? Number(qs.get("fightAt")) : null;
+      await open(
+        Number(qs.get("round")||0),
+        Number.isFinite(t)?t:null,
+        false,
+        qs.has("clip")?Number(qs.get("clip")):null,
+        Number.isFinite(fightAt)?fightAt:null,
+      );
       if (qs.has("flashIndex")) {
         const flash = r.flashes[Number(qs.get("flashIndex"))];
         const pos = r.flashes.filter(a=>r.players[a.player]?.me).indexOf(flash);
