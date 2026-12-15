@@ -4,6 +4,7 @@ import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { parseConfigFileTextToJson } from "typescript";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { IMMUTABLE_BLOB_CACHE, RELEASE_FORMAT, computeReleaseId } from "@cozy/app/release";
 import { scheduleFsrs } from "../src/fsrs";
 
 const USER_A = "10000000-0000-4000-8000-00000000000a";
@@ -67,6 +68,7 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
             },
             env: {
               SPROUT: { type: "durable-object", worker: "sprout", exportName: "SproutAppDO" },
+              BLOBS: { type: "r2", name: "cozy-sprout-blobs" },
               MIGRATION_TOKEN: { type: "text", value: MIGRATION_TOKEN },
             },
             exports: {
@@ -342,5 +344,81 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
       stats: { total_cards: number };
     };
     expect(stateB.stats.total_cards).toBe(dump.tables.ear_cards.length);
+  });
+
+  test("serves published R2 release manifests and immutable Range-capable audio clips behind auth", async () => {
+    const unauth = await req("/api/release/live");
+    expect(unauth.status).toBe(401);
+
+    const emptyRelease = await req("/api/release/live", { user: USER_A });
+    expect(emptyRelease.status).toBe(404);
+
+    const clipBytes = new TextEncoder().encode("ID3-fake-cantonese-clip");
+    const clipSha = "a".repeat(64);
+    const manifest = {
+      format: RELEASE_FORMAT,
+      app: "sprout",
+      channel: "live",
+      note: "private clip test",
+      files: {
+        "audio/yue/0001.mp3": {
+          sha256: clipSha,
+          bytes: clipBytes.byteLength,
+          type: "audio/mpeg",
+          tier: "r2" as const,
+        },
+      },
+      data: {
+        packs: [
+          {
+            id: "priv-l1",
+            level: "L1",
+            title: "Private Dim Sum",
+            items: [
+              {
+                id: "p1",
+                canto_trad: "唔該埋單",
+                canto_jyutping: "m4 goi1 maai4 daan1",
+                mando_trad: "不好意思結帳",
+                mando_pinyin: "bù hǎo yì si jié zhàng",
+                english: "Check please",
+                audio: { yue: "audio/yue/0001.mp3" },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const relId = await computeReleaseId(manifest);
+    const bucket = await runtime.getR2Bucket("BLOBS");
+    await bucket.put(`app/${clipSha}`, clipBytes, { httpMetadata: { contentType: "audio/mpeg" } });
+    await bucket.put(`releases/${relId}.json`, JSON.stringify(manifest), {
+      httpMetadata: { contentType: "application/json" },
+    });
+    await bucket.put(
+      "channels/live.json",
+      JSON.stringify({
+        format: "cozy-channel/1",
+        release: relId,
+        history: [{ release: relId, activated_at: "2026-12-15T00:00:00Z" }],
+      }),
+      { httpMetadata: { contentType: "application/json" } },
+    );
+
+    const relRes = await req("/api/release/live", { user: USER_A });
+    expect(relRes.status).toBe(200);
+    expect(relRes.headers.get("cache-control")).toBe("private, no-store");
+    expect(await relRes.json()).toMatchObject({ release: relId, channel: "live" });
+
+    const rangeRes = await req(`/api/blobs/app/${clipSha}`, {
+      user: USER_A,
+      headers: { Range: "bytes=0-2" },
+    });
+    expect(rangeRes.status).toBe(206);
+    expect(rangeRes.headers.get("cache-control")).toBe(IMMUTABLE_BLOB_CACHE);
+    expect(rangeRes.headers.get("content-range")).toBe(`bytes 0-2/${clipBytes.byteLength}`);
+    expect(rangeRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(rangeRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(await rangeRes.text()).toBe("ID3");
   });
 });

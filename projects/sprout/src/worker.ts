@@ -7,6 +7,7 @@ import { sproutIndexes, sproutSchemaStatements, type SqlRow, type SqlValue } fro
 export interface Env {
   ASSETS: Fetcher;
   SPROUT: DurableObjectNamespace<SproutAppDO>;
+  BLOBS?: R2Bucket;
   MIGRATION_TOKEN?: string;
 }
 

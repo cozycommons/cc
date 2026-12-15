@@ -14,6 +14,7 @@
     "dev": "npm run build:frontend && wrangler dev"
   },
   "dependencies": {
+    "@cozy/app": "file:../../packages/cozy-app",
     "@ui-sdk/core": "0.1.0-beta.6",
     "@ui-sdk/react": "0.1.0-beta.6",
     "lucide-react": "0.539.0",
