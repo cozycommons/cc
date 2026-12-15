@@ -417,3 +417,6 @@ SELECT public.coach_readiness();
 
 -- 0109: Unique mutable Cozy Commons profile username slug.
 SELECT public.commons_profile_username_readiness();
+
+-- 0111: Route usage telemetry is service-role-written and reader-visible only through analytics views.
+SELECT public.analytics_route_usage_readiness();
