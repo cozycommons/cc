@@ -1,0 +1,1127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tape</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262a34; --text: #e6e8ee; --muted: #8b93a7;
+    --accent: #5ad1c9; --warn: #ff6b5e; --knife: #b48cff; --flash: #f5f5f5; --molly: #ff9b45; --ult: #5ad1c9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; }
+  input, select, button, textarea { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: #0b1514; border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: wait; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  .seg button.on { background: var(--accent); color: #0b1514; }
+  #stage { position: relative; width: 100%; max-width: 820px; aspect-ratio: 1; background: #000; border-radius: 8px; overflow: hidden; }
+  #stage canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  #hint { position: absolute; left: 8px; top: 8px; background: #000c; padding: 4px 8px; border-radius: 4px; font-size: 13px; }
+  #hint:empty { display: none; }
+  .muted { color: var(--muted); }
+  aside section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  aside h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 8px; color: var(--muted); }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); }
+  .row:first-of-type { border-top: 0; }
+  .row.sel { background: #5ad1c91a; }
+  .count { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--warn); min-width: 2ch; text-align: right; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line); }
+  .tag.gap { color: var(--warn); border-color: var(--warn); }
+  .tag.ok { color: var(--accent); border-color: var(--accent); }
+  a { color: var(--accent); }
+  .lu { border-top: 1px solid var(--line); padding: 8px 0; }
+  .lu:first-of-type { border-top: 0; }
+  .lu .top { display: flex; justify-content: space-between; gap: 6px; }
+  .lu iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 6px; margin-top: 6px; }
+  .actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .actions button { padding: 3px 8px; font-size: 12px; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; width: min(440px, 92vw); }
+  dialog form { display: grid; gap: 8px; }
+  dialog::backdrop { background: #0009; }
+  #msg { font-size: 13px; }
+  .coach { margin-top: 12px; max-width: 820px; }
+  .coach h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 4px; }
+  .finding { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+  .finding h4 { margin: 0 0 4px; font-size: 15px; }
+  .finding .fix { margin: 6px 0; }
+  .ev { display: block; width: 100%; text-align: left; margin-top: 4px; font-size: 12px; padding: 4px 8px; }
+  .ev.on { border-color: var(--accent); }
+  .ev b { color: var(--accent); font-weight: 600; }
+  .bench { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .bench td, .bench th { padding: 5px 6px; border-top: 1px solid var(--line); text-align: left; font-variant-numeric: tabular-nums; }
+  .bench th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  .bench .bar { position: relative; width: 110px; height: 8px; background: var(--line); border-radius: 4px; }
+  .bench .bar i { position: absolute; top: -3px; width: 4px; height: 14px; border-radius: 2px; }
+  .weakness { color: var(--warn); } .strength { color: var(--accent); }
+  .finding .meta { font-size: 12px; margin-top: 4px; }
+  .bench .mine { background: #5ad1c91a; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="/" style="color:inherit">Tape</a> · Map tools</h1>
+  <a href="/match" title="Phone / second-screen plan for between rounds">Match mode</a>
+  <input id="rname" placeholder="Riot name" size="14">
+  <input id="rtag" placeholder="tag" size="6">
+  <select id="mode"><option>competitive</option><option>unrated</option><option>premier</option></select>
+  <button class="primary" id="sync">Add / sync account</button>
+  <button id="syncAll" hidden>Sync all accounts</button>
+  <span id="accounts" class="muted"></span>
+  <span id="msg" class="muted"></span>
+</header>
+<main>
+  <div>
+    <div class="controls">
+      <select id="map"></select>
+      <span class="seg" id="source"><button data-v="me">My games</button><button data-v="meta">Ranked KAY/O</button></span>
+      <select id="metaRank" title="Lobby rank of the ranked KAY/O games"><option value="">All ranks</option></select>
+      <span class="seg" id="side"><button data-v="">Both sides</button><button data-v="attack">Attack</button><button data-v="defense">Defense</button></span>
+      <span class="seg" id="layer"><button data-v="killers">Where killers stood</button><button data-v="deaths">Where I died</button><button data-v="kills">Where I got kills</button><button data-v="fights">Common fights</button><button data-v="hits">Site hits</button><button data-v="sim">Utility sim</button></span>
+      <label class="muted"><input type="checkbox" id="areas" checked> Map areas</label>
+      <label class="muted"><input type="checkbox" id="kayoOnly"> KAY/O games only</label>
+      <label class="muted"><input type="checkbox" id="showLines" checked> Kill lines</label>
+      <button id="addLineup">+ Lineup</button>
+    </div>
+    <div id="stage"><canvas id="cv" width="1024" height="1024"></canvas><div id="hint"></div></div>
+    <p class="muted" id="stats"></p>
+    <div class="controls" id="hitControls" hidden>
+      <span class="seg" id="hitSite"></span>
+      <button id="hitPlay">Play</button>
+      <input type="range" id="hitBin" min="0" max="9" step="1" value="0" style="flex:1">
+      <span id="hitClock" class="muted" style="min-width:16ch"></span>
+    </div>
+    <div class="controls" id="simControls" hidden>
+      <span class="seg" id="simMode"><button data-v="knife">Attack knife</button><button data-v="dknife">Defense knife</button><button data-v="molly">Post-plant molly</button></span>
+      <span class="seg" id="simSite"></span>
+      <button id="simBest">Find best spot</button>
+    </div>
+    <div id="fightList"></div>
+    <section class="coach" id="planSec">
+      <div class="controls"><h2 style="margin:0">Game plan</h2><span class="seg" id="planSite"></span><span class="muted" id="planMeta"></span></div>
+      <div id="plan"></div>
+    </section>
+    <section class="coach" id="replayer">
+      <div class="controls">
+        <h2 style="margin:0">Round replayer</h2>
+        <select id="rpMatch"></select>
+        <select id="rpRound"></select>
+        <button id="rpPlay" class="primary">Play</button>
+        <a id="rp3d" href="#">Watch in 3D</a>
+        <select id="rpSpeed" title="Speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select>
+        <button id="rpNext">Next fight ▶</button>
+        <button id="rpClose" hidden>Back to heatmap</button>
+      </div>
+      <div class="controls"><input type="range" id="rpSeek" min="0" max="100" step="0.1" value="0" style="flex:1"><span id="rpClock" class="muted" style="min-width:12ch"></span></div>
+      <div class="muted" style="font-size:12px" id="rpHelp">Downloaded replays play here top-down: teal is your team, red the enemy, the ring is you. Lines from a dot show where that player is looking; yellow ticks are shots, white bursts are flashes, and a halo marks a blinded player.</div>
+      <div id="rpFeed"></div>
+    </section>
+    <section class="coach">
+      <div class="controls">
+        <h2 style="margin:0">Coach</h2>
+        <span class="seg" id="scope"><button data-v="map">This map</button><button data-v="all">All maps</button></span>
+        <label class="muted">Compare me with <select id="vs"><option value="">next rank up</option></select></label>
+        <span class="muted" id="coachMeta"></span>
+      </div>
+      <div id="bench"></div>
+      <h3>Your trend, week by week</h3>
+      <div class="muted" style="font-size:12px">Whether practice is moving anything. Skill metrics (the ones that rise with rank) first; grey cells have too little sample that week to read.</div>
+      <div id="trend"></div>
+      <h3>What to fix</h3>
+      <div id="findings"></div>
+      <div id="normal" class="muted" style="font-size:12px"></div>
+      <h3>Where you fight vs ranked KAY/O players</h3>
+      <div class="muted" style="font-size:12px">Share of each player's kills and deaths by callout on this map. Big gaps are positions to learn (or stop taking).</div>
+      <div id="playbook"></div>
+      <h3>Rewatch these rounds first</h3>
+      <div class="muted" style="font-size:12px">Rounds that several problems point at. Open the match in your replay or VOD and jump to the round and time.</div>
+      <div id="review"></div>
+    </section>
+    <section class="coach">
+      <div class="controls"><h2 style="margin:0">Meta by rank</h2><span class="muted" id="ladderMeta"></span></div>
+      <div class="muted" style="font-size:12px">How ranked lobbies play at each rank (a match's rank is its lobby's median rank). Medians per player; your lobbies' rank is highlighted.</div>
+      <h3 id="climbTitle">What changes at the next rank</h3>
+      <ul id="climb" style="margin:4px 0 0;padding-left:18px"></ul>
+      <div id="ladder"></div>
+    </section>
+  </div>
+  <aside>
+    <section>
+      <h2 id="dueTitle">Practice today</h2>
+      <div id="due"></div>
+    </section>
+    <section>
+      <h2>Learn next</h2>
+      <div class="muted" style="font-size:12px;margin-bottom:6px">Spots that hurt you most, by callout. Red = no lineup saved yet.</div>
+      <div id="hotspots"></div>
+    </section>
+    <section>
+      <h2 id="luTitle">Lineups</h2>
+      <div id="lineups"></div>
+    </section>
+    <section>
+      <h2>Replays</h2>
+      <div class="muted" style="font-size:12px;margin-bottom:6px">Download a match in the Valorant client (Career → match → Download replay). Importing one unlocks flash, aim-height, moving-shot, spray and rotation coaching for that match.</div>
+      <div class="actions" style="margin-bottom:6px"><button id="importReplays" class="primary">Import new replays</button></div>
+      <div id="replayStatus" class="muted" style="font-size:12px"></div>
+      <div id="replays"></div>
+    </section>
+    <section>
+      <h2>KAY/O kit (patch 13.10)</h2>
+      <div style="font-size:13px;display:grid;gap:6px">
+        <div><b style="color:var(--knife)">Knife (E, free, 50 s cooldown)</b>: sticks to the first surface, no bounce. Pops ~1 s later. Suppresses everyone within 15 m for 8 s (no abilities) and tells you which agents it hit but not where they are. It can be shot out of the air before it pops (20 HP). Throw it at the fight you're about to take, then go in inside those 8 s. With a 50 s cooldown you can get two in a round if the first goes early.</div>
+        <div><b style="color:var(--flash)">Flash (Q, 2 × 250)</b>: left-click overhand fuse 1.6 s, right-click underhand 1.0 s. Both blind up to 2.25 s (overhand number from one source). After a bounce it pops within 0.8 s. Default to the right-click pop-flash: same blind, much faster.</div>
+        <div><b style="color:var(--molly)">Molly (C, 200)</b>: 4 ticks over 4 s, about 100–240 damage depending on distance from the centre (radius numbers vary by source). Use it to deny space (retake path, defuse) rather than to hunt kills.</div>
+        <div><b style="color:var(--ult)">Ult (X, 8 points)</b>: suppression pulses across a huge radius. Overloaded you fire, draw and reload faster, and if killed you go down instead of dying; a teammate can stabilise you in 1.5 s. Go in first with your team instead of using it from spawn.</div>
+        <div class="muted" style="font-size:12px">Sources: Riot patch notes <a href="https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-13-00/" target="_blank" rel="noopener">13.00</a>, <a href="https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-11-08/" target="_blank" rel="noopener">11.08</a>, <a href="https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-10-06/" target="_blank" rel="noopener">10.06</a>; windup, radius and molly numbers from one guide (<a href="https://neuralboost.gg/blog/valorant-kayo-guide-suppression-explained-and-what-patch-13-05-changed" target="_blank" rel="noopener">neuralboost</a>), not cross-checked.</div>
+      </div>
+    </section>
+    <section>
+      <h2>Free resources</h2>
+      <div style="display:grid;gap:6px;font-size:13px">
+        <a href="https://roadmap.gg/blog/valorant-coaching/valorant-vod-review-checklist" target="_blank" rel="noopener">VOD review checklist (roadmap.gg)</a>
+        <a href="https://roadmap.gg/free-tools/valorant-practice-log.csv" target="_blank" rel="noopener">Practice log CSV (roadmap.gg)</a>
+        <a href="https://roadmap.gg/blog/aim-and-mechanics/valorant-aim-training-and-troubleshooting" target="_blank" rel="noopener">Aim training and troubleshooting (roadmap.gg)</a>
+        <a href="https://www.youtube.com/@CoachKonpeki/videos" target="_blank" rel="noopener">Konpeki's coaching videos (YouTube)</a>
+        <a href="https://lineupsvalorant.com/?agent=kayo" target="_blank" rel="noopener">KAY/O lineups with clips (lineupsvalorant)</a>
+        <a href="https://www.vlr.gg/matches/results" target="_blank" rel="noopener">Pro match results to find VODs (vlr.gg)</a>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="luForm">
+    <strong>New lineup <span id="dlgCallout" class="muted"></span></strong>
+    <input name="title" placeholder="Title, e.g. Knife onto A site from Main" required>
+    <select name="ability"><option value="knife">Knife (ZERO/point)</option><option value="flash">Flash (FLASH/drive)</option><option value="molly">Molly (FRAG/ment)</option><option value="ult">Ult (NULL/cmd)</option></select>
+    <select name="side"><option value="attack">Attack</option><option value="defense">Defense</option></select>
+    <input name="video" placeholder="YouTube link with timestamp (optional)">
+    <textarea name="notes" rows="3" placeholder="Crosshair reference, jump-throw, left/right click..."></textarea>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="save">Save</button></div>
+  </form>
+</dialog>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const cv = $("#cv"), ctx = cv.getContext("2d"), S = cv.width;
+const COLORS = { knife: "#b48cff", flash: "#f5f5f5", molly: "#ff9b45", ult: "#5ad1c9" };
+const state = { maps: {}, map: null, img: null, events: [], metaEvents: [], source: "me", lineups: [], side: "", layer: "killers", callout: null, pick: null, focus: null, accounts: [], scope: "map" };
+try { if (localStorage.getItem("kayo-scope") === "all") state.scope = "all"; } catch {}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+function setSeg(id, value) {
+  document.querySelectorAll(`#${id} button`).forEach((b) => b.classList.toggle("on", b.dataset.v === value));
+}
+function store(k, v) { try { localStorage.setItem("kayo-" + k, v); } catch {} }
+function recall(k) { try { return localStorage.getItem("kayo-" + k); } catch { return null; } }
+
+// Points for the active layer. Each has the heat point and the opposite end for kill lines.
+// Ranked KAY/O events, narrowed to the rank picked next to the heatmap.
+function metaEvents() {
+  const r = $("#metaRank").value;
+  return r ? state.metaEvents.filter((e) => e.rank === r) : state.metaEvents;
+}
+function points() {
+  return (state.source === "meta" ? metaEvents() : state.events)
+    .filter((e) => !state.side || e.side === state.side)
+    .filter((e) => !$("#kayoOnly").checked || e.agent === "KAY/O")
+    .filter(() => state.layer !== "fights" && state.layer !== "hits")
+    .filter((e) => (state.layer === "kills" ? e.kind === "kill" : e.kind === "death"))
+    .map((e) => ({ at: state.layer === "killers" ? e.other : e.me, from: state.layer === "killers" ? e.me : e.other, e }))
+    .filter((p) => p.at);
+}
+
+function nearestCallout(p) {
+  let best = null, bd = Infinity;
+  for (const c of state.maps[state.map].callouts) {
+    const d = (c.u - p.u) ** 2 + (c.v - p.v) ** 2;
+    if (d < bd) { bd = d; best = c; }
+  }
+  return best;
+}
+
+// ---------- map areas ----------
+const AREA_COLORS = { A: "255,107,94", B: "90,209,201", C: "245,197,66", Mid: "180,140,255", "Attacker Side": "255,155,69", "Defender Side": "77,140,255" };
+const areaCache = {};
+// Shade each part of the minimap by the area (A, B, Mid, spawns...) of its nearest callout.
+function areaLayer() {
+  if (areaCache[state.map]) return areaCache[state.map];
+  const calls = state.maps[state.map].callouts, N = 128, cell = S / N;
+  const c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d");
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const u = (i + 0.5) / N, v = (j + 0.5) / N;
+    let best = null, bd = Infinity;
+    for (const k of calls) { const d = (k.u - u) ** 2 + (k.v - v) ** 2; if (d < bd) { bd = d; best = k; } }
+    if (bd > 0.07 ** 2 || !AREA_COLORS[best.area]) continue;  // far from every callout: off the playable map
+    g.fillStyle = `rgba(${AREA_COLORS[best.area]},0.2)`; g.fillRect(i * cell, j * cell, cell + 0.5, cell + 0.5);
+  }
+  const groups = {};
+  for (const k of calls) (groups[k.area] ||= []).push(k);
+  g.font = "bold 34px system-ui"; g.textAlign = "center";
+  for (const [area, ks] of Object.entries(groups)) {
+    const u = ks.reduce((s, k) => s + k.u, 0) / ks.length, v = ks.reduce((s, k) => s + k.v, 0) / ks.length;
+    const label = area === "Attacker Side" ? "ATTACKER SPAWN" : area === "Defender Side" ? "DEFENDER SPAWN" : area.length <= 3 ? `${area} SITE AREA`.replace("Mid SITE AREA", "MID") : area.toUpperCase();
+    g.fillStyle = "rgba(0,0,0,.55)"; g.fillText(label, u * S + 2, v * S - 28);
+    g.fillStyle = `rgba(${AREA_COLORS[area] || "255,255,255"},0.95)`; g.fillText(label, u * S, v * S - 30);
+  }
+  return (areaCache[state.map] = c);
+}
+function drawCallouts() {
+  ctx.font = "bold 15px system-ui"; ctx.textAlign = "center";
+  for (const c of state.maps[state.map]?.callouts || []) {
+    ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillText(c.name, c.u * S + 1, c.v * S + 1);
+    ctx.fillStyle = "rgba(255,255,255,.8)"; ctx.fillText(c.name, c.u * S, c.v * S);
+  }
+}
+
+// ---------- common fights ----------
+// Each lane is "attackers standing around X fight defenders around Y"; width = how common, color = who wins.
+function drawFights() {
+  const lanes = (state.fights?.lanes || []).slice(0, 15);
+  const max = Math.max(...lanes.map((l) => l.share), 0.01);
+  lanes.forEach((l, i) => {
+    const w = l.attacker_wins / l.n;  // 0 = defenders always win, 1 = attackers always win
+    const color = `rgb(${Math.round(90 + 165 * w)},${Math.round(209 - 100 * w)},${Math.round(201 - 107 * w)})`;
+    ctx.lineWidth = 2 + 14 * (l.share / max); ctx.strokeStyle = color; ctx.globalAlpha = 0.8;
+    ctx.beginPath(); ctx.moveTo(l.att.u * S, l.att.v * S); ctx.lineTo(l.def.u * S, l.def.v * S); ctx.stroke();
+    ctx.globalAlpha = 1;
+    dot(l.att, 7, "#ff9b45"); dot(l.def, 7, "#4d8cff");
+    const mu = ((l.att.u + l.def.u) / 2) * S, mv = ((l.att.v + l.def.v) / 2) * S;
+    ctx.fillStyle = "#000c"; ctx.beginPath(); ctx.arc(mu, mv, 13, 0, 7); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "bold 14px system-ui"; ctx.textAlign = "center"; ctx.fillText(i + 1, mu, mv + 5);
+  });
+}
+function renderFightList() {
+  const el = $("#fightList");
+  $("#hitControls").hidden = state.layer !== "hits" || !!state.rp;
+  $("#simControls").hidden = state.layer !== "sim" || !!state.rp;
+  if (state.layer === "hits" && !state.rp) return renderHitsPanel();
+  if (state.layer === "sim" && !state.rp) return state.coverage ? renderSimPanel() : undefined;
+  if (state.layer !== "fights" || state.rp) { el.innerHTML = ""; return; }
+  const f = state.fights;
+  if (!f?.lanes.length) { el.innerHTML = `<div class="muted">No ranked fight data for ${state.map}${$("#metaRank").value ? " at " + $("#metaRank").value : ""} yet.</div>`; return; }
+  const pct = (x) => `${Math.round(x * 100)}%`, clock = (s) => (s == null ? "–" : `0:${String(Math.round(s)).padStart(2, "0")}`);
+  el.innerHTML = `<table class="bench"><tr><th>#</th><th>Attacker at</th><th>Defender at</th><th>Share of kills</th><th>Attackers win</th><th>Typical time</th></tr>${f.lanes.slice(0, 15).map((l, i) =>
+    `<tr><td>${i + 1}</td><td>${l.attacker}</td><td>${l.defender}</td><td>${pct(l.share)}</td><td class="${l.attacker_wins / l.n < 0.4 ? "strength" : l.attacker_wins / l.n > 0.6 ? "weakness" : ""}">${pct(l.attacker_wins / l.n)}</td><td>${clock(l.seconds)}</td></tr>`).join("")}</table>
+    <div class="muted" style="font-size:12px;margin-top:4px">${f.kills} ranked kills on ${state.map}${$("#metaRank").value ? " in " + $("#metaRank").value + " lobbies" : ""}. Orange dot = where the attacker stood, blue = the defender. Lane width = how common; teal lanes favour defenders, red lanes favour attackers. Time is after barriers drop (the round clock shows 1:40 minus this). This uses the rank picker next to the heatmap.</div>`;
+}
+
+// ---------- utility simulator ----------
+// Click where your utility lands; it is scored against real ranked rounds on this site:
+// attack knife vs defenders at the site take, defense knife vs attackers staging in the 10 s
+// before it, post-plant molly vs retakers in the 20 s after the plant. Radius only (no walls).
+const SIM = {
+  knife: { key: "def_entry", radius: "knife_r", label: "Attack knife", who: "defenders standing there when the site take starts", count: true },
+  dknife: { key: "att_pre", radius: "knife_r", label: "Defense knife", who: "attackers passing within 15 m in the 10 s before the site take", count: false },
+  molly: { key: "def_post", radius: "molly_r", label: "Post-plant molly", who: "retakers passing within ~4.5 m in the 20 s after the plant", count: false },
+};
+state.sim = { mode: "knife", site: null, point: null, best: null };
+async function loadCoverage() {
+  state.coverage = await api(`/api/meta/coverage?map=${encodeURIComponent(state.map)}`);
+  const sites = [...new Set(state.coverage.rounds.map((r) => r.site))].sort();
+  if (!sites.includes(state.sim.site)) state.sim.site = sites[0];
+  state.sim.point = state.sim.best = null;
+  $("#simSite").innerHTML = sites.map((s) => `<button data-v="${s}">${s} site</button>`).join("");
+  setSeg("simSite", state.sim.site);
+  document.querySelectorAll("#simSite button").forEach((b) => b.onclick = () => { state.sim.site = b.dataset.v; state.sim.best = null; setSeg("simSite", b.dataset.v); render(); });
+}
+function simRounds() {
+  const rank = $("#metaRank").value, cfg = SIM[state.sim.mode];
+  return (state.coverage?.rounds || []).filter((r) => r.site === state.sim.site && (!rank || r.rank === rank) && (state.sim.mode !== "molly" || r.planted) && r[cfg.key].length);
+}
+function score(p, rounds) {
+  const cfg = SIM[state.sim.mode], r2 = state.coverage[cfg.radius] ** 2;
+  let hit = 0, caught = 0;
+  for (const r of rounds) {
+    let n = 0;
+    for (const [u, v] of r[cfg.key]) if ((u - p.u) ** 2 + (v - p.v) ** 2 <= r2) n++;
+    if (n) hit++;
+    caught += n;
+  }
+  return { rate: rounds.length ? hit / rounds.length : 0, avg: rounds.length ? caught / rounds.length : 0 };
+}
+function findBest() {
+  const rounds = simRounds(), N = 70;
+  let best = null;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const p = { u: (i + 0.5) / N, v: (j + 0.5) / N }, s = score(p, rounds);
+    if (!best || s.rate > best.rate) best = { ...p, ...s };
+  }
+  state.sim.best = best; render();
+}
+function drawSim() {
+  const rounds = simRounds(), cfg = SIM[state.sim.mode];
+  ctx.fillStyle = state.sim.mode === "dknife" ? "rgba(255,155,69,.35)" : "rgba(77,140,255,.35)";
+  let shown = 0;
+  for (const r of rounds) for (const [u, v] of r[cfg.key]) { if (shown++ > 6000) break; ctx.fillRect(u * S - 2, v * S - 2, 4, 4); }
+  const ring = (p, color) => { const R = state.coverage[cfg.radius] * S; ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(p.u * S, p.v * S, R, 0, 7); ctx.stroke(); dot(p, 6, color); };
+  if (state.sim.best) ring(state.sim.best, "#5ad1c9");
+  for (const l of simPlanLineups()) ring(l.to, "#b48cff");
+  if (state.sim.point) ring(state.sim.point, "#ffe14d");
+}
+function simPlanLineups() {
+  const S0 = state.plan?.sites.find((s) => s.site === state.sim.site);
+  const want = { knife: ["knife", "attack"], dknife: ["knife", "defense"], molly: ["molly", "attack"] }[state.sim.mode];
+  return (S0?.lineups || []).filter((l) => l.ability === want[0] && l.side === want[1]);
+}
+function renderSimPanel() {
+  const el = $("#fightList"), cfg = SIM[state.sim.mode], rounds = simRounds();
+  const rank = $("#metaRank").value || "all ranks";
+  if (!rounds.length) { el.innerHTML = `<div class="muted">No ranked rounds for ${state.map} ${state.sim.site || ""} at ${rank} yet.</div>`; return; }
+  const fmt = (s) => `catches someone in <b>${Math.round(s.rate * 100)}%</b> of rounds${cfg.count ? ` · ${s.avg.toFixed(1)} on average` : ""}`;
+  const at = state.sim.point ? score(state.sim.point, rounds) : null;
+  const plan = simPlanLineups().map((l) => `<li><span style="color:#b48cff">Starter lineup</span> ${l.from.callout} → ${l.to.callout}: ${fmt(score(l.to, rounds))}</li>`).join("");
+  const saved = state.lineups.filter((l) => l.map === state.map && l.ability === (state.sim.mode === "molly" ? "molly" : "knife") && l.side === (state.sim.mode === "dknife" ? "defense" : "attack"))
+    .map((l) => `<li>Your lineup "${l.title.replace(/</g, "&lt;")}": ${fmt(score(l.target, rounds))}</li>`).join("");
+  el.innerHTML = `<div style="font-size:13px;margin:6px 0">${cfg.label} on <b>${state.map} ${state.sim.site}</b>, scored against ${rounds.length} ranked rounds (${rank}): ${cfg.who}. <b>Click the map</b> where your utility would land.</div>
+    <ul style="margin:4px 0;padding-left:18px;font-size:13px">
+      ${at ? `<li><span style="color:#ffe14d">Your spot</span> (${nearestCallout(state.sim.point).name}): ${fmt(at)}</li>` : ""}
+      ${state.sim.best ? `<li><span class="strength">Best spot</span> (${nearestCallout(state.sim.best).name}): ${fmt(state.sim.best)}</li>` : ""}
+      ${plan}${saved}
+    </ul>
+    <div class="muted" style="font-size:12px">Dots are real player positions from those rounds. Radius check only: walls are ignored, so a spot behind cover scores higher than it plays. Positions are sampled at kill moments, so quiet rounds count less.</div>`;
+}
+
+// ---------- game plan: round pace + starter lineups ----------
+const ABILITY_NAME = { knife: "Knife (ZERO/point)", flash: "Flash (FLASH/drive)", molly: "Molly (FRAG/ment)" };
+async function loadPlan() {
+  [state.plan, state.angles] = await Promise.all([
+    api(`/api/plan?map=${encodeURIComponent(state.map)}`),
+    api(`/api/meta/angles?map=${encodeURIComponent(state.map)}&rank=${encodeURIComponent($("#metaRank").value)}`),
+  ]);
+  const sites = state.plan.sites.map((s) => s.site);
+  if (!sites.includes(state.planSite)) state.planSite = sites[0];
+  $("#planSite").innerHTML = sites.map((s) => `<button data-v="${s}">${s} site</button>`).join("");
+  setSeg("planSite", state.planSite);
+  document.querySelectorAll("#planSite button").forEach((b) => b.onclick = () => { state.planSite = b.dataset.v; setSeg("planSite", b.dataset.v); renderPlan(); });
+  renderPlan();
+}
+// Which routes into the site win, and which defensive spots win their duels, with 95% intervals.
+// A row is only called better or worse when its interval excludes the site average (or 50% for duels).
+function renderAngles(site) {
+  const A = state.angles?.sites?.[site];
+  if (!A) return "";
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const cell = (r) => `<td class="${r.verdict === "better" ? "strength" : r.verdict === "worse" ? "weakness" : ""}">${pct(r.rate)} <span class="muted">±${Math.round(r.ci * 100)}</span></td>`;
+  const word = (r) => (r.verdict === "same" ? `<span class="muted">no real difference</span>` : `<b class="${r.verdict === "better" ? "strength" : "weakness"}">${r.verdict}</b>`);
+  const who = state.angles.rank === "*" ? "all ranks" : `${state.angles.rank} lobbies`;
+  const routes = A.routes.map((r) => `<tr><td>${r.from}</td><td>${r.win.n}</td>${cell(r.win)}${cell(r.plant)}<td>${word(r.win)}</td></tr>`).join("");
+  const holds = A.holds.map((h) => `<tr><td>${h.callout}</td><td>${h.duel.n}</td>${cell(h.duel)}<td>${word(h.duel)}</td></tr>`).join("");
+  const anyRoute = A.routes.some((r) => r.win.verdict !== "same");
+  return `<h3>Which way into ${site} wins (${who})</h3>
+    <div style="font-size:13px">${A.rounds} attacks reached ${site}; attackers won ${pct(A.win)} and planted in ${pct(A.plant)}. Route is where the attacker stood for the first fight on the site.
+    ${anyRoute ? "" : "<b>No route is reliably better than another here</b>: the round is decided by how you take the site (utility, then trading within 3 s), not which door you use."}</div>
+    <table class="bench"><tr><th>Came through</th><th>Rounds</th><th>Round win</th><th>Plant</th><th>vs ${site} average</th></tr>${routes}</table>
+    <h3>Defending ${site}: which spots win their fights</h3>
+    <table class="bench"><tr><th>Defender at</th><th>Duels</th><th>Duels won</th><th>vs 50%</th></tr>${holds}</table>
+    <div class="muted" style="font-size:12px;margin-top:4px">± is the 95% range from sample size. Coloured only when the range clears the average; with this many rows, expect about 1 in 20 to be coloured by chance. These are associations in ranked play: a spot can look strong because good players choose it. Rank picker next to the map filters this.</div>`;
+}
+
+function renderPlan() {
+  const P = state.plan, el = $("#plan");
+  const S0 = P?.sites.find((s) => s.site === state.planSite);
+  if (!S0) { el.innerHTML = `<div class="muted">No ranked data for ${state.map} yet.</div>`; return; }
+  $("#planMeta").textContent = `your lobbies: ${P.your_rank || "unknown"}${P.next_rank ? ` · next rank: ${P.next_rank}` : ""}`;
+  const clock = (s) => fmtT(100 - s);
+  const pace = S0.pace.you || S0.pace.all, next = S0.pace.next;
+  const bar = (p) => {
+    const x = (s) => `${Math.min(100, (s / 60) * 100)}%`;
+    const mark = (s, label, color) => s == null ? "" : `<i style="position:absolute;left:${x(s)};top:-4px;width:3px;height:22px;background:${color}"></i><span style="position:absolute;left:${x(s)};top:20px;font-size:11px;white-space:nowrap;transform:translateX(-50%)">${label} ${Math.round(s)}s</span>`;
+    return `<div style="display:flex;gap:10px;align-items:center;margin:6px 0 24px"><span style="min-width:16ch">${p.rank} <span class="muted">(${p.rounds} rounds)</span></span>
+      <div style="position:relative;flex:1;height:14px;background:var(--line);border-radius:4px">${mark(p.first_fight, "first kill", "#e6e8ee")}${mark(p.entry, "site take", "#ff6b5e")}${mark(p.plant, "plant", "#ffe14d")}</div></div>`;
+  };
+  const take = pace.entry ?? pace.first_fight, plant = pace.plant;
+  const faster = next?.entry != null && pace.entry != null ? Math.round(pace.entry - next.entry) : null;
+  const cues = take == null ? "" : `<ol style="margin:4px 0 8px;padding-left:20px">
+      <li><b>0–${Math.max(0, Math.round(take - 8))}s (clock 1:40–${clock(take - 8)})</b>: walk the approach, don't take contact. The round's first kill comes at ~${Math.round(pace.first_fight)}s, usually a pick somewhere else; don't be it.</li>
+      <li><b>~${Math.round(take - 5)}s (clock ${clock(take - 5)})</b>: knife onto the site (lineup 1). It sticks where it lands, pops after ~1 s and suppresses everyone within 15 m for 8 s. Call how many it tagged; the whole team must be on site before those 8 s run out.</li>
+      <li><b>~${Math.round(take)}s (clock ${clock(take)})</b>: the site take. Right-click underhand flash (1 s fuse) as your entry swings, aimed at lineup 2's spot, then trade them within 3 s. Rounds where a first death is traded are won ~47% vs ~28% untraded.</li>
+      <li><b>after plant ~${Math.round(plant)}s (clock ${clock(plant)})</b>: play post-plant; molly where retakers come from (lineup 3).</li></ol>`;
+  const have = (l) => state.lineups.filter((x) => x.map === state.map && x.ability === l.ability && x.callout === l.to.callout);
+  const rows = S0.lineups.map((l, i) => {
+    const q = encodeURIComponent(`kayo ${l.ability} lineup ${state.map} ${l.from.callout} ${l.to.callout}`);
+    const saved = have(l);
+    return `<tr><td>${i + 1}</td><td><span class="tag" style="color:${COLORS[l.ability]};border-color:${COLORS[l.ability]}">${l.ability}</span> ${l.side}</td>
+      <td><b>${l.from.callout} → ${l.to.callout}</b><br><span class="muted">${l.when}: ${l.why}</span></td>
+      <td>${saved.length ? `<span class="strength">saved · drilled ${saved.reduce((s, x) => s + x.drills, 0)}×</span>` : `<span class="weakness">not learned</span>`}</td>
+      <td><a href="https://www.youtube.com/results?search_query=${q}" target="_blank" rel="noopener">find clip</a> · <a href="#" data-show="${i}">show</a> · <a href="#" data-save="${i}">save</a></td></tr>`;
+  }).join("");
+  el.innerHTML = `<div class="muted" style="font-size:12px">Seconds after barriers drop (the round clock starts at 1:40). From ranked rounds played on ${state.map} ${S0.site}.</div>
+    ${bar(pace)}${next ? bar(next) : ""}
+    ${faster != null && Math.abs(faster) >= 3 && Math.min(next.rounds, pace.rounds) >= 50 ? `<div style="font-size:13px">${next.rank} lobbies take ${S0.site} about <b>${Math.abs(faster)}s ${faster > 0 ? "sooner" : "later"}</b> than ${pace.rank}.</div>` : `<div class="muted" style="font-size:12px">No reliable pace difference between ranks here yet (needs 50+ rounds each and a 3 s+ gap).</div>`}
+    <h3>A KAY/O attack round on ${S0.site}</h3>${cues}
+    <h3>Starter lineups for ${state.map} ${S0.site}</h3>
+    <table class="bench"><tr><th>#</th><th>Ability</th><th>From → to</th><th>Status</th><th></th></tr>${rows}</table>
+    ${renderAngles(S0.site)}
+    <div class="muted" style="font-size:12px;margin-top:4px">Spots are callouts where ranked players actually stand at that moment. "Find clip" searches YouTube for that exact lineup; when you find one, "save" stores it with the clip link and it counts as learned. Drill each until you can do it without looking.</div>`;
+  el.querySelectorAll("[data-show]").forEach((a) => a.onclick = (e) => {
+    e.preventDefault();
+    const l = S0.lineups[+a.dataset.show];
+    state.focus = { map: state.map, at: { u: l.to.u, v: l.to.v }, other: { u: l.from.u, v: l.from.v } };
+    draw(); $("#stage").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  el.querySelectorAll("[data-save]").forEach((a) => a.onclick = (e) => {
+    e.preventDefault();
+    const l = S0.lineups[+a.dataset.save];
+    state.pick = { stand: { u: l.from.u, v: l.from.v }, target: { u: l.to.u, v: l.to.v } };
+    const f = $("#luForm");
+    f.title.value = `${state.map} ${S0.site}: ${l.from.callout} → ${l.to.callout}`;
+    f.ability.value = l.ability; f.side.value = l.side;
+    $("#dlgCallout").textContent = `${l.from.callout} → ${l.to.callout}`;
+    $("#dlg").showModal();
+  });
+}
+
+// ---------- site hits ----------
+async function loadHits() {
+  const q = new URLSearchParams({ map: state.map, rank: $("#metaRank").value, site: state.hitSite || "" });
+  state.hits = await api(`/api/meta/sitehits?${q}`);
+  state.hitSite = state.hits.site;
+  $("#hitSite").innerHTML = (state.hits.sites || []).map((s) => `<button data-v="${s}">${s} site</button>`).join("");
+  setSeg("hitSite", state.hitSite);
+  document.querySelectorAll("#hitSite button").forEach((b) => b.onclick = async () => { state.hitSite = b.dataset.v; await loadHits(); render(); });
+}
+function hitBinLabel(b) {
+  const s = state.hits?.bin || 10, a = b * s, z = (b + 1) * s;
+  return `${a}–${z}s after barriers drop (round clock ${fmtT(100 - a)}–${fmtT(100 - z)})`;
+}
+function drawHits() {
+  const H = state.hits; if (!H?.frames) return;
+  const b = +$("#hitBin").value;
+  const sides = [["defense", "77,140,255"], ["attack", "255,155,69"]];
+  const max = Math.max(1, ...sides.flatMap(([s]) => H.frames[s][b].map((p) => p[2])));
+  for (const [side, rgb] of sides) for (const [u, v, n] of H.frames[side][b]) {
+    const a = 0.12 + 0.7 * Math.sqrt(n / max);
+    const g = ctx.createRadialGradient(u * S, v * S, 0, u * S, v * S, 22);
+    g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = g; ctx.fillRect(u * S - 22, v * S - 22, 44, 44);
+  }
+  const mark = (p, i, color, shape) => {
+    const x = p.u * S, y = p.v * S;
+    ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.beginPath();
+    if (shape === "target") { ctx.arc(x, y, 16, 0, 7); ctx.moveTo(x - 22, y); ctx.lineTo(x + 22, y); ctx.moveTo(x, y - 22); ctx.lineTo(x, y + 22); }
+    else ctx.rect(x - 12, y - 12, 24, 24);
+    ctx.stroke(); ctx.fillStyle = color; ctx.font = "bold 14px system-ui"; ctx.textAlign = "center"; ctx.fillText(i + 1, x + 20, y - 14);
+  };
+  H.targets.forEach((p, i) => mark(p, i, "#ff6b5e", "target"));
+  H.stand.forEach((p, i) => mark(p, i, "#ffe14d", "stand"));
+  $("#hitClock").textContent = hitBinLabel(b);
+}
+function renderHitsPanel() {
+  const H = state.hits, el = $("#fightList");
+  if (!H?.sites?.length) { el.innerHTML = `<div class="muted">No ranked site-hit data for ${state.map} yet.</div>`; return; }
+  const pct = (x) => `${Math.round(x * 100)}%`, sec = (s) => (s == null ? "?" : `${Math.round(s)}s`);
+  const clip = (c) => `https://www.youtube.com/results?search_query=${encodeURIComponent(`kayo lineup ${state.map} ${c}`)}`;
+  const saved = (c) => state.lineups.filter((l) => l.map === state.map && l.callout === c).length;
+  const list = (rows, kind) => rows.map((r, i) => `<tr><td>${i + 1}</td><td>${r.callout}</td><td>${pct(r.share)}</td><td>${kind === "target" ? `<a href="${clip(r.callout)}" target="_blank" rel="noopener">lineup clips</a> · <a href="#" data-target="${i}">+ save lineup</a>${saved(r.callout) ? ` · <span class="strength">${saved(r.callout)} saved</span>` : ""}` : ""}</td></tr>`).join("");
+  el.innerHTML = `<div style="font-size:13px;margin:6px 0">${H.rounds} ranked rounds played on <b>${state.map} ${H.site}</b>${H.rank !== "*" ? ` in ${H.rank} lobbies` : ""}. The first kill on ${H.site} itself (the site take) comes around <b>${sec(H.entry ?? H.first_fight)}</b> and the plant around <b>${sec(H.plant)}</b> after barriers drop. The round's first kill anywhere comes earlier, around ${sec(H.first_fight)}. Orange = attackers, blue = defenders; scrub or press Play to watch the hit develop.</div>
+    <table class="bench"><tr><th colspan="4" style="color:#ff6b5e">⊕ Utility targets: where defenders stand on ${H.site} when the site take starts. Your knife, flash and molly need to reach these.</th></tr>${list(H.targets, "target")}
+    <tr><th colspan="4" style="color:#ffe14d">□ Throw from: where attackers stage just before that fight. Learn lineups from these spots.</th></tr>${list(H.stand, "stand")}
+    <tr><th colspan="4" style="color:#4d8cff">Retakers come from (after the plant): your post-plant molly and flash go here.</th></tr>${list(H.retake_from, "retake")}</table>`;
+  el.querySelectorAll("[data-target]").forEach((a) => a.onclick = (e) => {
+    e.preventDefault();
+    const t = H.targets[+a.dataset.target], s = H.stand[0];
+    state.pick = { stand: { u: s.u, v: s.v }, target: { u: t.u, v: t.v } };
+    $("#dlgCallout").textContent = `${s.callout} → ${t.callout}`;
+    $("#luForm").title.value = `${state.map} ${H.site}: ${s.callout} → ${t.callout}`;
+    $("#luForm").side.value = "attack";
+    $("#dlg").showModal();
+  });
+}
+let hitTimer = null;
+$("#hitBin").oninput = draw;
+document.querySelectorAll("#simMode button").forEach((b) => b.onclick = () => { state.sim.mode = b.dataset.v; state.sim.best = null; setSeg("simMode", b.dataset.v); render(); });
+setSeg("simMode", "knife");
+$("#simBest").onclick = () => { $("#simBest").disabled = true; setTimeout(() => { findBest(); $("#simBest").disabled = false; }, 10); };
+$("#hitPlay").onclick = () => {
+  if (hitTimer) { clearInterval(hitTimer); hitTimer = null; $("#hitPlay").textContent = "Play"; return; }
+  $("#hitPlay").textContent = "Pause";
+  hitTimer = setInterval(() => { const s = $("#hitBin"); s.value = (+s.value + 1) % 10; draw(); }, 1200);
+};
+
+// ---------- round replayer ----------
+const fmtT = (s) => `${s < 0 ? "-" : ""}${Math.floor(Math.abs(s) / 60)}:${String(Math.floor(Math.abs(s) % 60)).padStart(2, "0")}`;
+function sampleAt(rows, t) {
+  // rows: [t, u, v, angle] sorted by t; linear interpolation of position, nearest angle.
+  if (!rows?.length || t < rows[0][0]) return null;
+  let lo = 0, hi = rows.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (rows[mid][0] <= t) lo = mid; else hi = mid - 1; }
+  const a = rows[lo], b = rows[lo + 1];
+  if (!b || b[0] - a[0] > 1) return { u: a[1], v: a[2], ang: a[3] };
+  const f = (t - a[0]) / (b[0] - a[0]);
+  return { u: a[1] + (b[1] - a[1]) * f, v: a[2] + (b[2] - a[2]) * f, ang: a[3] };
+}
+function playerLabel(p, info) { return `${info.me ? "You" : info.name.split("#")[0]} (${info.agent})`; }
+function drawReplay() {
+  const R = state.rp.data, t = state.rp.t;
+  const myTeam = Object.values(R.players).find((p) => p.me)?.team;
+  const color = (p) => (R.players[p]?.team === myTeam ? "#5ad1c9" : "#ff6b5e");
+  const deadAt = {};
+  for (const k of R.kills) deadAt[k.victim] ??= k.t;
+  for (const s of R.spike) if (s.t <= t) {
+    ctx.fillStyle = s.kind === "plant" ? "#ff3b3b" : "#7dff8a"; ctx.fillRect(s.at[0] * S - 9, s.at[1] * S - 9, 18, 18);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 13px system-ui"; ctx.textAlign = "center"; ctx.fillText(s.kind === "plant" ? "SPIKE" : "DEFUSED", s.at[0] * S, s.at[1] * S - 14);
+  }
+  for (const k of R.kills) if (k.t <= t) {
+    const recent = t - k.t < 2.5;
+    ctx.strokeStyle = recent ? "#ffe14d" : "rgba(255,255,255,.35)"; ctx.lineWidth = recent ? 3 : 2;
+    const x = k.at[0] * S, y = k.at[1] * S;
+    ctx.beginPath(); ctx.moveTo(x - 7, y - 7); ctx.lineTo(x + 7, y + 7); ctx.moveTo(x + 7, y - 7); ctx.lineTo(x - 7, y + 7); ctx.stroke();
+    if (recent && k.from) { ctx.beginPath(); ctx.moveTo(k.from[0] * S, k.from[1] * S); ctx.lineTo(x, y); ctx.stroke(); }
+  }
+  for (const f of R.flashes) if (t >= f.t && t - f.t < 0.8) {
+    const g = ctx.createRadialGradient(f.at[0] * S, f.at[1] * S, 0, f.at[0] * S, f.at[1] * S, 40);
+    g.addColorStop(0, "rgba(255,255,255,.95)"); g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.at[0] * S, f.at[1] * S, 40, 0, 7); ctx.fill();
+  }
+  for (const [p, rows] of Object.entries(R.tracks)) {
+    if (deadAt[p] != null && t > deadAt[p]) continue;
+    const info = R.players[p]; if (!info) continue;
+    // trail: the last 3 seconds
+    ctx.strokeStyle = color(p) + "66"; ctx.lineWidth = 2; ctx.beginPath();
+    let started = false;
+    for (let s = Math.max(R.start, t - 3); s <= t; s += 0.2) { const q = sampleAt(rows, s); if (!q) continue; started ? ctx.lineTo(q.u * S, q.v * S) : ctx.moveTo(q.u * S, q.v * S); started = true; }
+    ctx.stroke();
+    const q = sampleAt(rows, t); if (!q) continue;
+    const x = q.u * S, y = q.v * S;
+    ctx.fillStyle = color(p) + "33"; ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, 60, q.ang - 0.45, q.ang + 0.45); ctx.closePath(); ctx.fill();  // view cone
+    const blind = R.flashes.some((f) => f.hits.some((h) => h.puuid === p && t >= f.t && t <= f.t + 0.3 + h.seconds));
+    if (blind) { ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.fill(); }
+    dot({ u: q.u, v: q.v }, 9, color(p));
+    if (info.me) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 13, 0, 7); ctx.stroke(); }
+    ctx.fillStyle = "#fff"; ctx.font = "bold 13px system-ui"; ctx.textAlign = "center";
+    ctx.fillText(info.me ? "YOU" : info.agent, x, y - 15);
+  }
+  ctx.strokeStyle = "#ffe14d"; ctx.lineWidth = 2;
+  for (const [st, p, u, v, ang] of R.shots) if (st <= t && t - st < 0.12) {
+    ctx.beginPath(); ctx.moveTo(u * S, v * S); ctx.lineTo(u * S + Math.cos(ang) * 90, v * S + Math.sin(ang) * 90); ctx.stroke();
+  }
+  const side = R.attackers ? (R.attackers === myTeam ? "you attack" : "you defend") : "";
+  ctx.fillStyle = "#000b"; ctx.fillRect(12, 12, 330, 34);
+  ctx.fillStyle = "#fff"; ctx.font = "bold 18px system-ui"; ctx.textAlign = "left";
+  ctx.fillText(`Round ${R.round + 1} · ${side} · ${t < 0 ? "buy phase" : fmtT(t) + " in"}`, 22, 36);
+  $("#rpClock").textContent = `${fmtT(t)} / ${fmtT(R.end)}`;
+  $("#rpSeek").value = t;
+  $("#stats").textContent = `${R.map} replay · round ${R.round + 1} · ${R.winner === myTeam ? "won" : "lost"}`;
+}
+function renderFeed() {
+  const R = state.rp.data, el = $("#rpFeed");
+  const name = (p) => (R.players[p] ? playerLabel(p, R.players[p]) : "?");
+  const myTeam = Object.values(R.players).find((p) => p.me)?.team;
+  const rows = [
+    ...R.kills.map((k) => ({ t: k.t, html: `<b style="color:${R.players[k.killer]?.team === myTeam ? "#5ad1c9" : "#ff6b5e"}">${name(k.killer)}</b> killed ${name(k.victim)} · ${k.weapon || "?"}${k.distance_m != null ? ` · ${k.distance_m} m` : ""} · ${k.callout}` })),
+    ...R.flashes.filter((f) => R.players[f.puuid]?.me).map((f) => ({ t: f.t, html: `Your flash blinded ${f.hits.length ? f.hits.map((h) => `${name(h.puuid)} ${h.seconds}s${R.players[h.puuid]?.team === myTeam ? " (TEAMMATE)" : ""}`).join(", ") : "nobody"}` })),
+    ...R.spike.map((s) => ({ t: s.t, html: `Spike ${s.kind === "plant" ? "planted on " + (s.site || "?") : "defused"}` })),
+  ].sort((a, b) => a.t - b.t);
+  el.innerHTML = rows.map((r) => `<button class="ev" data-t="${r.t}"><b>${fmtT(r.t)}</b> <span>${r.html}</span></button>`).join("") || `<div class="muted">No events.</div>`;
+  el.querySelectorAll("button").forEach((b) => b.onclick = () => { state.rp.t = Math.max(R.start, +b.dataset.t - 4); state.rp.playing = false; $("#rpPlay").textContent = "Play"; draw(); });
+}
+async function loadRound(matchId, n) {
+  const R = await api(`/api/replays/${matchId}/rounds/${n}`);
+  if (R.map !== state.map && state.maps[R.map]) { $("#map").value = R.map; await loadMap(R.map, true); }
+  const myTeam = Object.values(R.players).find((p) => p.me)?.team;
+  $("#rpRound").innerHTML = R.rounds.map((r) => `<option value="${r.n}">Round ${r.n + 1} · ${r.winner === myTeam ? "won" : "lost"}</option>`).join("");
+  $("#rpRound").value = n;
+  state.rp = { data: R, t: R.start, playing: false };
+  $("#rpSeek").min = R.start; $("#rpSeek").max = R.end;
+  $("#rpPlay").textContent = "Play"; $("#rpClose").hidden = false;
+  renderFeed(); renderFightList(); draw();
+}
+let lastFrame = 0;
+function frame(now) {
+  if (state.rp?.playing) {
+    state.rp.t = Math.min(state.rp.data.end, state.rp.t + ((now - lastFrame) / 1000) * +$("#rpSpeed").value);
+    if (state.rp.t >= state.rp.data.end) { state.rp.playing = false; $("#rpPlay").textContent = "Play"; }
+    draw();
+  }
+  lastFrame = now;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+$("#rpMatch").onchange = () => loadRound($("#rpMatch").value, 0);
+$("#rpRound").onchange = () => loadRound($("#rpMatch").value, +$("#rpRound").value);
+$("#rp3d").onclick = (e) => { e.preventDefault(); location.href = `/watch3d?replay=${$("#rpMatch").value}`; };
+$("#rpPlay").onclick = () => {
+  if (!state.rp) { if ($("#rpMatch").value) loadRound($("#rpMatch").value, +$("#rpRound").value || 0).then(() => $("#rpPlay").click()); return; }
+  if (state.rp.t >= state.rp.data.end) state.rp.t = state.rp.data.start;
+  state.rp.playing = !state.rp.playing; $("#rpPlay").textContent = state.rp.playing ? "Pause" : "Play";
+};
+$("#rpSeek").oninput = () => { if (state.rp) { state.rp.t = +$("#rpSeek").value; draw(); } };
+$("#rpNext").onclick = () => {
+  if (!state.rp) return;
+  const next = state.rp.data.kills.find((k) => k.t > state.rp.t + 4.5);
+  state.rp.t = next ? next.t - 4 : state.rp.data.end; draw();
+};
+$("#rpClose").onclick = () => { state.rp = null; $("#rpClose").hidden = true; $("#rpFeed").innerHTML = ""; render(); };
+
+function draw() {
+  ctx.clearRect(0, 0, S, S);
+  if (state.img?.complete) { ctx.globalAlpha = 0.85; ctx.drawImage(state.img, 0, 0, S, S); ctx.globalAlpha = 1; }
+  if ($("#areas").checked && state.maps[state.map]) ctx.drawImage(areaLayer(), 0, 0);
+  if (state.rp) { drawCallouts(); drawReplay(); return; }
+  if (state.layer === "sim") {
+    drawCallouts(); if (state.coverage) drawSim();
+    $("#stats").textContent = `Utility simulator: ${SIM[state.sim.mode].label} on ${state.map} ${state.sim.site || ""}.`;
+    return;
+  }
+  if (state.layer === "hits") {
+    drawCallouts(); drawHits();
+    $("#stats").textContent = `How ranked teams play ${state.map} ${state.hits?.site || ""} site, 10 seconds at a time.`;
+    return;
+  }
+  if (state.layer === "fights") {
+    drawFights(); drawCallouts();
+    $("#stats").textContent = `Most common fights on ${state.map}${$("#metaRank").value ? " in " + $("#metaRank").value + " lobbies" : " across ranks"}.`;
+    return;
+  }
+  const pts = points();
+  // Heat: accumulate alpha, then map density to a color ramp.
+  const heat = document.createElement("canvas"); heat.width = heat.height = S;
+  const h = heat.getContext("2d"), r = 34;
+  for (const p of pts) {
+    const g = h.createRadialGradient(p.at.u * S, p.at.v * S, 0, p.at.u * S, p.at.v * S, r);
+    g.addColorStop(0, "rgba(0,0,0,0.35)"); g.addColorStop(1, "rgba(0,0,0,0)");
+    h.fillStyle = g; h.fillRect(p.at.u * S - r, p.at.v * S - r, 2 * r, 2 * r);
+  }
+  const img = h.getImageData(0, 0, S, S), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3] / 255;
+    if (!a) continue;
+    d[i] = 255; d[i + 1] = Math.round(220 * (1 - a)); d[i + 2] = Math.round(60 * (1 - a)); d[i + 3] = Math.min(230, 60 + a * 255);
+  }
+  h.putImageData(img, 0, 0);
+  ctx.drawImage(heat, 0, 0);
+  if ($("#showLines").checked) {
+    ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,0.35)";
+    for (const p of pts) if (p.from) { ctx.beginPath(); ctx.moveTo(p.from.u * S, p.from.v * S); ctx.lineTo(p.at.u * S, p.at.v * S); ctx.stroke(); }
+  }
+  for (const p of pts) dot(p.at, 4, state.layer === "kills" ? "#5ad1c9" : "#ff6b5e");
+  if (state.callout) {
+    const c = state.maps[state.map].callouts.find((c) => c.name === state.callout);
+    if (c) { ctx.strokeStyle = "#5ad1c9"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(c.u * S, c.v * S, 46, 0, 7); ctx.stroke(); }
+  }
+  for (const lu of mapLineups()) arrow(lu.stand, lu.target, COLORS[lu.ability]);
+  if (state.focus?.map === state.map) {
+    const { at, other } = state.focus;
+    if (at && other) { ctx.strokeStyle = "#ffe14d"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(other.u * S, other.v * S); ctx.lineTo(at.u * S, at.v * S); ctx.stroke(); }
+    if (other) dot(other, 10, "#ff6b5e");
+    if (at) { dot(at, 10, "#ffe14d"); ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(at.u * S, at.v * S, 10, 0, 7); ctx.stroke(); }
+  }
+  if (state.pick?.stand) dot(state.pick.stand, 7, "#5ad1c9");
+  drawCallouts();
+  const meta = state.source === "meta";
+  const ev = (meta ? metaEvents() : state.events).filter((e) => !$("#kayoOnly").checked || e.agent === "KAY/O");
+  const who = meta ? `${$("#metaRank").value || "All-rank"} KAY/O players on ${state.map} (ranked)` : `${new Set(ev.map((e) => e.match_id)).size} of your matches on ${state.map}`;
+  $("#stats").textContent = `${who} · ${ev.filter((e) => e.kind === "death").length} deaths · ${ev.filter((e) => e.kind === "kill").length} kills · ${pts.length} points shown`;
+}
+function dot(p, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(p.u * S, p.v * S, r, 0, 7); ctx.fill(); }
+function arrow(a, b, color) {
+  const ax = a.u * S, ay = a.v * S, bx = b.u * S, by = b.v * S, t = Math.atan2(by - ay, bx - ax);
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 3; ctx.setLineDash([8, 6]);
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - 14 * Math.cos(t - 0.4), by - 14 * Math.sin(t - 0.4)); ctx.lineTo(bx - 14 * Math.cos(t + 0.4), by - 14 * Math.sin(t + 0.4)); ctx.fill();
+  dot(a, 5, color);
+}
+
+function mapLineups() {
+  return state.lineups.filter((l) => l.map === state.map && (!state.side || l.side === state.side));
+}
+
+function renderHotspots() {
+  const counts = new Map();
+  for (const p of points()) { const c = nearestCallout(p.at).name; counts.set(c, (counts.get(c) || 0) + 1); }
+  const rows = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const el = $("#hotspots");
+  if (!rows.length) { el.innerHTML = `<div class="muted">No match data for this map yet; sync your matches above.</div>`; return; }
+  el.innerHTML = "";
+  for (const [name, n] of rows) {
+    const covered = mapLineups().filter((l) => l.callout === name).length;
+    const q = encodeURIComponent(`kayo lineup ${state.map} ${name}`);
+    const row = document.createElement("div");
+    row.className = "row" + (state.callout === name ? " sel" : "");
+    row.innerHTML = `<span class="count">${n}</span><span style="flex:1;cursor:pointer">${name}</span>
+      <span class="tag ${covered ? "ok" : "gap"}">${covered ? covered + " lineup" + (covered > 1 ? "s" : "") : "no lineup"}</span>
+      <a href="https://www.youtube.com/results?search_query=${q}" target="_blank" rel="noopener">clips</a>`;
+    row.querySelector("span[style]").onclick = () => selectCallout(name);
+    el.appendChild(row);
+  }
+}
+
+function youtubeEmbed(url) {
+  try {
+    const u = new URL(url);
+    let id = null;
+    if (u.hostname.includes("youtu.be")) id = u.pathname.slice(1);
+    else if (u.pathname.startsWith("/shorts/")) id = u.pathname.split("/")[2];
+    else id = u.searchParams.get("v");
+    if (!id) return null;
+    const t = u.searchParams.get("t") || "0";
+    const m = t.match(/(?:(\d+)m)?(?:(\d+)s?)?/);
+    const start = (+(m?.[1] || 0)) * 60 + (+(m?.[2] || 0));
+    return `https://www.youtube.com/embed/${encodeURIComponent(id)}?start=${start}`;
+  } catch { return null; }
+}
+
+// Shrink a screenshot or phone photo to at most 1280 px JPEG before upload (phones send 5+ MB).
+async function uploadImage(id, slot, file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+  const res = await fetch(`/api/lineups/${id}/image/${slot}`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob });
+  if (!res.ok) throw new Error((await res.json()).error);
+}
+const DRILL_DAYS = [1, 3, 7, 14, 30];
+function dueText(l) {
+  if (l.learned && !l.is_due) return `<span class="strength">learned ✓</span> · next check ${l.due}`;
+  return l.is_due ? `<b class="weakness">due today</b>` : `next drill ${l.due}`;
+}
+function lineupCard(l) {
+  const div = document.createElement("div");
+  div.className = "lu";
+  const embed = l.video && youtubeEmbed(l.video);
+  const img = (slot) => l.images?.[slot] ? `<img src="/api/lineups/${l.id}/image/${slot}?v=${encodeURIComponent(l.images[slot])}" alt="${slot}" style="width:100%;border-radius:6px">` : `<div class="muted" style="font-size:12px;border:1px dashed var(--line);border-radius:6px;padding:14px 6px;text-align:center">no ${slot} shot</div>`;
+  div.innerHTML = `<div class="top"><strong></strong><span class="tag" style="color:${COLORS[l.ability]};border-color:${COLORS[l.ability]}">${l.ability}</span></div>
+    <div class="muted" style="font-size:12px">${l.map} · ${l.side} · ${l.callout} · drilled ${l.drills}× · ${dueText(l)}</div>
+    <div class="notes" style="white-space:pre-wrap;font-size:13px"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+      <label style="cursor:pointer"><div class="muted" style="font-size:11px">Where you stand</div>${img("stand")}<input type="file" accept="image/*" data-slot="stand" hidden></label>
+      <label style="cursor:pointer"><div class="muted" style="font-size:11px">Where you aim</div>${img("aim")}<input type="file" accept="image/*" data-slot="aim" hidden></label>
+    </div>
+    <div class="actions"><button data-a="clean" class="primary">Landed first try</button><button data-a="miss">Missed</button>${embed ? `<button data-a="clip">Clip</button>` : l.video ? `<a target="_blank" rel="noopener">Open video</a>` : ""}<button data-a="del">Delete</button></div>`;
+  div.querySelector("strong").textContent = l.title;
+  div.querySelector(".notes").textContent = l.notes;
+  const link = div.querySelector("a"); if (link) link.href = l.video;
+  const drill = (result) => async () => { await api(`/api/lineups/${l.id}/drill`, { method: "POST", body: JSON.stringify({ result }) }); await loadLineups(); };
+  div.querySelector('[data-a="clean"]').onclick = drill("clean");
+  div.querySelector('[data-a="miss"]').onclick = drill("miss");
+  div.querySelectorAll("input[type=file]").forEach((inp) => inp.onchange = async () => {
+    if (!inp.files[0]) return;
+    try { await uploadImage(l.id, inp.dataset.slot, inp.files[0]); await loadLineups(); } catch (e) { alert(e.message); }
+  });
+  div.querySelector('[data-a="del"]').onclick = async () => { if (confirm(`Delete "${l.title}"?`)) { await api(`/api/lineups/${l.id}`, { method: "DELETE" }); await loadLineups(); } };
+  const clip = div.querySelector('[data-a="clip"]');
+  if (clip) clip.onclick = () => {
+    const f = div.querySelector("iframe");
+    if (f) f.remove(); else { const i = document.createElement("iframe"); i.src = embed; i.allow = "encrypted-media; picture-in-picture"; i.allowFullscreen = true; div.appendChild(i); }
+  };
+  return div;
+}
+function renderDue() {
+  const due = state.lineups.filter((l) => l.is_due).sort((a, b) => a.map.localeCompare(b.map) || a.step - b.step);
+  const learned = state.lineups.filter((l) => l.learned).length;
+  $("#dueTitle").textContent = `Practice today (${due.length})`;
+  const el = $("#due");
+  el.innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:6px">${learned} of ${state.lineups.length} saved lineups learned. In a custom game with infinite abilities, throw each one; press "Landed first try" only if it did. Each clean drill pushes the next one out (${DRILL_DAYS.join(", ")} days); a miss brings it back tomorrow. Learned = 4 clean drills in a row, spaced 1, 3 and 7 days.</div>`;
+  if (!due.length) { el.innerHTML += `<div class="muted">Nothing due. Save more from Game plan, or check back tomorrow.</div>`; return; }
+  for (const l of due.slice(0, 6)) el.appendChild(lineupCard(l));
+}
+
+function renderLineups() {
+  renderDue();
+  let list = mapLineups();
+  if (state.callout) list = list.filter((l) => l.callout === state.callout);
+  list.sort((a, b) => (b.is_due - a.is_due) || a.step - b.step);
+  $("#luTitle").textContent = state.callout ? `Lineups · ${state.callout}` : `Lineups on ${state.map}`;
+  const el = $("#lineups");
+  el.innerHTML = list.length ? "" : `<div class="muted">None yet. Save one from Game plan, or hit “+ Lineup”, click where you stand, then where it lands.</div>`;
+  for (const l of list) el.appendChild(lineupCard(l));
+}
+function render() { draw(); renderHotspots(); renderLineups(); renderPlaybook(); renderFightList(); if (state.plan) renderPlan(); }
+async function loadFights() {
+  state.fights = await api(`/api/meta/fights?map=${encodeURIComponent(state.map)}&rank=${encodeURIComponent($("#metaRank").value)}`);
+  await loadHits();
+}
+
+// Kills and deaths by callout of the player's own position, for one source.
+function byCallout(events) {
+  const out = new Map();
+  for (const e of events) {
+    if (!e.me || (state.side && e.side !== state.side)) continue;
+    const name = nearestCallout(e.me).name;
+    const c = out.get(name) || { kills: 0, deaths: 0 };
+    c[e.kind === "kill" ? "kills" : "deaths"]++;
+    out.set(name, c);
+  }
+  return out;
+}
+function renderPlaybook() {
+  const el = $("#playbook");
+  const mine = state.events.filter((e) => e.agent === "KAY/O");
+  const who = `${$("#metaRank").value || "All-rank"} KAY/O`;
+  const them = byCallout(metaEvents()), you = byCallout(mine.length ? mine : state.events);
+  const total = (m) => [...m.values()].reduce((s, c) => s + c.kills + c.deaths, 0);
+  const tt = total(them), ty = total(you);
+  if (tt < 50) { el.innerHTML = `<div class="muted">Not enough ${who} data on ${state.map} yet.</div>`; return; }
+  const names = [...new Set([...them.keys(), ...you.keys()])]
+    .map((n) => ({ n, a: them.get(n) || { kills: 0, deaths: 0 }, b: you.get(n) || { kills: 0, deaths: 0 } }))
+    .map((r) => ({ ...r, sa: (r.a.kills + r.a.deaths) / tt, sb: ty ? (r.b.kills + r.b.deaths) / ty : 0 }))
+    .sort((x, y) => Math.max(y.sa, y.sb) - Math.max(x.sa, x.sb)).slice(0, 10);
+  const kd = (c) => (c.kills + c.deaths ? (c.kills / Math.max(1, c.deaths)).toFixed(1) : "–");
+  const pc = (x) => `${Math.round(x * 100)}%`;
+  el.innerHTML = `<table class="bench"><tr><th>Callout${state.side ? " (" + state.side + ")" : ""}</th><th>${who}</th><th>You</th><th>Their K/D there</th><th>Your K/D there</th></tr>${names.map((r) => {
+    const gap = r.sb - r.sa;
+    const cls = Math.abs(gap) >= 0.05 ? (gap > 0 ? "weakness" : "strength") : "";
+    return `<tr><td>${r.n}</td><td>${pc(r.sa)}</td><td class="${cls}">${ty ? pc(r.sb) : "–"}</td><td>${kd(r.a)}</td><td>${kd(r.b)}</td></tr>`;
+  }).join("")}</table><div class="muted" style="font-size:12px;margin-top:4px">Red: you fight there 5+ points more than they do. Teal: they use it 5+ points more than you. ${tt} ${who} kills and deaths vs your ${ty}.</div>`;
+}
+
+const fmtVal = (row, x) => (row.per_round ? x.toFixed(2) : `${Math.round(x * 100)}%`);
+const TIMING = { first_fight_attack: "Your first fight, attack", first_fight_defense: "Your first fight, defense" };
+function renderBench(b) {
+  const el = $("#bench");
+  if (!b) { el.innerHTML = `<div class="muted" style="font-size:12px">No ranked baseline for that rank yet (run meta_ingest.py, then meta.py on the server).</div>`; return; }
+  const vs = $("#vs"), picked = vs.value;
+  vs.innerHTML = `<option value="">next rank up</option>` + [...b.ranks, "*"].map((r) => `<option value="${r}">${r === "*" ? "all ranks" : r}${r === b.your_rank ? " (your lobbies)" : ""}</option>`).join("");
+  vs.value = picked;
+  const rows = b.rows.map((r) => {
+    const lo = Math.min(r.p25, r.you, r.median) * 0.8, hi = Math.max(r.p75, r.you, r.median) * 1.2 || 1;
+    const x = (v) => `${Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100))}%`;
+    const verdict = r.verdict === "weakness" ? "Fix" : r.verdict === "strength" ? "Strength" : r.verdict ? "Typical" : "Small sample";
+    return `<tr><td>${r.label}${r.lobby_relative ? ' <span class="muted" title="Same at every rank by construction: this compares you with your own lobby">◦</span>' : ""}</td><td class="${r.verdict || ""}">${fmtVal(r, r.you)} <span class="muted">(${r.sample})</span></td>
+      <td>${fmtVal(r, r.median)} <span class="muted">${fmtVal(r, r.p25)}–${fmtVal(r, r.p75)}</span></td>
+      <td><div class="bar"><i style="left:${x(r.p25)};width:calc(${x(r.p75)} - ${x(r.p25)});background:#5ad1c955;height:8px;top:0"></i><i style="left:${x(r.you)};background:${r.verdict === "weakness" ? "#ff6b5e" : "#e6e8ee"}"></i></div></td>
+      <td class="${r.verdict || ""}">${verdict} · better than ${Math.round(r.better_than * 100)}%</td></tr>`;
+  }).join("");
+  const sec = (s) => `${Math.round(s)}s`;
+  const timing = b.timing.map((t) => `<tr><td>${TIMING[t.key] || "Your team plants " + t.key.replace("plant_", "") }</td><td>${t.you != null ? sec(t.you) + ` <span class="muted">(${t.your_n})</span>` : "–"}</td><td>${sec(t.median)} <span class="muted">${sec(t.p25)}–${sec(t.p75)}</span></td><td colspan="2" class="muted">${b.timing_group} · ${t.n} samples · seconds after barriers drop</td></tr>`).join("");
+  el.innerHTML = `<h3>You vs ${b.group}</h3><div class="muted" style="font-size:12px">Your lobbies are ${b.your_rank || "unranked"}. ${b.players} players from ${b.corpus_matches} ranked matches, built ${b.built_at}. Middle band is their 25th–75th percentile.</div>
+    <table class="bench"><tr><th>Habit</th><th>You</th><th>Them (median, middle half)</th><th></th><th></th></tr>${rows}${timing}</table>`;
+}
+
+async function loadTrend() {
+  const t = await api("/api/trend"), el = $("#trend");
+  if (!t.weeks.length) { el.innerHTML = `<div class="muted">No matches yet.</div>`; return; }
+  const weeks = t.weeks.slice(-8);
+  const head = `<tr><th></th>${weeks.map((w) => `<th>${w.week}<br><span class="muted">${w.matches} matches · ${w.lobby_rank || "?"}</span></th>`).join("")}</tr>`;
+  const rows = t.rows.map((m) => `<tr><td>${m.lobby_relative ? `<span class="muted">${m.label} ◦</span>` : m.label}</td>${weeks.map((w) => {
+    const v = m.values[w.week], n = m.samples[w.week];
+    if (v == null) return "<td>–</td>";
+    const thin = n < m.min_den / 2;
+    return `<td class="${thin ? "muted" : ""}" title="${n} samples">${m.per_round ? v.toFixed(2) : Math.round(v * 100) + "%"}</td>`;
+  }).join("")}</tr>`).join("");
+  el.innerHTML = `<table class="bench">${head}${rows}</table>`;
+}
+
+function renderLadder(l) {
+  const mine = l.your_rank;
+  $("#ladderMeta").textContent = `${l.scope === "*" ? "all maps" : l.scope} · matches by lobby rank: ${Object.entries(l.matches_by_rank).map(([r, n]) => `${r} ${n}`).join(", ")} · built ${l.built_at || "never"}`;
+  $("#climbTitle").textContent = l.target && mine ? `What changes from ${mine} to ${l.target}` : "What changes at the next rank";
+  $("#climb").innerHTML = l.climb.length ? l.climb.map((c) => `<li>${c.text}</li>`).join("") : `<li class="muted">${mine ? `Need data for ${mine} and the rank above it; the ladder crawl is filling it in.` : "Sync your matches so your lobby rank is known."}</li>`;
+  if (!l.ranks.length) { $("#ladder").innerHTML = `<div class="muted">No ranked data yet.</div>`; return; }
+  const td = (r, v) => `<td${r === mine ? ' class="mine"' : ""}>${v}</td>`;
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const row = (label, f) => `<tr><td>${label}</td>${l.ranks.map((r) => td(r, f(r) ?? "–")).join("")}</tr>`;
+  const head = `<tr><th></th>${l.ranks.map((r) => `<th${r === mine ? ' class="mine"' : ""}>${r}${r === mine ? " (you)" : ""}<br><span class="muted">${l.players_by_rank[r]} players</span></th>`).join("")}</tr>`;
+  const habits = [...l.rows].sort((a, b) => a.lobby_relative - b.lobby_relative)
+    .map((m) => row(m.lobby_relative ? `<span class="muted">${m.label} ◦</span>` : m.label, (r) => (m.values[r] == null ? null : m.per_round ? m.values[r].toFixed(2) : pct(m.values[r])))).join("");
+  const timing = l.timing.map((t) => row(`${t.label} (s)`, (r) => (t.values[r] == null ? null : Math.round(t.values[r])))).join("");
+  const fb = row("Rounds won after getting the first kill", (r) => (l.first_blood_win[r] == null ? null : pct(l.first_blood_win[r])));
+  const sites = row("Where attackers plant", (r) => l.site_split[r] && Object.entries(l.site_split[r]).map(([s, x]) => `${s} ${pct(x)}`).join(" · "));
+  const agents = row("Most picked agents", (r) => l.agents[r] && Object.entries(l.agents[r]).slice(0, 5).map(([a, x]) => `${a} ${pct(x * 5)}`).join("<br>"));
+  $("#ladder").innerHTML = `<table class="bench" style="margin-top:8px">${head}${habits}${timing}${fb}${sites}${agents}</table>
+    <div class="muted" style="font-size:12px;margin-top:4px">◦ Lobby-relative: every kill is someone's death and both teams share a rank, so these sit at the same value at every rank by construction. They show how you do against your own lobby, not what higher ranks do differently. Agent % is the share of teams that pick them. Timings are seconds after barriers drop.</div>`;
+  const sel = $("#metaRank"), keep = sel.value;
+  sel.innerHTML = `<option value="">All ranks</option>` + l.ranks.map((r) => `<option value="${r}">${r}${r === mine ? " (you)" : ""}</option>`).join("");
+  sel.value = l.ranks.includes(keep) ? keep : "";
+}
+
+function evButton(e, label) {
+  const b = document.createElement("button");
+  b.className = "ev";
+  b.innerHTML = `<b></b> <span></span>`;
+  b.querySelector("b").textContent = `${e.map} · R${e.round} ${e.time} · ${e.agent} · ${(e.started_at || "").slice(0, 10)}`;
+  b.querySelector("span").textContent = label;
+  b.onclick = async () => {
+    document.querySelectorAll(".ev.on").forEach((x) => x.classList.remove("on"));
+    b.classList.add("on");
+    state.focus = e;
+    if (e.map !== state.map && state.maps[e.map]) { $("#map").value = e.map; await loadMap(e.map, true); }
+    draw();
+    $("#stage").scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  return b;
+}
+
+let replayPoll = null;
+async function loadReplays() {
+  const r = await api("/api/replays");
+  const busy = r.status !== "idle";
+  $("#replayStatus").textContent = !r.parser_ready ? "Replay parser not installed on the server." : busy ? `Working: ${r.status}` : `${r.imported} imported`;
+  $("#importReplays").disabled = busy || !r.parser_ready || !r.files.some((f) => !f.imported);
+  const el = $("#replays");
+  el.innerHTML = r.files.length ? "" : `<div class="muted">No replay files found on the PC.</div>`;
+  for (const f of r.files) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<span style="flex:1"></span><span class="tag"></span>`;
+    row.querySelector("span").textContent = `${f.map || "?"} · ${f.modified} · ${f.size_mb} MB`;
+    const tag = row.querySelector(".tag");
+    tag.textContent = f.imported ? "imported" : f.error ? "failed" : "new";
+    tag.className = "tag " + (f.imported ? "ok" : f.error ? "gap" : "");
+    if (f.error) tag.title = f.error;
+    el.appendChild(row);
+  }
+  const imported = r.files.filter((f) => f.imported);
+  const sel = $("#rpMatch"), keep = sel.value;
+  sel.innerHTML = imported.length ? imported.map((f) => `<option value="${f.match_id}">${f.map || "?"} · ${f.modified}</option>`).join("") : `<option value="">No imported replays</option>`;
+  if (imported.some((f) => f.match_id === keep)) sel.value = keep;
+  if (!$("#rpRound").options.length) $("#rpRound").innerHTML = `<option value="0">Round 1</option>`;
+  if (busy && !replayPoll) replayPoll = setInterval(loadReplays, 3000);
+  if (!busy && replayPoll) { clearInterval(replayPoll); replayPoll = null; await boot(false); }
+}
+$("#importReplays").onclick = async () => {
+  try { await api("/api/replays/import", { method: "POST", body: "{}" }); } catch (e) { $("#replayStatus").textContent = e.message; }
+  loadReplays();
+};
+
+async function loadCoach() {
+  const all = state.scope === "all";
+  const q = new URLSearchParams();
+  if (!all) q.set("map", state.map);
+  if ($("#vs").value) q.set("vs", $("#vs").value);
+  const r = await api(`/api/coach?${q}`);
+  $("#coachMeta").textContent = `${r.matches} matches · ${r.replays} replays${r.facing_calibration_deg != null ? ` · facing data fits to ±${r.facing_calibration_deg}°` : ""}`;
+  renderBench(r.benchmark);
+  $("#normal").textContent = r.normal_for_meta.length ? `Not flagged because you're at or above the median of ${r.benchmark.group}: ${r.normal_for_meta.map((n) => n.title.toLowerCase()).join("; ")}.` : "";
+  const el = $("#findings");
+  el.innerHTML = r.findings.length ? "" : `<div class="muted">${r.matches ? "Nothing stands out yet. More matches make the rules more confident." : "Sync matches to get coaching."}</div>`;
+  for (const f of r.findings) {
+    const div = document.createElement("div");
+    div.className = "finding";
+    div.innerHTML = `<h4></h4><div class="muted stat"></div><div class="meta"></div><div class="fix"></div><div class="evs"></div>`;
+    div.querySelector("h4").textContent = f.title;
+    div.querySelector(".stat").textContent = f.stat;
+    if (f.meta) div.querySelector(".meta").textContent = `${f.meta.label}: you ${fmtVal(f.meta, f.meta.you)}, ${f.meta.group} ${fmtVal(f.meta, f.meta.median)} (middle half ${fmtVal(f.meta, f.meta.p25)}–${fmtVal(f.meta, f.meta.p75)}). You're better than ${Math.round(f.meta.better_than * 100)}% of them.`;
+    div.querySelector(".fix").textContent = f.fix;
+    const evs = div.querySelector(".evs");
+    f.evidence.slice(0, 5).forEach((e) => evs.appendChild(evButton(e, e.text)));
+    if (f.evidence.length > 5) {
+      const more = document.createElement("button"); more.className = "ev"; more.textContent = `Show ${f.evidence.length - 5} more`;
+      more.onclick = () => { more.remove(); f.evidence.slice(5).forEach((e) => evs.appendChild(evButton(e, e.text))); };
+      evs.appendChild(more);
+    }
+    el.appendChild(div);
+  }
+  const rv = $("#review");
+  rv.innerHTML = r.review_queue.length ? "" : `<div class="muted">No rounds flagged.</div>`;
+  for (const e of r.review_queue) rv.appendChild(evButton(e, e.why.join(" · ")));
+}
+function selectCallout(name) { state.callout = state.callout === name ? null : name; render(); }
+
+async function loadMap(name, keepCoach = false) {
+  state.map = name; state.callout = null; store("map", name);
+  if (!keepCoach) state.focus = null;
+  state.img = new Image(); state.img.crossOrigin = "anonymous"; state.img.onload = draw; state.img.src = state.maps[name].image;
+  const m = encodeURIComponent(name);
+  const [events, metaEvents, ladder] = await Promise.all([api(`/api/events?map=${m}`), api(`/api/meta/events?map=${m}`), api(`/api/meta/ladder?map=${m}`)]);
+  state.events = events; state.metaEvents = metaEvents.events;
+  await loadFights();
+  await loadPlan();
+  await loadCoverage();
+  renderLadder(ladder);
+  render();
+  if (!keepCoach || state.scope !== "all") await loadCoach();
+}
+async function loadLineups() { state.lineups = await api("/api/lineups"); render(); }
+
+cv.addEventListener("click", (ev) => {
+  const rect = cv.getBoundingClientRect();
+  const p = { u: (ev.clientX - rect.left) / rect.width, v: (ev.clientY - rect.top) / rect.height };
+  if (state.pick && !state.pick.stand) { state.pick.stand = p; $("#hint").textContent = "Now click where it lands"; draw(); return; }
+  if (state.pick) {
+    state.pick.target = p; $("#hint").textContent = "";
+    $("#dlgCallout").textContent = "→ " + nearestCallout(p).name;
+    $("#luForm").side.value = state.side || "attack";
+    $("#dlg").showModal(); return;
+  }
+  if (state.layer === "sim" && !state.rp) { state.sim.point = p; render(); return; }
+  selectCallout(nearestCallout(p).name);
+});
+$("#addLineup").onclick = () => { state.pick = {}; $("#hint").textContent = "Click where you stand to throw"; draw(); };
+$("#dlg").addEventListener("close", async () => {
+  const f = $("#luForm"), pick = state.pick; state.pick = null;
+  if ($("#dlg").returnValue === "save" && pick?.target) {
+    try {
+      await api("/api/lineups", { method: "POST", body: JSON.stringify({ map: state.map, stand: pick.stand, target: pick.target, title: f.title.value, ability: f.ability.value, side: f.side.value, video: f.video.value, notes: f.notes.value }) });
+      f.reset(); await loadLineups();
+    } catch (e) { alert(e.message); }
+  }
+  draw();
+});
+
+async function syncAccounts(list) {
+  $("#sync").disabled = $("#syncAll").disabled = true;
+  let added = 0, total = 0;
+  try {
+    for (const a of list) {
+      $("#msg").textContent = `Syncing ${a.name}#${a.tag}… (can take a few minutes while the ranked crawl shares the API limit)`;
+      const r = await api("/api/sync", { method: "POST", body: JSON.stringify({ name: a.name, tag: a.tag, mode: $("#mode").value, pages: 2 }) });
+      added += r.new; total = r.total;
+    }
+    $("#msg").textContent = `${added} new matches, ${total} stored.`;
+    await boot(false);
+  } catch (e) { $("#msg").textContent = e.message; }
+  $("#sync").disabled = $("#syncAll").disabled = false;
+}
+$("#sync").onclick = () => {
+  const name = $("#rname").value.trim(), tag = $("#rtag").value.trim().replace(/^#/, "");
+  if (!name || !tag) { $("#msg").textContent = "Enter a Riot name and tag."; return; }
+  syncAccounts([{ name, tag }]);
+};
+$("#syncAll").onclick = () => syncAccounts(state.accounts);
+document.querySelectorAll("#scope button").forEach((b) => b.onclick = () => { state.scope = b.dataset.v; setSeg("scope", b.dataset.v); store("scope", b.dataset.v); loadCoach(); });
+for (const id of ["side", "layer", "source"]) {
+  document.querySelectorAll(`#${id} button`).forEach((b) => b.onclick = () => { state[id] = b.dataset.v; setSeg(id, b.dataset.v); render(); });
+}
+$("#kayoOnly").onchange = render; $("#showLines").onchange = draw; $("#metaRank").onchange = async () => { state.sim.best = null; await loadFights(); await loadPlan(); render(); }; $("#areas").onchange = draw; $("#vs").onchange = loadCoach;
+$("#map").onchange = (e) => loadMap(e.target.value);
+
+async function boot(first = true) {
+  const [maps, sum] = await Promise.all([api("/api/maps"), api("/api/summary")]);
+  state.maps = Object.fromEntries(maps.map((m) => [m.name, m]));
+  state.accounts = sum.accounts;
+  $("#accounts").textContent = sum.accounts.map((a) => `${a.name}#${a.tag}`).join(", ");
+  $("#syncAll").hidden = !sum.accounts.length;
+  if (first && !sum.has_key) $("#msg").textContent = "No HenrikDev key yet: put it in data/henrik_key.txt and restart.";
+  setSeg("scope", state.scope);
+  const counts = sum.matches_by_map;
+  const names = Object.keys(state.maps).sort((a, b) => (counts[b] || 0) - (counts[a] || 0) || a.localeCompare(b));
+  $("#map").innerHTML = names.map((n) => `<option value="${n}">${n}${counts[n] ? ` (${counts[n]})` : ""}</option>`).join("");
+  const pick = state.map || (recall("map") in state.maps ? recall("map") : names[0]);
+  $("#map").value = pick;
+  setSeg("side", state.side); setSeg("layer", state.layer); setSeg("source", state.source);
+  state.lineups = await api("/api/lineups");
+  await loadMap(pick);
+  await loadTrend();
+}
+async function openLinkedRound() {
+  const q = new URLSearchParams(location.search);
+  if (!q.get("replay")) return;
+  $("#rpMatch").value = q.get("replay");
+  await loadRound(q.get("replay"), +q.get("round") || 0);
+  state.rp.t = Math.min(state.rp.data.end, Math.max(state.rp.data.start, +q.get("t") || 0));
+  state.rp.playing = true; $("#rpPlay").textContent = "Pause";
+  $("#replayer").scrollIntoView({ block: "start" });
+  draw();
+}
+boot().then(loadReplays).then(openLinkedRound).catch((e) => { $("#msg").textContent = e.message; });
+</script>
+</body>
+</html>

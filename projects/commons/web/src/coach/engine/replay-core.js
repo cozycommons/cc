@@ -3,6 +3,7 @@ import { soldier, gunOverlay } from "./replay-models.js";
 import { csgoModels } from "./csgo-models.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { sandboxView } from "./sandbox-view.js";
 import { viewerGestures } from "./viewer-gestures.js";
 import { linkedMoment } from "./replay-link.js";
 import { allowedEmbedOrigin, stateAt, burstVictim, nameplateSlot, blindWindows, bombAt, killTags, deployAge, punchAt, recoilAt,
@@ -47,6 +48,7 @@ export function runViewer(game, opening = null, options = {}) {
     hostEl.classList.add("embed");
     if (qs.get("roster") === "1") hostEl.classList.add("embed-roster");
   }
+  const autoStudy = qs.get("view") === "study" && !qs.has("round");
   let study = null;
   let studyInstance = null;
   let savedReplayPrefs = null;
@@ -475,7 +477,39 @@ export function runViewer(game, opening = null, options = {}) {
     stats.renders++;
   }
 
+  async function loadSourceRound(id, { preserveTime, preserveFollow, followName, eyes: nextEyes, autoPlay } = {}) {
+    if (!game.source || !id) return;
+    const previousTime = T;
+    const previousEyes = eyes;
+    const previousOverview = overview;
+    const playerName = preserveFollow && follow ? name(follow) : followName;
+    ++openSeq;
+    clearReelHold();
+    await loadRound(undefined, id);
+    if (disposed || R?.id !== id) return;
+    const target = playerName && [...actors.keys()].find(pid => name(pid).toLowerCase() === playerName.toLowerCase());
+    if (target) {
+      follow = lastFollow = target;
+      $("follow").value = target;
+      hasFollowPos = false;
+    }
+    if (preserveTime) {
+      overview = previousOverview;
+      eyes = previousEyes;
+      seek(Math.max(R.start, Math.min(R.end, previousTime)));
+    }
+    if (nextEyes != null) eyes = nextEyes;
+    applyEyes();
+    playing = Boolean(autoPlay);
+    setPlayButton(playing);
+    setPauseReason("");
+    frozenFrame = "";
+  }
+
   window.kayo3d = {
+    loadSourceRound,
+    get followName() { return follow ? name(follow) : ""; },
+    get round() { return R; },
     scene, camera, controls, renderer, sun, sky, stats,
     modelsReady: () => models?.ready() ?? true,
     get pendingModels() { return models?.pending() ?? 0; },
@@ -672,7 +706,11 @@ export function runViewer(game, opening = null, options = {}) {
     },
   });
 
+  let sandbox = null;
+
   function resetOrbitDefaults() {
+    if (sandbox) return;
+    controls.maxPolarAngle = Math.PI * 0.49;
     controls.enableZoom = true;
     controls.enablePan = true;
     controls.rotateSpeed = 1.0;
@@ -694,6 +732,7 @@ export function runViewer(game, opening = null, options = {}) {
     matchId,
     enabled: enableFlashLab,
     onInvalidate: () => { frozenFrame = ""; },
+    choosingSpot: () => !!sandbox?.picking,
     onInspectChange: (active) => {
       flashInspectMode = !!active;
       hostEl.classList.toggle("coach-open", !!active || (elCoachCard && !elCoachCard.hidden));
@@ -734,6 +773,7 @@ export function runViewer(game, opening = null, options = {}) {
       controls.enableZoom = false;
       controls.enablePan = false;
       controls.rotateSpeed = -0.45;
+      controls.maxPolarAngle = Math.PI - 0.01;
       controls.update();
       frozenFrame = "";
     },
@@ -756,6 +796,7 @@ export function runViewer(game, opening = null, options = {}) {
     },
     onTeleportCamera: (pose) => {
       if (!pose) return;
+      if (sandbox) return sandbox.aim(W(pose.x, pose.y, pose.z), dir(pose.yaw, pose.pitch));
       flashInspectMode = true;
       eyes = false;
       applyEyes();
@@ -765,6 +806,7 @@ export function runViewer(game, opening = null, options = {}) {
       controls.target.copy(origin).addScaledVector(look, 5);
       controls.enabled = true;
       resetOrbitDefaults();
+      controls.maxPolarAngle = Math.PI - 0.01;
       controls.update();
       frozenFrame = "";
     },
@@ -834,7 +876,7 @@ export function runViewer(game, opening = null, options = {}) {
     const canEvents = !isMapOnly && !!R;
     const canIntel = !isMapOnly && observerHud.hasIntel;
     const canFlash = enableFlashLab && !game.source;
-    const canNotes = !isMapOnly && !!matchId && !game.source;
+    const canNotes = !isMapOnly && options.notesEnabled;
     const anyTab = canEvents || canIntel || canFlash || canNotes;
 
     if (elDrawerTabEvents) elDrawerTabEvents.hidden = !canEvents;
@@ -1281,8 +1323,12 @@ export function runViewer(game, opening = null, options = {}) {
     opening?.advance(4,"Setting up the replay",context);
     if (disposed || seq !== loadSeq) return;
     const switching = game.source && !!R;
+    const roundChanged = R ? R.round !== round.round : autoStudy && round.round > 0;
     n = round.round;
     R = round;
+    if (!game.source && roundChanged && matchId && !guided && !embed) {
+      options.onRecordingChanged?.({ id: matchId, round: n, map: round.map });
+    }
     if (game.source && round.id) {
       if (switching || round.id !== matchId) {
         matchId = round.id;
@@ -2178,7 +2224,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (!R || moment) return;
     placedNames.length = 0;
     const showNames = elNames.checked;
-    const checkWalls = !xrayOn && map.walls.length;
+    const checkWalls = !xrayOn && map.walls.length && !$("naming")?.checked;
     let order = actors;
     if (csgoReplay && showNames) {
       const radar = $("obs-radar-wrap").getBoundingClientRect();
@@ -2567,11 +2613,17 @@ export function runViewer(game, opening = null, options = {}) {
         lastClipProgVal = frac;
       }
     }
-    const idle = R && !playing && !flashInspectMode && !flashAnimActive && !guide;
+    if (!R) {
+      controls.update();
+      if (sandbox && !flashAnimActive && frozenFrame === "sandbox") return;
+      draw();
+      frozenFrame = sandbox && !flashAnimActive ? "sandbox" : "";
+      return;
+    }
+    const idle = !playing && !flashInspectMode && !flashAnimActive && !guide && !$("naming")?.checked;
     const key = idle ? `${index}/${T.toFixed(3)}/${eyes}/${pov}/${customPov || ""}/${xrayOn}/${pipOn}/${elNames.checked}/${elCalls.checked}/${observerHud.radarOn}/${observerHud.intelOn}/${window.kayo3d.fullView || 0}` : "";
     if (key && key === frozenFrame) return;
     frozenFrame = key;
-    if (!R) { controls.update(); draw(); return; }
 
     // Diffed seek ribbon, playhead, clock and event feed updates.
     if (!playing || Math.abs(T - lastSeekVal) >= 0.05 || Number.isNaN(lastSeekVal)) {
@@ -4750,6 +4802,13 @@ export function runViewer(game, opening = null, options = {}) {
       elNames.checked = elCalls.checked = false;
       study = await ensureStudyInstance();
       if (!study || disposed) return;
+      if (autoStudy) {
+        const { moments } = await game.moments(matchId, qs);
+        if (disposed) return;
+        const first = moments?.find(m => m.killer && m.victim && m.killer !== m.victim &&
+          m.positions?.[m.killer] && m.positions?.[m.victim]);
+        if (first) qs.set("round", String(first.round));
+      }
       await study.start();
       resize();
       return;
@@ -4967,7 +5026,7 @@ export function runViewer(game, opening = null, options = {}) {
       if (k === "r" && quizOn && !quizRevealed) { e.preventDefault(); revealQuiz(); return; }
       if (k === "a") { e.preventDefault(); replayAudio.toggle(); syncBarAudio(); return; }
       if (k === "l" && !moment && elBarLoop) { e.preventDefault(); elBarLoop.click(); return; }
-      if (k === "n" && matchId && !game.source) {
+      if (k === "n" && options.notesEnabled) {
         e.preventDefault();
         if (drawerOpen && drawerTab === "notes") closeDrawer();
         else {
@@ -5098,6 +5157,14 @@ export function runViewer(game, opening = null, options = {}) {
           { autoThrowId: qs.get("throw") || null },
         );
         openDrawer("flash");
+        resize();
+        if (map.solid && map.walls.length) {
+          sandbox = sandboxView({
+            camera, controls, map, stage, gestures, cut, eyeHeight: BODY + EYE,
+            fov: eyesFov, reset: flashLab.clearPreview,
+          });
+          flashLab.clearPreview();
+        }
       } else {
         syncDrawerUI();
       }
@@ -5125,6 +5192,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (animId) cancelAnimationFrame(animId);
     if (reelHoldTimer) clearTimeout(reelHoldTimer);
     try { studyInstance?.deactivate?.(); } catch {}
+    sandbox?.dispose();
     try { flashLab?.dispose?.(); } catch {}
     try { worldGlowTex.dispose(); } catch {}
     try { controls.dispose(); } catch {}

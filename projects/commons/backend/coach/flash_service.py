@@ -111,7 +111,7 @@ def warm_collision_index(assets: CoachMapAssetStore, game_id: str, map_id: str, 
     _MESH_CACHE.get(collision_gz)
 
 
-def _actor_angle_deg(eye_cm: tuple[float, float, float], yaw_deg: float | None, pop_cm: list[float]) -> float | None:
+def _actor_angle_deg(eye_cm: tuple[float, float, float], yaw_deg: float | None, pop_cm: list[float], pitch_deg: float = 0.0) -> float | None:
     if yaw_deg is None or len(pop_cm) < 4:
         return None
     dx = float(pop_cm[1]) - eye_cm[0]
@@ -120,8 +120,8 @@ def _actor_angle_deg(eye_cm: tuple[float, float, float], yaw_deg: float | None, 
     dist = math.sqrt(dx * dx + dy * dy + dz * dz)
     if dist < 1e-3:
         return 0.0
-    rad = math.radians(float(yaw_deg))
-    dot = (dx * math.cos(rad) + dy * math.sin(rad)) / dist
+    fx, fy, fz = flash_sim.direction(yaw_deg, pitch_deg)
+    dot = (dx * fx + dy * fy + dz * fz) / dist
     return round(math.degrees(math.acos(max(-1.0, min(1.0, dot)))), 1)
 
 
@@ -137,7 +137,8 @@ def _eval_actor_flash(
         return None
     eye = (float(pos[0]), float(pos[1]), float(pos[2]))
     actor_yaw = float(actor["yaw_deg"]) if actor.get("yaw_deg") is not None else None
-    angle = _actor_angle_deg(eye, actor_yaw, pop_cm)
+    actor_pitch = float(actor.get("pitch_deg", 0.0))
+    angle = _actor_angle_deg(eye, actor_yaw, pop_cm, actor_pitch)
     eye_m = (eye[0] * 0.01, eye[1] * 0.01, eye[2] * 0.01)
     pop_m = (float(pop_cm[1]) * 0.01, float(pop_cm[2]) * 0.01, float(pop_cm[3]) * 0.01)
 
@@ -159,6 +160,7 @@ def _eval_actor_flash(
             eye,
             actor_yaw,
             times_are_ms=False,
+            enemy_pitch_deg=actor_pitch,
             smokes_m=smokes_m,
         )
         if dw is None:
@@ -188,6 +190,7 @@ def simulate_throw(
     enemies: list[dict[str, Any]] | None = None,
     mates: list[dict[str, Any]] | None = None,
     smokes: list[dict[str, Any]] | None = None,
+    recorded_aim: dict[str, Any] | None = None,
     recorded_path: list[list[float]] | None = None,
     recorded_pop: list[float] | None = None,
 ) -> dict[str, Any]:
@@ -203,7 +206,16 @@ def simulate_throw(
     mesh = _MESH_CACHE.get(collision_gz)
     smokes_m = flash_sim._normalize_smokes_m(smokes)
 
-    lab = flash_sim.evaluate_flash_lab(mesh, origin_cm, wrapped_yaw, pitch_deg, kind=kind)
+    launch = None
+    if recorded_path and recorded_aim and recorded_aim["kind"] == kind:
+        velocity = flash_sim.recorded_velocity(recorded_path, 0.0)
+        if velocity is not None and 0.1 < math.hypot(*velocity) < 40:
+            before = flash_sim.direction(recorded_aim["yaw_deg"], recorded_aim["pitch_deg"])
+            after = flash_sim.direction(wrapped_yaw, pitch_deg)
+            speed = flash_sim.SPECS[kind].speed
+            launch = tuple(v + speed * (b - a) for v, a, b in zip(velocity, before, after))
+            origin_cm = tuple(recorded_path[0][1:])
+    lab = flash_sim.evaluate_flash_lab(mesh, origin_cm, wrapped_yaw, pitch_deg, kind=kind, launch_velocity_m=launch)
     pop = lab.get("pop")
 
     def _eval_actors(
@@ -246,6 +258,7 @@ def simulate_throw(
         "verdicts": verdicts,
         "mate_verdicts": mate_verdicts,
         "recorded_verdicts": recorded_verdicts,
+        "calibrated": launch is not None,
     }
 
 

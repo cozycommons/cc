@@ -1,0 +1,48 @@
+.practice-panel {
+  --practice-margin: #354253;
+  --practice-ink: #e5edf5;
+  --practice-muted: #aab9ca;
+  --practice-current: #80e8dd;
+  --practice-earlier: #bcaeea;
+  margin-block: 20px;
+  color: var(--practice-ink);
+}
+.practice-panel h2 { margin: 0 0 5px; }
+.practice-panel p { margin: 0; color: var(--practice-muted); }
+.practice-panel .practice-period { font-size: 12px; margin-top: 6px; }
+.practice-grid { display: grid; grid-template-columns: 1fr; gap: 9px; margin-top: 12px; }
+.practice-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--practice-margin);
+  border-radius: 10px;
+  background: #161e29;
+}
+.practice-card h3 { margin: 0 0 7px; font-size: 16px; }
+.practice-card table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.45; }
+.practice-card th, .practice-card td { padding: 4px 3px; border-bottom: 1px solid var(--practice-margin); }
+.practice-card th { font-weight: 500; text-align: left; }
+.practice-card td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.practice-card td, .practice-card thead th:not(:first-child) { text-align: right; }
+.practice-card .practice-now { color: var(--practice-current); }
+.practice-card .practice-before { color: var(--practice-earlier); }
+.practice-pips { display: flex; gap: 2px; flex-wrap: wrap; max-width: 54px; justify-content: end; margin: 2px 0 0 auto; }
+.practice-pips i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.practice-scale { display: grid; grid-template-columns: 1fr auto; margin: 12px 4px 3px; font-size: 10px; color: var(--practice-muted); }
+.practice-scale div {
+  grid-column: span 2; height: 10px; margin-bottom: 3px; position: relative; border-radius: 3px;
+  background: repeating-linear-gradient(90deg, #58677a 0 1px, transparent 1px 25%), #2a3647;
+}
+.practice-scale i {
+  position: absolute; top: -2px; width: 8px; height: 8px; transform: translateX(-50%);
+  border: 1px solid #10151d; border-radius: 50%; background: currentColor;
+}
+.practice-scale .practice-before { top: 4px; }
+.practice-confidence { display: flex; align-items: center; gap: 6px; font-size: 11px; margin: 5px 0; }
+.practice-steps { display: flex; gap: 2px; }
+.practice-steps i { width: 5px; height: 10px; border: 1px solid var(--practice-margin); border-radius: 2px; }
+.practice-steps .on { background: #e7bb79; border-color: #e7bb79; }
+.practice-card p { font-size: 12px; }
+@media (min-width: 790px) {
+  .practice-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

@@ -94,6 +94,10 @@
   z-index: 20;
 }
 
+.coach-engine-root #tape-hdr:has(#coach-mode-seg[hidden]) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .coach-engine-root .tape-hdr-left {
   display: flex;
   align-items: center;
@@ -2412,6 +2416,53 @@
 }
 
 /* ---------- Responsive (Tablet & 360px Mobile) ---------- */
+.coach-engine-root .sandbox-position {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 5px 4px 12px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  background: #120f0dec;
+  border: 1px solid var(--line-hi);
+  border-radius: 14px;
+  font-size: 13px;
+}
+
+.coach-engine-root .sandbox-position button {
+  flex: none;
+  min-height: 40px;
+  border-radius: 10px;
+  padding-inline: 12px;
+  color: var(--accent);
+  background: var(--accent-deep);
+}
+
+.coach-engine-root .sandbox-aim::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: 6px;
+  height: 6px;
+  border: 1px solid #111;
+  background: #72ffd4;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+@media (max-width: 760px) {
+  .coach-engine-root.map-only #tape-drawer {
+    position: static;
+    max-height: 36dvh;
+  }
+}
+
 @media (max-width: 900px) {
   .coach-engine-root #gotv {
     grid-template-columns: 1fr;
@@ -2503,6 +2554,41 @@
   }
 }
 
+@media (max-width: 640px) {
+  .coach-engine-root #tape-hdr,
+  .coach-engine-root #tape-hdr:has(#coach-mode-seg[hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .coach-engine-root .tape-hdr-left { flex: 1; }
+  .coach-engine-root #round { min-width: 66px; }
+  .coach-engine-root #browse-rounds { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .coach-engine-root .coach-hdr-right { margin-left: auto; }
+  .coach-engine-root #tape-hdr:not(:has(#coach-mode-seg[hidden])) .coach-hdr-right {
+    justify-content: end;
+    flex: auto;
+  }
+  .coach-engine-root #tape-hdr:not(:has(#coach-mode-seg[hidden])) .tape-hdr-left { flex: 1 0 148px; }
+  .coach-engine-root #tape-hdr:has(#browse-rounds:not([hidden])) .tape-hdr-left { flex: 1 0 230px; }
+  .coach-engine-root #tape-hdr :is(button, select, summary) { min-height: 36px; }
+  .coach-engine-root .transport-row { grid-template-columns: auto 1fr auto; gap: 4px; }
+  .coach-engine-root .transport-right, .coach-engine-root .transport-center { gap: 2px; }
+  .coach-engine-root .transport-center { justify-content: center; }
+  .coach-engine-root #bar #speed { width: 58px; padding: 4px; }
+  .coach-engine-root #clock { white-space: normal; text-wrap: balance; max-width: 66px; line-height: 1.45; }
+  .coach-engine-root #bar-expand { display: none; }
+  .coach-engine-root #bar { padding-inline: 6px; }
+}
+
+@media (max-width: 360px) {
+  .coach-engine-root .tr-icon { width: 36px; }
+  .coach-engine-root #bar #speed { width: 48px; }
+  .coach-engine-root .tr-pill { width: 32px; }
+}
+
 @media (max-width: 440px) {
   .coach-engine-root #coach-share-btn,
   .coach-engine-root #drawer-toggle {
@@ -2518,6 +2604,40 @@
   .coach-engine-root #bar-expand {
     display: none;
   }
+}
+
+@media (max-height: 550px) {
+  .coach-engine-root #tape-hdr {
+    min-height: 40px;
+    padding-block: 4px;
+  }
+
+  .coach-engine-root #gotv {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+  }
+
+  .coach-engine-root #gotv-center {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    text-align: center;
+    font-size: 10px;
+    line-height: 1.2;
+  }
+
+  .coach-engine-root .player-card {
+    flex-basis: 64px;
+    padding: 6px 4px 8px;
+  }
+
+  .coach-engine-root .player-card :is(kbd, span, small) { display: none; }
+  .coach-engine-root #bar { gap: 0; padding-block: 0 max(4px, env(safe-area-inset-bottom)); }
+  .coach-engine-root #seek-wrap { height: 34px; }
+  .coach-engine-root #seek-ribbon { height: 20px; }
+  .coach-engine-root #moment-nav { padding-block: 2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

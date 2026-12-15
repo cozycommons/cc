@@ -1,34 +1,35 @@
-# Tape Architecture (Canonical Monorepo)
+# Tape
 
-**Tape** (`/tape`, with `/coach` maintained as a permanent backwards-compatible alias) is Cozy Commons' open-book 3D FPS film room, flash-physics simulator, and multi-game replay engine inside `cozycommons/cc`.
+[Tape](https://cozycommons.dev/tape) is a film room for VALORANT, CS:GO and CS2. Cozy Commons supplies accounts, hosting, access checks and sharing. The Tape interface and playback controls live in [the viewer](../projects/commons/web/src/coach). The old `/coach` links and API names remain valid.
 
-## Core Principles
+## Watch a recording
 
-1. **Single Canonical Monorepo (`cozycommons/cc`)** — One 3D replay core (`projects/commons/web/src/coach/engine/`), one Cozy Wabi Dark Espresso 3D studio, one observer HUD (`#gotv` 5v5 roster + tactical minimap), and per-game adapters (`valorant.js`, `cs2-viewer.js`, `csgo-models.js`, `source-camera.js`).
-2. **Build in Public, Zero Copyrighted Assets in Git** — All engine code, shaders, IK solvers, UI, and tests live publicly in `cozycommons/cc`. Game binaries, `.vpk`/`.pak` files, extracted `.glb` maps, and player models never enter the repository.
-3. **Hybrid Serving (VPS Open Book + Local / Tailnet Node)**:
-   - **VPS Open Book (`https://cozycommons.dev/tape`)**: Lightweight VALORANT replays, Cozy Commons person profiles (`?player=Matt%20Ho`), multi-account POV locking, Fight Study, Flash Lab, and direct share links — zero sign-in wall for friends.
-   - **Local / Tailnet Node (`projects/coach-client/tape_local.py`)**: Heavy CS:GO / CS2 baked-lightmap BSP `.glb` maps, 3D skyboxes, rigged GLB player/weapon skeletons, multi-level radars, and local `viewer-rounds/*.json` stream directly from the user's PC or Tailnet box into the exact same Tape 3D viewer via `coachBridge.js`.
+Start with the question above the recording. Choose **Match view** for the full round, **Study** for a duel, or **Sandbox** to try a throw on an installed VALORANT map. A missing map is identified in the library. The Maps tab links to the latest recording on each installed map.
 
-## Data Flow
+Study opens the first tracked duel when the recording supplies fight locations. A link with a round or clip opens that exact selection. Watch the approach before comparing aim, movement, utility and the opponent’s view. When a flash was thrown elsewhere in the round, Utility offers that throw separately.
 
-```text
-Browser (https://cozycommons.dev/tape)
-  ├── VALORANT (VPS Open Book)
-  │     └── coachBridge.js -> api.cozycommons.dev/coach/* + Cache API SSD cache
-  └── CS:GO / CS2 (Local / Tailnet Node)
-        └── coachBridge.js -> http://127.0.0.1:8765 (or Tailnet) /api/{viewer-rounds,csgo-maps,cs2-maps,csgo-models,csgo-radar}
-```
+Amber shows the recorded approach or throw. Green shows an alternative. The movement ghost stops half a metre earlier along the same path. It illustrates a different stopping point. Its guide line alone cannot establish visibility. A flash preview can use the release in the recording to calibrate a throw of the same type. A different throw remains a simulation. A warning interval estimates what could be seen, never what somebody actually noticed.
 
-## Key Engine Modules (`projects/commons/web/src/coach/engine/`)
+## How the pieces fit
 
-| Module | Role |
-|---|---|
-| `replay-core.js` | Shared Three.js WebGL playback engine, camera rig, POV/observer controls, timeline, and rendering loop |
-| `observer-hud.js` | Shared 5v5 `#gotv` broadcast roster (`1–0` hotkeys), kill feed, spike/bomb status, and multi-level 2D radar |
-| `coachBridge.js` | Unified fetch bridge routing VALORANT calls to Cozy Commons API and CS:GO/CS2 calls to a configured Local/Tailnet node |
-| `valorant.js` / `valorant-map.js` | VALORANT replay adapter, per-map sky palettes, volumetric utility & combat VFX |
-| `cs2-viewer.js` | Source/CS:GO/CS2 adapter: BSP baked lightmaps, 3D skybox (`biden:sky-world`), surface detail maps, and Source grenade/C4 effects |
-| `csgo-models.js` | Rigged GLB player/weapon loader with `SkeletonUtils.clone`, 2-bone IK limbs, and first-person `mergeArms` |
-| `source-camera.js` | Source engine camera coordinate & 4:3 horizontal FOV converter |
-| `fight-study.js` / `flash-lab.js` | Focused duel breakdown and 3D bounce/blind flash physics studio |
+| Component | What it owns |
+| --- | --- |
+| [Commons web](../projects/commons/web/src/coach) | Replay and map selection, profiles, notes, access-aware links and the film room |
+| [Player](../projects/commons/web/src/coach/engine) | The timeline, round slicing, camera, study views, 3D scene loading, utility visualization and Source adapter |
+| [Commons API](../projects/commons/backend/coach) | Recording permissions, analysis, map packages, placement checks, flash simulation and comparison |
+| [Local tools](../projects/coach-client) | Demo conversion, a read-only Source node and a local Studio for private analysis |
+| [Local web build](../projects/commons/web/tape-local) | Mounts the same player against local endpoints. The Source naming controls live here. |
+
+The cloud player requests only the selected recording and permitted package through `coachBridge.js`. It can also read Source rounds from a configured local node. Studio uses a same-origin adapter and builds the same React and Three.js viewer with `npm --prefix projects/commons/web run build:tape-local`. It imports the public Python analysis code directly. The [Source round contract](../projects/coach-client/studio/replay-round.md) includes the existing embed commands, asset identifiers and coordinate system.
+
+## What stays private
+
+The repository holds the viewer, exporters, simulator, analysis code and tests. Game archives, extracted maps, models, archive keys, private recordings and personal profiles stay outside Git. Importing a recording locally does not publish it. The read-only node serves Source assets and the player. Studio also has write routes, so run it locally. Use [the setup guide](../projects/coach-client/README.md) for exact commands.
+
+Map packages and recordings have independent versions. The Bind viewer checks scene and collision data before restoring missing cover. Its derived display metadata uses a separate cache key so the original package stays unchanged. [Floor checks](../projects/coach-client/studio/geometry/FIDELITY.md) compare geometry with samples from a recording.
+
+## What to verify next
+
+- Check more recorded throws against the predicted flight, particularly unusual bounces. Keep the miss distance visible when the model is uncertain.
+- Check new map versions against the same floor controls and recorded paths before carrying a repair forward.
+- Compare recorded and simulated views with real clips on a phone. Watch for a throw that leaves the screen, a confusing pause or a lesson that starts without its setup.

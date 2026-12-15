@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { addMatchNote, deleteMatchNote, listMatchNotes } from './coachApi.js';
 import { configureCoachBridge } from './engine/coachBridge.js';
 import { cs2, csgo } from './engine/cs2-viewer.js';
 import { runViewer } from './engine/replay-core.js';
@@ -263,6 +262,8 @@ export default function CoachViewer3D({
   initialLens = null,
   initialThrowId = null,
   gameId = 'valorant',
+  localSession = null,
+  notesApi = null,
   isCloudMatch = true,
   localNodeUrl = null,
   onBack,
@@ -319,7 +320,7 @@ export default function CoachViewer3D({
 
     const activeMapMeta = mapMetaRef.current;
     const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
-    const activeGame = gameId === 'csgo' ? csgo : gameId === 'cs2' ? cs2 : valorant;
+    const activeGame = localSession?.game || (gameId === 'csgo' ? csgo : gameId === 'cs2' ? cs2 : valorant);
     const {
       initialMode: initModeProp,
       initialRound: initRoundProp,
@@ -396,22 +397,21 @@ export default function CoachViewer3D({
       }
     };
     syncModeButtons(startMode);
-    if (fullBtn) {
-      fullBtn.onclick = () => {
-        setViewerMode('round');
-        viewerModeRef.current = 'round';
-        syncModeButtons('round');
-        controllerRef.current?.setViewerMode?.('round');
-      };
-    }
+    const switchMode = (mode) => {
+      if (isSourceGame || !matchId || viewerModeRef.current === mode) return;
+      const controller = controllerRef.current;
+      if (!controller) return;
+      setViewerMode(mode);
+      viewerModeRef.current = mode;
+      syncModeButtons(mode);
+      controller.setViewerMode?.(mode);
+      const live = controller.getShareState?.();
+      onRecordingChangedRef.current?.({ id: matchId, round: live?.round ?? startRound, mode });
+    };
+    if (fullBtn) fullBtn.onclick = () => switchMode('round');
     if (studyBtn) {
       studyBtn.hidden = !matchId || isSourceGame;
-      studyBtn.onclick = () => {
-        setViewerMode('study');
-        viewerModeRef.current = 'study';
-        syncModeButtons('study');
-        controllerRef.current?.setViewerMode?.('study');
-      };
+      studyBtn.onclick = () => switchMode('study');
     }
 
     const shareBtn = rootEl.querySelector('#coach-share-btn');
@@ -468,7 +468,9 @@ export default function CoachViewer3D({
       }
     } else if (matchId) {
       qs.set('replay', matchId);
-      qs.set('round', String(startRound));
+      if (startMode !== 'study' || initRoundProp != null || initClipProp || startTime != null || clipIndex != null || initLensProp) {
+        qs.set('round', String(startRound));
+      }
       if (startTime != null && Number.isFinite(startTime)) {
         qs.set('t', String(startTime));
       } else if (clipFightAt != null && Number.isFinite(clipFightAt)) {
@@ -493,26 +495,17 @@ export default function CoachViewer3D({
       if (initialThrowId) qs.set('throw', initialThrowId);
     }
 
+    const notesEnabled = Boolean(matchId && notesApi) && (!isSourceGame || isCloudMatch);
     const controller = runViewer(activeGame, opening, {
-      query: qs.toString(),
+      notesEnabled,
+      query: localSession?.query ?? qs.toString(),
       rootEl,
       onBack: () => onBackRef.current?.(),
       onShare: onShareClipRef.current ? (ctx) => onShareClipRef.current?.(ctx) : undefined,
       onSelectRecording: onSelectRecordingRef.current ? (row) => onSelectRecordingRef.current?.(row) : undefined,
       onRecordingChanged: onRecordingChangedRef.current ? (row) => onRecordingChangedRef.current?.(row) : undefined,
-      onOpenStudy: () => {
-        if (isSourceGame) return;
-        setViewerMode('study');
-        viewerModeRef.current = 'study';
-        syncModeButtons('study');
-        controllerRef.current?.setViewerMode?.('study');
-      },
-      onToggleFullTools: () => {
-        setViewerMode('round');
-        viewerModeRef.current = 'round';
-        syncModeButtons('round');
-        controllerRef.current?.setViewerMode?.('round');
-      },
+      onOpenStudy: () => switchMode('study'),
+      onToggleFullTools: () => switchMode('round'),
     });
     controllerRef.current = controller;
 
@@ -534,7 +527,7 @@ export default function CoachViewer3D({
     let notesErr = '';
     let notesBusy = false;
 
-    const notesEnabled = Boolean(matchId) && (!isSourceGame || isCloudMatch);
+    if (notesTab) notesTab.hidden = !notesEnabled;
     const renderNotes = () => {
       if (!notesPanel || notesCancelled) return;
       if (notesTab) {
@@ -549,7 +542,7 @@ export default function CoachViewer3D({
         ? `<form class="note-form" id="note-form">` +
           `<div class="note-form-top"><span class="note-stamp-pill" id="note-live-stamp">${escNote(stampLabel)}</span>` +
           `<select id="note-tag" aria-label="Note category"><option value="note">Note</option><option value="timing">Timing</option><option value="utility">Utility</option><option value="callout">Callout</option><option value="good">Good play</option></select></div>` +
-          `<textarea id="note-text" rows="2" maxlength="500" placeholder="Pin a timestamped note for Matt or Jason…"></textarea>` +
+          `<textarea id="note-text" rows="2" maxlength="500" placeholder="Pin a note at this moment…"></textarea>` +
           `<div class="note-form-actions"><button type="submit" class="fl-btn primary"${notesBusy ? ' disabled' : ''}>${notesBusy ? 'Saving…' : 'Pin note'}</button></div>` +
           `</form>`
         : `<p class="fl-empty">Sign in to Cozy Commons to pin timestamped film-review notes on this replay.</p>`;
@@ -592,7 +585,7 @@ export default function CoachViewer3D({
           notesErr = '';
           renderNotes();
           try {
-            const res = await addMatchNote(tokenRef.current, matchId, {
+            const res = await notesApi.addMatchNote(tokenRef.current, matchId, {
               gameId,
               roundNum: Number(snap.round ?? 0),
               tSec: Number(snap.t ?? 0),
@@ -642,7 +635,7 @@ export default function CoachViewer3D({
           const id = btn.dataset.delNote;
           if (!id || !tokenRef.current) return;
           try {
-            const res = await deleteMatchNote(tokenRef.current, matchId, id, { gameId });
+            const res = await notesApi.deleteMatchNote(tokenRef.current, matchId, id, { gameId });
             if (!notesCancelled) {
               notesState = Array.isArray(res?.notes) ? res.notes : notesState.filter((n) => n.id !== id);
               renderNotes();
@@ -659,7 +652,7 @@ export default function CoachViewer3D({
 
     if (notesEnabled && notesPanel) {
       renderNotes();
-      listMatchNotes(matchId, { token: tokenRef.current, gameId, shareToken })
+      notesApi.listMatchNotes(matchId, { token: tokenRef.current, gameId, shareToken })
         .then((res) => {
           if (notesCancelled) return;
           notesState = Array.isArray(res?.notes) ? res.notes : [];
@@ -675,7 +668,7 @@ export default function CoachViewer3D({
       controller?.();
       rootEl.innerHTML = '';
     };
-  }, [matchId, mapKey, gameId, isCloudMatch, localNodeUrl, initialThrowId, shareToken, retryNonce]);
+  }, [matchId, mapKey, gameId, isCloudMatch, localNodeUrl, initialThrowId, shareToken, retryNonce, localSession, notesApi]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }

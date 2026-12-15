@@ -687,7 +687,13 @@ def test_public_assets_validate_before_cold_load(tmp_path: Path, monkeypatch: py
     assert client.get(f"{root}/Bind.tex.bin").status_code == 200
     with assets._UNPACK_SLOT:
         assert client.get(f"{root}/Bind.tex.bin").status_code == 200
+    repair = [{"kind": "instance", "mesh": "AStairs_1", "matrix": [1, 0, 0, 0]}]
+    monkeypatch.setattr(routes.map_cover, "cover", lambda root, name: repair if (root / f"{name}.collision.tri.gz").is_file() else [])
+    assert "cover" not in client.get(f"{root}/Bind.json").json()
+    assert client.get(f"{root}/Bind.json?viewer=1").json()["cover"] == repair
+    assert "cover" not in client.get(f"{root}/Bind.json").json()
     row["active"] = False
+    assert client.get(f"{root}/Bind.json?viewer=1").status_code == 404
     assert client.get(f"{root}/Bind.tex.bin").status_code == 404
     assert downloads == [sha]
 

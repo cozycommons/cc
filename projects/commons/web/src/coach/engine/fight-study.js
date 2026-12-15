@@ -285,7 +285,7 @@ export function createStudy(api) {
       b.hidden=!pov.hidden && !["watch","utility"].includes(b.dataset.mode);
       if (b.dataset.mode==="watch") b.textContent=pov.hidden?"Watch":"My POV";
       b.setAttribute("aria-pressed", b.dataset.mode === mode);
-      const unavailable = (b.dataset.mode === "utility" && !(flash?.path?.length || flash?.pop)) ||
+      const unavailable = (b.dataset.mode === "utility" && !(flash?.path?.length || flash?.pop) && !roundThrows().length) ||
         (b.dataset.mode === "opponent" && !enemy) || (b.dataset.mode === "movement" && !duel.at) ||
         (b.dataset.mode === "aim" && !duel.at);
       b.setAttribute("aria-disabled",String(unavailable));
@@ -460,11 +460,30 @@ export function createStudy(api) {
   $("fight").onchange = () => select(+$("fight").value);
   $("back").onclick = () => navigate(-1);
   $("forward").onclick = () => navigate(1);
+  function roundThrows() {
+    const own = r.flashes.filter(f => f.player && r.players[f.player]?.me);
+    const offset = $("fight").length - own.length;
+    return own.map((flash, i) => ({ flash, index: offset + i })).filter(({ flash }) => flash.path?.length || flash.pop);
+  }
+
   function openLens(next){
+    if (next === "utility" && !(duel.flash?.path?.length || duel.flash?.pop)) {
+      const choices = roundThrows();
+      $("unavailable").hidden = false;
+      put("unavailable", choices.length ? "No flash near this fight. Pick a throw from this round." : "No recorded flash in this round. Try another round.");
+      for (const { flash, index } of choices) {
+        const choice = document.createElement("button");
+        choice.type = "button";
+        choice.textContent = clock(flash.t) + " · " + flash.label;
+        choice.onclick = () => select(index);
+        $("unavailable").append(choice);
+      }
+      return;
+    }
     const tab=$("modes").querySelector('[data-mode="'+next+'"]');
     if(tab?.getAttribute("aria-disabled")==="true"){
       $("unavailable").hidden=false;
-      put("unavailable",next==="utility"?"No recorded flash near this fight. Choose another clip.":next==="opponent"?"No tracked opponent for this clip.":"No reliable first sight for this fight. Use Watch or Opponent to review the exchange.");
+      put("unavailable",next==="opponent"?"No tracked opponent for this clip.":"No reliable first sight for this fight. Use Watch or Opponent to review the exchange.");
       return;
     }
     const contact=duel.contact??duel.t;

@@ -438,6 +438,10 @@ describe('coachBridge contracts', () => {
       await new Promise((r) => setTimeout(r, 10));
       const beforeViewerFetches = fetchSpy.mock.calls.filter(([u]) => String(u).includes('Bind.scene.json.gz')).length;
       expect(beforeViewerFetches).toBe(1);
+      const metadata = await coachFetch('/api/maps3d/Bind');
+      expect(metadata.ok).toBe(true);
+      expect(fetchSpy.mock.calls.filter(([u]) => String(u).endsWith('/Bind.json?viewer=1'))).toHaveLength(1);
+      expect([...store.keys()].some(k => String(k).endsWith('/Bind.json?viewer=1'))).toBe(true);
 
       // Opening the viewer hits the exact same cache entry (no duplicate fetch!)
       const hitRes = await coachFetch('/api/maps3d/Bind/scene.json.gz');
@@ -721,13 +725,19 @@ describe('coachBridge contracts', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
       const s = String(url);
       if (s.includes('/coach/matches/match-1/replay')) {
-        return Promise.resolve(new Response(JSON.stringify(sampleReplayDoc()), { status: 200 }));
+        const doc = sampleReplayDoc();
+        doc.flashes[0].kind = 'kayo_flash_drive_underhand';
+        doc.tracks['p-me'].unshift([13200, 1000, 1000, 200, 21, 9, 0]);
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
       }
       if (s.includes('/coach/matches/match-1')) {
-        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+        const rec = sampleMatchRec();
+        rec.utility_grades.unshift({ grade_id: 'different', round_num: 0, better_throw_json: { t_ms: 10800 } });
+        return Promise.resolve(new Response(JSON.stringify(rec), { status: 200 }));
       }
       if (s.includes('/coach/flash/simulate') && init.method === 'POST') {
         const body = JSON.parse(init.body);
+        expect(body.recorded_aim).toEqual({ kind: 'underhand', yaw_deg: 21, pitch_deg: 9 });
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -836,6 +846,10 @@ describe('coachBridge contracts', () => {
     const myRes = await coachFetch('/api/my-flashes?match=match-1&round=0&release=3.20');
     expect(myRes.ok).toBe(true);
     const my = await myRes.json();
+    const improve = globalThis.fetch.mock.calls.find(([url]) => String(url).includes('/coach/flash/improve'));
+    expect(JSON.parse(improve[1].body).grade_id).toBe('r1-u1');
+    expect(my.choices[0].observer).toBe('Raze');
+    expect(my.choices[0].warning).toBe(180);
     expect(my.choices).toHaveLength(1);
     expect(my.choices[0].better).toBe(true);
     expect(my.choices[0].kind).toBe('underhand');

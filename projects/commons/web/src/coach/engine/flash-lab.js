@@ -48,6 +48,7 @@ export function createFlashLab({
   btnToggle,
   matchId,
   onSeek,
+  choosingSpot = () => false,
   onTeleportCamera,
   onLookFromEye,
   onOrbitPoint,
@@ -138,6 +139,7 @@ export function createFlashLab({
   let animPath = null; // [[t, x, y, z], ...]
   let animColor = 0x4ef2a1;
   let animElapsed = 0;
+  let singlePreview = false;
   let labKind = "underhand";
   let lastLabResult = null;
   let lastLabOrigin = null;
@@ -170,6 +172,7 @@ export function createFlashLab({
     simBurst.visible = false;
     animPath = null;
     animElapsed = 0;
+    singlePreview = false;
     for (const r of bounceRings) r.visible = false;
     for (const d of dotPool) d.visible = false;
     setInspecting(false);
@@ -190,7 +193,13 @@ export function createFlashLab({
     const popDur = 0.55;
     const holdDur = 0.55;
     const cycle = flight + popDur + holdDur;
-    animElapsed = (animElapsed + Math.max(0, dt)) % cycle;
+    animElapsed += Math.max(0, dt);
+    if (singlePreview && animElapsed >= flight + popDur) {
+      animPath = null;
+      simOrb.visible = simBurst.visible = false;
+      return true;
+    }
+    animElapsed %= cycle;
     simOrbMat.color.setHex(animColor);
     simBurstMat.color.setHex(animColor);
     if (animElapsed <= flight) {
@@ -429,6 +438,11 @@ export function createFlashLab({
     clear3d();
     if (!res) return;
     setArc(altTube, res.path, 0.05);
+    if (Array.isArray(res.path) && res.path.length >= 2) {
+      animPath = res.path;
+      animColor = 0x4ef2a1;
+      singlePreview = true;
+    }
     if (Array.isArray(res.pop) && res.pop.length >= 4) {
       const pv = W(res.pop[1], res.pop[2], res.pop[3]);
       altPopMesh.position.copy(pv);
@@ -474,7 +488,7 @@ export function createFlashLab({
   }
 
   async function runLabSimulate(customPose = null) {
-    if (!currentMap || disposed) return;
+    if (!currentMap || disposed || (!customPose && choosingSpot())) return;
     const pose = customPose || currentCameraPoseCm();
     const reqMap = currentMap;
     const mySeq = ++simSeq;
@@ -708,7 +722,9 @@ export function createFlashLab({
         `<button type="submit" class="fl-btn primary">Save</button>` +
         `</form>` +
         `</div>`
-      : `<p class="fl-empty">Move the 3D camera to any spot on ${esc(currentMap)}, aim at a wall or doorframe, and press T to simulate a live bounce arc and blind zones.</p>`;
+      : choosingSpot()
+        ? '<p class="fl-empty">Zoom in, then pick a floor. The preview uses eye height above that surface. It cannot verify where a player can stand.</p>'
+        : '<p class="fl-empty">Aim at a landmark, choose the throw, then preview its path and flash coverage.</p>';
 
     const savedHtml = savedThrows.length
       ? `<div class="fl-saved"><div class="fl-alt-head">Saved throws on ${esc(currentMap)}</div>` +
@@ -734,7 +750,7 @@ export function createFlashLab({
       `<button type="button" class="fl-btn${labKind === "overhand" ? " primary" : ""}" data-kind="overhand">Left-click (1.6 s)</button>` +
       `</div>` +
       `<div class="fl-seg">` +
-      `<button type="button" class="fl-btn primary" id="fl-sim-btn">Throw preview (T)</button>` +
+      `<button type="button" class="fl-btn primary" id="fl-sim-btn"${choosingSpot() ? " disabled" : ""}>Throw preview (T)</button>` +
       (hasReplay ? `<button type="button" class="fl-btn" id="fl-snap-btn" title="Snap camera to your player position right now">My spot</button>` : "") +
       `<button type="button" class="fl-btn" id="fl-clear-btn">Clear</button>` +
       `</div>` +
@@ -806,15 +822,7 @@ export function createFlashLab({
       };
     }
     const clearBtn = panel.querySelector("#fl-clear-btn");
-    if (clearBtn) {
-      clearBtn.onclick = () => {
-        simSeq += 1;
-        lastLabResult = null;
-        labError = "";
-        clear3d();
-        renderPanel();
-      };
-    }
+    if (clearBtn) clearBtn.onclick = clearPreview;
     const saveForm = panel.querySelector("#fl-save-form");
     if (saveForm) {
       saveForm.onsubmit = (e) => {
@@ -892,6 +900,14 @@ export function createFlashLab({
     return open;
   }
 
+  function clearPreview() {
+    simSeq += 1;
+    lastLabResult = null;
+    labError = "";
+    clear3d();
+    if (open) renderPanel();
+  }
+
   function dispose() {
     disposed = true;
     roundToken += 1;
@@ -912,6 +928,7 @@ export function createFlashLab({
     tick,
     openBestComparison,
     runLabSimulate,
+    clearPreview,
     get isOpen() { return open; },
     get isInspecting() { return inspecting; },
     get tab() { return activeTab; },

@@ -7,6 +7,8 @@ Read-only share routes (`/coach/shared/{share_token}/*`) validate a
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from pathlib import Path
 import gzip
 import json
 import tarfile
@@ -25,7 +27,7 @@ from commons_account.routes import current_user
 from commons_roles import user_role
 
 from .assets import CoachMapAssetStore, MapPackageBusyError, shared_asset_store
-from . import flash_service, insights, study
+from . import flash_service, insights, map_cover, study
 from .constants import (
     DEFAULT_GAME,
     DIGEST_RE,
@@ -166,6 +168,7 @@ class FlashActor(BaseModel):
     agent: str = ""
     eye_cm: Position = Field(validation_alias=AliasChoices("eye_cm", "pos_cm", "eye"))
     yaw_deg: FiniteFloat | None = Field(default=None, validation_alias=AliasChoices("yaw_deg", "yaw"))
+    pitch_deg: FiniteFloat = 0.0
 
 
 class FlashSmoke(BaseModel):
@@ -173,6 +176,15 @@ class FlashSmoke(BaseModel):
     y: FiniteFloat
     z: FiniteFloat
     radius: FiniteFloat = 450.0
+
+
+class RecordedAim(BaseModel):
+    kind: Literal["underhand", "overhand"]
+    yaw_deg: FiniteFloat
+    pitch_deg: FiniteFloat
+
+
+FlightSample = tuple[Annotated[FiniteFloat, Field(ge=0, le=10)], FiniteFloat, FiniteFloat, FiniteFloat]
 
 
 class FlashSimulateRequest(BaseModel):
@@ -187,8 +199,9 @@ class FlashSimulateRequest(BaseModel):
     enemies: list[FlashActor] = Field(default_factory=list, max_length=16)
     mates: list[FlashActor] = Field(default_factory=list, max_length=10)
     smokes: list[FlashSmoke] = Field(default_factory=list, max_length=16)
-    recorded_path: list[list[FiniteFloat]] | None = Field(default=None, max_length=160)
-    recorded_pop: list[FiniteFloat] | None = Field(default=None, max_length=4)
+    recorded_aim: RecordedAim | None = None
+    recorded_path: list[FlightSample] | None = Field(default=None, max_length=160)
+    recorded_pop: FlightSample | None = None
 
 
 class FlashHoldRequest(BaseModel):
@@ -200,8 +213,8 @@ class FlashHoldRequest(BaseModel):
     player_cm: Position
     player_samples: list[list[FiniteFloat]] = Field(default_factory=list, max_length=64)
     smokes: list[FlashSmoke] = Field(default_factory=list, max_length=16)
-    flash_path: list[list[FiniteFloat]] | None = Field(default=None, max_length=160)
-    flash_pop: list[FiniteFloat] | None = Field(default=None, max_length=4)
+    flash_path: list[FlightSample] | None = Field(default=None, max_length=160)
+    flash_pop: FlightSample | None = None
 
 
 class MatchNoteCreateRequest(BaseModel):
@@ -316,6 +329,20 @@ def list_maps(
         raise HTTPException(400, str(err)) from None
 
 
+@lru_cache(maxsize=2)
+def _bind_viewer_metadata(path: Path) -> bytes:
+    metadata = json.loads(path.read_bytes())
+    if not metadata.get("cover"):
+        metadata["cover"] = map_cover.cover(path.parent, "Bind")
+    return json.dumps(metadata, separators=(",", ":")).encode()
+
+
+def _map_response(request: Request, game_id: str, path: Path, content_type: str, headers: dict[str, str]) -> Response:
+    if game_id == "valorant" and path.name == "Bind.json" and request.query_params.get("viewer") == "1":
+        return Response(_bind_viewer_metadata(path), media_type="application/json", headers=headers)
+    return FileResponse(path, media_type=content_type, headers=headers)
+
+
 @router.get("/assets/v/{version_sha256}/{game_id}/{map_id}/{filename}")
 def get_map_asset_file(
     version_sha256: str,
@@ -343,7 +370,7 @@ def get_map_asset_file(
     headers = {"Cache-Control": "private, max-age=31536000, immutable"}
     if content_encoding:
         headers["Content-Encoding"] = content_encoding
-    return FileResponse(path, media_type=content_type, headers=headers)
+    return _map_response(request, game_id, path, content_type, headers)
 
 
 @router.get("/matches")
@@ -517,7 +544,7 @@ def get_shared_map_asset(share_token: str, version_sha256: str, filename: str, r
     headers = {"Cache-Control": "private, max-age=31536000, immutable"}
     if content_encoding:
         headers["Content-Encoding"] = content_encoding
-    return FileResponse(path, media_type=content_type, headers=headers)
+    return _map_response(request, game_id, path, content_type, headers)
 
 
 @router.post("/shared/{share_token}/flash/simulate")
@@ -825,7 +852,7 @@ def get_public_map_asset(
     headers = {"Cache-Control": "public, max-age=31536000, immutable"}
     if content_encoding:
         headers["Content-Encoding"] = content_encoding
-    return FileResponse(path, media_type=content_type, headers=headers)
+    return _map_response(request, game_id, path, content_type, headers)
 
 
 @router.post("/public/flash/simulate")

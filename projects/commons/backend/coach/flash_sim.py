@@ -2011,6 +2011,7 @@ def dodge_window_ms(
     enemy_yaw_deg: float | None = None,
     *,
     times_are_ms: bool = False,
+    enemy_pitch_deg: float = 0.0,
     smokes_m: Sequence[tuple[float, float, float, float]] = (),
     deadline: float | None = None,
     raise_on_timeout: bool = False,
@@ -2042,6 +2043,7 @@ def dodge_window_ms(
     if pop_t <= start_t:
         return 0
     # An early glimpse still gives warning after a bounce takes the flash behind cover.
+    forward = direction(enemy_yaw_deg, enemy_pitch_deg) if enemy_yaw_deg is not None else None
     for i in range(math.ceil((pop_t - start_t) / 0.025)):
         if deadline is not None and (i & 3) == 0 and time.monotonic() >= deadline:
             if raise_on_timeout:
@@ -2049,7 +2051,7 @@ def dodge_window_ms(
             return None
         probe = start_t + i * 0.025
         pt = _interp_path(path_s, probe)
-        in_fov = enemy_yaw_deg is None or _in_front_cone(eye_m, enemy_yaw_deg, pt, cos_limit=0.0)
+        in_fov = forward is None or sum(v * (p - e) for v, p, e in zip(forward, pt, eye_m)) >= 0
         if in_fov and not _segment_blocked_by_smokes(eye_m, pt, smokes_m) and (mesh is None or mesh.has_los(eye_m, pt)):
             return round((pop_t - probe) * 1000)
     return 0
@@ -2272,9 +2274,11 @@ def evaluate_flash_lab(
     yaw_deg: float,
     pitch_deg: float,
     kind: str = "overhand",
+    *,
+    launch_velocity_m: Vec3 | None = None,
 ) -> Json:
     """Simulate a throw for the interactive 3D Flash Lab and sample blinded floor zones around pop."""
-    sim = simulate_flash(mesh, eye_cm, yaw_deg, pitch_deg, kind=kind)
+    sim = simulate_flash(mesh, eye_cm, yaw_deg, pitch_deg, kind=kind, launch_velocity_m=launch_velocity_m)
     pop = sim["pop"]
     pop_m = (pop[1] * 0.01, pop[2] * 0.01, pop[3] * 0.01)
     coverage: list[list[float]] = []  # [x_cm, y_cm, z_cm, dodge_ms]

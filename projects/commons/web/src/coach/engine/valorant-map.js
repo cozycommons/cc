@@ -7,6 +7,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
   let realGeometry = false;
   let mapDetails = Promise.resolve();
   let mapMinimap = null;
+  let playBounds = null;
 
   const MAP_SKIES = {
     abyss: { top: 0x1e2c44, mid: 0x3b4f6e, horizon: 0x74859c, ground: 0x262e3a, sun: 0xfff0d8, skyCol: 0xbfd4f5, groundCol: 0x5c687a, fog: 0x4b5c74, sunI: 2.0, skyI: 1.95 },
@@ -203,7 +204,9 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     const play = S.play || [-5000, -5000, -1000, 5000, 5000, 1000];
     const lo = W(play[0], play[1], play[2]), hi = W(play[3], play[4], play[5]);
     const playBox = new THREE.Box3().setFromPoints([lo, hi]);
+    playBounds = playBox;
     const centre = lo.clone().add(hi).multiplyScalar(0.5), reach = lo.distanceTo(hi) / 2;
+    if (!M.floors.length) mapCenter.copy(centre);
     const preset = MAP_SKIES[String(name || "").trim().toLowerCase()] || null;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
@@ -356,6 +359,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     mapDetails = Promise.resolve();
     const M = await (await coachFetch(`/api/maps3d/${encodeURIComponent(name)}`)).json();
     mapMinimap = M.minimap || null;
+    playBounds = null;
     realGeometry = false;
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.toneMappingExposure = 1.0;
@@ -491,5 +495,5 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
 
   return { load: round => buildMap(round.map), get walls() { return walls; }, get center() { return mapCenter; },
     get callouts() { return callouts; }, get solid() { return realGeometry; }, get details() { return mapDetails; },
-    get minimap() { return mapMinimap; } };
+    get playBounds() { return playBounds; }, get minimap() { return mapMinimap; } };
 }

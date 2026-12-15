@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KAY/O Match Mode</title>
+<!--
+  Phone / second-screen companion. It never talks to the game: you pick map, side and
+  site yourself and it shows the plan from the same APIs as the main page.
+-->
+<style>
+  :root { --bg: #0f1115; --panel: #171a21; --line: #262a34; --text: #e6e8ee; --muted: #8b93a7; --accent: #5ad1c9; --warn: #ff6b5e; --knife: #b48cff; --flash: #f5f5f5; --molly: #ff9b45; --gold: #ffe14d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; padding: 12px 16px 40px; max-width: 560px; margin-inline: auto; }
+  h1 { font-size: 17px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+  h1 a { font-size: 13px; color: var(--accent); }
+  select, button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .row { display: flex; gap: 8px; margin-bottom: 10px; }
+  .row > * { flex: 1; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { flex: 1; border: 0; border-radius: 0; }
+  .seg button.on { background: var(--accent); color: #0b1514; font-weight: 700; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .step { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .step:first-of-type { border-top: 0; }
+  .clock { font-variant-numeric: tabular-nums; font-weight: 800; font-size: 20px; color: var(--gold); }
+  .muted { color: var(--muted); font-size: 13px; }
+  .tag { font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; margin-right: 4px; }
+  .good { color: var(--accent); } .bad { color: var(--warn); }
+  a { color: var(--accent); }
+  canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 10px; background: #000; }
+  .big { font-size: 18px; font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>KAY/O Match Mode <a href="/">full app</a></h1>
+<div class="row"><select id="map"></select><a id="caught" class="muted" hidden></a></div>
+<div class="row"><div class="seg" id="side"><button data-v="attack">Attack</button><button data-v="defense">Defense</button></div></div>
+<div class="row"><div class="seg" id="site"></div></div>
+<div class="card" id="catalog-lineup" hidden></div>
+<div id="card"></div>
+<canvas id="cv" width="700" height="700"></canvas>
+<div class="muted" style="margin:6px 0 14px">Yellow arrows: your lineups for this card. Green dots: defensive spots that win their duels; red: spots that lose them.</div>
+<div class="card" id="practice"></div>
+<div class="card" id="after"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const st = { side: "attack", site: null, map: null, maps: {}, plan: null, angles: null, lineups: [], catalog: [] };
+const keep = (k, v) => { try { localStorage.setItem("kayo-match-" + k, v); } catch {} };
+const recall = (k) => { try { return localStorage.getItem("kayo-match-" + k); } catch { return null; } };
+async function api(p, o = {}) { const r = await fetch(p, { headers: { "Content-Type": "application/json" }, ...o }); const d = await r.json(); if (!r.ok) throw new Error(d.error || r.statusText); return d; }
+const clock = (s) => { const t = Math.max(0, Math.round(100 - s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const pct = (x) => `${Math.round(x * 100)}%`;
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const lesson = (id) => `/?lineup=${encodeURIComponent(id)}`;
+const COLOR = { knife: "var(--knife)", flash: "var(--flash)", molly: "var(--molly)" };
+const VERB = { knife: "Knife", flash: "Right-click flash", molly: "Molly" };
+
+function seg(id, values, cur, onPick, label = (v) => v) {
+  const el = $(id);
+  el.innerHTML = values.map((v) => `<button data-v="${v}" class="${v === cur ? "on" : ""}">${label(v)}</button>`).join("");
+  el.querySelectorAll("button").forEach((b) => (b.onclick = () => onPick(b.dataset.v)));
+}
+
+function saved(l) { return st.lineups.find((x) => !x.catalog_id && x.map === st.map && x.ability === l.ability && x.callout === l.to.callout); }
+function lineupLine(l) {
+  const s = saved(l);
+  const clip = s?.video || `https://www.youtube.com/results?search_query=${encodeURIComponent(`kayo ${l.ability} lineup ${st.map} ${l.from.callout} ${l.to.callout}`)}`;
+  const status = !s ? `<span class="bad">not saved</span>` : s.learned ? `<span class="good">learned ✓</span>` : `<span class="muted">practising</span>`;
+  return `<span class="tag" style="color:${COLOR[l.ability]}">${l.ability}</span><b>${l.from.callout} → ${l.to.callout}</b>
+    · <a href="${clip}" target="_blank" rel="noopener">${s?.video ? "your clip" : "find clip"}</a> ${status}${s ? shots(s) : ""}`;
+}
+// Your stand/aim screenshots for a saved lineup; tap to open full size.
+function shots(s) {
+  const slots = ["stand", "aim"].filter((k) => s.images?.[k]);
+  if (!slots.length) return "";
+  return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">${slots.map((k) => {
+    const src = `/api/lineups/${s.id}/image/${k}?v=${encodeURIComponent(s.images[k])}`;
+    return `<a href="${src}" target="_blank"><div class="muted">${k === "stand" ? "stand" : "aim"}</div><img src="${src}" alt="${k}" style="width:100%;border-radius:8px"></a>`;
+  }).join("")}</div>`;
+}
+
+function renderPractice() {
+  const due = st.lineups.filter((l) => l.is_due);
+  const el = $("#practice");
+  if (!st.lineups.length) { el.innerHTML = `<div class="big">Practice</div><div class="muted">No saved lineups yet. Open Lineups in the full app to save one for review.</div>`; return; }
+  el.innerHTML = `<div class="big">Practice today (${due.length})</div>
+    <div class="muted">Custom game, infinite abilities. Tap "Landed" only if it landed first try.</div>
+    ${due.slice(0, 5).map((l) => `<div class="step" style="grid-template-columns:1fr"><div><span class="tag" style="color:${COLOR[l.ability] || "var(--accent)"}">${l.ability}</span><b>${l.map}</b> · ${esc(l.title)}
+      ${l.catalog_id ? `<div><a href="${lesson(l.catalog_id)}">Review the steps and video</a></div>` : l.video?.startsWith("/watch3d?") ? `<div><a href="${esc(l.video)}">Compare both flights</a> · ${esc(l.notes)}</div>` : ""}${shots(l)}
+      <div class="row" style="margin:8px 0 0"><button data-id="${l.id}" data-r="clean">Landed</button><button data-id="${l.id}" data-r="miss">Missed</button></div></div></div>`).join("") || `<div class="muted">Nothing due today.</div>`}`;
+  el.querySelectorAll("button[data-id]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    await api(`/api/lineups/${b.dataset.id}/drill`, { method: "POST", body: JSON.stringify({ result: b.dataset.r }) });
+    st.lineups = await api("/api/lineups");
+    renderPractice(); render();
+  });
+}
+
+function renderCatalog() {
+  const el = $("#catalog-lineup");
+  const l = st.catalog.find((lineup) => lineup.map === st.map);
+  el.hidden = !l || st.side !== "attack";
+  if (el.hidden) return;
+  const s = st.lineups.find((saved) => saved.catalog_id === l.id);
+  const progress = !s ? "You haven't saved this lineup yet." : s.learned ? "Learned in spaced review." : "Saved for spaced review.";
+  el.innerHTML = `<div class="big">${esc(l.title)}</div>
+    <div>${esc(l.steps.when)}</div>
+    <div class="muted">${progress} <a href="${lesson(l.id)}">See the steps and video</a>.</div>`;
+}
+
+function render() {
+  renderCatalog();
+  const P = st.plan, S = P?.sites.find((s) => s.site === st.site), A = st.angles?.sites?.[st.site];
+  if (!S) { $("#card").innerHTML = `<div class="card muted">No ranked data for ${st.map} yet.</div>`; draw([]); return; }
+  const pace = S.pace.you || S.pace.all;
+  const take = pace.entry ?? pace.first_fight, plant = pace.plant;
+  const by = (ab, side) => S.lineups.find((l) => l.ability === ab && l.side === side);
+  const knife = by("knife", st.side), flash = by("flash", "attack"), molly = by("molly", "attack");
+  const steps = [];
+  if (st.side === "attack") {
+    steps.push([clock(0) + "–" + clock(take - 8), `Walk to ${S.lineups[0]?.from.callout || "your staging spot"}. Don't take the first fight; the round's first kill comes around ${clock(pace.first_fight)} and it's usually a pick elsewhere.`]);
+    if (knife) steps.push([clock(take - 5), `${VERB.knife} ${lineupLine(knife)}<div class="muted">Pops after about 1 s and blocks abilities within 15 m for 8 s; call how many it hit so the team is on site before it ends.</div>`]);
+    if (flash) steps.push([clock(take), `${VERB.flash} ${lineupLine(flash)}<div class="muted">1 s fuse as your entry swings. Then trade them within 3 s.</div>`]);
+    if (molly) steps.push([plant != null ? "after " + clock(plant) : "post-plant", `${VERB.molly} ${lineupLine(molly)}<div class="muted">Deny the retake path; don't chase kills.</div>`]);
+  } else {
+    const holds = (A?.holds || []).filter((h) => h.duel.verdict === "better").slice(0, 3);
+    const avoid = (A?.holds || []).filter((h) => h.duel.verdict === "worse");
+    steps.push(["setup", `Hold ${holds.length ? holds.map((h) => `<b class="good">${h.callout}</b> ${pct(h.duel.rate)}`).join(", ") : "a spot near the site (no spot stands out here)"}${avoid.length ? `<div class="muted">Avoid sitting in ${avoid.map((h) => `<span class="bad">${h.callout}</span> ${pct(h.duel.rate)}`).join(", ")}: those spots lose their fights.</div>` : ""}`]);
+    if (knife) steps.push([clock(take - 6), `${VERB.knife} ${lineupLine(knife)}<div class="muted">Thrown just before attackers usually arrive: tags the stack, kills their utility for 8 s.</div>`]);
+    steps.push([clock(take), `Attackers usually hit ${S.site} now. If you're the one far away, rotate on the knife call, not on the plant.`]);
+  }
+  $("#card").innerHTML = `<div class="card">
+      <div class="big">${st.map} ${S.site} · ${st.side}</div>
+      <div class="muted">Timings from ${pace.rounds} ${pace.rank} ranked rounds. Round clock as shown in game.</div>
+      ${steps.map(([t, html]) => `<div class="step"><div class="clock">${t}</div><div>${html}</div></div>`).join("")}
+    </div>`;
+  const arrows = (st.side === "attack" ? [knife, flash, molly] : [knife]).filter(Boolean);
+  draw(arrows, A?.holds || []);
+}
+
+let img = null;
+function draw(arrows = [], holds = []) {
+  const cv = $("#cv"), ctx = cv.getContext("2d"), N = cv.width;
+  ctx.clearRect(0, 0, N, N);
+  if (img?.complete) { ctx.globalAlpha = 0.8; ctx.drawImage(img, 0, 0, N, N); ctx.globalAlpha = 1; }
+  for (const h of holds) {
+    if (h.duel.verdict === "same" || h.u == null) continue;
+    ctx.fillStyle = h.duel.verdict === "better" ? "#5ad1c9" : "#ff6b5e";
+    ctx.beginPath(); ctx.arc(h.u * N, h.v * N, 9, 0, 7); ctx.fill();
+  }
+  ctx.font = "bold 14px system-ui"; ctx.textAlign = "center";
+  for (const c of st.maps[st.map]?.callouts || []) { ctx.fillStyle = "rgba(255,255,255,.75)"; ctx.fillText(c.name, c.u * N, c.v * N); }
+  ctx.strokeStyle = ctx.fillStyle = "#ffe14d"; ctx.lineWidth = 4;
+  arrows.forEach((l, i) => {
+    const ax = l.from.u * N, ay = l.from.v * N, bx = l.to.u * N, by = l.to.v * N, t = Math.atan2(by - ay, bx - ax);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - 16 * Math.cos(t - 0.4), by - 16 * Math.sin(t - 0.4)); ctx.lineTo(bx - 16 * Math.cos(t + 0.4), by - 16 * Math.sin(t + 0.4)); ctx.fill();
+    ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(ax, ay, 12, 0, 7); ctx.fill();
+    ctx.fillStyle = "#ffe14d"; ctx.fillText(l.ability[0].toUpperCase(), ax, ay + 5);
+  });
+}
+
+async function loadMap(name) {
+  st.map = name; keep("map", name);
+  img = new Image(); img.crossOrigin = "anonymous"; img.onload = render; img.src = st.maps[name].image;
+  [st.plan, st.angles, st.lineups] = await Promise.all([
+    api(`/api/plan?map=${encodeURIComponent(name)}`),
+    api(`/api/meta/angles?map=${encodeURIComponent(name)}`),
+    api("/api/lineups"),
+  ]);
+  const sites = st.plan.sites.map((s) => s.site);
+  if (!sites.includes(st.site)) st.site = sites[0];
+  pickSite(st.site);
+  renderPractice();
+  // Spots where enemies caught your crosshair off on this map (aim.py), shown in 3D.
+  api(`/api/caught?map=${encodeURIComponent(name)}`).then((c) => {
+    if (st.map !== name) return;
+    $("#caught").hidden = !c.spots.length;
+    $("#caught").textContent = `Where you got caught on ${name} ▸`;
+    $("#caught").href = `/watch3d?caught=${encodeURIComponent(name)}`;
+  }).catch(() => { $("#caught").hidden = true; });
+}
+function pickSite(v) { st.site = v; seg("#site", st.plan.sites.map((s) => s.site), v, pickSite, (x) => `${x} site`); render(); }
+function pickSide(v) { st.side = v; keep("side", v); seg("#side", ["attack", "defense"], v, pickSide, (x) => x[0].toUpperCase() + x.slice(1)); render(); }
+
+async function renderAfter() {
+  const [t, replays] = await Promise.all([api("/api/trend"), api("/api/replays").catch(() => ({files: []}))]);
+  const games = replays.files.filter(f => f.imported).sort((a,b) => (b.started_at || "").localeCompare(a.started_at || ""));
+  const last = t.weeks[t.weeks.length - 1];
+  const row = (k) => t.rows.find((r) => r.key === k);
+  const val = (k) => { const r = row(k); const v = last && r?.values[last.week]; return v == null ? "–" : pct(v); };
+  $("#after").innerHTML = `<div class="big">After the match</div>
+    <div class="muted">This week${last ? ` (${last.matches} matches, ${last.lobby_rank || "?"} lobbies)` : ""}: your deaths traded ${val("traded_death")}, you trade teammates ${val("trade_rate")}, headshots ${val("headshot")}.</div>
+    ${games.length ? `<div class="row" style="align-items:center;margin-top:8px"><select id="gameReplay" aria-label="Imported game">${games.map(f => `<option value="${esc(f.match_id)}">${esc(f.map)} · ${esc(f.started_at?.slice(0,10) || f.modified.slice(0,10))}</option>`).join("")}</select><a id="watchGame" href="/watch3d?replay=${encodeURIComponent(games[0].match_id)}">Watch in 3D</a></div>` : ""}
+    <div class="row" style="margin-top:8px"><button id="sync">Sync my matches</button></div><div class="muted" id="syncMsg"></div>`;
+  if (games.length) $("#gameReplay").onchange = e => {
+    $("#watchGame").href = "/watch3d?replay=" + encodeURIComponent(e.target.value);
+  };
+  $("#sync").onclick = async () => {
+    $("#sync").disabled = true; $("#syncMsg").textContent = "Syncing… (can take a minute or two)";
+    try {
+      const { accounts } = await api("/api/summary");
+      let added = 0;
+      for (const a of accounts) added += (await api("/api/sync", { method: "POST", body: JSON.stringify({ name: a.name, tag: a.tag, mode: "competitive", pages: 2 }) })).new;
+      $("#syncMsg").textContent = `${added} new match${added === 1 ? "" : "es"}.`;
+      renderAfter();
+    } catch (e) { $("#syncMsg").textContent = e.message; }
+    $("#sync").disabled = false;
+  };
+}
+
+(async () => {
+  api("/api/lineup-catalog").then((catalog) => { st.catalog = catalog; renderCatalog(); })
+    .catch((e) => { console.error("Could not load the lineup catalog.", e); });
+  const [maps, sum] = await Promise.all([api("/api/maps"), api("/api/summary")]);
+  st.maps = Object.fromEntries(maps.map((m) => [m.name, m]));
+  const counts = sum.matches_by_map;
+  const names = Object.keys(st.maps).sort((a, b) => (counts[b] || 0) - (counts[a] || 0) || a.localeCompare(b));
+  $("#map").innerHTML = names.map((n) => `<option>${n}</option>`).join("");
+  $("#map").onchange = (e) => loadMap(e.target.value);
+  const m = recall("map") in st.maps ? recall("map") : names[0];
+  $("#map").value = m;
+  st.side = recall("side") === "defense" ? "defense" : "attack";
+  pickSide(st.side);
+  await loadMap(m);
+  renderAfter();
+})().catch((e) => { $("#card").innerHTML = `<div class="card bad">${e.message}</div>`; });
+</script>
+</body>
+</html>

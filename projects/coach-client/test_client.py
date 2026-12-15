@@ -15,6 +15,8 @@ if str(CLIENT_DIR) not in sys.path:
     sys.path.insert(0, str(CLIENT_DIR))
 
 import client  # noqa: E402
+import replay_ingest  # noqa: E402
+from test_replay_ingest import MATCH_ID, FakeExportRunner, fixture_match  # noqa: E402
 
 
 class CoachClientTests(unittest.TestCase):
@@ -31,36 +33,53 @@ class CoachClientTests(unittest.TestCase):
             filtered = client.list_local_demos(root, exclude_match_ids={"match-1"})
             self.assertEqual([d["match_id"] for d in filtered], ["match-2"])
 
-    def test_parse_vrf_with_runner_and_parse_json(self) -> None:
+    def test_parse_vrf_writes_compact_recording(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            vrf = root / "match-abc.vrf"
+            vrf = root / f"{MATCH_ID}.vrf"
             vrf.write_bytes(b"fake-vrf")
-            fake_cli = root / "ValorantReplayParser.Cli.exe"
-            fake_cli.write_bytes(b"exe")
-
-            def fake_runner(cmd, **kwargs):
-                out_json = Path(cmd[3])
-                out_json.write_text(json.dumps({"map": "bind", "rounds": [1, 2]}), encoding="utf-8")
-
-                class Proc:
-                    returncode = 0
-                    stdout = ""
-                    stderr = ""
-
-                return Proc()
+            cli_dir = root / "vrf-cli"
+            cli_dir.mkdir()
+            (cli_dir / "CliReader.dll").write_bytes(b"dll")
+            (root / "dotnet").mkdir()
+            dotnet = root / "dotnet" / "dotnet.exe"
+            dotnet.write_bytes(b"exe")
+            match_path = root / "match.json"
+            match_path.write_text(json.dumps({"status": 200, "data": fixture_match()}), encoding="utf-8")
+            runner = FakeExportRunner()
 
             parsed = client.parse_demo_to_gz(
                 vrf,
-                out_path=root / "out" / "match-abc.json.gz",
-                parser_path=fake_cli,
-                runner=fake_runner,
+                out_path=root / "out" / f"{MATCH_ID}.json.gz",
+                parser_path=cli_dir,
+                match_json=match_path,
+                runner=runner,
             )
-            self.assertEqual(parsed["match_id"], "match-abc")
-            self.assertEqual(len(parsed["sha256"]), 64)
+
+            self.assertEqual(runner.commands[0][:4], [str(dotnet), str(cli_dir / "CliReader.dll"), "export", str(vrf)])
+            self.assertEqual(parsed["match_id"], MATCH_ID)
+            self.assertEqual(parsed["sha256"], client.sha256_file(Path(parsed["output_path"])))
+            self.assertEqual(parsed["summary"]["players_tracked"], 2)
             doc = json.loads(gzip.decompress(Path(parsed["output_path"]).read_bytes()).decode("utf-8"))
-            self.assertEqual(doc["match_id"], "match-abc")
-            self.assertEqual(doc["map"], "bind")
+            self.assertEqual((doc["match_id"], doc["map"], len(doc["shots"]), len(doc["damage"])), (MATCH_ID, "Ascent", 1, 1))
+
+    def test_parse_vrf_requires_match_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vrf = Path(tmp) / f"{MATCH_ID}.vrf"
+            vrf.write_bytes(b"fake-vrf")
+            with self.assertRaisesRegex(replay_ingest.ReplayPrerequisiteError, "--match-json"):
+                client.parse_demo_to_gz(vrf, out_path=Path(tmp) / "out.json.gz", runner=FakeExportRunner())
+
+    def test_parse_json_and_json_gz(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "match-abc.json"
+            raw.write_text(json.dumps({"match_id": "match-abc", "map": "Bind"}), encoding="utf-8")
+            parsed = client.parse_demo_to_gz(raw, out_path=root / "a" / "match-abc.json.gz")
+            doc = json.loads(gzip.decompress(Path(parsed["output_path"]).read_bytes()))
+            self.assertEqual(doc["map"], "Bind")
+            again = client.parse_demo_to_gz(Path(parsed["output_path"]), out_path=root / "b" / "match-abc.json.gz")
+            self.assertEqual(again["sha256"], parsed["sha256"])
 
     def test_upload_sends_zero_credentials_and_verifies_sha(self) -> None:
         received: dict = {}

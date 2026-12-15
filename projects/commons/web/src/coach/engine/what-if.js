@@ -140,7 +140,8 @@ export function comparison(main, api, edit, resume) {
       bar.querySelector("details p").textContent="First sight to pop "+warning(model.recordedWarning)+" → "+warning(model.warning)+". "+
         (model.angle==null?"No confirmed view of the pop. ":"Pop "+model.angle+"° from the center of the view. ")+
         (ref.n?"The example uses the median of "+ref.n+" enemy blinds from your other rounds with this throw type. ":"No matching duration samples. ")+
-        "Both views use illustrative brightness and recovery. Analysis shows the path through the blind. The direct-blind check uses facing, range, walls and known smoke. "+
+        (data.calibrated?"Estimated from the start of your recorded flight. ":"Uses standard throw physics. ")+
+        "Brightness and recovery are illustrative. The sightline check uses facing, range, walls and smoke. "+
         (body.reaction==="recorded"?"Movement and facing follow the recording.":!model.camera.length?"No early visual cue to react to.":body.reaction==="hold"?"Facing stays fixed from the first visible cue until after the pop.":
         "The response starts 200 ms after the first visible cue. "+(body.reaction==="turn"?"Turn 125° over 180 ms.":"Move back up to 1 m, limited by cover."))+
         " Possible sound cues · "+noise+". Distances are estimates. We don’t know what was heard. Game view uses synthesized cues for the selected flight.";
@@ -158,14 +159,14 @@ export function comparison(main, api, edit, resume) {
     verdict.hidden=false;
     verdict.textContent="Checking nearby throws against your recorded fight…";
     try{
-      const query=new URLSearchParams({match:round.match_id,round:round.round,release:flash.t.toFixed(2)});
+      const query=new URLSearchParams({match:round.match_id,round:round.round,release:flash.t.toFixed(2),observer:context.agent.id});
       const res=await coachFetch("/api/my-flashes?"+query,{signal:current.signal});
       const book=await res.json();
       if(current!==request)return;
       if(!res.ok || !book.choices)throw Error(book.error||"Search unavailable for this throw.");
       const c=book.choices.find(x=>x.better);
       if(!c){
-        verdict.textContent="Keep your original. No tested throw clearly cut warning while preserving coverage and timing. This trial is for comparison only.";
+        verdict.textContent=book.note||"No verified improvement for this opponent.";
         return;
       }
       input.value="recorded";

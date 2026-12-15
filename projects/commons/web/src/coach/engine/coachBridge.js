@@ -222,7 +222,8 @@ function safeMapAssetUrl(meta, suffix) {
   if ((!isAuthedRoot && !isPublicRoot && !isSharedRoot) || root.includes('..') || !displayName || displayName.includes('/')) {
     return null;
   }
-  return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}`;
+  const variant = displayName === 'Bind' && suffix === 'json' ? '?viewer=1' : '';
+  return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}${variant}`;
 }
 
 function safeMapGlbUrl(meta) {
@@ -250,11 +251,13 @@ function assetNeedsAuth(meta) {
 }
 
 function mapAssetCacheKey(meta, assetUrl, suffix) {
+  const parsed = new URL(assetUrl, window.location.href);
+  const variant = parsed.search;
   if (meta?.version_sha256 && meta?.map_id && meta?.display_name) {
     const game = String(meta.game_id || bridgeState.gameId || 'valorant').toLowerCase();
-    return `https://coach-assets.local/coach/assets/v/${encodeURIComponent(meta.version_sha256)}/${encodeURIComponent(game)}/${encodeURIComponent(meta.map_id)}/${encodeURIComponent(`${meta.display_name}.${suffix}`)}`;
+    return `https://coach-assets.local/coach/assets/v/${encodeURIComponent(meta.version_sha256)}/${encodeURIComponent(game)}/${encodeURIComponent(meta.map_id)}/${encodeURIComponent(`${meta.display_name}.${suffix}`)}${variant}`;
   }
-  return `https://coach-assets.local${new URL(assetUrl).pathname}`;
+  return `https://coach-assets.local${parsed.pathname}${variant}`;
 }
 
 async function openCacheSafe(name) {
@@ -1233,7 +1236,8 @@ function formatAlternative(alt, throwT) {
     kind: alt.kind || 'overhand',
     yaw: alt.yaw_deg ?? alt.yaw ?? 0,
     pitch: alt.pitch_deg ?? alt.pitch ?? 0,
-    summary: alt.summary || alt.verdict || 'Calibrated 0-team-flash alternative throw.',
+    summary: alt.summary || alt.verdict || '',
+    enemies_blinded: alt.enemies_blinded || [],
     forgiving: Boolean(alt.forgiving),
     dodge_ms: alt.dodge_ms ?? null,
     pop,
@@ -1335,6 +1339,11 @@ async function handleRoundFlashesGet(matchId, roundIdx) {
   return jsonResponse({ match_id: matchId, round: roundIdx, map: mapName, flashes });
 }
 
+function recordedAim(flash, origin) {
+  const kind = /^kayo_flash_drive_(overhand|underhand)$/.exec(flash.kind)?.[1];
+  return kind ? { kind, yaw_deg: origin[4] || 0, pitch_deg: origin[5] || 0 } : undefined;
+}
+
 async function handleRoundFlashesPost(matchId, roundIdx, body) {
   const { doc, rec } = await getReplayAndMatch(matchId);
   const world = sliceWorldRound(matchId, doc, rec, roundIdx);
@@ -1372,6 +1381,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
       label: info.agent || 'Player',
       eye_cm: [row[1], row[2], row[3] + 76],
       yaw_deg: wrapDeg(row[4] || 0),
+      pitch_deg: row[5] || 0,
     };
     if (info.team === myTeam) mates.push(actor);
     else enemies.push(actor);
@@ -1399,6 +1409,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     enemies,
     mates,
     smokes,
+    recorded_aim: recordedAim(flash, originRow),
     ...(recordedPath.length && recordedPop ? { recorded_path: recordedPath, recorded_pop: recordedPop } : {}),
   };
   const token = bridgeState.getToken();
@@ -1496,7 +1507,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     // Reference median blind duration across matching throws in the match
     const refDurations = [];
     for (const f of doc?.flashes || []) {
-      if (f?.puuid !== flash.puuid) continue;
+      if (f?.puuid !== flash.puuid || f.kind !== 'kayo_flash_drive_' + kind || f.round === roundIdx) continue;
       for (const h of f.hits || []) {
         if (h?.puuid && world.players[h.puuid]?.team !== myTeam && Number(h.seconds) > 0) {
           refDurations.push(Number(h.seconds));
@@ -1506,7 +1517,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     refDurations.sort((a, b) => a - b);
     const medianSec = refDurations.length
       ? refDurations[Math.floor(refDurations.length / 2)]
-      : 2.0;
+      : null;
 
     const obsAtRelease = sampleSlicedAt(obsTracks, flash.t) || obsTracks[0] || null;
     const sounds = [];
@@ -1529,7 +1540,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
       recordedWarning,
       blind,
       angle,
-      reference: { seconds: Number(medianSec.toFixed(2)), n: refDurations.length },
+      reference: { seconds: medianSec, n: refDurations.length },
       sounds,
     };
   }
@@ -1542,6 +1553,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     exposed,
     missing,
     hits,
+    calibrated: sim.calibrated === true,
     verdicts: { enemies: enemyVerdicts, mates: mateVerdicts },
     ...(pov ? { pov } : {}),
   });
@@ -1634,7 +1646,7 @@ async function handleRoundCoveragePost(matchId, roundIdx, body) {
   }
 
   const hasTrial = body?.kind != null || body?.yaw != null || body?.pitch != null;
-  const kind = body?.kind === 'underhand' ? 'underhand' : (flash.kind?.endsWith('underhand') ? 'underhand' : 'overhand');
+  const kind = body?.kind ?? (flash.kind?.endsWith('underhand') ? 'underhand' : 'overhand');
   const eyeCm = [originRow[1], originRow[2], originRow[3] + 76];
   const yawDeg = wrapDeg((originRow[4] || 0) + Number(body?.yaw || 0));
   const pitchDeg = Math.max(-89, Math.min(89, (originRow[5] || 0) + Number(body?.pitch || 0)));
@@ -1659,8 +1671,10 @@ async function handleRoundCoveragePost(matchId, roundIdx, body) {
       label: h.label,
       eye_cm: [h.pose[1], h.pose[2], h.pose[3] + 76],
       yaw_deg: wrapDeg(h.pose[4]),
+      pitch_deg: h.pose[5],
     })),
     smokes,
+    recorded_aim: recordedAim(flash, originRow),
     recorded_path: recordedPath.length ? recordedPath : [[0, ...eyeCm], recordedPop],
     recorded_pop: recordedPop,
   };
@@ -1775,36 +1789,42 @@ async function handleMyFlashesGet(urlObj) {
   if (world.error) return jsonResponse({ choices: [] });
 
   const grades = (rec?.utility_grades || []).filter((g) => Number(g.round_num) === roundIdx);
-  const flash = (world.flashes || []).reduce((best, f) => {
-    if (!best) return f;
-    return Math.abs(f.t - releaseT) < Math.abs(best.t - releaseT) ? f : best;
-  }, null);
-  const casterRow = flash ? (sampleSlicedAt(world.tracks[flash.puuid], flash.t) || world.tracks[flash.puuid]?.[0] || null) : null;
-  const matchedGrade = grades[0];
+  const focus = pickFocusPuuid(doc, rec);
+  const flash = world.flashes.find((f) => f.puuid === focus && Math.abs(f.t - releaseT) <= 0.01);
+  const casterRow = flash && sampleSlicedAt(world.tracks[focus], flash.t);
+  const startMs = doc.rounds[roundIdx].buy_end ?? doc.rounds[roundIdx].start;
+  const matchedGrade = grades.find((g) => Math.abs(g.better_throw_json?.t_ms - startMs - releaseT * 1000) <= 10);
+  if (!matchedGrade || !casterRow) {
+    return jsonResponse({ choices: [], note: 'No matching grade for this release.' });
+  }
   const improveRes = await handleRoundFlashImprove(matchId, roundIdx, {
     grade_id: matchedGrade?.grade_id || null,
     throw_t: flash?.t ?? releaseT,
   });
   const improved = await improveRes.json();
   const alt = improved?.alternative;
-  if (!alt || !casterRow) {
-    return jsonResponse({ choices: [] });
-  }
+  if (!alt) return jsonResponse({ choices: [], note: improved.note || improved.error });
   const relYaw = Math.round(wrapDeg((alt.yaw ?? 0) - (casterRow[4] || 0)));
   const relPitch = Math.round(Math.max(-55, Math.min(55, (alt.pitch ?? 0) - (casterRow[5] || 0))));
-  const firstBlind = Array.isArray(alt.enemies_blinded) && alt.enemies_blinded.length ? alt.enemies_blinded[0] : null;
+  const observer = urlObj.searchParams.get('observer') || Object.keys(world.players).find(
+    (id) => world.players[id].team !== world.players[focus].team && alt.enemies_blinded.includes(world.players[id].agent),
+  );
+  if (!observer || !world.players[observer] || world.players[observer].team === world.players[focus].team) {
+    return jsonResponse({ choices: [], note: 'Choose an opponent to compare warning time.' });
+  }
+  const settings = {
+    index: world.flashes.indexOf(flash), observer, kind: alt.kind,
+    yaw: Math.max(-75, Math.min(75, relYaw)), pitch: relPitch,
+  };
+  const trial = await (await handleRoundFlashesPost(matchId, roundIdx, settings)).json();
+  const check = trial.pov;
+  const allyHit = trial.exposed?.some((pid) => world.players[pid]?.team === world.players[focus].team);
+  if (allyHit || !check?.blind || check.warning == null || check.recordedWarning == null
+      || check.recordedWarning - check.warning < 50) {
+    return jsonResponse({ choices: [], note: 'No verified reduction in warning for this opponent without a predicted team flash.' });
+  }
   return jsonResponse({
-    choices: [
-      {
-        better: true,
-        kind: alt.kind === 'underhand' ? 'underhand' : 'overhand',
-        yaw: Math.max(-75, Math.min(75, relYaw)),
-        pitch: relPitch,
-        observer: firstBlind || null,
-        warning: alt.dodge_ms ?? null,
-        summary: alt.summary || '',
-      },
-    ],
+    choices: [{ ...settings, better: true, observer: world.players[observer].agent, warning: check.warning, summary: alt.summary }],
   });
 }
 
