@@ -668,7 +668,7 @@ A package manifest (version 3) can also carry asset-free standalone WebGL/WASM b
 - **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
 - **Admin share management (API origin only, verified Commons admins):**
   - `POST /arcade/web-shares` (or MCP tool `arcade_create_web_share`) mints a 16-character URL-safe capability code (96 bits of OS entropy) pinned to a package version digest with a bounded TTL (`1..8760` hours, default `168`), returning `https://<player-origin>/arcade/s/{code}/` once.
-  - `GET /arcade/web-shares` (or `arcade_list_web_shares`) lists active share metadata without ever exposing raw secret codes. Only SHA-256 hashes of codes are stored in `arcade-packages/shares/web-shares.json`.
+  - `GET /arcade/web-shares` (or `arcade_list_web_shares`) lists active share metadata without ever exposing raw secret codes. Only SHA-256 hashes of codes are stored in `arcade-packages/shares/web-shares.json.gz`.
   - `DELETE /arcade/web-shares/{share_id}` (or `arcade_revoke_web_share`) revokes a share immediately; subsequent requests return `404`.
   - Active shares automatically protect their pinned package version during `PackageStore.prune()`.
 - **Credential-free isolated playback (player origin only when `ARCADE_PLAYER_ORIGIN` is configured):**
