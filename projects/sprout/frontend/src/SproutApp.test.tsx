@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
 import { parseChatGptExportClientSide } from "./exportParser";
+import { extractReleaseCourses, resolvePluginPath } from "../../src/release";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -239,6 +240,153 @@ describe("Sprout frontend", () => {
     expect(container.textContent).toContain("Private Tea House");
     expect(container.textContent).toContain("Play clip");
     expect(container.textContent).toContain("Release cccccccc");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test("hydrates packs, audio clips, and courses from local_plugin_url without R2", async () => {
+    const pluginOrigin = "https://mini.example.test:8445";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
+        }
+        if (url.endsWith("/api/sprout/state")) {
+          return Response.json({
+            ...MOCK_STATE,
+            prefs: { ...MOCK_STATE.prefs, local_plugin_url: pluginOrigin },
+          });
+        }
+        if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
+        if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url === `${pluginOrigin}/api/plugin/release/live`) {
+          return Response.json({
+            release: "d".repeat(64),
+            channel: "live",
+            source: "mac-mini-plugin",
+            manifest: {
+              format: "cozy-release/1",
+              app: "sprout",
+              channel: "live",
+              note: "Private local plugin",
+              files: {},
+              data: {
+                packs: [
+                  {
+                    id: "mini-pack-1",
+                    level: "L1",
+                    title: "Dim Sum Table",
+                    items: [
+                      {
+                        id: "mp-1",
+                        canto_trad: "唔該加水",
+                        canto_jyutping: "m4 goi1 gaa1 seoi2",
+                        mando_trad: "麻煩加個熱水",
+                        mando_pinyin: "má fán jiā ge rè shuǐ",
+                        english: "Could we get more tea water?",
+                        audio_canto_path: "/api/spiral/audio/0123456789abcdef0123.mp3",
+                      },
+                    ],
+                  },
+                ],
+                courses: [
+                  {
+                    id: "course-1",
+                    title: "Spoken Cantonese Foundations",
+                    lesson_count: 153,
+                    roadmap_path: "/roadmap/course-1",
+                  },
+                ],
+              },
+            },
+          });
+        }
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<SproutApp />);
+    });
+
+    expect(container.textContent).toContain("Local plugin · 1 packs");
+    expect(container.textContent).toContain("Dim Sum Table");
+    expect(container.textContent).toContain("Play clip");
+
+    const coursesTab = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Courses"),
+    );
+    await act(async () => {
+      coursesTab?.click();
+    });
+    expect(container.textContent).toContain("Spoken Cantonese Foundations");
+    expect(container.textContent).toContain("153 lessons");
+    const link = container.querySelector('a[href="https://mini.example.test:8445/roadmap/course-1"]');
+    expect(link).toBeTruthy();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test("falls back silently to open packs when local_plugin_url is offline and blocks unsafe plugin paths", async () => {
+    const pluginOrigin = "https://mini.example.test:8445";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
+        }
+        if (url.endsWith("/api/sprout/state")) {
+          return Response.json({
+            ...MOCK_STATE,
+            prefs: { ...MOCK_STATE.prefs, local_plugin_url: pluginOrigin },
+          });
+        }
+        if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
+        if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url.startsWith(pluginOrigin)) throw new TypeError("Failed to fetch");
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<SproutApp />);
+    });
+
+    expect(container.textContent).toContain("Plugin offline · open packs");
+    expect(container.textContent).toContain("Checking In & Questions");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    expect(resolvePluginPath("javascript:alert(1)", pluginOrigin)).toBeUndefined();
+    expect(resolvePluginPath("//evil.example/a.mp3", pluginOrigin)).toBeUndefined();
+    expect(resolvePluginPath("/api/spiral/audio/abc.mp3", pluginOrigin)).toBe(
+      `${pluginOrigin}/api/spiral/audio/abc.mp3`,
+    );
+    expect(
+      extractReleaseCourses(
+        {
+          format: "cozy-release/1",
+          app: "sprout",
+          channel: "live",
+          note: "",
+          files: {},
+          data: {
+            courses: [{ id: "bad", title: "Bad", lesson_count: 1, roadmap_path: "javascript:void(0)" }],
+          },
+        },
+        pluginOrigin,
+      ),
+    ).toEqual([]);
 
     await act(async () => {
       root.unmount();

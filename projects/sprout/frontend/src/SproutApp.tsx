@@ -3,7 +3,11 @@ import { Button } from "@ui-sdk/react/button";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ArrowLeft } from "lucide-react";
-import { hydrateReleasePacks } from "../../src/release";
+import {
+  extractReleaseCourses,
+  hydrateReleasePacks,
+  type PluginCourseSummary,
+} from "../../src/release";
 import {
   setAccountScope,
   sproutApi,
@@ -26,6 +30,8 @@ export default function SproutApp() {
   const [packs, setPacks] = useState<PhrasePack[]>([]);
   const [openPackIds, setOpenPackIds] = useState<ReadonlySet<string>>(new Set());
   const [activeReleaseId, setActiveReleaseId] = useState<string | null>(null);
+  const [pluginCourses, setPluginCourses] = useState<PluginCourseSummary[]>([]);
+  const [pluginStatus, setPluginStatus] = useState<"unconfigured" | "connected" | "offline">("unconfigured");
   const [openBank, setOpenBank] = useState<OpenBank | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("speak");
@@ -49,7 +55,24 @@ export default function SproutApp() {
     setOpenBank(bank);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
     const savedIds = new Set(st.ear_cards.map((c) => c.source_id).filter(Boolean));
-    const published = rel ? hydrateReleasePacks(rel.manifest, savedIds, st.prefs.local_plugin_url) : [];
+    const pluginUrl = st.prefs.local_plugin_url.trim();
+    const pluginRel = pluginUrl ? await sproutApi.pluginRelease(pluginUrl).catch(() => null) : null;
+
+    if (pluginRel) {
+      const pluginPacks = hydrateReleasePacks(pluginRel.manifest, savedIds, pluginUrl);
+      setPluginStatus("connected");
+      setPluginCourses(extractReleaseCourses(pluginRel.manifest, pluginUrl));
+      if (pluginPacks.length > 0) {
+        setPacks(pluginPacks);
+        setActiveReleaseId(pluginRel.release);
+        return;
+      }
+    } else {
+      setPluginStatus(pluginUrl ? "offline" : "unconfigured");
+      setPluginCourses([]);
+    }
+
+    const published = rel ? hydrateReleasePacks(rel.manifest, savedIds, pluginUrl) : [];
     if (published.length > 0) {
       setPacks(published);
       setActiveReleaseId(rel?.release ?? null);
@@ -204,6 +227,7 @@ export default function SproutApp() {
   async function handleSavePluginUrl(url: string) {
     const prefs = await sproutApi.updatePrefs({ local_plugin_url: url });
     setState((prev) => (prev ? { ...prev, prefs } : prev));
+    await loadAll();
   }
 
   return (
@@ -216,11 +240,17 @@ export default function SproutApp() {
           </a>
           {state && (
             <div className="sp-row">
-              {activeReleaseId && (
+              {pluginStatus === "connected" ? (
+                <span className="sp-pill sp-pill--ok">
+                  Local plugin · {packs.length} packs
+                </span>
+              ) : pluginStatus === "offline" ? (
+                <span className="sp-pill">Plugin offline · open packs</span>
+              ) : activeReleaseId ? (
                 <span className="sp-pill sp-pill--ok">
                   Release {activeReleaseId.slice(0, 8)}
                 </span>
-              )}
+              ) : null}
               <span className="sp-pill">
                 {state.stats.due_cards} due · {state.stats.personal_corpus_count} in lake
               </span>
@@ -309,10 +339,16 @@ export default function SproutApp() {
                   Corpus &amp; Brief
                 </TabsTab>
                 <TabsTab className="sp-tab" value="roadmap">
-                  Roadmap <span className="sp-tab-badge">Soon</span>
+                  Roadmap{" "}
+                  <span className="sp-tab-badge">
+                    {pluginCourses.length > 0 ? pluginCourses.length : "Soon"}
+                  </span>
                 </TabsTab>
                 <TabsTab className="sp-tab" value="courses">
-                  Courses <span className="sp-tab-badge">Soon</span>
+                  Courses{" "}
+                  <span className="sp-tab-badge">
+                    {pluginCourses.length > 0 ? pluginCourses.length : "Soon"}
+                  </span>
                 </TabsTab>
                 <TabsTab className="sp-tab" value="library">
                   Library <span className="sp-tab-badge">Soon</span>
@@ -355,6 +391,8 @@ export default function SproutApp() {
                     lane={lane}
                     tutorSessions={state.tutor_sessions}
                     learnShelf={openBank?.learn_shelf ?? []}
+                    localPluginUrl={state.prefs.local_plugin_url}
+                    pluginConnected={pluginStatus === "connected"}
                     onRefreshState={loadAll}
                   />
                 </TabsPanel>
@@ -362,6 +400,8 @@ export default function SproutApp() {
                 <TabsPanel value="roadmap">
                   <RoadmapView
                     localPluginUrl={state.prefs.local_plugin_url}
+                    pluginStatus={pluginStatus}
+                    pluginCourses={pluginCourses}
                     onSavePluginUrl={handleSavePluginUrl}
                     onJumpSpeak={() => handleTabChange("speak")}
                   />
@@ -369,6 +409,8 @@ export default function SproutApp() {
 
                 <TabsPanel value="courses">
                   <CoursesView
+                    pluginCourses={pluginCourses}
+                    pluginStatus={pluginStatus}
                     onOpenRoadmap={() => handleTabChange("roadmap")}
                     onJumpSpeak={() => handleTabChange("speak")}
                   />

@@ -1,9 +1,14 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { BookOpen, Compass, Film, Link2, Plug, Sparkles } from "lucide-react";
+import { BookOpen, Compass, ExternalLink, Film, Link2, Plug, Sparkles } from "lucide-react";
+import type { PluginCourseSummary } from "../../../src/release";
+
+type PluginStatus = "unconfigured" | "connected" | "offline";
 
 interface RoadmapViewProps {
   localPluginUrl: string;
+  pluginStatus: PluginStatus;
+  pluginCourses: PluginCourseSummary[];
   onSavePluginUrl: (url: string) => Promise<void>;
   onJumpSpeak: () => void;
 }
@@ -53,6 +58,8 @@ const ROADMAP_STOPS = [
 
 export function RoadmapView({
   localPluginUrl,
+  pluginStatus,
+  pluginCourses,
   onSavePluginUrl,
   onJumpSpeak,
 }: RoadmapViewProps) {
@@ -60,6 +67,10 @@ export function RoadmapView({
   const [pluginDraft, setPluginDraft] = useState(localPluginUrl);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPluginDraft(localPluginUrl);
+  }, [localPluginUrl]);
 
   const activeStop = ROADMAP_STOPS.find((s) => s.step === selectedStep) ?? ROADMAP_STOPS[0];
 
@@ -71,7 +82,7 @@ export function RoadmapView({
       await onSavePluginUrl(pluginDraft.trim());
       setNotice(
         pluginDraft.trim()
-          ? "Saved local Sprout plugin URL for upcoming course and audio sync."
+          ? "Saved local Sprout plugin URL and checked for live packs and courses."
           : "Cleared local Sprout plugin URL.",
       );
     } catch (err) {
@@ -83,6 +94,39 @@ export function RoadmapView({
 
   return (
     <div className="sp-stack">
+      {pluginCourses.length > 0 && (
+        <section className="sp-card sp-stack" aria-labelledby="connected-roadmap-heading">
+          <div className="sp-row sp-row--between">
+            <div>
+              <p className="sp-eyebrow">LOCAL PLUGIN · LIVE COURSE ROADMAPS</p>
+              <h2 id="connected-roadmap-heading">Your connected courses ({pluginCourses.length})</h2>
+            </div>
+            <span className="sp-pill sp-pill--ok">Connected</span>
+          </div>
+          <div className="sp-grid-2">
+            {pluginCourses.map((course) => (
+              <article key={course.id} className="sp-phrase-row sp-stack">
+                <div className="sp-row sp-row--between">
+                  <strong>{course.title}</strong>
+                  <span className="sp-pill">{course.lesson_count} lessons</span>
+                </div>
+                <div className="sp-row">
+                  <a
+                    className="sp-back"
+                    href={course.roadmap_url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open course roadmap
+                    <ExternalLink size={14} aria-hidden="true" />
+                  </a>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="sp-card sp-stack" aria-labelledby="roadmap-heading">
         <div className="sp-row sp-row--between">
           <div>
@@ -142,9 +186,13 @@ export function RoadmapView({
             <p className="sp-eyebrow">BRING YOUR OWN LOCAL EXTENSION</p>
             <h3 id="plugin-heading">Local Sprout Plugin Endpoint</h3>
           </div>
-          <span className="sp-pill">
+          <span className={pluginStatus === "connected" ? "sp-pill sp-pill--ok" : "sp-pill"}>
             <Plug size={13} aria-hidden="true" />
-            {localPluginUrl ? "Configured" : "Not connected"}
+            {pluginStatus === "connected"
+              ? "Connected"
+              : pluginStatus === "offline"
+                ? "Offline · using open packs"
+                : "Not connected"}
           </span>
         </div>
         <p className="sp-muted" style={{ margin: 0 }}>
@@ -171,6 +219,8 @@ export function RoadmapView({
 }
 
 interface CoursesViewProps {
+  pluginCourses: PluginCourseSummary[];
+  pluginStatus: PluginStatus;
   onOpenRoadmap: () => void;
   onJumpSpeak: () => void;
 }
@@ -199,9 +249,61 @@ const COURSE_SLOTS = [
   },
 ];
 
-export function CoursesView({ onOpenRoadmap, onJumpSpeak }: CoursesViewProps) {
+export function CoursesView({
+  pluginCourses,
+  pluginStatus,
+  onOpenRoadmap,
+  onJumpSpeak,
+}: CoursesViewProps) {
   const [selectedId, setSelectedId] = useState(COURSE_SLOTS[0].id);
   const selected = COURSE_SLOTS.find((c) => c.id === selectedId) ?? COURSE_SLOTS[0];
+
+  if (pluginCourses.length > 0) {
+    return (
+      <section className="sp-card sp-stack" aria-labelledby="courses-heading">
+        <div className="sp-row sp-row--between">
+          <div>
+            <p className="sp-eyebrow">VIDEO COURSES · LOCAL PLUGIN LIVE</p>
+            <h2 id="courses-heading">Course Library ({pluginCourses.length})</h2>
+          </div>
+          <span className="sp-pill sp-pill--ok">Connected</span>
+        </div>
+
+        <p className="sp-muted" style={{ margin: 0 }}>
+          Loaded directly from your private local Sprout server over HTTPS. Videos and transcripts stay on your machine and never touch Cozy Commons.
+        </p>
+
+        <div className="sp-grid-2">
+          {pluginCourses.map((course) => (
+            <article key={course.id} className="sp-phrase-row sp-stack">
+              <div className="sp-row sp-row--between">
+                <strong>{course.title}</strong>
+                <span className="sp-pill">{course.lesson_count} lessons</span>
+              </div>
+              <div className="sp-row">
+                <a
+                  className="sp-back"
+                  href={course.roadmap_url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open course roadmap
+                  <ExternalLink size={14} aria-hidden="true" />
+                </a>
+              </div>
+            </article>
+          ))}
+        </div>
+
+        <div className="sp-row">
+          <Button className="sp-btn--primary" onClick={onJumpSpeak}>
+            Practice connected Phrase Packs
+          </Button>
+          <Button onClick={onOpenRoadmap}>Plugin settings</Button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="sp-card sp-stack" aria-labelledby="courses-heading">
@@ -210,7 +312,9 @@ export function CoursesView({ onOpenRoadmap, onJumpSpeak }: CoursesViewProps) {
           <p className="sp-eyebrow">VIDEO COURSES · PLUGGABLE REFERENCE</p>
           <h2 id="courses-heading">Course Library</h2>
         </div>
-        <span className="sp-pill sp-pill--soon">Coming soon · Local plugin only</span>
+        <span className="sp-pill sp-pill--soon">
+          {pluginStatus === "offline" ? "Plugin offline" : "Coming soon · Local plugin only"}
+        </span>
       </div>
 
       <p className="sp-muted" style={{ margin: 0 }}>

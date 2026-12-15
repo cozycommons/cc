@@ -6,6 +6,7 @@ import {
   type CorpusSearchResult,
   type Lane,
   type LearnShelfItem,
+  type PluginCorpusSentence,
   type TutorBrief,
   type TutorSession,
 } from "../api";
@@ -15,6 +16,8 @@ interface CorpusViewProps {
   lane: Lane;
   tutorSessions: TutorSession[];
   learnShelf: LearnShelfItem[];
+  localPluginUrl?: string;
+  pluginConnected?: boolean;
   onRefreshState: () => Promise<void>;
 }
 
@@ -22,6 +25,8 @@ export function CorpusView({
   lane,
   tutorSessions,
   learnShelf,
+  localPluginUrl = "",
+  pluginConnected = false,
   onRefreshState,
 }: CorpusViewProps) {
   const [brief, setBrief] = useState<TutorBrief | null>(null);
@@ -29,6 +34,8 @@ export function CorpusView({
 
   const [query, setQuery] = useState("");
   const [searchResult, setSearchResult] = useState<CorpusSearchResult | null>(null);
+  const [pluginHits, setPluginHits] = useState<PluginCorpusSentence[]>([]);
+  const [pluginCorpusTotal, setPluginCorpusTotal] = useState(0);
 
   const [dumpText, setDumpText] = useState("");
   const [dumpReading, setDumpReading] = useState("");
@@ -46,18 +53,54 @@ export function CorpusView({
 
   useEffect(() => {
     void loadBriefAndCorpus("");
-  }, [lane]);
+  }, [lane, localPluginUrl, pluginConnected]);
 
   async function loadBriefAndCorpus(q: string) {
     try {
-      const [b, c] = await Promise.all([
+      const [b, c, p] = await Promise.all([
         sproutApi.brief(),
         sproutApi.searchCorpus(q, lane),
+        pluginConnected && localPluginUrl && q.trim()
+          ? sproutApi.pluginCorpusSearch(localPluginUrl, q, lane)
+          : Promise.resolve(null),
       ]);
       setBrief(b);
       setSearchResult(c);
+      setPluginHits(p?.sentences ?? []);
+      setPluginCorpusTotal(p?.stats?.sentences ?? 0);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not load corpus");
+    }
+  }
+
+  async function handleSavePluginHit(hit: PluginCorpusSentence) {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const reading = lane === "cantonese" ? (hit.jyutping ?? "") : (hit.pinyin ?? "");
+      const res = await sproutApi.ingestCorpus(
+        [
+          {
+            language: lane,
+            text: hit.text,
+            reading,
+            english: hit.english ?? "",
+            source_label: "local-plugin",
+          },
+        ],
+        true,
+      );
+      setStatusMsg(
+        res.inserted > 0
+          ? "Saved local corpus sentence to your personal lake and Ear Review."
+          : "Already in your personal lake.",
+      );
+      await onRefreshState();
+      await loadBriefAndCorpus(query);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not save sentence");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -321,6 +364,37 @@ export function CorpusView({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {pluginHits.length > 0 && (
+              <div className="sp-stack">
+                <span className="sp-eyebrow">
+                  LOCAL PLUGIN CORPUS MATCHES
+                  {pluginCorpusTotal > 0 ? ` (${pluginCorpusTotal.toLocaleString()} indexed)` : ""}
+                </span>
+                <div className="sp-phrase-list">
+                  {pluginHits.slice(0, 8).map((hit, idx) => (
+                    <div key={hit.id ?? `${hit.text}-${idx}`} className="sp-phrase-row">
+                      <div className="sp-row sp-row--between">
+                        <strong>{hit.text}</strong>
+                        <Button
+                          className="sp-btn--sm"
+                          disabled={busy}
+                          onClick={() => handleSavePluginHit(hit)}
+                        >
+                          Save to lake
+                        </Button>
+                      </div>
+                      {(hit.jyutping || hit.pinyin) && (
+                        <div className="sp-reading">
+                          {lane === "cantonese" ? hit.jyutping || hit.pinyin : hit.pinyin || hit.jyutping}
+                        </div>
+                      )}
+                      {hit.english && <div className="sp-muted">{hit.english}</div>}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
