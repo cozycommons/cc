@@ -102,8 +102,13 @@ backend ports. Never publish them on a public interface. Do not log callback
 query strings, cookies or proxy authorization headers.
 
 The dashboard uses the Commons Supabase Google PKCE flow and verifies each
-management request via /admin/session. Sign-in state and bearer tokens are
-memory-only. The SQLite database contains credential hashes and metadata.
+management request via /admin/session. A signed, HttpOnly cookie holds the
+PKCE verifier and optional device code for ten minutes. The gateway keeps
+the signing key, completed login signatures and bearer tokens in memory.
+It keeps up to 16 device requests per client IP and 512 overall. A new
+request replaces the oldest one at the applicable limit. The client IP
+comes from the last address Traefik appends to X-Forwarded-For.
+The SQLite database contains credential hashes and metadata.
 The role check service runs under a separate UID. Only it can read role.env.
 It calls commons_get_role with the verified account ID. New connections
 require an active token and a current admin result. Open connections recheck

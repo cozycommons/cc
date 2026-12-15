@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from functools import partial
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -91,16 +92,67 @@ class VPN(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(b'HttpOnly',data)
             w.close()
 
+    async def request(self, port: int, path: str, cookie: str = '', form: str | None = None,
+                      browser: bool = True, forwarded: str = '') -> str:
+        r,w = await asyncio.open_connection('127.0.0.1',port)
+        method = 'GET' if form is None else 'POST'
+        body = form or ''
+        origin = f'Origin: {g.ORIGIN}\r\n' if browser else ''
+        client = f'X-Forwarded-For: {forwarded}\r\n' if forwarded else ''
+        w.write((f'{method} {path} HTTP/1.1\r\nHost: vpn.cozycommons.dev\r\nCookie: {cookie}\r\n'
+                 f'{origin}{client}Content-Type: application/x-www-form-urlencoded\r\n'
+                 f'Content-Length: {len(body)}\r\n\r\n{body}').encode())
+        response = (await asyncio.wait_for(r.read(),2)).decode()
+        w.close()
+        return response
+
+    async def test_login_capacity(self) -> None:
+        port = await self.listen(lambda r,w:g.portal(self.db,r,w))
+        first = await self.request(port,'/login',form='')
+        flow = first.split('Set-Cookie: ')[1].split(';')[0]
+        for _ in range(512):
+            response = await self.request(port,'/login',form='')
+            self.assertTrue(response.startswith('HTTP/1.1 303'))
+        with patch.dict(os.environ, CC_PUBLISHABLE_KEY='test'), patch.dict(g.sessions), \
+             patch.object(g,'api',return_value={'access_token':'abc','expires_in':3600}), \
+             patch.object(g,'admin',return_value='user'):
+            self.assertIn('303 See Other',await self.request(port,'/callback?code=ok',flow))
+
+    async def test_login_cookie_integrity_and_expiry(self) -> None:
+        port = await self.listen(lambda r,w:g.portal(self.db,r,w))
+        response = await self.request(port,'/login',form='device=ABCDE-23456')
+        flow = response.split('Set-Cookie: ')[1].split(';')[0]
+        changed = flow[:-1] + ('1' if flow[-1]=='0' else '0')
+        with patch.dict(os.environ, CC_PUBLISHABLE_KEY='test'), patch.object(g,'api') as exchange:
+            self.assertIn('403 Forbidden',await self.request(port,'/callback?code=ok',changed))
+            with patch.object(g,'clock',return_value=g.clock()+601):
+                self.assertIn('403 Forbidden',await self.request(port,'/callback?code=ok',flow))
+            exchange.assert_not_called()
+
+    async def test_device_start_per_ip(self) -> None:
+        port = await self.listen(lambda r,w:g.portal(self.db,r,w))
+        start = partial(self.request,port,'/device/start',form='',browser=False)
+        with patch.dict(g.devices,clear=True):
+            other = (await start(forwarded='192.0.2.1')).splitlines()[-1].split()[0]
+            codes = []
+            for i in range(17):
+                result = await start(forwarded=f'192.0.2.{i}, 192.0.2.2')
+                codes.append(result.splitlines()[-1].split()[0])
+            self.assertEqual(list(g.devices),[other, *codes[1:]])
+
+    async def test_device_start_global_capacity(self) -> None:
+        port = await self.listen(lambda r,w:g.portal(self.db,r,w))
+        with patch.dict(g.devices,clear=True):
+            codes = []
+            for i in range(513):
+                result = await self.request(port,'/device/start',form='',browser=False,
+                                            forwarded=f'2001:db8::{i:x}')
+                codes.append(result.splitlines()[-1].split()[0])
+            self.assertEqual(list(g.devices),codes[1:])
+
     async def test_oauth_and_token(self):
         port = await self.listen(lambda r,w:g.portal(self.db,r,w))
-        async def request(path, cookie='', form=None):
-            r,w = await asyncio.open_connection('127.0.0.1',port)
-            method = 'GET' if form is None else 'POST'
-            body = form or ''
-            w.write(f'{method} {path} HTTP/1.1\r\nHost: vpn.cozycommons.dev\r\nCookie: {cookie}\r\nOrigin: {g.ORIGIN}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n\r\n{body}'.encode())
-            response = (await asyncio.wait_for(r.read(),2)).decode()
-            w.close()
-            return response
+        request = partial(self.request,port)
         def cookie(response):
             return response.split('Set-Cookie: ')[1].split(';')[0]
         with patch.dict(os.environ, CC_PUBLISHABLE_KEY='test'), \
@@ -142,15 +194,7 @@ class VPN(unittest.IsolatedAsyncioTestCase):
 
     async def test_device_flow(self):
         port = await self.listen(lambda r,w:g.portal(self.db,r,w))
-        async def request(path, cookie='', form=None, browser=True):
-            r,w = await asyncio.open_connection('127.0.0.1',port)
-            method = 'GET' if form is None else 'POST'
-            body = form or ''
-            origin = f'Origin: {g.ORIGIN}\r\n' if browser else ''
-            w.write(f'{method} {path} HTTP/1.1\r\nHost: vpn.cozycommons.dev\r\nCookie: {cookie}\r\n{origin}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n\r\n{body}'.encode())
-            response = (await asyncio.wait_for(r.read(),2)).decode()
-            w.close()
-            return response
+        request = partial(self.request,port)
         def cookie(response):
             return response.split('Set-Cookie: ')[1].split(';')[0]
         def body(response):
@@ -187,13 +231,13 @@ class VPN(unittest.IsolatedAsyncioTestCase):
 
     async def test_device_denial_expiry_and_demotion(self):
         with patch.dict(g.sessions, sid=('user','fake',g.clock()+60)):
-            code, proof = g.start_device().split()
+            code, proof = g.start_device('127.0.0.1').split()
             await g.decide_device(code,'deny','user','sid')
             self.assertEqual(await g.redeem_device(self.db,code,proof),'denied')
-            code, proof = g.start_device().split()
+            code, proof = g.start_device('127.0.0.1').split()
             with patch.object(g,'clock',return_value=g.clock()+601):
                 self.assertEqual(await g.redeem_device(self.db,code,proof),'expired')
-            code,proof = g.start_device().split()
+            code,proof = g.start_device('127.0.0.1').split()
             with patch.object(g,'allowed',AsyncMock(side_effect=[True,False])):
                 await g.decide_device(code,'allow','user','sid')
                 self.assertEqual(await g.redeem_device(self.db,code,proof),'denied')
