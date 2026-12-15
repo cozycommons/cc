@@ -841,6 +841,39 @@ describe('coachBridge contracts', () => {
     expect(my.choices[0].kind).toBe('underhand');
   });
 
+  it('splits wide Sage Barrier Orb walls into 4 blocks and marks a segment broken_at when a player walks through it', async () => {
+    const doc = sampleReplayDoc();
+    // Wide 9.4 m Sage wall centered at (1500, 1000, 200) running along Y (yaw=0 -> segments at y=648, 883, 1118, 1353)
+    doc.utility = [
+      { t: 11000, end: 51000, kind: 'wall', agent: 'Sage', x: 1500, y: 1000, z: 200, radius: 940, yaw: 0 },
+    ];
+    // Player walks directly through the second segment (1500, 883) at t=14500 (rel 4.5 s)
+    doc.tracks['p-me'] = [
+      [14000, 1200, 883, 200, 0, 0, 0],
+      [14500, 1500, 883, 200, 0, 0, 0],
+      [15000, 1800, 883, 200, 0, 0, 0],
+    ];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const round = await (await coachFetch('/api/replays/match-1/rounds/0?world=1')).json();
+    const walls = round.utility.filter((u) => u.kind === 'wall');
+    expect(walls).toHaveLength(4);
+    const broken = walls.filter((w) => w.broken_at != null);
+    const intact = walls.filter((w) => w.broken_at == null);
+    expect(broken).toHaveLength(1);
+    expect(broken[0].broken_at).toBeCloseTo(4.35, 1);
+    expect(intact).toHaveLength(3);
+  });
+
   it('parses Source standing camera poses via sourceCamera', () => {
     const cam = sourceCamera('100,200,0,15,-90,90');
     expect(cam.eye[0]).toBeCloseTo(2.54, 4);

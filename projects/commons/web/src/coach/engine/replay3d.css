@@ -1736,6 +1736,14 @@
   text-align: center;
 }
 
+.coach-engine-root #hud-smoke {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 0.1s linear;
+}
+
 .coach-engine-root #hud-blind {
   position: absolute;
   inset: 0;

@@ -827,16 +827,75 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     if (!u) continue;
     const uEnd = u.end ?? u.t;
     if (uEnd < lo || u.t > hi) continue;
-    utility.push({
-      t: rel(u.t),
-      end: rel(uEnd),
+    const tRel = rel(u.t);
+    const endRel = rel(uEnd);
+    const ux = Math.round(u.x || 0);
+    const uy = Math.round(u.y || 0);
+    const uz = u.z != null ? Math.round(u.z) : 0;
+    const radius = u.radius || 420;
+    const baseItem = {
+      t: tRel,
+      end: endRel,
       kind: u.kind,
       agent: u.agent,
-      at: [Math.round(u.x || 0), Math.round(u.y || 0)],
-      z: u.z != null ? Math.round(u.z) : 0,
-      radius: u.radius || 420,
+      at: [ux, uy],
+      z: uz,
+      radius,
       yaw: u.yaw,
-    });
+    };
+    // If a Sage/Vyse wall carries explicit segments, expand them; if a single Sage wall spans > 4 m,
+    // split into 4 Barrier Orb ice blocks so individual broken segments can disappear independently.
+    if (u.kind === 'wall' && Array.isArray(u.segments) && u.segments.length) {
+      for (const seg of u.segments) {
+        if (!seg) continue;
+        utility.push({
+          ...baseItem,
+          at: [Math.round(seg.x ?? seg.at?.[0] ?? ux), Math.round(seg.y ?? seg.at?.[1] ?? uy)],
+          z: seg.z != null ? Math.round(seg.z) : uz,
+          radius: seg.radius || 235,
+          end: seg.end != null ? rel(seg.end) : endRel,
+          broken_at: seg.broken_at != null ? rel(seg.broken_at) : null,
+        });
+      }
+    } else if (u.kind === 'wall' && String(u.agent || '').toLowerCase() !== 'vyse' && radius >= 400) {
+      const segW = 235;
+      const yawRad = ((Number(u.yaw || 0) + 90) * Math.PI) / 180;
+      const dx = Math.cos(yawRad) * segW;
+      const dy = Math.sin(yawRad) * segW;
+      for (const offset of [-1.5, -0.5, 0.5, 1.5]) {
+        utility.push({
+          ...baseItem,
+          at: [Math.round(ux + dx * offset), Math.round(uy + dy * offset)],
+          radius: segW,
+          broken_at: null,
+        });
+      }
+    } else {
+      utility.push({ ...baseItem, broken_at: u.broken_at != null ? rel(u.broken_at) : null });
+    }
+  }
+
+  // Infer broken Sage wall segments: if any living player walks directly through a wall block
+  // (> 1.0 s after cast, within 80 cm horizontally & 2.2 m vertically), that segment was broken earlier.
+  for (const u of utility) {
+    if (u.kind !== 'wall' || u.broken_at != null) continue;
+    let earliestPass = null;
+    for (const rows of Object.values(tracks)) {
+      if (!Array.isArray(rows) || !rows.length) continue;
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const rt = row[0];
+        if (rt < u.t + 1.0 || rt > u.end) continue;
+        if (Math.abs((row[3] || 0) - (u.z || 0)) > 240) continue;
+        if (Math.hypot(row[1] - u.at[0], row[2] - u.at[1]) <= 80) {
+          if (earliestPass == null || rt < earliestPass) earliestPass = rt;
+          break;
+        }
+      }
+    }
+    if (earliestPass != null) {
+      u.broken_at = Number(Math.max(u.t + 0.6, earliestPass - 0.15).toFixed(2));
+    }
   }
 
   const abilities = (doc?.abilities || [])
