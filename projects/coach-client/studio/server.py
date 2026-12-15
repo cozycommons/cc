@@ -50,7 +50,7 @@ import swing
 import trends
 from coach import attackers_by_round, coach
 from map_cover import cover
-from tape_local import viewer_file
+from tape_local import safe_child, source_asset, viewer_file
 from replay_coach import replay_findings
 
 ROOT = Path(__file__).resolve().parent
@@ -96,6 +96,13 @@ class ApiError(Exception):
 # ---------- storage ----------
 
 
+def local_path(root: Path, *parts: str) -> Path:
+    path = safe_child(root, *parts)
+    if path is None:
+        raise ApiError(400, "Invalid local filename")
+    return path
+
+
 def read_json(path: Path, default: Any) -> Any:
     if not path.exists():
         return default
@@ -119,26 +126,40 @@ def api_key() -> str:
     return key
 
 
-def http_json(url: str, headers: dict[str, str] | None = None, retries_429: int = 0) -> Json:
-    """GET JSON. On HTTP 429 wait out the rate-limit window and retry up to retries_429 times:
-    the meta crawler shares the HenrikDev key, so an interactive sync can hit its limit."""
-    req = urllib.request.Request(url, headers={"User-Agent": "tape-studio", **(headers or {})})
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
+        return None
+
+
+def api_segment(value: str) -> str:
+    if not isinstance(value, str) or value in {".", ".."} or not value.isprintable() or not re.fullmatch(r"[^/\\?#]+", value):
+        raise ApiError(400, "Invalid account or match identifier")
+    return urllib.parse.quote(value, safe="")
+
+
+def http_json(url: str, retries_429: int = 0) -> Json:
+    if url != MAPS_URL and not url.startswith(HENRIK + "/valorant/"):
+        raise ApiError(400, "Unknown data service")
+    req = urllib.request.Request(url, headers={"User-Agent": "tape-studio"})
+    if url != MAPS_URL:
+        req.add_unredirected_header("Authorization", api_key())
+    client = urllib.request.build_opener(NoRedirect())
     for attempt in range(retries_429 + 1):
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with client.open(req, timeout=60) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as err:
-            body = err.read().decode("utf-8", "replace")[:300]
+            err.close()
             if err.code == 429 and attempt < retries_429:
                 time.sleep(min(int(err.headers.get("x-ratelimit-reset") or 20), 60) + 1)
                 continue
-            raise ApiError(502, f"{url.split('?')[0]} returned {err.code}: {body}") from err
+            raise ApiError(502, f"{req.host} returned HTTP {err.code}") from err
     raise AssertionError("unreachable")
 
 
 def henrik(path: str, **query: Any) -> Json:
     qs = urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
-    return http_json(f"{HENRIK}{path}{'?' + qs if qs else ''}", {"Authorization": api_key()}, retries_429=4)
+    return http_json(f"{HENRIK}{path}{'?' + qs if qs else ''}", retries_429=4)
 
 
 # ---------- maps ----------
@@ -194,7 +215,7 @@ def nearest_callout(m: Json, point: Json) -> str:
 def sync_matches(name: str, tag: str, mode: str, pages: int) -> Json:
     if mode not in MODES:
         raise ApiError(400, f"mode must be one of {MODES}")
-    account = henrik(f"/valorant/v2/account/{urllib.parse.quote(name)}/{urllib.parse.quote(tag)}")["data"]
+    account = henrik(f"/valorant/v2/account/{api_segment(name)}/{api_segment(tag)}")["data"]
     region = account["region"]
     accounts = [a for a in load_accounts() if a["puuid"] != account["puuid"]]
     accounts.append({"name": name, "tag": tag, "puuid": account["puuid"], "region": region})
@@ -216,7 +237,7 @@ def sync_account_matches(name: str, tag: str, region: str, mode: str, pages: int
     new = seen = 0
     for page in range(pages):
         batch = henrik(
-            f"/valorant/v4/matches/{region}/pc/{urllib.parse.quote(name)}/{urllib.parse.quote(tag)}",
+            f"/valorant/v4/matches/{api_segment(region)}/pc/{api_segment(name)}/{api_segment(tag)}",
             mode=mode,
             size=10,
             start=page * 10,
@@ -225,7 +246,7 @@ def sync_account_matches(name: str, tag: str, region: str, mode: str, pages: int
             queue = practice.queue_id(match)
             if (deathmatch and queue != "deathmatch") or (not deathmatch and queue in ("deathmatch", "teamdeathmatch")):
                 continue
-            path = folder / f"{match['metadata']['match_id']}.json"
+            path = local_path(folder, f"{match['metadata']['match_id']}.json")
             seen += 1
             with MATCH_WRITE_LOCK:
                 if not path.exists():
@@ -459,14 +480,14 @@ def all_events(map_name: str) -> list[Json]:
 
 def fetch_match(match_id: str) -> Json:
     """The HenrikDev match for a replay, cached with the synced matches (so it joins the heatmap too)."""
-    path = DATA / "matches" / f"{match_id}.json"
+    path = local_path(DATA / "matches", f"{match_id}.json")
     if path.exists():
         return read_json(path, {})
     accounts = load_accounts()
     regions = [accounts[0]["region"]] if accounts else ["na", "eu", "ap", "kr", "latam", "br"]
     for region in regions:
         try:
-            match = henrik(f"/valorant/v4/match/{region}/{match_id}")["data"]
+            match = henrik(f"/valorant/v4/match/{api_segment(region)}/{api_segment(match_id)}")["data"]
         except ApiError:
             continue
         with MATCH_WRITE_LOCK:
@@ -584,7 +605,7 @@ class ReplayJobs:
     def restore_recovery(self) -> None:
         saved = read_json(DATA / "replay-recovery.json", {})
         self.unsupported = {mid: failure for mid, failure in saved.get("unsupported", {}).items()
-                            if not (DATA / "replays" / f"{mid}.json.gz").is_file()}
+                            if not local_path(DATA / "replays", f"{mid}.json.gz").is_file()}
         self.parser_attempts = saved.get("parser_attempts", {})
         self.errors.update({k: message[:300] for k, (message, _) in self.unsupported.items()})
 
@@ -1045,7 +1066,7 @@ class ReplayWatcher:
         current = {}
         for name in sorted(glob.glob(DEMOS_GLOB)):
             path = Path(name)
-            if (DATA / "replays" / f"{path.stem}.json.gz").is_file():
+            if local_path(DATA / "replays", f"{path.stem}.json.gz").is_file():
                 continue
             try:
                 stat = path.stat()
@@ -1094,7 +1115,7 @@ def replays_status() -> Json:
             "started_at": md.get("started_at"),
         }
         for p in replay_files()
-        for md in [read_json(DATA / "matches" / f"{p.stem}.json", {}).get("metadata", {})]
+        for md in [read_json(local_path(DATA / "matches", f"{p.stem}.json"), {}).get("metadata", {})]
     ]
     return {"files": files, "status": JOBS.status, "parser_ready": (VRF_CLI / "CliReader.dll").exists(), "imported": len(imported)}
 
@@ -1231,11 +1252,13 @@ def site_hits(map_name: str, rank: str | None, site: str | None) -> Json:
     your knife, flash and molly must reach); stand spots are where attackers stage
     just before it (where you throw from)."""
     m = load_maps().get(map_name)
-    flow = read_json(DATA / "meta" / "flow" / f"{map_name}.json", {})
+    if not m:
+        return {"sites": [], "rank": "*"}
+    flow = read_json(local_path(DATA / "meta" / "flow", f"{map_name}.json"), {})
     groups = flow.get("groups") or {}
     used_rank = rank if rank and any(k.startswith(f"{rank}|") for k in groups) else "*"
     sites = sorted(k.split("|")[1] for k in groups if k.startswith(f"{used_rank}|"))
-    if not m or not sites:
+    if not sites:
         return {"sites": [], "rank": used_rank}
     site = site if site in sites else sites[0]
     g = groups[f"{used_rank}|{site}"]
@@ -1325,9 +1348,9 @@ MOLLY_RADIUS = 450  # FRAG/ment outer radius: sources say 4-5 m
 def meta_coverage(map_name: str) -> Json:
     """Ranked rounds' target positions on the minimap, for the client-side utility simulator."""
     m = load_maps().get(map_name)
-    rows = read_json(DATA / "meta" / "coverage" / f"{map_name}.json", [])
     if not m:
         return {"rounds": []}
+    rows = read_json(local_path(DATA / "meta" / "coverage", f"{map_name}.json"), [])
 
     def uv(pts: list[list[float]]) -> list[list[float]]:
         return [[(p := to_minimap(m, x, y))["u"], p["v"]] for x, y in pts]
@@ -1409,10 +1432,10 @@ def report_data(*, preloaded: tuple[tuple, list[Json]] | None = None) -> Json:
 
 
 def match_facts(match_id: str) -> Json:
-    match = read_json(DATA / "matches" / f"{match_id}.json", None)
+    match = read_json(local_path(DATA / "matches", f"{match_id}.json"), None)
     if match is None:
         raise ApiError(404, "No such match here")
-    replay = DATA / "replays" / f"{match_id}.json.gz"
+    replay = local_path(DATA / "replays", f"{match_id}.json.gz")
     docs = [_load_replay_doc(replay)] if replay.is_file() else []
     mine = {a["puuid"] for a in load_accounts()}
     callouts = meta.world_callouts(read_json(DATA / "maps.json", []))
@@ -1421,8 +1444,8 @@ def match_facts(match_id: str) -> Json:
 
 
 def replay_moments(match_id: str) -> Json:
-    match = read_json(DATA / "matches" / f"{match_id}.json", {})
-    replay = DATA / "replays" / f"{match_id}.json.gz"
+    match = read_json(local_path(DATA / "matches", f"{match_id}.json"), {})
+    replay = local_path(DATA / "replays", f"{match_id}.json.gz")
     if not replay.is_file() or not match:
         raise ApiError(404, "No imported replay for this game")
     doc = _load_replay_doc(replay)
@@ -1442,7 +1465,7 @@ def with_replays(trades: Json | None, imported: set[str]) -> Json | None:
 
 
 def rival_dir(name: str, tag: str) -> Path:
-    return DATA / "rivals" / f"{name}_{tag}"
+    return local_path(DATA / "rivals", f"{name}_{tag}")
 
 
 def add_rival(riot_id: str, pages: int = 5) -> Json:
@@ -1450,14 +1473,14 @@ def add_rival(riot_id: str, pages: int = 5) -> Json:
     name, _, tag = riot_id.strip().partition("#")
     if not name or not tag:
         raise ApiError(400, "Riot ID must look like name#tag")
-    account = henrik(f"/valorant/v2/account/{urllib.parse.quote(name)}/{urllib.parse.quote(tag)}")["data"]
+    account = henrik(f"/valorant/v2/account/{api_segment(name)}/{api_segment(tag)}")["data"]
     folder = rival_dir(account.get("name") or name, account.get("tag") or tag)
     write_json(folder / "account.json", account)
     for page in range(pages):
-        batch = henrik(f"/valorant/v4/by-puuid/matches/{account['region']}/pc/{account['puuid']}",
+        batch = henrik(f"/valorant/v4/by-puuid/matches/{api_segment(account['region'])}/pc/{api_segment(account['puuid'])}",
                        mode="competitive", size=10, start=page * 10)["data"]
         for match in batch:
-            write_json(folder / f"{match['metadata']['match_id']}.json", match)
+            write_json(local_path(folder, f"{match['metadata']['match_id']}.json"), match)
         if len(batch) < 10:
             break
     return {"name": folder.name, "games": len(list(folder.glob("*.json"))) - 1}
@@ -1531,7 +1554,7 @@ _FLASH_GRADE_LOCK = threading.Lock()
 
 
 def replay_round_flashes(match_id: str, n: int) -> Json:
-    path = DATA / "replays" / f"{match_id}.json.gz"
+    path = local_path(DATA / "replays", f"{match_id}.json.gz")
     if not path.exists():
         raise ApiError(404, "replay not imported")
     doc = _load_replay_doc(path)
@@ -1543,7 +1566,7 @@ def replay_round_flashes(match_id: str, n: int) -> Json:
         cached = _FLASH_GRADE_CACHE.get(cache_key)
     if cached is not None:
         return {"match_id": match_id, "round": n, "map": doc["map"], "flashes": cached}
-    match = read_json(DATA / "matches" / f"{match_id}.json", {})
+    match = read_json(local_path(DATA / "matches", f"{match_id}.json"), {})
     mine = {a["puuid"] for a in load_accounts()}
     me = next((p for p in doc.get("players", {}) if p in mine), None)
     has_kayo_flash = any(
@@ -1728,7 +1751,7 @@ def replay_round(match_id: str, n: int, world: bool = False) -> Json:
     Positions are minimap fractions for 2D playback, or with `world` the game's own
     x, y, z in cm (z is the camera for tracks, shots and flashes) for the 3D viewer.
     """
-    path = DATA / "replays" / f"{match_id}.json.gz"
+    path = local_path(DATA / "replays", f"{match_id}.json.gz")
     if not path.exists():
         raise ApiError(404, "replay not imported")
     r_stamp = _file_stamp(path)
@@ -1738,7 +1761,7 @@ def replay_round(match_id: str, n: int, world: bool = False) -> Json:
         if cached and cached[0] == r_stamp:
             return cached[1]
     doc = _load_replay_doc(path)
-    match = read_json(DATA / "matches" / f"{match_id}.json", {})
+    match = read_json(local_path(DATA / "matches", f"{match_id}.json"), {})
     m = load_maps().get(doc["map"])
     if not m or not match or not 0 <= n < len(doc["rounds"]):
         raise ApiError(404, "no such round")
@@ -1844,7 +1867,7 @@ def replay_round(match_id: str, n: int, world: bool = False) -> Json:
         "spike": spike,
     }
     if world:
-        sights_doc = read_json(DATA / "crosshair" / f"{match_id}.json", None)
+        sights_doc = read_json(local_path(DATA / "crosshair", f"{match_id}.json"), None)
         out["minimap"] = {k: m[k] for k in ("image", "xm", "ym", "xa", "ya")}
         out["intel"] = intel.round_intel(doc, match, n, mine, sights_doc)
     with _CACHE_LOCK:
@@ -1860,11 +1883,11 @@ SCENE_PARTS = {"scene.json.gz": ("application/json", "gzip"), "scene0.bin.gz": (
 def map_3d(name: str) -> Json:
     """Floors rebuilt from this map's replays, plus the minimap transform the page fills gaps from."""
     m = load_maps().get(name)
-    if not m:
+    if not m or not re.fullmatch(r"[A-Za-z ]+", name):
         raise ApiError(404, "unknown map")
     stamp = (str(DATA), name, _dir_stamp(DATA / "replays", "*.json.gz"), _file_stamp(DATA / "maps.json"),
-             _file_stamp(DATA / "geometry" / f"{name}.json"), _file_stamp(DATA / "geometry" / f"{name}.tri.gz"),
-             tuple(_file_stamp(DATA / "geometry" / f"{name}.{part}")
+             _file_stamp(local_path(DATA / "geometry", f"{name}.json")), _file_stamp(local_path(DATA / "geometry", f"{name}.tri.gz")),
+             tuple(_file_stamp(local_path(DATA / "geometry", f"{name}.{part}"))
                    for part in (*SCENE_PARTS, "collision.tri.gz")))
     cache_key = f"map3d:{name}"
     with _CACHE_LOCK:
@@ -1872,9 +1895,9 @@ def map_3d(name: str) -> Json:
         if cached and cached[0] == stamp:
             return cached[1]
     out = _snapshot(cache_key, stamp, lambda: map3d.floors(_load_replays_cached(name)))
-    mesh = read_json(DATA / "geometry" / f"{name}.json", {}) if re.fullmatch(r"[A-Za-z ]+", name) else {}
-    mesh = mesh if (DATA / "geometry" / f"{name}.tri.gz").is_file() else {}
-    scene = mesh.get("scene") if mesh and all((DATA / "geometry" / f"{name}.{part}").is_file() for part in SCENE_PARTS) else None
+    mesh = read_json(local_path(DATA / "geometry", f"{name}.json"), {})
+    mesh = mesh if local_path(DATA / "geometry", f"{name}.tri.gz").is_file() else {}
+    scene = mesh.get("scene") if mesh and all(local_path(DATA / "geometry", f"{name}.{part}").is_file() for part in SCENE_PARTS) else None
     result = {**out, "map": name, "mesh": mesh or None, "scene": scene, "minimap": {k: m[k] for k in ("image", "xm", "ym", "xa", "ya")},
               "callouts": [{"name": c["name"], "area": c["area"], "u": c["u"], "v": c["v"]} for c in m["callouts"]]}
     if scene:
@@ -1912,7 +1935,7 @@ def personal_book(query: dict[str, str]) -> Json:
     for match in load_matches():
         md = match.get("metadata", {})
         mid = md.get("match_id", "")
-        if not re.fullmatch("[0-9a-f-]{36}", mid) or not (DATA / "replays" / f"{mid}.json.gz").is_file():
+        if not re.fullmatch("[0-9a-f-]{36}", mid) or not local_path(DATA / "replays", f"{mid}.json.gz").is_file():
             continue
         for p in match.get("players", []):
             if p["puuid"] in accounts and (p.get("agent") or {}).get("name") == "KAY/O":
@@ -1926,7 +1949,7 @@ def personal_book(query: dict[str, str]) -> Json:
     if selected and not current:
         raise ApiError(404, "This KAY/O game is no longer imported.")
     _, mid, name, me, match = current or next((g for g in games if g[2] == "Bind"), games[0])
-    doc = _load_replay_doc(DATA / "replays" / f"{mid}.json.gz")
+    doc = _load_replay_doc(local_path(DATA / "replays", f"{mid}.json.gz"))
     m = load_maps()[name]
 
     def location(xyz: list) -> str:
@@ -2088,7 +2111,7 @@ def drill_lineup(lineup_id: str, clean: bool = True) -> Json:
 
 
 def image_path(lineup_id: str, slot: str, ext: str) -> Path:
-    return DATA / "lineup-images" / f"{lineup_id}-{slot}.{ext}"
+    return local_path(DATA / "lineup-images", f"{lineup_id}-{slot}.{ext}")
 
 
 def save_lineup_image(lineup_id: str, slot: str, ctype: str, data: bytes) -> Json:
@@ -2106,10 +2129,11 @@ def save_lineup_image(lineup_id: str, slot: str, ctype: str, data: bytes) -> Jso
         raise ApiError(404, "no such lineup")
     old = (lu.get("images") or {}).get(slot)
     path = image_path(lineup_id, slot, ext)
+    old_path = local_path(path.parent, old) if old else None
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
-    if old and old != path.name:
-        (path.parent / old).unlink(missing_ok=True)
+    if old_path and old_path != path:
+        old_path.unlink(missing_ok=True)
     lu["images"] = {**(lu.get("images") or {}), slot: path.name}
     write_json(DATA / "lineups.json", lineups)
     return schedule(lu)
@@ -2118,7 +2142,7 @@ def save_lineup_image(lineup_id: str, slot: str, ctype: str, data: bytes) -> Jso
 def lineup_image(lineup_id: str, slot: str) -> tuple[Path, str]:
     lu = next((x for x in load_lineups() if x["id"] == lineup_id), None)
     name = ((lu or {}).get("images") or {}).get(slot)
-    path = DATA / "lineup-images" / name if name else None
+    path = local_path(DATA / "lineup-images", name) if name else None
     if not path or not path.exists():
         raise ApiError(404, "no image")
     ctype = next(t for t, e in IMAGE_TYPES.items() if path.suffix == f".{e}")
@@ -2130,10 +2154,13 @@ def delete_lineup(lineup_id: str) -> Json:
     kept = [lu for lu in lineups if lu["id"] != lineup_id]
     if len(kept) == len(lineups):
         raise ApiError(404, "no such lineup")
-    for lu in lineups:
-        if lu["id"] == lineup_id:
-            for name in (lu.get("images") or {}).values():
-                (DATA / "lineup-images" / name).unlink(missing_ok=True)
+    images = [
+        local_path(DATA / "lineup-images", name)
+        for lu in lineups if lu["id"] == lineup_id
+        for name in (lu.get("images") or {}).values()
+    ]
+    for image in images:
+        image.unlink(missing_ok=True)
     write_json(DATA / "lineups.json", kept)
     return {"deleted": lineup_id}
 
@@ -2178,7 +2205,7 @@ def save_place_names(map_name: str, body: Json) -> Json:
     if isinstance(body.get("nav_sha256"), str):
         saved["nav_sha256"] = body["nav_sha256"][:64]
     with PLACE_NAMES_LOCK:
-        write_json(DATA / "place-names" / f"{map_name}.json", saved)
+        write_json(local_path(DATA / "place-names", f"{map_name}.json"), saved)
     return saved
 
 
@@ -2495,7 +2522,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and ref:
                 side, shot = ref.groups()
                 ext, mime = ("jpg", "image/jpeg") if side == "game" else ("png", "image/png")
-                path = DATA / "highrise-ref" / side / f"{shot}.{ext}"
+                path = local_path(DATA / "highrise-ref", side, f"{shot}.{ext}")
                 if path.is_file():
                     return self.send_file(path, mime, revalidate=True)
                 return self.send_json(404, {"error": "Reference image unavailable"})
@@ -2536,18 +2563,19 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and url.path == "/csgo-lab.css":
                 return self.send_file(WEB / "csgo-lab.css", "text/css; charset=utf-8", revalidate=True)
             if method == "GET" and url.path in ("/practice.js", "/csgo-lab.js"):
-                return self.send_file(WEB / url.path[1:], "text/javascript; charset=utf-8", revalidate=True)
+                name = "practice.js" if url.path == "/practice.js" else "csgo-lab.js"
+                return self.send_file(WEB / name, "text/javascript; charset=utf-8", revalidate=True)
             if method == "GET" and (asset := viewer_file(VIEWER, url.path)):
                 return self.send_file(*asset, revalidate=True)
             named = re.fullmatch(r"/api/place-names/([A-Za-z0-9_-]+)", url.path)
             if named and method == "GET":
-                return self.send_json(200, read_json(DATA / "place-names" / f"{named.group(1)}.json", {"names": {}}))
+                return self.send_json(200, read_json(local_path(DATA / "place-names", f"{named.group(1)}.json"), {"names": {}}))
             if named and method == "POST":
                 return self.send_json(200, save_place_names(named.group(1), self.body()))
             proposed = re.fullmatch(r"/api/csgo-callouts/([A-Za-z0-9_-]+)", url.path)
             if method == "GET" and proposed:
                 # Proposed callouts are nav area numbers and names, kept in git (geometry/source_callouts.py).
-                path = GEOMETRY / f"{proposed.group(1)}.callouts.json"
+                path = local_path(GEOMETRY, f"{proposed.group(1)}.callouts.json")
                 if not path.is_file():
                     return self.send_json(404, {"error": "No proposed callouts for this map"})
                 return self.send_file(path, "application/json")
@@ -2557,41 +2585,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, csgo_lab_batches(), revalidate=True)
             if method == "POST" and url.path == "/api/csgo-lab/feedback":
                 return self.send_json(200, save_csgo_lab_feedback(self.body()))
-            radar = re.fullmatch(r"/api/csgo-radar/([A-Za-z0-9_-]+)(?:/([A-Za-z0-9_-]+))?", url.path)
-            model = re.fullmatch(r"/api/csgo-models/((?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:glb|json))", url.path)
-            if method == "GET" and (radar or model):
-                root = DATA / "geometry" / "csgo"
-                if model:
-                    root /= "models"
-                    path = root / model.group(1)
-                else:
-                    root /= "radar"
-                    name, level = radar.groups()
-                    path = root / f"{name}.radar.json"
-                    if level:
-                        path = root / f"{name}_{level}.webp"
-                        if not path.is_file():
-                            path = path.with_suffix(".png")
-                if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
-                    return self.send_json(404, {"error": "Local replay asset unavailable"})
-                types = {".json": "application/json", ".glb": "model/gltf-binary", ".webp": "image/webp", ".png": "image/png"}
-                return self.send_file(path, types[path.suffix], revalidate=True)
-            asset = re.fullmatch(r"/api/(viewer-rounds|cs2-maps|csgo-maps|csgo-places)/([A-Za-z0-9_-]+)", url.path)
-            if method == "GET" and asset:
-                kind, name = asset.groups()
-                if kind == "viewer-rounds":
-                    path, mime = DATA / "viewer-rounds" / f"{name}.json", "application/json"
-                elif kind == "csgo-places":
-                    path, mime = DATA / "geometry" / "csgo" / f"{name}.places.json", "application/json"
-                    if not path.is_file() and q.get("zones") == "1":
-                        path = path.with_name(f"{name}.zones.json")
-                        if not path.is_file():
-                            return self.send_json(200, {"places": [], "zones": []})
-                else:
-                    path, mime = DATA / "geometry" / kind.removesuffix("-maps") / f"{name}.glb", "model/gltf-binary"
-                if not path.is_file():
-                    return self.send_json(404, {"error": "Local replay asset unavailable"})
-                return self.send_file(path, mime, revalidate=True)
+            if method == "GET" and url.path.startswith((
+                "/api/csgo-radar/", "/api/csgo-models/", "/api/viewer-rounds/",
+                "/api/cs2-maps/", "/api/csgo-maps/", "/api/csgo-places/",
+            )):
+                status, mime, payload = source_asset(DATA, url.path)
+                if status == 404 and url.path.startswith("/api/csgo-places/") and q.get("zones") == "1":
+                    status, mime, payload = source_asset(DATA, url.path, zones_only=True)
+                if isinstance(payload, Path):
+                    return self.send_file(payload, mime.partition(";")[0], revalidate=True)
+                return self.send_json(status, payload)
             if method == "GET" and url.path in ("/csgo-lab", "/csgo-lab.html"):
                 return self.send_file(WEB / "csgo-lab.html", "text/html; charset=utf-8", revalidate=True)
             if method == "GET" and url.path in ("/match", "/match.html"):
@@ -2679,7 +2682,7 @@ class Handler(BaseHTTPRequestHandler):
                             or world["players"][pid]["team"] == world["players"][flash["puuid"]]["team"]
                             or reaction not in ("recorded", "hold", "turn", "retreat")):
                         raise ApiError(400, "Choose a tracked opponent and reaction.")
-                    doc = _load_replay_doc(DATA / "replays" / f"{world['match_id']}.json.gz")
+                    doc = _load_replay_doc(local_path(DATA / "replays", f"{world['match_id']}.json.gz"))
                     flight["pov"] = flash_pov.compare(world, doc, flash, flight, pid, body["kind"], reaction,
                                                        flash_sim.load_map_collision(DATA, world["map"]))
                 return self.send_json(200, flight)
@@ -2706,13 +2709,13 @@ class Handler(BaseHTTPRequestHandler):
             mesh = re.fullmatch(r"/api/maps3d/([A-Za-z ]+)/mesh", urllib.parse.unquote(url.path))
             if method == "GET" and mesh:
                 name = mesh.group(1)
-                path = DATA / "geometry" / f"{name}.tri.gz"
+                path = local_path(DATA / "geometry", f"{name}.tri.gz")
                 if name not in load_maps() or not path.is_file():
                     raise ApiError(404, "No local geometry for this map")
                 return self.send_file(path, "application/octet-stream", encoding="gzip")
             part = re.fullmatch(r"/api/maps3d/([A-Za-z ]+)/(scene\.json\.gz|scene[01]\.bin\.gz|tex\.bin)", urllib.parse.unquote(url.path))
             if method == "GET" and part:
-                path = DATA / "geometry" / f"{part.group(1)}.{part.group(2)}"
+                path = local_path(DATA / "geometry", f"{part.group(1)}.{part.group(2)}")
                 if part.group(1) not in load_maps() or not path.is_file():
                     raise ApiError(404, "No local geometry for this map")
                 ctype, encoding = SCENE_PARTS[part.group(2)]

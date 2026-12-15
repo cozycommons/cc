@@ -31,7 +31,7 @@ SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 ROUND_ROUTE_RE = re.compile(r"^/api/viewer-rounds/([A-Za-z0-9_-]+)$")
 MAP_OR_PLACE_RE = re.compile(r"^/api/(csgo-maps|cs2-maps|csgo-places)/([A-Za-z0-9_-]+)$")
 RADAR_ROUTE_RE = re.compile(r"^/api/csgo-radar/([A-Za-z0-9_-]+)(?:/([A-Za-z0-9_-]+))?$")
-MODEL_ROUTE_RE = re.compile(r"^/api/csgo-models/((?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:glb|json))$")
+MODEL_FILE_RE = re.compile(r"[A-Za-z0-9_-]+[.](?:glb|json)")
 
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 HOST_RE = re.compile(r"([a-zA-Z0-9.-]+|\[::1\])(?::[0-9]{1,5})?")
@@ -134,29 +134,40 @@ def build_health_payload(data_dir: Path) -> dict:
     }
 
 
-def _safe_child(root: Path, relative_parts: tuple[str, ...]) -> Path | None:
+def safe_child(root: Path, *parts: str) -> Path | None:
+    if not parts:
+        return None
     try:
-        resolved_root = root.resolve()
-        candidate = root.joinpath(*relative_parts).resolve()
-        if not candidate.is_relative_to(resolved_root):
+        base = os.path.realpath(root)
+        names = []
+        for part in parts:
+            if not isinstance(part, str):
+                return None
+            name = os.path.basename(part)
+            if not name or name != part or name.endswith((".", " ")) or any(c in name for c in "/\\:\x00"):
+                return None
+            names.append(name)
+        target = os.path.realpath(os.path.join(base, *names))
+        if not target.startswith(os.path.join(base, "")):
             return None
-        return candidate
-    except OSError:
+        return Path(target)
+    except (OSError, ValueError):
         return None
 
 
 def viewer_file(root: Path, route: str) -> tuple[Path, str] | None:
     if route in ("/watch3d", "/replay3d.html"):
-        target = _safe_child(root, ("index.html",))
+        target = safe_child(root, "index.html")
         mime = "text/html; charset=utf-8"
     elif route.startswith("/viewer/assets/"):
         name = route.removeprefix("/viewer/assets/")
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", name) or ".." in name.split("/"):
+        parts = name.split("/")
+        if not all(re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts):
             return None
         mime = VIEWER_TYPES.get(Path(name).suffix)
         if not mime:
             return None
-        target = _safe_child(root / "assets", tuple(name.split("/")))
+        target = safe_child(root / "assets", *parts)
     else:
         return None
     return (target, mime) if target and target.is_file() else None
@@ -171,17 +182,22 @@ def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]
     if path == "/api/viewer-rounds":
         return 200, "application/json; charset=utf-8", list_viewer_rounds(data_dir)
 
+    return source_asset(data_dir, path, zones_only=query.get("zones") == ["1"])
+
+
+def source_asset(data_dir: Path, path: str, *, zones_only: bool = False) -> tuple[int, str, Path | dict]:
     m_round = ROUND_ROUTE_RE.fullmatch(path)
     if m_round:
-        target = _safe_child(data_dir / "viewer-rounds", (f"{m_round.group(1)}.json",))
+        target = safe_child(data_dir / "viewer-rounds", f"{m_round.group(1)}.json")
         if not target or not target.is_file():
             return 404, "application/json; charset=utf-8", {"error": "Round not found"}
         return 200, MIME_BY_SUFFIX[".json"], target
 
-    m_model = MODEL_ROUTE_RE.fullmatch(path)
-    if m_model:
-        rel = tuple(m_model.group(1).split("/"))
-        target = _safe_child(data_dir / "geometry" / "csgo" / "models", rel)
+    if path.startswith("/api/csgo-models/"):
+        parts = path.removeprefix("/api/csgo-models/").split("/")
+        if not MODEL_FILE_RE.fullmatch(parts[-1]) or not all(SAFE_ID_RE.fullmatch(p) for p in parts[:-1]):
+            return 404, MIME_BY_SUFFIX[".json"], {"error": "Model asset not found"}
+        target = safe_child(data_dir / "geometry" / "csgo" / "models", *parts)
         if not target or not target.is_file():
             return 404, "application/json; charset=utf-8", {"error": "Model asset not found"}
         return 200, MIME_BY_SUFFIX[target.suffix], target
@@ -191,11 +207,11 @@ def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]
         map_name, level = m_radar.groups()
         radar_root = data_dir / "geometry" / "csgo" / "radar"
         if level:
-            target = _safe_child(radar_root, (f"{map_name}_{level}.webp",))
+            target = safe_child(radar_root, f"{map_name}_{level}.webp")
             if not target or not target.is_file():
-                target = _safe_child(radar_root, (f"{map_name}_{level}.png",))
+                target = safe_child(radar_root, f"{map_name}_{level}.png")
         else:
-            target = _safe_child(radar_root, (f"{map_name}.radar.json",))
+            target = safe_child(radar_root, f"{map_name}.radar.json")
         if not target or not target.is_file():
             return 404, "application/json; charset=utf-8", {"error": "Radar asset not found"}
         return 200, MIME_BY_SUFFIX[target.suffix], target
@@ -205,9 +221,9 @@ def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]
         kind, name = m_asset.groups()
         if kind == "csgo-places":
             root = data_dir / "geometry" / "csgo"
-            target = _safe_child(root, (f"{name}.places.json",))
-            if query.get("zones") == ["1"]:
-                zones = _safe_child(root, (f"{name}.zones.json",))
+            target = safe_child(root, f"{name}.places.json")
+            if zones_only:
+                zones = safe_child(root, f"{name}.zones.json")
                 if zones and zones.is_file():
                     return 200, MIME_BY_SUFFIX[".json"], zones
                 data = _read_json(target, {}) if target else {}
@@ -215,8 +231,8 @@ def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]
             if not target or not target.is_file():
                 return 404, "application/json; charset=utf-8", {"error": "Places file not found"}
             return 200, MIME_BY_SUFFIX[".json"], target
-        game_dir = kind.removesuffix("-maps")
-        target = _safe_child(data_dir / "geometry" / game_dir, (f"{name}.glb",))
+        game_dir = "cs2" if kind == "cs2-maps" else "csgo"
+        target = safe_child(data_dir / "geometry" / game_dir, f"{name}.glb")
         if not target or not target.is_file():
             return 404, "application/json; charset=utf-8", {"error": "Map geometry not found"}
         return 200, MIME_BY_SUFFIX[".glb"], target

@@ -141,6 +141,12 @@ class TapeLocalNodeTest(unittest.TestCase):
         with self._get("/api/csgo-models/weapons/ak47.glb") as resp:
             self.assertEqual(resp.read(), b"glTF-ak")
 
+        nested = self.data / "geometry/csgo/models/players/team"
+        nested.mkdir(parents=True)
+        (nested / "index.json").write_text('{"ready":true}', encoding="utf-8")
+        with self._get("/api/csgo-models/players/team/index.json") as resp:
+            self.assertEqual(json.load(resp), {"ready": True})
+
         with self._get("/api/csgo-radar/de_highrise/upper") as resp:
             self.assertEqual(resp.read(), b"WEBP")
 
@@ -148,6 +154,8 @@ class TapeLocalNodeTest(unittest.TestCase):
         for bad in (
             "/api/viewer-rounds/../secret",
             "/api/csgo-models/../../etc/passwd",
+            "/api/csgo-models/weapons//ak47.glb",
+            "/api/csgo-models/weapons/./ak47.glb",
             "/api/csgo-maps/de_highrise.glb",
             "/api/unknown",
         ):

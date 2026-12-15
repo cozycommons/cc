@@ -483,3 +483,89 @@ def test_watch3d_and_viewer_assets_come_from_the_viewer_folder(tmp_path, monkeyp
                 get(path, 404)
         finally:
             httpd.shutdown()
+
+
+def test_unavailable_map_skips_report_files(monkeypatch):
+    monkeypatch.setattr(server, "load_maps", lambda: {})
+    monkeypatch.setattr(server, "read_json", lambda *_: pytest.fail("unknown map read from disk"))
+    assert server.site_hits("Missing", None, None)["sites"] == []
+    assert server.meta_coverage("Missing") == {"rounds": []}
+
+
+def test_rival_rejects_invalid_identity_before_lookup(monkeypatch):
+    monkeypatch.setattr(server, "henrik", lambda *_: pytest.fail("invalid identity sent to API"))
+    with pytest.raises(server.ApiError) as err:
+        server.add_rival("two/fields#123")
+    assert err.value.status == 400
+
+
+def test_names_are_single_encoded_segments(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "DATA", tmp_path)
+    requests = []
+
+    def lookup(path, **params):
+        requests.append(path)
+        if "/account/" in path:
+            return {"data": {"region": "na", "puuid": "test-player"}}
+        return {"data": []}
+
+    monkeypatch.setattr(server, "henrik", lookup)
+    server.sync_matches("Café Player", "A1", "competitive", 1)
+    assert requests == [
+        "/valorant/v2/account/Caf%C3%A9%20Player/A1",
+        "/valorant/v4/matches/na/pc/Caf%C3%A9%20Player/A1",
+        "/valorant/v4/matches/na/pc/Caf%C3%A9%20Player/A1",
+    ]
+
+
+def test_api_credentials_stay_on_the_intended_request(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    requests = []
+
+    class Service(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append((self.path, self.headers.get("Authorization")))
+            if self.path == "/valorant/redirect":
+                self.send_response(302)
+                self.send_header("Location", "/unexpected")
+            else:
+                self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Service) as httpd:
+        base = f"http://127.0.0.1:{httpd.server_port}"
+        monkeypatch.setattr(server, "MAPS_URL", base + "/maps")
+        monkeypatch.setattr(server, "HENRIK", base)
+        monkeypatch.setattr(server, "api_key", lambda: "stub")
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            assert server.http_json(server.MAPS_URL) == {}
+            assert server.henrik("/valorant/account") == {}
+            with pytest.raises(server.ApiError, match="HTTP 302"):
+                server.henrik("/valorant/redirect")
+            with pytest.raises(server.ApiError, match="Unknown data service"):
+                server.http_json(base + "/other")
+            assert requests == [("/maps", None), ("/valorant/account", "stub"), ("/valorant/redirect", "stub")]
+        finally:
+            httpd.shutdown()
+
+
+def test_local_files_require_a_single_name_per_component(tmp_path):
+    assert server.local_path(tmp_path, "reports", "Bind.json") == tmp_path / "reports" / "Bind.json"
+    for name in ("", ".", "..", "sub/name", r"sub\name", "C:drive", "name."):
+        with pytest.raises(server.ApiError) as err:
+            server.local_path(tmp_path, name)
+        assert err.value.status == 400
+
+
+def test_unknown_saved_image_cannot_remove_another_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "DATA", tmp_path)
+    prior = tmp_path / "unrelated.png"
+    prior.write_bytes(b"keep")
+    server.write_json(tmp_path / "lineups.json", [{"id": "ab1234567890", "images": {"aim": "../unrelated.png"}}])
+    with pytest.raises(server.ApiError):
+        server.delete_lineup("ab1234567890")
+    assert prior.read_bytes() == b"keep"
