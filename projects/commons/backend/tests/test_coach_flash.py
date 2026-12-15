@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import request_validation
 from arcade import github_releases
 from coach import assets, flash_service, flash_sim, routes
 from commons_account.routes import current_user
@@ -142,6 +143,52 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
     assert body["pop"][1] < 400.0
     assert body["blinded_spots"] > 0
     assert len(body["verdicts"]) == 1 and body["verdicts"][0]["blinded"] is True
+    assert body["verdicts"][0]["reason"] is None
+    assert isinstance(body["verdicts"][0]["angle_deg"], float)
+
+    # Recorded-vs-trial comparison & hold LOS check against the wall at x=400 cm
+    cmp_res = client.post(
+        "/coach/flash/simulate",
+        json={
+            "game_id": "valorant",
+            "map_id": "bind",
+            "origin_cm": [0, 0, 160],
+            "yaw_deg": 0.0,
+            "pitch_deg": 5.0,
+            "kind": "overhand",
+            "enemies": [
+                {"id": "e1", "label": "Raze", "eye_cm": [-300, 0, 160], "yaw_deg": 0.0},
+                {"id": "e-behind-wall", "label": "Omen", "eye_cm": [600, 0, 160], "yaw_deg": 180.0},
+            ],
+            "recorded_path": [[0.0, 0.0, 0.0, 160.0], [1.0, 200.0, 0.0, 160.0]],
+            "recorded_pop": [1.0, 200.0, 0.0, 160.0],
+        },
+    )
+    assert cmp_res.status_code == 200, cmp_res.text
+    cmp_body = cmp_res.json()
+    assert len(cmp_body["recorded_verdicts"]) == 2
+    assert cmp_body["recorded_verdicts"][0]["blinded"] is True
+    assert cmp_body["recorded_verdicts"][1]["blinded"] is False
+    assert cmp_body["recorded_verdicts"][1]["reason"] == "Blocked by wall"
+
+    hold_res = client.post(
+        "/coach/public/flash/hold",
+        json={
+            "game_id": "valorant",
+            "map_id": "bind",
+            "observer_cm": [250, 0, 84],
+            "player_cm": [600, 0, 84],
+            "player_samples": [[1.0, 600, 0, 84], [1.1, 600, 10, 84]],
+            "flash_path": [[0.0, 0.0, 0.0, 160.0], [1.0, 200.0, 0.0, 160.0]],
+            "flash_pop": [1.0, 200.0, 0.0, 160.0],
+        },
+    )
+    assert hold_res.status_code == 200, hold_res.text
+    hold_body = hold_res.json()
+    assert len(hold_body["pose_cm"]) == 3
+    assert len(hold_body["views"]) == 2
+    assert hold_body["views"][0][1] is False  # wall at x=400 blocks LOS to player at x=600
+    assert hold_body["direct"] is not None
 
     # Replay download endpoint returns gzipped match JSON for the signed-in user only
     replay_doc = {"match_id": "m-study-1", "map": "bind", "rounds": [{"round": 1}]}
@@ -286,3 +333,30 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
         flash_service._IMPROVE_SEMAPHORE.release()
 
     flash_service._MESH_CACHE.close_all()
+
+
+def test_flash_routes_reject_invalid_coordinates_before_loading_maps(tmp_path: Path) -> None:
+    app = FastAPI()
+    request_validation.install(app)
+    app.state.coach_supabase = FakeSupabase()
+    app.state.coach_assets = assets.CoachMapAssetStore(app.state.coach_supabase, cache_dir=tmp_path)
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=str(uuid4()))
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app, raise_server_exceptions=False)
+    base = {"map_id": "bind", "origin_cm": [0, 0, 160]}
+    for invalid in (
+        {"origin_cm": [float("nan"), 0, 160]},
+        {"origin_cm": [0, 0, "Infinity"]},
+        {"enemies": [{"pos_cm": [None, 0, 1]}]},
+        {"mates": [{"eye_cm": [1, 2, 3], "yaw_deg": "NaN"}]},
+        {"smokes": [{"x": [], "y": 0, "z": 0}]},
+    ):
+        for route, angles in (
+            ("public/flash/simulate", {"yaw_deg": 0, "pitch_deg": 0}),
+            ("flash/improve", {"thrower_yaw": 0}),
+        ):
+            response = client.post(
+                f"/coach/{route}", content=json.dumps(base | angles | invalid),
+                headers={"Content-Type": "application/json"},
+            )
+            assert response.status_code == 422, response.text

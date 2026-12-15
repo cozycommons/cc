@@ -54,6 +54,21 @@ illegal final state, so the planner pins such a player to IR: he
 sits, recorded as a ``roster_cap`` conflict, and the rest of the
 lineup is still set.
 
+A third 409 shape is neither a lock nor an illegal final state: two
+triggers run the same slot concurrently (the server-side scheduler
+and the external cron both fire the morning slot — live, 2026-12-14:
+an identical 8-move transaction landed first and the second run's
+submit read "Julius Randle is already in the F slot", rejecting all
+8 of its moves even though the desired lineup was already live).
+Every planning read is fresh (``max_age=0``) and writes invalidate
+the read cache, so this is not staleness — it is a race between two
+fresh planners, and ESPN's atomic validation turns the loser's whole
+batch into an error. The runner answers an "already in the … slot"
+409 by re-reading the roster, re-planning against live state and
+resubmitting at most once: a re-plan with no moves left records a
+``noop``, never an error, and a second rejection fails loudly like
+any other error.
+
 Every run — live, dry-run, or failed — is persisted to
 ``espn_lineup_runs`` with its plan, submitted moves, conflicts and
 error. An ESPN auth failure (expired cookies) is recorded as an
@@ -1406,6 +1421,29 @@ def _reconcile_lock_exclusions(plan, locked_ids, tipoffs, counts):
     return moves, skips
 
 
+class _StalePlan409(EspnError):
+    """ESPN rejected the batch because a move is already applied.
+
+    Raised by :func:`_submit_lineup` when a 409 says a planned player
+    "is already in the … slot": the plan was built from a roster read
+    that a concurrent run has since moved past (both lineup triggers
+    plan from fresh reads; the first submit wins and the second gets
+    this). Only the caller's fresh re-read + re-plan can answer it.
+    It subclasses EspnError so an unanswered one still records as a
+    normal error run.
+    """
+
+
+def _already_in_slot_name(text, plan_by_id):
+    """The planned player a 409 text names as already in his target
+    slot ("Julius Randle is already in the F slot"), else None."""
+    for entry in plan_by_id.values():
+        name = entry.get("name")
+        if name and f"{name} is already in the " in text and " slot" in text:
+            return name
+    return None
+
+
 def _submit_lineup(client, account, team_id, period, items, plan,
                    locked_ids, tipoffs, counts):
     """Submit LINEUP moves, shedding locked players on a 409.
@@ -1416,10 +1454,13 @@ def _submit_lineup(client, account, team_id, period, items, plan,
     locked") retains that player in his original slot and reconciles
     all inbound moves (including cascades) before retrying —
     each retry removes at least one player's moves, so there is at
-    most one retry per rostered player. Any other failure (auth
-    included) propagates to the run's normal error handling. When
-    every move is shed, returns (None, [], skips): nothing was
-    written, and that is not an error.
+    most one retry per rostered player. A 409 reporting a planned
+    player as already in his target slot raises
+    :class:`_StalePlan409` instead — the plan itself is stale (a
+    concurrent run applied it), which only the caller's re-plan can
+    answer. Any other failure (auth included) propagates to the
+    run's normal error handling. When every move is shed, returns
+    (None, [], skips): nothing was written, and that is not an error.
     """
     plan_by_id = {p["player_id"]: p for p in plan["players"]}
     locked_ids = set(locked_ids)
@@ -1450,6 +1491,8 @@ def _submit_lineup(client, account, team_id, period, items, plan,
             if culprit is None or all(
                 m["playerId"] != culprit for m in remaining
             ):
+                if _already_in_slot_name(text, plan_by_id) is not None:
+                    raise _StalePlan409(text) from e
                 raise
             locked_ids.add(culprit)
             espn_skips[culprit] = _locked_skip(plan_by_id[culprit], "espn_409", None)
@@ -1458,6 +1501,28 @@ def _submit_lineup(client, account, team_id, period, items, plan,
             )
             extra_skips = [espn_skips.get(s["player_id"], s) for s in extra_skips]
     return None, [], extra_skips
+
+
+def _plan_and_prepare(team, payload, base, period, playing,
+                      schedule_info, moment, requested):
+    """Plan one roster snapshot and reconcile per-player locks.
+
+    Returns (plan, to_submit, skips, locked_ids, tipoffs, counts).
+    Shared by the initial plan and the single re-plan after a
+    stale-plan 409, so both paths plan identically.
+    """
+    plan = plan_lineup(team, payload, period, playing)
+    plan["requested"] = requested
+    plan["schedule"] = schedule_info
+    locked_ids, tipoffs = _locked_players(
+        team, payload, base, period, schedule_info, moment
+    )
+    counts = lineup_slot_counts(payload)
+    to_submit, skips = _reconcile_lock_exclusions(
+        plan, locked_ids, tipoffs, counts
+    )
+    plan["locked_skips"] = skips
+    return plan, to_submit, skips, locked_ids, tipoffs, counts
 
 
 def run_lineup(supabase, account: dict, client, dry_run: bool = False,
@@ -1614,28 +1679,23 @@ def run_lineup(supabase, account: dict, client, dry_run: bool = False,
                     "ESPN payload has no proGamesByScoringPeriod schedule "
                     "block; refusing to guess who is scheduled"
                 )
-        plan = plan_lineup(team, payload, period, playing)
-        plan["requested"] = {"date": date, "scoring_period_id": scoring_period_id}
-        plan["schedule"] = schedule_info
-        run["plan"] = plan
-        run["moves"] = plan["moves"]
-        run["conflicts"] = list(plan["conflicts"])
-
         # Per-player locks (see module docstring): moves for players
         # whose game has already tipped — and moves that only a
         # locked player's staying put makes illegal — are excluded
         # from the submission and recorded in plan["locked_skips"]:
         # never a conflict, never a run failure. Computed for dry
         # runs too, as part of the preview; only a live run acts on it.
+        requested = {"date": date, "scoring_period_id": scoring_period_id}
         moment = now if now is not None else datetime.now(timezone.utc)
-        locked_ids, tipoffs = _locked_players(
-            team, payload, base, period, schedule_info, moment
+        plan, to_submit, skips, locked_ids, tipoffs, counts = (
+            _plan_and_prepare(
+                team, payload, base, period, playing, schedule_info,
+                moment, requested,
+            )
         )
-        counts = lineup_slot_counts(payload)
-        to_submit, skips = _reconcile_lock_exclusions(
-            plan, locked_ids, tipoffs, counts
-        )
-        plan["locked_skips"] = skips
+        run["plan"] = plan
+        run["moves"] = plan["moves"]
+        run["conflicts"] = list(plan["conflicts"])
 
         if dry_run:
             run["status"] = "dry_run"
@@ -1645,17 +1705,57 @@ def run_lineup(supabase, account: dict, client, dry_run: bool = False,
             response = None
             submitted: list = []
             if to_submit:
-                response, submitted, retry_skips = _submit_lineup(
-                    client,
-                    account,
-                    team.get("id"),
-                    period,
-                    to_submit,
-                    plan,
-                    locked_ids,
-                    tipoffs,
-                    counts,
-                )
+                try:
+                    response, submitted, retry_skips = _submit_lineup(
+                        client,
+                        account,
+                        team.get("id"),
+                        period,
+                        to_submit,
+                        plan,
+                        locked_ids,
+                        tipoffs,
+                        counts,
+                    )
+                except _StalePlan409:
+                    # A concurrent run applied this plan (or part of
+                    # it) between our roster read and our submit.
+                    # Re-read the roster fresh, re-plan against live
+                    # state and resubmit at most once; a re-plan with
+                    # nothing left falls through to verify and
+                    # records as a noop, not an error.
+                    retry_skips = []
+                    fresh = (
+                        client.get_league(
+                            ["mSettings", "mTeam", "mRoster"],
+                            scoring_period_id=period,
+                        )
+                        or {}
+                    )
+                    if fresh:
+                        payload = fresh
+                    team = find_member_team(payload, account["swid"])
+                    plan, to_submit, skips, locked_ids, tipoffs, counts = (
+                        _plan_and_prepare(
+                            team, payload, base, period, playing,
+                            schedule_info, moment, requested,
+                        )
+                    )
+                    plan["replanned_after_stale_409"] = True
+                    run["plan"] = plan
+                    run["conflicts"] = list(plan["conflicts"])
+                    if plan["moves"] and to_submit:
+                        response, submitted, retry_skips = _submit_lineup(
+                            client,
+                            account,
+                            team.get("id"),
+                            period,
+                            to_submit,
+                            plan,
+                            locked_ids,
+                            tipoffs,
+                            counts,
+                        )
                 if retry_skips:
                     skips = retry_skips
                     plan["locked_skips"] = skips

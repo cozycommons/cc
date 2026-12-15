@@ -4,6 +4,9 @@ import { coachFetch } from "./coachBridge.js";
 import * as THREE from "three";
 
 const MAX_DOTS = 96;
+const GRADE_CLASSES = new Map([
+  ["A", "fl-g-a"], ["B", "fl-g-b"], ["C", "fl-g-c"], ["D", "fl-g-d"], ["F", "fl-g-f"],
+]);
 
 function fmtClock(t) {
   const s = Math.max(0, Math.round(Number(t) || 0));
@@ -140,6 +143,8 @@ export function createFlashLab({
   let lastLabOrigin = null;
   let savedThrows = [];
   let pendingAutoThrowId = null;
+  let simSeq = 0;
+  let disposed = false;
   let labError = "";
   let improvingIdx = -1;
   let improveNoteByIdx = new Map();
@@ -469,9 +474,10 @@ export function createFlashLab({
   }
 
   async function runLabSimulate(customPose = null) {
-    if (!currentMap) return;
+    if (!currentMap || disposed) return;
     const pose = customPose || currentCameraPoseCm();
     const reqMap = currentMap;
+    const mySeq = ++simSeq;
     lastLabOrigin = pose;
     labError = "";
     try {
@@ -488,23 +494,25 @@ export function createFlashLab({
           kind: labKind,
         }),
       });
-      if (reqMap !== currentMap) return;
+      if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
       if (!res.ok) {
         let msg = `Simulation failed (HTTP ${res.status}).`;
         try {
           const errData = await res.json();
           if (errData?.error || errData?.detail) msg = errData.error || errData.detail;
         } catch {}
+        if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
         labError = msg;
         if (open && activeTab === "lab") renderPanel();
         return;
       }
-      lastLabResult = await res.json();
-      if (reqMap !== currentMap) return;
+      const nextResult = await res.json();
+      if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
+      lastLabResult = nextResult;
       showLabResult(lastLabResult);
       renderPanel();
     } catch (err) {
-      if (reqMap !== currentMap) return;
+      if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
       labError = err?.message || "Could not simulate throw right now.";
       if (open && activeTab === "lab") renderPanel();
     }
@@ -649,9 +657,9 @@ export function createFlashLab({
     }
     return gradedFlashes
       .map((f, idx) => {
-        const cls = `fl-grade fl-g-${f.grade.toLowerCase()}`;
+        const cls = GRADE_CLASSES.get(String(f.grade).toUpperCase()) || "";
         const active = idx === selectedFlashIdx ? " active" : "";
-        const dodgeTxt = f.dodge_ms != null ? `${f.dodge_ms} ms · ${f.dodge_label}` : f.dodge_label;
+        const dodgeTxt = Number.isFinite(f.dodge_ms) ? `${f.dodge_ms} ms · ${f.dodge_label}` : f.dodge_label;
         const pathNote = f.path_source === "estimated" ? "Estimated path" : f.path_source === "recorded" ? "Recorded path" : "Path unavailable";
         const noteTxt = improveNoteByIdx.get(idx);
         const canImprove = !f.alternative && f.is_kayo && f.grade_id && ["C", "D", "F"].includes(String(f.grade || "").toUpperCase());
@@ -675,7 +683,7 @@ export function createFlashLab({
         return (
           `<article class="fl-card${active}">` +
           `<div class="fl-card-head">` +
-          `<span class="${cls}">${esc(f.grade)}</span>` +
+          `<span class="fl-grade ${cls}">${esc(f.grade)}</span>` +
           `<span class="fl-meta">${esc(fmtClock(f.t))} · ${esc(f.kind)} · ${pathNote} · ${esc(dodgeTxt)}</span>` +
           `<button type="button" class="fl-btn" data-watch="${idx}">Watch</button>` +
           `</div>` +
@@ -688,9 +696,11 @@ export function createFlashLab({
   }
 
   function renderLabTab() {
+    const fuse = Number.isFinite(lastLabResult?.fuse_s) ? `${esc(lastLabResult.fuse_s)} s` : "Unavailable";
+    const bounces = Array.isArray(lastLabResult?.bounces) ? lastLabResult.bounces.length : 0;
     const resHtml = lastLabResult
       ? `<div class="fl-res">` +
-        `<strong>${esc(lastLabResult.label)} · ${lastLabResult.fuse_s} s${lastLabResult.bounces?.length ? ` · ${lastLabResult.bounces.length} bounce` : ""}</strong>` +
+        `<strong>${esc(lastLabResult.label)} · ${fuse}${bounces ? ` · ${bounces} bounce` : ""}</strong>` +
         `<p>${esc(lastLabResult.verdict)}</p>` +
         `<div class="fl-legend"><span><i style="background:#4ef2a1"></i>Pop-flash (&le;250 ms)</span><span><i style="background:#ffc65c"></i>Telegraphed</span></div>` +
         `<form class="fl-save-row" id="fl-save-form">` +
@@ -716,6 +726,7 @@ export function createFlashLab({
 
     const errHtml = labError ? `<p class="fl-empty" role="alert">${esc(labError)}</p>` : "";
 
+    const hasReplay = Boolean(currentMatchId && currentRound >= 0);
     return (
       `<div class="fl-lab-controls">` +
       `<div class="fl-seg">` +
@@ -724,7 +735,7 @@ export function createFlashLab({
       `</div>` +
       `<div class="fl-seg">` +
       `<button type="button" class="fl-btn primary" id="fl-sim-btn">Throw preview (T)</button>` +
-      `<button type="button" class="fl-btn" id="fl-snap-btn" title="Snap camera to your player position right now">My spot</button>` +
+      (hasReplay ? `<button type="button" class="fl-btn" id="fl-snap-btn" title="Snap camera to your player position right now">My spot</button>` : "") +
       `<button type="button" class="fl-btn" id="fl-clear-btn">Clear</button>` +
       `</div>` +
       `</div>` +
@@ -736,15 +747,19 @@ export function createFlashLab({
 
   function renderPanel() {
     if (!panel) return;
+    const hasReplay = Boolean(currentMatchId && currentRound >= 0);
+    if (!hasReplay && activeTab !== "lab") activeTab = "lab";
     panel.innerHTML =
       `<div class="fl-head">` +
       `<div class="fl-tabs">` +
-      `<button type="button" class="fl-tab${activeTab === "grade" ? " on" : ""}" data-tab="grade">Round grades${gradedFlashes.length ? ` (${gradedFlashes.length})` : ""}</button>` +
+      (hasReplay
+        ? `<button type="button" class="fl-tab${activeTab === "grade" ? " on" : ""}" data-tab="grade">Round grades${gradedFlashes.length ? ` (${gradedFlashes.length})` : ""}</button>`
+        : "") +
       `<button type="button" class="fl-tab${activeTab === "lab" ? " on" : ""}" data-tab="lab">Sandbox</button>` +
       `</div>` +
       `<button type="button" class="fl-close" aria-label="Close Flash Lab">✕</button>` +
       `</div>` +
-      `<div class="fl-body">${activeTab === "grade" ? renderGradeTab() : renderLabTab()}</div>`;
+      `<div class="fl-body">${activeTab === "grade" && hasReplay ? renderGradeTab() : renderLabTab()}</div>`;
 
     for (const b of panel.querySelectorAll("[data-tab]")) {
       b.onclick = () => {
@@ -793,6 +808,7 @@ export function createFlashLab({
     const clearBtn = panel.querySelector("#fl-clear-btn");
     if (clearBtn) {
       clearBtn.onclick = () => {
+        simSeq += 1;
         lastLabResult = null;
         labError = "";
         clear3d();
@@ -821,8 +837,9 @@ export function createFlashLab({
   async function setRound(R, opts = {}) {
     if (!R) return;
     roundToken += 1;
+    simSeq += 1;
     currentMap = R.map || currentMap;
-    currentMatchId = R.match_id || currentMatchId;
+    currentMatchId = R.match_id || null;
     currentRound = R.round ?? -1;
     pendingAutoThrowId = opts?.autoThrowId || null;
     labError = "";
@@ -860,14 +877,28 @@ export function createFlashLab({
   }
 
   function toggle(force, tab) {
-    if (!currentMap) return false;
+    if (!currentMap || disposed) return false;
     open = force !== undefined ? !!force : !open;
-    if (tab) activeTab = tab;
-    if (!open) clear3d();
+    const hasReplay = Boolean(currentMatchId && currentRound >= 0);
+    if (tab) activeTab = hasReplay ? tab : "lab";
+    else if (!hasReplay) activeTab = "lab";
+    if (!open) {
+      simSeq += 1;
+      clear3d();
+    }
     syncButton();
     onToggleOpen?.(open);
     if (open) renderPanel();
     return open;
+  }
+
+  function dispose() {
+    disposed = true;
+    roundToken += 1;
+    simSeq += 1;
+    flashFetchSeq += 1;
+    open = false;
+    clear3d();
   }
 
   if (btnToggle) btnToggle.onclick = () => toggle();
@@ -877,6 +908,7 @@ export function createFlashLab({
     setRound,
     toggle,
     clear3d,
+    dispose,
     tick,
     openBestComparison,
     runLabSimulate,

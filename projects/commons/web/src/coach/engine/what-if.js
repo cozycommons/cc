@@ -83,7 +83,7 @@ export function comparison(main, api, edit, resume) {
     get("first").hidden=get("bounce").hidden=true;
   }
   function layout(){
-    const can=context?.agent && context.flash.kind?.startsWith("kayo_flash_drive_");
+    const can=context?.agent && /kayo_flash/i.test(String(context.flash?.kind || ""));
     bar.hidden=!can && !editing;
     panel.hidden=!active;
     pad.hidden=!editing;

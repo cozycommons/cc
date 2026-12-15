@@ -14,6 +14,37 @@ from commons_account import profile as commons_profile
 SHARE_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 MAX_SHARE_TOKEN_LEN = 200
 MAX_ACCOUNTS_PER_GAME = 12
+MAX_NOTES_PER_MATCH = 80
+VALID_NOTE_TAGS = frozenset({"note", "timing", "utility", "callout", "good"})
+VALID_NOTE_MODES = frozenset({"round", "study", "lab"})
+
+
+def _sanitize_review_note(
+    raw: dict[str, Any],
+    *,
+    viewer_uid: str | None = None,
+    owner_uid: str | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    note_id = str(raw.get("id") or "").strip()
+    text = str(raw.get("text") or "").strip()
+    if not note_id or not text:
+        return None
+    author_id = str(raw.get("author_id") or "")
+    can_delete = bool(viewer_uid and (viewer_uid == author_id or (owner_uid and viewer_uid == owner_uid)))
+    return {
+        "id": note_id,
+        "round_num": max(0, int(raw.get("round_num") or 0)),
+        "t_sec": round(max(0.0, float(raw.get("t_sec") or 0.0)), 2),
+        "mode": str(raw.get("mode") or "round") if str(raw.get("mode") or "round") in VALID_NOTE_MODES else "round",
+        "tag": str(raw.get("tag") or "note") if str(raw.get("tag") or "note") in VALID_NOTE_TAGS else "note",
+        "text": text[:500],
+        "author_name": str(raw.get("author_name") or "Player")[:80],
+        "author_username": str(raw.get("author_username") or "")[:40],
+        "created_at": str(raw.get("created_at") or ""),
+        "can_delete": can_delete,
+    }
 
 
 def _normalize_accounts(handle: str = "", raw_accounts: Any = None) -> list[dict[str, str]]:
@@ -76,12 +107,20 @@ _PUBLIC_SHARED_MATCH_FIELDS = (
 
 
 def _sanitize_match_row(row: dict[str, Any], *, include_owner: bool = True) -> dict[str, Any]:
+    out = dict(row) if include_owner else {k: row[k] for k in _PUBLIC_SHARED_MATCH_FIELDS if k in row}
+    key = str(row.get("replay_object_key") or "")
+    out.pop("replay_object_key", None)
+    if upload := re.search(r"/([0-9a-f]{32})\.json\.gz$", key):
+        out["public_id"] = f"{row['match_id']}~{upload[1]}"
+    raw_stats = row.get("stats_json") if isinstance(row.get("stats_json"), dict) else {}
+    raw_notes = raw_stats.get("review_notes") if isinstance(raw_stats.get("review_notes"), list) else []
+    out["notes_count"] = len(raw_notes)
     if not include_owner:
-        return {k: row.get(k) for k in _PUBLIC_SHARED_MATCH_FIELDS if k in row}
-    out = dict(row)
-    stats = dict(out.get("stats_json") or {})
+        return out
+    stats = dict(raw_stats)
     has_share = bool(stats.pop("share_secret", None))
     share_created_at = stats.pop("share_created_at", None)
+    stats.pop("review_notes", None)
     out["stats_json"] = stats
     out["share_enabled"] = has_share
     if share_created_at:
@@ -95,6 +134,7 @@ from .constants import (
     validate_game_id,
     validate_map_id,
     validate_match_id,
+    validate_upload_id,
 )
 
 
@@ -204,7 +244,7 @@ class CoachStore:
             self.supabase.table("coach_matches")
             .select(
                 "match_id,game_id,map_id,mode,played_at,agent,stats_json,has_replay,"
-                "replay_sha256,replay_bytes,replay_pinned,replay_uploaded_at,analysis_status,study_summary_json,updated_at"
+                "replay_object_key,replay_sha256,replay_bytes,replay_pinned,replay_uploaded_at,analysis_status,study_summary_json,updated_at"
             )
             .eq("user_id", user_id)
             .eq("game_id", game_id)
@@ -280,7 +320,6 @@ class CoachStore:
         *,
         rotate: bool = False,
     ) -> dict[str, Any]:
-        """Enable (or rotate) an unlisted read-only share token for one match with a replay."""
         game_id = validate_game_id(game_id)
         match_id = validate_match_id(match_id)
         rows = (
@@ -327,7 +366,6 @@ class CoachStore:
         }
 
     def revoke_share(self, user_id: str, game_id: str, match_id: str) -> dict[str, Any]:
-        """Immediately revoke any unlisted share link for this match."""
         game_id = validate_game_id(game_id)
         match_id = validate_match_id(match_id)
         rows = (
@@ -363,7 +401,6 @@ class CoachStore:
         *,
         include_details: bool = True,
     ) -> tuple[str, dict[str, Any]] | None:
-        """Resolve an unlisted `<match_id>.<secret>` token in constant time; returns (owner_uid, sanitized_match)."""
         if not share_token or "." not in share_token or len(share_token) > MAX_SHARE_TOKEN_LEN:
             return None
         match_id_raw, _sep, secret = share_token.rpartition(".")
@@ -457,7 +494,7 @@ class CoachStore:
             self.supabase.table("coach_matches")
             .select(
                 "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
-                "replay_sha256,analysis_status,study_summary_json,updated_at"
+                "replay_object_key,replay_sha256,analysis_status,study_summary_json,stats_json,updated_at"
             )
             .eq("game_id", game_id)
             .eq("has_replay", True)
@@ -534,27 +571,16 @@ class CoachStore:
         matched_profile: dict[str, Any] | None = None
         if clean_query:
             target = clean_query.lower()
-            slug_target = target.lstrip("@").strip()
             matched_uids = set()
-            # 1. Exact unique username match always wins with zero ambiguity.
-            if slug_target:
-                for uid, person in person_by_uid.items():
-                    if person["username"] and person["username"] == slug_target:
-                        matched_uids.add(uid)
+            for uid, person in person_by_uid.items():
+                if target.startswith("@"):
+                    matches = bool(person["username"]) and person["username"] == target[1:]
+                else:
+                    matches = any(account["handle"].lower() == target for account in person["accounts"])
+                if matches:
+                    matched_uids.add(uid)
+                    if matched_profile is None:
                         matched_profile = person
-                        break
-            # 2. Backwards-compatible fallback by display name or linked game handle.
-            if not matched_uids:
-                for uid, person in person_by_uid.items():
-                    names_to_match = [person["display_name"].lower()]
-                    if person["handle"]:
-                        names_to_match.append(person["handle"].lower())
-                    for acc in person["accounts"]:
-                        names_to_match.append(acc["handle"].lower())
-                    if target in names_to_match or slug_target in names_to_match:
-                        matched_uids.add(uid)
-                        if matched_profile is None:
-                            matched_profile = person
             if not matched_uids:
                 return [], None, people
 
@@ -573,7 +599,7 @@ class CoachStore:
                     sanitized["player_username"] = person["username"]
                 if person.get("avatar_url"):
                     sanitized["player_avatar_url"] = person["avatar_url"]
-                sanitized["player_handle"] = focus_name or person["handle"] or person["display_name"]
+                sanitized["player_handle"] = person["handle"]
             elif focus_name:
                 sanitized["player_handle"] = focus_name
             out.append(sanitized)
@@ -590,28 +616,170 @@ class CoachStore:
     ) -> tuple[str, dict[str, Any]] | None:
         """Resolve any playable match directly by match_id for open-book viewing."""
         game_id = validate_game_id(game_id)
-        match_id = validate_match_id(match_id)
-        rows = (
+        raw_id, separator, upload_id = match_id.partition("~")
+        match_id = validate_match_id(raw_id)
+        query = (
             self.supabase.table("coach_matches")
             .select(
                 "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
-                "replay_sha256,analysis_status,study_summary_json,updated_at"
+                "replay_object_key,replay_sha256,analysis_status,study_summary_json,stats_json,updated_at"
             )
             .eq("game_id", game_id)
             .eq("match_id", match_id)
-            .eq("has_replay", True)
-            .order("updated_at", desc=True)
-            .limit(1)
-            .execute()
-            .data
-            or []
         )
-        if not rows:
+        if separator:
+            query = query.like("replay_object_key", f"%/{validate_upload_id(upload_id)}.json.gz")
+        rows = query.limit(2).execute().data or []
+        if len(rows) != 1 or not rows[0].get("has_replay"):
             return None
         row = rows[0]
         owner_uid = str(row["user_id"])
         sanitized = _sanitize_match_row(row, include_owner=False)
         return owner_uid, self._hydrate_public_match(owner_uid, game_id, match_id, sanitized, include_details)
+
+    def _resolve_match_row_for_notes(self, game_id: str, match_id: str) -> dict[str, Any] | None:
+        game_id = validate_game_id(game_id)
+        raw_id, separator, upload_id = match_id.partition("~")
+        clean_match_id = validate_match_id(raw_id)
+        query = (
+            self.supabase.table("coach_matches")
+            .select("user_id,match_id,game_id,has_replay,replay_object_key,stats_json")
+            .eq("game_id", game_id)
+            .eq("match_id", clean_match_id)
+        )
+        if separator:
+            query = query.like("replay_object_key", f"%/{validate_upload_id(upload_id)}.json.gz")
+        rows = query.limit(2).execute().data or []
+        if len(rows) != 1 or not rows[0].get("has_replay"):
+            return None
+        return rows[0]
+
+    def list_match_notes(
+        self,
+        game_id: str,
+        match_id: str,
+        *,
+        viewer_uid: str | None = None,
+    ) -> list[dict[str, Any]] | None:
+        row = self._resolve_match_row_for_notes(game_id, match_id)
+        if row is None:
+            return None
+        owner_uid = str(row["user_id"])
+        stats = row.get("stats_json") if isinstance(row.get("stats_json"), dict) else {}
+        raw_notes = stats.get("review_notes") if isinstance(stats.get("review_notes"), list) else []
+        notes = [
+            n
+            for item in raw_notes
+            if (n := _sanitize_review_note(item, viewer_uid=viewer_uid, owner_uid=owner_uid)) is not None
+        ]
+        notes.sort(key=lambda n: (n["round_num"], n["t_sec"], n["created_at"]))
+        return notes
+
+    def add_match_note(
+        self,
+        game_id: str,
+        match_id: str,
+        author_uid: str,
+        *,
+        round_num: int,
+        t_sec: float,
+        mode: str = "round",
+        tag: str = "note",
+        text: str,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+        clean_text = str(text or "").strip()[:500]
+        if not clean_text:
+            raise ValueError("Note text is required")
+        clean_tag = str(tag or "note").strip().lower()
+        if clean_tag not in VALID_NOTE_TAGS:
+            clean_tag = "note"
+        clean_mode = str(mode or "round").strip().lower()
+        if clean_mode not in VALID_NOTE_MODES:
+            clean_mode = "round"
+        row = self._resolve_match_row_for_notes(game_id, match_id)
+        if row is None:
+            return None
+        owner_uid = str(row["user_id"])
+        real_match_id = str(row["match_id"])
+        stats = dict(row.get("stats_json") or {})
+        raw_notes = list(stats.get("review_notes") or [])
+        if len(raw_notes) >= MAX_NOTES_PER_MATCH:
+            raise ValueError(f"Match already has the maximum of {MAX_NOTES_PER_MATCH} review notes")
+
+        identities = _load_commons_identities(self.supabase, [author_uid])
+        me = identities.get(str(author_uid)) or {}
+        author_username = str(me.get("username") or "").strip().lower()[:40]
+        author_name = str(me.get("display_name") or (f"@{author_username}" if author_username else "Player")).strip()[:80]
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        record = {
+            "id": f"note-{uuid4().hex[:12]}",
+            "round_num": max(0, int(round_num)),
+            "t_sec": round(max(0.0, float(t_sec)), 2),
+            "mode": clean_mode,
+            "tag": clean_tag,
+            "text": clean_text,
+            "author_id": str(author_uid),
+            "author_name": author_name,
+            "author_username": author_username,
+            "created_at": now_iso,
+        }
+        raw_notes.append(record)
+        stats["review_notes"] = raw_notes
+        (
+            self.supabase.table("coach_matches")
+            .update({"stats_json": stats, "updated_at": now_iso})
+            .eq("user_id", owner_uid)
+            .eq("game_id", validate_game_id(game_id))
+            .eq("match_id", real_match_id)
+            .execute()
+        )
+        sanitized = _sanitize_review_note(record, viewer_uid=author_uid, owner_uid=owner_uid)
+        all_notes = [
+            n
+            for item in raw_notes
+            if (n := _sanitize_review_note(item, viewer_uid=author_uid, owner_uid=owner_uid)) is not None
+        ]
+        all_notes.sort(key=lambda n: (n["round_num"], n["t_sec"], n["created_at"]))
+        return sanitized, all_notes
+
+    def delete_match_note(
+        self,
+        game_id: str,
+        match_id: str,
+        note_id: str,
+        requester_uid: str,
+    ) -> list[dict[str, Any]] | None:
+        row = self._resolve_match_row_for_notes(game_id, match_id)
+        if row is None:
+            return None
+        owner_uid = str(row["user_id"])
+        real_match_id = str(row["match_id"])
+        stats = dict(row.get("stats_json") or {})
+        raw_notes = list(stats.get("review_notes") or [])
+        target = next((n for n in raw_notes if isinstance(n, dict) and str(n.get("id") or "") == note_id), None)
+        if target is None:
+            raise LookupError("Review note not found")
+        if str(requester_uid) != owner_uid and str(requester_uid) != str(target.get("author_id") or ""):
+            raise PermissionError("Only the note author or replay owner can delete this note")
+        remaining = [n for n in raw_notes if not (isinstance(n, dict) and str(n.get("id") or "") == note_id)]
+        now_iso = datetime.now(timezone.utc).isoformat()
+        stats["review_notes"] = remaining
+        (
+            self.supabase.table("coach_matches")
+            .update({"stats_json": stats, "updated_at": now_iso})
+            .eq("user_id", owner_uid)
+            .eq("game_id", validate_game_id(game_id))
+            .eq("match_id", real_match_id)
+            .execute()
+        )
+        all_notes = [
+            n
+            for item in remaining
+            if (n := _sanitize_review_note(item, viewer_uid=requester_uid, owner_uid=owner_uid)) is not None
+        ]
+        all_notes.sort(key=lambda n: (n["round_num"], n["t_sec"], n["created_at"]))
+        return all_notes
 
     def save_match_analysis(
         self,

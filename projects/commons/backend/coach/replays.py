@@ -27,6 +27,9 @@ from typing import Any
 from uuid import uuid4
 import zlib
 
+from . import study
+from .flash_service import replay_prep_slot
+from .store import CoachStore
 from .constants import (
     MAX_PENDING_UPLOADS,
     MAX_PINNED_REPLAYS,
@@ -269,6 +272,28 @@ class CoachReplayStore:
             "expires_at": expires_at.isoformat(),
         }
 
+    @replay_prep_slot()
+    def analyze_match(self, uid: str, game_id: str, match_id: str) -> dict[str, Any]:
+        raw_gz = self.download_replay(uid, game_id, match_id)
+        doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+        store = CoachStore(self.supabase)
+        profile = store.get_profile(uid, game_id)
+        handles = [a["handle"] for a in (profile.get("accounts") or []) if a.get("handle")]
+        result = study.analyze_replay_document(
+            doc,
+            focus_handle=str(profile.get("handle") or ""),
+            focus_handles=handles,
+        )
+        return store.save_match_analysis(
+            uid,
+            game_id,
+            match_id,
+            summary=result["summary"],
+            fights=result["fights"],
+            utility_grades=result["utility_grades"],
+        )
+
+    @replay_prep_slot()
     def finalize_upload(
         self,
         user_id: str,
@@ -540,7 +565,9 @@ class CoachReplayStore:
         )
         return {"game_id": game_id, "match_id": match_id, "replay_pinned": bool(pinned)}
 
-    def download_replay(self, user_id: str, game_id: str, match_id: str) -> bytes:
+    def download_replay(
+        self, user_id: str, game_id: str, match_id: str, *, public_id: str | None = None
+    ) -> bytes:
         game_id = validate_game_id(game_id)
         match_id = validate_match_id(match_id)
         rows = (
@@ -556,4 +583,7 @@ class CoachReplayStore:
         )
         if not rows or not rows[0].get("has_replay") or not rows[0].get("replay_object_key"):
             raise LookupError(f"Replay for {match_id} is not stored (expired or never uploaded)")
-        return bytes(self._bucket().download(str(rows[0]["replay_object_key"])))
+        key = str(rows[0]["replay_object_key"])
+        if public_id and not key.endswith(f"/{public_id.partition('~')[2]}.json.gz"):
+            raise LookupError("Replay upload has changed")
+        return bytes(self._bucket().download(key))

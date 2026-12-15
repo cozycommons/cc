@@ -46,7 +46,7 @@ class TapeLocalNodeTest(unittest.TestCase):
 
         self.server = tape_local.ThreadingHTTPServer(
             ("127.0.0.1", 0),
-            tape_local.make_handler(self.data),
+            tape_local.make_handler(self.data, extra_hosts=("node.tail1234.ts.net",)),
         )
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -74,13 +74,27 @@ class TapeLocalNodeTest(unittest.TestCase):
         self.assertEqual(data["maps"]["cs2"], ["de_mirage"])
         self.assertTrue(data["has_csgo_models"])
 
-    def test_untrusted_origin_receives_no_cors_allow_header(self):
-        with self._get("/api/health", origin="https://evil.example") as resp:
-            self.assertEqual(resp.status, 200)
-            self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+    def test_untrusted_origin_receives_no_cors_allow_header(self) -> None:
+        with self.assertRaises(HTTPError) as ctx:
+            self._get("/api/health", origin="https://evil.example")
+        self.assertEqual(ctx.exception.code, 403)
+        self.assertIsNone(ctx.exception.headers.get("Access-Control-Allow-Origin"))
 
-    def test_tailnet_origin_allowed(self):
-        self.assertTrue(tape_local.is_allowed_origin("https://box.tail1234.ts.net"))
+    def test_host_checked_without_origin_and_on_preflight(self) -> None:
+        url = f"http://127.0.0.1:{self.port}/api/health"
+        for method in ("GET", "OPTIONS"):
+            for host in ("evil.example", "localhost.evil.example", "localhost:80@evil.example"):
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(url, headers={"Host": host}, method=method))
+                self.assertEqual(ctx.exception.code, 403)
+        with urlopen(Request(url, headers={"Host": "node.tail1234.ts.net:8765"})) as resp:
+            self.assertEqual(resp.status, 200)
+
+    def test_tailnet_origin_requires_explicit_opt_in(self) -> None:
+        origin = "https://box.tail1234.ts.net"
+        self.assertFalse(tape_local.is_allowed_origin(origin))
+        self.assertFalse(tape_local.is_allowed_origin("https://other.cozycommons.dev"))
+        self.assertTrue(tape_local.is_allowed_origin(origin, (origin,)))
         self.assertTrue(tape_local.is_allowed_origin("http://127.0.0.1:5173"))
         self.assertFalse(tape_local.is_allowed_origin("https://evil.example"))
         self.assertFalse(tape_local.is_allowed_origin("https://cozycommons.dev\r\nX-Injected: 1"))

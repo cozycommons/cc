@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CoachApp from './CoachApp.jsx';
 
 const mockRunViewer = vi.fn(() => vi.fn());
@@ -98,6 +98,7 @@ describe('CoachApp', () => {
     expect(await screen.findByText('Open Book Film Room')).toBeInTheDocument();
     expect(await screen.findByText(/bubbal#ooloo \+1/)).toBeInTheDocument();
     expect(screen.getAllByText('Matt').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('link', { name: 'Matt' })).toHaveAttribute('href', '/tape?player=bubbal%23ooloo');
     expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Full Replay/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Pin' })).not.toBeInTheDocument();
@@ -249,6 +250,7 @@ describe('CoachApp', () => {
     expect(await screen.findByText('Stop before firing')).toBeInTheDocument();
     expect(screen.getByText('bubbal#ooloo')).toBeInTheDocument();
     expect(screen.getByText(/KAY\/O/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Drop or pick/)).toHaveAccessibleDescription(/^Uploads are public\./);
     expect(screen.getByText('18 / 12 K/D')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Full Replay/i })).toBeInTheDocument();
@@ -287,7 +289,7 @@ describe('CoachApp', () => {
             game_id: 'valorant',
             profile: { handle: 'bubbal#ooloo', game_id: 'valorant' },
             maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', files: [], asset_root: '/coach/assets/v/a/valorant/bind' }],
-            matches: [{ match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', has_replay: true, analysis_status: 'ready', study_summary_json: {} }],
+            matches: [{ match_id: 'm-1', public_id: 'm-1~upload', map_id: 'bind', agent: 'KAY/O', has_replay: true, analysis_status: 'ready', study_summary_json: {} }],
             cues: { active_cues_json: [] },
           }),
         });
@@ -311,7 +313,7 @@ describe('CoachApp', () => {
     const [, , viewerOpts] = mockRunViewer.mock.calls[0];
     expect(viewerOpts.query).toContain('replay=m-1');
     expect(viewerOpts.query).toContain('view=study');
-    expect(window.location.search).toContain('study=m-1');
+    expect(new URLSearchParams(window.location.search).get('study')).toBe('m-1~upload');
     // Touch/modal escape hatch inside #opening dialog
     expect(screen.getByRole('button', { name: /Back to Tape/i })).toBeInTheDocument();
 
@@ -544,7 +546,7 @@ describe('CoachApp', () => {
     expect(await screen.findByLabelText(/Headshot and moving shot trend/i)).toBeInTheDocument();
   });
 
-  it('opens an unlisted /coach/share/:token replay without requiring sign-in', async () => {
+  it('opens a shared /coach/share/:token replay without requiring sign-in', async () => {
     mockRunViewer.mockClear();
     mockGetSession.mockResolvedValue({ data: { session: null } });
     vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
@@ -620,10 +622,105 @@ describe('CoachApp', () => {
 
     expect(await screen.findByText('Matt Ho')).toBeInTheDocument();
     expect(screen.getByText('@matt')).toBeInTheDocument();
-    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('player=matt'))).toBe(true);
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('player=%40matt'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Copy Profile Link/i }));
     const urlInput = await screen.findByLabelText(/Direct replay URL/i);
     expect(urlInput.value).toMatch(/\/tape\/@matt$/);
+  });
+
+  it('opens ?map=<id> in map-only Flash Lab and switches Full Replay <-> Fight Study in place without remounting WebGL', async () => {
+    const setViewerMode = vi.fn();
+    const disposeFn = vi.fn();
+    disposeFn.setViewerMode = setViewerMode;
+    disposeFn.getShareState = () => ({ round: 0, t: 12.5, mode: 'study', clip: 1, lens: 'fight' });
+    mockRunViewer.mockReset();
+    mockRunViewer.mockReturnValue(disposeFn);
+
+    window.history.pushState({}, '', '/tape?map=bind');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123', user: { id: 'u-6' } } } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: 'bubbal#ooloo', game_id: 'valorant' },
+            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', files: [], asset_root: '/coach/assets/v/a/valorant/bind' }],
+            matches: [{ match_id: 'm-1', public_id: 'm-1~u1', map_id: 'bind', agent: 'KAY/O', has_replay: true, analysis_status: 'ready', study_summary_json: {} }],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    // ?map=bind opens map-only Flash Lab without a replay= param
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , mapOpts] = mockRunViewer.mock.calls[0];
+    expect(mapOpts.query).toContain('map=Bind');
+    expect(mapOpts.query).toContain('lab=1');
+    expect(mapOpts.query).not.toContain('replay=');
+
+    // Back removes ?map= cleanly
+    fireEvent.click(screen.getByRole('button', { name: /← Tape/i }));
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get('map')).toBeNull();
+    });
+
+    // Open Full Replay on m-1
+    mockRunViewer.mockClear();
+    setViewerMode.mockClear();
+    fireEvent.click(await screen.findByRole('button', { name: /Full Replay/i }));
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , replayOpts] = mockRunViewer.mock.calls[0];
+    expect(replayOpts.query).toContain('view=round');
+
+    // Switch to Fight Study via #study-link and back via #full-link: ZERO remounts & synced active buttons!
+    const studyBtn = screen.getByRole('button', { name: /Fight Study/i });
+    const fullBtn = screen.getByRole('button', { name: /Full Replay/i });
+    expect(fullBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(studyBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Unified Bot Lab transport, collapsible analysis drawer (including Notes tab), and zero dead place-namer chrome
+    expect(document.getElementById('tape-hdr')).not.toBeNull();
+    expect(document.getElementById('tape-drawer')).not.toBeNull();
+    expect(document.getElementById('drawer-tab-notes')).not.toBeNull();
+    expect(document.getElementById('notes-panel')).not.toBeNull();
+    expect(document.getElementById('seek-ribbon')).not.toBeNull();
+    expect(document.getElementById('prev-ev')).not.toBeNull();
+    expect(document.getElementById('next-ev')).not.toBeNull();
+    expect(document.getElementById('bar-loop')).not.toBeNull();
+    expect(document.getElementById('namer')).toBeNull();
+    expect(document.getElementById('places')).toBeNull();
+    expect(document.getElementById('m-step-back')).toBeNull();
+
+    fireEvent.click(studyBtn);
+    expect(setViewerMode).toHaveBeenCalledWith('study');
+    expect(studyBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(fullBtn).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(fullBtn);
+    expect(setViewerMode).toHaveBeenCalledWith('round');
+    expect(fullBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(studyBtn).toHaveAttribute('aria-pressed', 'false');
+
+    act(() => {
+      replayOpts.onToggleFullTools();
+    });
+    expect(mockRunViewer).toHaveBeenCalledTimes(1);
   });
 });

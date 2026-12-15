@@ -661,3 +661,36 @@ def test_roster_edit_routes_errors(edits_app):
     assert r.status_code == 404
     r = http.post("/espn/roster/edits/edit-99/approve", headers=_auth())
     assert r.status_code == 404
+
+
+# --- current-period derivation (scoreboard last resort) -------------------------
+
+
+class _SeasonClient:
+    """Client stub: _current_period reads only ``season``."""
+
+    season = 2027
+
+
+class _DownScoreboard:
+    """Scoreboard stub whose season-start lookup fails the way a
+    slate outage does (relayed payloads missing, NBA feed down)."""
+
+    def first_regular_season_date(self, start, end):
+        raise EspnError("slate unavailable for date 2026-10-26")
+
+
+def test_current_period_scoreboard_failure_names_the_cause():
+    """_current_period's contract is ValueError when no period can
+    be derived. A scoreboard outage on that last-resort path must
+    fold into the same ValueError, naming the scoreboard failure as
+    the cause — not escape as a raw EspnError, which the routes
+    would surface as a 502 with the slate error as its body (the
+    pre-#333 waivers shape)."""
+    payload = {"status": {"firstScoringPeriod": 1}}  # no period, no schedule
+    with pytest.raises(ValueError) as excinfo:
+        roster_edits._current_period(_SeasonClient(), payload, _DownScoreboard())
+    message = str(excinfo.value)
+    assert "no current scoring period" in message
+    assert "public scoreboard could not derive one" in message
+    assert "slate unavailable" in message

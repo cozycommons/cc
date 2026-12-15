@@ -92,6 +92,7 @@ from .espn_client import EspnAuthError, EspnClient, EspnError
 from .public_predictions import router as public_predictions_router
 from .scoreboard import ScoreboardClient
 from .scoreboard_store import (
+    RELAY_TOKEN_ENV,
     SupabaseScoreboardStore,
     record_scoreboard_payload,
     valid_request_key,
@@ -726,7 +727,7 @@ def _relay_auth(
     token is not enough: any account holder could otherwise move
     tip-offs for everyone. Unset means the relay is disabled.
     """
-    token = os.getenv("ESPN_SCOREBOARD_RELAY_TOKEN", "")
+    token = os.getenv(RELAY_TOKEN_ENV, "")
     if not token:
         raise HTTPException(status_code=503, detail="scoreboard relay disabled")
     if not creds or not hmac.compare_digest(

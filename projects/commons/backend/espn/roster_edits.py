@@ -285,7 +285,22 @@ def _current_period(client, payload: dict, scoreboard) -> int:
     if scoreboard is not None:
         first = lineup._first_scoring_period(payload)
         start, end = lineup._scoreboard_window(client.season)
-        season_start = scoreboard.first_regular_season_date(start, end)
+        try:
+            season_start = scoreboard.first_regular_season_date(start, end)
+        except EspnError as e:
+            # The scoreboard is this function's last resort, so an
+            # outage cannot degrade to another source — but it must
+            # not escape as a raw upstream error either (a 502 with
+            # the slate failure as its body, the pre-#333 waivers
+            # shape). Fold it into the ValueError this function
+            # already raises when no period can be derived, naming
+            # the scoreboard failure as the cause; the approve
+            # handlers record that message on the edit/proposal and
+            # the routes map it to a 400.
+            raise ValueError(
+                "league payload has no current scoring period and "
+                f"the public scoreboard could not derive one: {e}"
+            ) from e
         if season_start is not None:
             derived = first + (today - season_start).days
             if derived >= first:

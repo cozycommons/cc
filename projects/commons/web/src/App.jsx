@@ -73,6 +73,12 @@ const TripsSplash = () => <p role="status" style={{ boxSizing: 'border-box', min
 const TapeSplash = () => <p role="status" style={{ boxSizing: 'border-box', minHeight: '100svh', margin: 0, padding: '28px 24px',
   background: '#f2eadb', color: '#6d5e52', font: '15px/1.5 "Trebuchet MS", system-ui, sans-serif' }}>Opening Tape…</p>;
 
+function FallbackRedirect() {
+  const { pathname, search, hash } = useLocation();
+  const profile = pathname.match(/^\/tape@([a-zA-Z0-9_-]{2,30})\/?$/);
+  return <Navigate replace to={profile ? `/tape/@${profile[1]}${search}${hash}` : '/'} />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
@@ -106,7 +112,7 @@ export default function App() {
               </React.Suspense>
             )}
           />
-          <Route path="*" element={<Navigate replace to="/" />} />
+          <Route path="*" element={<FallbackRedirect />} />
         </Routes>
       </CspBoundary>
     </BrowserRouter>

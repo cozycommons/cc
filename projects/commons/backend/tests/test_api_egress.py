@@ -33,7 +33,7 @@ NON_EGRESS = {
     # and imports bikes.model for constants only.
     'archive-api.open-meteo.com': {'bikes/model.py', 'bikes/weather_history.py'},
     'mesonet.agron.iastate.edu': {'bikes/weather_history.py'},
-    'api.cozycommons.dev': {'bikes/routes.py'},
+    'api.cozycommons.dev': {'arcade/agent_tools.py', 'bikes/routes.py'},
 }
 
 

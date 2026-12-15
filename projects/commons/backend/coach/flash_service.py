@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
+import math
 from pathlib import Path
 import threading
 import time
@@ -78,6 +81,16 @@ _IMPROVE_SEMAPHORE = threading.Semaphore(1)
 _REPLAY_PREP_SEMAPHORE = threading.Semaphore(2)
 
 
+@contextmanager
+def replay_prep_slot() -> Iterator[None]:
+    if not _REPLAY_PREP_SEMAPHORE.acquire(blocking=False):
+        raise FlashSearchBusyError("Replay processing is busy. Retry in a moment.")
+    try:
+        yield
+    finally:
+        _REPLAY_PREP_SEMAPHORE.release()
+
+
 def _find_collision_file(root: Path, manifest: dict[str, Any]) -> Path:
     files = manifest.get("files") or {}
     for fname, meta in files.items():
@@ -98,6 +111,70 @@ def warm_collision_index(assets: CoachMapAssetStore, game_id: str, map_id: str, 
     _MESH_CACHE.get(collision_gz)
 
 
+def _actor_angle_deg(eye_cm: tuple[float, float, float], yaw_deg: float | None, pop_cm: list[float]) -> float | None:
+    if yaw_deg is None or len(pop_cm) < 4:
+        return None
+    dx = float(pop_cm[1]) - eye_cm[0]
+    dy = float(pop_cm[2]) - eye_cm[1]
+    dz = float(pop_cm[3]) - eye_cm[2]
+    dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if dist < 1e-3:
+        return 0.0
+    rad = math.radians(float(yaw_deg))
+    dot = (dx * math.cos(rad) + dy * math.sin(rad)) / dist
+    return round(math.degrees(math.acos(max(-1.0, min(1.0, dot)))), 1)
+
+
+def _eval_actor_flash(
+    mesh: flash_sim.CollisionMesh,
+    path_cm: list[list[float]],
+    pop_cm: list[float],
+    actor: dict[str, Any],
+    smokes_m: list[tuple[float, float, float, float]],
+) -> dict[str, Any] | None:
+    pos = actor.get("eye_cm") or actor.get("pos_cm")
+    if not (isinstance(pos, (list, tuple)) and len(pos) == 3) or len(pop_cm) < 4:
+        return None
+    eye = (float(pos[0]), float(pos[1]), float(pos[2]))
+    actor_yaw = float(actor["yaw_deg"]) if actor.get("yaw_deg") is not None else None
+    angle = _actor_angle_deg(eye, actor_yaw, pop_cm)
+    eye_m = (eye[0] * 0.01, eye[1] * 0.01, eye[2] * 0.01)
+    pop_m = (float(pop_cm[1]) * 0.01, float(pop_cm[2]) * 0.01, float(pop_cm[3]) * 0.01)
+
+    reason: str | None = None
+    dw: int | None = None
+    if math.dist(eye_m, pop_m) > flash_sim.MAX_BLIND_DIST_M:
+        reason = "Out of range"
+    elif flash_sim._segment_blocked_by_smokes(eye_m, pop_m, smokes_m):
+        reason = "Blocked by smoke"
+    elif not mesh.has_los(eye_m, pop_m):
+        reason = "Blocked by wall"
+    elif angle is not None and angle > 90.0:
+        reason = "Facing away"
+    else:
+        dw = flash_sim.dodge_window_ms(
+            mesh,
+            path_cm,
+            pop_cm,
+            eye,
+            actor_yaw,
+            times_are_ms=False,
+            smokes_m=smokes_m,
+        )
+        if dw is None:
+            reason = "Blocked by wall"
+
+    return {
+        "id": str(actor.get("id") or ""),
+        "label": str(actor.get("label") or actor.get("agent") or ""),
+        "blinded": dw is not None,
+        "dodge_ms": dw,
+        "pop_flash": dw is not None and dw <= flash_sim.POP_FLASH_MS,
+        "angle_deg": angle,
+        "reason": reason,
+    }
+
+
 def simulate_throw(
     assets: CoachMapAssetStore,
     *,
@@ -111,6 +188,8 @@ def simulate_throw(
     enemies: list[dict[str, Any]] | None = None,
     mates: list[dict[str, Any]] | None = None,
     smokes: list[dict[str, Any]] | None = None,
+    recorded_path: list[list[float]] | None = None,
+    recorded_pop: list[float] | None = None,
 ) -> dict[str, Any]:
     """Run one calibrated flash simulation + floor coverage + smoke-aware enemy/mate dodge checks."""
     game_id = validate_game_id(game_id)
@@ -125,40 +204,29 @@ def simulate_throw(
     smokes_m = flash_sim._normalize_smokes_m(smokes)
 
     lab = flash_sim.evaluate_flash_lab(mesh, origin_cm, wrapped_yaw, pitch_deg, kind=kind)
-    verdicts: list[dict[str, Any]] = []
-    mate_verdicts: list[dict[str, Any]] = []
     pop = lab.get("pop")
 
-    def _eval_actors(actors: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    def _eval_actors(
+        actors: list[dict[str, Any]] | None,
+        path_cm: list[list[float]] | None,
+        pop_cm: list[float] | None,
+    ) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
-        if not pop or not actors:
+        if not pop_cm or not path_cm or not actors:
             return out
-        for actor in actors[:10]:
-            pos = actor.get("eye_cm") or actor.get("pos_cm")
-            if not (isinstance(pos, (list, tuple)) and len(pos) == 3):
-                continue
-            eye = (float(pos[0]), float(pos[1]), float(pos[2]))
-            actor_yaw = float(actor["yaw_deg"]) if actor.get("yaw_deg") is not None else None
-            dw = flash_sim.dodge_window_ms(
-                mesh,
-                lab["path"],
-                pop,
-                eye,
-                actor_yaw,
-                times_are_ms=False,
-                smokes_m=smokes_m,
-            )
-            out.append({
-                "id": str(actor.get("id") or ""),
-                "label": str(actor.get("label") or actor.get("agent") or ""),
-                "blinded": dw is not None,
-                "dodge_ms": dw,
-                "pop_flash": dw is not None and dw <= flash_sim.POP_FLASH_MS,
-            })
+        for actor in actors[:16]:
+            verdict = _eval_actor_flash(mesh, path_cm, pop_cm, actor, smokes_m)
+            if verdict is not None:
+                out.append(verdict)
         return out
 
-    verdicts = _eval_actors(enemies)
-    mate_verdicts = _eval_actors(mates)
+    verdicts = _eval_actors(enemies, lab.get("path"), pop)
+    mate_verdicts = _eval_actors(mates, lab.get("path"), pop)
+    recorded_verdicts = (
+        _eval_actors(enemies, recorded_path, recorded_pop)
+        if recorded_path and recorded_pop and len(recorded_pop) >= 4
+        else []
+    )
     label = "KAY/O Right-click" if kind == "underhand" else "KAY/O Left-click"
 
     return {
@@ -177,6 +245,97 @@ def simulate_throw(
         "verdict": lab.get("verdict", ""),
         "verdicts": verdicts,
         "mate_verdicts": mate_verdicts,
+        "recorded_verdicts": recorded_verdicts,
+    }
+
+
+def check_hold_los(
+    assets: CoachMapAssetStore,
+    *,
+    game_id: str,
+    map_id: str,
+    observer_cm: tuple[float, float, float],
+    player_cm: tuple[float, float, float],
+    player_samples: list[list[float]],
+    smokes: list[dict[str, Any]] | None = None,
+    flash_path: list[list[float]] | None = None,
+    flash_pop: list[float] | None = None,
+    version_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Find the nearest tucked cover spot around observer_cm and evaluate player head & flash sightlines."""
+    game_id = validate_game_id(game_id)
+    map_id = validate_map_id(map_id)
+    root, _row = assets.ensure_unpacked(game_id, map_id, version_sha256=version_sha256)
+    collision_gz = _find_collision_file(root, _row.get("manifest_json") or {})
+    mesh = _MESH_CACHE.get(collision_gz)
+    smokes_m = flash_sim._normalize_smokes_m(smokes)
+
+    ox, oy, oz = float(observer_cm[0]), float(observer_cm[1]), float(observer_cm[2])
+    px, py, pz = float(player_cm[0]), float(player_cm[1]), float(player_cm[2])
+    obs_m = (ox * 0.01, oy * 0.01, (oz + 76.0) * 0.01)
+    plr_m = (px * 0.01, py * 0.01, (pz + 76.0) * 0.01)
+
+    # Probe nearby reachable spots (1.3 m and 2.6 m rings) for the closest spot tucked out of player LOS
+    best_cm = (ox, oy, oz)
+    best_dist = 0.0
+    found_tuck = False
+    for radius_cm in (130.0, 230.0, 330.0):
+        for step in range(12):
+            ang = (step / 12.0) * 2.0 * math.pi
+            cx = ox + math.cos(ang) * radius_cm
+            cy = oy + math.sin(ang) * radius_cm
+            cz = oz
+            cand_m = (cx * 0.01, cy * 0.01, (cz + 76.0) * 0.01)
+            # Reachable from observer without passing through a wall, and occluded from player at contact/pop
+            if not mesh.has_los(obs_m, cand_m):
+                continue
+            if not mesh.has_los(cand_m, plr_m):
+                best_cm = (cx, cy, cz)
+                best_dist = radius_cm * 0.01
+                found_tuck = True
+                break
+        if found_tuck:
+            break
+
+    bx, by, bz = best_cm
+    tuck_eye_cm = (bx, by, bz + 76.0)
+    tuck_eye_m = (bx * 0.01, by * 0.01, (bz + 76.0) * 0.01)
+    face_yaw = math.degrees(math.atan2(py - by, px - bx))
+
+    views: list[list[Any]] = []
+    for sample in player_samples[:64]:
+        if not (isinstance(sample, (list, tuple)) and len(sample) >= 4):
+            continue
+        st = float(sample[0])
+        sp_m = (float(sample[1]) * 0.01, float(sample[2]) * 0.01, (float(sample[3]) + 76.0) * 0.01)
+        can_see = (
+            not flash_sim._segment_blocked_by_smokes(tuck_eye_m, sp_m, smokes_m)
+            and mesh.has_los(tuck_eye_m, sp_m)
+        )
+        views.append([round(st, 3), bool(can_see)])
+
+    direct: bool | None = None
+    warning: int | None = None
+    if flash_path and flash_pop and len(flash_pop) >= 4:
+        verdict = _eval_actor_flash(
+            mesh,
+            flash_path,
+            flash_pop,
+            {"id": "tuck", "eye_cm": tuck_eye_cm, "yaw_deg": face_yaw},
+            smokes_m,
+        )
+        if verdict is not None:
+            direct = bool(verdict["blinded"])
+            warning = verdict["dodge_ms"]
+
+    return {
+        "pose_cm": [round(bx, 1), round(by, 1), round(bz, 1)],
+        "yaw_deg": round(face_yaw, 1),
+        "distance_m": round(best_dist, 2),
+        "tucked": found_tuck,
+        "views": views,
+        "direct": direct,
+        "warning": warning,
     }
 
 

@@ -80,6 +80,11 @@ class FakeQuery:
         self.filters.append(("eq", col, val))
         return self
 
+    def like(self, col: str, pattern: str):
+        assert pattern.startswith("%/")
+        self.filters.append(("suffix", col, pattern[1:]))
+        return self
+
     def in_(self, col: str, values):
         self.filters.append(("in", col, list(values)))
         return self
@@ -118,6 +123,8 @@ class FakeQuery:
             if op == "eq" and row.get(k) != v:
                 return False
             if op == "in" and row.get(k) not in v:
+                return False
+            if op == "suffix" and not str(row.get(k)).endswith(str(v)):
                 return False
             if op == "gte":
                 rv = row.get(k)
@@ -515,6 +522,11 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     assert r_shared_asset.status_code == 200 and r_shared_asset.content == b"TEX0\x00\x01\x02\x03"
     assert anon.get(f"/coach/shared/{share_token}/assets/v/{'0' * 64}/Bind.tex.bin").status_code == 404
 
+    package = db.tables["coach_map_packages"][0]
+    package["active"] = False
+    assert anon.get(f"/coach/shared/{share_token}/assets/v/{bind_sha}/Bind.tex.bin").status_code == 404
+    package["active"] = True
+
     # Cross-map flash simulation blocked on shared token
     r_wrong_map = anon.post(
         f"/coach/shared/{share_token}/flash/simulate",
@@ -583,8 +595,7 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     assert pub_m1["player_handle"] == "Matt#NA1"
     assert "user_id" not in pub_m1 and "replay_object_key" not in pub_m1
 
-    # Player-scoped public profile lookup matches BOTH Cozy Commons display_name AND any alt account handle
-    for query_val in ("matt", "matt%23na1", "smurf%23alt"):
+    for query_val in ( "matt%23na1", "smurf%23alt"):
         r_prof_boot = anon.get(f"/coach/public/bootstrap?game_id=valorant&player={query_val}")
         assert r_prof_boot.status_code == 200
         assert str(user.id) not in r_prof_boot.text
@@ -643,3 +654,164 @@ def test_aimkit_and_compute_job_smoke(tmp_path: Path):
         tmp_path,
     )
     assert out.status == "ready"
+
+
+def test_public_assets_validate_before_cold_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSupabase()
+    raw, sha = _build_map_tar_gz()
+    row = {
+        "game_id": "valorant", "map_id": "bind", "version_sha256": sha, "active": True,
+        "github_repo": "o/r", "release_tag": "coach-x1", "asset_name": "bind.tar.gz",
+        "manifest_json": assets.validate_map_archive_bytes(raw)["manifest"],
+    }
+    db.tables["coach_map_packages"] = [row]
+    app = FastAPI()
+    store = assets.CoachMapAssetStore(db, cache_dir=tmp_path)
+    app.state.coach_assets = store
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app)
+    root = f"/coach/public/assets/v/{sha}/valorant/bind"
+    downloads = []
+
+    def fetch(*args: object, **kwargs: object) -> tuple[None, bytes]:
+        downloads.append(sha)
+        return None, raw
+
+    monkeypatch.setattr(store, "_fetch_github_bytes", fetch)
+    assert client.get(f"{root}/missing.bin").status_code == 404
+    assert not downloads
+    with assets._UNPACK_SLOT:
+        busy = client.get(f"{root}/Bind.tex.bin")
+        assert busy.status_code == 503 and int(busy.headers["Retry-After"]) > 0
+        assert not downloads
+    assert client.get(f"{root}/Bind.tex.bin").status_code == 200
+    with assets._UNPACK_SLOT:
+        assert client.get(f"{root}/Bind.tex.bin").status_code == 200
+    row["active"] = False
+    assert client.get(f"{root}/Bind.tex.bin").status_code == 404
+    assert downloads == [sha]
+
+
+def test_replay_work_shares_slots_across_http_and_mcp() -> None:
+    db = FakeSupabase()
+    user = SimpleNamespace(id=str(uuid4()))
+    app = FastAPI()
+    app.state.coach_supabase = db
+    app.dependency_overrides[current_user] = lambda: user
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app)
+    upload_id = uuid4().hex
+    slot = routes.flash_service._REPLAY_PREP_SEMAPHORE
+    with slot, slot:
+        assert client.post("/coach/matches/m1/analyze").status_code == 429
+        assert client.post(f"/coach/uploads/{upload_id}/finalize", json={}).status_code == 429
+        with pytest.raises(agent_tools.ToolError, match="busy"):
+            agent_tools.analyze_match(db, user, "m1")
+        with pytest.raises(agent_tools.ToolError, match="busy"):
+            agent_tools.finalize_replay(db, user, upload_id)
+    with slot:
+        assert client.post("/coach/matches/m1/analyze").status_code == 404
+        assert client.post(f"/coach/uploads/{upload_id}/finalize", json={}).status_code == 404
+
+
+def test_public_replays_and_player_names_do_not_cross_owners() -> None:
+    db = FakeSupabase()
+    app = FastAPI()
+    app.state.coach_supabase = db
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app)
+    first, second = str(uuid4()), str(uuid4())
+    db.tables["commons_profiles"] = [
+        {"user_id": first, "display_name": "First", "username": "first"},
+        {"user_id": second, "display_name": "Second", "username": "ace"},
+    ]
+    store = routes.CoachStore(db)
+    store.upsert_profile(first, "valorant", handle="Ace")
+    replays_store = replays.CoachReplayStore(db)
+
+    def upload(owner: str, label: str) -> str:
+        raw = gzip.compress(json.dumps({"map": "Bind", "label": label}).encode())
+        begun = replays_store.begin_upload(
+            owner, "valorant", "m1", expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)
+        )
+        upload_id = begun["upload_id"]
+        db.objects[f"uploads/{owner}/{upload_id}.json.gz"] = raw
+        replays_store.finalize_upload(owner, upload_id)
+        return store.list_matches(owner)[0]["public_id"]
+
+    original = upload(first, "one")
+    assert client.get("/coach/public/matches/m1/replay").json()["label"] == "one"
+    other = upload(second, "two")
+    assert original != other
+    assert client.get("/coach/public/matches/m1/replay").status_code == 404
+    for player, label, public_id in (("Ace", "one", original), ("@ace", "two", other)):
+        result = client.get("/coach/public/bootstrap", params={"player": player}).json()
+        assert [m["public_id"] for m in result["matches"]] == [public_id]
+        path = f"/coach/public/matches/{public_id}"
+        assert client.get(path).json()["match"]["public_id"] == public_id
+        assert client.get(f"{path}/replay").json()["label"] == label
+    for missing in ("first", "@second", "Second"):
+        assert not client.get("/coach/public/bootstrap", params={"player": missing}).json()["matches"]
+    upload(first, "replacement")
+    assert client.get(f"/coach/public/matches/{original}/replay").status_code == 404
+
+
+def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
+    db = FakeSupabase()
+    app = FastAPI()
+    app.state.coach_supabase = db
+    app.include_router(routes.router, prefix="/coach")
+
+    matt_id, jason_id, stranger_id = str(uuid4()), str(uuid4()), str(uuid4())
+    db.tables["commons_profiles"] = [
+        {"user_id": matt_id, "display_name": "Matt", "username": "matt"},
+        {"user_id": jason_id, "display_name": "Jason", "username": "jason"},
+        {"user_id": stranger_id, "display_name": "Stranger", "username": "stranger"},
+    ]
+    active_user = {"user": SimpleNamespace(id=jason_id)}
+    app.dependency_overrides[current_user] = lambda: active_user["user"]
+
+    replays_store = replays.CoachReplayStore(db)
+    raw = gzip.compress(json.dumps({"map": "Bind"}).encode())
+    begun = replays_store.begin_upload(
+        matt_id, "valorant", "m-notes", expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)
+    )
+    uid = begun["upload_id"]
+    db.objects[f"uploads/{matt_id}/{uid}.json.gz"] = raw
+    replays_store.finalize_upload(matt_id, uid)
+    public_id = f"m-notes~{uid}"
+
+    client = TestClient(app)
+
+    # Jason pins a timestamped note on Matt's public replay
+    post_res = client.post(
+        f"/coach/public/matches/{public_id}/notes",
+        json={"game_id": "valorant", "round_num": 3, "t_sec": 31.25, "mode": "round", "tag": "timing", "text": "Wait 1s for flash"},
+    )
+    assert post_res.status_code == 200, post_res.text
+    note = post_res.json()["note"]
+    assert note["author_username"] == "jason"
+    assert note["can_delete"] is True
+    assert "author_id" not in note
+
+    # Anonymous read exposes the note with zero UUID leak and can_delete=False
+    anon_res = client.get(f"/coach/public/matches/{public_id}/notes")
+    assert anon_res.status_code == 200
+    assert len(anon_res.json()["notes"]) == 1
+    assert anon_res.json()["notes"][0]["can_delete"] is False
+    assert matt_id not in anon_res.text and jason_id not in anon_res.text
+
+    # Public bootstrap shows notes_count=1 without leaking stats_json
+    boot = client.get("/coach/public/bootstrap").json()
+    assert boot["matches"][0]["notes_count"] == 1
+    assert "stats_json" not in boot["matches"][0]
+
+    # Stranger cannot delete Jason's note (403)
+    active_user["user"] = SimpleNamespace(id=stranger_id)
+    assert client.delete(f"/coach/public/matches/{public_id}/notes/{note['id']}").status_code == 403
+
+    # Matt (replay owner) CAN delete the note on his replay
+    active_user["user"] = SimpleNamespace(id=matt_id)
+    del_res = client.delete(f"/coach/public/matches/{public_id}/notes/{note['id']}")
+    assert del_res.status_code == 200
+    assert del_res.json()["notes"] == []

@@ -252,7 +252,7 @@ describe('coachBridge contracts', () => {
     expect(flData.flashes[0].actual_path).toHaveLength(2);
     expect(flData.flashes[0].path_source).toBe('recorded');
 
-    const covRes = await coachFetch('/api/replays/match-1/rounds/0/coverage');
+    const covRes = await coachFetch('/api/caught');
     expect(covRes.status).toBe(501);
 
     const extRes = await coachFetch('https://evil.example/ssrf');
@@ -575,12 +575,80 @@ describe('coachBridge contracts', () => {
     expect(r1.states?.['p-foe']?.length).toBeGreaterThanOrEqual(2);
     expect(r1.states['p-foe'][0][2]).toBe(100);
     expect(r1.states['p-foe'].at(-1)[2]).toBe(0);
-    expect(r1.roundInfo?.scoreAfter).toEqual([1, 0]);
+    // Revived player (p-me killed at 40s, moves again at 59s) gets an alive state row with hp = -1 (unknown HP)
+    expect(r1.states['p-me'].some((row) => row[2] === 0)).toBe(true);
+    expect(r1.states['p-me'].at(-1)[2]).toBe(-1);
+    // Because Round 0 winner is unknown (null), cumulative score stays null instead of reporting a fake 1–0
+    expect(r1.roundInfo?.scoreBefore).toBeNull();
+    expect(r1.roundInfo?.scoreAfter).toBeNull();
 
     // Round 2 (final round): recording stops at 92000 -> ZERO fake deaths on survivors!
     const r2 = await (await coachFetch('/api/replays/match-1/rounds/2?world=1')).json();
     expect(r2.kills).toHaveLength(0);
     expect(r2.end).toBe(27);
+  });
+
+  it('populates roundInfo.scoreBefore and scoreAfter only when every preceding round winner is known', async () => {
+    const doc = sampleReplayDoc();
+    doc.rounds = [
+      { start: 0, buy_end: 5000 },
+      { start: 25000, buy_end: 30000 },
+      { start: 50000, buy_end: 55000 },
+    ];
+    // Include spike telemetry in round 2 so rounds 0 & 1 can safely infer elimination winners
+    doc.spike = [{ kind: 'plant', t: 60000, x: 1500, y: 1200, site: 'A' }];
+    doc.damage = [
+      // Round 0: Blue eliminates Red at 12000 -> Blue wins 1-0
+      { t: 12000, puuid: 'p-me', victim: 'p-foe', part: 'head', damage: 160, killed: true, x: 2200, y: 1000, z: 200 },
+      // Round 1: Red eliminates both Blue players -> Red wins 1-1
+      { t: 36000, puuid: 'p-foe', victim: 'p-me', part: 'head', damage: 160, killed: true, x: 1000, y: 1000, z: 200 },
+      { t: 38000, puuid: 'p-foe', victim: 'p-mate', part: 'head', damage: 160, killed: true, x: 900, y: 1000, z: 200 },
+    ];
+    doc.tracks['p-me'] = [
+      [5000, 1000, 1000, 200, 0, 0, 0],
+      [24000, 1100, 1000, 200, 0, 0, 0],
+      [30000, 1000, 1000, 200, 0, 0, 0],
+      [36000, 1050, 1000, 200, 0, 0, 0],
+      [55000, 1000, 1000, 200, 0, 0, 0],
+      [62000, 1100, 1000, 200, 0, 0, 0],
+    ];
+    doc.tracks['p-mate'] = [
+      [5000, 900, 1000, 200, 0, 0, 0],
+      [24000, 950, 1000, 200, 0, 0, 0],
+      [30000, 900, 1000, 200, 0, 0, 0],
+      [38000, 950, 1000, 200, 0, 0, 0],
+      [55000, 900, 1000, 200, 0, 0, 0],
+      [62000, 950, 1000, 200, 0, 0, 0],
+    ];
+    doc.tracks['p-foe'] = [
+      [5000, 2200, 1000, 200, 180, 0, 0],
+      [12000, 2200, 1000, 200, 180, 0, 0],
+      [30000, 2200, 1000, 200, 180, 0, 0],
+      [49000, 2100, 1000, 200, 180, 0, 0],
+      [55000, 2200, 1000, 200, 180, 0, 0],
+      [62000, 2100, 1000, 200, 180, 0, 0],
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const r0 = await (await coachFetch('/api/replays/match-1/rounds/0?world=1')).json();
+    expect(r0.winner).toBe('Blue');
+    expect(r0.roundInfo?.scoreBefore).toEqual([0, 0]);
+    expect(r0.roundInfo?.scoreAfter).toEqual([1, 0]);
+
+    const r1 = await (await coachFetch('/api/replays/match-1/rounds/1?world=1')).json();
+    expect(r1.winner).toBe('Red');
+    expect(r1.roundInfo?.scoreBefore).toEqual([1, 0]);
+    expect(r1.roundInfo?.scoreAfter).toEqual([1, 1]);
   });
 
   it('skips synthetic non-bullet death on a 50 Hz fall so replay-core fall detection owns it', async () => {
@@ -647,6 +715,163 @@ describe('coachBridge contracts', () => {
     const badTraversal = await coachFetch('/api/csgo-models/../../secret.json');
     expect(badTraversal.status).toBe(404);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('computes What-if observer POV, hold coverage map, tucked cover hold, and Find less warning choices in cloud mode', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleReplayDoc()), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      if (s.includes('/coach/flash/simulate') && init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              kind: body.kind,
+              pop: [1.2, 2100, 1000, 290],
+              path: [[0, ...body.origin_cm], [1.2, 2100, 1000, 290]],
+              bounces: [[0.5, 1600, 1000, 295]],
+              verdicts: (body.enemies || []).map((en) => ({
+                id: en.id,
+                label: en.label,
+                blinded: true,
+                dodge_ms: 180,
+                pop_flash: true,
+                angle_deg: 14.2,
+                reason: null,
+              })),
+              mate_verdicts: [],
+              recorded_verdicts: (body.enemies || []).map((en) => ({
+                id: en.id,
+                label: en.label,
+                blinded: true,
+                dodge_ms: 420,
+                pop_flash: false,
+                angle_deg: 18.0,
+                reason: null,
+              })),
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (s.includes('/coach/flash/hold') && init.method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              pose_cm: [2360, 1120, 200],
+              yaw_deg: 185.0,
+              distance_m: 1.4,
+              tucked: true,
+              views: [[4.0, false], [4.1, false]],
+              direct: true,
+              warning: 160,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (s.includes('/coach/flash/improve') && init.method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              alternative: {
+                kind: 'underhand',
+                yaw_deg: 12,
+                pitch_deg: 6,
+                dodge_ms: 140,
+                enemies_blinded: ['Raze'],
+                verdict: 'Pop-flash on Raze',
+                pop: [1.0, 2100, 1000, 290],
+                path: [[0, 1000, 1000, 276], [1.0, 2100, 1000, 290]],
+                bounces: [],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    // 1. What-if observer POV with turn reaction
+    const wiRes = await coachFetch('/api/replays/match-1/rounds/0/flashes', {
+      method: 'POST',
+      body: JSON.stringify({ index: 0, observer: 'p-foe', reaction: 'recorded', kind: 'underhand', yaw: 12, pitch: 6 }),
+    });
+    expect(wiRes.ok).toBe(true);
+    const wi = await wiRes.json();
+    expect(wi.pov.warning).toBe(180);
+    expect(wi.pov.recordedWarning).toBe(420);
+    expect(wi.pov.blind).toBe(true);
+    expect(wi.pov.camera.length).toBeGreaterThan(0);
+    expect(wi.pov.sounds.length).toBeGreaterThanOrEqual(2);
+
+    // 2. Hold Coverage Map
+    const covRes = await coachFetch('/api/replays/match-1/rounds/0/coverage', {
+      method: 'POST',
+      body: JSON.stringify({ index: 0, kind: 'underhand', yaw: 12, pitch: 6 }),
+    });
+    expect(covRes.ok).toBe(true);
+    const cov = await covRes.json();
+    expect(cov.holds.length).toBeGreaterThanOrEqual(1);
+    expect(cov.holds[0].recorded.warning).toBe(420);
+    expect(cov.holds[0].trial.warning).toBe(180);
+    expect(cov.flight?.pop).toHaveLength(4);
+
+    // 3. What if they tucked? (/hold)
+    const holdRes = await coachFetch('/api/replays/match-1/rounds/0/hold?observer=p-foe&player=p-me&at=4.4&flash=0');
+    expect(holdRes.ok).toBe(true);
+    const hold = await holdRes.json();
+    expect(hold.distance).toBe(1.4);
+    expect(hold.views).toEqual([[4.0, false], [4.1, false]]);
+    expect(hold.direct).toBe(true);
+    expect(hold.warning).toBe(160);
+
+    // 4. Find less warning (/api/my-flashes)
+    const myRes = await coachFetch('/api/my-flashes?match=match-1&round=0&release=3.20');
+    expect(myRes.ok).toBe(true);
+    const my = await myRes.json();
+    expect(my.choices).toHaveLength(1);
+    expect(my.choices[0].better).toBe(true);
+    expect(my.choices[0].kind).toBe('underhand');
+  });
+
+  it('splits wide Sage Barrier Orb walls into 4 blocks and marks a segment broken_at when a player walks through it', async () => {
+    const doc = sampleReplayDoc();
+    // Wide 9.4 m Sage wall centered at (1500, 1000, 200) running along Y (yaw=0 -> segments at y=648, 883, 1118, 1353)
+    doc.utility = [
+      { t: 11000, end: 51000, kind: 'wall', agent: 'Sage', x: 1500, y: 1000, z: 200, radius: 940, yaw: 0 },
+    ];
+    // Player walks directly through the second segment (1500, 883) at t=14500 (rel 4.5 s)
+    doc.tracks['p-me'] = [
+      [14000, 1200, 883, 200, 0, 0, 0],
+      [14500, 1500, 883, 200, 0, 0, 0],
+      [15000, 1800, 883, 200, 0, 0, 0],
+    ];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const round = await (await coachFetch('/api/replays/match-1/rounds/0?world=1')).json();
+    const walls = round.utility.filter((u) => u.kind === 'wall');
+    expect(walls).toHaveLength(4);
+    const broken = walls.filter((w) => w.broken_at != null);
+    const intact = walls.filter((w) => w.broken_at == null);
+    expect(broken).toHaveLength(1);
+    expect(broken[0].broken_at).toBeCloseTo(4.35, 1);
+    expect(intact).toHaveLength(3);
   });
 
   it('parses Source standing camera poses via sourceCamera', () => {

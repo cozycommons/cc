@@ -48,7 +48,10 @@ export function runViewer(game, opening = null, options = {}) {
     if (qs.get("roster") === "1") hostEl.classList.add("embed-roster");
   }
   let study = null;
-  const studying = !game.source && !guided && !embed && qs.has("replay") &&
+  let studyInstance = null;
+  let savedReplayPrefs = null;
+  let quizStopAt = null;
+  let studying = !game.source && !guided && !embed && qs.has("replay") &&
     (qs.get("view") === "study" || [...qs.keys()].every(k => k === "replay" || k === "round"));
   let matchId = qs.get("replay");  // a caught-spots tour (?caught=<map>) switches it per spot
   const { eyeHeight: EYE, halfHeight: BODY, unitsPerMetre } = game;
@@ -64,8 +67,49 @@ export function runViewer(game, opening = null, options = {}) {
   const diagram = $("diagram");
   const ink = diagram.getContext("2d");
   const elPlay = $("play");
+  const elPlayGlyph = $("play-glyph");
   const elSeek = $("seek");
+  const elSeekWrap = $("seek-wrap");
+  const elSeekFill = $("seek-fill");
+  const elSeekPlayhead = $("seek-playhead");
+  const elSeekTip = $("seek-tip");
   const elClock = $("clock");
+  const elBarAudio = $("bar-audio");
+  const elBarLoop = $("bar-loop");
+  const elBarExpand = $("bar-expand");
+  const elPrevEv = $("prev-ev");
+  const elNextEv = $("next-ev");
+  const elDrawer = $("tape-drawer");
+  const elDrawerToggle = $("drawer-toggle");
+  const elDrawerClose = $("drawer-close");
+  const elDrawerTabEvents = $("drawer-tab-events");
+  const elDrawerTabIntel = $("drawer-tab-intel");
+  const elDrawerTabFlash = $("drawer-tab-flash");
+  const elDrawerTabNotes = $("drawer-tab-notes");
+  const elDrawerPaneEvents = $("drawer-pane-events");
+  const elDrawerPaneIntel = $("drawer-pane-intel");
+  const elDrawerPaneFlash = $("drawer-pane-flash");
+  const elDrawerPaneNotes = $("drawer-pane-notes");
+  const elShortcutsText = $("shortcuts-text");
+  let loopRound = false;
+  let scrubbing = false;
+  let drawerOpen = false;
+  let drawerTab = "events";
+  let syncingDrawer = false;
+
+  function setPlayButton(isPlaying) {
+    const on = !!isPlaying;
+    if (elPlayGlyph) {
+      elPlayGlyph.setAttribute("d", on ? "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" : "M8 5v14l11-7z");
+    } else if (elPlay) {
+      elPlay.textContent = on ? "❚❚" : "▶";
+    }
+    if (elPlay) {
+      elPlay.setAttribute("aria-label", on ? "Pause" : "Play");
+      elPlay.title = on ? "Pause (Space)" : "Play (Space)";
+      elPlay.classList.toggle("is-playing", on);
+    }
+  }
   const elFeed = $("feed");
   const elNames = $("names");
   const elCalls = $("calls");
@@ -76,6 +120,7 @@ export function runViewer(game, opening = null, options = {}) {
   const elHudFeed = $("hud-feed");
   const elHudPovTag = $("hud-pov-tag");
   const elHudAbility = $("hud-ability");
+  const elHudSmoke = $("hud-smoke");
   const elHudBlind = $("hud-blind");
   const elHudBlindTxt = $("hud-blind-txt");
   const elHudDeathVignette = $("hud-death-vignette");
@@ -480,7 +525,8 @@ export function runViewer(game, opening = null, options = {}) {
     frozenFrame = "";
     redrawReference?.();
   }
-  new ResizeObserver(resize).observe(stage);
+  const stageResizeObserver = new ResizeObserver(resize);
+  stageResizeObserver.observe(stage);
 
   // ---------- map ----------
   const map = game.createMap({
@@ -598,11 +644,17 @@ export function runViewer(game, opening = null, options = {}) {
       if (!R) return;
       if (playing) {
         playing = false;
-        elPlay.textContent = "▶";
+        setPlayButton(false);
         if (moment) elClip.textContent = "Play 5 seconds";
       }
       seek(targetT);
       setPauseReason(`Paused at ${clock(targetT)} · Space to play`);
+    },
+    onIntelToggle: (isOpen) => {
+      if (syncingDrawer) return;
+      if (isOpen) openDrawer("intel");
+      else if (drawerOpen && drawerTab === "intel") closeDrawer();
+      else syncDrawerUI();
     },
     onSwapToEnemy: (enemyId) => {
       if (!R || !enemyId || !R.tracks[enemyId]?.length) return;
@@ -657,7 +709,7 @@ export function runViewer(game, opening = null, options = {}) {
       if (!R) return;
       if (playing) {
         playing = false;
-        elPlay.textContent = "▶";
+        setPlayButton(false);
         if (moment) elClip.textContent = "Replay slow";
       }
       seek(targetT);
@@ -734,7 +786,11 @@ export function runViewer(game, opening = null, options = {}) {
       frozenFrame = "";
     },
     onToggleOpen: (isOpen) => {
-      if (isOpen && observerHud.intelOn) observerHud.toggleIntel(false);
+      if (!syncingDrawer) {
+        if (isOpen) openDrawer("flash");
+        else if (drawerOpen && drawerTab === "flash") closeDrawer();
+        else syncDrawerUI();
+      }
       if (!isOpen) setPauseReason("");
       frozenFrame = "";
     },
@@ -753,6 +809,118 @@ export function runViewer(game, opening = null, options = {}) {
   });
 
   const replayAudio = createReplayAudio({ btnToggle: elBtnAudio, isReference: reference });
+
+  function syncBarAudio() {
+    if (!elBarAudio || !elBtnAudio) return;
+    elBarAudio.hidden = elBtnAudio.hidden;
+    elBarAudio.setAttribute("aria-pressed", elBtnAudio.getAttribute("aria-pressed") || "false");
+  }
+  syncBarAudio();
+
+  function updateShortcutsHelp() {
+    if (!elShortcutsText) return;
+    const parts = ["Space play/pause", "← → prev/next event", ", / . step 0.1 s"];
+    if (observerHud.hasRoster) parts.push("1–0 pick player");
+    if (!reference) parts.push("E flip POV", "X X-ray", "M radar", "P enemy PiP", "A sound", "L loop");
+    if (observerHud.hasIntel) parts.push("I intel");
+    if (enableFlashLab) parts.push("F Flash Lab", "T throw preview");
+    parts.push("Esc close panel");
+    elShortcutsText.textContent = parts.join(" · ") + ".";
+  }
+
+  function syncDrawerUI() {
+    if (!elDrawer) return;
+    const isMapOnly = hostEl.classList.contains("map-only");
+    const canEvents = !isMapOnly && !!R;
+    const canIntel = !isMapOnly && observerHud.hasIntel;
+    const canFlash = enableFlashLab && !game.source;
+    const canNotes = !isMapOnly && !!matchId && !game.source;
+    const anyTab = canEvents || canIntel || canFlash || canNotes;
+
+    if (elDrawerTabEvents) elDrawerTabEvents.hidden = !canEvents;
+    if (elDrawerTabIntel) elDrawerTabIntel.hidden = !canIntel;
+    if (elDrawerTabFlash) elDrawerTabFlash.hidden = !canFlash;
+    if (elDrawerTabNotes) elDrawerTabNotes.hidden = !canNotes;
+
+    if (drawerTab === "events" && !canEvents) drawerTab = canFlash ? "flash" : canIntel ? "intel" : "events";
+    if (drawerTab === "intel" && !canIntel) drawerTab = canEvents ? "events" : canFlash ? "flash" : "events";
+    if (drawerTab === "flash" && !canFlash) drawerTab = canEvents ? "events" : canIntel ? "intel" : "events";
+    if (drawerTab === "notes" && !canNotes) drawerTab = canEvents ? "events" : canFlash ? "flash" : "events";
+
+    const show = anyTab && drawerOpen && !studying && !embed && !reference && !guided;
+    elDrawer.hidden = !show;
+    hostEl.classList.toggle("drawer-open", show);
+    if (elDrawerToggle) {
+      elDrawerToggle.hidden = !anyTab || studying || embed || reference || guided;
+      elDrawerToggle.setAttribute("aria-expanded", String(show));
+      elDrawerToggle.classList.toggle("is-active", show);
+      elDrawerToggle.textContent = show ? "Hide panel" : (isMapOnly ? "Sandbox" : "Panel");
+    }
+    const tabs = [
+      ["events", elDrawerTabEvents, elDrawerPaneEvents],
+      ["intel", elDrawerTabIntel, elDrawerPaneIntel],
+      ["flash", elDrawerTabFlash, elDrawerPaneFlash],
+      ["notes", elDrawerTabNotes, elDrawerPaneNotes],
+    ];
+    for (const [id, tabBtn, pane] of tabs) {
+      const active = drawerTab === id;
+      if (tabBtn) tabBtn.setAttribute("aria-selected", String(active));
+      if (pane) pane.hidden = !active;
+    }
+  }
+
+  function openDrawer(tab = drawerTab) {
+    const isMapOnly = hostEl.classList.contains("map-only");
+    if (tab === "events" && isMapOnly) tab = "flash";
+    if (tab === "intel" && !observerHud.hasIntel) tab = "events";
+    if (tab === "flash" && (!enableFlashLab || game.source)) tab = "events";
+    drawerTab = tab;
+    drawerOpen = true;
+    syncingDrawer = true;
+    try {
+      if (tab === "intel") {
+        if (flashLab?.isOpen) flashLab.toggle(false);
+        if (!observerHud.intelOn) observerHud.toggleIntel(true);
+      } else if (tab === "flash") {
+        if (observerHud.intelOn) observerHud.toggleIntel(false);
+        if (flashLab && !flashLab.isOpen) flashLab.toggle(true, isMapOnly ? "lab" : undefined);
+      } else {
+        if (observerHud.intelOn) observerHud.toggleIntel(false);
+        if (flashLab?.isOpen) flashLab.toggle(false);
+      }
+    } finally {
+      syncingDrawer = false;
+    }
+    syncDrawerUI();
+    resize();
+    frozenFrame = "";
+  }
+
+  function closeDrawer() {
+    drawerOpen = false;
+    syncingDrawer = true;
+    try {
+      if (observerHud.intelOn) observerHud.toggleIntel(false);
+      if (flashLab?.isOpen) flashLab.toggle(false);
+    } finally {
+      syncingDrawer = false;
+    }
+    syncDrawerUI();
+    resize();
+    frozenFrame = "";
+  }
+
+  if (elDrawerToggle) {
+    elDrawerToggle.onclick = () => {
+      if (drawerOpen) closeDrawer();
+      else openDrawer(hostEl.classList.contains("map-only") ? "flash" : drawerTab);
+    };
+  }
+  if (elDrawerClose) elDrawerClose.onclick = () => closeDrawer();
+  for (const btn of [elDrawerTabEvents, elDrawerTabIntel, elDrawerTabFlash, elDrawerTabNotes]) {
+    if (btn) btn.onclick = () => openDrawer(btn.dataset.drawer);
+  }
+  syncDrawerUI();
 
   let quizOn = !guided && !reference && qs.get("quiz") === "1";
   let quizRevealed = false;
@@ -797,16 +965,19 @@ export function runViewer(game, opening = null, options = {}) {
       return;
     }
     quizRevealed = false;
+    quizStopAt = null;
     quizPausedFor = target.key;
     xrayOn = false;
     pipOn = false;
     observerHud.toggleIntel(false);
+    observerHud.toggleRadar(false);
+    hostEl.classList.add("quiz-hidden");
     eyes = true;
     pov = "me";
     customPov = null;
     if (jump) {
       playing = false;
-      elPlay.textContent = "▶";
+      setPlayButton(false);
       elClip.textContent = "Play 5 seconds";
       seek(Math.max(R.start, target.t - 2.0));
     }
@@ -827,9 +998,12 @@ export function runViewer(game, opening = null, options = {}) {
   function revealQuiz() {
     if (!quizOn || quizRevealed) return;
     quizRevealed = true;
+    quizStopAt = null;
+    hostEl.classList.remove("quiz-hidden");
     restoreMomentSentence();
     xrayOn = true;
     observerHud.toggleIntel(true);
+    if (quizSaved?.radarOn) observerHud.toggleRadar(true);
     if (activePipTarget) pipOn = true;
     if (elQuizCard) {
       elQuizTitle.textContent = "Revealed";
@@ -849,17 +1023,20 @@ export function runViewer(game, opening = null, options = {}) {
     if (on === quizOn) return;
     quizOn = on;
     if (quizOn) {
-      quizSaved = { xrayOn, pipOn, intelOn: observerHud.intelOn };
+      quizSaved = { xrayOn, pipOn, intelOn: observerHud.intelOn, radarOn: observerHud.radarOn };
       armQuiz(true);
     } else {
       quizRevealed = false;
+      quizStopAt = null;
       quizPausedFor = "";
+      hostEl.classList.remove("quiz-hidden");
       hideQuizCard();
       restoreMomentSentence();
       if (quizSaved) {
         xrayOn = quizSaved.xrayOn;
         pipOn = quizSaved.pipOn;
         if (quizSaved.intelOn) observerHud.toggleIntel(true);
+        if (quizSaved.radarOn) observerHud.toggleRadar(true);
         quizSaved = null;
       }
       frozenFrame = "";
@@ -875,10 +1052,11 @@ export function runViewer(game, opening = null, options = {}) {
       const target = quizTarget();
       if (!target) return;
       playing = true;
-      elPlay.textContent = "❚❚";
+      setPlayButton(true);
+      quizStopAt = Math.min(R.end, target.t + 0.4);
       if (moment) {
         clipStart = Math.max(R.start, target.t - 2.0);
-        clipEnd = Math.min(R.end, target.t + 0.4);
+        clipEnd = quizStopAt;
         elClip.textContent = "Pause";
       }
       hideQuizCard();
@@ -1039,6 +1217,10 @@ export function runViewer(game, opening = null, options = {}) {
   async function chooseRound(row) {
     $("round-picker").close();
     if (!R?.id || R.map !== row.map) {
+      if (typeof options.onSelectRecording === "function") {
+        options.onSelectRecording(row);
+        return;
+      }
       location.replace(replayURL(row.id));
       return;
     }
@@ -1088,23 +1270,27 @@ export function runViewer(game, opening = null, options = {}) {
 
   async function loadRound(n, id = matchId) {
     const seq = ++loadSeq;
-    playing = false; elPlay.textContent = "▶"; setPauseReason("");
+    playing = false; setPlayButton(false); setPauseReason("");
     opening?.advance(2,"Reading the recording",Number.isInteger(n) ? "Round "+(n+1)+" · Player movement and events" : "Player movement and events");
     const round = await game.round(id, n);
-    if (seq !== loadSeq) return;
+    if (disposed || seq !== loadSeq) return;
     if (round.error) throw new Error(round.error);
     const context=[round.map,Number.isInteger(round.round)?"Round "+(round.round+1):""].filter(Boolean).join(" · ");
     opening?.advance(3,"Loading the map",context);
     await Promise.all([map.load(round), models?.preload(round)]);
     opening?.advance(4,"Setting up the replay",context);
-    if (seq !== loadSeq) return;
+    if (disposed || seq !== loadSeq) return;
     const switching = game.source && !!R;
     n = round.round;
     R = round;
     if (game.source && round.id) {
       if (switching || round.id !== matchId) {
         matchId = round.id;
-        history.replaceState(history.state, "", replayURL(matchId));
+        if (typeof options.onRecordingChanged === "function") {
+          options.onRecordingChanged({ id: matchId, round: n, map: round.map });
+        } else {
+          history.replaceState(history.state, "", replayURL(matchId));
+        }
         for (const k of ["round", "t", "follow", "view"]) qs.delete(k);
       }
       sourceBlinds = blindWindows(R);
@@ -1333,11 +1519,12 @@ export function runViewer(game, opening = null, options = {}) {
     feed();
     resetHudDiffs();
     observerHud.setRound(R, { source: game.source, csgo: game.csgo, unitsPerMetre, myTeam, meP, fallbackMinimap: map.minimap });
+    hostEl.classList.toggle("gotv", observerHud.hasRoster);
     if (!game.source && !embed && !guided && !studying) {
       const link = $("study-link");
       link.hidden = false;
       if (typeof options.onOpenStudy === "function") {
-        link.onclick = () => options.onOpenStudy({ round: n, t: Number(T.toFixed(2)) });
+        link.onclick = () => options.onOpenStudy({ round: n, t: Number(T.toFixed(2)), playing });
       } else {
         link.href = "/watch3d?" + new URLSearchParams({ replay: matchId, round: n, view: "study" });
         link.onclick = () => { link.href = link.href.split("&t=")[0] + "&t=" + T.toFixed(2); };
@@ -1347,6 +1534,9 @@ export function runViewer(game, opening = null, options = {}) {
     else if (qs.get("radar") === "0") observerHud.toggleRadar(false);
     else if (qs.get("radar") === "1") observerHud.toggleRadar(true);
     replayAudio.setRound(R, { unitsPerMetre });
+    syncBarAudio();
+    updateShortcutsHelp();
+    syncDrawerUI();
     // Fight Study uses the recorded events and requests physics only on Change throw.
     if (flashLab && !studying) {
       flashLab.setRound(R);
@@ -1402,12 +1592,12 @@ export function runViewer(game, opening = null, options = {}) {
       } else if (msg.cmd === "play") {
         if (T >= maxT - 0.02) seek(minT);
         playing = true;
-        elPlay.textContent = "❚❚";
+        setPlayButton(true);
         frozenFrame = "";
         emitEmbedState(false);
       } else if (msg.cmd === "pause") {
         playing = false;
-        elPlay.textContent = "▶";
+        setPlayButton(false);
         frozenFrame = "";
         emitEmbedState(false);
       } else if (msg.cmd === "rate" && Number.isFinite(Number(msg.rate))) {
@@ -1482,7 +1672,10 @@ export function runViewer(game, opening = null, options = {}) {
       feedRows.push({ el, t, past: false });
       const focus = items[feedRows.length - 1].focus;
       el.onclick = () => {
-        seek(t - 3);
+        if (!R) return;
+        playing = false;
+        setPlayButton(false);
+        seek(t);
         if (!moment && focus && actors.has(focus) && R.tracks[focus]?.length) {
           follow = focus;
           $("follow").value = focus;
@@ -1490,15 +1683,38 @@ export function runViewer(game, opening = null, options = {}) {
           hasFollowPos = false;
           applyEyes();
         }
-        playing = true;
-        elPlay.textContent = "❚❚";
+        setPauseReason(`Paused at ${clock(t)} · Space to play`);
       };
     }
   }
 
-  const clock = (t) => { const s = Math.max(0, Math.round(t)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  const clock = (t) => {
+    const neg = t < -0.005 ? "−" : "";
+    const s = Math.max(0, Math.round(Math.abs(t)));
+    return `${neg}${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  };
+  const clockPrecise = (t) => {
+    const neg = t < -0.005 ? "−" : "";
+    const a = Math.abs(t);
+    return `${neg}${String(Math.floor(a / 60)).padStart(2, "0")}:${(a % 60).toFixed(2).padStart(5, "0")}`;
+  };
+
+  function jumpEvent(dir) {
+    if (!R) return;
+    const events = observerHud.timelineEvents?.length
+      ? observerHud.timelineEvents
+      : feedRows.map((row) => ({ t: row.t }));
+    const list = dir > 0 ? events : [...events].reverse();
+    const hit = list.find((ev) => (ev.t - T) * dir > 0.15);
+    const targetT = hit ? hit.t : (dir > 0 ? R.end : R.start);
+    playing = false;
+    setPlayButton(false);
+    seek(targetT);
+    setPauseReason(hit?.title ? `Paused · ${hit.title}` : `Paused at ${clockPrecise(T)} · Space to play`);
+  }
 
   function seek(t) {
+    if (!R) return;
     T = Math.min(Math.max(t, R.start), R.end);
     frozenFrame = "";
   }
@@ -1507,11 +1723,11 @@ export function runViewer(game, opening = null, options = {}) {
     if (!R) return;
     if (playing) {
       playing = false;
-      elPlay.textContent = "▶";
+      setPlayButton(false);
       if (moment) elClip.textContent = "Play 5 seconds";
     }
     seek(T + delta);
-    setPauseReason(`Paused at ${clock(T)} · Space to play`);
+    setPauseReason(`Paused at ${clockPrecise(T)} · Space to play`);
   }
 
   function placeCamera() {
@@ -1571,6 +1787,11 @@ export function runViewer(game, opening = null, options = {}) {
   stepRingGeo.rotateX(-Math.PI / 2);
   const impactRingGeo = new THREE.RingGeometry(0.55, 1.0, 16);
   const dashGhostGeo = new THREE.CylinderGeometry(0.18, 0.24, 1.35, 8);
+  const warpPillarGeo = new THREE.CylinderGeometry(0.45, 0.52, 2.35, 14, 1, true);
+  const activeSmokes = [];
+  const warpPillarPool = [];
+  let lastSmokeBg = "";
+  let lastSmokeHidden = true;
   // Shared additive radial glow texture for 3rd-person muzzle flashes & bullet impact sparks
   const worldGlowCanvas = document.createElement("canvas");
   worldGlowCanvas.width = worldGlowCanvas.height = 64;
@@ -1668,6 +1889,17 @@ export function runViewer(game, opening = null, options = {}) {
       dashGhostPool[idx] = m;
     }
     return dashGhostPool[idx];
+  }
+  function getWarpPillarMesh(idx) {
+    if (!warpPillarPool[idx]) {
+      const m = new THREE.Mesh(warpPillarGeo, new THREE.MeshBasicMaterial({
+        color: 0x8b6eff, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      m.visible = false;
+      fx.add(m);
+      warpPillarPool[idx] = m;
+    }
+    return warpPillarPool[idx];
   }
   function getSmokeMesh(idx) {
     if (!smokePool[idx]) {
@@ -1837,8 +2069,22 @@ export function runViewer(game, opening = null, options = {}) {
       sightDir.z -= x * offset;
     }
     sight.near = camera.near;
-    sight.far = sightDir.length() - 0.05;
+    const dist = sightDir.length() - 0.05;
+    sight.far = dist;
     sight.set(camera.position, sightDir.normalize());
+    // Active smoke spheres occlude non-X-ray nameplates cleanly
+    for (let i = 0; i < activeSmokes.length; i++) {
+      const sm = activeSmokes[i];
+      const ox = sm.x - camera.position.x;
+      const oy = sm.y - camera.position.y;
+      const oz = sm.z - camera.position.z;
+      const proj = ox * sightDir.x + oy * sightDir.y + oz * sightDir.z;
+      if (proj < 0 || proj > dist) continue;
+      const dx = ox - sightDir.x * proj;
+      const dy = oy - sightDir.y * proj;
+      const dz = oz - sightDir.z * proj;
+      if (dx * dx + dy * dy + dz * dz < sm.r * sm.r) return true;
+    }
     hits.length = 0;
     if (a.blocker?.visible && sight.intersectObject(a.blocker, false, hits).length) return true;
     for (const wall of map.walls) {
@@ -1932,7 +2178,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (!R || moment) return;
     placedNames.length = 0;
     const showNames = elNames.checked;
-    const checkWalls = !xrayOn && map.walls.length && !$("naming").checked;
+    const checkWalls = !xrayOn && map.walls.length;
     let order = actors;
     if (csgoReplay && showNames) {
       const radar = $("obs-radar-wrap").getBoundingClientRect();
@@ -2273,22 +2519,36 @@ export function runViewer(game, opening = null, options = {}) {
         guide.arrive();
       }
       if (quizOn && !quizRevealed) {
-        const qt = quizTarget();
-        if (qt && qt.key !== quizPausedFor && T >= qt.t - 2.0 && T < qt.t) {
-          T = Math.max(R.start, qt.t - 2.0);
+        if (quizStopAt != null && T >= quizStopAt) {
+          T = quizStopAt;
+          quizStopAt = null;
           playing = false;
-          elPlay.textContent = "▶";
+          setPlayButton(false);
           elClip.textContent = "Play 5 seconds";
-          armQuiz(false);
+          revealQuiz();
+        } else {
+          const qt = quizTarget();
+          if (qt && qt.key !== quizPausedFor && T >= qt.t - 2.0 && T < qt.t) {
+            T = Math.max(R.start, qt.t - 2.0);
+            playing = false;
+            setPlayButton(false);
+            elClip.textContent = "Play 5 seconds";
+            armQuiz(false);
+          }
         }
       }
       if (embed && embedEnd != null && T >= embedEnd) {
-        T = embedEnd; playing = false; elPlay.textContent = "▶";
+        T = embedEnd; playing = false; setPlayButton(false);
         emitEmbedState(true);
       } else if (T >= R.end) {
-        T = R.end; playing = false; elPlay.textContent = "▶";
-        setPauseReason("Round ended · Space to replay");
-        emitEmbedState(true);
+        if (loopRound && !moment && !embed) {
+          T = R.start;
+          frozenFrame = "";
+        } else {
+          T = R.end; playing = false; setPlayButton(false);
+          setPauseReason("Round ended · Space to replay");
+          emitEmbedState(true);
+        }
       } else if (embed && window.parent !== window && now - lastEmbedTimeMs >= 45) {
         lastEmbedTimeMs = now;
         window.parent.postMessage({ type: "biden:time", t: T, playing: true }, "*");
@@ -2307,22 +2567,24 @@ export function runViewer(game, opening = null, options = {}) {
         lastClipProgVal = frac;
       }
     }
-    // The place editor owns its fly-to animation and periodic label depth readback.
-    const idle = R && !playing && !flashInspectMode && !flashAnimActive && !guide && !$("naming").checked;
+    const idle = R && !playing && !flashInspectMode && !flashAnimActive && !guide;
     const key = idle ? `${index}/${T.toFixed(3)}/${eyes}/${pov}/${customPov || ""}/${xrayOn}/${pipOn}/${elNames.checked}/${elCalls.checked}/${observerHud.radarOn}/${observerHud.intelOn}/${window.kayo3d.fullView || 0}` : "";
     if (key && key === frozenFrame) return;
     frozenFrame = key;
     if (!R) { controls.update(); draw(); return; }
 
-    // Diffed seek bar, clock and event feed updates.
+    // Diffed seek ribbon, playhead, clock and event feed updates.
     if (!playing || Math.abs(T - lastSeekVal) >= 0.05 || Number.isNaN(lastSeekVal)) {
       elSeek.value = T;
       const span = Math.max(0.01, (R.end ?? 1) - (R.start ?? 0));
       const pct = Math.max(0, Math.min(100, ((T - (R.start ?? 0)) / span) * 100));
-      elSeek.style.setProperty("--seek-pct", `${pct.toFixed(2)}%`);
+      const pctStr = `${pct.toFixed(2)}%`;
+      elSeek.style.setProperty("--seek-pct", pctStr);
+      if (elSeekFill) elSeekFill.style.width = pctStr;
+      if (elSeekPlayhead) elSeekPlayhead.style.left = pctStr;
       lastSeekVal = T;
     }
-    const clockStr = clock(T);
+    const clockStr = `${(!playing || scrubbing) ? clockPrecise(T) : clock(T)} / ${clock(R.end ?? 0)}`;
     if (clockStr !== lastClockStr) {
       elClock.textContent = clockStr;
       lastClockStr = clockStr;
@@ -2390,7 +2652,7 @@ export function runViewer(game, opening = null, options = {}) {
       const isFallen = !!fall && T >= fall.t + 0.35;
       const state = R.states?.[p] ? stateAt(R.states[p], T) : null;
       if (p === vp) vpState = state;
-      const isDead = !!death || isFallen || state?.hp === 0;
+      const isDead = game.source ? (!!death || state?.hp === 0) : (!!death || isFallen);
       if (game.source || state?.weapon) a.setWeapon(state?.weapon || a.defaultWeapon);
       if (!isDead) {
         if (a.team === myTeam) aliveUs++;
@@ -2559,12 +2821,15 @@ export function runViewer(game, opening = null, options = {}) {
 
     positionFlashes(practice);
 
-    // Tactical utility in 3D (smokes, Sage/Vyse walls, mollies, KAY/O knife scan pulse).
-    let smIdx = 0, wlIdx = 0, mlIdx = 0, knIdx = 0;
+    // Tactical utility in 3D (smokes, solid & breakable Sage/Vyse walls, agent-tinted mollies/slow orbs, KAY/O knife scan pulse).
+    let smIdx = 0, wlIdx = 0, mlIdx = 0, knIdx = 0, wpIdx = 0;
+    activeSmokes.length = 0;
+    let smokeOverlayDepth = 0, smokeOverlayCol = 0x5c6678;
     const utilList = R.utility || [];
     for (let i = 0; i < utilList.length; i++) {
       const u = utilList[i];
-      if (T < u.t || T > u.end || !Array.isArray(u.at)) continue;
+      const shatterEnd = u.kind === "wall" && u.broken_at != null ? u.broken_at + 0.42 : u.end;
+      if (T < u.t || T > Math.min(u.end, shatterEnd) || !Array.isArray(u.at)) continue;
       const rem = Math.max(0, u.end - T);
       const fade = rem < 1.0 ? Math.max(0.15, rem) : 1.0;
       const rM = Math.max(0.5, u.radius ? u.radius * invU : 4.2);
@@ -2584,39 +2849,58 @@ export function runViewer(game, opening = null, options = {}) {
                   : 0x7c8a9e;
         sm.dome.material.color.setHex(col);
         sm.core.material.color.setHex(col).multiplyScalar(0.55);
-        const camInside = camera.position.distanceTo(sm.grp.position) < rM + 0.6;
-        const baseOpacity = camInside ? 0.28 : xrayOn ? 0.56 : 0.88;
+        const camDist = camera.position.distanceTo(sm.grp.position);
+        const camInside = camDist < rM + 0.6;
+        if (camDist < rM - 0.1) {
+          const depth = Math.min(1, (rM - camDist) / Math.max(0.8, rM * 0.45)) * fade;
+          if (depth > smokeOverlayDepth) {
+            smokeOverlayDepth = depth;
+            smokeOverlayCol = col;
+          }
+        }
+        activeSmokes.push({ x: sm.grp.position.x, y: sm.grp.position.y, z: sm.grp.position.z, r: rM * 0.92 });
+        const baseOpacity = camInside ? 0.24 : xrayOn ? 0.56 : 0.88;
         sm.dome.material.opacity = baseOpacity * fade;
-        sm.core.material.opacity = (camInside ? 0.14 : xrayOn ? 0.38 : 0.72) * fade;
+        sm.core.material.opacity = (camInside ? 0.12 : xrayOn ? 0.38 : 0.72) * fade;
         sm.rim.material.opacity = 0.82 * fade;
         sm.grp.visible = true;
       } else if (u.kind === "wall") {
         const wm = getWallMesh(wlIdx++);
         const isVyse = u.agent === "Vyse";
-        const rise = Math.min(1, Math.max(0.15, (T - u.t) / 0.45));
+        const isBreaking = u.broken_at != null && T >= u.broken_at;
+        const shatterFrac = isBreaking ? Math.min(1, (T - u.broken_at) / 0.42) : 0;
+        const rise = isBreaking ? Math.max(0.08, 1 - shatterFrac * 0.92) : Math.min(1, Math.max(0.15, (T - u.t) / 0.45));
         const halfH = 1.475 * rise;
         setW(wm.grp.position, u.at[0], u.at[1], uz + halfH * unitsPerMetre);
-        // 2.38 m Sage segment width bridges micro-gaps between adjacent intact Barrier Orb blocks while keeping destroyed gaps accurate
-        wm.grp.scale.set(isVyse ? 0.48 : 1.04, rise, Math.max(isVyse ? 2.8 : 2.38, rM));
+        const widthScale = isBreaking ? Math.max(0.3, 1 - shatterFrac * 0.65) : 1.0;
+        wm.grp.scale.set((isVyse ? 0.48 : 1.04) * widthScale, rise, Math.max(isVyse ? 2.8 : 2.38, rM) * widthScale);
         wm.grp.rotation.set(0, -((u.yaw || 0) * Math.PI) / 180, 0);
-        wm.mat.color.setHex(isVyse ? 0x9c72e8 : 0x7ee6ee);
-        wm.mat.emissive.setHex(isVyse ? 0x2a184a : 0x123942);
+        const fortifying = !isVyse && !isBreaking && (T - u.t) < 3.3;
+        wm.mat.color.setHex(isBreaking ? 0xc2f6ff : isVyse ? 0x9c72e8 : fortifying ? 0x9af1f7 : 0x7ee6ee);
+        wm.mat.emissive.setHex(isBreaking ? 0x4fb8c8 : isVyse ? 0x2a184a : fortifying ? 0x205d6b : 0x123942);
         wm.edges.material.color.setHex(isVyse ? 0x3f246e : 0x1c5966);
-        const fading = fade < 0.99;
+        const wallAlpha = isBreaking ? Math.max(0.05, 1 - shatterFrac) : fortifying ? 0.86 : fade;
+        const fading = wallAlpha < 0.99;
         if (wm.mat.transparent !== fading) {
           wm.mat.transparent = fading;
           wm.mat.depthWrite = !fading;
           wm.mat.needsUpdate = true;
         }
-        wm.mat.opacity = fading ? fade : 1.0;
-        wm.edges.material.opacity = 0.85 * fade;
+        wm.mat.opacity = fading ? wallAlpha : 1.0;
+        wm.edges.material.opacity = 0.85 * wallAlpha;
         wm.grp.visible = true;
-      } else if (u.kind === "molly") {
+      } else if (u.kind === "molly" || u.kind === "slow") {
         const mm = getMollyMesh(mlIdx++);
-        const flicker = 0.88 + 0.12 * Math.sin(T * 12 + i * 1.7);
+        const isSlow = u.kind === "slow" || u.agent === "Sage";
+        const isToxic = u.agent === "Viper";
+        const isShadow = u.agent === "Fade" || u.agent === "Astra";
+        const col = isSlow ? 0x7be6f0 : isToxic ? 0x45d88a : isShadow ? 0x9b7cff : 0xff7b36;
+        const flicker = isSlow ? 1.0 : (0.88 + 0.12 * Math.sin(T * 12 + i * 1.7));
         setW(mm.grp.position, u.at[0], u.at[1], uz + 0.10 * unitsPerMetre);
         mm.grp.scale.setScalar(rM);
-        mm.core.material.opacity = 0.36 * fade * flicker;
+        mm.core.material.color.setHex(col);
+        mm.ring.material.color.setHex(col);
+        mm.core.material.opacity = (isSlow ? 0.30 : 0.36) * fade * flicker;
         mm.ring.material.opacity = 0.78 * fade * flicker;
         mm.grp.visible = true;
       } else if (u.kind === "knife") {
@@ -2634,6 +2918,28 @@ export function runViewer(game, opening = null, options = {}) {
     for (let i = wlIdx; i < wallPool.length; i++) wallPool[i].grp.visible = false;
     for (let i = mlIdx; i < mollyPool.length; i++) mollyPool[i].grp.visible = false;
     for (let i = knIdx; i < knifePool.length; i++) knifePool[i].grp.visible = false;
+
+    // First-person smoke-interior fog overlay when viewed camera is inside a smoke sphere
+    if (elHudSmoke) {
+      const showSmokeFog = !reference && !!vp && smokeOverlayDepth > 0.02;
+      if (showSmokeFog !== !lastSmokeHidden) {
+        elHudSmoke.hidden = !showSmokeFog;
+        lastSmokeHidden = !showSmokeFog;
+      }
+      if (showSmokeFog) {
+        const rr = (smokeOverlayCol >> 16) & 255;
+        const gg = (smokeOverlayCol >> 8) & 255;
+        const bb = smokeOverlayCol & 255;
+        const aMax = xrayOn ? 0.52 : 0.86;
+        const a = (smokeOverlayDepth * aMax).toFixed(2);
+        const edgeA = Math.min(0.95, smokeOverlayDepth * aMax + 0.14).toFixed(2);
+        const bg = `radial-gradient(circle at 50% 50%, rgba(${rr},${gg},${bb},${a}) 0%, rgba(${Math.round(rr * 0.45)},${Math.round(gg * 0.45)},${Math.round(bb * 0.45)},${edgeA}) 100%)`;
+        if (bg !== lastSmokeBg) {
+          elHudSmoke.style.background = bg;
+          lastSmokeBg = bg;
+        }
+      }
+    }
 
     // 3D Planted Spike + pulsing countdown beacon (VALORANT rounds)
     let plantedSpike = null, spikeDefused = false;
@@ -2699,19 +3005,48 @@ export function runViewer(game, opening = null, options = {}) {
     }
     for (let i = crIdx; i < castRingPool.length; i++) castRingPool[i].visible = false;
 
-    // High-speed dash / satchel / slide motion trails (8.4–28 m/s; skips knife running, teleports, and hidden coverage actors)
+    // High-speed dash / updraft trails + teleport warp pillars (Omen/Chamber/Yoru TP & Jett/Raze updrafts)
     let dgIdx = 0;
     if (!reference && !study?.coverage) {
       for (const [p, a] of actors) {
-        if (a.dead || !a.hasPose || !a.body.visible || p === vp) continue;
+        if (a.dead || !a.hasPose || !a.body.visible) continue;
         const rows = R.tracks[p];
         if (!rows?.length) continue;
         const cur = sampleInto(rows, T, scratchPrev);
         if (!cur) continue;
         const prev = sampleInto(rows, T - 0.1, scratchFoe);
         if (!prev) continue;
-        const speedMps = Math.hypot(cur[1] - prev[1], cur[2] - prev[2]) / (0.1 * unitsPerMetre);
-        if (speedMps < 8.4 || speedMps > 28.0) continue;
+        const dist2d = Math.hypot(cur[1] - prev[1], cur[2] - prev[2]) * invU;
+        const speedMps = dist2d / 0.1;
+        const vzMps = (cur[3] - prev[3]) * invU / 0.1;
+
+        // Teleport arrival & departure pillars (> 5.5 m jump in <= 0.15 s)
+        if (dist2d >= 5.5 && wpIdx < 10) {
+          const tpCol = a.team === myTeam ? 0x7c6cff : 0xe86c9a;
+          const pFrom = getWarpPillarMesh(wpIdx++);
+          setW(pFrom.position, prev[1], prev[2], prev[3] + 0.15 * unitsPerMetre);
+          pFrom.material.color.setHex(tpCol);
+          pFrom.material.opacity = 0.42;
+          pFrom.visible = true;
+          const pTo = getWarpPillarMesh(wpIdx++);
+          setW(pTo.position, cur[1], cur[2], cur[3] + 0.15 * unitsPerMetre);
+          pTo.material.color.setHex(tpCol);
+          pTo.material.opacity = 0.56;
+          pTo.visible = true;
+          continue;
+        }
+
+        // Vertical updraft / blast-pack lift ring (vz > 4.6 m/s)
+        if (vzMps > 4.6 && crIdx < 24) {
+          const ring = getCastRingMesh(crIdx++);
+          setW(ring.position, cur[1], cur[2], cur[3] - 0.75 * unitsPerMetre);
+          ring.scale.setScalar(1.3);
+          ring.material.color.setHex(a.team === myTeam ? 0x9cf2ff : 0xffa67a);
+          ring.material.opacity = 0.62;
+          ring.visible = true;
+        }
+
+        if (p === vp || speedMps < 8.4 || speedMps > 28.0) continue;
         const trailCol = a.team === myTeam ? 0x68e8ff : 0xff7082;
         for (let step = 1; step <= 3; step++) {
           const past = sampleInto(rows, T - step * 0.055, scratchFoe);
@@ -2726,6 +3061,8 @@ export function runViewer(game, opening = null, options = {}) {
       }
     }
     for (let i = dgIdx; i < dashGhostPool.length; i++) dashGhostPool[i].visible = false;
+    for (let i = wpIdx; i < warpPillarPool.length; i++) warpPillarPool[i].visible = false;
+    for (let i = crIdx; i < castRingPool.length; i++) castRingPool[i].visible = false;
 
     let kNow = null;
     if (vp) {
@@ -2785,7 +3122,7 @@ export function runViewer(game, opening = null, options = {}) {
           if (dKey !== deathPausedKey) {
             deathPausedKey = dKey;
             playing = false;
-            elPlay.textContent = "▶";
+            setPlayButton(false);
             setPauseReason("Paused after death · Space to continue");
           }
         }
@@ -4042,7 +4379,7 @@ export function runViewer(game, opening = null, options = {}) {
     $("mode").textContent = active ? "Full round" : "Key moments";
     controls.enabled = flashInspectMode || !active;
     playing = false; hasFollowPos = false;
-    elPlay.textContent = "▶"; elClip.textContent = "Replay slow";
+    setPlayButton(false); elClip.textContent = "Replay slow";
     if (!active) hideCoachCard();
     frozenFrame = "";
     if (!active) {
@@ -4288,60 +4625,131 @@ export function runViewer(game, opening = null, options = {}) {
       syncReelButtons();
     };
   }
-  $("m-step-back").onclick = () => stepBy(-0.1);
-  $("m-step-fwd").onclick = () => stepBy(0.1);
+
+  async function ensureStudyInstance() {
+    if (studyInstance) return studyInstance;
+    const [{ createStudy }, { createStudyScene }, { createFlashVisual }] = await Promise.all([
+      import("./fight-study.js"), import("./study-scene.js"), import("./flash-visual.js"),
+    ]);
+    if (disposed) return null;
+    if (!flashVisual) flashVisual = createFlashVisual(THREE, fx, setW);
+    studyInstance = createStudy({
+      qs, stage, hostEl, signal: lifecycle.signal, onBack: options.onBack, onToggleFullTools: options.onToggleFullTools, onShare: options.onShare,
+      visual: createStudyScene({scene, camera, W, controls, walls: () => map.walls}),
+      async load(n) {
+        await loadRound(n);
+        if (qs.has("trial")) opening?.advance(4,"Preparing the flash comparison","Checking the flight and player viewpoints");
+        const current = R;
+        if (n + 1 < R.rounds.length && !navigator.connection?.saveData) {
+          map.details.then(() => {
+            if (R === current && !document.hidden) game.prefetchRound(matchId, n + 1);
+          });
+        }
+        observerHud.toggleRadar(false);
+        resize();
+        return R;
+      },
+      compare({ end, stop, opponent, eye }) {
+        if (!map.solid || !map.walls.length) return null;
+        const target = opponent.clone().add(eye);
+        const blocked = point => {
+          const from = point.clone().add(eye);
+          const delta = target.clone().sub(from);
+          const ray = new THREE.Raycaster(from, delta.normalize(), 0.01, from.distanceTo(target) - 0.01);
+          return !!ray.intersectObjects(map.walls, false).length;
+        };
+        return { before: blocked(end), after: blocked(stop) };
+      },
+      time: () => T, isPlaying: () => playing,
+      play(on) { playing = on; setPlayButton(playing); frozenFrame = ""; },
+      seek, rate(value) { speed = value; },
+      invalidate() { frozenFrame = ""; },
+      view(player) {
+        follow = player;
+        eyes = !!player;
+        overview = false;
+        camera.up.set(0, 1, 0);
+        applyEyes();
+        controls.enabled = false;
+      },
+    });
+    return studyInstance;
+  }
+
+  async function setViewerMode(nextMode) {
+    if (disposed || game.source || !R) return;
+    const wantStudy = nextMode === "study";
+    if (wantStudy === studying) {
+      if (!wantStudy && nextMode === "lab" && flashLab && !flashLab.isOpen) flashLab.toggle(true, "lab");
+      return;
+    }
+    const keepT = T;
+    const keepPlaying = playing;
+    if (wantStudy) {
+      savedReplayPrefs = {
+        xrayOn,
+        pipOn,
+        names: elNames.checked,
+        calls: elCalls.checked,
+        radarOn: observerHud.radarOn,
+        intelOn: observerHud.intelOn,
+      };
+      if (flashLab?.isOpen) flashLab.toggle(false);
+      if (quizOn) setQuizMode(false);
+      observerHud.toggleRadar(false);
+      observerHud.toggleIntel(false);
+      xrayOn = pipOn = false;
+      elNames.checked = elCalls.checked = false;
+      const inst = await ensureStudyInstance();
+      if (!inst || disposed) return;
+      studying = true;
+      study = inst;
+      hostEl.classList.add("study");
+      syncDrawerUI();
+      study.activate(R, { t: keepT, playing: keepPlaying });
+      resize();
+      frozenFrame = "";
+    } else {
+      study?.deactivate();
+      study = null;
+      studying = false;
+      hostEl.classList.remove("study");
+      if (savedReplayPrefs) {
+        xrayOn = savedReplayPrefs.xrayOn;
+        pipOn = savedReplayPrefs.pipOn;
+        elNames.checked = savedReplayPrefs.names;
+        elCalls.checked = savedReplayPrefs.calls;
+        observerHud.toggleRadar(savedReplayPrefs.radarOn);
+        observerHud.toggleIntel(savedReplayPrefs.intelOn);
+        savedReplayPrefs = null;
+      } else {
+        elNames.checked = elCalls.checked = true;
+        observerHud.toggleRadar(window.innerWidth >= 840);
+      }
+      controls.enabled = true;
+      eyes = true;
+      applyEyes();
+      seek(keepT);
+      playing = keepPlaying;
+      setPlayButton(playing);
+      if (flashLab) {
+        flashLab.setRound(R);
+        if (nextMode === "lab" && !flashLab.isOpen) flashLab.toggle(true, "lab");
+      }
+      syncObserverButtons();
+      syncDrawerUI();
+      resize();
+      frozenFrame = "";
+    }
+  }
 
   async function start() {
     if (studying) {
-      const [{ createStudy }, { createStudyScene }, { createFlashVisual }] = await Promise.all([
-        import("./fight-study.js"), import("./study-scene.js"), import("./flash-visual.js"),
-      ]);
       hostEl.classList.add("study");
       xrayOn = pipOn = quizOn = false;
       elNames.checked = elCalls.checked = false;
-      flashVisual=createFlashVisual(THREE,fx,setW);
-      study = createStudy({
-        qs, stage, hostEl, signal: lifecycle.signal, onBack: options.onBack, onToggleFullTools: options.onToggleFullTools, onShare: options.onShare,
-        visual: createStudyScene({scene, camera, W, controls, walls: () => map.walls}),
-        async load(n) {
-          await loadRound(n);
-          if (qs.has("trial")) opening?.advance(4,"Preparing the flash comparison","Checking the flight and player viewpoints");
-          // Let scenery and textures finish first. Reuse the player's bounded
-          // round cache for one forward step without loading physics.
-          const current = R;
-          if (n + 1 < R.rounds.length && !navigator.connection?.saveData) {
-            map.details.then(() => {
-              if (R === current && !document.hidden) game.prefetchRound(matchId, n + 1);
-            });
-          }
-          observerHud.toggleRadar(false);
-          resize();
-          return R;
-        },
-        compare({ end, stop, opponent, eye }) {
-          if (!map.solid || !map.walls.length) return null;
-          const target = opponent.clone().add(eye);
-          const blocked = point => {
-            const from = point.clone().add(eye);
-            const delta = target.clone().sub(from);
-            const ray = new THREE.Raycaster(from, delta.normalize(), 0.01, from.distanceTo(target) - 0.01);
-            return !!ray.intersectObjects(map.walls, false).length;
-          };
-          return { before: blocked(end), after: blocked(stop) };
-        },
-        time: () => T, isPlaying: () => playing,
-        play(on) { playing = on; frozenFrame = ""; },
-        seek, rate(value) { speed = value; },
-        invalidate() { frozenFrame = ""; },
-        view(player) {
-          follow = player;
-          eyes = !!player;
-          overview = false;
-          camera.up.set(0, 1, 0);
-          applyEyes();
-          controls.enabled = false;
-        },
-      });
+      study = await ensureStudyInstance();
+      if (!study || disposed) return;
       await study.start();
       resize();
       return;
@@ -4391,17 +4799,61 @@ export function runViewer(game, opening = null, options = {}) {
       }
     }
     await loadRound(game.source && !qs.has("round") ? undefined : n); setMode(false);
-    if (qs.has("t") && !embed) elPlay.click();
+    if (autoPlayOnOpen && !embed) elPlay.click();
     if (game.expectMoments && !qs.has("round") && !moments.length) $("msg").textContent = "There are no measured moments for this game yet.";
   }
 
   // ---------- controls ----------
   elPlay.onclick = () => {
+    if (!R) return;
     if (T >= R.end) seek(R.start);
     playing = !playing;
-    elPlay.textContent = playing ? "❚❚" : "▶";
+    setPlayButton(playing);
     setPauseReason(playing ? "" : "Paused · Space to resume");
   };
+  if (elPrevEv) elPrevEv.onclick = () => jumpEvent(-1);
+  if (elNextEv) elNextEv.onclick = () => jumpEvent(1);
+  if (elBarAudio) {
+    elBarAudio.onclick = () => {
+      replayAudio.toggle();
+      syncBarAudio();
+    };
+  }
+  if (elBarLoop) {
+    elBarLoop.onclick = () => {
+      loopRound = !loopRound;
+      elBarLoop.setAttribute("aria-pressed", String(loopRound));
+    };
+  }
+  if (elBarExpand) {
+    elBarExpand.onclick = () => {
+      const exp = hostEl.classList.toggle("expanded");
+      elBarExpand.setAttribute("aria-pressed", String(exp));
+      resize();
+    };
+  }
+  if (elSeekWrap && elSeekTip) {
+    const updateTip = (clientX) => {
+      if (!R) { elSeekTip.hidden = true; return; }
+      const rect = elSeekWrap.getBoundingClientRect();
+      if (!rect.width) return;
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const hoverT = (R.start ?? 0) + frac * Math.max(0.01, (R.end ?? 1) - (R.start ?? 0));
+      const events = observerHud.timelineEvents || [];
+      let near = null;
+      let bestDt = 1.6;
+      for (let i = 0; i < events.length; i++) {
+        const dt = Math.abs(events[i].t - hoverT);
+        if (dt < bestDt) { bestDt = dt; near = events[i]; }
+      }
+      const desc = near ? near.title.replace(/^\d+:\d+\s*·\s*/, "") : "";
+      elSeekTip.textContent = desc ? `${clockPrecise(hoverT)} · ${desc}` : clockPrecise(hoverT);
+      elSeekTip.style.left = `${(frac * 100).toFixed(2)}%`;
+      elSeekTip.hidden = false;
+    };
+    elSeekWrap.addEventListener("pointermove", (e) => updateTip(e.clientX), { signal: lifecycle.signal });
+    elSeekWrap.addEventListener("pointerleave", () => { if (!scrubbing) elSeekTip.hidden = true; }, { signal: lifecycle.signal });
+  }
   if (elHudDeathRw) {
     elHudDeathRw.onclick = () => {
       const targetT = Number(elHudDeathRw.dataset.t);
@@ -4409,7 +4861,7 @@ export function runViewer(game, opening = null, options = {}) {
         deathPausedKey = "";
         seek(targetT);
         playing = true;
-        elPlay.textContent = "❚❚";
+        setPlayButton(true);
         frozenFrame = "";
       }
     };
@@ -4433,17 +4885,43 @@ export function runViewer(game, opening = null, options = {}) {
       applyEyes();
       if (Number.isFinite(targetT)) seek(targetT);
       playing = true;
-      elPlay.textContent = "❚❚";
+      setPlayButton(true);
       frozenFrame = "";
     };
   }
-  $("rw3").onclick = () => seek(T - 3);
+  $("rw3").onclick = () => {
+    if (!R) return;
+    playing = false;
+    setPlayButton(false);
+    seek(T - 3);
+    setPauseReason(`Paused at ${clockPrecise(T)} · Space to play`);
+  };
   $("step-back").onclick = () => stepBy(-0.1);
   $("step-fwd").onclick = () => stepBy(0.1);
   $("speed").onchange = (e) => { speed = Number(e.target.value); };
-  elSeek.oninput = (e) => seek(Number(e.target.value));
+  elSeek.addEventListener("pointerdown", () => { scrubbing = true; }, { signal: lifecycle.signal });
+  addEventListener("pointerup", () => {
+    if (scrubbing) {
+      scrubbing = false;
+      if (elSeekTip) elSeekTip.hidden = true;
+    }
+  }, { signal: lifecycle.signal });
+  elSeek.oninput = (e) => {
+    if (!R) return;
+    if (playing) {
+      playing = false;
+      setPlayButton(false);
+    }
+    seek(Number(e.target.value));
+    setPauseReason(`Paused at ${clockPrecise(T)} · Space to play`);
+  };
   $("round").onchange = (e) => {
     const n = Number(e.target.value);
+    if (studying && study) {
+      study.openRound(n);
+      e.target.blur();
+      return;
+    }
     if (game.source) {
       const row = R.rounds.find(r => r.n === n);
       chooseRound({ id: row.id || matchId, round: n, map: R.map });
@@ -4459,7 +4937,7 @@ export function runViewer(game, opening = null, options = {}) {
   };
   addEventListener("keydown", (e) => {
     if (guided || studying) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA" || (e.target.tagName === "INPUT" && e.target.type !== "range")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
     if ($("round-picker").open) return;
     if (!reference) {
       const k = e.key.toLowerCase();
@@ -4467,7 +4945,7 @@ export function runViewer(game, opening = null, options = {}) {
       if (k === "t" && flashLab?.isOpen) { e.preventDefault(); flashLab.runLabSimulate(); return; }
     }
     if (!R) return;
-    if ((game.source || observerHud.hasRoster) && !$("naming").checked && /^[0-9]$/.test(e.key)) {
+    if ((game.source || observerHud.hasRoster) && /^[0-9]$/.test(e.key)) {
       e.preventDefault();
       observerHud.selectSlot(e.key);
       return;
@@ -4476,7 +4954,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (e.key === "." || e.code === "Period") { e.preventDefault(); stepBy(0.1); return; }
     if (!reference) {
       const k = e.key.toLowerCase();
-      if (k === "o" && csgoReplay && (moment || follow || lastFollow) && !$("naming").checked) {
+      if (k === "o" && csgoReplay && (moment || follow || lastFollow)) {
         e.preventDefault();
         if (!e.repeat) elRoundEyes.click();
         return;
@@ -4487,17 +4965,37 @@ export function runViewer(game, opening = null, options = {}) {
       if (k === "p") { e.preventDefault(); elBtnPip?.click(); return; }
       if (k === "q") { e.preventDefault(); setQuizMode(!quizOn); return; }
       if (k === "r" && quizOn && !quizRevealed) { e.preventDefault(); revealQuiz(); return; }
-      if (k === "a") { e.preventDefault(); replayAudio.toggle(); return; }
+      if (k === "a") { e.preventDefault(); replayAudio.toggle(); syncBarAudio(); return; }
+      if (k === "l" && !moment && elBarLoop) { e.preventDefault(); elBarLoop.click(); return; }
+      if (k === "n" && matchId && !game.source) {
+        e.preventDefault();
+        if (drawerOpen && drawerTab === "notes") closeDrawer();
+        else {
+          openDrawer("notes");
+          hostEl.querySelector("#note-text")?.focus();
+        }
+        return;
+      }
     }
-    if (e.key === "Escape" && flashInspectMode) {
-      e.preventDefault();
-      flashLab.clear3d();
-      flashInspectMode = false;
-      resetOrbitDefaults();
-      eyes = true;
-      applyEyes();
-      if (moment && !playing && !quizOn) showCoachCard();
-      return;
+    if (e.key === "Escape") {
+      if (flashInspectMode) {
+        e.preventDefault();
+        flashLab.clear3d();
+        flashInspectMode = false;
+        resetOrbitDefaults();
+        eyes = true;
+        applyEyes();
+        if (moment && !playing && !quizOn) showCoachCard();
+        return;
+      }
+      if (drawerOpen) { e.preventDefault(); closeDrawer(); return; }
+      if (hostEl.classList.contains("expanded")) {
+        e.preventDefault();
+        hostEl.classList.remove("expanded");
+        elBarExpand?.setAttribute("aria-pressed", "false");
+        resize();
+        return;
+      }
     }
     if (e.target.tagName === "BUTTON" && !e.target.closest(".player-card")) return;
     if (moment) {
@@ -4534,8 +5032,8 @@ export function runViewer(game, opening = null, options = {}) {
       return;
     }
     if (e.code === "Space") { e.preventDefault(); elPlay.click(); }
-    if (e.code === "ArrowLeft") seek(T - 5);
-    if (e.code === "ArrowRight") seek(T + 5);
+    if (e.code === "ArrowLeft") { e.preventDefault(); if (e.shiftKey) stepBy(-0.1); else jumpEvent(-1); }
+    if (e.code === "ArrowRight") { e.preventDefault(); if (e.shiftKey) stepBy(0.1); else jumpEvent(1); }
   }, { signal: lifecycle.signal });
 
   if (reference) {
@@ -4581,9 +5079,10 @@ export function runViewer(game, opening = null, options = {}) {
   animId = requestAnimationFrame(frame);
   const standaloneMap = !guided && !matchId && !game.hasTour?.(qs) ? qs.get("map") : null;
   if (standaloneMap) {
+    hostEl.classList.add("map-only");
     (async () => {
       opening?.advance(2, `Loading ${standaloneMap}`, "Streaming 3D map geometry");
-      $("title").textContent = `${standaloneMap} · 3D Flash Lab`;
+      $("title").textContent = game.source ? `${standaloneMap} · 3D Map` : `${standaloneMap} · 3D Flash Lab`;
       $("round").hidden = true;
       $("study-link").hidden = true;
       await map.load({ map: standaloneMap, tracks: {} });
@@ -4593,17 +5092,20 @@ export function runViewer(game, opening = null, options = {}) {
       controls.target.copy(center);
       camera.position.set(center.x + 18, center.y + 18, center.z + 18);
       controls.update();
-      if (flashLab) {
+      if (flashLab && !game.source) {
         flashLab.setRound(
           { map: standaloneMap, round: -1, players: {}, tracks: {}, flashes: [] },
           { autoThrowId: qs.get("throw") || null },
         );
-        flashLab.toggle(true, "lab");
+        openDrawer("flash");
+      } else {
+        syncDrawerUI();
       }
       $("msg").textContent = "";
       opening?.finish();
     })().catch((err) => { if (!disposed) showError(err); });
   } else if (!guided && !matchId && !game.hasTour?.(qs)) {
+    hostEl.classList.add("map-only");
     $("msg").innerHTML = `Open a round from Tape or choose a 3D map.`;
     opening?.finish();
   } else start().then(() => {
@@ -4614,12 +5116,16 @@ export function runViewer(game, opening = null, options = {}) {
     frozenFrame = "";
   }).catch((err) => { if (!disposed) showError(err); });
 
-  return function dispose() {
+  function dispose() {
     if (disposed) return;
     disposed = true;
+    loadSeq++;
     lifecycle.abort();
+    stageResizeObserver.disconnect();
     if (animId) cancelAnimationFrame(animId);
     if (reelHoldTimer) clearTimeout(reelHoldTimer);
+    try { studyInstance?.deactivate?.(); } catch {}
+    try { flashLab?.dispose?.(); } catch {}
     try { worldGlowTex.dispose(); } catch {}
     try { controls.dispose(); } catch {}
     try { replayAudio?.dispose?.(); } catch {}
@@ -4629,6 +5135,39 @@ export function runViewer(game, opening = null, options = {}) {
       renderer.domElement.remove();
     } catch {}
     hostEl.querySelector("#fs-shell")?.remove();
-    hostEl.classList.remove("study", "moments", "guided", "gotv", "embed", "embed-roster", "reference", "naming", "focus-clean", "coach-open");
+    hostEl.classList.remove("study", "moments", "guided", "gotv", "embed", "embed-roster", "reference", "focus-clean", "coach-open", "map-only", "quiz-hidden", "drawer-open", "expanded");
+  }
+  dispose.dispose = dispose;
+  dispose.setViewerMode = setViewerMode;
+  dispose.getShareState = () => {
+    if (study && studying) return study.getShareState();
+    return {
+      round: R?.round ?? 0,
+      t: Number(T.toFixed(2)),
+      mode: flashLab?.isOpen && flashLab?.tab === "lab" ? "lab" : "round",
+    };
   };
+  dispose.seek = seek;
+  dispose.jumpTo = async (roundNum, tSec) => {
+    if (disposed) return;
+    const targetRound = Number(roundNum);
+    const targetT = Number(tSec);
+    if (R && Number.isInteger(targetRound) && targetRound !== R.round) {
+      await loadRound(targetRound);
+      if (disposed) return;
+    }
+    if (R && Number.isFinite(targetT)) {
+      playing = false;
+      setPlayButton(false);
+      seek(targetT);
+      setPauseReason(`Jumped to ${clockPrecise(T)} · Space to play`);
+    }
+  };
+  dispose.play = (on) => {
+    if (!R) return;
+    playing = !!on;
+    setPlayButton(playing);
+    frozenFrame = "";
+  };
+  return dispose;
 }
