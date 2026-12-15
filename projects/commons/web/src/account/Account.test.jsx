@@ -282,7 +282,7 @@ it('starts Spotify OAuth from #spotify and navigates to the authorize URL', asyn
   expect(row).toHaveAttribute('id', 'spotify');
   fireEvent.click(within(row).getByRole('button', { name: 'Connect' }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('https://accounts.spotify.com/authorize?state=abc'));
-  expect(mocked.request).toHaveBeenCalledWith('/linked-accounts/spotify', { method: 'POST', body: {} });
+  expect(mocked.request).toHaveBeenCalledWith('/linked-accounts/spotify', { method: 'POST', body: {}, credentials: 'include' });
 });
 
 it('shows Spotify connected status and disconnects after confirmation', async () => {

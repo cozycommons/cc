@@ -482,7 +482,7 @@ def connect_spotify(request: Request, body: Optional[SpotifyStart] = None, user=
 
     connect_rate_check('spotify-user:' + str(user.id))
     label = (body.label if body and body.label else '').strip()
-    return {'authorize_url': start_oauth(request, str(user.id), label=label, return_to='account')}
+    return start_oauth(request, str(user.id), label=label)
 
 
 @router.delete('/linked-accounts/spotify', status_code=204)

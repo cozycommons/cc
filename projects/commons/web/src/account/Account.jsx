@@ -397,7 +397,7 @@ function SpotifyAccount({ account, openOnLoad, oauthStatus, onDisconnected, navi
   const connect = async () => {
     setBusy('connect'); setError('');
     try {
-      const result = await accountRequest('/linked-accounts/spotify', { method: 'POST', body: {} });
+      const result = await accountRequest('/linked-accounts/spotify', { method: 'POST', body: {}, credentials: 'include' });
       if (!result?.authorize_url || !isSafeSpotifyAuthorizeUrl(result.authorize_url)) {
         throw new Error('Spotify sign-in URL was invalid.');
       }

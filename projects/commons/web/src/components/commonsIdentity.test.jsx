@@ -14,7 +14,7 @@ vi.mock('../supabase.js', () => ({
 }));
 vi.mock('../api.js', () => ({ getUrl: () => 'https://api.test' }));
 
-import { refreshCommonsIdentity, resetCommonsIdentityForTests, useCommonsIdentity } from './commonsIdentity.js';
+import { accountRequest, refreshCommonsIdentity, resetCommonsIdentityForTests, useCommonsIdentity } from './commonsIdentity.js';
 
 function Who() {
   const { status, profile } = useCommonsIdentity();
@@ -39,6 +39,18 @@ it('shows the Google identity at once, then the Commons profile from /account', 
     headers: expect.objectContaining({ Authorization: 'Bearer token-sam' }) })));
   await act(async () => answer({ ok: true, status: 200, json: async () => ({ user_id: 'u1', display_name: 'Dice Sam', avatar_url: 'https://cdn.test/d.webp' }) }));
   expect(await screen.findByText('signed-in:Dice Sam:https://cdn.test/d.webp')).toBeInTheDocument();
+});
+
+it('includes credentials on the Spotify start request so the API can set its callback cookie', async () => {
+  supabase.session = { user: sam, access_token: 'token-sam' };
+  const fetch = vi.fn().mockResolvedValue({ ok: true, status: 204 });
+  vi.stubGlobal('fetch', fetch);
+  render(<Who />);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  await accountRequest('/linked-accounts/spotify', { method: 'POST', credentials: 'include' });
+  expect(fetch).toHaveBeenLastCalledWith('https://api.test/account/linked-accounts/spotify', expect.objectContaining({
+    method: 'POST', credentials: 'include', headers: expect.objectContaining({ Authorization: 'Bearer token-sam' }),
+  }));
 });
 
 it('keeps the Google identity when /account fails, and refreshes after an edit', async () => {
