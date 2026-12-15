@@ -76,9 +76,13 @@ _PUBLIC_SHARED_MATCH_FIELDS = (
 
 
 def _sanitize_match_row(row: dict[str, Any], *, include_owner: bool = True) -> dict[str, Any]:
+    out = dict(row) if include_owner else {k: row[k] for k in _PUBLIC_SHARED_MATCH_FIELDS if k in row}
+    key = str(row.get("replay_object_key") or "")
+    out.pop("replay_object_key", None)
+    if upload := re.search(r"/([0-9a-f]{32})\.json\.gz$", key):
+        out["public_id"] = f"{row['match_id']}~{upload[1]}"
     if not include_owner:
-        return {k: row.get(k) for k in _PUBLIC_SHARED_MATCH_FIELDS if k in row}
-    out = dict(row)
+        return out
     stats = dict(out.get("stats_json") or {})
     has_share = bool(stats.pop("share_secret", None))
     share_created_at = stats.pop("share_created_at", None)
@@ -95,6 +99,7 @@ from .constants import (
     validate_game_id,
     validate_map_id,
     validate_match_id,
+    validate_upload_id,
 )
 
 
@@ -204,7 +209,7 @@ class CoachStore:
             self.supabase.table("coach_matches")
             .select(
                 "match_id,game_id,map_id,mode,played_at,agent,stats_json,has_replay,"
-                "replay_sha256,replay_bytes,replay_pinned,replay_uploaded_at,analysis_status,study_summary_json,updated_at"
+                "replay_object_key,replay_sha256,replay_bytes,replay_pinned,replay_uploaded_at,analysis_status,study_summary_json,updated_at"
             )
             .eq("user_id", user_id)
             .eq("game_id", game_id)
@@ -457,7 +462,7 @@ class CoachStore:
             self.supabase.table("coach_matches")
             .select(
                 "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
-                "replay_sha256,analysis_status,study_summary_json,updated_at"
+                "replay_object_key,replay_sha256,analysis_status,study_summary_json,updated_at"
             )
             .eq("game_id", game_id)
             .eq("has_replay", True)
@@ -534,27 +539,16 @@ class CoachStore:
         matched_profile: dict[str, Any] | None = None
         if clean_query:
             target = clean_query.lower()
-            slug_target = target.lstrip("@").strip()
             matched_uids = set()
-            # 1. Exact unique username match always wins with zero ambiguity.
-            if slug_target:
-                for uid, person in person_by_uid.items():
-                    if person["username"] and person["username"] == slug_target:
-                        matched_uids.add(uid)
+            for uid, person in person_by_uid.items():
+                if target.startswith("@"):
+                    matches = bool(person["username"]) and person["username"] == target[1:]
+                else:
+                    matches = any(account["handle"].lower() == target for account in person["accounts"])
+                if matches:
+                    matched_uids.add(uid)
+                    if matched_profile is None:
                         matched_profile = person
-                        break
-            # 2. Backwards-compatible fallback by display name or linked game handle.
-            if not matched_uids:
-                for uid, person in person_by_uid.items():
-                    names_to_match = [person["display_name"].lower()]
-                    if person["handle"]:
-                        names_to_match.append(person["handle"].lower())
-                    for acc in person["accounts"]:
-                        names_to_match.append(acc["handle"].lower())
-                    if target in names_to_match or slug_target in names_to_match:
-                        matched_uids.add(uid)
-                        if matched_profile is None:
-                            matched_profile = person
             if not matched_uids:
                 return [], None, people
 
@@ -573,7 +567,7 @@ class CoachStore:
                     sanitized["player_username"] = person["username"]
                 if person.get("avatar_url"):
                     sanitized["player_avatar_url"] = person["avatar_url"]
-                sanitized["player_handle"] = focus_name or person["handle"] or person["display_name"]
+                sanitized["player_handle"] = person["handle"]
             elif focus_name:
                 sanitized["player_handle"] = focus_name
             out.append(sanitized)
@@ -590,23 +584,21 @@ class CoachStore:
     ) -> tuple[str, dict[str, Any]] | None:
         """Resolve any playable match directly by match_id for open-book viewing."""
         game_id = validate_game_id(game_id)
-        match_id = validate_match_id(match_id)
-        rows = (
+        raw_id, separator, upload_id = match_id.partition("~")
+        match_id = validate_match_id(raw_id)
+        query = (
             self.supabase.table("coach_matches")
             .select(
                 "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
-                "replay_sha256,analysis_status,study_summary_json,updated_at"
+                "replay_object_key,replay_sha256,analysis_status,study_summary_json,updated_at"
             )
             .eq("game_id", game_id)
             .eq("match_id", match_id)
-            .eq("has_replay", True)
-            .order("updated_at", desc=True)
-            .limit(1)
-            .execute()
-            .data
-            or []
         )
-        if not rows:
+        if separator:
+            query = query.like("replay_object_key", f"%/{validate_upload_id(upload_id)}.json.gz")
+        rows = query.limit(2).execute().data or []
+        if len(rows) != 1 or not rows[0].get("has_replay"):
             return None
         row = rows[0]
         owner_uid = str(row["user_id"])

@@ -613,7 +613,9 @@ def get_public_match_replay(
         raise HTTPException(404, "Replay not found")
     owner_uid, match = resolved
     try:
-        raw_gz = _replays(request).download_replay(owner_uid, norm_game, str(match["match_id"]))
+        raw_gz = _replays(request).download_replay(
+            owner_uid, norm_game, str(match["match_id"]), public_id=match.get("public_id")
+        )
     except (ValueError, LookupError):
         raise HTTPException(404, "Replay not available") from None
     return Response(

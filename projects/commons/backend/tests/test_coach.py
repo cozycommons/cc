@@ -80,6 +80,11 @@ class FakeQuery:
         self.filters.append(("eq", col, val))
         return self
 
+    def like(self, col: str, pattern: str):
+        assert pattern.startswith("%/")
+        self.filters.append(("suffix", col, pattern[1:]))
+        return self
+
     def in_(self, col: str, values):
         self.filters.append(("in", col, list(values)))
         return self
@@ -118,6 +123,8 @@ class FakeQuery:
             if op == "eq" and row.get(k) != v:
                 return False
             if op == "in" and row.get(k) not in v:
+                return False
+            if op == "suffix" and not str(row.get(k)).endswith(str(v)):
                 return False
             if op == "gte":
                 rv = row.get(k)
@@ -588,8 +595,7 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     assert pub_m1["player_handle"] == "Matt#NA1"
     assert "user_id" not in pub_m1 and "replay_object_key" not in pub_m1
 
-    # Player-scoped public profile lookup matches BOTH Cozy Commons display_name AND any alt account handle
-    for query_val in ("matt", "matt%23na1", "smurf%23alt"):
+    for query_val in ( "matt%23na1", "smurf%23alt"):
         r_prof_boot = anon.get(f"/coach/public/bootstrap?game_id=valorant&player={query_val}")
         assert r_prof_boot.status_code == 200
         assert str(user.id) not in r_prof_boot.text
@@ -706,3 +712,45 @@ def test_replay_work_shares_slots_across_http_and_mcp() -> None:
     with slot:
         assert client.post("/coach/matches/m1/analyze").status_code == 404
         assert client.post(f"/coach/uploads/{upload_id}/finalize", json={}).status_code == 404
+
+
+def test_public_replays_and_player_names_do_not_cross_owners() -> None:
+    db = FakeSupabase()
+    app = FastAPI()
+    app.state.coach_supabase = db
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app)
+    first, second = str(uuid4()), str(uuid4())
+    db.tables["commons_profiles"] = [
+        {"user_id": first, "display_name": "First", "username": "first"},
+        {"user_id": second, "display_name": "Second", "username": "ace"},
+    ]
+    store = routes.CoachStore(db)
+    store.upsert_profile(first, "valorant", handle="Ace")
+    replays_store = replays.CoachReplayStore(db)
+
+    def upload(owner: str, label: str) -> str:
+        raw = gzip.compress(json.dumps({"map": "Bind", "label": label}).encode())
+        begun = replays_store.begin_upload(
+            owner, "valorant", "m1", expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)
+        )
+        upload_id = begun["upload_id"]
+        db.objects[f"uploads/{owner}/{upload_id}.json.gz"] = raw
+        replays_store.finalize_upload(owner, upload_id)
+        return store.list_matches(owner)[0]["public_id"]
+
+    original = upload(first, "one")
+    assert client.get("/coach/public/matches/m1/replay").json()["label"] == "one"
+    other = upload(second, "two")
+    assert original != other
+    assert client.get("/coach/public/matches/m1/replay").status_code == 404
+    for player, label, public_id in (("Ace", "one", original), ("@ace", "two", other)):
+        result = client.get("/coach/public/bootstrap", params={"player": player}).json()
+        assert [m["public_id"] for m in result["matches"]] == [public_id]
+        path = f"/coach/public/matches/{public_id}"
+        assert client.get(path).json()["match"]["public_id"] == public_id
+        assert client.get(f"{path}/replay").json()["label"] == label
+    for missing in ("first", "@second", "Second"):
+        assert not client.get("/coach/public/bootstrap", params={"player": missing}).json()["matches"]
+    upload(first, "replacement")
+    assert client.get(f"/coach/public/matches/{original}/replay").status_code == 404

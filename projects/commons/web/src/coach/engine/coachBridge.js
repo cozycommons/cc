@@ -296,7 +296,7 @@ async function fetchReplayCached(token, matchId, gameId, shareToken = null) {
   }
 
   let doc;
-  if (token) {
+  if (token && !matchId.includes('~')) {
     try {
       doc = await getCoachMatchReplay(token, matchId, gameId);
     } catch {
@@ -339,7 +339,7 @@ async function getReplayAndMatch(matchId) {
       ? (bridgeState.sharedMatch
           ? Promise.resolve(bridgeState.sharedMatch)
           : getSharedCoachMatch(shareToken).then((d) => d?.match || null))
-      : token
+      : token && !matchId.includes('~')
         ? getCoachMatch(token, matchId, gameId).catch(() =>
             getPublicCoachMatch(matchId, gameId).then((d) => d?.match || null),
           )

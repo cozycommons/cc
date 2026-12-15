@@ -150,7 +150,7 @@ function CoachWorkspace({ token, userId }) {
   const gameId = (searchParams.get('game') || 'valorant').toLowerCase();
   const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
   const pathHandleMatch = location.pathname.match(/^\/(?:tape|coach)\/@([a-zA-Z0-9_-]{2,30})\/?$/);
-  const playerParam = (pathHandleMatch ? pathHandleMatch[1] : searchParams.get('player') || '').trim();
+  const playerParam = (pathHandleMatch ? `@${pathHandleMatch[1]}` : searchParams.get('player') || '').trim();
   const isOwnerView = isSignedIn && !playerParam;
   const rawTab = (searchParams.get('tab') || 'matches').toLowerCase();
   const allowedTabs = isSourceGame ? ['matches'] : isOwnerView ? TAB_ORDER : ['matches', 'maps'];
@@ -377,7 +377,7 @@ function CoachWorkspace({ token, userId }) {
       return undefined;
     }
     if (!maps.length) return undefined;
-    const matched = matches.find((m) => m.match_id === studyParam);
+    const matched = matches.find((m) => (m.public_id || m.match_id) === studyParam);
     if (matched) {
       const mapMeta = maps.find((item) => item.map_id === (matched.map_id || '').toLowerCase());
       if (mapMeta) {
@@ -410,7 +410,7 @@ function CoachWorkspace({ token, userId }) {
         if (!active || !res?.match || !res?.map) return;
         setViewerTarget({
           mapMeta: res.map,
-          matchId: res.match.match_id,
+          matchId: res.match.public_id || res.match.match_id,
           initialClip: null,
           initialMode: modeParam === 'round' || modeParam === 'lab' ? modeParam : 'study',
           initialRound,
@@ -439,7 +439,7 @@ function CoachWorkspace({ token, userId }) {
           setPublicProfile(pub.player_profile || (playerParam ? { display_name: playerParam, handle: playerParam, accounts: [] } : null));
           setPublicPeople(Array.isArray(pub.people) ? pub.people : []);
           setMaps(pub.maps || []);
-          setMatches(pub.matches || []);
+          setMatches((pub.matches || []).map((m) => ({ ...m, match_id: m.public_id || m.match_id })));
           setCues([]);
           setBootstrapFresh(true);
           return;
@@ -824,9 +824,13 @@ function CoachWorkspace({ token, userId }) {
     return false;
   }
 
+  function publicMatchId(matchId) {
+    return matches.find((m) => m.match_id === matchId)?.public_id || matchId;
+  }
+
   async function buildAndCopyShareLink(matchId, { mode = 'study', round = null, t = null, label = '' } = {}) {
     const params = new URLSearchParams();
-    params.set('study', matchId);
+    params.set('study', publicMatchId(matchId));
     if (mode === 'study' || mode === 'round') params.set('mode', mode);
     if (round != null && Number.isFinite(Number(round))) params.set('round', String(Math.max(0, Number(round))));
     if (t != null && Number.isFinite(Number(t))) params.set('t', String(Number(Number(t).toFixed(2))));
@@ -858,7 +862,7 @@ function CoachWorkspace({ token, userId }) {
       .trim()
       .replace(/^@+/, '');
     const personKey = String(
-      playerParam || profile?.display_name || publicProfile?.display_name || profile?.handle || '',
+      playerParam || profile?.handle || publicProfile?.handle || '',
     ).trim();
     const params = new URLSearchParams();
     if (!usernameSlug && personKey) params.set('player', personKey);
@@ -907,7 +911,7 @@ function CoachWorkspace({ token, userId }) {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        next.set('study', matchId || mapMeta.map_id);
+        next.set('study', publicMatchId(matchId) || mapMeta.map_id);
         next.set('mode', initialMode);
         next.delete('round');
         next.delete('t');
@@ -1144,6 +1148,7 @@ function CoachWorkspace({ token, userId }) {
               type="button"
               className="coach-btn coach-btn-sm"
               title="Copy your public Tape profile link to share all your matches & 3D replays"
+              disabled={!profile?.username && !profile?.handle}
               onClick={handleShareProfile}
             >
               <Share2 size={13} />
@@ -1217,13 +1222,14 @@ function CoachWorkspace({ token, userId }) {
             <div className="coach-people-list">
               {publicPeople.map((person) => {
                 const target = person.display_name || person.handle;
+                const PersonLink = person.username || person.handle ? Link : 'span';
                 const href = person.username
                   ? `/tape/@${encodeURIComponent(person.username)}`
-                  : `/tape?player=${encodeURIComponent(target)}`;
+                  : person.handle ? `/tape?player=${encodeURIComponent(person.handle)}` : undefined;
                 const acctCount = Array.isArray(person.accounts) ? person.accounts.length : 0;
                 return (
-                  <Link
-                    key={person.username || target}
+                  <PersonLink
+                    key={person.username || person.handle || target}
                     to={href}
                     className="coach-person-pill"
                   >
@@ -1242,7 +1248,7 @@ function CoachWorkspace({ token, userId }) {
                       </small>
                     </span>
                     <span className="coach-tab-badge">{person.matches_count}</span>
-                  </Link>
+                  </PersonLink>
                 );
               })}
             </div>
@@ -1641,12 +1647,12 @@ function CoachWorkspace({ token, userId }) {
                           <div className="coach-match-head">
                             <span className="coach-match-title">{formatMapTitle(m.map_id)}</span>
                             <span className="coach-map-pill">{m.agent || 'Agent'}</span>
-                            {!isOwnerView && !playerParam && (m.player_name || m.player_handle) && (
+                            {!isOwnerView && !playerParam && (m.player_username || m.player_handle) && (
                               <Link
                                 to={
                                   m.player_username
                                     ? `/tape/@${encodeURIComponent(m.player_username)}`
-                                    : `/tape?player=${encodeURIComponent(m.player_name || m.player_handle)}`
+                                    : `/tape?player=${encodeURIComponent(m.player_handle)}`
                                 }
                                 className="coach-muted"
                                 style={{ textDecoration: 'underline' }}

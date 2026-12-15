@@ -565,7 +565,9 @@ class CoachReplayStore:
         )
         return {"game_id": game_id, "match_id": match_id, "replay_pinned": bool(pinned)}
 
-    def download_replay(self, user_id: str, game_id: str, match_id: str) -> bytes:
+    def download_replay(
+        self, user_id: str, game_id: str, match_id: str, *, public_id: str | None = None
+    ) -> bytes:
         game_id = validate_game_id(game_id)
         match_id = validate_match_id(match_id)
         rows = (
@@ -581,4 +583,7 @@ class CoachReplayStore:
         )
         if not rows or not rows[0].get("has_replay") or not rows[0].get("replay_object_key"):
             raise LookupError(f"Replay for {match_id} is not stored (expired or never uploaded)")
-        return bytes(self._bucket().download(str(rows[0]["replay_object_key"])))
+        key = str(rows[0]["replay_object_key"])
+        if public_id and not key.endswith(f"/{public_id.partition('~')[2]}.json.gz"):
+            raise LookupError("Replay upload has changed")
+        return bytes(self._bucket().download(key))

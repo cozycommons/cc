@@ -15,6 +15,8 @@ vi.mock('@cozy/design-system/dice/App.jsx', () => ({
   default: () => <div>Dice design system</div>,
 }));
 
+vi.mock('./coach/CoachApp.jsx', () => ({ default: () => <div>Tape application</div> }));
+
 vi.mock('./admin/Admin.jsx', () => ({ default: () => <div>Admin analytics</div> }));
 
 vi.mock('./crowdset/Crowdset.jsx', () => ({ default: () => <div>Crowdset application</div> }));
@@ -86,6 +88,13 @@ describe('top-level routes', () => {
     render(<App />);
     expect(await screen.findByText('Sous vide planner')).toBeInTheDocument();
     expect(window.location.pathname + window.location.hash).toBe('/chefs/sousvide#cooking');
+  });
+
+  it('preserves Tape profile and replay parameters in compact links', async () => {
+    window.history.replaceState({}, '', '/tape@matt?study=match');
+    render(<App />);
+    expect(await screen.findByText('Tape application')).toBeInTheDocument();
+    expect(window.location.pathname + window.location.search).toBe('/tape/@matt?study=match');
   });
 
   it('returns retired scene links to the project picker', async () => {

@@ -98,6 +98,7 @@ describe('CoachApp', () => {
     expect(await screen.findByText('Open Book Film Room')).toBeInTheDocument();
     expect(await screen.findByText(/bubbal#ooloo \+1/)).toBeInTheDocument();
     expect(screen.getAllByText('Matt').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('link', { name: 'Matt' })).toHaveAttribute('href', '/tape?player=bubbal%23ooloo');
     expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Full Replay/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Pin' })).not.toBeInTheDocument();
@@ -287,7 +288,7 @@ describe('CoachApp', () => {
             game_id: 'valorant',
             profile: { handle: 'bubbal#ooloo', game_id: 'valorant' },
             maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', files: [], asset_root: '/coach/assets/v/a/valorant/bind' }],
-            matches: [{ match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', has_replay: true, analysis_status: 'ready', study_summary_json: {} }],
+            matches: [{ match_id: 'm-1', public_id: 'm-1~upload', map_id: 'bind', agent: 'KAY/O', has_replay: true, analysis_status: 'ready', study_summary_json: {} }],
             cues: { active_cues_json: [] },
           }),
         });
@@ -311,7 +312,7 @@ describe('CoachApp', () => {
     const [, , viewerOpts] = mockRunViewer.mock.calls[0];
     expect(viewerOpts.query).toContain('replay=m-1');
     expect(viewerOpts.query).toContain('view=study');
-    expect(window.location.search).toContain('study=m-1');
+    expect(new URLSearchParams(window.location.search).get('study')).toBe('m-1~upload');
     // Touch/modal escape hatch inside #opening dialog
     expect(screen.getByRole('button', { name: /Back to Tape/i })).toBeInTheDocument();
 
@@ -620,7 +621,7 @@ describe('CoachApp', () => {
 
     expect(await screen.findByText('Matt Ho')).toBeInTheDocument();
     expect(screen.getByText('@matt')).toBeInTheDocument();
-    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('player=matt'))).toBe(true);
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('player=%40matt'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Copy Profile Link/i }));
     const urlInput = await screen.findByLabelText(/Direct replay URL/i);
