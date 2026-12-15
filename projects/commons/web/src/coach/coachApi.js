@@ -185,10 +185,26 @@ async function sha256Hex(buffer) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function maybeGzipJsonUpload(file, rawBuffer) {
+  const bytes = new Uint8Array(rawBuffer);
+  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (isGzip || !/\.json$/i.test(file?.name || '')) return rawBuffer;
+  if (typeof CompressionStream !== 'function') {
+    throw new Error('This browser cannot compress plain .json files automatically; please upload a .json.gz replay.');
+  }
+  const compressedStream = new Blob([rawBuffer]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Response(compressedStream).arrayBuffer();
+}
+
 export async function uploadParsedReplayFile(token, file, { gameId = 'valorant', matchId } = {}) {
-  const raw = await file.arrayBuffer();
+  const raw = await maybeGzipJsonUpload(file, await file.arrayBuffer());
   const sha = await sha256Hex(raw);
-  const resolvedId = (matchId || file.name.replace(/\.json\.gz$/i, '').replace(/\.[^.]+$/, '')).trim();
+  const baseName = (matchId || file.name.replace(/\.json\.gz$/i, '').replace(/\.[^.]+$/, '')).trim();
+  const resolvedId =
+    baseName
+      .replace(/[^A-Za-z0-9._:-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 128) || `replay-${Date.now()}`;
   const began = await beginReplayUpload(token, {
     gameId,
     matchId: resolvedId,

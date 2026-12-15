@@ -473,8 +473,28 @@ class CoachStore:
         with ThreadPoolExecutor(max_workers=2) as pool:
             f_fut = pool.submit(_get_fights)
             g_fut = pool.submit(_get_grades)
-            fights = f_fut.result()
-            grades = g_fut.result()
+            fights = [
+                {
+                    "fight_id": f.get("fight_id"),
+                    "round_num": f.get("round_num"),
+                    "t_ms": f.get("t_ms"),
+                    "category": f.get("category"),
+                    "metrics_json": f.get("metrics_json") or {},
+                    "reel_tags": f.get("reel_tags") or [],
+                }
+                for f in f_fut.result()
+            ]
+            grades = [
+                {
+                    "grade_id": g.get("grade_id"),
+                    "round_num": g.get("round_num"),
+                    "ability": g.get("ability"),
+                    "grade": g.get("grade"),
+                    "better_throw_json": g.get("better_throw_json") or {},
+                    "lesson_steps_json": g.get("lesson_steps_json") or [],
+                }
+                for g in g_fut.result()
+            ]
 
         return {**sanitized, "fights": fights, "utility_grades": grades}
 

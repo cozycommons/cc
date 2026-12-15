@@ -245,3 +245,106 @@ def test_asset_store_preserves_verified_cache_across_restarts(tmp_path):
     assert verified_dir.is_dir()
     assert not stale_tmp.exists()
     assert ("valorant", "bind", sha) in store._lru
+
+
+def test_cs2_cloud_upload_analyze_public_and_shared_roundtrip(tmp_path):
+    db = FakeSupabase()
+    app = FastAPI()
+    app.state.coach_supabase = db
+    app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "maps")
+    app.include_router(routes.router, prefix="/coach")
+
+    owner = SimpleNamespace(id=str(uuid4()), email="matt@cozy.test", email_confirmed_at="2026-01-01T00:00:00Z")
+    app.dependency_overrides[current_user] = lambda: owner
+    client = TestClient(app)
+
+    client.put("/coach/profile", json={"game_id": "cs2", "handle": "Matt"})
+
+    cs2_doc = {
+        "id": "de_mirage-r12",
+        "game": "cs2",
+        "map": "de_mirage",
+        "round": 11,
+        "title": "Mirage round 12",
+        "start": 0.0,
+        "end": 62.5,
+        "players": {
+            "76561198000000001": {"name": "Matt", "team": "CT"},
+            "76561198000000002": {"name": "Jason", "team": "CT"},
+            "76561198000000003": {"name": "RivalA", "team": "T"},
+            "76561198000000004": {"name": "RivalB", "team": "T"},
+        },
+        "tracks": {
+            "76561198000000001": [[18.0, 10.0, 2.0, 0.0, 90.0, 0.0, 0]],
+            "76561198000000003": [[18.0, 22.0, 2.0, 0.0, 270.0, 0.0, 0]],
+            "76561198000000004": [[22.0, 24.0, 2.0, 0.0, 270.0, 0.0, 0]],
+        },
+        "kills": [
+            {"t": 18.0, "killer": "76561198000000001", "victim": "76561198000000003", "weapon": "ak47", "headshot": True},
+            {"t": 22.0, "killer": "76561198000000004", "victim": "76561198000000001", "weapon": "awp", "headshot": False},
+            {"t": 24.0, "killer": "76561198000000002", "victim": "76561198000000004", "weapon": "m4a1", "headshot": False},
+        ],
+        "grenades": [
+            {"t": 15.0, "kind": "flash", "thrower": "76561198000000001", "at": [14.0, 2.0, 1.5]},
+            {"t": 12.0, "end": 30.0, "kind": "smoke", "thrower": "76561198000000002", "at": [16.0, 2.0, 0.0]},
+        ],
+    }
+
+    raw_gz = gzip.compress(json.dumps(cs2_doc).encode("utf-8"))
+    sha = hashlib.sha256(raw_gz).hexdigest()
+    began = client.post(
+        "/coach/uploads/begin",
+        json={"game_id": "cs2", "match_id": "de_mirage-r12", "expected_sha256": sha, "expected_bytes": len(raw_gz)},
+    )
+    assert began.status_code == 200, began.text
+    upload_id = began.json()["upload_id"]
+    db.objects[f"uploads/{owner.id}/{upload_id}.json.gz"] = raw_gz
+
+    fin = client.post(f"/coach/uploads/{upload_id}/finalize", json={})
+    assert fin.status_code == 200, fin.text
+    assert fin.json()["map_id"] == "de_mirage"
+
+    analyzed = client.post("/coach/matches/de_mirage-r12/analyze?game_id=cs2")
+    assert analyzed.status_code == 200, analyzed.text
+    body = analyzed.json()
+    assert body["analysis_status"] == "ready"
+    assert body["fights_count"] == 2
+    assert body["summary"]["kills"] == 1
+    assert body["summary"]["deaths"] == 1
+    assert body["summary"]["headshot_pct"] == 100.0
+    assert body["summary"]["flashes_thrown"] == 1
+
+    # Public Open Book bootstrap & replay download work without owner credentials
+    pub_boot = client.get("/coach/public/bootstrap?game_id=cs2")
+    assert pub_boot.status_code == 200, pub_boot.text
+    pub_matches = pub_boot.json()["matches"]
+    assert len(pub_matches) == 1
+    pub_id = pub_matches[0]["public_id"]
+    assert owner.id not in pub_boot.text
+
+    pub_detail = client.get(f"/coach/public/matches/{pub_id}?game_id=cs2")
+    assert pub_detail.status_code == 200, pub_detail.text
+    assert pub_detail.json()["match"]["map_id"] == "de_mirage"
+    assert pub_detail.json()["match"]["fights"][1]["category"] == "trade"
+
+    pub_replay = client.get(f"/coach/public/matches/{pub_id}/replay?game_id=cs2")
+    assert pub_replay.status_code == 200
+    assert json.loads(pub_replay.content)["map"] == "de_mirage"
+
+    # Collaborative notes & share link both work for CS2 cloud replays
+    note_res = client.post(
+        f"/coach/public/matches/{pub_id}/notes",
+        json={"game_id": "cs2", "round_num": 11, "t_sec": 18.0, "mode": "round", "tag": "good", "text": "Clean Mirage entry"},
+    )
+    assert note_res.status_code == 200, note_res.text
+
+    share_res = client.post("/coach/matches/de_mirage-r12/share", json={"game_id": "cs2"})
+    assert share_res.status_code == 200, share_res.text
+    share_token = share_res.json()["share_token"]
+    shared_meta = client.get(f"/coach/shared/{share_token}")
+    assert shared_meta.status_code == 200
+    assert shared_meta.json()["game_id"] == "cs2"
+    assert owner.id not in shared_meta.text
+    shared_replay = client.get(f"/coach/shared/{share_token}/replay")
+    assert shared_replay.status_code == 200
+    assert json.loads(shared_replay.content)["id"] == "de_mirage-r12"

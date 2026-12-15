@@ -263,6 +263,7 @@ export default function CoachViewer3D({
   initialLens = null,
   initialThrowId = null,
   gameId = 'valorant',
+  isCloudMatch = true,
   localNodeUrl = null,
   onBack,
   onShareClip = null,
@@ -533,13 +534,14 @@ export default function CoachViewer3D({
     let notesErr = '';
     let notesBusy = false;
 
+    const notesEnabled = Boolean(matchId) && (!isSourceGame || isCloudMatch);
     const renderNotes = () => {
       if (!notesPanel || notesCancelled) return;
       if (notesTab) {
-        notesTab.hidden = !matchId || isSourceGame;
+        notesTab.hidden = !notesEnabled;
         notesTab.textContent = notesState.length ? `Notes (${notesState.length})` : 'Notes';
       }
-      if (!matchId || isSourceGame) return;
+      if (!notesEnabled) return;
       const canPost = Boolean(tokenRef.current) && !shareToken;
       const live = controllerRef.current?.getShareState?.() || { round: startRound, t: 0, mode: viewerModeRef.current };
       const stampLabel = `R${(live.round ?? 0) + 1} · ${fmtNoteTime(live.t ?? 0)}`;
@@ -655,7 +657,7 @@ export default function CoachViewer3D({
       }
     };
 
-    if (matchId && !isSourceGame && notesPanel) {
+    if (notesEnabled && notesPanel) {
       renderNotes();
       listMatchNotes(matchId, { token: tokenRef.current, gameId, shareToken })
         .then((res) => {
@@ -673,7 +675,7 @@ export default function CoachViewer3D({
       controller?.();
       rootEl.innerHTML = '';
     };
-  }, [matchId, mapKey, gameId, localNodeUrl, initialThrowId, shareToken, retryNonce]);
+  }, [matchId, mapKey, gameId, isCloudMatch, localNodeUrl, initialThrowId, shareToken, retryNonce]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }

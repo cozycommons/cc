@@ -723,4 +723,75 @@ describe('CoachApp', () => {
     });
     expect(mockRunViewer).toHaveBeenCalledTimes(1);
   });
+
+  it('renders CS2 cloud replays with upload dropzone, opens 3D without a Local Node, and copies ?game=cs2 share links', async () => {
+    mockRunViewer.mockClear();
+    window.history.pushState({}, '', '/tape?game=cs2');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-cs2', user: { id: 'u-cs2' } } } });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap') && target.includes('game_id=cs2')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'cs2',
+            profile: { handle: 'Matt', username: 'matt', game_id: 'cs2', accounts: [{ handle: 'Matt', label: 'Main' }] },
+            maps: [],
+            matches: [
+              {
+                match_id: 'de_mirage-r12',
+                public_id: 'u1234567~de_mirage-r12',
+                map_id: 'de_mirage',
+                has_replay: true,
+                analysis_status: 'ready',
+                notes_count: 2,
+                study_summary_json: { kills: 3, deaths: 1, headshot_pct: 66.7, total_rounds: 1, fights_count: 4 },
+              },
+            ],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      if (target.includes('/coach/matches/de_mirage-r12/notes')) {
+        return Promise.resolve({ ok: true, json: async () => ({ notes: [] }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    expect(await screen.findByText('Mirage')).toBeInTheDocument();
+    expect(screen.getByText('CS2 Cloud Replays')).toBeInTheDocument();
+    expect(screen.getByText(/3 \/ 1 K\/D/)).toBeInTheDocument();
+    expect(screen.getByText(/2 notes/)).toBeInTheDocument();
+    expect(screen.getByText(/Drop or pick \.json \/ \.json\.gz replays/i)).toBeInTheDocument();
+
+    // Share link includes ?game=cs2 and public_id
+    fireEvent.click(screen.getByRole('button', { name: /Share replay/i }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const copiedUrl = writeText.mock.calls[0][0];
+    expect(copiedUrl).toContain('game=cs2');
+    expect(copiedUrl).toContain('study=u1234567%7Ede_mirage-r12');
+    expect(copiedUrl).toContain('mode=round');
+
+    // Opening Full Replay launches 3D viewer directly without any Local Node connected & enables Notes tab
+    fireEvent.click(screen.getByRole('button', { name: /Full Replay/i }));
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const notesTab = document.getElementById('drawer-tab-notes');
+    expect(notesTab).not.toBeNull();
+    expect(notesTab.hidden).toBe(false);
+  });
 });

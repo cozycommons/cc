@@ -229,7 +229,7 @@ function createMap(source, viewer) {
         }
         scene.add(gltf.scene);
         const aboutMap = $("about-map");
-        if (aboutMap) aboutMap.textContent = "The map shows static geometry from your local " + source.title + " Tape node.";
+        if (aboutMap) aboutMap.textContent = "Showing static 3D map geometry for " + source.title + ".";
       } else if (res.status === 404 && !reference) {
         const size = bounds.getSize(new THREE.Vector3());
         const floor = new THREE.GridHelper(Math.max(size.x, size.z, 20) + 16, 48);
@@ -237,7 +237,7 @@ function createMap(source, viewer) {
         floor.position.y = bounds.isEmpty() ? 0 : bounds.min.y - HALF_HEIGHT;
         scene.add(floor);
         const aboutMap = $("about-map");
-        if (aboutMap) aboutMap.textContent = "The grid shows the lowest floor reached by players in this round.";
+        if (aboutMap) aboutMap.textContent = "Showing 3D tactical grid floor (connect a Local Tape node or install a map package for full BSP geometry).";
       } else throw new Error("Map unavailable (" + res.status + ").");
       const msg = $("msg");
       if (msg) msg.textContent = "";
