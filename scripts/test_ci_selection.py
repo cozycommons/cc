@@ -391,6 +391,9 @@ class SelectionTests(unittest.TestCase):
     def test_migrations_jobs_and_scripts_select_their_owners(self):
         cases = {
             "projects/commons/backend/migrations/0081_dice_example.sql": ["dice", "trips"],
+            "projects/commons/backend/migrations/0108_dice_coach_core.sql": ["coach", "dice", "trips"],
+            "projects/commons/backend/migrations/0109_dice_commons_profile_username.sql": ["commons", "dice", "trips"],
+            "projects/commons/backend/migrations/0099_dice_chefs.sql": ["chefs", "dice", "trips"],
             "projects/commons/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION": ["dice", "trips"],
             "projects/commons/backend/commons/migrations/0013_commons_example.sql": ["commons"],
             "projects/commons/backend/trips/migrations/0003_trips_example.sql": ["trips"],
