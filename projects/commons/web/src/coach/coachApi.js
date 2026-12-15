@@ -216,6 +216,32 @@ export function simulateFlashThrow(token, payload) {
   });
 }
 
+export function checkFlashHold(token, payload) {
+  return coachFetch(token, '/coach/flash/hold', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function checkPublicFlashHold(payload) {
+  const response = await fetch(`${getUrl()}/coach/public/flash/hold`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJson(response);
+}
+
+export async function checkSharedFlashHold(shareToken, payload) {
+  const response = await fetch(`${getUrl()}/coach/shared/${encodeURIComponent(shareToken)}/flash/hold`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJson(response);
+}
+
 export function improveFlashThrow(token, payload) {
   return coachFetch(token, '/coach/flash/improve', {
     method: 'POST',

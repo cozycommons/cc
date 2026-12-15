@@ -156,7 +156,7 @@ export function createStudy(api) {
   $("teach").onclick=()=>teach();
   let useGame=qs.get("style")!=="analysis";
   function syncStyle(){
-    const enabled=mode==="opponent" && selectedOpponent() && duel.flash.kind?.startsWith("kayo_flash_drive_");
+    const enabled=mode==="opponent" && selectedOpponent() && /kayo_flash/i.test(String(duel.flash?.kind || ""));
     $("style").hidden=!enabled;
     // Hide local-only tucked-hold control (not backed in cloud mode).
     cover.hidden = true;
@@ -295,8 +295,7 @@ export function createStudy(api) {
     put("view", mode === "opponent" ? (selectedOpponent()?.agent || duel.enemy_agent) + "  /  POV" :
       mode === "movement" ? "Approach  /  3D" : mode === "utility" ? "Flash  /  Follow" :
       (r.players[me]?.agent || "Player") + "  /  POV");
-    // Hide local-only coverage button (not backed in cloud mode).
-    $("check").hidden = true;
+    $("check").hidden = !duel.flash?.pop;
     const canSim = Boolean(flash?.kind && String(flash.kind).toLowerCase().includes("kayo_flash"));
     $("alt").hidden = mode === "opponent" || mode === "watch" || (mode === "aim" && (Math.abs(duel.at.x)>=80 || Math.abs(duel.at.y)>=80)) || (mode === "utility" && !canSim);
     $("predict").hidden = mode!=="watch" || !duel.at;
@@ -306,8 +305,8 @@ export function createStudy(api) {
     $("adjust").hidden = !(mode === "utility" && alt);
     $("chart").hidden = !$("adjust").hidden;
     main.dataset.mode = mode;
-    // Keep local-only What-if / Teach / Coverage comparison bar hidden in cloud mode.
-    pair.sync(r, null, null);
+    cover.hidden = !(mode === "opponent" && enemy);
+    pair.sync(r, duel.flash, mode === "opponent" ? selectedOpponent() : null);
     syncStyle();
     lastNote = lastGraph = null;
     api.invalidate();
@@ -718,7 +717,7 @@ export function createStudy(api) {
     slow:t=>teaching.slow(t),
     get tracking(){return visual.tracking;},
     get practice(){return coverage.flight || teaching.trial;},
-    get gameFlash(){return (coverage.flash?.kind?.startsWith("kayo_flash_drive_") && coverage.flash) || teaching.flash || (useGame && !$("style").hidden ? duel.flash : null);},
+    get gameFlash(){return (/kayo_flash/i.test(String(coverage.flash?.kind || "")) && coverage.flash) || teaching.flash || (useGame && !$("style").hidden ? duel.flash : null);},
     get trialKind(){return $("kind").value;},
     get trialAudio(){return $("listen").value==="trial";},
     get trial(){return pair.trial;},
@@ -824,7 +823,7 @@ export function createStudy(api) {
         guide=true;
         if (mode==="utility" && !$("alt").hidden) $("alt").click();
       }
-      if (qs.get("whatif")==="1" && mode==="opponent" && selectedOpponent() && duel.flash.kind?.startsWith("kayo_flash_drive_")) {
+      if (qs.get("whatif")==="1" && mode==="opponent" && selectedOpponent() && /kayo_flash/i.test(String(duel.flash?.kind || ""))) {
         if (trial) {
           $("kind").value=trial[1];
           $("yaw").value=trial[2];
@@ -834,7 +833,7 @@ export function createStudy(api) {
       }
       syncStyle();
       const chapter=qs.get("lesson") || (guide && mode==="watch" && !review ? "3" : null);
-      if(trial && /^[1-4]$/.test(chapter) && duel.perspectives.length && duel.flash?.kind?.startsWith("kayo_flash_drive_")){
+      if(trial && /^[1-4]$/.test(chapter) && duel.perspectives.length && /kayo_flash/i.test(String(duel.flash?.kind || ""))){
         $("kind").value=trial[1];
         $("yaw").value=trial[2];
         $("pitch").value=trial[3];
