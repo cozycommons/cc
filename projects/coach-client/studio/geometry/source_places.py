@@ -7,7 +7,7 @@ read only) gives each area's place name, the letter of each bomb zone by its in-
 hash of the nav it was made for; a different nav is refused because area numbers would not line up. The bomb
 zones' boxes come from the .bsp. Each place is also cut into room-sized pieces so finer names can be given.
 Output: data/geometry/csgo/<map>.places.json, outside git, in the frame viewer rounds use
-(web/replay-round.md): metres, Source x, minus Source y, z.
+(replay-round.md): metres, Source x, minus Source y, z.
 """
 
 import argparse
