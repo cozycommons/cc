@@ -68,6 +68,7 @@ const ENGINE_MARKUP = `
     <div id="gotv-result"></div>
     <div id="hud" hidden>
       <div id="hud-damage"><span></span></div>
+      <div id="hud-smoke" hidden></div>
       <div id="hud-blind" hidden><span id="hud-blind-txt"></span></div>
       <div id="hud-death-vignette" hidden></div>
       <div id="hud-death" hidden><strong id="hud-death-text"></strong><button type="button" id="hud-death-killer" hidden>Killer's eyes</button><button type="button" id="hud-death-rw">Rewind 3s</button></div>

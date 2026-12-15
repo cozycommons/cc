@@ -118,6 +118,7 @@ export function runViewer(game, opening = null, options = {}) {
   const elHudFeed = $("hud-feed");
   const elHudPovTag = $("hud-pov-tag");
   const elHudAbility = $("hud-ability");
+  const elHudSmoke = $("hud-smoke");
   const elHudBlind = $("hud-blind");
   const elHudBlindTxt = $("hud-blind-txt");
   const elHudDeathVignette = $("hud-death-vignette");
@@ -1780,6 +1781,11 @@ export function runViewer(game, opening = null, options = {}) {
   stepRingGeo.rotateX(-Math.PI / 2);
   const impactRingGeo = new THREE.RingGeometry(0.55, 1.0, 16);
   const dashGhostGeo = new THREE.CylinderGeometry(0.18, 0.24, 1.35, 8);
+  const warpPillarGeo = new THREE.CylinderGeometry(0.45, 0.52, 2.35, 14, 1, true);
+  const activeSmokes = [];
+  const warpPillarPool = [];
+  let lastSmokeBg = "";
+  let lastSmokeHidden = true;
   // Shared additive radial glow texture for 3rd-person muzzle flashes & bullet impact sparks
   const worldGlowCanvas = document.createElement("canvas");
   worldGlowCanvas.width = worldGlowCanvas.height = 64;
@@ -1877,6 +1883,17 @@ export function runViewer(game, opening = null, options = {}) {
       dashGhostPool[idx] = m;
     }
     return dashGhostPool[idx];
+  }
+  function getWarpPillarMesh(idx) {
+    if (!warpPillarPool[idx]) {
+      const m = new THREE.Mesh(warpPillarGeo, new THREE.MeshBasicMaterial({
+        color: 0x8b6eff, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      m.visible = false;
+      fx.add(m);
+      warpPillarPool[idx] = m;
+    }
+    return warpPillarPool[idx];
   }
   function getSmokeMesh(idx) {
     if (!smokePool[idx]) {
@@ -2046,8 +2063,22 @@ export function runViewer(game, opening = null, options = {}) {
       sightDir.z -= x * offset;
     }
     sight.near = camera.near;
-    sight.far = sightDir.length() - 0.05;
+    const dist = sightDir.length() - 0.05;
+    sight.far = dist;
     sight.set(camera.position, sightDir.normalize());
+    // Active smoke spheres occlude non-X-ray nameplates cleanly
+    for (let i = 0; i < activeSmokes.length; i++) {
+      const sm = activeSmokes[i];
+      const ox = sm.x - camera.position.x;
+      const oy = sm.y - camera.position.y;
+      const oz = sm.z - camera.position.z;
+      const proj = ox * sightDir.x + oy * sightDir.y + oz * sightDir.z;
+      if (proj < 0 || proj > dist) continue;
+      const dx = ox - sightDir.x * proj;
+      const dy = oy - sightDir.y * proj;
+      const dz = oz - sightDir.z * proj;
+      if (dx * dx + dy * dy + dz * dz < sm.r * sm.r) return true;
+    }
     hits.length = 0;
     if (a.blocker?.visible && sight.intersectObject(a.blocker, false, hits).length) return true;
     for (const wall of map.walls) {
@@ -2784,12 +2815,15 @@ export function runViewer(game, opening = null, options = {}) {
 
     positionFlashes(practice);
 
-    // Tactical utility in 3D (smokes, Sage/Vyse walls, mollies, KAY/O knife scan pulse).
-    let smIdx = 0, wlIdx = 0, mlIdx = 0, knIdx = 0;
+    // Tactical utility in 3D (smokes, solid & breakable Sage/Vyse walls, agent-tinted mollies/slow orbs, KAY/O knife scan pulse).
+    let smIdx = 0, wlIdx = 0, mlIdx = 0, knIdx = 0, wpIdx = 0;
+    activeSmokes.length = 0;
+    let smokeOverlayDepth = 0, smokeOverlayCol = 0x5c6678;
     const utilList = R.utility || [];
     for (let i = 0; i < utilList.length; i++) {
       const u = utilList[i];
-      if (T < u.t || T > u.end || !Array.isArray(u.at)) continue;
+      const shatterEnd = u.kind === "wall" && u.broken_at != null ? u.broken_at + 0.42 : u.end;
+      if (T < u.t || T > Math.min(u.end, shatterEnd) || !Array.isArray(u.at)) continue;
       const rem = Math.max(0, u.end - T);
       const fade = rem < 1.0 ? Math.max(0.15, rem) : 1.0;
       const rM = Math.max(0.5, u.radius ? u.radius * invU : 4.2);
@@ -2809,39 +2843,58 @@ export function runViewer(game, opening = null, options = {}) {
                   : 0x7c8a9e;
         sm.dome.material.color.setHex(col);
         sm.core.material.color.setHex(col).multiplyScalar(0.55);
-        const camInside = camera.position.distanceTo(sm.grp.position) < rM + 0.6;
-        const baseOpacity = camInside ? 0.28 : xrayOn ? 0.56 : 0.88;
+        const camDist = camera.position.distanceTo(sm.grp.position);
+        const camInside = camDist < rM + 0.6;
+        if (camDist < rM - 0.1) {
+          const depth = Math.min(1, (rM - camDist) / Math.max(0.8, rM * 0.45)) * fade;
+          if (depth > smokeOverlayDepth) {
+            smokeOverlayDepth = depth;
+            smokeOverlayCol = col;
+          }
+        }
+        activeSmokes.push({ x: sm.grp.position.x, y: sm.grp.position.y, z: sm.grp.position.z, r: rM * 0.92 });
+        const baseOpacity = camInside ? 0.24 : xrayOn ? 0.56 : 0.88;
         sm.dome.material.opacity = baseOpacity * fade;
-        sm.core.material.opacity = (camInside ? 0.14 : xrayOn ? 0.38 : 0.72) * fade;
+        sm.core.material.opacity = (camInside ? 0.12 : xrayOn ? 0.38 : 0.72) * fade;
         sm.rim.material.opacity = 0.82 * fade;
         sm.grp.visible = true;
       } else if (u.kind === "wall") {
         const wm = getWallMesh(wlIdx++);
         const isVyse = u.agent === "Vyse";
-        const rise = Math.min(1, Math.max(0.15, (T - u.t) / 0.45));
+        const isBreaking = u.broken_at != null && T >= u.broken_at;
+        const shatterFrac = isBreaking ? Math.min(1, (T - u.broken_at) / 0.42) : 0;
+        const rise = isBreaking ? Math.max(0.08, 1 - shatterFrac * 0.92) : Math.min(1, Math.max(0.15, (T - u.t) / 0.45));
         const halfH = 1.475 * rise;
         setW(wm.grp.position, u.at[0], u.at[1], uz + halfH * unitsPerMetre);
-        // 2.38 m Sage segment width bridges micro-gaps between adjacent intact Barrier Orb blocks while keeping destroyed gaps accurate
-        wm.grp.scale.set(isVyse ? 0.48 : 1.04, rise, Math.max(isVyse ? 2.8 : 2.38, rM));
+        const widthScale = isBreaking ? Math.max(0.3, 1 - shatterFrac * 0.65) : 1.0;
+        wm.grp.scale.set((isVyse ? 0.48 : 1.04) * widthScale, rise, Math.max(isVyse ? 2.8 : 2.38, rM) * widthScale);
         wm.grp.rotation.set(0, -((u.yaw || 0) * Math.PI) / 180, 0);
-        wm.mat.color.setHex(isVyse ? 0x9c72e8 : 0x7ee6ee);
-        wm.mat.emissive.setHex(isVyse ? 0x2a184a : 0x123942);
+        const fortifying = !isVyse && !isBreaking && (T - u.t) < 3.3;
+        wm.mat.color.setHex(isBreaking ? 0xc2f6ff : isVyse ? 0x9c72e8 : fortifying ? 0x9af1f7 : 0x7ee6ee);
+        wm.mat.emissive.setHex(isBreaking ? 0x4fb8c8 : isVyse ? 0x2a184a : fortifying ? 0x205d6b : 0x123942);
         wm.edges.material.color.setHex(isVyse ? 0x3f246e : 0x1c5966);
-        const fading = fade < 0.99;
+        const wallAlpha = isBreaking ? Math.max(0.05, 1 - shatterFrac) : fortifying ? 0.86 : fade;
+        const fading = wallAlpha < 0.99;
         if (wm.mat.transparent !== fading) {
           wm.mat.transparent = fading;
           wm.mat.depthWrite = !fading;
           wm.mat.needsUpdate = true;
         }
-        wm.mat.opacity = fading ? fade : 1.0;
-        wm.edges.material.opacity = 0.85 * fade;
+        wm.mat.opacity = fading ? wallAlpha : 1.0;
+        wm.edges.material.opacity = 0.85 * wallAlpha;
         wm.grp.visible = true;
-      } else if (u.kind === "molly") {
+      } else if (u.kind === "molly" || u.kind === "slow") {
         const mm = getMollyMesh(mlIdx++);
-        const flicker = 0.88 + 0.12 * Math.sin(T * 12 + i * 1.7);
+        const isSlow = u.kind === "slow" || u.agent === "Sage";
+        const isToxic = u.agent === "Viper";
+        const isShadow = u.agent === "Fade" || u.agent === "Astra";
+        const col = isSlow ? 0x7be6f0 : isToxic ? 0x45d88a : isShadow ? 0x9b7cff : 0xff7b36;
+        const flicker = isSlow ? 1.0 : (0.88 + 0.12 * Math.sin(T * 12 + i * 1.7));
         setW(mm.grp.position, u.at[0], u.at[1], uz + 0.10 * unitsPerMetre);
         mm.grp.scale.setScalar(rM);
-        mm.core.material.opacity = 0.36 * fade * flicker;
+        mm.core.material.color.setHex(col);
+        mm.ring.material.color.setHex(col);
+        mm.core.material.opacity = (isSlow ? 0.30 : 0.36) * fade * flicker;
         mm.ring.material.opacity = 0.78 * fade * flicker;
         mm.grp.visible = true;
       } else if (u.kind === "knife") {
@@ -2859,6 +2912,28 @@ export function runViewer(game, opening = null, options = {}) {
     for (let i = wlIdx; i < wallPool.length; i++) wallPool[i].grp.visible = false;
     for (let i = mlIdx; i < mollyPool.length; i++) mollyPool[i].grp.visible = false;
     for (let i = knIdx; i < knifePool.length; i++) knifePool[i].grp.visible = false;
+
+    // First-person smoke-interior fog overlay when viewed camera is inside a smoke sphere
+    if (elHudSmoke) {
+      const showSmokeFog = !reference && !!vp && smokeOverlayDepth > 0.02;
+      if (showSmokeFog !== !lastSmokeHidden) {
+        elHudSmoke.hidden = !showSmokeFog;
+        lastSmokeHidden = !showSmokeFog;
+      }
+      if (showSmokeFog) {
+        const rr = (smokeOverlayCol >> 16) & 255;
+        const gg = (smokeOverlayCol >> 8) & 255;
+        const bb = smokeOverlayCol & 255;
+        const aMax = xrayOn ? 0.52 : 0.86;
+        const a = (smokeOverlayDepth * aMax).toFixed(2);
+        const edgeA = Math.min(0.95, smokeOverlayDepth * aMax + 0.14).toFixed(2);
+        const bg = `radial-gradient(circle at 50% 50%, rgba(${rr},${gg},${bb},${a}) 0%, rgba(${Math.round(rr * 0.45)},${Math.round(gg * 0.45)},${Math.round(bb * 0.45)},${edgeA}) 100%)`;
+        if (bg !== lastSmokeBg) {
+          elHudSmoke.style.background = bg;
+          lastSmokeBg = bg;
+        }
+      }
+    }
 
     // 3D Planted Spike + pulsing countdown beacon (VALORANT rounds)
     let plantedSpike = null, spikeDefused = false;
@@ -2924,19 +2999,48 @@ export function runViewer(game, opening = null, options = {}) {
     }
     for (let i = crIdx; i < castRingPool.length; i++) castRingPool[i].visible = false;
 
-    // High-speed dash / satchel / slide motion trails (8.4–28 m/s; skips knife running, teleports, and hidden coverage actors)
+    // High-speed dash / updraft trails + teleport warp pillars (Omen/Chamber/Yoru TP & Jett/Raze updrafts)
     let dgIdx = 0;
     if (!reference && !study?.coverage) {
       for (const [p, a] of actors) {
-        if (a.dead || !a.hasPose || !a.body.visible || p === vp) continue;
+        if (a.dead || !a.hasPose || !a.body.visible) continue;
         const rows = R.tracks[p];
         if (!rows?.length) continue;
         const cur = sampleInto(rows, T, scratchPrev);
         if (!cur) continue;
         const prev = sampleInto(rows, T - 0.1, scratchFoe);
         if (!prev) continue;
-        const speedMps = Math.hypot(cur[1] - prev[1], cur[2] - prev[2]) / (0.1 * unitsPerMetre);
-        if (speedMps < 8.4 || speedMps > 28.0) continue;
+        const dist2d = Math.hypot(cur[1] - prev[1], cur[2] - prev[2]) * invU;
+        const speedMps = dist2d / 0.1;
+        const vzMps = (cur[3] - prev[3]) * invU / 0.1;
+
+        // Teleport arrival & departure pillars (> 5.5 m jump in <= 0.15 s)
+        if (dist2d >= 5.5 && wpIdx < 10) {
+          const tpCol = a.team === myTeam ? 0x7c6cff : 0xe86c9a;
+          const pFrom = getWarpPillarMesh(wpIdx++);
+          setW(pFrom.position, prev[1], prev[2], prev[3] + 0.15 * unitsPerMetre);
+          pFrom.material.color.setHex(tpCol);
+          pFrom.material.opacity = 0.42;
+          pFrom.visible = true;
+          const pTo = getWarpPillarMesh(wpIdx++);
+          setW(pTo.position, cur[1], cur[2], cur[3] + 0.15 * unitsPerMetre);
+          pTo.material.color.setHex(tpCol);
+          pTo.material.opacity = 0.56;
+          pTo.visible = true;
+          continue;
+        }
+
+        // Vertical updraft / blast-pack lift ring (vz > 4.6 m/s)
+        if (vzMps > 4.6 && crIdx < 24) {
+          const ring = getCastRingMesh(crIdx++);
+          setW(ring.position, cur[1], cur[2], cur[3] - 0.75 * unitsPerMetre);
+          ring.scale.setScalar(1.3);
+          ring.material.color.setHex(a.team === myTeam ? 0x9cf2ff : 0xffa67a);
+          ring.material.opacity = 0.62;
+          ring.visible = true;
+        }
+
+        if (p === vp || speedMps < 8.4 || speedMps > 28.0) continue;
         const trailCol = a.team === myTeam ? 0x68e8ff : 0xff7082;
         for (let step = 1; step <= 3; step++) {
           const past = sampleInto(rows, T - step * 0.055, scratchFoe);
@@ -2951,6 +3055,8 @@ export function runViewer(game, opening = null, options = {}) {
       }
     }
     for (let i = dgIdx; i < dashGhostPool.length; i++) dashGhostPool[i].visible = false;
+    for (let i = wpIdx; i < warpPillarPool.length; i++) warpPillarPool[i].visible = false;
+    for (let i = crIdx; i < castRingPool.length; i++) castRingPool[i].visible = false;
 
     let kNow = null;
     if (vp) {
