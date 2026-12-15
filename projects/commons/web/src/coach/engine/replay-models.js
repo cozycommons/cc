@@ -502,6 +502,8 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       }`,
   });
   const ownedGeos = [];
+  let gaitPhase = 0;
+  let lastGaitT = null;
   const xrayMeshes = [];
   let xrayOn = false;
 
@@ -661,10 +663,16 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       gunPivot.position.x = -0.055 * recoilKick;
       gunPivot.rotation.z = pitch * Math.PI / 180 + 0.11 * recoilKick;
 
-      const stride = speed < 0.2 ? 0 : speed < 3.0 ? 0.28 : 0.56;
-      const phase = t * (speed < 3.0 ? 8.5 : 13.0);
+      const stride = speed < 0.15 ? 0 : THREE.MathUtils.smoothstep(speed, 0.15, 5.4) * 0.56;
+      const omega = THREE.MathUtils.lerp(7.5, 13.0, THREE.MathUtils.smoothstep(speed, 0.2, 5.4));
+      if (lastGaitT === null || t < lastGaitT - 0.001 || t - lastGaitT > 0.25) {
+        gaitPhase = t * omega;
+      } else if (speed >= 0.15) {
+        gaitPhase += (t - lastGaitT) * omega;
+      }
+      lastGaitT = t;
       for (let i = 0; i < 2; i++) {
-        const swing = (i ? 1 : -1) * stride * Math.sin(phase);
+        const swing = (i ? 1 : -1) * stride * Math.sin(gaitPhase);
         const leg = legs[i];
         leg.upper.rotation.z = swing + 0.55 * duck;
         // Bend knee backward naturally during stride and deep fold during crouch

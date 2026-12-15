@@ -45,6 +45,7 @@ export function createObserverHud({
   btnIntel,
   onSeek,
   onSwapToEnemy,
+  onIntelToggle,
   onInvalidate,
   isReference = false,
 }) {
@@ -53,6 +54,7 @@ export function createObserverHud({
   let minimap = null, source = false;
   let cards = [];
   let rosterActive = false;
+  let timelineEvents = [];
   function buildRoster() {
     const bar = document.getElementById("gotv");
     const slots = round ? rosterSlots(round, _myTeam) : [];
@@ -149,8 +151,7 @@ export function createObserverHud({
   let meP = null;
 
   let radarEnabled = !isReference && window.innerWidth >= 840;
-  let intelUserClosed = false;
-  let intelOpen = !isReference && window.innerWidth >= 840;
+  let intelOpen = false;
 
   // Cached minimap images keyed by URL so multi-floor radar switches never blink.
   const imgCache = new Map();
@@ -350,15 +351,36 @@ export function createObserverHud({
       }
     }
 
-    const frag = document.createDocumentFragment();
+    pins.sort((a, b) => a.t - b.t);
+    timelineEvents = pins.map((p) => ({ t: p.t, kind: p.kind, title: p.title }));
+
+    // Cluster visually overlapping pins (< 1.1% apart) while preserving all events for Prev/Next navigation
+    const PRIORITY = { death: 6, fall: 6, kill: 5, explode: 5, plant: 4, defuse: 4, flash: 3, fire: 2, he: 2, smoke: 2, shot: 2, spotted: 1, footsteps: 1 };
+    const clusters = [];
     for (const pin of pins) {
+      const prev = clusters[clusters.length - 1];
+      if (prev && Math.abs(pin.pct - prev.pct) < 1.1) {
+        prev.count += 1;
+        prev.titles.push(pin.title);
+        if ((PRIORITY[pin.kind] || 0) > (PRIORITY[prev.kind] || 0)) {
+          prev.kind = pin.kind;
+          prev.t = pin.t;
+        }
+      } else {
+        clusters.push({ ...pin, count: 1, titles: [pin.title] });
+      }
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const pin of clusters) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "seek-pin pin-" + pin.kind;
+      btn.className = "seek-pin pin-" + pin.kind + (pin.count > 1 ? " pin-cluster" : "");
       btn.style.left = pin.pct.toFixed(2) + "%";
       btn.style.background = CLUE_COLORS[pin.kind] || "#e2e8f0";
-      btn.title = pin.title;
-      btn.setAttribute("aria-label", pin.title);
+      const label = pin.count > 1 ? `${pin.titles[0]} (+${pin.count - 1} more)` : pin.title;
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
       btn.onclick = (e) => {
         e.stopPropagation();
         onSeek?.(pin.t);
@@ -511,9 +533,9 @@ export function createObserverHud({
     const closeBtn = intelPanel.querySelector(".intel-close");
     if (closeBtn) {
       closeBtn.onclick = () => {
-        intelUserClosed = true;
         intelOpen = false;
         syncButtons();
+        onIntelToggle?.(false);
       };
     }
   }
@@ -790,11 +812,10 @@ export function createObserverHud({
     preloadMinimapLevels(minimap);
     loadMinimapImage(minimap?.image || null);
 
-    if (fights.length && !intelUserClosed && !isReference) {
-      intelOpen = window.innerWidth >= 840;
+    if (fights.length && !isReference) {
       activeFightIdx = 0;
       renderIntelPanel(0);
-    } else if (!fights.length) {
+    } else {
       intelOpen = false;
     }
 
@@ -843,9 +864,9 @@ export function createObserverHud({
   function toggleIntel(force) {
     if (isReference || !hasIntelData()) return false;
     intelOpen = force !== undefined ? !!force : !intelOpen;
-    intelUserClosed = !intelOpen;
     syncButtons();
     if (intelOpen && activeFightIdx >= 0) renderIntelPanel(activeFightIdx);
+    onIntelToggle?.(intelOpen);
     return intelOpen;
   }
 
@@ -877,6 +898,8 @@ export function createObserverHud({
     activeFight,
     get radarOn() { return !isReference && hasRadarData() && radarEnabled; },
     get intelOn() { return !isReference && hasIntelData() && intelOpen; },
+    get hasIntel() { return !isReference && hasIntelData(); },
+    get timelineEvents() { return timelineEvents; },
     get hasRoster() { return rosterActive; },
     invalidate() { lastRadarKey = ""; },
   };
