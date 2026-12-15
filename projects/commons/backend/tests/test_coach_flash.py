@@ -143,6 +143,52 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
     assert body["pop"][1] < 400.0
     assert body["blinded_spots"] > 0
     assert len(body["verdicts"]) == 1 and body["verdicts"][0]["blinded"] is True
+    assert body["verdicts"][0]["reason"] is None
+    assert isinstance(body["verdicts"][0]["angle_deg"], float)
+
+    # Recorded-vs-trial comparison & hold LOS check against the wall at x=400 cm
+    cmp_res = client.post(
+        "/coach/flash/simulate",
+        json={
+            "game_id": "valorant",
+            "map_id": "bind",
+            "origin_cm": [0, 0, 160],
+            "yaw_deg": 0.0,
+            "pitch_deg": 5.0,
+            "kind": "overhand",
+            "enemies": [
+                {"id": "e1", "label": "Raze", "eye_cm": [-300, 0, 160], "yaw_deg": 0.0},
+                {"id": "e-behind-wall", "label": "Omen", "eye_cm": [600, 0, 160], "yaw_deg": 180.0},
+            ],
+            "recorded_path": [[0.0, 0.0, 0.0, 160.0], [1.0, 200.0, 0.0, 160.0]],
+            "recorded_pop": [1.0, 200.0, 0.0, 160.0],
+        },
+    )
+    assert cmp_res.status_code == 200, cmp_res.text
+    cmp_body = cmp_res.json()
+    assert len(cmp_body["recorded_verdicts"]) == 2
+    assert cmp_body["recorded_verdicts"][0]["blinded"] is True
+    assert cmp_body["recorded_verdicts"][1]["blinded"] is False
+    assert cmp_body["recorded_verdicts"][1]["reason"] == "Blocked by wall"
+
+    hold_res = client.post(
+        "/coach/public/flash/hold",
+        json={
+            "game_id": "valorant",
+            "map_id": "bind",
+            "observer_cm": [250, 0, 84],
+            "player_cm": [600, 0, 84],
+            "player_samples": [[1.0, 600, 0, 84], [1.1, 600, 10, 84]],
+            "flash_path": [[0.0, 0.0, 0.0, 160.0], [1.0, 200.0, 0.0, 160.0]],
+            "flash_pop": [1.0, 200.0, 0.0, 160.0],
+        },
+    )
+    assert hold_res.status_code == 200, hold_res.text
+    hold_body = hold_res.json()
+    assert len(hold_body["pose_cm"]) == 3
+    assert len(hold_body["views"]) == 2
+    assert hold_body["views"][0][1] is False  # wall at x=400 blocks LOS to player at x=600
+    assert hold_body["direct"] is not None
 
     # Replay download endpoint returns gzipped match JSON for the signed-in user only
     replay_doc = {"match_id": "m-study-1", "map": "bind", "rounds": [{"round": 1}]}
