@@ -242,4 +242,72 @@ describe('flash-lab async safety & auto-throw', () => {
     expect(panel.querySelector('[role="alert"]')?.textContent).toContain('not found');
     expect(panel.textContent).toContain('A Lamps RMB');
   });
+
+  it('hides Round grades and My spot in map-only mode (no match_id) and forces Sandbox', async () => {
+    mockCoachFetch.mockImplementation((url) => {
+      if (String(url).includes('/api/flash-lab/saved')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const { lab, panel } = createLabHarness();
+    await lab.setRound({ map: 'Bind', round: -1 });
+    lab.toggle(true, 'grade');
+    await flushMicrotasks();
+
+    expect(lab.tab).toBe('lab');
+    expect(panel.querySelector('[data-tab="grade"]')).toBeNull();
+    expect(panel.querySelector('#fl-snap-btn')).toBeNull();
+  });
+
+  it('discards out-of-order and post-close runLabSimulate responses without rendering stale verdicts', async () => {
+    const resolvers = [];
+    mockCoachFetch.mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/api/flash-lab/saved')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      }
+      if (s.includes('/api/flash-lab/simulate')) {
+        return new Promise((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const { lab, panel } = createLabHarness();
+    await lab.setRound({ map: 'Bind', match_id: 'match-1', round: 0 });
+    lab.toggle(true, 'lab');
+
+    // Fire sim #1 and sim #2 back-to-back
+    panel.querySelector('#fl-sim-btn').click();
+    panel.querySelector('#fl-sim-btn').click();
+    expect(resolvers).toHaveLength(2);
+
+    // Sim #2 resolves first with "Second result"
+    resolvers[1](
+      new Response(JSON.stringify({ verdict: 'Second result', fuse_s: 1.6, bounces: [], path: [], pop: [1.6, 0, 0, 100] }), { status: 200 }),
+    );
+    await flushMicrotasks();
+    expect(panel.textContent).toContain('Second result');
+
+    // Stale sim #1 resolves later -> must be discarded
+    resolvers[0](
+      new Response(JSON.stringify({ verdict: 'Stale first result', fuse_s: 1.6, bounces: [], path: [], pop: [1.6, 0, 0, 100] }), { status: 200 }),
+    );
+    await flushMicrotasks();
+    expect(panel.textContent).toContain('Second result');
+    expect(panel.textContent).not.toContain('Stale first result');
+
+    // Fire sim #3 then close panel before it resolves -> must be discarded
+    panel.querySelector('#fl-sim-btn').click();
+    expect(resolvers).toHaveLength(3);
+    lab.toggle(false);
+    resolvers[2](
+      new Response(JSON.stringify({ verdict: 'Ghost after close', fuse_s: 1.6, bounces: [], path: [], pop: [1.6, 0, 0, 100] }), { status: 200 }),
+    );
+    await flushMicrotasks();
+    expect(panel.textContent).not.toContain('Ghost after close');
+  });
 });

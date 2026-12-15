@@ -87,7 +87,9 @@ export function createObserverHud({
       if (!dead) alive[slotSide]++;
       const selected = id === vp;
       const wLabel = dead ? "Out" : s?.defusing ? "Defusing" : (source ? weaponName(s?.weapon) : s?.weapon) || "—";
-      const hpVal = dead ? 0 : (s?.hp ?? 100);
+      const rawHp = dead ? 0 : (s?.hp ?? 100);
+      const unknownHp = !dead && rawHp < 0;
+      const hpVal = unknownHp ? -1 : Math.max(0, Math.min(100, rawHp));
       if (card.state === s?.time && card.dead === dead && card.selected === selected && card.wLabel === wLabel && card.hpVal === hpVal) continue;
       card.state = s?.time;
       card.dead = dead;
@@ -97,8 +99,12 @@ export function createObserverHud({
       button.classList.toggle("dead", dead);
       button.setAttribute("aria-pressed", String(selected));
       weapon.textContent = wLabel;
-      gear.textContent = dead ? "" : s ? [hpVal + " HP", s.armor && "◆" + s.armor, s.helmet && "H", s.defuser && "Kit"].filter(Boolean).join(" ") : "";
-      hp.style.transform = "scaleX(" + (hpVal / 100) + ")";
+      gear.textContent = dead
+        ? ""
+        : s
+          ? [unknownHp ? "? HP" : hpVal + " HP", s.armor && "◆" + s.armor, s.helmet && "H", s.defuser && "Kit"].filter(Boolean).join(" ")
+          : "";
+      hp.style.transform = "scaleX(" + (dead ? 0 : unknownHp ? 1 : hpVal / 100) + ")";
       button.title = [round.players[id].name, source ? placeName(s?.place) : "", wLabel, gear.textContent.replace("◆", "Armor ").replace(/ H\b/, " Helmet")].filter(Boolean).join(" · ");
     }
     const info = round.roundInfo || {};
@@ -113,7 +119,10 @@ export function createObserverHud({
     };
     const leftLbl = source ? "CT" : (info.leftLabel || "ALLY");
     const rightLbl = source ? "T" : (info.rightLabel || "ENEMY");
-    set("gotv-score", `${leftLbl}  ${score?.[0] ?? "–"} : ${score?.[1] ?? "–"}  ${rightLbl}`);
+    set(
+      "gotv-score",
+      score ? `${leftLbl}  ${score[0] ?? "–"} : ${score[1] ?? "–"}  ${rightLbl}` : `Round ${Number(round.round ?? 0) + 1}`,
+    );
     set("gotv-alive", alive.CT + " vs " + alive.T + " alive");
     set("gotv-result", done && winner ? [winner + " win", reason].filter(Boolean).join(" · ") : "");
     let bombLabel = bomb?.label || "";

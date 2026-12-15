@@ -25,7 +25,10 @@ export function createStudy(api) {
   let guide = null, review = null;
   let predicting = false, guess = null, hold = 0.5;
   let compared, comparison, pending = 0, loading = false, notice = "", lastPlaying, lastNote, lastGraph;
+  let active = true;
   const { visual, qs, stage, hostEl, signal, onBack, onToggleFullTools, onShare } = api;
+  const stageHomeParent = stage.parentElement;
+  const stageHomeNext = stage.nextSibling;
   const main = document.createElement("div");
   main.id = "fs-shell";
   (hostEl || document.body).append(main);
@@ -73,7 +76,13 @@ export function createStudy(api) {
       shareBtn.disabled = true;
       shareBtn.textContent = "Copying…";
       try {
-        const result = await onShare({ round: r?.round ?? 0, t: Number(api.time().toFixed(2)), mode: "study" });
+        const result = await onShare({
+          round: r?.round ?? 0,
+          t: Number(api.time().toFixed(2)),
+          mode: "study",
+          clip: $("fight")?.selectedIndex ?? 0,
+          lens: mode,
+        });
         const copied = typeof result === "object" ? result?.copied : Boolean(result);
         const url = typeof result === "object" ? result?.url : "";
         if (copied) {
@@ -408,11 +417,7 @@ export function createStudy(api) {
     sync();
     if (guide && mode==="utility" && !$("alt").hidden) $("alt").click();
   }
-  function syncLink() {
-    // Embedded inside Cozy Coach SPA; avoid mutating browser history URL.
-  }
-  let linkTimer;
-  function select(index, t) {
+  function select(index, t, preservePlaying = false) {
     exitCoverage();savedHold=0;
     exitTeaching();
     guide=null;
@@ -452,8 +457,8 @@ export function createStudy(api) {
     $("back").disabled = !index && !r.round;
     $("forward").disabled = index >= (all.length || $("fight").length)-1 && r.round >= r.rounds.length-1;
     switchMode(isolated && (isolated.path?.length || isolated.pop) ? "utility" : "watch");
-    const safeT = t != null && t < duel.to - 0.15 ? t : null;
-    jump(safeT ?? duel.from);
+    const safeT = t != null && t >= duel.from && t < duel.to - 0.15 ? t : null;
+    jump(safeT ?? duel.from, preservePlaying);
   }
   function renderMarks(){
     ruler = timeline(duel);
@@ -543,10 +548,10 @@ export function createStudy(api) {
   const audio = document.getElementById("btn-audio");
   $("volume").setAttribute("aria-pressed",audio.getAttribute("aria-pressed") || "false");
   $("volume").onclick = () => { audio.click(); $("volume").setAttribute("aria-pressed",audio.getAttribute("aria-pressed")); };
-  $("full").onclick = () => onToggleFullTools?.({ round: r?.round ?? 0, t: api.time() });
+  $("full").onclick = () => onToggleFullTools?.({ round: r?.round ?? 0, t: api.time(), playing: api.isPlaying() });
   $("replay").onclick = () => jump(tucked ? (selectedOpponent()?duel.flash.t-.35:tucked.pose[0]-1) : mode==="utility" ? duel.flash.t-.35 : mode==="movement" ? duel.start-2.5 : mode==="aim" ? duel.start-.5 : duel.from, true);
   document.addEventListener("keydown",e=>{
-    if (!duel || loading || e.altKey || e.ctrlKey || e.metaKey || e.target.matches("input,select")) return;
+    if (!active || !duel || loading || e.altKey || e.ctrlKey || e.metaKey || e.target.matches("input,select,textarea")) return;
     if (e.code==="Space" && !e.target.matches("button")) { e.preventDefault(); $("play").click(); }
     if (e.key==="ArrowLeft" || e.key==="ArrowRight") {
       e.preventDefault();
@@ -759,6 +764,62 @@ export function createStudy(api) {
     get trial(){return pair.trial;},
     get hiddenPlayer(){return predicting ? duel.enemy : null;},
     get begin(){return duel?.from ?? 0;}, get end(){return stopAt ?? duel?.to ?? Infinity;}, get loop(){return stopAt==null && looping;},
+    getShareState() {
+      return {
+        round: r?.round ?? 0,
+        t: Number(api.time().toFixed(2)),
+        mode: "study",
+        clip: $("fight")?.selectedIndex ?? 0,
+        lens: mode,
+      };
+    },
+    activate(roundObj, opts = {}) {
+      active = true;
+      main.hidden = false;
+      if (stage.parentElement !== $("film")) $("film").append(stage);
+      const viewTag = stage.querySelector("#fs-view");
+      const stateTag = stage.querySelector("#fs-state");
+      if (viewTag) viewTag.hidden = false;
+      if (stateTag) stateTag.hidden = false;
+      if (roundObj) {
+        r = roundObj;
+        put("map", r.map);
+        $("round").replaceChildren(...r.rounds.map(a => new Option("Round " + (a.n + 1), a.n, false, a.n === r.round)));
+        const all = fights(r);
+        $("fight").replaceChildren(...all.map((a, i) => new Option((i + 1) + " / " + all.length + " · " + a.enemy_agent, i)));
+        if (!all.length) $("fight").add(new Option("Full round", 0));
+        const mine = r.flashes.filter(a => a.player && r.players[a.player]?.me);
+        for (const flash of mine) $("fight").add(new Option(clock(flash.t) + " · " + flash.label, $("fight").length));
+        const targetT = opts.fightAt ?? opts.t ?? api.time();
+        const index = targetT != null && all.length
+          ? all.reduce((best, f, i) => Math.abs(targetT - f.t) < Math.abs(targetT - all[best].t) ? i : best, 0)
+          : 0;
+        const chosen = Number.isInteger(opts.clip) && opts.clip >= 0 && opts.clip < $("fight").length ? opts.clip : index;
+        select(chosen, opts.t ?? null, Boolean(opts.playing));
+      }
+      const tab = opts.lens ? [...$("modes").children].find(b => b.dataset.mode === opts.lens && b.getAttribute("aria-disabled") !== "true") : null;
+      if (tab && !tab.hidden) switchMode(tab.dataset.mode);
+    },
+    deactivate() {
+      active = false;
+      cancelStep();
+      resetPrediction();
+      clearTimeout(debounce);
+      pending++;
+      exitCoverage();
+      exitTeaching();
+      visual.clear?.();
+      main.hidden = true;
+      const viewTag = stage.querySelector("#fs-view");
+      const stateTag = stage.querySelector("#fs-state");
+      const placeBtn = stage.querySelector("#fs-place");
+      if (viewTag) viewTag.hidden = true;
+      if (stateTag) stateTag.hidden = true;
+      if (placeBtn) placeBtn.hidden = true;
+      if (stageHomeParent && stage.parentElement !== stageHomeParent) {
+        stageHomeParent.insertBefore(stage, stageHomeNext);
+      }
+    },
     async start() {
       const t = qs.has("t") ? Number(qs.get("t")) : null;
       const fightAt = qs.has("fightAt") ? Number(qs.get("fightAt")) : null;
@@ -827,17 +888,13 @@ export function createStudy(api) {
       if (qs.get("play")==="1") api.play(true);
     },
     update(t,playing) {
-      if (!duel || loading) return;
+      if (!active || !duel || loading) return;
       if (stopAt!=null && !playing) cancelStep();
       visual.update({round:r, mode,t,me:duel.me,enemy:duel.enemy,contact:duel.contact,flash:duel.flash,alternative:alt,preview});
       if (visual.comparison !== compared) {
         compared = visual.comparison;
         comparison = compared && api.compare(compared);
         lastNote = null;
-      }
-      if (!playing || lastPlaying!==playing) {
-        clearTimeout(linkTimer);
-        if (!playing) linkTimer=setTimeout(()=>syncLink(t),120);
       }
       if (lastPlaying!==playing) {
         lastPlaying=playing;

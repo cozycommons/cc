@@ -436,3 +436,6 @@
   #opening .opening-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
   #opening button{min-height:44px;padding:0 18px;color:#84f2d1}
   #opening button.opening-back{color:#d3dde8;border-color:#3a4859}
+  .coach-engine-root.map-only :is(#bar, #gotv, #round, #coach-mode-seg, #study-link, aside, #moment-nav, #story, #hud, #obs-radar-wrap, #obs-intel, #pip-frame, #coach-card, #quiz-card) { display: none !important; }
+  .coach-engine-root.map-only #wrap { grid-template-columns: minmax(0, 1fr); }
+  .coach-engine-root.quiz-hidden :is(#obs-radar-wrap, #gotv, #round-box, #hud-threat, #hud-feed, #hud-horizon) { display: none !important; }
