@@ -25,6 +25,7 @@ TEST_FILES = [
     "projects/commons/web/e2e/dice-regressions.spec.js",
     *(f"projects/commons/backend/tests/test_{p}.py" for p in ci.BACKEND_PROJECTS),
     "projects/commons/backend/tests/test_api_egress_entrypoint.py",
+    "projects/commons/backend/tests/test_sprout_mcp.py",
     "projects/commons/backend/tests/test_vital_mcp.py",
     "projects/commons/backend/tests/test_workout_mcp.py",
     "projects/commons/backend/tests/test_floor_planner_integration.py",
@@ -87,7 +88,7 @@ class SelectionTests(unittest.TestCase):
         plan = ci.select(["packages/design-system/cozy-wabi/tokens.css"], TEST_FILES)
         self.assertTrue(plan["frontend-tests"] and plan["chat"] and plan["backend-container"])
         self.assertTrue(plan["cozy-apps"])
-        themed = [directory for directory in APP_DIRS if directory == "projects/vital"
+        themed = [directory for directory in APP_DIRS if directory in {"projects/sprout", "projects/vital"}
                   or "@cozy/app" in json.loads((ROOT / directory / "package.json").read_text())["dependencies"]]
         self.assertEqual(plan["cozy_app_dirs"], themed)
         self.assertEqual(plan["backend_projects"], ["cc_mcp"])
@@ -116,7 +117,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
 
     def test_cozy_app_changes_select_only_that_app_and_wrangler_parity(self):
-        for project in ("projects/ping", "projects/vital"):
+        for project in ("projects/ping", "projects/sprout", "projects/vital"):
             for path, jobs in [
                 ("src/worker.ts", ["cozy-apps"]),
                 ("wrangler.jsonc", ["cozy-apps", "app-edge"]),
@@ -245,6 +246,7 @@ class SelectionTests(unittest.TestCase):
                     ]
                 if project == "cc_mcp":
                     expected.extend([
+                        "projects/commons/backend/tests/test_sprout_mcp.py",
                         "projects/commons/backend/tests/test_vital_mcp.py",
                         "projects/commons/backend/tests/test_workout_mcp.py",
                     ])

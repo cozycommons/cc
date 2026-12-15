@@ -54,7 +54,7 @@ SHARED_WEB_FILES = {
 
 def backend_test_project(path):
     name = Path(path).name
-    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_vital_mcp", "test_workout_mcp")):
+    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_sprout_mcp", "test_vital_mcp", "test_workout_mcp")):
         return "cc_mcp"
     return next((p for p in BACKEND_PROJECTS if name == f"test_{p}.py" or name.startswith(f"test_{p}_")), None)
 
@@ -98,8 +98,8 @@ def select(paths, test_files):
                 pkg = Path(__file__).resolve().parents[1] / directory / "package.json"
                 if pkg.exists() and "@cozy/app" in json.loads(pkg.read_text()).get("dependencies", {}):
                     cozy_app_dirs.add(directory)
-        if path.startswith("packages/design-system/cozy-wabi/") and "projects/vital" in cozy_apps:
-            cozy_app_dirs.add("projects/vital")
+        if path.startswith("packages/design-system/cozy-wabi/"):
+            cozy_app_dirs.update({"projects/sprout", "projects/vital"} & cozy_apps)
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
             continue
         if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
@@ -156,7 +156,7 @@ def select(paths, test_files):
                 backend.add("cc_mcp")
         elif path.startswith(("infra/api-egress/", "scripts/check-api-egress-", "scripts/test-api-egress", "projects/commons/backend/api_egress_entrypoint.py")):
             backend.add("api_egress")
-        elif path.startswith(("projects/commons/backend/vital_mcp/", "projects/commons/backend/workout_mcp/")):
+        elif path.startswith(("projects/commons/backend/sprout_mcp/", "projects/commons/backend/vital_mcp/", "projects/commons/backend/workout_mcp/")):
             backend.add("cc_mcp")
         elif path.startswith("projects/commons/backend/ig_logger/"):
             backend.add("beli")
