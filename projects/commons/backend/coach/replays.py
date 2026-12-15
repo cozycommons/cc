@@ -27,6 +27,9 @@ from typing import Any
 from uuid import uuid4
 import zlib
 
+from . import study
+from .flash_service import replay_prep_slot
+from .store import CoachStore
 from .constants import (
     MAX_PENDING_UPLOADS,
     MAX_PINNED_REPLAYS,
@@ -269,6 +272,28 @@ class CoachReplayStore:
             "expires_at": expires_at.isoformat(),
         }
 
+    @replay_prep_slot()
+    def analyze_match(self, uid: str, game_id: str, match_id: str) -> dict[str, Any]:
+        raw_gz = self.download_replay(uid, game_id, match_id)
+        doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+        store = CoachStore(self.supabase)
+        profile = store.get_profile(uid, game_id)
+        handles = [a["handle"] for a in (profile.get("accounts") or []) if a.get("handle")]
+        result = study.analyze_replay_document(
+            doc,
+            focus_handle=str(profile.get("handle") or ""),
+            focus_handles=handles,
+        )
+        return store.save_match_analysis(
+            uid,
+            game_id,
+            match_id,
+            summary=result["summary"],
+            fights=result["fights"],
+            utility_grades=result["utility_grades"],
+        )
+
+    @replay_prep_slot()
     def finalize_upload(
         self,
         user_id: str,

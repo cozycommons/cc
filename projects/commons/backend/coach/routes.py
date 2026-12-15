@@ -701,31 +701,10 @@ async def analyze_match_endpoint(
     user=Depends(current_user),
 ):
     """Extract Fight Study clips, gunfight metrics, and flash grades for a stored replay."""
-    store = _store(request)
-    replays_store = _replays(request)
-    uid = str(user.id)
-
-    def _run():
-        raw_gz = replays_store.download_replay(uid, game_id, match_id)
-        doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
-        profile = store.get_profile(uid, game_id)
-        handles = [a["handle"] for a in (profile.get("accounts") or []) if a.get("handle")]
-        result = study.analyze_replay_document(
-            doc,
-            focus_handle=str(profile.get("handle") or ""),
-            focus_handles=handles,
-        )
-        return store.save_match_analysis(
-            uid,
-            game_id,
-            match_id,
-            summary=result["summary"],
-            fights=result["fights"],
-            utility_grades=result["utility_grades"],
-        )
-
     try:
-        return await run_in_threadpool(_run)
+        return await run_in_threadpool(_replays(request).analyze_match, str(user.id), game_id, match_id)
+    except flash_service.FlashSearchBusyError as err:
+        raise HTTPException(429, str(err), headers={"Retry-After": "5"}) from None
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
@@ -825,13 +804,9 @@ async def improve_flash_throw(
             actual_pop = bt.get("pop") if isinstance(bt.get("pop"), list) else None
             actual_blinded_count = int(bt.get("enemies_blinded") or 0)
             if not enemies:
-                if not flash_service._REPLAY_PREP_SEMAPHORE.acquire(blocking=False):
-                    raise flash_service.FlashSearchBusyError("Replay snapshot worker is busy; retry in a moment.")
-                try:
+                with flash_service.replay_prep_slot():
                     raw_gz = replays_store.download_replay(uid, payload.game_id, payload.match_id)
                     doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
-                finally:
-                    flash_service._REPLAY_PREP_SEMAPHORE.release()
                 focus_puuid = str((match_row.get("study_summary_json") or {}).get("focus_puuid") or "")
                 snap = study.build_throw_snapshot(doc, focus_puuid=focus_puuid, t_ms=int(bt.get("t_ms") or 0))
                 enemies = snap["enemies"]
@@ -943,6 +918,8 @@ def finalize_replay_upload(
             mode=payload.mode,
             agent=payload.agent,
         )
+    except flash_service.FlashSearchBusyError as err:
+        raise HTTPException(429, str(err), headers={"Retry-After": "5"}) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
     except ValueError as err:

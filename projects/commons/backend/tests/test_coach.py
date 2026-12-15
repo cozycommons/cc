@@ -684,3 +684,25 @@ def test_public_assets_validate_before_cold_load(tmp_path: Path, monkeypatch: py
     row["active"] = False
     assert client.get(f"{root}/Bind.tex.bin").status_code == 404
     assert downloads == [sha]
+
+
+def test_replay_work_shares_slots_across_http_and_mcp() -> None:
+    db = FakeSupabase()
+    user = SimpleNamespace(id=str(uuid4()))
+    app = FastAPI()
+    app.state.coach_supabase = db
+    app.dependency_overrides[current_user] = lambda: user
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app)
+    upload_id = uuid4().hex
+    slot = routes.flash_service._REPLAY_PREP_SEMAPHORE
+    with slot, slot:
+        assert client.post("/coach/matches/m1/analyze").status_code == 429
+        assert client.post(f"/coach/uploads/{upload_id}/finalize", json={}).status_code == 429
+        with pytest.raises(agent_tools.ToolError, match="busy"):
+            agent_tools.analyze_match(db, user, "m1")
+        with pytest.raises(agent_tools.ToolError, match="busy"):
+            agent_tools.finalize_replay(db, user, upload_id)
+    with slot:
+        assert client.post("/coach/matches/m1/analyze").status_code == 404
+        assert client.post(f"/coach/uploads/{upload_id}/finalize", json={}).status_code == 404
