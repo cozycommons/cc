@@ -54,6 +54,32 @@ describe('flash-lab async safety & auto-throw', () => {
     mockCoachFetch.mockReset();
   });
 
+  it('renders only known grade classes and finite flash timings', async () => {
+    const markup = '<i data-untrusted>text</i>';
+    mockCoachFetch.mockImplementation(async (url) => {
+      if (url.includes('/flashes')) {
+        return Response.json({ flashes: [
+          { grade: 'A', t: 1, dodge_ms: 125 },
+          { grade: 'D" data-untrusted="yes', t: 2, dodge_ms: 'invalid' },
+        ] });
+      }
+      if (url.includes('/simulate')) return Response.json({ fuse_s: markup, bounces: { length: markup } });
+      return Response.json({ items: [] });
+    });
+    const { lab, panel } = createLabHarness();
+    await lab.setRound({ map: 'Bind', match_id: 'match-1', round: 0 });
+    lab.toggle(true, 'grade');
+    expect(panel.querySelector('.fl-g-a')?.textContent).toBe('A');
+    expect(panel.querySelector('[data-untrusted]')).toBeNull();
+    expect(panel.textContent).toContain('125 ms');
+    expect(panel.textContent).not.toContain('invalid ms');
+    panel.querySelector('[data-tab="lab"]').click();
+    panel.querySelector('#fl-sim-btn').click();
+    await flushMicrotasks();
+    expect(panel.querySelector('.fl-res')).not.toBeNull();
+    expect(panel.querySelector('[data-untrusted]')).toBeNull();
+  });
+
   it('does not hijack camera or wipe Sandbox when user switches tabs mid-search', async () => {
     let resolveImprove;
     mockCoachFetch.mockImplementation((url) => {
