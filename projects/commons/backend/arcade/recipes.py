@@ -7,8 +7,7 @@ SHA-256 of canonical UTF-8 sorted-key JSON of `core`.
 Stable builds keep `ttl_days = None` and stay pinned indefinitely. Preview and
 mod builds carry a positive `ttl_days`; once `expires_at` passes, the cached
 artifact is reported as `expired` while the permanent `recipe_id` and `core`
-remain readable and shareable so anyone can re-compile and re-attach a fresh
-package later.
+remain readable and shareable.
 """
 from __future__ import annotations
 
@@ -18,12 +17,15 @@ import hmac
 import json
 import os
 import re
+import threading
 import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from commons_roles import user_role
@@ -33,6 +35,8 @@ from .package_store import DIGEST
 RECIPE_ID = re.compile(r"^[0-9a-f]{16}$")
 CHANNELS = ("stable", "preview", "mod")
 MAX_RECIPE_BYTES = 128 * 1024
+MAX_RECIPES_PER_USER = 100
+_insert_lock = threading.Lock()
 
 router = APIRouter()
 
@@ -115,7 +119,6 @@ def annotate_recipe(row: dict, now: int | None = None) -> dict:
         "seconds_remaining": remaining,
         "status": status,
         "package_digest": digest if status == "ready" else None,
-        "created_by": row.get("created_by"),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
         "core": row["core"],
@@ -139,42 +142,74 @@ class RecipeStore:
             annotated = [r for r in annotated if r["status"] != "expired"]
         return annotated
 
-    def get(self, recipe_id: str) -> dict | None:
+    def _row(self, recipe_id: str) -> dict | None:
         if not RECIPE_ID.fullmatch(recipe_id or ""):
             return None
         rows = (self.client.table("arcade_recipes").select("*")
                 .eq("recipe_id", recipe_id).limit(1).execute().data or [])
-        return annotate_recipe(rows[0]) if rows else None
+        return rows[0] if rows else None
 
-    def upsert(self, doc: dict, *, created_by: str | None = None) -> dict:
+    def get(self, recipe_id: str) -> dict | None:
+        row = self._row(recipe_id)
+        return annotate_recipe(row) if row else None
+
+    def _editable(self, recipe_id: str, actor_id: str | None) -> dict | None:
+        row = self._row(recipe_id)
+        if row and actor_id is not None and row.get("created_by") != actor_id:
+            if user_role(self.client, actor_id) != "admin":
+                raise HTTPException(403, "Only the recipe author or an admin can change this recipe")
+        return row
+
+    def _require_package(self, digest: str) -> None:
+        versions = (self.client.table("arcade_package_versions").select("digest")
+                    .eq("digest", digest).limit(1).execute().data)
+        if not versions:
+            raise ValueError("Unknown package digest")
+
+    def _insert(self, payload: dict, actor_id: str | None) -> dict:
+        with _insert_lock:
+            if actor_id is not None:
+                owned = (self.client.table("arcade_recipes").select("recipe_id")
+                         .eq("created_by", actor_id).limit(MAX_RECIPES_PER_USER).execute().data or [])
+                if len(owned) >= MAX_RECIPES_PER_USER:
+                    raise HTTPException(429, "Recipe limit reached")
+            try:
+                return self.client.table("arcade_recipes").insert({**payload, "created_by": actor_id}).execute().data[0]
+            except APIError as err:
+                if err.code == "23505":
+                    raise HTTPException(409, "Recipe already exists") from None
+                raise
+
+    def _update(self, row: dict, changes: dict) -> dict:
+        query = self.client.table("arcade_recipes").update(changes).eq("recipe_id", row["recipe_id"])
+        if row.get("created_by") is not None:
+            query = query.eq("created_by", row["created_by"])
+        rows = query.execute().data
+        if not rows:
+            raise HTTPException(409, "Recipe changed while saving")
+        return rows[0]
+
+    def upsert(self, doc: dict, *, actor_id: str | None) -> dict:
         clean = validate_recipe_doc(doc)
+        existing = self._editable(clean["recipe_id"], actor_id)
+        if clean["package_digest"]:
+            self._require_package(clean["package_digest"])
         now_s = int(time.time())
         now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
         ttl_days = clean["ttl_days"]
         expires_at = None if clean["channel"] == "stable" else now_s + int(ttl_days) * 86400
-        payload = {
-            "recipe_id": clean["recipe_id"],
-            "game_id": clean["game_id"],
-            "title": clean["title"],
-            "channel": clean["channel"],
-            "ttl_days": ttl_days,
-            "expires_at": expires_at,
-            "core": clean["core"],
-            "package_digest": clean["package_digest"],
-            "updated_at": now_iso,
-        }
-        if created_by:
-            payload["created_by"] = created_by
-        rows = self.client.table("arcade_recipes").upsert(payload, on_conflict="recipe_id").execute().data or []
-        row = rows[0] if rows else {**payload, "created_at": now_iso}
+        payload = {**clean, "expires_at": expires_at, "updated_at": now_iso}
+        row = self._update(existing, payload) if existing else self._insert(payload, actor_id)
         return annotate_recipe(row, now=now_s)
 
-    def attach(self, recipe_id: str, package_digest: str, *, ttl_days: int | None = None) -> dict | None:
+    def attach(self, recipe_id: str, package_digest: str, *, actor_id: str | None,
+               ttl_days: int | None = None) -> dict | None:
         if not RECIPE_ID.fullmatch(recipe_id or "") or not DIGEST.fullmatch(package_digest or ""):
             raise ValueError("Invalid recipe_id or package_digest")
-        existing = self.get(recipe_id)
+        existing = self._editable(recipe_id, actor_id)
         if not existing:
             return None
+        self._require_package(package_digest)
         now_s = int(time.time())
         now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
         eff_ttl = existing["ttl_days"] if ttl_days is None else ttl_days
@@ -184,18 +219,22 @@ class RecipeStore:
             if not isinstance(eff_ttl, int) or eff_ttl <= 0 or eff_ttl > 365:
                 raise ValueError("ttl_days must be between 1 and 365")
             expires_at = now_s + eff_ttl * 86400
-        rows = (self.client.table("arcade_recipes")
-                .update({"package_digest": package_digest, "ttl_days": eff_ttl if existing["channel"] != "stable" else None,
-                         "expires_at": expires_at, "updated_at": now_iso})
-                .eq("recipe_id", recipe_id).execute().data or [])
-        row = rows[0] if rows else {**existing, "package_digest": package_digest, "expires_at": expires_at, "updated_at": now_iso}
+        row = self._update(existing, {
+            "package_digest": package_digest,
+            "ttl_days": eff_ttl if existing["channel"] != "stable" else None,
+            "expires_at": expires_at,
+            "updated_at": now_iso,
+        })
         return annotate_recipe(row, now=now_s)
 
-    def delete(self, recipe_id: str) -> bool:
-        if not RECIPE_ID.fullmatch(recipe_id or ""):
+    def delete(self, recipe_id: str, *, actor_id: str) -> bool:
+        existing = self._editable(recipe_id, actor_id)
+        if not existing:
             return False
-        rows = self.client.table("arcade_recipes").delete().eq("recipe_id", recipe_id).execute().data or []
-        return bool(rows)
+        query = self.client.table("arcade_recipes").delete().eq("recipe_id", recipe_id)
+        if existing.get("created_by") is not None:
+            query = query.eq("created_by", existing["created_by"])
+        return bool(query.execute().data)
 
 
 def recipe_store(request: Request) -> RecipeStore:
@@ -267,7 +306,7 @@ async def publish_recipe(request: Request, user=Depends(recipe_publisher),
         raise HTTPException(413, "Recipe exceeds size limit")
     try:
         doc = json.loads(body.decode("utf-8"))
-        saved = recipes.upsert(doc, created_by=str(user.id) if user else None)
+        saved = await run_in_threadpool(recipes.upsert, doc, actor_id=str(user.id) if user else None)
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise HTTPException(400, "Invalid JSON recipe") from None
     except ValueError as err:
@@ -281,7 +320,8 @@ def attach_recipe_package(recipe_id: str, payload: AttachRequest, user=Depends(r
     if not RECIPE_ID.fullmatch(recipe_id):
         raise HTTPException(400, "Invalid recipe_id")
     try:
-        updated = recipes.attach(recipe_id, payload.package_digest, ttl_days=payload.ttl_days)
+        updated = recipes.attach(recipe_id, payload.package_digest, actor_id=str(user.id) if user else None,
+                                 ttl_days=payload.ttl_days)
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     if not updated:
@@ -290,15 +330,10 @@ def attach_recipe_package(recipe_id: str, payload: AttachRequest, user=Depends(r
 
 
 @router.delete("/recipes/{recipe_id}")
-def delete_recipe(recipe_id: str, request: Request, user=Depends(current_user),
+def delete_recipe(recipe_id: str, user=Depends(current_user),
                   recipes: RecipeStore = Depends(recipe_store)):
     if not RECIPE_ID.fullmatch(recipe_id):
         raise HTTPException(400, "Invalid recipe_id")
-    existing = recipes.get(recipe_id)
-    if not existing:
+    if not recipes.delete(recipe_id, actor_id=str(user.id)):
         raise HTTPException(404, "Unknown recipe")
-    is_admin = user_role(request.app.state.mcp_supabase, user.id) == "admin"
-    if existing.get("created_by") != str(user.id) and not is_admin:
-        raise HTTPException(403, "Only the recipe author or an admin can delete this recipe")
-    recipes.delete(recipe_id)
     return {"ok": True, "recipe_id": recipe_id}
