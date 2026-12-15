@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 import threading
 import time
@@ -76,6 +78,16 @@ class CollisionMeshCache:
 _MESH_CACHE = CollisionMeshCache()
 _IMPROVE_SEMAPHORE = threading.Semaphore(1)
 _REPLAY_PREP_SEMAPHORE = threading.Semaphore(2)
+
+
+@contextmanager
+def replay_prep_slot() -> Iterator[None]:
+    if not _REPLAY_PREP_SEMAPHORE.acquire(blocking=False):
+        raise FlashSearchBusyError("Replay processing is busy. Retry in a moment.")
+    try:
+        yield
+    finally:
+        _REPLAY_PREP_SEMAPHORE.release()
 
 
 def _find_collision_file(root: Path, manifest: dict[str, Any]) -> Path:

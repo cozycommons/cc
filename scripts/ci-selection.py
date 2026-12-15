@@ -185,6 +185,10 @@ def select(paths, test_files):
             elif path.startswith("projects/commons/backend/migrations/") and "dice" in path.lower():
                 # Trips reads canonical display fields from dice_profiles.
                 backend.update({"dice", "trips"})
+                migration = f"_{Path(path).stem.lower()}_"
+                for owner in BACKEND_PROJECTS:
+                    if f"_{owner}_" in migration:
+                        backend.update({owner, *DEPENDENTS.get(owner, ())})
                 trips = True
             elif path.startswith("projects/commons/backend/migrations/") and "beli" in path.lower():
                 backend.update(INTEGRATIONS)

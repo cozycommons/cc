@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import request_validation
 from arcade import github_releases
 from coach import assets, flash_service, flash_sim, routes
 from commons_account.routes import current_user
@@ -286,3 +287,30 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
         flash_service._IMPROVE_SEMAPHORE.release()
 
     flash_service._MESH_CACHE.close_all()
+
+
+def test_flash_routes_reject_invalid_coordinates_before_loading_maps(tmp_path: Path) -> None:
+    app = FastAPI()
+    request_validation.install(app)
+    app.state.coach_supabase = FakeSupabase()
+    app.state.coach_assets = assets.CoachMapAssetStore(app.state.coach_supabase, cache_dir=tmp_path)
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=str(uuid4()))
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app, raise_server_exceptions=False)
+    base = {"map_id": "bind", "origin_cm": [0, 0, 160]}
+    for invalid in (
+        {"origin_cm": [float("nan"), 0, 160]},
+        {"origin_cm": [0, 0, "Infinity"]},
+        {"enemies": [{"pos_cm": [None, 0, 1]}]},
+        {"mates": [{"eye_cm": [1, 2, 3], "yaw_deg": "NaN"}]},
+        {"smokes": [{"x": [], "y": 0, "z": 0}]},
+    ):
+        for route, angles in (
+            ("public/flash/simulate", {"yaw_deg": 0, "pitch_deg": 0}),
+            ("flash/improve", {"thrower_yaw": 0}),
+        ):
+            response = client.post(
+                f"/coach/{route}", content=json.dumps(base | angles | invalid),
+                headers={"Content-Type": "application/json"},
+            )
+            assert response.status_code == 422, response.text

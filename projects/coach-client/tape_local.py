@@ -10,7 +10,7 @@ Usage:
     python projects/coach-client/tape_local.py
 
     # Serve across your Tailnet
-    python projects/coach-client/tape_local.py --host 0.0.0.0 --port 8765
+    python projects/coach-client/tape_local.py --host 0.0.0.0 --allow-host node.example.ts.net
 """
 
 from __future__ import annotations
@@ -30,11 +30,9 @@ MAP_OR_PLACE_RE = re.compile(r"^/api/(csgo-maps|cs2-maps|csgo-places)/([A-Za-z0-
 RADAR_ROUTE_RE = re.compile(r"^/api/csgo-radar/([A-Za-z0-9_-]+)(?:/([A-Za-z0-9_-]+))?$")
 MODEL_ROUTE_RE = re.compile(r"^/api/csgo-models/((?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:glb|json))$")
 
-ALLOWED_ORIGIN_PATTERNS = (
-    re.compile(r"^https://(?:[a-zA-Z0-9-]+\.)?cozycommons\.dev$"),
-    re.compile(r"^http://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$"),
-    re.compile(r"^https?://[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.ts\.net(?::\d{1,5})?$"),
-)
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
+HOST_RE = re.compile(r"([a-zA-Z0-9.-]+|\[::1\])(?::[0-9]{1,5})?")
+
 
 MIME_BY_SUFFIX = {
     ".json": "application/json; charset=utf-8",
@@ -58,9 +56,11 @@ def default_data_dir() -> Path:
 def is_allowed_origin(origin: str, extra_origins: Iterable[str] = ()) -> bool:
     if not origin or "\r" in origin or "\n" in origin:
         return False
-    if origin in extra_origins:
+    if origin == "https://cozycommons.dev" or origin in extra_origins:
         return True
-    return any(p.fullmatch(origin) for p in ALLOWED_ORIGIN_PATTERNS)
+    scheme, _, authority = origin.partition("://")
+    host = HOST_RE.fullmatch(authority)
+    return scheme in {"http", "https"} and host is not None and host[1].lower() in LOOPBACK_HOSTS
 
 
 def _read_json(path: Path, fallback):
@@ -197,13 +197,29 @@ def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]
     return 404, "application/json; charset=utf-8", {"error": "Unknown Tape node route"}
 
 
-def make_handler(data_dir: Path, extra_origins: tuple[str, ...] = ()):
+def make_handler(
+    data_dir: Path, extra_origins: tuple[str, ...] = (), extra_hosts: tuple[str, ...] = ()
+) -> type[BaseHTTPRequestHandler]:
+    allowed_hosts = LOOPBACK_HOSTS | {name.lower() for name in extra_hosts}
+
     class TapeLocalHandler(BaseHTTPRequestHandler):
-        def _send_cors(self):
-            raw_origin = self.headers.get("Origin", "")
-            safe_origin = raw_origin.replace("\r", "").replace("\n", "")
-            if safe_origin == raw_origin and is_allowed_origin(safe_origin, extra_origins):
-                self.send_header("Access-Control-Allow-Origin", safe_origin)
+        def parse_request(self) -> bool:
+            if not super().parse_request():
+                return False
+            hosts = self.headers.get_all("Host", [])
+            host = HOST_RE.fullmatch(hosts[0]) if len(hosts) == 1 else None
+            if not host or host[1].lower() not in allowed_hosts:
+                self.send_error(403, "Host not allowed")
+                return False
+            origins = self.headers.get_all("Origin", [])
+            if origins and (len(origins) != 1 or not is_allowed_origin(origins[0], extra_origins)):
+                self.send_error(403, "Origin not allowed")
+                return False
+            return True
+
+        def _send_cors(self) -> None:
+            if origin := self.headers.get("Origin"):
+                self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
                 self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -247,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Serve local CS:GO / CS2 maps, rigged models, radars, and rounds to Tape.",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (use 0.0.0.0 for Tailnet)")
+    parser.add_argument("--allow-host", action="append", default=[], help="Additional node hostname or IP (repeatable)")
     parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
     parser.add_argument("--data-dir", type=Path, default=default_data_dir(), help="Local data directory")
     parser.add_argument(
@@ -261,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     health = build_health_payload(data_dir)
     server = ThreadingHTTPServer(
         (args.host, args.port),
-        make_handler(data_dir, tuple(args.allow_origin)),
+        make_handler(data_dir, tuple(args.allow_origin), tuple(args.allow_host)),
     )
     print(f"Tape Local Node listening on http://{args.host}:{args.port}")
     print(f"  Data dir : {data_dir}")

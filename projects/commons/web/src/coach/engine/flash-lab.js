@@ -4,6 +4,9 @@ import { coachFetch } from "./coachBridge.js";
 import * as THREE from "three";
 
 const MAX_DOTS = 96;
+const GRADE_CLASSES = new Map([
+  ["A", "fl-g-a"], ["B", "fl-g-b"], ["C", "fl-g-c"], ["D", "fl-g-d"], ["F", "fl-g-f"],
+]);
 
 function fmtClock(t) {
   const s = Math.max(0, Math.round(Number(t) || 0));
@@ -649,9 +652,9 @@ export function createFlashLab({
     }
     return gradedFlashes
       .map((f, idx) => {
-        const cls = `fl-grade fl-g-${f.grade.toLowerCase()}`;
+        const cls = GRADE_CLASSES.get(String(f.grade).toUpperCase()) || "";
         const active = idx === selectedFlashIdx ? " active" : "";
-        const dodgeTxt = f.dodge_ms != null ? `${f.dodge_ms} ms · ${f.dodge_label}` : f.dodge_label;
+        const dodgeTxt = Number.isFinite(f.dodge_ms) ? `${f.dodge_ms} ms · ${f.dodge_label}` : f.dodge_label;
         const pathNote = f.path_source === "estimated" ? "Estimated path" : f.path_source === "recorded" ? "Recorded path" : "Path unavailable";
         const noteTxt = improveNoteByIdx.get(idx);
         const canImprove = !f.alternative && f.is_kayo && f.grade_id && ["C", "D", "F"].includes(String(f.grade || "").toUpperCase());
@@ -675,7 +678,7 @@ export function createFlashLab({
         return (
           `<article class="fl-card${active}">` +
           `<div class="fl-card-head">` +
-          `<span class="${cls}">${esc(f.grade)}</span>` +
+          `<span class="fl-grade ${cls}">${esc(f.grade)}</span>` +
           `<span class="fl-meta">${esc(fmtClock(f.t))} · ${esc(f.kind)} · ${pathNote} · ${esc(dodgeTxt)}</span>` +
           `<button type="button" class="fl-btn" data-watch="${idx}">Watch</button>` +
           `</div>` +
@@ -688,9 +691,11 @@ export function createFlashLab({
   }
 
   function renderLabTab() {
+    const fuse = Number.isFinite(lastLabResult?.fuse_s) ? `${esc(lastLabResult.fuse_s)} s` : "Unavailable";
+    const bounces = Array.isArray(lastLabResult?.bounces) ? lastLabResult.bounces.length : 0;
     const resHtml = lastLabResult
       ? `<div class="fl-res">` +
-        `<strong>${esc(lastLabResult.label)} · ${lastLabResult.fuse_s} s${lastLabResult.bounces?.length ? ` · ${lastLabResult.bounces.length} bounce` : ""}</strong>` +
+        `<strong>${esc(lastLabResult.label)} · ${fuse}${bounces ? ` · ${bounces} bounce` : ""}</strong>` +
         `<p>${esc(lastLabResult.verdict)}</p>` +
         `<div class="fl-legend"><span><i style="background:#4ef2a1"></i>Pop-flash (&le;250 ms)</span><span><i style="background:#ffc65c"></i>Telegraphed</span></div>` +
         `<form class="fl-save-row" id="fl-save-form">` +

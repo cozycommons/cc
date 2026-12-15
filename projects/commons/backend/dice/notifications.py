@@ -63,7 +63,7 @@ def notify_ranked_game(
         .data
         or []
     )
-    recipients = [row["phone_number"] for row in rows if row.get("phone_number")]
+    recipients = [row for row in rows if row.get("phone_number")]
     if not recipients:
         return
 
@@ -71,8 +71,8 @@ def notify_ranked_game(
 
     client = TwilioClient(account_sid, auth_token)
     body = _build_message(game)
-    for phone_number in recipients:
+    for recipient in recipients:
         try:
-            client.messages.create(to=phone_number, from_=from_number, body=body)
+            client.messages.create(to=recipient["phone_number"], from_=from_number, body=body)
         except Exception:
-            logger.exception("Failed to send Dice game-result SMS to %s", phone_number)
+            logger.error("Failed to send Dice game-result SMS to user %s", recipient["user_id"])

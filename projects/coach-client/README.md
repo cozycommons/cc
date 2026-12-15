@@ -18,11 +18,15 @@ Two **zero-dependency, stdlib-only** local tools for **Tape** (`https://cozycomm
 python projects/coach-client/tape_local.py
 
 # Serve across your Tailnet
-python projects/coach-client/tape_local.py --host 0.0.0.0 --port 8765
+python projects/coach-client/tape_local.py --host 100.64.0.12 --allow-host node.example.ts.net
 
 # Custom data directory
 python projects/coach-client/tape_local.py --data-dir "D:\tape-data"
 ```
+
+The node accepts loopback hosts by default. For Tailnet access, substitute the node’s Tailnet IP and DNS name above. Repeat `--allow-host` for each hostname or IP used in the node URL. Binding an address alone does not allow that Host header.
+
+Browser requests are allowed from `https://cozycommons.dev` and loopback origins. If Tape itself runs on your Tailnet, add its exact origin with `--allow-origin https://viewer.example.ts.net`. Include the port for a nonstandard port. Repeat the flag for additional trusted viewers.
 
 Open **Tape** (`https://cozycommons.dev/tape?game=csgo` or `?game=cs2`), enter your node URL (`http://127.0.0.1:8765` or `http://<tailnet-host>:8765`), and click **Connect Node**.
 
