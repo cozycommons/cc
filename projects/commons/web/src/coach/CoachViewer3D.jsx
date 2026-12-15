@@ -17,42 +17,44 @@ const ENGINE_MARKUP = `
     <button type="button" class="opening-back">Back to Tape</button>
   </div>
 </dialog>
-<header>
-  <button type="button" id="coach-back-btn" class="coach-studio-back">← Tape</button>
-  <h1 id="title">3D round</h1>
-  <button type="button" id="browse-rounds" hidden>Rounds</button>
-  <select id="round" aria-label="Round"></select>
-  <label class="muted" id="naming-wrap" hidden><input type="checkbox" id="naming"> Name places</label>
-  <div class="coach-mode-seg" id="coach-mode-seg" role="group" aria-label="Viewer mode">
-    <button type="button" id="study-link">Fight Study</button>
-    <button type="button" class="is-active" aria-pressed="true" disabled>Full Replay</button>
+<header id="tape-hdr">
+  <div class="tape-hdr-left">
+    <button type="button" id="coach-back-btn" class="coach-studio-back">← Tape</button>
+    <h1 id="title">3D round</h1>
+    <select id="round" aria-label="Round"></select>
+    <button type="button" id="browse-rounds" hidden>Recordings</button>
   </div>
-  <button id="round-eyes" hidden>Your eyes</button>
-  <button id="round-pov" hidden>Killer's eyes</button>
+  <div class="coach-mode-seg" id="coach-mode-seg" role="group" aria-label="Viewer mode">
+    <button type="button" id="full-link" class="is-active" aria-pressed="true">Full Replay</button>
+    <button type="button" id="study-link" aria-pressed="false">Fight Study</button>
+  </div>
   <div class="coach-hdr-right">
     <button type="button" id="coach-share-btn" hidden>Share</button>
-    <details class="hdr-more" id="tools-menu"><summary>Tools ▾</summary><div class="hdr-pop">
+    <button type="button" id="drawer-toggle" aria-expanded="false" aria-controls="tape-drawer">Panel</button>
+    <details class="hdr-more" id="tools-menu"><summary aria-label="More viewer tools">More ▾</summary><div class="hdr-pop">
       <div class="hdr-tools-grid">
-        <button id="btn-punch" class="obs-btn" aria-pressed="true" hidden>Aim punch</button>
-        <button id="btn-xray" class="obs-btn" aria-pressed="true" hidden title="Toggle X-ray outlines (X)">X-ray</button>
-        <button id="btn-radar" class="obs-btn" aria-pressed="false" hidden title="Toggle tactical radar (M)">Radar</button>
-        <button id="btn-pip" class="obs-btn" aria-pressed="false" hidden title="Toggle enemy picture-in-picture (P)">Enemy PiP</button>
-        <button id="btn-intel" class="obs-btn" aria-pressed="false" hidden title="Toggle fight intel (I)">Intel</button>
-        <button id="btn-quiz" class="obs-btn" aria-pressed="false" hidden title="Pause 2 s before a fight and read the clues first (Q)">Quiz me</button>
-        <button id="btn-flash-lab" class="obs-btn" aria-pressed="false" hidden title="Grade your flashes and test 3D bounce trajectories (F)">Flash Lab</button>
-        <button id="btn-audio" class="obs-btn" aria-pressed="false" hidden title="Toggle stereo footsteps, shots, and hit cues (A)">Sound</button>
+        <button type="button" id="round-eyes" hidden>Your eyes</button>
+        <button type="button" id="round-pov" hidden>Killer's eyes</button>
+        <button type="button" id="btn-punch" class="obs-btn" aria-pressed="true" hidden>Aim punch</button>
+        <button type="button" id="btn-xray" class="obs-btn" aria-pressed="true" hidden title="Toggle X-ray outlines (X)">X-ray</button>
+        <button type="button" id="btn-radar" class="obs-btn" aria-pressed="false" hidden title="Toggle tactical radar (M)">Radar</button>
+        <button type="button" id="btn-pip" class="obs-btn" aria-pressed="false" hidden title="Toggle enemy picture-in-picture (P)">Enemy PiP</button>
+        <button type="button" id="btn-intel" class="obs-btn" aria-pressed="false" hidden title="Toggle fight intel (I)">Intel</button>
+        <button type="button" id="btn-quiz" class="obs-btn" aria-pressed="false" hidden title="Pause 2 s before a fight and read the clues first (Q)">Quiz me</button>
+        <button type="button" id="btn-flash-lab" class="obs-btn" aria-pressed="false" hidden title="Grade your flashes and test 3D bounce trajectories (F)">Flash Lab</button>
+        <button type="button" id="btn-audio" class="obs-btn" aria-pressed="false" hidden title="Toggle stereo footsteps, shots, and hit cues (A)">Sound</button>
       </div>
       <div class="hdr-sep"></div>
       <label class="muted">Follow <select id="follow"></select></label>
       <label class="muted"><input type="checkbox" id="names" checked> Names</label>
       <label class="muted"><input type="checkbox" id="calls" checked> Callouts</label>
       <a id="flat" class="muted" href="#" hidden>2D map</a>
+      <button type="button" id="mode" hidden>Full round</button>
     </div></details>
-    <button id="mode" hidden>Full round</button>
   </div>
 </header>
 <dialog id="round-picker" aria-label="Local demos and rounds">
-  <form method="dialog"><strong>Rounds</strong><button>Close</button></form>
+  <form method="dialog"><strong>Recordings &amp; Rounds</strong><button>Close</button></form>
   <div id="round-list">Loading rounds…</div>
 </dialog>
 <section id="gotv" hidden aria-label="Players and score">
@@ -83,8 +85,6 @@ const ENGINE_MARKUP = `
     <div id="hud-pause-pill" hidden aria-live="polite"></div>
     <div id="obs-radar-wrap" hidden><canvas id="obs-radar"></canvas></div>
     <button type="button" id="pip-frame" hidden aria-label="Swap to enemy eyes"><span id="pip-label"></span></button>
-    <section id="obs-intel" hidden aria-label="Fight intel"></section>
-    <section id="flash-panel" hidden aria-label="Flash Lab and Grader"></section>
     <section id="flash-compare-bar" hidden aria-live="polite"></section>
     <section id="coach-card" hidden aria-live="polite">
       <div class="coach-head"><span class="coach-tag" id="coach-tag"></span><button type="button" class="coach-close" id="coach-close" aria-label="Hide takeaway">✕</button></div>
@@ -110,47 +110,67 @@ const ENGINE_MARKUP = `
       </div>
     </section>
     <div id="clip-progress" hidden><div id="clip-progress-bar"></div></div>
-    <div id="namer">
-      <div id="place-level" role="group" aria-label="What to name"><button type="button" data-level="region" aria-pressed="true">Big regions</button><button type="button" data-level="piece" aria-pressed="false">Small pieces</button><button type="button" data-level="callout" aria-pressed="false">Proposed</button></div>
-      <div id="callout-level" role="group" aria-label="Which proposed callouts" hidden><button type="button" data-sub="swaths" aria-pressed="true">Swaths</button><button type="button" data-sub="fights" aria-pressed="false">Fight spaces</button><button type="button" data-sub="spots" aria-pressed="false">Spots</button></div>
-      <form id="namer-form" hidden><i id="namer-chip"></i><input id="namer-name" list="place-options" maxlength="60" autocomplete="off" autocapitalize="words" enterkeyhint="done" aria-label="Name for this place"><button type="button" id="namer-accept" hidden>Accept</button><button type="button" id="namer-save">Save</button><button type="button" id="namer-skip">Skip</button><button type="button" id="namer-close" aria-label="Close">✕</button></form>
-      <div id="namer-more"><button type="button" id="namer-cut" hidden>Cut a part out</button><button type="button" id="namer-back" hidden>Put its squares back</button></div>
-      <p id="namer-hint" class="muted"></p>
-      <datalist id="place-options"></datalist>
-    </div></div>
-  <aside>
-    <button id="places-toggle" aria-label="Show or hide the list of places"></button>
-    <section id="places">
-      <h2>Places on this map</h2>
-      <p id="place-count"></p>
-      <div id="place-list"></div>
-      <label class="muted">Hide everything above this height <input type="range" id="place-cut"></label>
-      <p id="place-saved" class="muted" aria-live="polite"></p>
-      <button id="place-copy">Copy</button>
-      <textarea id="place-json" readonly aria-label="Your names as JSON"></textarea>
-    </section>
-    <div id="round-box"><h2>This round</h2>
-    <div id="feed"></div></div>
-    <details class="key muted"><summary>Shortcuts</summary>
-      Drag to turn, right-drag to move, scroll to zoom. Space plays, ← → (or J/K) switch clips or jump 5 s, comma and period step 0.1 s. Press G for auto-play reel, L to loop, E to flip Your eyes / Killer's eyes, V for half speed, X for X-ray, M for radar, P for enemy PiP, I for intel, Q for quiz mode, <span id="flash-keys" hidden>F for Flash Lab, T to throw a preview flash,</span> and A for stereo sound.<br><br>
-      <span id="about-map">Map geometry streams directly from your installed private map package.</span>
-    </details>
+  </div>
+  <aside id="tape-drawer" hidden aria-label="Analysis panel">
+    <div class="drawer-head">
+      <div class="drawer-tabs" role="tablist" aria-label="Analysis views">
+        <button type="button" role="tab" id="drawer-tab-events" data-drawer="events" aria-selected="true">Events</button>
+        <button type="button" role="tab" id="drawer-tab-intel" data-drawer="intel" aria-selected="false" hidden>Intel</button>
+        <button type="button" role="tab" id="drawer-tab-flash" data-drawer="flash" aria-selected="false" hidden>Flash Lab</button>
+      </div>
+      <button type="button" id="drawer-close" class="drawer-close" aria-label="Close panel">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div id="drawer-pane-events" class="drawer-pane">
+        <div id="round-box"><h2>Round events</h2><div id="feed"></div></div>
+        <details class="key muted"><summary>Shortcuts</summary>
+          <p id="shortcuts-text">Space plays/pauses, ← → jump events, , / . step 0.1 s, E flips POV, X toggles X-ray, M radar, P PiP, A sound, L loop, Esc closes panels.</p>
+          <span id="flash-keys" hidden></span>
+          <span id="about-map">Map geometry streams directly from your installed private map package.</span>
+        </details>
+      </div>
+      <div id="drawer-pane-intel" class="drawer-pane" hidden>
+        <section id="obs-intel" aria-label="Fight intel"></section>
+      </div>
+      <div id="drawer-pane-flash" class="drawer-pane" hidden>
+        <section id="flash-panel" aria-label="Flash Lab and Grader"></section>
+      </div>
+    </div>
   </aside>
 </div>
 <p id="aimline" hidden aria-live="polite"></p>
 <nav id="moment-nav" aria-label="Key moments" hidden>
   <div id="moment-filters" role="group" aria-label="Filter clips" hidden></div>
   <div id="moment-strip" role="list" aria-label="Clips"></div>
-  <div id="moment-controls"><button id="prev" title="Previous clip (J or ←)">Prev</button><button id="clip" title="Play or pause slow-mo clip (Space)">Replay slow</button><button id="next" title="Next clip (K or →)">Next</button><button id="eyes" aria-pressed="false" title="Toggle Your eyes (E)">Your eyes</button><button id="moment-pov" aria-pressed="false" hidden title="Toggle Killer's eyes (E)">Killer's eyes</button><button id="reel" aria-pressed="false" title="Auto-advance through clips (G)">Auto-reel</button><button id="loop-clip" aria-pressed="false" title="Loop this clip (L)">Loop</button><label id="slow-wrap" hidden><input type="checkbox" id="slow"> Full slow-mo (V)</label><button id="all" hidden>Show all</button><button id="m-step-back" hidden>−0.1s</button><button id="m-step-fwd" hidden>+0.1s</button></div>
+  <div id="moment-controls"><button id="prev" title="Previous clip (J or ←)">Prev</button><button id="clip" title="Play or pause slow-mo clip (Space)">Replay slow</button><button id="next" title="Next clip (K or →)">Next</button><button id="eyes" aria-pressed="false" title="Toggle Your eyes (E)">Your eyes</button><button id="moment-pov" aria-pressed="false" hidden title="Toggle Killer's eyes (E)">Killer's eyes</button><button id="reel" aria-pressed="false" title="Auto-advance through clips (G)">Auto-reel</button><button id="loop-clip" aria-pressed="false" title="Loop this clip (L)">Loop</button><label id="slow-wrap" hidden><input type="checkbox" id="slow"> Full slow-mo (V)</label><button id="all" hidden>Show all</button></div>
 </nav>
 <div id="bar">
-  <button id="play" title="Play or pause">▶</button>
-  <button id="rw3" title="Rewind 3 seconds">−3s</button>
-  <button id="step-back" title="Step back 0.1 seconds">−0.1s</button>
-  <button id="step-fwd" title="Step forward 0.1 seconds">+0.1s</button>
-  <select id="speed" aria-label="Speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
-  <div id="seek-wrap"><input type="range" id="seek" min="0" max="100" step="0.05" value="0" aria-label="Time"><div id="seek-pins"></div></div>
-  <span id="clock">0:00</span>
+  <div id="seek-wrap">
+    <div id="seek-ribbon" aria-hidden="true">
+      <div id="seek-fill"></div>
+      <div id="seek-pins"></div>
+      <div id="seek-playhead"></div>
+    </div>
+    <div id="seek-tip" hidden aria-hidden="true"></div>
+    <input type="range" id="seek" min="0" max="100" step="0.05" value="0" aria-label="Round timeline">
+  </div>
+  <div class="transport-row">
+    <span id="clock">00:00 / 00:00</span>
+    <span class="transport-center">
+      <button type="button" id="prev-ev" class="tr-icon" title="Previous event (←)" aria-label="Previous event"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 5 8 12l10 7z"/></svg></button>
+      <button type="button" id="rw3" class="tr-step" title="Rewind 3 seconds">−3s</button>
+      <button type="button" id="step-back" class="tr-step" title="Step back 0.1 seconds (,)">−0.1s</button>
+      <button type="button" id="play" class="tr-play" title="Play or pause (Space)" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-glyph" d="M8 5v14l11-7z"/></svg></button>
+      <button type="button" id="step-fwd" class="tr-step" title="Step forward 0.1 seconds (.)">+0.1s</button>
+      <button type="button" id="next-ev" class="tr-icon" title="Next event (→)" aria-label="Next event"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 5l10 7-10 7z"/></svg></button>
+    </span>
+    <span class="transport-right">
+      <select id="speed" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+      <button type="button" id="bar-audio" class="tr-pill" aria-pressed="false" title="Toggle directional sound (A)" aria-label="Toggle sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg></button>
+      <button type="button" id="bar-loop" class="tr-pill" aria-pressed="false" title="Loop round (L)" aria-label="Loop round"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V8a3 3 0 0 0-3-3H4m3-3L4 5l3 3M4 14v2a3 3 0 0 0 3 3h13m-3-3 3 3-3 3"/></svg></button>
+      <button type="button" id="bar-expand" class="tr-pill" aria-pressed="false" title="Expand viewer" aria-label="Expand viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </span>
+  </div>
 </div>
 `;
 
@@ -355,12 +375,34 @@ export default function CoachViewer3D({
 
     const modeSeg = rootEl.querySelector('#coach-mode-seg');
     if (modeSeg) modeSeg.hidden = !matchId || isSourceGame;
+    const fullBtn = rootEl.querySelector('#full-link');
     const studyBtn = rootEl.querySelector('#study-link');
+    const syncModeButtons = (mode) => {
+      const isStudy = mode === 'study';
+      if (fullBtn) {
+        fullBtn.classList.toggle('is-active', !isStudy);
+        fullBtn.setAttribute('aria-pressed', String(!isStudy));
+      }
+      if (studyBtn) {
+        studyBtn.classList.toggle('is-active', isStudy);
+        studyBtn.setAttribute('aria-pressed', String(isStudy));
+      }
+    };
+    syncModeButtons(startMode);
+    if (fullBtn) {
+      fullBtn.onclick = () => {
+        setViewerMode('round');
+        viewerModeRef.current = 'round';
+        syncModeButtons('round');
+        controllerRef.current?.setViewerMode?.('round');
+      };
+    }
     if (studyBtn) {
       studyBtn.hidden = !matchId || isSourceGame;
       studyBtn.onclick = () => {
         setViewerMode('study');
         viewerModeRef.current = 'study';
+        syncModeButtons('study');
         controllerRef.current?.setViewerMode?.('study');
       };
     }
@@ -455,11 +497,13 @@ export default function CoachViewer3D({
         if (isSourceGame) return;
         setViewerMode('study');
         viewerModeRef.current = 'study';
+        syncModeButtons('study');
         controllerRef.current?.setViewerMode?.('study');
       },
       onToggleFullTools: () => {
         setViewerMode('round');
         viewerModeRef.current = 'round';
+        syncModeButtons('round');
         controllerRef.current?.setViewerMode?.('round');
       },
     });

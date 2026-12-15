@@ -12,7 +12,7 @@ const paths = {
   focus:"M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5M12 9v6m-3-3h6",
 };
 const icon = id => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[id] + '"/></svg>';
-const button = (id, text) => '<button id="fs-' + id + '" title="' + text + '" aria-label="' + text + '">' + icon(id) + '</button>';
+const button = (id, text) => '<button type="button" id="fs-' + id + '" title="' + text + '" aria-label="' + text + '">' + icon(id) + '</button>';
 const $ = id => document.getElementById("fs-" + id);
 const clock = t => (t < 0 ? "−" : "") + String(Math.floor(Math.abs(t) / 60)).padStart(2,"0") + ":" + (Math.abs(t) % 60).toFixed(2).padStart(5,"0");
 const direction = d => Math.abs(d).toFixed(1) + "° " + (d < 0 ? "left" : "right");
@@ -26,81 +26,38 @@ export function createStudy(api) {
   let predicting = false, guess = null, hold = 0.5;
   let compared, comparison, pending = 0, loading = false, notice = "", lastPlaying, lastNote, lastGraph;
   let active = true;
-  const { visual, qs, stage, hostEl, signal, onBack, onToggleFullTools, onShare } = api;
+  const { visual, qs, stage, hostEl, signal } = api;
   const stageHomeParent = stage.parentElement;
   const stageHomeNext = stage.nextSibling;
   const main = document.createElement("div");
   main.id = "fs-shell";
   (hostEl || document.body).append(main);
   main.innerHTML = `
-    <div class="fs-top">
-      <button type="button" id="fs-exit" class="coach-studio-back" aria-label="Back to Tape">← Tape</button>
-      <strong id="fs-map"></strong>
-      <select id="fs-round" aria-label="Round"></select>
-      <button id="fs-clips" aria-expanded="false">Clips</button><div class="fs-fights">${button("back","Previous fight")}<select id="fs-fight" aria-label="Fight"></select>${button("forward","Next fight")}</div>
-      <div class="coach-mode-seg" role="group" aria-label="Viewer mode">
-        <button type="button" class="is-active" aria-pressed="true" disabled>Fight Study</button>
-        <button type="button" id="fs-full">Full Replay</button>
-      </div>
-      <button type="button" id="fs-share" hidden>Share</button>
+    <div id="fs-subbar">
+      <div id="fs-modes">${["Watch","Aim","Movement","Utility","Opponent"].map(m=>'<button type="button" data-mode="'+m.toLowerCase()+'">'+m+'</button>').join("")}</div>
+      <div class="fs-fights">${button("back","Previous fight")}<select id="fs-fight" aria-label="Fight"></select>${button("forward","Next fight")}</div>
     </div>
-    <div id="fs-modes">${["Watch","Aim","Movement","Utility","Opponent"].map(m=>'<button data-mode="'+m.toLowerCase()+'">'+m+'</button>').join("")}</div>
     <div id="fs-unavailable" role="status" hidden></div>
     <div id="fs-style" hidden role="group" aria-label="Flash presentation">
-      <button id="fs-game">Game view</button><button id="fs-study">Analysis</button>
+      <button type="button" id="fs-game">Game view</button><button type="button" id="fs-study">Analysis</button>
       <select id="fs-listen" aria-label="Flash audio" hidden><option value="actual">Hear original</option><option value="trial">Hear trial</option></select>
     </div>
     <div id="fs-film"></div>
     <div id="fs-strip">
       <div id="fs-marks"></div>
       <input type="range" id="fs-seek" min="0" max="1" step=".0001" aria-label="Seek between events">
-      <div class="fs-controls"><button id="fs-tools" aria-expanded="false">More</button><time id="fs-clock"></time><nav>${button("prev","Previous event")}${button("play","Play")}${button("next","Next event")}</nav>
-        <div>${button("volume","Directional sound")}<button id="fs-rate" title="Playback speed">1×</button>${button("loop","Loop clip")}${button("focus","Expand viewer")}</div>
+      <div class="fs-controls"><button type="button" id="fs-tools" aria-expanded="false">More</button><time id="fs-clock"></time><nav>${button("prev","Previous event")}${button("play","Play")}${button("next","Next event")}</nav>
+        <div>${button("volume","Directional sound")}<button type="button" id="fs-rate" title="Playback speed">1×</button>${button("loop","Loop clip")}${button("focus","Expand viewer")}</div>
       </div>
     </div>
     <div id="fs-lesson"><div class="fs-copy"><small id="fs-tag"></small><h2 id="fs-head"></h2><p id="fs-note"></p></div>
-    <button id="fs-guide" hidden></button><div id="fs-analysis"><div id="fs-chart"></div>
+    <button type="button" id="fs-guide" hidden></button><div id="fs-analysis"><div id="fs-chart"></div>
       <label id="fs-hold" hidden>Adjust hold <input id="fs-amount" type="range" min="10" max="100" value="50" step="5"><output id="fs-percent">50%</output></label>
       <div id="fs-adjust" hidden><label>Yaw <input id="fs-yaw" type="range" min="-75" max="75" value="0"><output id="fs-y"></output></label>
       <label>Pitch <input id="fs-pitch" type="range" min="-55" max="55" value="0"><output id="fs-p"></output></label>
       <select id="fs-kind" aria-label="Throw type"><option value="overhand">Overhand</option><option value="underhand">Underhand</option></select></div>
     </div>
-    <div class="fs-actions"><button id="fs-check" hidden>Check coverage</button><button id="fs-predict">Call the angle</button><button id="fs-alt"></button><button hidden id="fs-compare"></button><button id="fs-replay">Replay approach</button></div></div>`;
-  $("exit").onclick = () => onBack?.();
-  $("full").onclick = () => onToggleFullTools?.();
-  const shareBtn = $("share");
-  if (shareBtn && typeof onShare === "function") {
-    shareBtn.hidden = false;
-    shareBtn.onclick = async () => {
-      const prev = shareBtn.textContent;
-      shareBtn.disabled = true;
-      shareBtn.textContent = "Copying…";
-      try {
-        const result = await onShare({
-          round: r?.round ?? 0,
-          t: Number(api.time().toFixed(2)),
-          mode: "study",
-          clip: $("fight")?.selectedIndex ?? 0,
-          lens: mode,
-        });
-        const copied = typeof result === "object" ? result?.copied : Boolean(result);
-        const url = typeof result === "object" ? result?.url : "";
-        if (copied) {
-          shareBtn.textContent = "Link copied!";
-        } else if (url) {
-          window.prompt("Copy public replay link", url);
-          shareBtn.textContent = "Link ready";
-        } else {
-          shareBtn.textContent = "Copy failed";
-        }
-      } catch {
-        shareBtn.textContent = "Copy failed";
-      } finally {
-        shareBtn.disabled = false;
-        setTimeout(() => { if (shareBtn.isConnected) shareBtn.textContent = prev; }, 2200);
-      }
-    };
-  }
+    <div class="fs-actions"><button type="button" id="fs-check" hidden>Check coverage</button><button type="button" id="fs-predict">Call the angle</button><button type="button" id="fs-alt"></button><button type="button" hidden id="fs-compare"></button><button type="button" id="fs-replay">Replay approach</button></div></div>`;
   $("film").append(stage);
   stage.insertAdjacentHTML("beforeend", '<div id="fs-view"></div><div id="fs-state"></div><button id="fs-place" aria-label="Mark the expected head position" hidden></button>');
   const pov=document.createElement("select");
@@ -117,9 +74,9 @@ export function createStudy(api) {
   function selectedOpponent(){
     return duel.perspectives?.find(p=>p.id===pov.value);
   }
-  for (const name of ["clips","tools"]) {
-    $(name).onclick=()=>{
-      $(name).setAttribute("aria-expanded",main.classList.toggle("show-"+name));
+  if ($("tools")) {
+    $("tools").onclick=()=>{
+      $("tools").setAttribute("aria-expanded",main.classList.toggle("show-tools"));
       window.dispatchEvent(new Event("resize"));
     };
   }
@@ -480,8 +437,6 @@ export function createStudy(api) {
     main.inert = true;
     try {
       r = await api.load(n);
-      put("map", r.map);
-      $("round").replaceChildren(...r.rounds.map(a=>new Option("Round "+(a.n+1), a.n,false,a.n===r.round)));
       const all = fights(r);
       $("fight").replaceChildren(...all.map((a,i)=>new Option((i+1)+" / "+all.length+" · "+a.enemy_agent,i)));
       if (!all.length) $("fight").add(new Option("Full round",0));
@@ -503,7 +458,6 @@ export function createStudy(api) {
     else open(r.round+step,null,step<0).catch(fail);
   }
   function fail(error) { put("state",error.message); }
-  $("round").onchange = () => open(+$("round").value).catch(fail);
   $("fight").onchange = () => select(+$("fight").value);
   $("back").onclick = () => navigate(-1);
   $("forward").onclick = () => navigate(1);
@@ -548,10 +502,16 @@ export function createStudy(api) {
   const audio = document.getElementById("btn-audio");
   $("volume").setAttribute("aria-pressed",audio.getAttribute("aria-pressed") || "false");
   $("volume").onclick = () => { audio.click(); $("volume").setAttribute("aria-pressed",audio.getAttribute("aria-pressed")); };
-  $("full").onclick = () => onToggleFullTools?.({ round: r?.round ?? 0, t: api.time(), playing: api.isPlaying() });
   $("replay").onclick = () => jump(tucked ? (selectedOpponent()?duel.flash.t-.35:tucked.pose[0]-1) : mode==="utility" ? duel.flash.t-.35 : mode==="movement" ? duel.start-2.5 : mode==="aim" ? duel.start-.5 : duel.from, true);
   document.addEventListener("keydown",e=>{
     if (!active || !duel || loading || e.altKey || e.ctrlKey || e.metaKey || e.target.matches("input,select,textarea")) return;
+    if (e.key === "Escape" && main.classList.contains("expanded")) {
+      e.preventDefault();
+      main.classList.remove("expanded");
+      $("focus")?.setAttribute("aria-pressed", "false");
+      window.dispatchEvent(new Event("resize"));
+      return;
+    }
     if (e.code==="Space" && !e.target.matches("button")) { e.preventDefault(); $("play").click(); }
     if (e.key==="ArrowLeft" || e.key==="ArrowRight") {
       e.preventDefault();
@@ -773,6 +733,9 @@ export function createStudy(api) {
         lens: mode,
       };
     },
+    openRound(n) {
+      return open(n).catch(fail);
+    },
     activate(roundObj, opts = {}) {
       active = true;
       main.hidden = false;
@@ -783,8 +746,6 @@ export function createStudy(api) {
       if (stateTag) stateTag.hidden = false;
       if (roundObj) {
         r = roundObj;
-        put("map", r.map);
-        $("round").replaceChildren(...r.rounds.map(a => new Option("Round " + (a.n + 1), a.n, false, a.n === r.round)));
         const all = fights(r);
         $("fight").replaceChildren(...all.map((a, i) => new Option((i + 1) + " / " + all.length + " · " + a.enemy_agent, i)));
         if (!all.length) $("fight").add(new Option("Full round", 0));
@@ -834,11 +795,6 @@ export function createStudy(api) {
         const flash = r.flashes[Number(qs.get("flashIndex"))];
         const pos = r.flashes.filter(a=>r.players[a.player]?.me).indexOf(flash);
         if (pos >= 0) select(Math.max(1,fights(r).length)+pos, t);
-      }
-      if (qs.has("book")) {
-        const back = main.querySelector(".fs-top a");
-        back.href = "/my-flashes?" + new URLSearchParams({match:r.match_id, throw:qs.get("book")});
-        back.setAttribute("aria-label","Back to my flashes");
       }
       const tab = [...$("modes").children].find(b=>b.dataset.mode===qs.get("lens")&&b.getAttribute("aria-disabled")!=="true");
       const target=duel?.perspectives.find(p=>p.agent===qs.get("pov"));

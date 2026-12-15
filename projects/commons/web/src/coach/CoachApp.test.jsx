@@ -689,13 +689,36 @@ describe('CoachApp', () => {
     const [, , replayOpts] = mockRunViewer.mock.calls[0];
     expect(replayOpts.query).toContain('view=round');
 
-    // Switch to Fight Study via #study-link and back via onToggleFullTools: ZERO remounts!
-    fireEvent.click(screen.getByRole('button', { name: /Fight Study/i }));
+    // Switch to Fight Study via #study-link and back via #full-link: ZERO remounts & synced active buttons!
+    const studyBtn = screen.getByRole('button', { name: /Fight Study/i });
+    const fullBtn = screen.getByRole('button', { name: /Full Replay/i });
+    expect(fullBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(studyBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Unified Bot Lab transport, collapsible analysis drawer, and zero dead place-namer chrome
+    expect(document.getElementById('tape-hdr')).not.toBeNull();
+    expect(document.getElementById('tape-drawer')).not.toBeNull();
+    expect(document.getElementById('seek-ribbon')).not.toBeNull();
+    expect(document.getElementById('prev-ev')).not.toBeNull();
+    expect(document.getElementById('next-ev')).not.toBeNull();
+    expect(document.getElementById('bar-loop')).not.toBeNull();
+    expect(document.getElementById('namer')).toBeNull();
+    expect(document.getElementById('places')).toBeNull();
+    expect(document.getElementById('m-step-back')).toBeNull();
+
+    fireEvent.click(studyBtn);
     expect(setViewerMode).toHaveBeenCalledWith('study');
+    expect(studyBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(fullBtn).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(fullBtn);
+    expect(setViewerMode).toHaveBeenCalledWith('round');
+    expect(fullBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(studyBtn).toHaveAttribute('aria-pressed', 'false');
+
     act(() => {
       replayOpts.onToggleFullTools();
     });
-    expect(setViewerMode).toHaveBeenCalledWith('round');
     expect(mockRunViewer).toHaveBeenCalledTimes(1);
   });
 });
