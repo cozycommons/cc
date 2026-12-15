@@ -75,7 +75,10 @@ and every `*_CREDENTIALS_KEY`.
   an independent nonce to single-use state in `connector_auth.OAuthStateStore`.
   Send the nonce only in a short-lived, host-only, Secure, HttpOnly, SameSite=Lax
   cookie. Consume the state and check the cookie in constant time before
-  exchanging the code. The provider redirects back without a Commons bearer,
+  exchanging the code, and send the state's PKCE (S256) verifier with the
+  exchange, so a code from a refused callback cannot be redeemed under another
+  state. Refused callbacks redirect to `/account` rather than showing the code.
+  The provider redirects back without a Commons bearer,
   so a forwarded authorization URL alone must never link an account. See
   Spotify (`projects/commons/backend/spotify/routes.py`, from `/account#spotify`).
   `test_onboard_routes_require_commons_auth_or_legacy_allowlist` enforces
