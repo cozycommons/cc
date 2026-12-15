@@ -8,6 +8,7 @@ never exposes live secret URLs.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import json
@@ -21,7 +22,9 @@ from typing import Any
 from .controls import GAME_ID
 from .package_store import BUCKET, DIGEST, _is_missing_blob_error
 
-SHARE_STORAGE_KEY = "shares/web-shares.json"
+# The private `arcade-packages` Storage bucket restricts MIME types to gzip archives,
+# so we gzip-encode the share index just like chunk/GitHub pointers in package_store.py.
+SHARE_STORAGE_KEY = "shares/web-shares.json.gz"
 SHARE_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{8,32}$")
 SHARE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 DEFAULT_TTL_HOURS = 168  # 7 days
@@ -88,8 +91,9 @@ class WebShareStore:
                 return self._records
             raise
         try:
-            doc = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            decoded = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+            doc = json.loads(decoded.decode("utf-8"))
+        except (OSError, EOFError, UnicodeDecodeError, json.JSONDecodeError):
             logger.warning("Corrupt web shares manifest in storage; treating as empty")
             self._records = []
             self._loaded_at = now_m
@@ -112,11 +116,15 @@ class WebShareStore:
         self._loaded_at = time.monotonic()
         if self.client is None:
             return
-        payload = json.dumps({"v": 1, "shares": kept}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        payload = gzip.compress(
+            json.dumps({"v": 1, "shares": kept}, sort_keys=True, separators=(",", ":")).encode("utf-8"),
+            compresslevel=6,
+            mtime=0,
+        )
         self.client.storage.from_(BUCKET).upload(
             SHARE_STORAGE_KEY,
             payload,
-            file_options={"content-type": "application/json", "upsert": "true"},
+            file_options={"content-type": "application/gzip", "upsert": "true"},
         )
 
     def create(

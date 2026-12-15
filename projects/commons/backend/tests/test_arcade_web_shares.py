@@ -191,8 +191,10 @@ def test_secret_short_link_lifecycle_headers_origin_isolation_and_gzip(monkeypat
     assert body["version"] == env.digest
     assert body["label"] == "Friday LAN"
 
-    # Storage persists ONLY the sha256 hash of the secret code, never the raw code.
-    stored_blob = env.client.objects[SHARE_STORAGE_KEY].decode("utf-8")
+    # Storage persists ONLY the sha256 hash of the secret code, never the raw code (gzipped for bucket MIME policy).
+    stored_raw = env.client.objects[SHARE_STORAGE_KEY]
+    assert stored_raw[:2] == b"\x1f\x8b"
+    stored_blob = gzip.decompress(stored_raw).decode("utf-8")
     assert code not in stored_blob
     assert hashlib.sha256(code.encode("utf-8")).hexdigest() in stored_blob
 
