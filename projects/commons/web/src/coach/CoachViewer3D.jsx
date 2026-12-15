@@ -349,7 +349,7 @@ export default function CoachViewer3D({
           if (copied) {
             shareBtn.textContent = 'Link copied!';
           } else if (url) {
-            window.prompt('Copy this unlisted share link:', url);
+            window.prompt('Copy public replay link', url);
             shareBtn.textContent = 'Link ready';
           } else {
             shareBtn.textContent = 'Copy failed';

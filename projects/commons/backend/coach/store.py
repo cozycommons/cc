@@ -285,7 +285,6 @@ class CoachStore:
         *,
         rotate: bool = False,
     ) -> dict[str, Any]:
-        """Enable (or rotate) an unlisted read-only share token for one match with a replay."""
         game_id = validate_game_id(game_id)
         match_id = validate_match_id(match_id)
         rows = (
@@ -332,7 +331,6 @@ class CoachStore:
         }
 
     def revoke_share(self, user_id: str, game_id: str, match_id: str) -> dict[str, Any]:
-        """Immediately revoke any unlisted share link for this match."""
         game_id = validate_game_id(game_id)
         match_id = validate_match_id(match_id)
         rows = (
@@ -368,7 +366,6 @@ class CoachStore:
         *,
         include_details: bool = True,
     ) -> tuple[str, dict[str, Any]] | None:
-        """Resolve an unlisted `<match_id>.<secret>` token in constant time; returns (owner_uid, sanitized_match)."""
         if not share_token or "." not in share_token or len(share_token) > MAX_SHARE_TOKEN_LEN:
             return None
         match_id_raw, _sep, secret = share_token.rpartition(".")

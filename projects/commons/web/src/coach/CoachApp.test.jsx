@@ -250,6 +250,7 @@ describe('CoachApp', () => {
     expect(await screen.findByText('Stop before firing')).toBeInTheDocument();
     expect(screen.getByText('bubbal#ooloo')).toBeInTheDocument();
     expect(screen.getByText(/KAY\/O/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Drop or pick/)).toHaveAccessibleDescription(/^Uploads are public\./);
     expect(screen.getByText('18 / 12 K/D')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Full Replay/i })).toBeInTheDocument();
@@ -545,7 +546,7 @@ describe('CoachApp', () => {
     expect(await screen.findByLabelText(/Headshot and moving shot trend/i)).toBeInTheDocument();
   });
 
-  it('opens an unlisted /coach/share/:token replay without requiring sign-in', async () => {
+  it('opens a shared /coach/share/:token replay without requiring sign-in', async () => {
     mockRunViewer.mockClear();
     mockGetSession.mockResolvedValue({ data: { session: null } });
     vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {

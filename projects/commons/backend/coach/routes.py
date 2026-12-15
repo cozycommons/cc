@@ -1,7 +1,7 @@
 """FastAPI routes for Cozy Coach (/coach/*).
 
 Owner routes require a signed-in Commons user (`Depends(current_user)`).
-Unlisted read-only share routes (`/coach/shared/{share_token}/*`) validate a
+Read-only share routes (`/coach/shared/{share_token}/*`) validate a
 192-bit token scoped strictly to one match and that match's map assets.
 """
 from __future__ import annotations
@@ -371,7 +371,6 @@ def create_match_share(
     payload: ShareReplayRequest | None = None,
     user=Depends(current_user),
 ):
-    """Create or return an unlisted read-only share link for one replay."""
     body = payload or ShareReplayRequest()
     try:
         return _store(request).create_or_get_share(
@@ -393,7 +392,6 @@ def delete_match_share(
     game_id: str = Query(DEFAULT_GAME),
     user=Depends(current_user),
 ):
-    """Revoke the unlisted share link for one replay."""
     try:
         return _store(request).revoke_share(str(user.id), game_id, match_id)
     except ValueError as err:
@@ -404,10 +402,9 @@ def delete_match_share(
 
 @router.get("/shared/{share_token}")
 def get_shared_match(share_token: str, request: Request):
-    """Read-only metadata + single-map asset descriptor for an unlisted shared replay."""
     resolved = _store(request).resolve_shared_match(share_token)
     if resolved is None:
-        raise HTTPException(404, "Shared replay not found or link was revoked")
+        raise HTTPException(404, "Replay link unavailable")
     _owner_uid, match = resolved
     game_id = str(match.get("game_id") or DEFAULT_GAME)
     map_id = str(match.get("map_id") or "").strip().lower()
@@ -430,10 +427,9 @@ def get_shared_match(share_token: str, request: Request):
 
 @router.get("/shared/{share_token}/replay")
 def get_shared_match_replay(share_token: str, request: Request):
-    """Stream the gzipped parsed replay JSON for an unlisted shared match."""
     resolved = _store(request).resolve_shared_match(share_token, include_details=False)
     if resolved is None:
-        raise HTTPException(404, "Shared replay not found or link was revoked")
+        raise HTTPException(404, "Replay link unavailable")
     owner_uid, match = resolved
     game_id = str(match.get("game_id") or DEFAULT_GAME)
     match_id = str(match["match_id"])
@@ -456,7 +452,7 @@ def get_shared_map_asset(share_token: str, version_sha256: str, filename: str, r
     """Stream one verified versioned map asset file strictly scoped to the shared match's map."""
     resolved = _store(request).resolve_shared_match(share_token, include_details=False)
     if resolved is None:
-        raise HTTPException(404, "Shared replay not found or link was revoked")
+        raise HTTPException(404, "Replay link unavailable")
     _owner_uid, match = resolved
     game_id = str(match.get("game_id") or DEFAULT_GAME)
     map_id = str(match.get("map_id") or "").strip().lower()
@@ -496,7 +492,7 @@ async def simulate_shared_flash_throw(
     def _run():
         resolved = store.resolve_shared_match(share_token, include_details=False)
         if resolved is None:
-            raise HTTPException(404, "Shared replay not found or link was revoked")
+            raise HTTPException(404, "Replay link unavailable")
         _owner_uid, match = resolved
         game_id = str(match.get("game_id") or DEFAULT_GAME)
         map_id = str(match.get("map_id") or "").strip().lower()

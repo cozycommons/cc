@@ -1819,8 +1819,8 @@ function CoachWorkspace({ token, userId }) {
                       <Upload size={17} />
                       Sync Local Demos
                     </h2>
-                    <p className="coach-muted" style={{ marginTop: 0 }}>
-                      Latest 15 unpinned + 5 pinned VODs stay playable in 3D; summaries persist permanently.
+                    <p id="coach-upload-visibility" className="coach-muted" style={{ marginTop: 0 }}>
+                      Uploads are public. Tape keeps up to 15 recent replays and 5 pinned replays. Summaries never expire.
                     </p>
                     <label
                       className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
@@ -1840,6 +1840,7 @@ function CoachWorkspace({ token, userId }) {
                       <span>{uploading ? 'Uploading & analyzing…' : 'Drop or pick .json.gz replays'}</span>
                       <input
                         type="file"
+                        aria-describedby="coach-upload-visibility"
                         className="coach-sr-input"
                         multiple
                         accept=".gz,.json.gz"
@@ -2317,14 +2318,14 @@ function SharedCoachView() {
       .then((data) => {
         if (!active) return;
         if (!data?.match || !data?.map) {
-          setError('This shared replay is missing its 3D map pack or was revoked.');
+          setError('The 3D map for this replay is unavailable.');
         } else {
           setPayload(data);
         }
       })
       .catch((err) => {
         if (!active) return;
-        setError(err.message || 'Shared replay not found or link was revoked.');
+        setError(err.message || 'Replay unavailable.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -2357,7 +2358,7 @@ function SharedCoachView() {
             </div>
             <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Shared Replay Unavailable</h1>
             <p className="coach-muted" style={{ margin: 0 }}>
-              {error || 'This link may have been revoked or expired.'}
+              {error || 'This replay link is unavailable.'}
             </p>
             <Link to="/tape" className="coach-btn coach-btn-accent">
               Open Tape
