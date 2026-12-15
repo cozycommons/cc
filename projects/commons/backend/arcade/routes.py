@@ -6,12 +6,12 @@ import os
 import tarfile
 import time
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -21,6 +21,15 @@ from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import player_origin
+from .shares import (
+    DEFAULT_TTL_HOURS,
+    MAX_TTL_HOURS,
+    MIN_TTL_HOURS,
+    SHARE_CODE_RE,
+    SHARE_ID_RE,
+    WebShareStore,
+    shared_web_shares,
+)
 from . import controls, github_releases, guest, practice, wire
 from .coop import router as coop_router
 from .recipes import router as recipes_router
@@ -37,6 +46,12 @@ def store(request: Request) -> Store:
 
 def package_store(request: Request) -> PackageStore:
     return request.app.state.arcade_packages
+
+def web_share_store(request: Request) -> WebShareStore:
+    existing = getattr(request.app.state, "arcade_web_shares", None)
+    if existing is not None:
+        return existing
+    return shared_web_shares(getattr(request.app.state, "mcp_supabase", None))
 
 def package(request: Request) -> Package:
     # A local package is still supported for offline development.
@@ -230,6 +245,8 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
     if game_id in {wire.SHELL, SHELL_PRACTICE, SHELL_HUB}:
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
+    if game.get("kind") == "web_bundle":
+        raise HTTPException(400, "Web bundle games launch via a secret share link (/arcade/s/{code}/)")
     profile = state.profile(str(user.id))
     frame_rate = profile["settings"]["frame_rate"]
     if frame_rate not in game.get("frame_rates", [0]):
@@ -260,6 +277,7 @@ def hosted_practice(request: Request, bundle: Package, mode: str) -> tuple[Packa
 
 def catalog_games(request: Request, bundle: Package, guests: bool = False) -> list[dict]:
     games = [game for game in summary(bundle) if game["id"] not in {*practice.MODES, wire.SHELL, SHELL_PRACTICE}
+             and game.get("kind") != "web_bundle"
              and (not guests or game["id"] in wire.INITS or game.get("kind") in ("flash", "wasm"))]
     digest = getattr(bundle, "digest", None)
     if digest:
@@ -330,6 +348,8 @@ def launch_guest(choice: LaunchRequest, request: Request, bundle=Depends(package
         bundle, game = entry
     elif bundle.trusted and (game_id in wire.INITS or (bundle.game(game_id) or {}).get("kind") in ("flash", "wasm")):
         game = launch_game(bundle, game_id)
+    elif (bundle.game(game_id) or {}).get("kind") == "web_bundle":
+        raise HTTPException(400, "Web bundle games launch via a secret share link (/arcade/s/{code}/)")
     else:
         raise HTTPException(404, "That game is not available to guests")
     trusted, origin = playback(bundle)
@@ -637,3 +657,160 @@ async def install_github_package(payload: GitHubPublishRequest, request: Request
         detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
         raise HTTPException(400, detail) from None
     return {"installed": True, **published}
+
+
+# Secret shareable short links for unlisted WebGL / WASM web bundles (/arcade/s/{code}/).
+# Served on the credential-free player origin with COOP/COEP isolation so SharedArrayBuffer,
+# Emscripten pthreads, WebGL 2, and local OPFS storage work on first load.
+WEB_BUNDLE_CSP = (
+    "default-src 'none'; "
+    "script-src 'self' 'wasm-unsafe-eval' blob:; "
+    "worker-src 'self' blob:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self'; "
+    "media-src 'self' blob: data:; "
+    "manifest-src 'self'; "
+    "connect-src 'self' blob: data: wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'none'; "
+    "frame-ancestors 'none'"
+)
+WEB_BUNDLE_HEADERS = {
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "private, no-store",
+}
+
+
+class CreateWebShareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game: str = Field(pattern=controls.GAME_ID.pattern)
+    version: str | None = Field(default=None, pattern=DIGEST.pattern)
+    ttl_hours: int = Field(default=DEFAULT_TTL_HOURS, ge=MIN_TTL_HOURS, le=MAX_TTL_HOURS)
+    label: str | None = Field(default=None, max_length=80)
+
+
+def _share_base_url(request: Request) -> str:
+    return player_origin() or str(request.base_url).rstrip("/")
+
+
+def _resolve_share_bundle(request: Request, digest: str) -> Package | None:
+    local = local_package()
+    if local and local.digest == digest:
+        return local
+    packages = getattr(request.app.state, "arcade_packages", None)
+    if packages is None:
+        return None
+    return packages.version(digest)
+
+
+@router.post("/web-shares")
+def create_web_share(
+    payload: CreateWebShareRequest,
+    request: Request,
+    user=Depends(require_package_admin),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    bundle = pinned(payload.version, request) if payload.version else package(request)
+    game = bundle.game(payload.game)
+    if game is None:
+        raise HTTPException(404, "That game is not in the installed package")
+    if game.get("kind") != "web_bundle":
+        raise HTTPException(400, "Secret short links are only supported for web_bundle games")
+    try:
+        created = shares.create(
+            game=payload.game,
+            digest=bundle.digest,
+            created_by=str(user.id),
+            ttl_hours=payload.ttl_hours,
+            label=payload.label,
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    url = f"{_share_base_url(request)}/arcade/s/{created['code']}/"
+    return JSONResponse(
+        {**created, "title": game["title"], "url": url},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/web-shares")
+def list_web_shares(
+    include_inactive: bool = False,
+    user=Depends(require_package_admin),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    return JSONResponse(
+        {"shares": shares.list(include_inactive=include_inactive)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/web-shares/{share_id}")
+def revoke_web_share(
+    share_id: str,
+    user=Depends(require_package_admin),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    if not SHARE_ID_RE.fullmatch(share_id):
+        raise HTTPException(404, "Share not found")
+    revoked = shares.revoke(share_id)
+    if revoked is None:
+        raise HTTPException(404, "Share not found")
+    return JSONResponse(revoked, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/s/{code}")
+def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_store)):
+    if not SHARE_CODE_RE.fullmatch(code) or shares.resolve(code) is None:
+        raise HTTPException(404)
+    return RedirectResponse(
+        url=f"/arcade/s/{code}/",
+        status_code=307,
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@router.get("/s/{code}/{asset_path:path}")
+def web_share_asset(
+    code: str,
+    asset_path: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    bundle = _resolve_share_bundle(request, share["digest"])
+    if bundle is None:
+        raise HTTPException(404)
+    game = bundle.game(share["game"])
+    if game is None or game.get("kind") != "web_bundle":
+        raise HTTPException(404)
+    web_root = game.get("web_root")
+    if not isinstance(web_root, str) or not web_root.startswith("web/") or not web_root.endswith("/"):
+        raise HTTPException(404)
+
+    raw_rel = asset_path.lstrip("/")
+    if not raw_rel:
+        rel = "index.html"
+    else:
+        if "\\" in raw_rel or "\x00" in raw_rel:
+            raise HTTPException(404)
+        parsed = PurePosixPath(raw_rel)
+        if parsed.is_absolute() or ".." in parsed.parts or any(part in {"", "."} for part in parsed.parts):
+            raise HTTPException(404)
+        rel = parsed.as_posix()
+
+    found = bundle.file(web_root + rel)
+    if not found:
+        raise HTTPException(404)
+    path, content_type = found
+    headers = dict(WEB_BUNDLE_HEADERS)
+    if content_type.startswith("text/html"):
+        headers["Content-Security-Policy"] = WEB_BUNDLE_CSP
+    return send_file(path, content_type, request.headers.get("accept-encoding", ""), headers)

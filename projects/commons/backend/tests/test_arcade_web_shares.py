@@ -1,0 +1,316 @@
+"""Unlisted WebGL / WASM web bundles, COOP/COEP headers, secret short links, and MCP tools."""
+import gzip
+import hashlib
+import io
+import json
+import tarfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from fastmcp.exceptions import ToolError
+
+from arcade import agent_tools
+from arcade.origin import PlayerOriginGuard
+from arcade.package_store import PackageStore, unpack
+from arcade.routes import current_user, router
+from arcade.shares import SHARE_STORAGE_KEY, WebShareStore
+from tests.test_arcade_agent_tools import Client
+
+PLAYER = "https://play.example.test"
+API = "https://api.example.test"
+
+
+def web_bundle_package_bytes(
+    *,
+    game_id: str = "halo-ce",
+    web_root: str | None = None,
+    entry: str | None = None,
+    kind: str = "web_bundle",
+    entry_ctype: str = "text/html; charset=utf-8",
+    extra_assets: dict[str, tuple[bytes, str]] | None = None,
+    include_flash: bool = True,
+) -> bytes:
+    """Build a valid v3 archive containing an asset-free web_bundle (plus optional Flash game)."""
+    root_prefix = web_root if web_root is not None else f"web/{game_id}/"
+    entry_key = entry if entry is not None else f"{root_prefix}index.html"
+    assets: dict[str, dict] = {}
+    blobs: dict[str, bytes] = {}
+
+    def add_asset(key: str, data: bytes, ctype: str) -> None:
+        digest = hashlib.sha256(data).hexdigest()
+        blobs[digest] = data
+        assets[key] = {"file": digest, "content_type": ctype}
+
+    add_asset(entry_key, b"<!doctype html><title>OpenCE</title><script src='app.js'></script>", entry_ctype)
+    add_asset(f"{root_prefix}app.js", b"console.log('opence-web');", "text/javascript; charset=utf-8")
+    add_asset(f"{root_prefix}halo.wasm", b"\x00asm\x01\x00\x00\x00" + b"A" * 2048, "application/wasm")
+    add_asset(f"{root_prefix}fonts/OpenCE.ttf", b"\x00\x01\x00\x00FONT", "font/ttf")
+    for key, (data, ctype) in (extra_assets or {}).items():
+        add_asset(key, data, ctype)
+
+    games: dict[str, dict] = {
+        game_id: {
+            "title": "Halo: Combat Evolved (OpenCE)",
+            "kind": kind,
+            "entry": entry_key,
+            "web_root": root_prefix,
+            "frame_rates": [0, 60, 144],
+            "callbacks": {},
+            "aspect": "16/9",
+            "coop": True,
+        }
+    }
+    if include_flash:
+        add_asset("classic/boxhead-2play/boxhead2play.swf", b"FWS\x08BOX", "application/x-shockwave-flash")
+        games["boxhead-2play"] = {
+            "title": "Boxhead 2Play Rooms",
+            "kind": "flash",
+            "entry": "classic/boxhead-2play/boxhead2play.swf",
+            "frame_rates": [0],
+            "callbacks": {},
+        }
+
+    manifest = {
+        "version": 3,
+        "games": games,
+        "origins": {},
+        "assets": assets,
+        "api_hosts": [],
+        "wire_key": "test-package-key",
+    }
+    manifest_bytes = json.dumps(manifest).encode("utf-8")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        def put(name: str, data: bytes) -> None:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+        put("manifest.json", manifest_bytes)
+        put("player/ruffle.js", b"console.log('ruffle');")
+        for digest, data in sorted(blobs.items()):
+            put(f"files/{digest}", data)
+    return buf.getvalue()
+
+
+def test_web_bundle_validation_accepts_valid_and_rejects_bad_roots(tmp_path):
+    valid = web_bundle_package_bytes()
+    bundle = unpack(valid, tmp_path / "ok")
+    assert bundle.game("halo-ce")["kind"] == "web_bundle"
+    assert bundle.game("halo-ce")["web_root"] == "web/halo-ce/"
+
+    # Bad web_root prefix
+    with pytest.raises(ValueError, match="Invalid web_bundle root"):
+        unpack(web_bundle_package_bytes(web_root="classic/halo-ce/"), tmp_path / "bad-root")
+
+    # Entry not index.html under web_root
+    with pytest.raises(ValueError, match="web_bundle entry must be"):
+        unpack(web_bundle_package_bytes(entry="web/halo-ce/main.html"), tmp_path / "bad-entry")
+
+    # Non-HTML entry
+    with pytest.raises(ValueError, match="HTML asset"):
+        unpack(web_bundle_package_bytes(entry_ctype="application/octet-stream"), tmp_path / "bad-ctype")
+
+    # web_root on a non-web_bundle game
+    with pytest.raises(ValueError, match="only valid for web_bundle"):
+        unpack(web_bundle_package_bytes(kind="wasm"), tmp_path / "bad-kind")
+
+    # Path traversal asset key inside web_root
+    with pytest.raises(ValueError, match="Invalid web_bundle asset path"):
+        unpack(
+            web_bundle_package_bytes(extra_assets={"web/halo-ce/../secret.txt": (b"nope", "text/plain")}),
+            tmp_path / "bad-traversal",
+        )
+
+
+def _make_app(monkeypatch, origin: str | None = PLAYER):
+    client = Client()
+    pkg_store = PackageStore(client)
+    share_store = WebShareStore(client)
+    admin = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    roles = {admin.id: "admin"}
+
+    if origin:
+        monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", origin)
+    else:
+        monkeypatch.delenv("ARCADE_PLAYER_ORIGIN", raising=False)
+
+    import arcade.routes as arcade_routes
+    monkeypatch.setattr(arcade_routes, "user_role", lambda _c, uid: roles.get(uid, "member"))
+    monkeypatch.setattr("arcade.shares.shared_web_shares", lambda _c: share_store)
+
+    raw_pkg = web_bundle_package_bytes()
+    published = pkg_store.publish(raw_pkg, admin.id)
+
+    app = FastAPI()
+    app.state.mcp_supabase = client
+    app.state.arcade_packages = pkg_store
+    app.state.arcade_web_shares = share_store
+    app.include_router(router, prefix="/arcade")
+    app.add_middleware(PlayerOriginGuard, origin=origin)
+    app.dependency_overrides[current_user] = lambda: admin
+
+    return SimpleNamespace(
+        app=app, client=client, pkg_store=pkg_store, share_store=share_store,
+        admin=admin, roles=roles, digest=published["version"],
+    )
+
+
+def test_secret_short_link_lifecycle_headers_origin_isolation_and_gzip(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    api = TestClient(env.app, base_url=API)
+    player = TestClient(env.app, base_url=PLAYER)
+
+    # web_bundle stays unlisted from public and member Flash/Rstris catalogs.
+    guest_games = [g["id"] for g in api.get("/arcade/guest/catalog").json()["games"]]
+    assert "boxhead-2play" in guest_games
+    assert "halo-ce" not in guest_games
+    member_games = [g["id"] for g in api.get("/arcade/package").json()["games"]]
+    assert "boxhead-2play" in member_games
+    assert "halo-ce" not in member_games
+
+    # Attempting to launch a web_bundle through guest Ruffle sessions is rejected cleanly.
+    assert api.post("/arcade/guest/sessions", json={"game": "halo-ce"}).status_code == 400
+
+    # Non-web_bundle cannot get a web share link.
+    assert api.post("/arcade/web-shares", json={"game": "boxhead-2play"}).status_code == 400
+
+    # Admin mints a secret short link on the API origin.
+    created = api.post("/arcade/web-shares", json={"game": "halo-ce", "ttl_hours": 24, "label": "Friday LAN"})
+    assert created.status_code == 200
+    body = created.json()
+    code = body["code"]
+    share_id = body["id"]
+    assert body["url"] == f"{PLAYER}/arcade/s/{code}/"
+    assert body["game"] == "halo-ce"
+    assert body["version"] == env.digest
+    assert body["label"] == "Friday LAN"
+
+    # Storage persists ONLY the sha256 hash of the secret code, never the raw code.
+    stored_blob = env.client.objects[SHARE_STORAGE_KEY].decode("utf-8")
+    assert code not in stored_blob
+    assert hashlib.sha256(code.encode("utf-8")).hexdigest() in stored_blob
+
+    # Listing shares never leaks the raw secret code.
+    listed = api.get("/arcade/web-shares").json()["shares"]
+    assert len(listed) == 1
+    assert listed[0]["id"] == share_id
+    assert "code" not in listed[0]
+
+    # Player origin guard blocks /arcade/web-shares on player host and blocks /arcade/s/{code}/ on API host.
+    assert player.get("/arcade/web-shares").status_code == 404
+    assert api.get(f"/arcade/s/{code}/").status_code == 404
+
+    # Unauthenticated visitor opens the bare short link -> 307 to trailing slash with no-referrer.
+    redir = player.get(f"/arcade/s/{code}", follow_redirects=False)
+    assert redir.status_code == 307
+    assert redir.headers["location"] == f"/arcade/s/{code}/"
+    assert redir.headers["referrer-policy"] == "no-referrer"
+
+    # Loading the index HTML sends COOP, COEP, CORP, no-referrer, and strict CSP.
+    index = player.get(f"/arcade/s/{code}/", headers={"cookie": "commons=secret"})
+    assert index.status_code == 200
+    assert b"OpenCE" in index.content
+    assert index.headers["cross-origin-opener-policy"] == "same-origin"
+    assert index.headers["cross-origin-embedder-policy"] == "require-corp"
+    assert index.headers["cross-origin-resource-policy"] == "same-origin"
+    assert index.headers["referrer-policy"] == "no-referrer"
+    csp = index.headers["content-security-policy"]
+    assert "'wasm-unsafe-eval'" in csp
+    assert "worker-src 'self' blob:" in csp
+    assert "nexus.mrbruh.com" not in csp
+    assert "wss://broker.emqx.io:8084" in csp
+
+    # Loading halo.wasm returns application/wasm + precompressed gzip + COOP/COEP.
+    wasm = player.get(f"/arcade/s/{code}/halo.wasm", headers={"accept-encoding": "gzip"})
+    assert wasm.status_code == 200
+    assert wasm.headers["content-type"] == "application/wasm"
+    assert wasm.headers["cross-origin-embedder-policy"] == "require-corp"
+    assert wasm.headers["vary"] == "Accept-Encoding"
+    assert wasm.content.startswith(b"\x00asm\x01\x00\x00\x00")
+
+    # Nested font asset resolves cleanly.
+    font = player.get(f"/arcade/s/{code}/fonts/OpenCE.ttf")
+    assert font.status_code == 200
+    assert font.content == b"\x00\x01\x00\x00FONT"
+
+    # Path traversal and escaping web_root return 404.
+    for bad in [
+        f"/arcade/s/{code}/../classic/boxhead-2play/boxhead2play.swf",
+        f"/arcade/s/{code}/..%2fmanifest.json",
+        f"/arcade/s/{code}/missing.wasm",
+        "/arcade/s/nonexistentcode123/",
+        "/arcade/s/nonexistentcode123",
+    ]:
+        assert player.get(bad).status_code == 404, bad
+
+    # Revoking immediately kills access to the short link.
+    rev = api.delete(f"/arcade/web-shares/{share_id}")
+    assert rev.status_code == 200
+    assert rev.json()["active"] is False
+    assert player.get(f"/arcade/s/{code}/").status_code == 404
+    assert player.get(f"/arcade/s/{code}").status_code == 404
+    assert api.get("/arcade/web-shares").json()["shares"] == []
+    assert len(api.get("/arcade/web-shares?include_inactive=true").json()["shares"]) == 1
+
+
+def test_expired_share_returns_404_and_active_share_protects_package_from_prune(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    player = TestClient(env.app, base_url=PLAYER)
+
+    created = env.share_store.create(game="halo-ce", digest=env.digest, created_by=env.admin.id, ttl_hours=1)
+    assert player.get(f"/arcade/s/{created['code']}/").status_code == 200
+
+    # Active share protects its pinned digest even after a newer package is published and prune(keep_recent=0) runs.
+    newer_pkg = web_bundle_package_bytes(extra_assets={"web/halo-ce/version.txt": (b"v2", "text/plain")})
+    env.pkg_store.publish(newer_pkg, env.admin.id)
+    pruned = env.pkg_store.prune(keep_recent=0, dry_run=True)
+    assert env.digest in pruned["kept_versions"]
+    assert env.digest not in pruned["pruned_versions"]
+
+    # Force expiry -> short link immediately returns 404.
+    env.share_store._records[0]["expires_at"] = int(time.time()) - 5
+    env.share_store._save(env.share_store._records)
+    assert player.get(f"/arcade/s/{created['code']}/").status_code == 404
+
+
+def test_mcp_web_share_tools_enforce_admin_and_manage_links(monkeypatch):
+    client = Client()
+    pkg_store = PackageStore(client)
+    share_store = WebShareStore(client)
+    roles = {}
+    monkeypatch.setattr(agent_tools, "store_for", lambda _c: pkg_store)
+    monkeypatch.setattr(agent_tools, "shares_for", lambda _c: share_store)
+    monkeypatch.setattr(agent_tools, "user_role", lambda _c, uid: roles.get(uid, "member"))
+    monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", PLAYER)
+
+    admin = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    member = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    roles[admin.id] = "admin"
+
+    pkg_store.publish(web_bundle_package_bytes(), admin.id)
+
+    with pytest.raises(ToolError, match="admin"):
+        agent_tools.create_web_share(client, member, "halo-ce")
+
+    created = agent_tools.create_web_share(client, admin, "halo-ce", ttl_hours=48, label="Opus test")
+    assert created["url"] == f"{PLAYER}/arcade/s/{created['code']}/"
+    assert created["game"] == "halo-ce"
+
+    listed = agent_tools.list_web_shares(client, admin)["shares"]
+    assert len(listed) == 1
+    assert listed[0]["id"] == created["id"]
+    assert "code" not in listed[0]
+
+    revoked = agent_tools.revoke_web_share(client, admin, created["id"])
+    assert revoked["active"] is False
+    assert agent_tools.list_web_shares(client, admin)["shares"] == []
+
+    # Rejects non-web_bundle games.
+    with pytest.raises(ToolError, match="web_bundle"):
+        agent_tools.create_web_share(client, admin, "boxhead-2play")
