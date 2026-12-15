@@ -189,7 +189,53 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export interface ActiveRelease {
   release: string;
   channel: string;
+  source?: string;
   manifest: import("@cozy/app/release").ReleaseManifest;
+}
+
+export interface PluginCorpusSentence {
+  id?: string;
+  language?: string;
+  text: string;
+  jyutping?: string;
+  pinyin?: string;
+  english?: string;
+  source?: string;
+}
+
+export interface PluginCorpusResult {
+  sentences: PluginCorpusSentence[];
+  stats?: { sentences?: number };
+}
+
+function normalizePluginOrigin(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return trimmed.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPluginJson<T>(url: string, timeoutMs = 3500): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      mode: "cors",
+      credentials: "omit",
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const sproutApi = {
@@ -204,6 +250,29 @@ export const sproutApi = {
     if (response.status === 404) return null;
     if (!response.ok) return null;
     return (await response.json()) as ActiveRelease;
+  },
+  pluginRelease: async (pluginUrl: string): Promise<ActiveRelease | null> => {
+    const base = normalizePluginOrigin(pluginUrl);
+    if (!base) return null;
+    const data = await fetchPluginJson<ActiveRelease>(`${base}/api/plugin/release/live`);
+    if (!data || typeof data !== "object" || !data.manifest || data.manifest.format !== "cozy-release/1") {
+      return null;
+    }
+    return data;
+  },
+  pluginCorpusSearch: async (
+    pluginUrl: string,
+    q: string,
+    language?: Lane,
+  ): Promise<PluginCorpusResult | null> => {
+    const base = normalizePluginOrigin(pluginUrl);
+    if (!base) return null;
+    const qs = new URLSearchParams();
+    if (q.trim()) qs.set("q", q.trim());
+    if (language) qs.set("lang", language);
+    const data = await fetchPluginJson<PluginCorpusResult>(`${base}/api/plugin/corpus?${qs.toString()}`);
+    if (!data || !Array.isArray(data.sentences)) return null;
+    return data;
   },
   updatePrefs: (patch: Partial<Pick<SproutPrefs, "primary_lane" | "bridge_visible" | "script_mode" | "local_plugin_url">>) =>
     api<SproutPrefs>("/api/sprout/prefs", { method: "PATCH", body: JSON.stringify(patch) }),

@@ -13,6 +13,15 @@ export interface PublishedPhrase {
   note?: string;
   bridge_notes?: ({ canto?: string; mando?: string; kind?: string; note: string } | string)[];
   audio?: { yue?: string; cmn?: string };
+  audio_canto_path?: string;
+  audio_mando_path?: string;
+}
+
+export interface PluginCourseSummary {
+  id: string;
+  title: string;
+  lesson_count: number;
+  roadmap_url: string;
 }
 
 export interface PublishedPack {
@@ -55,6 +64,39 @@ export interface HydratedReleasePack {
   mastered_count: number;
 }
 
+export function normalizePluginBase(localPluginUrl: string): string | null {
+  const trimmed = localPluginUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return trimmed.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+export function resolvePluginPath(
+  rawPath: string | undefined,
+  localPluginUrl = "",
+): string | undefined {
+  if (!rawPath || typeof rawPath !== "string") return undefined;
+  const trimmed = rawPath.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.toString();
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return undefined;
+  const base = normalizePluginBase(localPluginUrl);
+  return base ? `${base}${trimmed}` : undefined;
+}
+
 export function resolveFileUrl(
   manifest: ReleaseManifest,
   relPath: string | undefined,
@@ -64,8 +106,36 @@ export function resolveFileUrl(
   const entry = manifest.files[relPath];
   if (!entry) return undefined;
   if (entry.tier === "r2") return blobUrl(entry.sha256, "app");
-  const base = localPluginUrl.trim().replace(/\/$/, "");
+  const base = normalizePluginBase(localPluginUrl);
   return base ? `${base}/vault/${entry.sha256}` : undefined;
+}
+
+export function extractReleaseCourses(
+  manifest: ReleaseManifest,
+  localPluginUrl = "",
+): PluginCourseSummary[] {
+  const rawCourses = manifest.data?.courses;
+  if (!Array.isArray(rawCourses)) return [];
+  const out: PluginCourseSummary[] = [];
+  for (const raw of rawCourses) {
+    if (!raw || typeof raw !== "object") continue;
+    const c = raw as Record<string, unknown>;
+    if (typeof c.id !== "string" || typeof c.title !== "string") continue;
+    const roadmapPath = typeof c.roadmap_path === "string" ? c.roadmap_path : `/roadmap/${c.id}`;
+    const roadmapUrl = resolvePluginPath(roadmapPath, localPluginUrl);
+    if (!roadmapUrl) continue;
+    const lessonCount =
+      typeof c.lesson_count === "number" && Number.isFinite(c.lesson_count) && c.lesson_count >= 0
+        ? Math.floor(c.lesson_count)
+        : 0;
+    out.push({
+      id: c.id,
+      title: c.title,
+      lesson_count: lessonCount,
+      roadmap_url: roadmapUrl,
+    });
+  }
+  return out;
 }
 
 export function hydrateReleasePacks(
@@ -107,8 +177,12 @@ export function hydrateReleasePacks(
           english: it.english,
           note: it.note,
           bridge_notes: it.bridge_notes,
-          audio_canto_url: resolveFileUrl(manifest, it.audio?.yue, localPluginUrl),
-          audio_mando_url: resolveFileUrl(manifest, it.audio?.cmn, localPluginUrl),
+          audio_canto_url:
+            resolveFileUrl(manifest, it.audio?.yue, localPluginUrl) ??
+            resolvePluginPath(it.audio_canto_path, localPluginUrl),
+          audio_mando_url:
+            resolveFileUrl(manifest, it.audio?.cmn, localPluginUrl) ??
+            resolvePluginPath(it.audio_mando_path, localPluginUrl),
           in_review: inReview,
           mastered: false,
         };
