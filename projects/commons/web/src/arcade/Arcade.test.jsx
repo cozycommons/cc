@@ -586,21 +586,25 @@ it('displays Mods & Previews recipes with TTL states and launches ready builds b
 });
 
 it('renders package-provided game thumbnails and falls back to vector art on error', async () => {
+ const assets = '/arcade/v/' + 'a'.repeat(64) + '/assets/classic/';
+ const thumb = assets + 'strike-force-heroes-2/thumb.png';
  shared.bundle = {
   installed: true,
   can_install: false,
   games: [
-   {id: 'strike-force-heroes-2', title: 'Strike Force Heroes 2', kind: 'flash', group: 'Classic Games',
-    thumb_url: '/arcade/v/' + 'a'.repeat(64) + '/assets/classic/strike-force-heroes-2/thumb.png'},
+   {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash', group: 'Classic Games', thumb_url: assets + 'armor-mayhem/thumb.png'},
+   {id: 'strike-force-heroes-2', title: 'Strike Force Heroes 2', kind: 'flash', group: 'Classic Games', thumb_url: thumb},
   ],
  };
- const {container} = renderArcade('/arcade');
- await screen.findByRole('heading', {name: 'Classic Games'});
- const imgs = container.querySelectorAll('img.arcade-mode-thumb');
- expect(imgs.length).toBeGreaterThanOrEqual(1);
- expect(imgs[0].getAttribute('src')).toBe('http://localhost:8000/arcade/v/' + 'a'.repeat(64) + '/assets/classic/strike-force-heroes-2/thumb.png');
- fireEvent.error(imgs[0]);
- await waitFor(() => expect(container.querySelectorAll('img.arcade-mode-thumb').length).toBe(imgs.length - 1));
+ await act(async () => { renderArcade('/arcade'); });
+ const shelf = within(screen.getByRole('region', {name: 'Classic Games'}));
+ const card = shelf.getByRole('link', {name: 'Strike Force Heroes 2'});
+ const image = card.querySelector('img.arcade-mode-thumb');
+ expect(image).toHaveAttribute('src', 'http://localhost:8000' + thumb);
+ fireEvent.error(image);
+ expect(image).not.toBeInTheDocument();
+ expect(card.querySelector('svg.arcade-mode-art')).toBeInTheDocument();
+ expect(shelf.getByRole('link', {name: 'Armor Mayhem'}).querySelector('img.arcade-mode-thumb')).toBeInTheDocument();
 });
 
 const shellGames = [

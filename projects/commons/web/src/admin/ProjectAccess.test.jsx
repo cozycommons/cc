@@ -27,13 +27,15 @@ beforeEach(() => {
   };
   onAccessLost = vi.fn();
   adminRequest.mockReset();
-  adminRequest.mockImplementation(async (path) => {
-    if (path === `${base}/access`) return access;
-    if (path === '/users?offset=0') return { users: [member, admin], has_more: false };
-    throw new Error(`Unexpected request ${path}`);
-  });
+  adminRequest.mockImplementation(readRoster);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+async function readRoster(path) {
+  if (path === `${base}/access`) return access;
+  if (path === '/users?offset=0') return { users: [member, admin], has_more: false };
+  throw new Error(`Unexpected request ${path}`);
+}
 
 function show(props = {}) {
   return render(<MemoryRouter><ProjectAccess project={project} peopleLink="?section=users" onAccessLost={onAccessLost} {...props} /></MemoryRouter>);
@@ -57,15 +59,15 @@ it('uses the project response for the title and copy link and shows access sourc
 
 it('creates an email invite then reloads the roster', async () => {
   const email = 'new@example.test';
-  show();
-  await screen.findByRole('heading', { name: 'Invited members' });
   adminRequest.mockImplementation(async (path, options) => {
     if (path === `${base}/members` && options.method === 'POST') {
       access = { ...access, invites: [...access.invites, { email, created_at }] };
       return { kind: 'invite', project, email, role: 'member' };
     }
-    return access;
+    return readRoster(path);
   });
+  show();
+  await screen.findByRole('heading', { name: 'Invited members' });
   const button = screen.getByRole('button', { name: 'Invite by email' });
   expect(button).toHaveAttribute('data-agent-confirm');
   fireEvent.change(screen.getByLabelText('Email address'), { target: { value: email } });

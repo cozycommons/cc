@@ -146,6 +146,7 @@ export function createFlashLab({
   let savedThrows = [];
   let pendingAutoThrowId = null;
   let simSeq = 0;
+  let previewPending = false;
   let disposed = false;
   let labError = "";
   let improvingIdx = -1;
@@ -493,7 +494,11 @@ export function createFlashLab({
     const reqMap = currentMap;
     const mySeq = ++simSeq;
     lastLabOrigin = pose;
+    lastLabResult = null;
     labError = "";
+    previewPending = true;
+    clear3d();
+    if (open && activeTab === "lab") renderPanel();
     try {
       const res = await coachFetch("/api/flash-lab/simulate", {
         method: "POST",
@@ -517,18 +522,20 @@ export function createFlashLab({
         } catch {}
         if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
         labError = msg;
-        if (open && activeTab === "lab") renderPanel();
         return;
       }
       const nextResult = await res.json();
       if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
       lastLabResult = nextResult;
       showLabResult(lastLabResult);
-      renderPanel();
     } catch (err) {
       if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
       labError = err?.message || "Could not simulate throw right now.";
-      if (open && activeTab === "lab") renderPanel();
+    } finally {
+      if (!disposed && mySeq === simSeq) {
+        previewPending = false;
+        if (open && activeTab === "lab") renderPanel();
+      }
     }
   }
 
@@ -712,7 +719,7 @@ export function createFlashLab({
   function renderLabTab() {
     const fuse = Number.isFinite(lastLabResult?.fuse_s) ? `${esc(lastLabResult.fuse_s)} s` : "Unavailable";
     const bounces = Array.isArray(lastLabResult?.bounces) ? lastLabResult.bounces.length : 0;
-    const resHtml = lastLabResult
+    const result = lastLabResult
       ? `<div class="fl-res">` +
         `<strong>${esc(lastLabResult.label)} · ${fuse}${bounces ? ` · ${bounces} bounce` : ""}</strong>` +
         `<p>${esc(lastLabResult.verdict)}</p>` +
@@ -722,6 +729,9 @@ export function createFlashLab({
         `<button type="submit" class="fl-btn primary">Save</button>` +
         `</form>` +
         `</div>`
+      : "";
+    const hint = previewPending
+      ? `<p class="fl-preview-status" role="status">Calculating the ${esc(labKind)} throw on ${esc(currentMap)}…</p>`
       : choosingSpot()
         ? '<p class="fl-empty">Zoom in, then pick a floor. The preview uses eye height above that surface. It cannot verify where a player can stand.</p>'
         : '<p class="fl-empty">Aim at a landmark, choose the throw, then preview its path and flash coverage.</p>';
@@ -746,17 +756,17 @@ export function createFlashLab({
     return (
       `<div class="fl-lab-controls">` +
       `<div class="fl-seg">` +
-      `<button type="button" class="fl-btn${labKind === "underhand" ? " primary" : ""}" data-kind="underhand">Right-click (1.0 s)</button>` +
-      `<button type="button" class="fl-btn${labKind === "overhand" ? " primary" : ""}" data-kind="overhand">Left-click (1.6 s)</button>` +
+      `<button type="button" class="fl-btn${labKind === "underhand" ? " primary" : ""}" data-kind="underhand" aria-pressed="${labKind === "underhand"}">Right-click (1.0 s)</button>` +
+      `<button type="button" class="fl-btn${labKind === "overhand" ? " primary" : ""}" data-kind="overhand" aria-pressed="${labKind === "overhand"}">Left-click (1.6 s)</button>` +
       `</div>` +
       `<div class="fl-seg">` +
-      `<button type="button" class="fl-btn primary" id="fl-sim-btn"${choosingSpot() ? " disabled" : ""}>Throw preview (T)</button>` +
+      `<button type="button" class="fl-btn primary" id="fl-sim-btn" aria-busy="${previewPending}"${choosingSpot() ? " disabled" : ""}>${previewPending ? "Preview again" : "Throw preview (T)"}</button>` +
       (hasReplay ? `<button type="button" class="fl-btn" id="fl-snap-btn" title="Snap camera to your player position right now">My spot</button>` : "") +
-      `<button type="button" class="fl-btn" id="fl-clear-btn">Clear</button>` +
+      `<button type="button" class="fl-btn" id="fl-clear-btn">${previewPending ? "Cancel" : "Clear"}</button>` +
       `</div>` +
       `</div>` +
       errHtml +
-      resHtml +
+      (result || hint) +
       savedHtml
     );
   }
@@ -765,6 +775,7 @@ export function createFlashLab({
     if (!panel) return;
     const hasReplay = Boolean(currentMatchId && currentRound >= 0);
     if (!hasReplay && activeTab !== "lab") activeTab = "lab";
+    const focused = panel.contains(document.activeElement) ? document.activeElement : null;
     panel.innerHTML =
       `<div class="fl-head">` +
       `<div class="fl-tabs">` +
@@ -779,6 +790,7 @@ export function createFlashLab({
 
     for (const b of panel.querySelectorAll("[data-tab]")) {
       b.onclick = () => {
+        if (previewPending && b.dataset.tab !== "lab") resetPreview();
         activeTab = b.dataset.tab;
         renderPanel();
       };
@@ -805,8 +817,8 @@ export function createFlashLab({
     for (const b of panel.querySelectorAll("[data-kind]")) {
       b.onclick = () => {
         labKind = b.dataset.kind;
-        renderPanel();
         if (lastLabOrigin) runLabSimulate();
+        else renderPanel();
       };
     }
     const simBtn = panel.querySelector("#fl-sim-btn");
@@ -840,17 +852,21 @@ export function createFlashLab({
     for (const b of panel.querySelectorAll("[data-del]")) {
       b.onclick = () => deleteSavedThrow(b.dataset.del);
     }
+    if (focused?.id === "fl-sim-btn" || focused?.id === "fl-clear-btn") {
+      panel.querySelector("#" + focused.id)?.focus({ preventScroll: true });
+    } else if (focused?.dataset.kind) {
+      panel.querySelector(`[data-kind="${labKind}"]`)?.focus({ preventScroll: true });
+    }
   }
 
   async function setRound(R, opts = {}) {
     if (!R) return;
     roundToken += 1;
-    simSeq += 1;
+    resetPreview();
     currentMap = R.map || currentMap;
     currentMatchId = R.match_id || null;
     currentRound = R.round ?? -1;
     pendingAutoThrowId = opts?.autoThrowId || null;
-    labError = "";
     gradedFlashes = [];
     selectedFlashIdx = -1;
     improvingIdx = -1;
@@ -890,8 +906,8 @@ export function createFlashLab({
     const hasReplay = Boolean(currentMatchId && currentRound >= 0);
     if (tab) activeTab = hasReplay ? tab : "lab";
     else if (!hasReplay) activeTab = "lab";
-    if (!open) {
-      simSeq += 1;
+    if (!open || (previewPending && activeTab !== "lab")) {
+      resetPreview();
       clear3d();
     }
     syncButton();
@@ -900,10 +916,16 @@ export function createFlashLab({
     return open;
   }
 
-  function clearPreview() {
+  function resetPreview() {
     simSeq += 1;
+    previewPending = false;
+    lastLabOrigin = null;
     lastLabResult = null;
     labError = "";
+  }
+
+  function clearPreview() {
+    resetPreview();
     clear3d();
     if (open) renderPanel();
   }
