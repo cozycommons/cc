@@ -30,6 +30,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:tape-local": "node tape-local/build.mjs",
     "build:dev": "vite build --mode development",
     "build:check": "npm run build && node scripts/check-bundle-size.js",
     "preview": "vite preview",

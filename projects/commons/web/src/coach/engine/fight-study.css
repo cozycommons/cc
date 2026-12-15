@@ -157,6 +157,12 @@
 
 .coach-engine-root #fs-unavailable {
   flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  max-height: 20dvh;
+  overflow: auto;
   padding: 6px 14px;
   color: var(--warm);
   background: #231b12;

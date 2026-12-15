@@ -550,7 +550,7 @@ export function createObserverHud({
   function drawRadar(t, state) {
     if (!ctx || !radarWrap || radarWrap.hidden || !hasRadarData() || !round) return;
 
-    const targetSize = window.innerWidth < 840 ? 156 : 204;
+    const targetSize = Math.min(window.innerWidth < 840 ? 156 : 204, Math.max(80, Math.floor(window.innerHeight * 0.3)));
     if (targetSize !== radarSize) {
       radarSize = targetSize;
       lastRadarKey = "";

@@ -103,6 +103,7 @@
 }
 
 .coach-person-avatar {
+  position: relative;
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -124,6 +125,8 @@
 }
 
 .coach-person-avatar img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1400,4 +1403,297 @@
   display: grid;
   place-items: center;
   font: 600 15px/1.4 system-ui, sans-serif;
+}
+
+.tape-lead {
+  --coach-ink: #faf8f0;
+  --coach-muted: #c5c8c5;
+  --coach-walnut: #9addb9;
+  --coach-moss-deep: #9addb9;
+  --coach-terra: #9addb9;
+  --coach-danger: #ffc798;
+  --coach-raised: #2a3333;
+  --coach-line: #48514f;
+  position: relative;
+  display: grid;
+  grid-template-columns: 170px minmax(15ch, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 24px;
+  padding: 18px 18px 18px 0;
+  background: #171f21;
+  color: var(--coach-ink);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.tape-lead-art {
+  align-self: stretch;
+  position: relative;
+  min-height: 112px;
+  margin-block: -18px;
+  display: grid;
+  place-items: center;
+  background: #171f21;
+}
+
+.tape-lead-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  mask-image: linear-gradient(to right, black 60%, transparent 100%);
+}
+
+.tape-lead-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tape-eyebrow {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--coach-terra);
+}
+
+.tape-lead-title {
+  margin: 0;
+  font: 700 clamp(1.25rem, 2.1vw, 1.7rem)/1.2 system-ui, sans-serif;
+  letter-spacing: -0.035em;
+  color: var(--coach-ink);
+}
+
+.tape-lead-title span {
+  font-family: inherit;
+  font-weight: 400;
+  color: var(--coach-muted);
+}
+
+.tape-lead-watch {
+  margin: 2px 0 0;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  color: var(--coach-ink);
+}
+
+.tape-lead-watch.is-blocked {
+  color: var(--coach-danger);
+}
+
+.tape-watch-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--coach-moss-deep);
+}
+
+.tape-lead-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.tape-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 6px 12px 6px 10px;
+  border-radius: 12px;
+  border: 1.5px solid var(--coach-line);
+  background: var(--coach-raised);
+  color: var(--coach-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.tape-mode:hover:not(:disabled),
+.tape-mode:focus-visible {
+  border-color: var(--coach-walnut);
+}
+
+.tape-mode:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.tape-mode-match {
+  --coach-ink: #11291e;
+  --coach-muted: #1e4936;
+  --coach-terra: #11291e;
+  background: #9addb9;
+  border-color: #9addb9;
+}
+
+.tape-mode:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.tape-mode-glyph {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  color: var(--coach-walnut);
+}
+
+.tape-mode-match .tape-mode-glyph {
+  color: var(--coach-terra);
+}
+
+.tape-mode-glyph svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tape-mode-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.tape-mode-text strong {
+  font-size: 0.86rem;
+}
+
+.tape-mode-text small {
+  font-size: 0.72rem;
+  color: var(--coach-muted);
+}
+
+.tape-reel-mark {
+  display: block;
+}
+
+.tape-maps-count {
+  font-size: 0.8rem;
+}
+
+.tape-maps-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--coach-walnut);
+}
+
+.tape-maps-empty p {
+  margin: 0;
+  flex: 1 1 220px;
+}
+
+.tape-map-facts {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.tape-map-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tape-maps-missing {
+  margin: 14px 0 0;
+  font-size: 0.84rem;
+  color: var(--coach-muted);
+}
+
+.tape-source-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 28px 0 0;
+  font-size: 0.78rem;
+  color: var(--coach-muted);
+}
+
+.tape-source-links a {
+  color: var(--coach-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tape-source-links a:hover {
+  color: var(--coach-ink);
+}
+
+.tape-public-library { grid-template-columns: minmax(0, 1fr); }
+.tape-public-library > .coach-card {
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.tape-public-library .coach-match-card {
+  padding: 14px;
+  box-shadow: none;
+  border-radius: 10px;
+  border-width: 1px;
+}
+.tape-public-library .coach-match-actions .coach-btn {
+  min-height: 40px;
+  box-shadow: none;
+  border-radius: 9px;
+  border-width: 1px;
+}
+.tape-public-library .coach-btn-accent {
+  background: #1c4237;
+  border-color: #1c4237;
+  color: #f9faf7;
+}
+.tape-public-library .coach-btn-gold {
+  background: transparent;
+  border-color: var(--coach-line);
+  color: var(--coach-ink);
+}
+.tape-public-library .coach-btn:hover:not(:disabled) { border-color: var(--coach-moss); }
+.tape-public-library .coach-session-pulse { background: none; border: 0; padding: 0 0 4px; }
+.tape-public-library .coach-match-title,
+.tape-public-library .coach-card h2 { font-family: system-ui, sans-serif; letter-spacing: -0.025em; }
+
+@media (max-width: 1050px) {
+  .tape-lead { grid-template-columns: 128px minmax(0, 1fr); padding: 14px; gap: 12px 16px; }
+  .tape-lead-art { margin: -14px 0 0 -14px; min-height: 100px; }
+  .tape-lead-actions { grid-column: 1 / -1; }
+  .tape-mode { flex: 1 1 0; }
+}
+
+@media (max-width: 760px) {
+  .tape-lead {
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .tape-lead-art { margin: -14px 0 0 -14px; }
+  .tape-lead-title { font-size: 1.125rem; }
+  .tape-lead-watch { font-size: 0.82rem; }
+
+  .tape-lead-actions {
+    grid-column: 1 / -1;
+    justify-content: stretch;
+  }
+
+  .tape-mode { padding: 8px; gap: 6px; }
+  .tape-mode-glyph { width: 18px; height: 18px; }
+  .tape-mode-text small { line-height: 1.2; }
+}
+
+@media (max-width: 520px) {
+  .tape-lead { grid-template-columns: 80px minmax(0, 1fr); }
+  .tape-mode { flex-direction: column; align-items: center; text-align: center; min-height: 66px; }
+  .tape-mode small { display: none; }
+  .tape-mode-text strong { font-size: 0.79rem; }
+  .tape-public-library .coach-match-actions .coach-btn { min-height: 44px; }
+  .tape-public-library .coach-match-card { padding: 10px; }
 }

@@ -243,6 +243,23 @@ describe('flash-lab async safety & auto-throw', () => {
     expect(panel.textContent).toContain('A Lamps RMB');
   });
 
+  it('plays a sandbox throw once and then releases the render loop', async () => {
+    mockCoachFetch.mockImplementation(async url => new Response(JSON.stringify(
+      String(url).includes('/saved') ? { items: [] } : {
+        label: 'Throw', verdict: 'Preview', fuse_s: 1, bounces: [], pop: [1, 300, 0, 180],
+        path: [[0, 0, 0, 160], [0.5, 150, 0, 200], [1, 300, 0, 180]],
+      },
+    )));
+    const { lab } = createLabHarness();
+    await lab.setRound({ map: 'Bind', round: -1 });
+    lab.toggle(true, 'lab');
+    await lab.runLabSimulate();
+    expect(lab.tick(0.05)).toBe(true);
+    expect(lab.tick(1.7)).toBe(true);
+    expect(lab.tick(0.05)).toBe(false);
+    lab.dispose();
+  });
+
   it('hides Round grades and My spot in map-only mode (no match_id) and forces Sandbox', async () => {
     mockCoachFetch.mockImplementation((url) => {
       if (String(url).includes('/api/flash-lab/saved')) {

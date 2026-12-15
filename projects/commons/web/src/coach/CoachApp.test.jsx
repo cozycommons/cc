@@ -249,7 +249,7 @@ describe('CoachApp', () => {
 
     expect(await screen.findByText('Stop before firing')).toBeInTheDocument();
     expect(screen.getByText('bubbal#ooloo')).toBeInTheDocument();
-    expect(screen.getByText(/KAY\/O/)).toBeInTheDocument();
+    expect(screen.getAllByText(/KAY\/O/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByLabelText(/Drop or pick/)).toHaveAccessibleDescription(/^Uploads are public\./);
     expect(screen.getByText('18 / 12 K/D')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
@@ -313,7 +313,17 @@ describe('CoachApp', () => {
     const [, , viewerOpts] = mockRunViewer.mock.calls[0];
     expect(viewerOpts.query).toContain('replay=m-1');
     expect(viewerOpts.query).toContain('view=study');
+    expect(new URLSearchParams(viewerOpts.query).has('round')).toBe(false);
+    act(() => viewerOpts.onRecordingChanged({ id: 'm-1', round: 1 }));
     expect(new URLSearchParams(window.location.search).get('study')).toBe('m-1~upload');
+    expect(new URLSearchParams(window.location.search).get('round')).toBe('1');
+    act(() => viewerOpts.onToggleFullTools());
+    expect(new URLSearchParams(window.location.search).get('mode')).toBe('round');
+    act(() => viewerOpts.onOpenStudy());
+    const reloaded = new URLSearchParams(window.location.search);
+    expect(reloaded.get('mode')).toBe('study');
+    expect(reloaded.get('study')).toBe('m-1~upload');
+    expect(reloaded.get('round')).toBe('0');
     // Touch/modal escape hatch inside #opening dialog
     expect(screen.getByRole('button', { name: /Back to Tape/i })).toBeInTheDocument();
 
@@ -432,6 +442,7 @@ describe('CoachApp', () => {
     expect(await screen.findByText('Cached cue')).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Syncing cues/i)).toBeDisabled();
 
+    await waitFor(() => expect(resolveBootstrap).toBeTypeOf('function'));
     resolveBootstrap();
     expect(await screen.findByText('Fresh cue')).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Quick cue/i)).not.toBeDisabled();
@@ -769,7 +780,7 @@ describe('CoachApp', () => {
       </BrowserRouter>,
     );
 
-    expect(await screen.findByText('Mirage')).toBeInTheDocument();
+    expect((await screen.findAllByText('Mirage')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('CS2 Cloud Replays')).toBeInTheDocument();
     expect(screen.getByText(/3 \/ 1 K\/D/)).toBeInTheDocument();
     expect(screen.getByText(/2 notes/)).toBeInTheDocument();
@@ -793,5 +804,229 @@ describe('CoachApp', () => {
     const notesTab = document.getElementById('drawer-tab-notes');
     expect(notesTab).not.toBeNull();
     expect(notesTab.hidden).toBe(false);
+  });
+  it('shows an error and clears the URL when a ?map= or ?study= link points at a map package that is not installed', async () => {
+    mockRunViewer.mockClear();
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/public/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            people: [],
+            maps: [{ game_id: 'valorant', map_id: 'abyss', display_name: 'Abyss', asset_root: '/coach/public/assets/v/a/valorant/abyss' }],
+            matches: [
+              { match_id: 'm-lotus~p', public_id: 'm-lotus~p', map_id: 'lotus', has_replay: true, analysis_status: 'ready', study_summary_json: {} },
+            ],
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    window.history.pushState({}, '', '/tape?map=ascent&mode=lab');
+    const first = render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+    expect(await screen.findByText(/"Ascent" is not installed yet/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get('map')).toBeNull();
+    });
+    expect(new URLSearchParams(window.location.search).get('mode')).toBeNull();
+    expect(mockRunViewer).not.toHaveBeenCalled();
+    first.unmount();
+
+    window.history.pushState({}, '', '/tape?study=m-lotus~p&mode=round&round=4');
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+    expect(await screen.findByText(/"Lotus" is not installed yet/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get('study')).toBeNull();
+    });
+    expect(new URLSearchParams(window.location.search).get('round')).toBeNull();
+    expect(mockRunViewer).not.toHaveBeenCalled();
+  });
+
+  it('writes the chosen recording round into the URL so reloads and copied links reopen that round', async () => {
+    mockRunViewer.mockReset();
+    mockRunViewer.mockImplementation(() => vi.fn());
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-cs2', user: { id: 'u-cs2-round' } } } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'cs2',
+            profile: { handle: 'Player', game_id: 'cs2' },
+            maps: [],
+            matches: [
+              { match_id: 'de_mirage-r12', public_id: 'u1~de_mirage-r12', map_id: 'de_mirage', has_replay: true, analysis_status: 'ready', study_summary_json: {} },
+            ],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ notes: [], playbooks: [], runs: [], rounds: [] }) });
+    });
+
+    window.history.pushState({}, '', '/tape?game=cs2&study=u1~de_mirage-r12&mode=round&t=40&clip=2');
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , firstOpts] = mockRunViewer.mock.calls[0];
+
+    act(() => {
+      firstOpts.onSelectRecording({ id: 'local-dust2', map: 'de_dust2', round: 6 });
+    });
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(2);
+    });
+    let params = new URLSearchParams(window.location.search);
+    expect(params.get('study')).toBe('local-dust2');
+    expect(params.get('round')).toBe('6');
+    expect(params.get('t')).toBeNull();
+    expect(params.get('clip')).toBeNull();
+    expect(params.get('game')).toBe('cs2');
+    expect(mockRunViewer.mock.calls[1][2].query).toContain('round=6');
+
+    const [, , secondOpts] = mockRunViewer.mock.calls[1];
+    act(() => {
+      secondOpts.onRecordingChanged({ id: 'local-inferno', round: 3, map: 'de_inferno' });
+    });
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get('study')).toBe('local-inferno');
+    });
+    params = new URLSearchParams(window.location.search);
+    expect(params.get('round')).toBe('3');
+  });
+  it('leads the library with real footage, keeps match view, study and sandbox distinct, and links the public source', async () => {
+    mockRunViewer.mockReset();
+    mockRunViewer.mockReturnValue(vi.fn());
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/public/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            people: [],
+            maps: [
+              { game_id: 'valorant', map_id: 'bind', display_name: 'Bind', asset_root: '/coach/public/assets/v/a/valorant/bind' },
+              { game_id: 'valorant', map_id: 'abyss', display_name: 'Abyss', asset_root: '/coach/public/assets/v/a/valorant/abyss' },
+            ],
+            matches: [
+              { match_id: 'm-bind', public_id: 'm-bind', map_id: 'bind', agent: 'Sova', played_at: '2026-12-10T10:00:00Z', has_replay: true, analysis_status: 'ready', study_summary_json: { kills: 10, deaths: 12, moving_shot_pct: 31, fights_count: 18 } },
+              { match_id: 'm-sunset', public_id: 'm-sunset', map_id: 'sunset', played_at: '2026-12-11T10:00:00Z', has_replay: true, analysis_status: 'ready', study_summary_json: {} },
+            ],
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    window.history.pushState({}, '', '/tape');
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    const lead = await screen.findByRole('region', { name: 'Up next in your film room' });
+    expect(lead).toHaveTextContent('Bind');
+    expect(lead).toHaveTextContent('Watch for');
+    expect(screen.getByRole('link', { name: 'Source' })).toHaveAttribute(
+      'href',
+      'https://github.com/cozycommons/cc/tree/main/projects/commons/web/src/coach',
+    );
+    expect(screen.getByRole('link', { name: /How it works/ })).toHaveAttribute(
+      'href',
+      'https://github.com/cozycommons/cc/blob/main/docs/tape-architecture.md',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Match view/ }));
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(1));
+    expect(mockRunViewer.mock.calls[0][2].query).toContain('replay=m-bind');
+    expect(mockRunViewer.mock.calls[0][2].query).toContain('view=round');
+    fireEvent.click(screen.getByRole('button', { name: /← Tape/i }));
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Sandbox/ }));
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(2));
+    expect(mockRunViewer.mock.calls[1][2].query).toContain('lab=1');
+    expect(mockRunViewer.mock.calls[1][2].query).not.toContain('replay=');
+    fireEvent.click(screen.getByRole('button', { name: /← Tape/i }));
+
+    fireEvent.click(await screen.findByRole('button', { name: /3D Maps/ }));
+    expect(await screen.findByText('2 installed for VALORANT')).toBeInTheDocument();
+    expect(screen.getByText(/Not installed yet: Sunset \(1 recording\)/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Watch latest Abyss recording' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Watch latest Bind recording' }));
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(3));
+    expect(mockRunViewer.mock.calls[2][2].query).toContain('replay=m-bind');
+  });
+
+  it('offers a sandbox when there is no footage and a recovery when nothing is installed', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    let mapsPayload = [{ game_id: 'valorant', map_id: 'abyss', display_name: 'Abyss', asset_root: '/coach/public/assets/v/a/valorant/abyss' }];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/public/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ game_id: 'valorant', people: [], maps: mapsPayload, matches: [] }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    window.history.pushState({}, '', '/tape');
+    const first = render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+    const sandboxLead = await screen.findByRole('region', { name: 'Start in the sandbox' });
+    expect(sandboxLead).toHaveTextContent('Abyss');
+    expect(screen.getByRole('button', { name: /^Sandbox/ })).toBeInTheDocument();
+    first.unmount();
+
+    sessionStorage.clear();
+    mapsPayload = [];
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+    await screen.findByRole('region', { name: 'Nothing to watch yet' });
+    const before = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/coach/public/bootstrap')).length;
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => {
+      expect(fetchSpy.mock.calls.filter(([u]) => String(u).includes('/coach/public/bootstrap')).length).toBe(before + 1);
+    });
   });
 });

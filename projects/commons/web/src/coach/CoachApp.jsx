@@ -25,6 +25,9 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { lazyWithRecovery } from '../lazyWithRecovery.js';
 import {
+  addMatchNote,
+  deleteMatchNote,
+  listMatchNotes,
   addPracticeRun,
   analyzeCoachMatch,
   getCoachBootstrap,
@@ -58,9 +61,11 @@ import {
 import CoachCueOverlay from './CoachCueOverlay.jsx';
 import CoachMascot from './CoachMascot.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
+import { TapeFilmRoom, TapeReelMark, TapeSourceLinks } from './TapeFilmRoom.jsx';
 import './coach.css';
 
 const loadViewerChunk = () => import('./CoachViewer3D.jsx');
+const matchNotesApi = { addMatchNote, deleteMatchNote, listMatchNotes };
 const CoachViewer3D = lazyWithRecovery(loadViewerChunk);
 
 const TAB_ORDER = ['matches', 'queue', 'reels', 'trends', 'maps', 'playbooks', 'practice'];
@@ -125,22 +130,24 @@ function matchTakeaway(m) {
   const enemiesBlinded = Number(s.enemies_blinded || 0);
   const alliesBlinded = Number(s.allies_blinded || 0);
   if (mv >= 24) {
-    return { tone: 'warn', text: `Priority: ${mv}% moving shots — drill full stops in Fight Study` };
+    return { tone: 'warn', text: `You fired ${mv}% of shots while moving. Check your speed at the first shot.` };
   }
   if (hs < 15 && kills + deaths >= 8) {
-    return { tone: 'warn', text: `Priority: ${hs}% HS (${kills}/${deaths}) — check crosshair height in Fight Study` };
+    return { tone: 'warn', text: `At first sight, was your crosshair already at head height?` };
   }
   if (alliesBlinded >= 4) {
-    return { tone: 'warn', text: `${alliesBlinded} team-flashes — inspect cleaner pop angles in Flash Lab` };
+    return { tone: 'warn', text: `${alliesBlinded} teammate blinds. Check who was ready to peek at the pop.` };
   }
   if (flashes >= 10 && enemiesBlinded <= Math.floor(flashes * 0.35)) {
-    return { tone: 'neutral', text: `${flashes} flashes (${enemiesBlinded} enemy blinds) — test green arcs in Flash Lab` };
+    return { tone: 'neutral', text: `Check how early the flash was visible and whether anyone could peek off it.` };
   }
   if (mv <= 16 && hs >= 22) {
-    return { tone: 'good', text: `Clean gunplay (${mv}% moving · ${hs}% HS) — review key trade timings` };
+    return { tone: 'good', text: `Watch the gap between first contact and the next teammate’s peek.` };
   }
-  return { tone: 'neutral', text: `${s.fights_count || 0} duels & ${flashes} graded flashes ready to review` };
+  return { tone: 'neutral', text: `${s.fights_count || 0} duels and ${flashes} flashes to review.` };
 }
+
+const VIEWER_PARAM_KEYS = ['study', 'map', 'replay', 'mode', 'round', 't', 'clip', 'lens', 'throw'];
 
 function CoachWorkspace({ token, userId }) {
   const isSignedIn = Boolean(token);
@@ -249,11 +256,7 @@ function CoachWorkspace({ token, userId }) {
         (prev) => {
           const next = new URLSearchParams(prev);
           next.set('tab', nextTab);
-          next.delete('study');
-          next.delete('mode');
-          next.delete('round');
-          next.delete('t');
-          next.delete('throw');
+          for (const key of VIEWER_PARAM_KEYS) next.delete(key);
           return next;
         },
         { replace: false },
@@ -309,14 +312,25 @@ function CoachWorkspace({ token, userId }) {
           if (nextGame === 'valorant') next.delete('game');
           else next.set('game', nextGame);
           next.delete('tab');
-          next.delete('study');
-          next.delete('mode');
-          next.delete('round');
-          next.delete('t');
-          next.delete('throw');
+          for (const key of VIEWER_PARAM_KEYS) next.delete(key);
           return next;
         },
         { replace: false },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const rejectViewerTarget = useCallback(
+    (message) => {
+      setBootError(message);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const key of VIEWER_PARAM_KEYS) next.delete(key);
+          return next;
+        },
+        { replace: true },
       );
     },
     [setSearchParams],
@@ -433,14 +447,14 @@ function CoachWorkspace({ token, userId }) {
               initialTimeSec,
             });
           } else {
-            setBootError('Could not find that 3D replay.');
+            rejectViewerTarget('Could not find that 3D replay.');
           }
         });
       return () => {
         active = false;
       };
     }
-    if (!maps.length) return undefined;
+    if (!maps.length && !bootstrapFresh) return undefined;
     if (mapParam && !studyParam) {
       const mapMeta = maps.find((item) => item.map_id === mapParam.toLowerCase());
       if (mapMeta) {
@@ -451,6 +465,8 @@ function CoachWorkspace({ token, userId }) {
           initialMode: 'lab',
           initialThrowId: throwParam || null,
         });
+      } else if (bootstrapFresh) {
+        rejectViewerTarget(`3D map package for "${formatMapTitle(mapParam)}" is not installed yet.`);
       }
       return undefined;
     }
@@ -468,6 +484,8 @@ function CoachWorkspace({ token, userId }) {
           initialClipIndex,
           initialLens,
         });
+      } else if (bootstrapFresh) {
+        rejectViewerTarget(`3D map package for "${formatMapTitle(matched.map_id)}" is not installed yet.`);
       }
       return undefined;
     }
@@ -486,7 +504,15 @@ function CoachWorkspace({ token, userId }) {
     let active = true;
     getPublicCoachMatch(studyParam, gameId)
       .then((res) => {
-        if (!active || !res?.match || !res?.map) return;
+        if (!active) return;
+        if (!res?.match) {
+          rejectViewerTarget('Could not find that 3D replay.');
+          return;
+        }
+        if (!res.map) {
+          rejectViewerTarget(`3D map package for "${formatMapTitle(res.match.map_id)}" is not installed yet.`);
+          return;
+        }
         setViewerTarget({
           mapMeta: res.map,
           matchId: res.match.public_id || res.match.match_id,
@@ -497,12 +523,12 @@ function CoachWorkspace({ token, userId }) {
         });
       })
       .catch(() => {
-        if (active) setBootError('Could not find that 3D replay.');
+        if (active) rejectViewerTarget('Could not find that 3D replay.');
       });
     return () => {
       active = false;
     };
-  }, [activeTargetParam, studyParam, mapParam, modeParam, roundParam, timeParam, clipParam, lensParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, gameId, isSourceGame, localNodeUrl]);
+  }, [activeTargetParam, studyParam, mapParam, modeParam, roundParam, timeParam, clipParam, lensParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, gameId, isSourceGame, localNodeUrl, rejectViewerTarget]);
 
   const loadBootstrap = useCallback(
     async (activeGame = gameId) => {
@@ -1135,11 +1161,31 @@ function CoachWorkspace({ token, userId }) {
     return Array.isArray(list) ? list : [];
   }, [isSourceGame, localHealth, gameId]);
 
+  const recordingsByMap = useMemo(() => {
+    const byMap = new Map();
+    const newestFirst = matches
+      .filter((m) => m.has_replay && m.map_id)
+      .sort((a, b) => String(b.played_at || '').localeCompare(String(a.played_at || '')));
+    for (const m of newestFirst) {
+      const key = m.map_id.toLowerCase();
+      byMap.set(key, [...(byMap.get(key) || []), m]);
+    }
+    return byMap;
+  }, [matches]);
+
+  const missingRecordingMaps = useMemo(() => {
+    const installed = new Set(maps.map((m) => m.map_id));
+    return [...recordingsByMap.entries()]
+      .filter(([mapId]) => !installed.has(mapId))
+      .map(([mapId, list]) => [mapId, list.length]);
+  }, [maps, recordingsByMap]);
+
   if (viewerTarget) {
     return (
       <div className="coach-shell">
         <Suspense fallback={<div className="coach-viewer-loading">Opening 3D engine…</div>}>
           <CoachViewer3D
+            notesApi={matchNotesApi}
             token={token}
             maps={maps}
             matches={matches}
@@ -1169,10 +1215,10 @@ function CoachWorkspace({ token, userId }) {
               setSearchParams(
                 (prev) => {
                   const next = new URLSearchParams(prev);
+                  for (const key of VIEWER_PARAM_KEYS) next.delete(key);
                   next.set('study', row.id);
-                  next.delete('map');
-                  next.delete('replay');
                   next.set('mode', 'round');
+                  if (Number.isFinite(Number(row.round)) && Number(row.round) > 0) next.set('round', String(Number(row.round)));
                   return next;
                 },
                 { replace: true },
@@ -1183,9 +1229,21 @@ function CoachWorkspace({ token, userId }) {
               setSearchParams(
                 (prev) => {
                   const next = new URLSearchParams(prev);
-                  next.set('study', row.id);
+                  const currentId = next.get('study');
+                  const targetId = !isSourceGame && row.id === viewerTarget.matchId && currentId ? currentId : row.id;
+                  const recordingChanged = currentId !== targetId || Number(next.get('round')) !== Number(row.round);
+                  next.set('study', targetId);
                   next.delete('map');
                   next.delete('replay');
+                  if (row.mode) next.set('mode', row.mode);
+                  if (recordingChanged || row.mode) {
+                    next.delete('t');
+                    next.delete('clip');
+                    next.delete('lens');
+                    next.delete('throw');
+                  }
+                  if (Number.isFinite(Number(row.round)) && (!isSourceGame || Number(row.round) > 0)) next.set('round', String(Number(row.round)));
+                  else next.delete('round');
                   return next;
                 },
                 { replace: true },
@@ -1214,15 +1272,7 @@ function CoachWorkspace({ token, userId }) {
                 setSearchParams(
                   (prev) => {
                     const next = new URLSearchParams(prev);
-                    next.delete('study');
-                    next.delete('map');
-                    next.delete('replay');
-                    next.delete('mode');
-                    next.delete('round');
-                    next.delete('t');
-                    next.delete('clip');
-                    next.delete('lens');
-                    next.delete('throw');
+                    for (const key of VIEWER_PARAM_KEYS) next.delete(key);
                     return next;
                   },
                   { replace: true },
@@ -1274,7 +1324,7 @@ function CoachWorkspace({ token, userId }) {
       <SiteHeader
         product="Tape"
         to="/tape"
-        icon={<CoachMascot size={26} tone="light" animated />}
+        icon={<TapeReelMark size={26} />}
       >
         {isOwnerView ? (
           <>
@@ -1398,11 +1448,8 @@ function CoachWorkspace({ token, userId }) {
                     className="coach-person-pill"
                   >
                     <span className="coach-person-avatar" aria-hidden="true">
-                      {person.avatar_url ? (
-                        <img src={person.avatar_url} alt="" />
-                      ) : (
-                        target.slice(0, 1).toUpperCase()
-                      )}
+                      {target.slice(0, 1).toUpperCase()}
+                      {person.avatar_url && <img key={person.avatar_url} src={person.avatar_url} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
                     </span>
                     <span className="coach-person-pill-text">
                       <strong>{person.display_name}</strong>
@@ -1590,6 +1637,25 @@ function CoachWorkspace({ token, userId }) {
               </button>
             </div>
           </div>
+        )}
+
+        {tab === 'matches' && (
+          <TapeFilmRoom
+            matches={matches}
+            maps={maps}
+            gameId={gameId}
+            isSourceGame={isSourceGame}
+            focus={sessionPulse?.topFocus || null}
+            loading={bootLoading}
+            watchLine={(m) => matchTakeaway(m).text}
+            hasMapsTab={tabsConfig.some((t) => t.id === 'maps')}
+            onMatchView={(m) => openMatchIn3D(m, 'round')}
+            onStudy={(m) => openMatchIn3D(m, 'study')}
+            onSandbox={(mapMeta) => openMapFlashLab(mapMeta)}
+            onWarm={(m, mapMeta) => mapMeta && warm3D(mapMeta, m.match_id, m.replay_sha256)}
+            onShowMaps={() => setTab('maps')}
+            onRetry={() => loadBootstrap(gameId)}
+          />
         )}
 
         {tab === 'matches' && isSourceGame && (
@@ -1919,12 +1985,12 @@ function CoachWorkspace({ token, userId }) {
         )}
 
         {tab === 'matches' && !isSourceGame && (
-          <div className="coach-grid">
+          <div className={isOwnerView ? "coach-grid" : "coach-grid tape-public-library"}>
             <section className="coach-card">
               <div className="coach-section-head">
                 <h2>
                   <Play size={18} />
-                  Recent Matches &amp; Replays
+                  Recent recordings
                 </h2>
                 {isOwnerView && matches.some((m) => m.has_replay && m.analysis_status !== 'ready') && (
                   <button
@@ -1946,23 +2012,7 @@ function CoachWorkspace({ token, userId }) {
                     <span className={sessionPulse.avgMv >= 20 ? 'is-warn' : 'is-good'}>
                       {sessionPulse.avgMv}% Moving
                     </span>
-                    {sessionPulse.topFocus && (
-                      <>
-                        {' '}
-                        · Start with <strong>{formatMapTitle(sessionPulse.topFocus.map_id)}</strong>
-                      </>
-                    )}
                   </span>
-                  {sessionPulse.topFocus && (
-                    <button
-                      type="button"
-                      className="coach-btn coach-btn-sm coach-btn-accent"
-                      onClick={() => openMatchIn3D(sessionPulse.topFocus, 'study')}
-                    >
-                      <Crosshair size={13} />
-                      Study Top Focus
-                    </button>
-                  )}
                 </div>
               )}
 
@@ -2230,7 +2280,7 @@ function CoachWorkspace({ token, userId }) {
                     Open Book Film Room
                   </h2>
                   <p className="coach-muted" style={{ marginTop: 0 }}>
-                    Every replay and 3D map here is open to explore — jump straight into Fight Study, Full Replay, or Flash Lab without signing in.
+                    You can watch and study every public recording here without an account.
                   </p>
                   <Link to={signInHref} className="coach-btn coach-btn-sm coach-btn-accent">
                     Sign in to upload &amp; save playbooks
@@ -2449,19 +2499,32 @@ function CoachWorkspace({ token, userId }) {
 
         {tab === 'maps' && (
           <section className="coach-card">
-            <h2>
-              <Compass size={18} />
-              3D Maps &amp; Flash Lab
-            </h2>
+            <div className="coach-section-head">
+              <h2>
+                <Compass size={18} />
+                3D Maps
+              </h2>
+              <span className="coach-muted tape-maps-count">
+                {maps.length} installed for {gameId.toUpperCase()}
+              </span>
+            </div>
             {!maps.length ? (
-              <p className="coach-muted">
-                No 3D map packs installed for {gameId.toUpperCase()} yet.
-              </p>
+              <div className="tape-maps-empty" role="status">
+                <TapeReelMark size={36} />
+                <p className="coach-muted">
+                  No 3D maps are installed for {gameId.toUpperCase()} on this server, so recordings can&apos;t open in 3D yet.
+                </p>
+                <button type="button" className="coach-btn coach-btn-sm" onClick={() => loadBootstrap(gameId)}>
+                  Check again
+                </button>
+              </div>
             ) : (
               <div className="coach-map-grid">
                 {maps.map((m) => {
                   const vis = getMapVisual(m.map_id);
                   const savedCount = savedThrowsByMap[m.map_id] || 0;
+                  const onMap = recordingsByMap.get(m.map_id) || [];
+                  const latest = onMap[0];
                   return (
                     <article key={`${m.game_id}-${m.map_id}`} className="coach-map-tile">
                       <div className="coach-map-tile-art">
@@ -2484,25 +2547,52 @@ function CoachWorkspace({ token, userId }) {
                       </div>
                       <div className="coach-map-tile-body">
                         <h3>{m.display_name}</h3>
-                        <p className="coach-muted" style={{ margin: 0 }}>
-                          {savedCount > 0
-                            ? `${savedCount} saved lineup${savedCount === 1 ? '' : 's'} · Cached locally on load`
-                            : '3D collision & textures ready'}
+                        <p className="coach-muted tape-map-facts">
+                          {[
+                            onMap.length ? `${onMap.length} recording${onMap.length === 1 ? '' : 's'}` : 'No recordings',
+                            savedCount > 0 ? `${savedCount} saved lineup${savedCount === 1 ? '' : 's'}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </p>
-                        <button
-                          type="button"
-                          className="coach-btn coach-btn-accent"
-                          onMouseEnter={() => warm3D(m, null)}
-                          onClick={() => openMapFlashLab(m)}
-                        >
-                          <Sparkles size={15} />
-                          Open 3D Flash Lab
-                        </button>
+                        <div className="tape-map-actions">
+                          {latest && (
+                            <button
+                              type="button"
+                              className="coach-btn coach-btn-sm coach-btn-accent"
+                              aria-label={`Watch latest ${m.display_name} recording`}
+                              onMouseEnter={() => warm3D(m, latest.match_id, latest.replay_sha256)}
+                              onClick={() => openMatchIn3D(latest, 'round')}
+                            >
+                              <Play size={14} />
+                              Watch latest
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={`coach-btn coach-btn-sm${latest ? '' : ' coach-btn-accent'}`}
+                            aria-label={`Open ${m.display_name} sandbox`}
+                            onMouseEnter={() => warm3D(m, null)}
+                            onClick={() => openMapFlashLab(m)}
+                          >
+                            <Sparkles size={14} />
+                            Sandbox
+                          </button>
+                        </div>
                       </div>
                     </article>
                   );
                 })}
               </div>
+            )}
+            {missingRecordingMaps.length > 0 && (
+              <p className="tape-maps-missing" role="status">
+                Not installed yet:{' '}
+                {missingRecordingMaps
+                  .map(([mapId, count]) => `${formatMapTitle(mapId)} (${count} recording${count === 1 ? '' : 's'})`)
+                  .join(', ')}
+                . Those recordings stay in your library and open once the map lands.
+              </p>
             )}
           </section>
         )}
@@ -2657,6 +2747,7 @@ function CoachWorkspace({ token, userId }) {
             </ul>
           </section>
         )}
+        <TapeSourceLinks />
       </main>
     </div>
   );
@@ -2715,7 +2806,7 @@ function SharedCoachView() {
         <SiteHeader
           product="Tape"
           to="/tape"
-          icon={<CoachMascot size={26} tone="light" animated />}
+          icon={<TapeReelMark size={26} />}
         />
         <main className="coach-container">
           <div className="coach-card coach-signin-card">
@@ -2745,6 +2836,7 @@ function SharedCoachView() {
     <div className="coach-shell">
       <Suspense fallback={<div className="coach-viewer-loading">Opening shared 3D engine…</div>}>
         <CoachViewer3D
+          notesApi={matchNotesApi}
           shareToken={shareToken}
           sharedMatch={payload.match}
           maps={payload.map ? [payload.map] : []}
@@ -2808,7 +2900,7 @@ function AuthenticatedCoachApp() {
         <SiteHeader
           product="Tape"
           to="/tape"
-          icon={<CoachMascot size={26} tone="light" animated />}
+          icon={<TapeReelMark size={26} />}
         />
         <main className="coach-container">
           <div className="coach-card">
@@ -2836,7 +2928,7 @@ function AuthenticatedCoachApp() {
               <SiteHeader
                 product="Tape"
                 to="/tape"
-                icon={<CoachMascot size={26} tone="light" animated />}
+                icon={<TapeReelMark size={26} />}
               />
               <main className="coach-container">
                 <div className="coach-card coach-signin-card">
