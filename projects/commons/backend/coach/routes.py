@@ -17,7 +17,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from arcade import github_releases
@@ -157,18 +157,36 @@ class PublishMapGitHubRequest(BaseModel):
     dry_run: bool = True
 
 
+Position = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+
+
+class FlashActor(BaseModel):
+    id: str | int = ""
+    label: str = ""
+    agent: str = ""
+    eye_cm: Position = Field(validation_alias=AliasChoices("eye_cm", "pos_cm", "eye"))
+    yaw_deg: FiniteFloat | None = Field(default=None, validation_alias=AliasChoices("yaw_deg", "yaw"))
+
+
+class FlashSmoke(BaseModel):
+    x: FiniteFloat
+    y: FiniteFloat
+    z: FiniteFloat
+    radius: FiniteFloat = 450.0
+
+
 class FlashSimulateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game_id: GameId = DEFAULT_GAME
     map_id: MapId
     version_sha256: Digest | None = None
-    origin_cm: tuple[float, float, float]
+    origin_cm: Position
     yaw_deg: float = Field(ge=-720.0, le=720.0)
     pitch_deg: float = Field(ge=-89.9, le=89.9)
     kind: Literal["overhand", "underhand"] = "overhand"
-    enemies: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
-    mates: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
-    smokes: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
+    enemies: list[FlashActor] = Field(default_factory=list, max_length=10)
+    mates: list[FlashActor] = Field(default_factory=list, max_length=10)
+    smokes: list[FlashSmoke] = Field(default_factory=list, max_length=16)
 
 
 class FlashImproveRequest(BaseModel):
@@ -178,11 +196,11 @@ class FlashImproveRequest(BaseModel):
     version_sha256: Digest | None = None
     match_id: MatchId | None = None
     grade_id: str | None = Field(default=None, max_length=64)
-    origin_cm: tuple[float, float, float] | None = None
+    origin_cm: Position | None = None
     thrower_yaw: float | None = Field(default=None, ge=-360.0, le=360.0)
-    enemies: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
-    mates: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
-    smokes: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
+    enemies: list[FlashActor] = Field(default_factory=list, max_length=10)
+    mates: list[FlashActor] = Field(default_factory=list, max_length=10)
+    smokes: list[FlashSmoke] = Field(default_factory=list, max_length=16)
     force_refresh: bool = False
 
 
@@ -500,16 +518,7 @@ async def simulate_shared_flash_throw(
             raise HTTPException(403, "Flash simulation is restricted to the shared match's map")
         return flash_service.simulate_throw(
             assets_store,
-            game_id=game_id,
-            map_id=map_id,
-            origin_cm=payload.origin_cm,
-            yaw_deg=payload.yaw_deg,
-            pitch_deg=payload.pitch_deg,
-            kind=payload.kind,
-            version_sha256=None,
-            enemies=payload.enemies,
-            mates=payload.mates,
-            smokes=payload.smokes,
+            **payload.model_dump(exclude={"version_sha256"}),
         )
 
     try:
@@ -667,16 +676,7 @@ async def simulate_public_flash_throw(
     def _run():
         return flash_service.simulate_throw(
             assets_store,
-            game_id=payload.game_id,
-            map_id=payload.map_id,
-            origin_cm=payload.origin_cm,
-            yaw_deg=payload.yaw_deg,
-            pitch_deg=payload.pitch_deg,
-            kind=payload.kind,
-            version_sha256=None,
-            enemies=payload.enemies,
-            mates=payload.mates,
-            smokes=payload.smokes,
+            **payload.model_dump(exclude={"version_sha256"}),
         )
 
     try:
@@ -720,16 +720,7 @@ async def simulate_flash_throw(
         return await run_in_threadpool(
             flash_service.simulate_throw,
             _assets(request),
-            game_id=payload.game_id,
-            map_id=payload.map_id,
-            origin_cm=payload.origin_cm,
-            yaw_deg=payload.yaw_deg,
-            pitch_deg=payload.pitch_deg,
-            kind=payload.kind,
-            version_sha256=payload.version_sha256,
-            enemies=payload.enemies,
-            mates=payload.mates,
-            smokes=payload.smokes,
+            **payload.model_dump(),
         )
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
@@ -755,9 +746,9 @@ async def improve_flash_throw(
         effective_map_id = payload.map_id
         origin = payload.origin_cm
         thrower_yaw = payload.thrower_yaw
-        enemies = list(payload.enemies)
-        mates = list(payload.mates)
-        smokes = list(payload.smokes)
+        enemies = [item.model_dump() for item in payload.enemies]
+        mates = [item.model_dump() for item in payload.mates]
+        smokes = [item.model_dump() for item in payload.smokes]
         cached_grade = None
         used_snapshot = False
         actual_path = None
