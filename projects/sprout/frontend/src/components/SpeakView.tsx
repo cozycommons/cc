@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Check, ChevronDown, Plus, Square, Volume2 } from "lucide-react";
 import type { Lane, MinimalPair, PhrasePack } from "../api";
-import { speakPhrase, stopSpeaking } from "../speech";
+import { playPhraseAudio, stopSpeaking } from "../speech";
 
 interface SpeakViewProps {
   lane: Lane;
@@ -39,11 +39,11 @@ export function SpeakView({
     return visiblePacks.find((p) => p.id === selectedPackId) ?? visiblePacks[0] ?? null;
   }, [visiblePacks, selectedPackId]);
 
-  async function handlePlaySingle(id: string, text: string, targetLane: Lane) {
+  async function handlePlaySingle(id: string, text: string, targetLane: Lane, audioUrl?: string) {
     abortPlayRef.current = true;
     stopSpeaking();
     setPlayingId(id);
-    await speakPhrase(text, targetLane);
+    await playPhraseAudio(audioUrl, text, targetLane);
     setPlayingId((curr) => (curr === id ? null : curr));
   }
 
@@ -59,7 +59,8 @@ export function SpeakView({
     for (const item of pack.items) {
       if (abortPlayRef.current) break;
       const text = lane === "cantonese" ? item.canto_trad : item.mando_trad;
-      await speakPhrase(text, lane, 0.9);
+      const clipUrl = lane === "cantonese" ? item.audio_canto_url : item.audio_mando_url;
+      await playPhraseAudio(clipUrl, text, lane, 0.9);
       if (abortPlayRef.current) break;
       await new Promise((r) => setTimeout(r, 420));
     }
@@ -185,8 +186,10 @@ export function SpeakView({
               const primaryHanzi = lane === "cantonese" ? item.canto_trad : item.mando_trad;
               const primaryReading = lane === "cantonese" ? item.canto_jyutping : item.mando_pinyin;
               const primaryUnits = lane === "cantonese" ? item.canto_units : item.mando_units;
+              const primaryAudio = lane === "cantonese" ? item.audio_canto_url : item.audio_mando_url;
               const bridgeHanzi = lane === "cantonese" ? item.mando_trad : item.canto_trad;
               const bridgeReading = lane === "cantonese" ? item.mando_pinyin : item.canto_jyutping;
+              const bridgeAudio = lane === "cantonese" ? item.audio_mando_url : item.audio_canto_url;
 
               return (
                 <article key={item.id} className="sp-phrase-row">
@@ -200,10 +203,10 @@ export function SpeakView({
                       <Button
                         className="sp-btn--sm"
                         aria-label={`Play ${primaryHanzi}`}
-                        onClick={() => handlePlaySingle(item.id, primaryHanzi, lane)}
+                        onClick={() => handlePlaySingle(item.id, primaryHanzi, lane, primaryAudio)}
                       >
                         <Volume2 size={15} aria-hidden="true" />
-                        {playingId === item.id ? "Playing" : "Listen"}
+                        {playingId === item.id ? "Playing" : primaryAudio ? "Play clip" : "Listen"}
                       </Button>
                       <Button
                         className="sp-btn--sm"
@@ -240,7 +243,7 @@ export function SpeakView({
                         <Button
                           className="sp-btn--sm sp-btn--ghost"
                           aria-label={`Play ${otherLabel} equivalent`}
-                          onClick={() => handlePlaySingle(`${item.id}-bridge`, bridgeHanzi, otherLane)}
+                          onClick={() => handlePlaySingle(`${item.id}-bridge`, bridgeHanzi, otherLane, bridgeAudio)}
                         >
                           <Volume2 size={14} aria-hidden="true" />
                           Hear {otherLane === "cantonese" ? "HK" : "TW"}

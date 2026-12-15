@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ArrowLeft } from "lucide-react";
+import { hydrateReleasePacks } from "../../src/release";
 import {
   setAccountScope,
   sproutApi,
@@ -23,6 +24,8 @@ type TabKey = "speak" | "review" | "tone" | "corpus" | "roadmap" | "courses" | "
 export default function SproutApp() {
   const [state, setState] = useState<SproutState | null>(null);
   const [packs, setPacks] = useState<PhrasePack[]>([]);
+  const [openPackIds, setOpenPackIds] = useState<ReadonlySet<string>>(new Set());
+  const [activeReleaseId, setActiveReleaseId] = useState<string | null>(null);
   const [openBank, setOpenBank] = useState<OpenBank | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("speak");
@@ -36,14 +39,24 @@ export default function SproutApp() {
   } | null>(null);
 
   const loadAll = useCallback(async () => {
-    const [st, pk, bank] = await Promise.all([
+    const [st, pk, bank, rel] = await Promise.all([
       sproutApi.state(),
       sproutApi.phrasePacks(),
       sproutApi.openBank(),
+      sproutApi.release("live").catch(() => null),
     ]);
     setState(st);
-    setPacks(pk.packs);
     setOpenBank(bank);
+    setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
+    const savedIds = new Set(st.ear_cards.map((c) => c.source_id).filter(Boolean));
+    const published = rel ? hydrateReleasePacks(rel.manifest, savedIds, st.prefs.local_plugin_url) : [];
+    if (published.length > 0) {
+      setPacks(published);
+      setActiveReleaseId(rel?.release ?? null);
+    } else {
+      setPacks(pk.packs);
+      setActiveReleaseId(null);
+    }
   }, []);
 
   useEffect(() => {
@@ -130,11 +143,36 @@ export default function SproutApp() {
   }
 
   async function handleImportPack(packId: string, itemId?: string) {
-    const res = await sproutApi.importPack(packId, itemId);
+    if (openPackIds.has(packId)) {
+      const res = await sproutApi.importPack(packId, itemId);
+      await loadAll();
+      flash(
+        res.inserted > 0
+          ? `Added ${res.inserted} phrase${res.inserted === 1 ? "" : "s"} to Ear Review.`
+          : "Already queued in Ear Review.",
+      );
+      return;
+    }
+    const pack = packs.find((p) => p.id === packId);
+    if (!pack) return;
+    const targets = itemId ? pack.items.filter((it) => it.id === itemId) : pack.items;
+    let added = 0;
+    for (const item of targets) {
+      if (item.in_review) continue;
+      await sproutApi.createCard({
+        canto_trad: item.canto_trad,
+        canto_jyutping: item.canto_jyutping,
+        mando_trad: item.mando_trad,
+        mando_pinyin: item.mando_pinyin,
+        english: item.english,
+        bridge_note: item.note ?? "",
+      });
+      added += 1;
+    }
     await loadAll();
     flash(
-      res.inserted > 0
-        ? `Added ${res.inserted} phrase${res.inserted === 1 ? "" : "s"} to Ear Review.`
+      added > 0
+        ? `Added ${added} phrase${added === 1 ? "" : "s"} to Ear Review.`
         : "Already queued in Ear Review.",
     );
   }
@@ -178,6 +216,11 @@ export default function SproutApp() {
           </a>
           {state && (
             <div className="sp-row">
+              {activeReleaseId && (
+                <span className="sp-pill sp-pill--ok">
+                  Release {activeReleaseId.slice(0, 8)}
+                </span>
+              )}
               <span className="sp-pill">
                 {state.stats.due_cards} due · {state.stats.personal_corpus_count} in lake
               </span>

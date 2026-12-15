@@ -89,6 +89,8 @@ export interface PhrasePackItem {
   author?: string;
   source_url?: string;
   license?: string;
+  audio_canto_url?: string;
+  audio_mando_url?: string;
   in_review: boolean;
   mastered: boolean;
 }
@@ -184,11 +186,25 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
+export interface ActiveRelease {
+  release: string;
+  channel: string;
+  manifest: import("@cozy/app/release").ReleaseManifest;
+}
+
 export const sproutApi = {
   health: () => api<SproutHealth>("/api/sprout/health"),
   state: () => api<SproutState>("/api/sprout/state"),
   openBank: () => api<OpenBank>("/api/sprout/open-bank"),
   phrasePacks: () => api<{ license: string; packs: PhrasePack[] }>("/api/sprout/phrase-packs"),
+  release: async (channel = "live"): Promise<ActiveRelease | null> => {
+    const headers = new Headers();
+    if (accountHeader) headers.set("X-Sprout-Account", accountHeader);
+    const response = await fetch(`/api/release/${encodeURIComponent(channel)}`, { headers });
+    if (response.status === 404) return null;
+    if (!response.ok) return null;
+    return (await response.json()) as ActiveRelease;
+  },
   updatePrefs: (patch: Partial<Pick<SproutPrefs, "primary_lane" | "bridge_visible" | "script_mode" | "local_plugin_url">>) =>
     api<SproutPrefs>("/api/sprout/prefs", { method: "PATCH", body: JSON.stringify(patch) }),
   importPack: (pack_id: string, item_id?: string) =>
