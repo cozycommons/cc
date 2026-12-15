@@ -24,7 +24,7 @@ from arcade import github_releases
 from commons_account.routes import current_user
 from commons_roles import user_role
 
-from .assets import CoachMapAssetStore, shared_asset_store
+from .assets import CoachMapAssetStore, MapPackageBusyError, shared_asset_store
 from . import flash_service, insights, study
 from .constants import (
     DEFAULT_GAME,
@@ -294,8 +294,8 @@ def get_map_asset_file(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map asset package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map asset package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
     headers = {"Cache-Control": "private, max-age=31536000, immutable"}
     if content_encoding:
@@ -466,13 +466,14 @@ def get_shared_map_asset(share_token: str, version_sha256: str, filename: str, r
             map_id,
             version_sha256,
             filename,
+            active_only=True,
         )
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map asset package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map asset package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
     headers = {"Cache-Control": "private, max-age=31536000, immutable"}
     if content_encoding:
@@ -523,8 +524,8 @@ async def simulate_shared_flash_throw(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
     finally:
         _SHARED_SIM_SEMAPHORE.release()
 
@@ -640,13 +641,14 @@ def get_public_map_asset(
             map_id,
             version_sha256,
             filename,
+            active_only=True,
         )
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map asset package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map asset package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
     headers = {"Cache-Control": "public, max-age=31536000, immutable"}
     if content_encoding:
@@ -673,7 +675,7 @@ async def simulate_public_flash_throw(
             yaw_deg=payload.yaw_deg,
             pitch_deg=payload.pitch_deg,
             kind=payload.kind,
-            version_sha256=payload.version_sha256,
+            version_sha256=None,
             enemies=payload.enemies,
             mates=payload.mates,
             smokes=payload.smokes,
@@ -685,8 +687,8 @@ async def simulate_public_flash_throw(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
     finally:
         _SHARED_SIM_SEMAPHORE.release()
 
@@ -756,8 +758,8 @@ async def simulate_flash_throw(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
 
 @router.post("/flash/improve")
@@ -871,8 +873,8 @@ async def improve_flash_throw(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
 
 @router.get("/insights")

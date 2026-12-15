@@ -515,6 +515,11 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     assert r_shared_asset.status_code == 200 and r_shared_asset.content == b"TEX0\x00\x01\x02\x03"
     assert anon.get(f"/coach/shared/{share_token}/assets/v/{'0' * 64}/Bind.tex.bin").status_code == 404
 
+    package = db.tables["coach_map_packages"][0]
+    package["active"] = False
+    assert anon.get(f"/coach/shared/{share_token}/assets/v/{bind_sha}/Bind.tex.bin").status_code == 404
+    package["active"] = True
+
     # Cross-map flash simulation blocked on shared token
     r_wrong_map = anon.post(
         f"/coach/shared/{share_token}/flash/simulate",
@@ -643,3 +648,39 @@ def test_aimkit_and_compute_job_smoke(tmp_path: Path):
         tmp_path,
     )
     assert out.status == "ready"
+
+
+def test_public_assets_validate_before_cold_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSupabase()
+    raw, sha = _build_map_tar_gz()
+    row = {
+        "game_id": "valorant", "map_id": "bind", "version_sha256": sha, "active": True,
+        "github_repo": "o/r", "release_tag": "coach-x1", "asset_name": "bind.tar.gz",
+        "manifest_json": assets.validate_map_archive_bytes(raw)["manifest"],
+    }
+    db.tables["coach_map_packages"] = [row]
+    app = FastAPI()
+    store = assets.CoachMapAssetStore(db, cache_dir=tmp_path)
+    app.state.coach_assets = store
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app)
+    root = f"/coach/public/assets/v/{sha}/valorant/bind"
+    downloads = []
+
+    def fetch(*args: object, **kwargs: object) -> tuple[None, bytes]:
+        downloads.append(sha)
+        return None, raw
+
+    monkeypatch.setattr(store, "_fetch_github_bytes", fetch)
+    assert client.get(f"{root}/missing.bin").status_code == 404
+    assert not downloads
+    with assets._UNPACK_SLOT:
+        busy = client.get(f"{root}/Bind.tex.bin")
+        assert busy.status_code == 503 and int(busy.headers["Retry-After"]) > 0
+        assert not downloads
+    assert client.get(f"{root}/Bind.tex.bin").status_code == 200
+    with assets._UNPACK_SLOT:
+        assert client.get(f"{root}/Bind.tex.bin").status_code == 200
+    row["active"] = False
+    assert client.get(f"{root}/Bind.tex.bin").status_code == 404
+    assert downloads == [sha]

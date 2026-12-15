@@ -42,6 +42,13 @@ from .constants import (
 )
 
 
+_UNPACK_SLOT = threading.Lock()
+
+
+class MapPackageBusyError(RuntimeError):
+    pass
+
+
 def _is_safe_tar_member(name: str) -> bool:
     if not name or name.startswith("/") or name.startswith("\\"):
         return False
@@ -194,7 +201,6 @@ class CoachMapAssetStore:
         )
         self.max_cached = max(1, max_cached)
         self._lock = threading.RLock()
-        self._load_locks: dict[tuple[str, str, str], threading.Lock] = {}
         self._lru: OrderedDict[tuple[str, str, str], Path] = OrderedDict()
         self._pkg_cache: dict[tuple[str, str, str], dict[str, Any]] = {}
         self._active_maps_cache: dict[str | None, tuple[float, list[dict[str, Any]]]] = {}
@@ -237,14 +243,6 @@ class CoachMapAssetStore:
         while len(self._retired) > keep:
             stale = self._retired.pop(0)
             shutil.rmtree(stale, ignore_errors=True)
-
-    def _key_lock(self, key: tuple[str, str, str]) -> threading.Lock:
-        with self._lock:
-            lock = self._load_locks.get(key)
-            if lock is None:
-                lock = threading.Lock()
-                self._load_locks[key] = lock
-            return lock
 
     def _fetch_github_bytes(self, repo: str, tag: str, *, asset_name: str, expected_sha256: str) -> tuple[Any, bytes]:
         validate_coach_tag(tag)
@@ -390,6 +388,9 @@ class CoachMapAssetStore:
         if row is None:
             raise LookupError(f"No installed map package for {game_id}/{map_id}")
 
+        return self._unpack(row), row
+
+    def _unpack(self, row: dict[str, Any]) -> Path:
         digest = str(row["version_sha256"])
         key = (row["game_id"], row["map_id"], digest)
         dest_dir = self.cache_dir / row["game_id"] / row["map_id"] / digest
@@ -397,13 +398,15 @@ class CoachMapAssetStore:
         with self._lock:
             if key in self._lru and (self._lru[key] / "manifest.json").is_file():
                 self._lru.move_to_end(key)
-                return self._lru[key], row
+                return self._lru[key]
 
-        with self._key_lock(key):
+        if not _UNPACK_SLOT.acquire(blocking=False):
+            raise MapPackageBusyError
+        try:
             with self._lock:
                 if key in self._lru and (self._lru[key] / "manifest.json").is_file():
                     self._lru.move_to_end(key)
-                    return self._lru[key], row
+                    return self._lru[key]
 
             if not (dest_dir / "manifest.json").is_file():
                 _, raw = self._fetch_github_bytes(
@@ -425,7 +428,9 @@ class CoachMapAssetStore:
                     if evicted not in self._retired:
                         self._retired.append(evicted)
                 self._drain_retired(keep=1)
-                return dest_dir, row
+                return dest_dir
+        finally:
+            _UNPACK_SLOT.release()
 
     def resolve_map_file(
         self,
@@ -433,10 +438,15 @@ class CoachMapAssetStore:
         map_id: str,
         version_sha256: str,
         filename: str,
+        *,
+        active_only: bool = False,
     ) -> tuple[Path, str, str | None]:
         """Resolve one verified file from a versioned map bundle for private streaming."""
         filename = validate_filename(filename)
-        root, row = self.ensure_unpacked(game_id, map_id, version_sha256=version_sha256)
+        digest = validate_digest(version_sha256)
+        row = self.get_package_row(game_id, map_id, version_sha256=None if active_only else digest)
+        if row is None or row["version_sha256"] != digest:
+            raise LookupError(f"No installed map package for {game_id}/{map_id}")
         manifest = row.get("manifest_json") or {}
         files = manifest.get("files") or {}
         # Resolve the filename from the DB-verified manifest keys rather than raw request text.
@@ -447,6 +457,7 @@ class CoachMapAssetStore:
         if not isinstance(meta, dict):
             raise LookupError(f"Asset {filename!r} is not part of {game_id}/{map_id}@{version_sha256[:12]}")
 
+        root = self._unpack(row)
         base_dir = os.path.realpath(str(root / "files"))
         resolved = os.path.realpath(os.path.join(base_dir, matched_name))
         if not resolved.startswith(base_dir + os.sep):
