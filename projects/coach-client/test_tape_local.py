@@ -1,13 +1,26 @@
 import json
+import socket
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import tape_local
+
+
+class TapeLocalListenerTest(unittest.TestCase):
+    def test_queues_a_replay_asset_burst_before_the_first_accept(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            tape_local.TapeLocalServer(("127.0.0.1", 0), tape_local.make_handler(Path(folder))) as server,
+            ExitStack() as pending,
+        ):
+            for _ in range(15):
+                pending.enter_context(socket.create_connection(server.server_address, timeout=2))
 
 
 class TapeLocalNodeTest(unittest.TestCase):
@@ -45,7 +58,7 @@ class TapeLocalNodeTest(unittest.TestCase):
         )
         (self.data / "geometry" / "csgo" / "radar" / "de_highrise_upper.webp").write_bytes(b"WEBP")
 
-        self.server = tape_local.ThreadingHTTPServer(
+        self.server = tape_local.TapeLocalServer(
             ("127.0.0.1", 0),
             tape_local.make_handler(self.data, extra_hosts=("node.tail1234.ts.net",)),
         )
