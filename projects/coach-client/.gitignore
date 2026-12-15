@@ -4,3 +4,17 @@ __pycache__/
 *.vrf
 dist/
 work/
+*.dem
+*.glb
+*.pak
+*.vpk
+*.utoc
+*.ucas
+*.usmap
+*.bin
+*.tri.gz
+*.ndjson
+henrik_key.txt
+grid-key.txt
+.env
+.env.*

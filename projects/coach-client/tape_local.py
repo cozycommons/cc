@@ -19,11 +19,14 @@ import argparse
 import json
 import os
 import re
+import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import parse_qs, urlsplit
 
+VIEWER = Path(__file__).resolve().parent / "studio" / "web" / "viewer"
+VIEWER_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 ROUND_ROUTE_RE = re.compile(r"^/api/viewer-rounds/([A-Za-z0-9_-]+)$")
 MAP_OR_PLACE_RE = re.compile(r"^/api/(csgo-maps|cs2-maps|csgo-places)/([A-Za-z0-9_-]+)$")
@@ -43,6 +46,8 @@ MIME_BY_SUFFIX = {
 
 
 def default_data_dir() -> Path:
+    if data := os.environ.get("TAPE_STUDIO_DATA"):
+        return Path(data)
     if os.name == "nt":
         local_app = os.environ.get("LOCALAPPDATA")
         if local_app:
@@ -140,7 +145,27 @@ def _safe_child(root: Path, relative_parts: tuple[str, ...]) -> Path | None:
         return None
 
 
+def viewer_file(root: Path, route: str) -> tuple[Path, str] | None:
+    if route in ("/watch3d", "/replay3d.html"):
+        target = _safe_child(root, ("index.html",))
+        mime = "text/html; charset=utf-8"
+    elif route.startswith("/viewer/assets/"):
+        name = route.removeprefix("/viewer/assets/")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", name) or ".." in name.split("/"):
+            return None
+        mime = VIEWER_TYPES.get(Path(name).suffix)
+        if not mime:
+            return None
+        target = _safe_child(root / "assets", tuple(name.split("/")))
+    else:
+        return None
+    return (target, mime) if target and target.is_file() else None
+
+
 def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]) -> tuple[int, str, Path | dict]:
+    if asset := viewer_file(VIEWER, path):
+        target, mime = asset
+        return 200, mime, target
     if path == "/api/health":
         return 200, "application/json; charset=utf-8", build_health_payload(data_dir)
     if path == "/api/viewer-rounds":
@@ -181,10 +206,12 @@ def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]
         if kind == "csgo-places":
             root = data_dir / "geometry" / "csgo"
             target = _safe_child(root, (f"{name}.places.json",))
-            if (not target or not target.is_file()) and query.get("zones") == ["1"]:
-                target = _safe_child(root, (f"{name}.zones.json",))
-                if not target or not target.is_file():
-                    return 200, MIME_BY_SUFFIX[".json"], {"places": [], "zones": []}
+            if query.get("zones") == ["1"]:
+                zones = _safe_child(root, (f"{name}.zones.json",))
+                if zones and zones.is_file():
+                    return 200, MIME_BY_SUFFIX[".json"], zones
+                data = _read_json(target, {}) if target else {}
+                return 200, MIME_BY_SUFFIX[".json"], {"places": [], "zones": data.get("zones", [])}
             if not target or not target.is_file():
                 return 404, "application/json; charset=utf-8", {"error": "Places file not found"}
             return 200, MIME_BY_SUFFIX[".json"], target
@@ -237,20 +264,30 @@ def make_handler(
             status, mime, payload = resolve_asset_request(data_dir, parsed.path, query)
             if isinstance(payload, Path):
                 try:
-                    body = payload.read_bytes()
+                    stream = payload.open("rb")
                 except OSError:
                     status = 404
                     mime = "application/json; charset=utf-8"
-                    body = json.dumps({"error": "Asset unreadable"}).encode("utf-8")
-            else:
-                body = json.dumps(payload).encode("utf-8")
+                    payload = {"error": "Asset unreadable"}
+                else:
+                    with stream:
+                        self._headers(status, mime, os.fstat(stream.fileno()).st_size)
+                        try:
+                            shutil.copyfileobj(stream, self.wfile, length=256 * 1024)
+                        except (ConnectionError, TimeoutError):
+                            return
+                    return
+            body = json.dumps(payload).encode("utf-8")
+            self._headers(status, mime, len(body))
+            self.wfile.write(body)
+
+        def _headers(self, status: int, mime: str, size: int) -> None:
             self.send_response(status)
             self._send_cors()
             self.send_header("Content-Type", mime)
             self.send_header("Cache-Control", "no-cache")
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Length", str(size))
             self.end_headers()
-            self.wfile.write(body)
 
         def log_message(self, format, *args):  # noqa: A002
             return

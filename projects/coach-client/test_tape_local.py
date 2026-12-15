@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -62,6 +63,23 @@ class TapeLocalNodeTest(unittest.TestCase):
         req = Request(f"http://127.0.0.1:{self.port}{path}", headers={"Origin": origin})
         return urlopen(req)
 
+    def test_viewer_uses_the_built_bundle_without_exposing_studio(self):
+        viewer = self.data / "viewer"
+        (viewer / "assets").mkdir(parents=True)
+        (viewer / "index.html").write_bytes(b"film")
+        (viewer / "assets" / "entry.js").write_bytes(b"start()")
+        (viewer / "outside.js").write_bytes(b"private")
+        with patch.object(tape_local, "VIEWER", viewer):
+            with self._get("/watch3d?game=csgo&replay=highrise_r1&embed=1") as res:
+                self.assertEqual(res.read(), b"film")
+            with self._get("/viewer/assets/entry.js") as res:
+                self.assertEqual(res.headers.get_content_type(), "text/javascript")
+                self.assertEqual(res.read(), b"start()")
+            for route in ("/viewer/assets/../outside.js", "/viewer/assets/%2e%2e/outside.js", "/api/accounts", "/api/replays"):
+                with self.assertRaises(HTTPError) as err:
+                    self._get(route)
+                self.assertEqual(err.exception.code, 404)
+
     def test_health_and_cors_headers(self):
         with self._get("/api/health", origin="https://cozycommons.dev") as resp:
             self.assertEqual(resp.status, 200)
@@ -114,6 +132,11 @@ class TapeLocalNodeTest(unittest.TestCase):
 
         with self._get("/api/cs2-maps/de_mirage") as resp:
             self.assertEqual(resp.read(), b"glTF-cs2")
+
+        places = self.data / "geometry" / "csgo" / "de_highrise.places.json"
+        places.write_text(json.dumps({"places": [{"name": "office"}], "zones": [{"name": "A"}]}))
+        with self._get("/api/csgo-places/de_highrise?zones=1") as resp:
+            self.assertEqual(json.load(resp), {"places": [], "zones": [{"name": "A"}]})
 
         with self._get("/api/csgo-models/weapons/ak47.glb") as resp:
             self.assertEqual(resp.read(), b"glTF-ak")
