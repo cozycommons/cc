@@ -764,12 +764,17 @@ def revoke_web_share(
     return JSONResponse(revoked, headers={"Cache-Control": "no-store"})
 
 
+_SAFE_SHARE_CHARS = {c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"}
+
+
 @router.get("/s/{code}")
 def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_store)):
     if not SHARE_CODE_RE.fullmatch(code) or shares.resolve(code) is None:
         raise HTTPException(404)
+    # Reconstruct from a static allowlist so the relative Location header cannot carry untrusted characters.
+    safe_code = "".join(_SAFE_SHARE_CHARS[ch] for ch in code)
     return RedirectResponse(
-        url=f"/arcade/s/{code}/",
+        url=f"/arcade/s/{safe_code}/",
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )

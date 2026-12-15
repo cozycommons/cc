@@ -221,10 +221,11 @@ def test_secret_short_link_lifecycle_headers_origin_isolation_and_gzip(monkeypat
     assert index.headers["cross-origin-resource-policy"] == "same-origin"
     assert index.headers["referrer-policy"] == "no-referrer"
     csp = index.headers["content-security-policy"]
-    assert "'wasm-unsafe-eval'" in csp
-    assert "worker-src 'self' blob:" in csp
-    assert "nexus.mrbruh.com" not in csp
-    assert "wss://broker.emqx.io:8084" in csp
+    directives = dict(part.strip().split(" ", 1) for part in csp.split(";") if part.strip())
+    assert "'wasm-unsafe-eval'" in directives["script-src"].split()
+    assert directives["worker-src"] == "'self' blob:"
+    assert "nexus.mrbruh.com" not in directives["script-src"]
+    assert "wss://broker.emqx.io:8084" in directives["connect-src"].split()
 
     # Loading halo.wasm returns application/wasm + precompressed gzip + COOP/COEP.
     wasm = player.get(f"/arcade/s/{code}/halo.wasm", headers={"accept-encoding": "gzip"})
