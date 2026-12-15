@@ -278,6 +278,43 @@ describe('flash-lab async safety & auto-throw', () => {
     expect(panel.querySelector('#fl-snap-btn')).toBeNull();
   });
 
+  it('shows the selected throw while waiting and clears stale feedback on cancel or failure', async () => {
+    const pending = [];
+    mockCoachFetch.mockImplementation((url) => url.endsWith('/simulate')
+      ? new Promise((resolve) => pending.push(resolve))
+      : Promise.resolve(Response.json({ items: [] })));
+    const { lab, panel } = createLabHarness();
+    await lab.setRound({ map: 'Bind', round: -1 });
+    lab.toggle(true, 'lab');
+    const preview = () => panel.querySelector('#fl-sim-btn');
+    const status = () => panel.querySelector('[role="status"]')?.textContent;
+    preview().focus();
+    preview().click();
+    expect(status()).toMatch(/underhand.*Bind/i);
+    expect(preview()).toHaveAttribute('aria-busy', 'true');
+    expect(preview()).toHaveFocus();
+    pending.shift()(Response.json({ verdict: 'Initial result', path: [], pop: [1, 0, 0, 100] }));
+    await flushMicrotasks();
+    expect(panel.textContent).toContain('Initial result');
+    expect(preview()).toHaveFocus();
+    panel.querySelector('[data-kind="overhand"]').click();
+    expect(status()).toMatch(/overhand.*Bind/i);
+    expect(panel.textContent).not.toContain('Initial result');
+    expect(panel.querySelector('#fl-save-form')).toBeNull();
+    panel.querySelector('#fl-clear-btn').click();
+    expect(status()).toBeUndefined();
+    pending.shift()(Response.json({ verdict: 'Cancelled result' }));
+    await flushMicrotasks();
+    expect(panel.textContent).not.toContain('Cancelled result');
+    preview().click();
+    pending.shift()(Response.json({ detail: 'Simulator busy' }, { status: 429 }));
+    await flushMicrotasks();
+    expect(panel.querySelector('[role="alert"]')).toHaveTextContent('Simulator busy');
+    expect(status()).toBeUndefined();
+    expect(preview()).toBeEnabled();
+    expect(preview()).not.toHaveAttribute('aria-busy', 'true');
+  });
+
   it('discards out-of-order and post-close runLabSimulate responses without rendering stale verdicts', async () => {
     const resolvers = [];
     mockCoachFetch.mockImplementation((url) => {

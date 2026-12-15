@@ -897,11 +897,59 @@
   border-color: var(--accent);
 }
 
-.coach-engine-root .fl-btn.primary {
+.coach-engine-root .fl-btn.primary,
+.coach-engine-root .fl-btn.primary:hover:not(:disabled) {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
   font-weight: 700;
+}
+
+.coach-engine-root.map-only #flash-panel .fl-head {
+  display: none;
+}
+
+.coach-engine-root .fl-preview-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  min-height: 32px;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.coach-engine-root .fl-preview-status::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line-hi);
+  border-top-color: currentColor;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .coach-engine-root .fl-preview-status::before {
+    animation: tape-preview-spin 900ms linear infinite;
+  }
+}
+
+@keyframes tape-preview-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (pointer: coarse) {
+  .coach-engine-root #flash-panel :is(.fl-btn, .fl-tab, .fl-close),
+  .coach-engine-root.map-only :is(.drawer-close, .drawer-tabs button, .sandbox-position button) {
+    min-height: 44px;
+    min-width: 44px;
+    font-size: 13px;
+  }
+
+  .coach-engine-root .fl-lab-controls .fl-btn {
+    flex: 1 auto;
+  }
 }
 
 .coach-engine-root .fl-res {
@@ -2460,6 +2508,10 @@
   .coach-engine-root.map-only #tape-drawer {
     position: static;
     max-height: 36dvh;
+  }
+
+  .coach-engine-root.map-only #tape-drawer:has(#drawer-pane-flash:not([hidden])) {
+    height: min(36dvh, 268px);
   }
 }
 
