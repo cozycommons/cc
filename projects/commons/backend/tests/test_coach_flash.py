@@ -171,6 +171,26 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
     assert cmp_body["recorded_verdicts"][1]["blinded"] is False
     assert cmp_body["recorded_verdicts"][1]["reason"] == "Blocked by wall"
 
+    launch = {
+        "map_id": "bind",
+        "origin_cm": [0, 0, 160],
+        "yaw_deg": 180,
+        "pitch_deg": 0,
+        "kind": "overhand",
+        "recorded_aim": {"kind": "overhand", "yaw_deg": 180, "pitch_deg": 0},
+        "recorded_path": [[0, 0, 0, 160], [.1, -160, 0, 216.25], [.2, -320, 0, 265], [.3, 0, 0, 100]],
+        "recorded_pop": [1.6, -500, 0, 200],
+    }
+    for route in ("/coach/flash/simulate", "/coach/public/flash/simulate"):
+        original = client.post(route, json=launch).json()
+        assert original["calibrated"]
+        assert original["pop"] == [1.6, -2560, 0, 160]
+        adjusted = client.post(route, json=dict(launch, yaw_deg=170)).json()
+        assert adjusted["pop"][2] > 500
+        assert not client.post(route, json=dict(launch, kind="underhand")).json()["calibrated"]
+        assert not client.post(route, json=dict(launch, recorded_path=launch["recorded_path"][:2])).json()["calibrated"]
+        assert client.post(route, json=dict(launch, recorded_path=[[0, 0]])).status_code == 422
+
     hold_res = client.post(
         "/coach/public/flash/hold",
         json={
