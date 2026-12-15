@@ -84,6 +84,7 @@ def select(paths, test_files):
         cozy_app_dirs.update(app_dirs)
         if path.startswith(("packages/cozy-app/", "scripts/cozy-app-template/")) or path in {
             "scripts/cozy-sync.mjs", "scripts/create-cozy-app.mjs", "scripts/test_create_cozy_app.mjs",
+            "scripts/cozy-publish.mjs", "scripts/test_cozy_publish.mjs",
             "projects/commons/backend/cc_mcp/cozy_apps.json",
         }:
             cozy_app_dirs.update(cozy_apps)
