@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 RULES: list[tuple[str, str, re.Pattern[str]]] = [
@@ -47,15 +48,35 @@ def script_strings(js: str) -> list[str]:
     return out
 
 
+class PageCopy(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[str] = []
+        self.scripts: list[str] = []
+        self.hidden: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if not self.hidden and tag in {"script", "style", "helmet"}:
+            self.hidden = tag
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self.hidden:
+            self.hidden = None
+
+    def handle_data(self, data: str) -> None:
+        if self.hidden == "script":
+            self.scripts.extend(script_strings(data))
+        elif not self.hidden:
+            self.lines.extend(line.strip() for line in data.splitlines() if line.strip())
+
+
 def visible_text(source: str) -> list[str]:
-    """Visible text lines of an HTML file plus the prose in its scripts, or plain text lines."""
-    if "<" in source and ">" in source:
-        scripts = re.findall(r"(?is)<script\b[^>]*>(.*?)</script>", source)
-        source = re.sub(r"(?is)<(script|style|helmet)\b.*?</\1>", " ", source)
-        source = re.sub(r"(?s)<[^>]+>", "\n", source)
-        lines = [line.strip() for line in html.unescape(source).splitlines() if line.strip()]
-        return lines + [s for js in scripts for s in script_strings(js)]
-    return [line.strip() for line in source.splitlines() if line.strip()]
+    if "<" not in source or ">" not in source:
+        return [line.strip() for line in source.splitlines() if line.strip()]
+    page = PageCopy()
+    page.feed(source)
+    page.close()
+    return page.lines + page.scripts
 
 
 def lint_text(lines: list[str]) -> list[tuple[str, str, str]]:

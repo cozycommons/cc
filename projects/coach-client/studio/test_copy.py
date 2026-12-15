@@ -47,3 +47,18 @@ def test_linter_leaves_plain_statements_alone():
         "Their team pushed in during the blind, and Breach's flash also stuns, which helps.",
     ]
     assert copylint.lint_text(plain) == []
+
+
+def test_html_lint_keeps_prose_and_skips_code_across_spaced_end_tags():
+    source = """
+        <style>.example { color: red }</STYLE >
+        <helmet><title>Internal page name</title></helmet>
+        <p>Watch the <strong>first contact</strong> &amp; replay.</p>
+        <SCRIPT data-test="a > b">
+          const text = "Find their first angle";
+        </script >
+        <p>Keep watching the door.</p>
+    """
+    assert copylint.visible_text(source) == [
+        "Watch the", "first contact", "& replay.", "Keep watching the door.", "Find their first angle",
+    ]
