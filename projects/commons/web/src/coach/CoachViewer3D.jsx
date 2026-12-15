@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { addMatchNote, deleteMatchNote, listMatchNotes } from './coachApi.js';
 import { configureCoachBridge } from './engine/coachBridge.js';
 import { cs2, csgo } from './engine/cs2-viewer.js';
 import { runViewer } from './engine/replay-core.js';
@@ -118,6 +119,7 @@ const ENGINE_MARKUP = `
         <button type="button" role="tab" id="drawer-tab-events" data-drawer="events" aria-selected="true">Events</button>
         <button type="button" role="tab" id="drawer-tab-intel" data-drawer="intel" aria-selected="false" hidden>Intel</button>
         <button type="button" role="tab" id="drawer-tab-flash" data-drawer="flash" aria-selected="false" hidden>Flash Lab</button>
+        <button type="button" role="tab" id="drawer-tab-notes" data-drawer="notes" aria-selected="false" hidden>Notes</button>
       </div>
       <button type="button" id="drawer-close" class="drawer-close" aria-label="Close panel">✕</button>
     </div>
@@ -125,7 +127,7 @@ const ENGINE_MARKUP = `
       <div id="drawer-pane-events" class="drawer-pane">
         <div id="round-box"><h2>Round events</h2><div id="feed"></div></div>
         <details class="key muted"><summary>Shortcuts</summary>
-          <p id="shortcuts-text">Space plays/pauses, ← → jump events, , / . step 0.1 s, E flips POV, X toggles X-ray, M radar, P PiP, A sound, L loop, Esc closes panels.</p>
+          <p id="shortcuts-text">Space plays/pauses, ← → jump events, , / . step 0.1 s, E flips POV, X toggles X-ray, M radar, P PiP, A sound, L loop, N notes, Esc closes panels.</p>
           <span id="flash-keys" hidden></span>
           <span id="about-map">Map geometry streams directly from your installed private map package.</span>
         </details>
@@ -135,6 +137,9 @@ const ENGINE_MARKUP = `
       </div>
       <div id="drawer-pane-flash" class="drawer-pane" hidden>
         <section id="flash-panel" aria-label="Flash Lab and Grader"></section>
+      </div>
+      <div id="drawer-pane-notes" class="drawer-pane" hidden>
+        <section id="notes-panel" aria-label="Film review notes"></section>
       </div>
     </div>
   </aside>
@@ -510,7 +515,159 @@ export default function CoachViewer3D({
     });
     controllerRef.current = controller;
 
+    // Collaborative timestamped film-review notes inside #notes-panel (imperative, zero 60fps React renders)
+    let notesCancelled = false;
+    const notesPanel = rootEl.querySelector('#notes-panel');
+    const notesTab = rootEl.querySelector('#drawer-tab-notes');
+    const fmtNoteTime = (sec) => {
+      const a = Math.max(0, Number(sec) || 0);
+      return `${String(Math.floor(a / 60)).padStart(2, '0')}:${(a % 60).toFixed(2).padStart(5, '0')}`;
+    };
+    const escNote = (s) =>
+      String(s ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
+    let notesState = [];
+    let notesErr = '';
+    let notesBusy = false;
+
+    const renderNotes = () => {
+      if (!notesPanel || notesCancelled) return;
+      if (notesTab) {
+        notesTab.hidden = !matchId || isSourceGame;
+        notesTab.textContent = notesState.length ? `Notes (${notesState.length})` : 'Notes';
+      }
+      if (!matchId || isSourceGame) return;
+      const canPost = Boolean(tokenRef.current) && !shareToken;
+      const live = controllerRef.current?.getShareState?.() || { round: startRound, t: 0, mode: viewerModeRef.current };
+      const stampLabel = `R${(live.round ?? 0) + 1} · ${fmtNoteTime(live.t ?? 0)}`;
+      const composerHtml = canPost
+        ? `<form class="note-form" id="note-form">` +
+          `<div class="note-form-top"><span class="note-stamp-pill" id="note-live-stamp">${escNote(stampLabel)}</span>` +
+          `<select id="note-tag" aria-label="Note category"><option value="note">Note</option><option value="timing">Timing</option><option value="utility">Utility</option><option value="callout">Callout</option><option value="good">Good play</option></select></div>` +
+          `<textarea id="note-text" rows="2" maxlength="500" placeholder="Pin a timestamped note for Matt or Jason…"></textarea>` +
+          `<div class="note-form-actions"><button type="submit" class="fl-btn primary"${notesBusy ? ' disabled' : ''}>${notesBusy ? 'Saving…' : 'Pin note'}</button></div>` +
+          `</form>`
+        : `<p class="fl-empty">Sign in to Cozy Commons to pin timestamped film-review notes on this replay.</p>`;
+      const errHtml = notesErr ? `<p class="fl-empty" role="alert">${escNote(notesErr)}</p>` : '';
+      const listHtml = notesState.length
+        ? notesState
+            .map((n) => {
+              const author = n.author_username ? `@${n.author_username}` : n.author_name || 'Player';
+              const tagLabel = { note: 'Note', timing: 'Timing', utility: 'Utility', callout: 'Callout', good: 'Good play' }[n.tag] || 'Note';
+              return (
+                `<article class="note-card" data-note-id="${escNote(n.id)}">` +
+                `<div class="note-card-head">` +
+                `<button type="button" class="note-jump" data-jump-round="${Number(n.round_num)}" data-jump-t="${Number(n.t_sec)}">R${Number(n.round_num) + 1} · ${escNote(fmtNoteTime(n.t_sec))}</button>` +
+                `<span class="note-tag note-tag-${escNote(n.tag)}">${escNote(tagLabel)}</span>` +
+                `<span class="note-author">${escNote(author)}</span>` +
+                `</div>` +
+                `<p class="note-body">${escNote(n.text)}</p>` +
+                `<div class="note-card-actions">` +
+                `<button type="button" class="fl-btn" data-copy-note="${escNote(n.id)}">Copy link</button>` +
+                (n.can_delete ? `<button type="button" class="fl-del" data-del-note="${escNote(n.id)}" aria-label="Delete note">✕</button>` : '') +
+                `</div>` +
+                `</article>`
+              );
+            })
+            .join('')
+        : `<p class="fl-empty">No review notes yet. Pause at a key play and pin a note so anyone opening this link can jump straight to it.</p>`;
+
+      notesPanel.innerHTML = composerHtml + errHtml + `<div class="note-list">${listHtml}</div>`;
+
+      const form = notesPanel.querySelector('#note-form');
+      if (form) {
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          const txtEl = notesPanel.querySelector('#note-text');
+          const tagEl = notesPanel.querySelector('#note-tag');
+          const text = String(txtEl?.value || '').trim();
+          if (!text || notesBusy) return;
+          const snap = controllerRef.current?.getShareState?.() || { round: startRound, t: 0, mode: viewerModeRef.current };
+          notesBusy = true;
+          notesErr = '';
+          renderNotes();
+          try {
+            const res = await addMatchNote(tokenRef.current, matchId, {
+              gameId,
+              roundNum: Number(snap.round ?? 0),
+              tSec: Number(snap.t ?? 0),
+              mode: snap.mode === 'study' ? 'study' : snap.mode === 'lab' ? 'lab' : 'round',
+              tag: tagEl?.value || 'note',
+              text,
+            });
+            if (notesCancelled) return;
+            notesState = Array.isArray(res?.notes) ? res.notes : notesState;
+          } catch (err) {
+            if (!notesCancelled) notesErr = err?.message || 'Could not save note.';
+          } finally {
+            notesBusy = false;
+            renderNotes();
+          }
+        };
+      }
+      for (const btn of notesPanel.querySelectorAll('[data-jump-round]')) {
+        btn.onclick = () => {
+          const rNum = Number(btn.dataset.jumpRound);
+          const tSec = Number(btn.dataset.jumpT);
+          controllerRef.current?.jumpTo?.(rNum, tSec);
+        };
+      }
+      for (const btn of notesPanel.querySelectorAll('[data-copy-note]')) {
+        btn.onclick = async () => {
+          const note = notesState.find((n) => n.id === btn.dataset.copyNote);
+          if (!note || typeof onShareClipRef.current !== 'function') return;
+          const prev = btn.textContent;
+          btn.textContent = 'Copying…';
+          try {
+            const r = await onShareClipRef.current({ round: note.round_num, t: note.t_sec, mode: note.mode || 'round' });
+            const copied = typeof r === 'object' ? r?.copied : Boolean(r);
+            const url = typeof r === 'object' ? r?.url : '';
+            if (copied) btn.textContent = 'Copied!';
+            else if (url) {
+              window.prompt('Copy timestamped replay link', url);
+              btn.textContent = 'Ready';
+            }
+          } finally {
+            setTimeout(() => { if (btn.isConnected) btn.textContent = prev; }, 1800);
+          }
+        };
+      }
+      for (const btn of notesPanel.querySelectorAll('[data-del-note]')) {
+        btn.onclick = async () => {
+          const id = btn.dataset.delNote;
+          if (!id || !tokenRef.current) return;
+          try {
+            const res = await deleteMatchNote(tokenRef.current, matchId, id, { gameId });
+            if (!notesCancelled) {
+              notesState = Array.isArray(res?.notes) ? res.notes : notesState.filter((n) => n.id !== id);
+              renderNotes();
+            }
+          } catch (err) {
+            if (!notesCancelled) {
+              notesErr = err?.message || 'Could not delete note.';
+              renderNotes();
+            }
+          }
+        };
+      }
+    };
+
+    if (matchId && !isSourceGame && notesPanel) {
+      renderNotes();
+      listMatchNotes(matchId, { token: tokenRef.current, gameId, shareToken })
+        .then((res) => {
+          if (notesCancelled) return;
+          notesState = Array.isArray(res?.notes) ? res.notes : [];
+          renderNotes();
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      notesCancelled = true;
       controllerRef.current = null;
       opening?.finish();
       controller?.();

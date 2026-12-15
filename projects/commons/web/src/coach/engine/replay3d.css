@@ -997,6 +997,143 @@
   color: var(--warn);
 }
 
+/* Collaborative film-review notes inside #tape-drawer */
+.coach-engine-root #notes-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.coach-engine-root .note-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.coach-engine-root .note-form-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.coach-engine-root .note-stamp-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent-deep);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font: 700 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.coach-engine-root .note-form select {
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  color-scheme: dark;
+}
+
+.coach-engine-root .note-form textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 54px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--deep);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.coach-engine-root .note-form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.coach-engine-root .note-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coach-engine-root .note-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.coach-engine-root .note-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coach-engine-root .note-jump {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--panel-hi);
+  border: 1px solid var(--line-hi);
+  color: var(--warm);
+  font: 700 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.coach-engine-root .note-jump:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.coach-engine-root .note-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: var(--deep);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.coach-engine-root .note-tag-good { color: var(--accent); border-color: var(--accent); background: var(--accent-deep); }
+.coach-engine-root .note-tag-timing { color: var(--warm); border-color: var(--warm); }
+.coach-engine-root .note-tag-utility { color: var(--ally); border-color: var(--ally); }
+.coach-engine-root .note-tag-callout { color: var(--warn); border-color: var(--warn); }
+
+.coach-engine-root .note-author {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.coach-engine-root .note-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.coach-engine-root .note-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 /* ---------- Bot Lab-style 2-Row Transport & Event Ribbon ---------- */
 .coach-engine-root #bar {
   flex: none;

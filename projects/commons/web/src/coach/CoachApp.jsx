@@ -1757,11 +1757,12 @@ function CoachWorkspace({ token, userId }) {
                               )}
                             {m.played_at && <span className="coach-muted">{formatShortDate(m.played_at)}</span>}
                             {!m.has_replay && <span className="coach-muted">Summary only</span>}
-                            {isReady && (s.fights_count > 0 || s.flashes_thrown > 0) && (
+                            {isReady && (s.fights_count > 0 || s.flashes_thrown > 0 || (m.notes_count || 0) > 0) && (
                               <span className="coach-match-submeta">
                                 {[
                                   s.fights_count > 0 ? `${s.fights_count} fights` : '',
                                   s.flashes_thrown > 0 ? `${s.flashes_thrown} flashes` : '',
+                                  (m.notes_count || 0) > 0 ? `${m.notes_count} ${m.notes_count === 1 ? 'note' : 'notes'}` : '',
                                 ]
                                   .filter(Boolean)
                                   .join(' · ')}

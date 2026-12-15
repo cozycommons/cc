@@ -754,3 +754,64 @@ def test_public_replays_and_player_names_do_not_cross_owners() -> None:
         assert not client.get("/coach/public/bootstrap", params={"player": missing}).json()["matches"]
     upload(first, "replacement")
     assert client.get(f"/coach/public/matches/{original}/replay").status_code == 404
+
+
+def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
+    db = FakeSupabase()
+    app = FastAPI()
+    app.state.coach_supabase = db
+    app.include_router(routes.router, prefix="/coach")
+
+    matt_id, jason_id, stranger_id = str(uuid4()), str(uuid4()), str(uuid4())
+    db.tables["commons_profiles"] = [
+        {"user_id": matt_id, "display_name": "Matt", "username": "matt"},
+        {"user_id": jason_id, "display_name": "Jason", "username": "jason"},
+        {"user_id": stranger_id, "display_name": "Stranger", "username": "stranger"},
+    ]
+    active_user = {"user": SimpleNamespace(id=jason_id)}
+    app.dependency_overrides[current_user] = lambda: active_user["user"]
+
+    replays_store = replays.CoachReplayStore(db)
+    raw = gzip.compress(json.dumps({"map": "Bind"}).encode())
+    begun = replays_store.begin_upload(
+        matt_id, "valorant", "m-notes", expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)
+    )
+    uid = begun["upload_id"]
+    db.objects[f"uploads/{matt_id}/{uid}.json.gz"] = raw
+    replays_store.finalize_upload(matt_id, uid)
+    public_id = f"m-notes~{uid}"
+
+    client = TestClient(app)
+
+    # Jason pins a timestamped note on Matt's public replay
+    post_res = client.post(
+        f"/coach/public/matches/{public_id}/notes",
+        json={"game_id": "valorant", "round_num": 3, "t_sec": 31.25, "mode": "round", "tag": "timing", "text": "Wait 1s for flash"},
+    )
+    assert post_res.status_code == 200, post_res.text
+    note = post_res.json()["note"]
+    assert note["author_username"] == "jason"
+    assert note["can_delete"] is True
+    assert "author_id" not in note
+
+    # Anonymous read exposes the note with zero UUID leak and can_delete=False
+    anon_res = client.get(f"/coach/public/matches/{public_id}/notes")
+    assert anon_res.status_code == 200
+    assert len(anon_res.json()["notes"]) == 1
+    assert anon_res.json()["notes"][0]["can_delete"] is False
+    assert matt_id not in anon_res.text and jason_id not in anon_res.text
+
+    # Public bootstrap shows notes_count=1 without leaking stats_json
+    boot = client.get("/coach/public/bootstrap").json()
+    assert boot["matches"][0]["notes_count"] == 1
+    assert "stats_json" not in boot["matches"][0]
+
+    # Stranger cannot delete Jason's note (403)
+    active_user["user"] = SimpleNamespace(id=stranger_id)
+    assert client.delete(f"/coach/public/matches/{public_id}/notes/{note['id']}").status_code == 403
+
+    # Matt (replay owner) CAN delete the note on his replay
+    active_user["user"] = SimpleNamespace(id=matt_id)
+    del_res = client.delete(f"/coach/public/matches/{public_id}/notes/{note['id']}")
+    assert del_res.status_code == 200
+    assert del_res.json()["notes"] == []
