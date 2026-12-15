@@ -22,8 +22,13 @@ class Profiles:
     def profile(self, user_id):
         return self.profiles.setdefault(user_id, {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML})
 
-    def save_profile(self, user_id, settings, legacy_settings=None):
-        self.profiles[user_id] = {"settings": settings, "legacy_settings": legacy_settings or DEFAULT_XML}
+    def save_profile(self, user_id, settings, legacy_settings=None, avatar=None):
+        existing = self.profiles.get(user_id, {})
+        self.profiles[user_id] = {
+            "settings": settings,
+            "legacy_settings": legacy_settings or existing.get("legacy_settings") or DEFAULT_XML,
+            "avatar": avatar if avatar is not None else existing.get("avatar"),
+        }
 
     def display_name(self, user_id):
         return getattr(self, "names", {}).get(user_id)
@@ -812,3 +817,39 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
 
     bad = client.post("/arcade/package/prune?keep_recent=99")
     assert bad.status_code == 400
+
+
+def test_custom_in_game_nickname_overrides_commons_display_name():
+    from arcade.store import Store
+
+    class FakeTable:
+        def __init__(self, rows):
+            self._rows = rows
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self): return SimpleNamespace(data=self._rows)
+
+    class FakeClient:
+        def __init__(self, nick, commons_name):
+            self._nick = nick
+            self._commons_name = commons_name
+        def table(self, name):
+            if name == "arcade_profiles":
+                return FakeTable([{"settings": {"nickname": self._nick}}])
+            return FakeTable([{"display_name": self._commons_name}])
+
+    assert Store(FakeClient("  BlockKing  ", "Real Name")).display_name("u1") == "BlockKing"
+    assert Store(FakeClient("", "Real Name")).display_name("u1") == "Real Name"
+
+    from arcade.routes import Settings
+    assert Settings(nickname="  T-Spin  Pro  ", avatar="19.gif").nickname == "T-Spin Pro"
+    assert Settings(avatar="99.gif").avatar == "99.gif"
+    with pytest.raises(Exception):
+        Settings(nickname="Bad\x00Name")
+    with pytest.raises(Exception):
+        Settings(nickname="x" * 20)
+    with pytest.raises(Exception):
+        Settings(avatar="0.gif")
+    with pytest.raises(Exception):
+        Settings(avatar="../19.gif")
