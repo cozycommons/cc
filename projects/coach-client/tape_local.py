@@ -240,6 +240,10 @@ def source_asset(data_dir: Path, path: str, *, zones_only: bool = False) -> tupl
     return 404, "application/json; charset=utf-8", {"error": "Unknown Tape node route"}
 
 
+class TapeLocalServer(ThreadingHTTPServer):
+    request_queue_size = 32
+
+
 def make_handler(
     data_dir: Path, extra_origins: tuple[str, ...] = (), extra_hosts: tuple[str, ...] = ()
 ) -> type[BaseHTTPRequestHandler]:
@@ -329,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
 
     data_dir = args.data_dir.expanduser().resolve()
     health = build_health_payload(data_dir)
-    server = ThreadingHTTPServer(
+    server = TapeLocalServer(
         (args.host, args.port),
         make_handler(data_dir, tuple(args.allow_origin), tuple(args.allow_host)),
     )
