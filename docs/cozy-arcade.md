@@ -660,3 +660,17 @@ unimplemented; live Battle between players is bead arcade-1nv.9.
 Rooms and relay tests (`projects/commons/backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement, resume replay and a reopened page reclaiming its seat are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`. The stream tests cover frames split across messages and several frames in one, the hello deadline against trickled bytes, bad and encrypted capabilities, a room shared by a text and a stream client, resume, malformed frames and the shared limits.
 
 Restart verification: a local Chromium run played the original Sprint movie to top-out, observed the server acknowledgement, focused Play again, restarted with Enter and loaded a new player session. This flow used synthetic authentication and an in-memory run store; database persistence is covered separately. The existing blocked blob-worker warning and two console 404 messages remain. No CSP permission was added.
+
+## Web bundles and secret shareable short links
+
+A package manifest (version 3) can also carry asset-free standalone WebGL/WASM bundles (`"kind": "web_bundle"`, `"web_root": "web/<game_id>/"`, `"entry": "web/<game_id>/index.html"`), such as the open-source OpenCE WebGL 2 engine for Halo: Combat Evolved. Players supply their own media locally in browser OPFS storage; no copyrighted game files are stored or served.
+
+- **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
+- **Admin share management (API origin only, verified Commons admins):**
+  - `POST /arcade/web-shares` (or MCP tool `arcade_create_web_share`) mints a 16-character URL-safe capability code (96 bits of OS entropy) pinned to a package version digest with a bounded TTL (`1..8760` hours, default `168`), returning `https://<player-origin>/arcade/s/{code}/` once.
+  - `GET /arcade/web-shares` (or `arcade_list_web_shares`) lists active share metadata without ever exposing raw secret codes. Only SHA-256 hashes of codes are stored in `arcade-packages/shares/web-shares.json`.
+  - `DELETE /arcade/web-shares/{share_id}` (or `arcade_revoke_web_share`) revokes a share immediately; subsequent requests return `404`.
+  - Active shares automatically protect their pinned package version during `PackageStore.prune()`.
+- **Credential-free isolated playback (player origin only when `ARCADE_PLAYER_ORIGIN` is configured):**
+  - `GET /arcade/s/{code}` redirects (`307`) valid codes to `/arcade/s/{code}/` so relative module/WASM paths resolve under the share prefix.
+  - `GET /arcade/s/{code}/{asset_path:path}` serves files strictly inside `web/<game_id>/` with `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, pre-compressed gzip for `.wasm`/`.js`, and a restrictive CSP enabling WebGL 2, WASM, pthreads workers, OPFS, and WebRTC signaling brokers while blocking third-party scripts.
