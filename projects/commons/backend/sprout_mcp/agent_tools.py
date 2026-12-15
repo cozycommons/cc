@@ -38,8 +38,8 @@ def sprout_url():
     return SPROUT_URL
 
 
-def _make_client():
-    return httpx.AsyncClient(timeout=20, follow_redirects=False)
+def _make_client(**kwargs):
+    return httpx.AsyncClient(timeout=20, follow_redirects=False, **kwargs)
 
 
 async def request(token, method, path, *, data=None, params=None):

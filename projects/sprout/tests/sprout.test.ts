@@ -92,7 +92,7 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
       body?: unknown;
     } = {},
   ) {
-    const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+    const headers: Record<string, string> = { ...opts.headers };
     if (opts.user) headers["X-Commons-App-User"] = opts.user;
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     return runtime.dispatchFetch(new URL(path, "https://sprout.test"), {
