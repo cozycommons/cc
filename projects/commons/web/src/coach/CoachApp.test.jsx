@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CoachApp from './CoachApp.jsx';
 
 const mockRunViewer = vi.fn(() => vi.fn());
@@ -627,5 +627,75 @@ describe('CoachApp', () => {
     fireEvent.click(screen.getByRole('button', { name: /Copy Profile Link/i }));
     const urlInput = await screen.findByLabelText(/Direct replay URL/i);
     expect(urlInput.value).toMatch(/\/tape\/@matt$/);
+  });
+
+  it('opens ?map=<id> in map-only Flash Lab and switches Full Replay <-> Fight Study in place without remounting WebGL', async () => {
+    const setViewerMode = vi.fn();
+    const disposeFn = vi.fn();
+    disposeFn.setViewerMode = setViewerMode;
+    disposeFn.getShareState = () => ({ round: 0, t: 12.5, mode: 'study', clip: 1, lens: 'fight' });
+    mockRunViewer.mockReset();
+    mockRunViewer.mockReturnValue(disposeFn);
+
+    window.history.pushState({}, '', '/tape?map=bind');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-123', user: { id: 'u-6' } } } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: 'bubbal#ooloo', game_id: 'valorant' },
+            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', files: [], asset_root: '/coach/assets/v/a/valorant/bind' }],
+            matches: [{ match_id: 'm-1', public_id: 'm-1~u1', map_id: 'bind', agent: 'KAY/O', has_replay: true, analysis_status: 'ready', study_summary_json: {} }],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    // ?map=bind opens map-only Flash Lab without a replay= param
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , mapOpts] = mockRunViewer.mock.calls[0];
+    expect(mapOpts.query).toContain('map=Bind');
+    expect(mapOpts.query).toContain('lab=1');
+    expect(mapOpts.query).not.toContain('replay=');
+
+    // Back removes ?map= cleanly
+    fireEvent.click(screen.getByRole('button', { name: /← Tape/i }));
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get('map')).toBeNull();
+    });
+
+    // Open Full Replay on m-1
+    mockRunViewer.mockClear();
+    setViewerMode.mockClear();
+    fireEvent.click(await screen.findByRole('button', { name: /Full Replay/i }));
+    await waitFor(() => {
+      expect(mockRunViewer).toHaveBeenCalledTimes(1);
+    });
+    const [, , replayOpts] = mockRunViewer.mock.calls[0];
+    expect(replayOpts.query).toContain('view=round');
+
+    // Switch to Fight Study via #study-link and back via onToggleFullTools: ZERO remounts!
+    fireEvent.click(screen.getByRole('button', { name: /Fight Study/i }));
+    expect(setViewerMode).toHaveBeenCalledWith('study');
+    act(() => {
+      replayOpts.onToggleFullTools();
+    });
+    expect(setViewerMode).toHaveBeenCalledWith('round');
+    expect(mockRunViewer).toHaveBeenCalledTimes(1);
   });
 });

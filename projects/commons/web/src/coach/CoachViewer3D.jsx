@@ -233,13 +233,18 @@ export default function CoachViewer3D({
   initialMode = null,
   initialRound = null,
   initialTimeSec = null,
+  initialClipIndex = null,
+  initialLens = null,
   initialThrowId = null,
   gameId = 'valorant',
   localNodeUrl = null,
   onBack,
   onShareClip = null,
+  onSelectRecording = null,
+  onRecordingChanged = null,
 }) {
   const rootRef = useRef(null);
+  const controllerRef = useRef(null);
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const mapsRef = useRef(maps);
@@ -254,29 +259,29 @@ export default function CoachViewer3D({
   onBackRef.current = onBack;
   const onShareClipRef = useRef(onShareClip);
   onShareClipRef.current = onShareClip;
+  const onSelectRecordingRef = useRef(onSelectRecording);
+  onSelectRecordingRef.current = onSelectRecording;
+  const onRecordingChangedRef = useRef(onRecordingChanged);
+  onRecordingChangedRef.current = onRecordingChanged;
 
-  // Toggle between full Observer/Flash Lab view ("round"), focused Fight Study ("study"), or standalone Flash Lab ("lab")
+  const initialOptsRef = useRef({});
+  initialOptsRef.current = {
+    initialMode,
+    initialRound,
+    initialTimeSec,
+    initialClip,
+    initialClipIndex,
+    initialLens,
+  };
+
+  // Viewer mode state synced with the single-mount imperative controller (never remounts WebGL on mode switch).
   const [viewerMode, setViewerMode] = useState(() => {
     if (initialMode) return initialMode;
     if (!matchId) return 'lab';
     return initialClip ? 'study' : 'round';
   });
-  const [startRound, setStartRound] = useState(() => {
-    if (initialRound != null && Number.isFinite(Number(initialRound))) return Math.max(0, Number(initialRound));
-    return Number(initialClip?.round_num ?? 0);
-  });
-  const [startTime, setStartTime] = useState(() => {
-    if (initialTimeSec != null && Number.isFinite(Number(initialTimeSec))) {
-      return Math.max(0, Number(initialTimeSec));
-    }
-    return null;
-  });
-  const clipFightAt = (() => {
-    const tInRound = initialClip?.metrics_json?.t_in_round_ms;
-    return tInRound != null && Number.isFinite(Number(tInRound))
-      ? Math.max(0, Math.round(Number(tInRound) / 10) / 100)
-      : null;
-  })();
+  const viewerModeRef = useRef(viewerMode);
+  viewerModeRef.current = viewerMode;
   const [retryNonce, setRetryNonce] = useState(0);
 
   const mapKey = mapMeta?.map_id || mapMeta?.display_name || '';
@@ -288,6 +293,35 @@ export default function CoachViewer3D({
     const activeMapMeta = mapMetaRef.current;
     const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
     const activeGame = gameId === 'csgo' ? csgo : gameId === 'cs2' ? cs2 : valorant;
+    const {
+      initialMode: initModeProp,
+      initialRound: initRoundProp,
+      initialTimeSec: initTimeProp,
+      initialClip: initClipProp,
+      initialClipIndex: initClipIdxProp,
+      initialLens: initLensProp,
+    } = initialOptsRef.current;
+    const startMode = initModeProp || (!matchId ? 'lab' : initClipProp ? 'study' : 'round');
+    const startRound =
+      initRoundProp != null && Number.isFinite(Number(initRoundProp))
+        ? Math.max(0, Number(initRoundProp))
+        : Number(initClipProp?.round_num ?? 0);
+    const startTime =
+      initTimeProp != null && Number.isFinite(Number(initTimeProp))
+        ? Math.max(0, Number(initTimeProp))
+        : null;
+    const tInRound = initClipProp?.metrics_json?.t_in_round_ms;
+    const clipFightAt =
+      tInRound != null && Number.isFinite(Number(tInRound))
+        ? Math.max(0, Math.round(Number(tInRound) / 10) / 100)
+        : null;
+    const clipIndex =
+      initClipIdxProp != null && Number.isFinite(Number(initClipIdxProp))
+        ? Math.max(0, Number(initClipIdxProp))
+        : null;
+    setViewerMode(startMode);
+    viewerModeRef.current = startMode;
+
     configureCoachBridge({
       getToken: () => tokenRef.current,
       shareToken,
@@ -304,10 +338,12 @@ export default function CoachViewer3D({
     const opening = createOpeningDialog(
       rootEl,
       isSourceGame
-        ? `${gameId.toUpperCase()} 3D REPLAY`
-        : viewerMode === 'study'
+        ? matchId
+          ? `${gameId.toUpperCase()} 3D REPLAY`
+          : `${gameId.toUpperCase()} 3D MAP`
+        : startMode === 'study'
           ? 'FIGHT STUDY'
-          : viewerMode === 'lab'
+          : startMode === 'lab'
             ? '3D FLASH LAB'
             : 'FULL REPLAY',
       () => setRetryNonce((n) => n + 1),
@@ -323,9 +359,9 @@ export default function CoachViewer3D({
     if (studyBtn) {
       studyBtn.hidden = !matchId || isSourceGame;
       studyBtn.onclick = () => {
-        const roundSel = rootEl.querySelector('#round');
-        if (roundSel && roundSel.value !== '') setStartRound(Number(roundSel.value) || 0);
         setViewerMode('study');
+        viewerModeRef.current = 'study';
+        controllerRef.current?.setViewerMode?.('study');
       };
     }
 
@@ -337,13 +373,16 @@ export default function CoachViewer3D({
         shareBtn.disabled = true;
         shareBtn.textContent = 'Copying…';
         try {
+          const liveState = controllerRef.current?.getShareState?.();
           const roundSel = rootEl.querySelector('#round');
           const seekEl = rootEl.querySelector('#seek');
-          const result = await onShareClipRef.current?.({
-            round: roundSel && roundSel.value !== '' ? Number(roundSel.value) || 0 : startRound,
-            t: seekEl && seekEl.value !== '' ? Number(Number(seekEl.value).toFixed(2)) : undefined,
-            mode: viewerMode,
-          });
+          const result = await onShareClipRef.current?.(
+            liveState || {
+              round: roundSel && roundSel.value !== '' ? Number(roundSel.value) || 0 : startRound,
+              t: seekEl && seekEl.value !== '' ? Number(Number(seekEl.value).toFixed(2)) : undefined,
+              mode: viewerModeRef.current,
+            },
+          );
           const copied = typeof result === 'object' ? result?.copied : Boolean(result);
           const url = typeof result === 'object' ? result?.url : '';
           if (copied) {
@@ -384,18 +423,20 @@ export default function CoachViewer3D({
       if (startTime != null && Number.isFinite(startTime)) {
         qs.set('t', String(startTime));
       } else if (clipFightAt != null && Number.isFinite(clipFightAt)) {
-        if (viewerMode === 'study') {
+        if (startMode === 'study') {
           qs.set('fightAt', String(clipFightAt));
         } else {
           qs.set('t', String(Math.max(0, Number((clipFightAt - 3.5).toFixed(2)))));
         }
       }
-      if (viewerMode === 'study') {
+      if (clipIndex != null) qs.set('clip', String(clipIndex));
+      if (initLensProp) qs.set('lens', initLensProp);
+      if (startMode === 'study') {
         qs.set('view', 'study');
       } else {
         qs.set('view', 'round');
         qs.set('eyes', '1');
-        if (viewerMode === 'lab') qs.set('lab', '1');
+        if (startMode === 'lab') qs.set('lab', '1');
       }
     } else if (activeMapMeta?.display_name) {
       qs.set('map', activeMapMeta.display_name);
@@ -403,30 +444,34 @@ export default function CoachViewer3D({
       if (initialThrowId) qs.set('throw', initialThrowId);
     }
 
-    const dispose = runViewer(activeGame, opening, {
+    const controller = runViewer(activeGame, opening, {
       query: qs.toString(),
       rootEl,
       onBack: () => onBackRef.current?.(),
       onShare: onShareClipRef.current ? (ctx) => onShareClipRef.current?.(ctx) : undefined,
-      onOpenStudy: ({ round, t } = {}) => {
+      onSelectRecording: onSelectRecordingRef.current ? (row) => onSelectRecordingRef.current?.(row) : undefined,
+      onRecordingChanged: onRecordingChangedRef.current ? (row) => onRecordingChangedRef.current?.(row) : undefined,
+      onOpenStudy: () => {
         if (isSourceGame) return;
-        if (Number.isFinite(Number(round))) setStartRound(Number(round));
-        if (t != null && Number.isFinite(Number(t))) setStartTime(Number(t));
         setViewerMode('study');
+        viewerModeRef.current = 'study';
+        controllerRef.current?.setViewerMode?.('study');
       },
-      onToggleFullTools: ({ round, t } = {}) => {
-        if (Number.isFinite(Number(round))) setStartRound(Number(round));
-        if (t != null && Number.isFinite(Number(t))) setStartTime(Number(t));
+      onToggleFullTools: () => {
         setViewerMode('round');
+        viewerModeRef.current = 'round';
+        controllerRef.current?.setViewerMode?.('round');
       },
     });
+    controllerRef.current = controller;
 
     return () => {
+      controllerRef.current = null;
       opening?.finish();
-      dispose?.();
+      controller?.();
       rootEl.innerHTML = '';
     };
-  }, [matchId, mapKey, gameId, localNodeUrl, viewerMode, startRound, startTime, clipFightAt, initialThrowId, shareToken, retryNonce]);
+  }, [matchId, mapKey, gameId, localNodeUrl, initialThrowId, shareToken, retryNonce]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }

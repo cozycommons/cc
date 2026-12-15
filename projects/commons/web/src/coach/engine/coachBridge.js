@@ -958,6 +958,20 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     for (const k of kills) {
       if (k.victim === pid) events.push({ t: k.t, kind: 'kill' });
     }
+    // Detect Sage Resurrection / Phoenix Run It Back return: resumed movement > 0.8 s after a kill restores alive state (hp = -1: exact HP unknown).
+    const pTrack = tracks[pid];
+    for (const k of kills) {
+      if (k.victim !== pid) continue;
+      const deathSample = sampleTrackAt(pTrack, k.t + 0.5);
+      const later = pTrack.find((pt) => {
+        if (pt[0] <= k.t + 0.8) return false;
+        if (!deathSample) return true;
+        return Math.hypot(pt[1] - deathSample[1], pt[2] - deathSample[2]) > 35;
+      });
+      if (later) {
+        events.push({ t: later[0], kind: 'revive' });
+      }
+    }
     events.sort((a, b) => a.t - b.t);
     let hp = 100;
     let curWeapon = firstShotWeapon;
@@ -967,8 +981,13 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
       if (ev.kind === 'weapon' && ev.weapon && ev.weapon !== curWeapon) {
         curWeapon = ev.weapon;
         changed = true;
+      } else if (ev.kind === 'revive' && hp === 0) {
+        // -1 signals alive with unknown HP until reliable damage/kill telemetry resumes.
+        hp = -1;
+        changed = true;
       } else if (ev.kind === 'dmg') {
-        const nextHp = ev.killed ? 0 : Math.max(1, hp - Math.max(0, Math.round(ev.dmg)));
+        const baseHp = hp < 0 ? 100 : hp;
+        const nextHp = ev.killed ? 0 : Math.max(1, baseHp - Math.max(0, Math.round(ev.dmg)));
         if (nextHp !== hp) {
           hp = nextHp;
           changed = true;
@@ -988,20 +1007,23 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
   const oppTeam = Object.values(players).find((p) => p?.team && p.team !== focusTeam)?.team || 'Red';
   let usBefore = 0;
   let themBefore = 0;
+  let scoreKnownBefore = true;
   for (let i = 0; i < roundIdx; i += 1) {
     const w = roundSummaries[i]?.winner;
     if (w === focusTeam) usBefore += 1;
     else if (w === oppTeam) themBefore += 1;
+    else scoreKnownBefore = false;
   }
   const curWinner = roundSummaries[roundIdx]?.winner ?? rInfo.winner ?? null;
+  const scoreKnownAfter = scoreKnownBefore && (curWinner === focusTeam || curWinner === oppTeam);
   const usAfter = usBefore + (curWinner === focusTeam ? 1 : 0);
   const themAfter = themBefore + (curWinner === oppTeam ? 1 : 0);
   const roundInfo = {
     demoId: matchId,
     leftLabel: 'ALLY',
     rightLabel: 'ENEMY',
-    scoreBefore: [usBefore, themBefore],
-    scoreAfter: [usAfter, themAfter],
+    scoreBefore: scoreKnownBefore ? [usBefore, themBefore] : null,
+    scoreAfter: scoreKnownAfter ? [usAfter, themAfter] : null,
     winner: curWinner === focusTeam ? 'Allies' : curWinner === oppTeam ? 'Enemies' : curWinner,
     endTime: rel(hi),
   };

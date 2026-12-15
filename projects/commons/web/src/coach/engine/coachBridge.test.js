@@ -575,12 +575,80 @@ describe('coachBridge contracts', () => {
     expect(r1.states?.['p-foe']?.length).toBeGreaterThanOrEqual(2);
     expect(r1.states['p-foe'][0][2]).toBe(100);
     expect(r1.states['p-foe'].at(-1)[2]).toBe(0);
-    expect(r1.roundInfo?.scoreAfter).toEqual([1, 0]);
+    // Revived player (p-me killed at 40s, moves again at 59s) gets an alive state row with hp = -1 (unknown HP)
+    expect(r1.states['p-me'].some((row) => row[2] === 0)).toBe(true);
+    expect(r1.states['p-me'].at(-1)[2]).toBe(-1);
+    // Because Round 0 winner is unknown (null), cumulative score stays null instead of reporting a fake 1–0
+    expect(r1.roundInfo?.scoreBefore).toBeNull();
+    expect(r1.roundInfo?.scoreAfter).toBeNull();
 
     // Round 2 (final round): recording stops at 92000 -> ZERO fake deaths on survivors!
     const r2 = await (await coachFetch('/api/replays/match-1/rounds/2?world=1')).json();
     expect(r2.kills).toHaveLength(0);
     expect(r2.end).toBe(27);
+  });
+
+  it('populates roundInfo.scoreBefore and scoreAfter only when every preceding round winner is known', async () => {
+    const doc = sampleReplayDoc();
+    doc.rounds = [
+      { start: 0, buy_end: 5000 },
+      { start: 25000, buy_end: 30000 },
+      { start: 50000, buy_end: 55000 },
+    ];
+    // Include spike telemetry in round 2 so rounds 0 & 1 can safely infer elimination winners
+    doc.spike = [{ kind: 'plant', t: 60000, x: 1500, y: 1200, site: 'A' }];
+    doc.damage = [
+      // Round 0: Blue eliminates Red at 12000 -> Blue wins 1-0
+      { t: 12000, puuid: 'p-me', victim: 'p-foe', part: 'head', damage: 160, killed: true, x: 2200, y: 1000, z: 200 },
+      // Round 1: Red eliminates both Blue players -> Red wins 1-1
+      { t: 36000, puuid: 'p-foe', victim: 'p-me', part: 'head', damage: 160, killed: true, x: 1000, y: 1000, z: 200 },
+      { t: 38000, puuid: 'p-foe', victim: 'p-mate', part: 'head', damage: 160, killed: true, x: 900, y: 1000, z: 200 },
+    ];
+    doc.tracks['p-me'] = [
+      [5000, 1000, 1000, 200, 0, 0, 0],
+      [24000, 1100, 1000, 200, 0, 0, 0],
+      [30000, 1000, 1000, 200, 0, 0, 0],
+      [36000, 1050, 1000, 200, 0, 0, 0],
+      [55000, 1000, 1000, 200, 0, 0, 0],
+      [62000, 1100, 1000, 200, 0, 0, 0],
+    ];
+    doc.tracks['p-mate'] = [
+      [5000, 900, 1000, 200, 0, 0, 0],
+      [24000, 950, 1000, 200, 0, 0, 0],
+      [30000, 900, 1000, 200, 0, 0, 0],
+      [38000, 950, 1000, 200, 0, 0, 0],
+      [55000, 900, 1000, 200, 0, 0, 0],
+      [62000, 950, 1000, 200, 0, 0, 0],
+    ];
+    doc.tracks['p-foe'] = [
+      [5000, 2200, 1000, 200, 180, 0, 0],
+      [12000, 2200, 1000, 200, 180, 0, 0],
+      [30000, 2200, 1000, 200, 180, 0, 0],
+      [49000, 2100, 1000, 200, 180, 0, 0],
+      [55000, 2200, 1000, 200, 180, 0, 0],
+      [62000, 2100, 1000, 200, 180, 0, 0],
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const r0 = await (await coachFetch('/api/replays/match-1/rounds/0?world=1')).json();
+    expect(r0.winner).toBe('Blue');
+    expect(r0.roundInfo?.scoreBefore).toEqual([0, 0]);
+    expect(r0.roundInfo?.scoreAfter).toEqual([1, 0]);
+
+    const r1 = await (await coachFetch('/api/replays/match-1/rounds/1?world=1')).json();
+    expect(r1.winner).toBe('Red');
+    expect(r1.roundInfo?.scoreBefore).toEqual([1, 0]);
+    expect(r1.roundInfo?.scoreAfter).toEqual([1, 1]);
   });
 
   it('skips synthetic non-bullet death on a 50 Hz fall so replay-core fall detection owns it', async () => {

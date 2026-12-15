@@ -198,11 +198,15 @@ function CoachWorkspace({ token, userId }) {
   // Active 3D study session (synced with URL ?study=...&mode=... so reload & browser Back/Forward work)
   const [viewerTarget, setViewerTarget] = useState(null);
   const studyParam = searchParams.get('study');
+  const mapParam = searchParams.get('map');
+  const activeTargetParam = studyParam || mapParam;
   const modeParam = searchParams.get('mode');
   const roundParam = searchParams.get('round');
   const timeParam = searchParams.get('t');
+  const clipParam = searchParams.get('clip');
+  const lensParam = searchParams.get('lens');
   const throwParam = searchParams.get('throw');
-  const prevStudyParamRef = useRef(studyParam);
+  const prevStudyParamRef = useRef(activeTargetParam);
   const dismissedStudyRef = useRef(null);
   const pushedStudyRef = useRef(false);
 
@@ -282,18 +286,18 @@ function CoachWorkspace({ token, userId }) {
     [gameId],
   );
 
-  // Close 3D viewer ONLY when ?study= transitions from present -> absent (browser Back or in-app Back),
+  // Close 3D viewer ONLY when ?study= / ?map= transitions from present -> absent (browser Back or in-app Back),
   // avoiding React Router BrowserRouter's startTransition lag on the first click.
   useEffect(() => {
     const prev = prevStudyParamRef.current;
-    prevStudyParamRef.current = studyParam;
-    if (prev && !studyParam) {
+    prevStudyParamRef.current = activeTargetParam;
+    if (prev && !activeTargetParam) {
       dismissedStudyRef.current = null;
       pushedStudyRef.current = false;
       setViewerTarget(null);
       if (tokenRef.current) loadPlaybooks(gameId);
     }
-  }, [studyParam, gameId, loadPlaybooks]);
+  }, [activeTargetParam, gameId, loadPlaybooks]);
 
   const setGame = useCallback(
     (nextGame) => {
@@ -354,18 +358,33 @@ function CoachWorkspace({ token, userId }) {
     connectLocalNode(localNodeUrl, { silent: true });
   }, [isSourceGame, localNodeUrl, connectLocalNode]);
 
-  // Restore 3D viewer from ?study=... on reload, direct open-book link, or browser Forward once maps load
+  // Restore 3D viewer from ?study=... or ?map=... on reload, direct open-book link, or browser Forward once maps load
   useEffect(() => {
-    if (!studyParam || viewerTarget) return undefined;
-    if (dismissedStudyRef.current === studyParam) return undefined;
+    if (!activeTargetParam || viewerTarget) return undefined;
+    if (dismissedStudyRef.current === activeTargetParam) return undefined;
     const initialRound = roundParam != null && roundParam !== '' && Number.isFinite(Number(roundParam))
       ? Math.max(0, Number(roundParam))
       : null;
     const initialTimeSec = timeParam != null && timeParam !== '' && Number.isFinite(Number(timeParam))
       ? Math.max(0, Number(timeParam))
       : null;
+    const initialClipIndex = clipParam != null && clipParam !== '' && Number.isFinite(Number(clipParam))
+      ? Math.max(0, Number(clipParam))
+      : null;
+    const initialLens = lensParam || null;
     if (isSourceGame) {
       if (!localNodeUrl) return undefined;
+      if (mapParam && !studyParam) {
+        setViewerTarget({
+          mapMeta: { map_id: mapParam, display_name: mapParam },
+          matchId: null,
+          initialClip: null,
+          initialMode: 'round',
+          initialRound: null,
+          initialTimeSec: null,
+        });
+        return undefined;
+      }
       setViewerTarget({
         mapMeta: { map_id: studyParam, display_name: studyParam },
         matchId: studyParam,
@@ -377,6 +396,19 @@ function CoachWorkspace({ token, userId }) {
       return undefined;
     }
     if (!maps.length) return undefined;
+    if (mapParam && !studyParam) {
+      const mapMeta = maps.find((item) => item.map_id === mapParam.toLowerCase());
+      if (mapMeta) {
+        setViewerTarget({
+          mapMeta,
+          matchId: null,
+          initialClip: null,
+          initialMode: 'lab',
+          initialThrowId: throwParam || null,
+        });
+      }
+      return undefined;
+    }
     const matched = matches.find((m) => (m.public_id || m.match_id) === studyParam);
     if (matched) {
       const mapMeta = maps.find((item) => item.map_id === (matched.map_id || '').toLowerCase());
@@ -388,6 +420,8 @@ function CoachWorkspace({ token, userId }) {
           initialMode: modeParam === 'round' || modeParam === 'lab' ? modeParam : 'study',
           initialRound,
           initialTimeSec,
+          initialClipIndex,
+          initialLens,
         });
       }
       return undefined;
@@ -423,7 +457,7 @@ function CoachWorkspace({ token, userId }) {
     return () => {
       active = false;
     };
-  }, [studyParam, modeParam, roundParam, timeParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, gameId, isSourceGame, localNodeUrl]);
+  }, [activeTargetParam, studyParam, mapParam, modeParam, roundParam, timeParam, clipParam, lensParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, gameId, isSourceGame, localNodeUrl]);
 
   const loadBootstrap = useCallback(
     async (activeGame = gameId) => {
@@ -828,12 +862,17 @@ function CoachWorkspace({ token, userId }) {
     return matches.find((m) => m.match_id === matchId)?.public_id || matchId;
   }
 
-  async function buildAndCopyShareLink(matchId, { mode = 'study', round = null, t = null, label = '' } = {}) {
+  async function buildAndCopyShareLink(
+    matchId,
+    { mode = 'study', round = null, t = null, clip = null, lens = null, label = '' } = {},
+  ) {
     const params = new URLSearchParams();
     params.set('study', publicMatchId(matchId));
-    if (mode === 'study' || mode === 'round') params.set('mode', mode);
+    if (mode === 'study' || mode === 'round' || mode === 'lab') params.set('mode', mode);
     if (round != null && Number.isFinite(Number(round))) params.set('round', String(Math.max(0, Number(round))));
     if (t != null && Number.isFinite(Number(t))) params.set('t', String(Number(Number(t).toFixed(2))));
+    if (mode === 'study' && clip != null && Number.isFinite(Number(clip))) params.set('clip', String(Math.max(0, Number(clip))));
+    if (mode === 'study' && lens && lens !== 'watch') params.set('lens', String(lens));
     const url = `${window.location.origin}/tape?${params.toString()}`;
     const copied = await copyShareUrl(url);
     setActiveShare({ matchId, label: label || matchId, url });
@@ -911,10 +950,18 @@ function CoachWorkspace({ token, userId }) {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        next.set('study', publicMatchId(matchId) || mapMeta.map_id);
+        if (matchId) {
+          next.set('study', publicMatchId(matchId));
+          next.delete('map');
+        } else {
+          next.set('map', mapMeta.map_id);
+          next.delete('study');
+        }
         next.set('mode', initialMode);
         next.delete('round');
         next.delete('t');
+        next.delete('clip');
+        next.delete('lens');
         if (initialThrowId) next.set('throw', initialThrowId);
         else next.delete('throw');
         return next;
@@ -1042,22 +1089,61 @@ function CoachWorkspace({ token, userId }) {
             initialMode={viewerTarget.initialMode || null}
             initialRound={viewerTarget.initialRound ?? null}
             initialTimeSec={viewerTarget.initialTimeSec ?? null}
+            initialClipIndex={viewerTarget.initialClipIndex ?? null}
+            initialLens={viewerTarget.initialLens || null}
             initialThrowId={viewerTarget.initialThrowId || null}
             gameId={gameId}
             localNodeUrl={localNodeUrl}
+            onSelectRecording={(row) => {
+              if (!row?.id) return;
+              setViewerTarget({
+                mapMeta: { map_id: row.map || row.id, display_name: row.map || row.id },
+                matchId: row.id,
+                initialClip: null,
+                initialMode: 'round',
+                initialRound: row.round ?? 0,
+                initialTimeSec: null,
+              });
+              setSearchParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.set('study', row.id);
+                  next.delete('map');
+                  next.delete('replay');
+                  next.set('mode', 'round');
+                  return next;
+                },
+                { replace: true },
+              );
+            }}
+            onRecordingChanged={(row) => {
+              if (!row?.id) return;
+              setSearchParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.set('study', row.id);
+                  next.delete('map');
+                  next.delete('replay');
+                  return next;
+                },
+                { replace: true },
+              );
+            }}
             onShareClip={
               viewerTarget.matchId && !isSourceGame
-                ? async ({ round, t, mode }) =>
+                ? async ({ round, t, mode, clip, lens }) =>
                     buildAndCopyShareLink(viewerTarget.matchId, {
                       mode: mode || 'study',
                       round,
                       t,
+                      clip,
+                      lens,
                       label: formatMapTitle(viewerTarget.mapMeta?.map_id || ''),
                     })
                 : null
             }
             onBack={() => {
-              dismissedStudyRef.current = studyParam || '__closing__';
+              dismissedStudyRef.current = activeTargetParam || '__closing__';
               setViewerTarget(null);
               if (pushedStudyRef.current) {
                 pushedStudyRef.current = false;
@@ -1067,9 +1153,13 @@ function CoachWorkspace({ token, userId }) {
                   (prev) => {
                     const next = new URLSearchParams(prev);
                     next.delete('study');
+                    next.delete('map');
+                    next.delete('replay');
                     next.delete('mode');
                     next.delete('round');
                     next.delete('t');
+                    next.delete('clip');
+                    next.delete('lens');
                     next.delete('throw');
                     return next;
                   },
