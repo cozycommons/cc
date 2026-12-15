@@ -38,6 +38,7 @@ from mcp.server.streamable_http import MCP_PROTOCOL_VERSION_HEADER
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, RequestBodyLimitMiddleware
 
 from mcp_validation import ToolArgumentErrors
+from route_usage import MCP_METHOD, RouteUsage
 
 from . import connections, oauth_storage, projects
 from .oauth_storage import SupabaseOAuthStore
@@ -163,6 +164,13 @@ def legacy_grants(access: AccessToken) -> dict | None:
     return access.claims.get("_legacy_grants") if access.claims else None
 
 
+def verified_user_id(access: AccessToken) -> str | None:
+    try:
+        return str(UUID(str(access.claims.get("sub"))))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 def check_access(access: AccessToken | None, provider: ToolProvider, level: Access) -> AccessToken:
     if access is None:
         raise ToolError(SIGN_IN_MESSAGE)
@@ -188,9 +196,11 @@ class ProjectAccessMiddleware(Middleware):
     scope check and before the tool runs, and refused with the exact fix.
     """
 
-    def __init__(self, context: ToolContext, tools: Mapping[str, tuple[ToolProvider, Access]]):
+    def __init__(self, context: ToolContext, tools: Mapping[str, tuple[ToolProvider, Access]],
+                 route_usage: RouteUsage | None = None):
         self.context = context
         self.tools = tools
+        self.route_usage = route_usage
 
     def _visible_projects(self, user):
         client = self.context.service_client
@@ -249,11 +259,21 @@ class ProjectAccessMiddleware(Middleware):
             # Only declared, registered tools are callable; this fails closed on mounts.
             raise ToolError(f"Unknown tool {context.message.name!r}. Call list_projects to see available tools.")
         provider, level = entry
-        access = check_access(get_access_token(), provider, level)
-        if provider.name == COMMONS and provider.can_access is None:
-            return await call_next(context)
-        await self.context.authorize_project(access, provider, context.message.name)
-        return await call_next(context)
+        status, user_id = 500, None
+        try:
+            access = check_access(get_access_token(), provider, level)
+            user_id = verified_user_id(access)
+            if provider.name != COMMONS or provider.can_access is not None:
+                await self.context.authorize_project(access, provider, context.message.name)
+            result = await call_next(context)
+            status = 200
+            return result
+        except ToolError:
+            status = 400
+            raise
+        finally:
+            if self.route_usage is not None:
+                self.route_usage.record("mcp", context.message.name, MCP_METHOD, status, user_id, provider.name)
 
 
 MCP_PATH = "/mcp"
@@ -712,6 +732,7 @@ def create_agent_app(
     environment: Mapping[str, str] | None = None,
     token_verifier: TokenVerifier | None = None,
     storage=None,
+    route_usage: RouteUsage | None = None,
 ) -> Starlette:
     """Build the MCP ASGI app; absent or invalid OAuth setup fails closed at 503."""
     try:
@@ -754,7 +775,7 @@ def create_agent_app(
         enable_cimd=False,
         service_client=service_client,
     )
-    mcp = build_server(service_client, providers, auth=oauth)
+    mcp = build_server(service_client, providers, auth=oauth, route_usage=route_usage)
     app = mcp.http_app(path=MCP_PATH, transport="streamable-http", stateless_http=True)
     # FastMCP 3 omits GET on stateless transports: there is no session to
     # stream. Unauthenticated GET still gets the 401 metadata challenge clients
@@ -791,7 +812,8 @@ INSTRUCTIONS = (
 )
 
 
-def build_server(service_client, providers: tuple[ToolProvider, ...], *, auth=None) -> FastMCP:
+def build_server(service_client, providers: tuple[ToolProvider, ...], *, auth=None,
+                 route_usage: RouteUsage | None = None) -> FastMCP:
     """Register providers, validate their declared tools and install access middleware."""
     names = [provider.name for provider in providers]
     if len(set(names)) != len(names):
@@ -827,6 +849,6 @@ def build_server(service_client, providers: tuple[ToolProvider, ...], *, auth=No
             raise AgentConfigError(f"Link tool {provider.link.tool} is not a {provider.name} tool.")
     if mcp.providers != [mcp.local_provider]:
         raise AgentConfigError("Providers must register tools directly; mounted servers bypass validation.")
-    mcp.add_middleware(ProjectAccessMiddleware(context, registry))
+    mcp.add_middleware(ProjectAccessMiddleware(context, registry, route_usage))
     mcp.add_middleware(ToolArgumentErrors())
     return mcp

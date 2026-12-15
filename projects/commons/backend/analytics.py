@@ -5,6 +5,8 @@ import jwt as pyjwt
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from route_usage import mark_verified_user
+
 logger = logging.getLogger(__name__)
 
 MAX_FIELD_LEN = 80
@@ -196,6 +198,7 @@ async def track_event(request: Request):
                 raise HTTPException(401, 'Invalid authentication token.')
             if not getattr(user, 'is_anonymous', False):
                 user_id, identity = str(UUID(user.id)), 'verified'
+                mark_verified_user(request, user)
         except HTTPException:
             raise
         except Exception as exc:

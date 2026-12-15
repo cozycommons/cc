@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import json
 import os
@@ -40,6 +41,7 @@ from arcade.rooms import RoomHub, rooms_enabled
 from arcade.coop import CoopHub
 from runtime_policy import initialize_runtime_policy
 from request_telemetry import dice_live_request_tags
+from route_usage import RouteTemplates, RouteUsage, RouteUsageMiddleware, mcp_inventory, run_route_usage
 from service_health import router as health_router
 from trips.routes import router as trips_router
 from bikes.routes import router as bikes_router
@@ -84,8 +86,16 @@ async def lifespan(_app: FastAPI):
     logger.info("Dice API starting")
     # The first Arcade launch after a deploy would otherwise wait for the package download.
     threading.Thread(target=_app.state.arcade_packages.warm, name="arcade-warm", daemon=True).start()
-    async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
-        yield
+    usage_task = asyncio.create_task(run_route_usage(
+        _app.state.route_usage, _app.state.analytics_supabase,
+        lambda: route_templates.inventory() + mcp_inventory(cc_mcp_providers),
+    ))
+    try:
+        async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
+            yield
+    finally:
+        usage_task.cancel()
+        await asyncio.gather(usage_task, return_exceptions=True)
 
 
 app = FastAPI(title="Cozy Commons Dice API", lifespan=lifespan)
@@ -94,6 +104,9 @@ request_validation.install(app)
 # Nor in MCP tool-argument errors or FastMCP's invalid-argument log (legacy api_tokens).
 mcp_validation.install_log_filter()
 app.state.runtime_policy = RUNTIME_POLICY
+app.state.route_usage = RouteUsage()
+route_templates = RouteTemplates(app)
+app.add_middleware(RouteUsageMiddleware, usage=app.state.route_usage, templates=route_templates)
 app.add_middleware(PublicPredictionsCompression)
 app.add_middleware(
     CORSMiddleware,
@@ -202,7 +215,7 @@ app.state.arcade_packages = shared_store(app.state.mcp_supabase)
 # Live rooms are on by default on this single API process; set ARCADE_ROOMS=off to disable.
 app.state.arcade_rooms = RoomHub() if rooms_enabled() else None
 app.state.arcade_coop = CoopHub()
-cc_mcp_app = create_agent_app(app.state.mcp_supabase, providers=cc_mcp_providers)
+cc_mcp_app = create_agent_app(app.state.mcp_supabase, providers=cc_mcp_providers, route_usage=app.state.route_usage)
 # None when agent access is unconfigured; the account connection routes then return 503.
 app.state.cc_mcp_oauth = getattr(cc_mcp_app.state, 'cc_mcp_oauth', None)
 app.include_router(account_router, prefix="/account")

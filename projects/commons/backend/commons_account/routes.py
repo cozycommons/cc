@@ -9,6 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from route_usage import mark_verified_user
 from gotrue.errors import AuthApiError
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
@@ -47,6 +48,7 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
         raise HTTPException(401, 'Your session expired. Please sign in again.')
     if not user:
         raise HTTPException(401, SIGN_IN)
+    mark_verified_user(request, user)
     if getattr(user, 'is_anonymous', False):
         raise HTTPException(403, 'Sign in with Google to manage your account.')
     return user

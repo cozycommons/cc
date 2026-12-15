@@ -12,7 +12,7 @@ import psycopg
 from fastapi import HTTPException
 from pglast import parser
 
-VIEWS = {'events', 'legacy_events', 'users'}
+VIEWS = {'events', 'legacy_events', 'users', 'route_inventory', 'route_usage', 'route_users'}
 FUNCTIONS = set('count sum avg min max date_trunc generate_series now lower upper length round abs floor ceil extract date_part row_number rank dense_rank lag lead first_value last_value concat nullif'.split())
 TYPES = set('text varchar date timestamp timestamptz interval numeric int2 int4 int8 float4 float8 bool uuid'.split())
 NODES = set('SelectStmt ResTarget ColumnRef String Integer Float Boolean A_Const A_Star FuncCall A_Expr RangeVar RangeSubselect RangeFunction JoinExpr Alias TypeCast TypeName SortBy WithClause CommonTableExpr WindowDef NullTest BooleanTest BoolExpr CaseExpr CaseWhen CoalesceExpr MinMaxExpr ParamRef SubLink List'.split())
