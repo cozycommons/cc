@@ -15,7 +15,7 @@ from uuid import UUID
 
 import jwt
 from fastmcp import FastMCP
-from fastmcp.exceptions import NotFoundError, ResourceError, ToolError
+from fastmcp.exceptions import FastMCPError, NotFoundError, ResourceError, ToolError
 from fastmcp.server.auth import AccessToken, JWTVerifier, OAuthProxy, TokenVerifier
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from fastmcp.server.auth.oauth_proxy.models import UpstreamTokenSet
@@ -259,21 +259,32 @@ class ProjectAccessMiddleware(Middleware):
             # Only declared, registered tools are callable; this fails closed on mounts.
             raise ToolError(f"Unknown tool {context.message.name!r}. Call list_projects to see available tools.")
         provider, level = entry
-        status, user_id = 500, None
+        status: int | None = None
+        user_id = None
         try:
             access = check_access(get_access_token(), provider, level)
             user_id = verified_user_id(access)
             if provider.name != COMMONS or provider.can_access is not None:
                 await self.context.authorize_project(access, provider, context.message.name)
-            result = await call_next(context)
+            try:
+                result = await call_next(context)
+            except ToolError as error:
+                status = 500 if tool_crashed(error) else 400
+                raise
             status = 200
             return result
         except ToolError:
-            status = 400
+            status = status or 400
             raise
         finally:
             if self.route_usage is not None:
-                self.route_usage.record("mcp", context.message.name, MCP_METHOD, status, user_id, provider.name)
+                self.route_usage.record("mcp", context.message.name, MCP_METHOD, status or 500, user_id,
+                                        provider.name)
+
+
+def tool_crashed(error: ToolError) -> bool:
+    cause = error.__cause__
+    return cause is not None and not isinstance(cause, FastMCPError)
 
 
 MCP_PATH = "/mcp"

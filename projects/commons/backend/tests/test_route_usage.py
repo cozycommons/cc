@@ -20,7 +20,7 @@ from admin.query import validate_query
 from cc_mcp.server import COMMONS, ToolProvider, build_server
 from route_usage import (
     RECORD_FUNCTION, REGISTER_FUNCTION, RegisteredRoute, RouteTemplates, RouteUsage, RouteUsageMiddleware,
-    UsageKey, UserKey, mcp_inventory, register_routes, run_route_usage,
+    UsageKey, UserKey, mark_verified_user, mcp_inventory, register_routes, run_route_usage,
 )
 from trips.routes import current_user
 
@@ -193,6 +193,37 @@ async def test_background_task_registers_inventory_and_flushes_on_shutdown():
     assert usage.pending() == ({}, {})
 
 
+class FlakyRpc(Rpc):
+    def __init__(self):
+        super().__init__()
+        self.failures = 1
+
+    def rpc(self, name, params):
+        if name == REGISTER_FUNCTION and self.failures:
+            self.failures -= 1
+            raise ConnectionError("blip")
+        return super().rpc(name, params)
+
+
+@pytest.mark.asyncio
+async def test_inventory_registration_retries_after_a_startup_failure():
+    usage = RouteUsage(now=lambda: NOW)
+    client = FlakyRpc()
+    task = asyncio.create_task(run_route_usage(usage, client, lambda: [], interval=0.01))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert [name for name, _ in client.calls].count(REGISTER_FUNCTION) == 1
+
+
+def test_anonymous_users_are_not_attributed():
+    request = SimpleNamespace(state=SimpleNamespace())
+    mark_verified_user(request, SimpleNamespace(id=USER_ID, is_anonymous=True))
+    assert not hasattr(request.state, "route_usage_user_id")
+    mark_verified_user(request, SimpleNamespace(id=USER_ID, is_anonymous=False))
+    assert request.state.route_usage_user_id == USER_ID
+
+
 def test_memory_is_bounded():
     usage = RouteUsage(now=lambda: NOW, max_usage_keys=2, max_user_keys=1)
     for index in range(5):
@@ -211,7 +242,11 @@ async def test_mcp_tool_calls_are_counted_with_outcome_and_verified_user(monkeyp
         def refuse() -> str:
             raise ToolError("no")
 
-    provider = ToolProvider(COMMONS, register, {"ping": "signin", "refuse": "signin"})
+        @mcp.tool(name="crash")
+        def crash() -> str:
+            raise RuntimeError("db down")
+
+    provider = ToolProvider(COMMONS, register, {"ping": "signin", "refuse": "signin", "crash": "signin"})
     usage = RouteUsage(now=lambda: NOW)
     server = build_server(None, (provider,), route_usage=usage)
     signed_in = {"token": AccessToken(token="t", client_id="c", scopes=[], claims={"sub": USER_ID})}
@@ -221,6 +256,8 @@ async def test_mcp_tool_calls_are_counted_with_outcome_and_verified_user(monkeyp
         assert (await client.call_tool("ping", {})).content[0].text == "pong"
         with pytest.raises(ToolError):
             await client.call_tool("refuse", {})
+        with pytest.raises(ToolError):
+            await client.call_tool("crash", {})
         signed_in["token"] = None
         with pytest.raises(ToolError):
             await client.call_tool("ping", {})
@@ -229,9 +266,10 @@ async def test_mcp_tool_calls_are_counted_with_outcome_and_verified_user(monkeyp
     assert {(k.surface, k.route, k.method, k.status_class, k.project): t.calls for k, t in counts.items()} == {
         ("mcp", "ping", "call", 2, COMMONS): 1,
         ("mcp", "refuse", "call", 4, COMMONS): 1,
+        ("mcp", "crash", "call", 5, COMMONS): 1,
         ("mcp", "ping", "call", 4, COMMONS): 1,
     }
-    assert {(k.route, k.user_id) for k in users} == {("ping", USER_ID), ("refuse", USER_ID)}
+    assert {(k.route, k.user_id) for k in users} == {("ping", USER_ID)}
 
 
 def saved_queries():

@@ -169,7 +169,9 @@ BEGIN
   END IF;
   IF has_table_privilege('anon', 'public.' || object_name, 'SELECT,INSERT,UPDATE,DELETE')
   OR has_table_privilege('authenticated', 'public.' || object_name, 'SELECT,INSERT,UPDATE,DELETE')
-  OR NOT has_table_privilege('service_role', 'public.' || object_name, 'SELECT,INSERT,UPDATE') THEN
+  OR NOT has_table_privilege('service_role', 'public.' || object_name, 'SELECT')
+  OR NOT has_table_privilege('service_role', 'public.' || object_name, 'INSERT')
+  OR NOT has_table_privilege('service_role', 'public.' || object_name, 'UPDATE') THEN
    RAISE EXCEPTION 'Route usage: wrong grants on public.%', object_name;
   END IF;
  END LOOP;

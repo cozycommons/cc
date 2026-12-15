@@ -99,7 +99,7 @@ class RouteUsage:
         usage = UsageKey(day, surface, route, method, status_class(status), project)
         with self._lock:
             self._add(self._usage, usage, 1, at, self._max_usage_keys)
-            if user_id:
+            if user_id and usage.status_class < 4:
                 self._add(self._users, UserKey(day, surface, route, method, user_id, project), 1, at,
                           self._max_user_keys)
 
@@ -165,6 +165,8 @@ def _user_row(key: UserKey, tally: Tally) -> dict[str, Any]:
 
 
 def mark_verified_user(request: Any, user: Any) -> None:
+    if getattr(user, "is_anonymous", False) is True:
+        return
     user_id = getattr(user, "id", None) or getattr(user, "user_id", None)
     if user_id:
         request.state.route_usage_user_id = str(user_id)
@@ -176,6 +178,7 @@ def _declared_methods(methods: Iterable[str] | None) -> list[str]:
     declared = set(methods)
     if "GET" in declared:
         declared.discard("HEAD")
+    declared.discard("OPTIONS")
     return sorted(declared)
 
 
@@ -278,21 +281,25 @@ def mcp_inventory(providers: Iterable[Any]) -> list[RegisteredRoute]:
                    for provider in providers for tool in provider.tools})
 
 
-def register_routes(client: Any, inventory: Callable[[], list[RegisteredRoute]]) -> None:
+def register_routes(client: Any, inventory: Callable[[], list[RegisteredRoute]]) -> bool:
     try:
         rows = [{"surface": r.surface, "route": r.route, "method": r.method, "project": r.project}
                 for r in inventory()]
         client.rpc(REGISTER_FUNCTION, {"p_routes": rows}).execute()
     except Exception:
-        logger.warning("Route inventory registration failed")
+        logger.warning("Route inventory registration failed; retrying at the next flush")
+        return False
+    return True
 
 
 async def run_route_usage(usage: RouteUsage, client: Any, inventory: Callable[[], list[RegisteredRoute]],
                           interval: float = FLUSH_INTERVAL_SECONDS) -> None:
     try:
-        await run_in_threadpool(register_routes, client, inventory)
+        registered = await run_in_threadpool(register_routes, client, inventory)
         while True:
             await asyncio.sleep(interval)
+            if not registered:
+                registered = await run_in_threadpool(register_routes, client, inventory)
             await run_in_threadpool(usage.flush, client)
     finally:
         await asyncio.shield(run_in_threadpool(usage.flush, client))

@@ -67,14 +67,18 @@ browsers and no client change is needed.
   `/<project>/mcp` mounts and the OAuth routes count as `http`. Paths that match
   no route collapse into one `(unmatched)` row. `/health` and `/ready` are skipped.
 - `mcp` rows count `/mcp` tool calls by tool name: status class 2 for success,
-  4 for a refusal or `ToolError`, 5 for anything else.
+  4 for a refusal or a tool's own `ToolError`, 5 when the tool crashed (FastMCP
+  wraps the exception in a `ToolError` with the crash as its cause).
 - A user id is stored only when an auth helper has already verified the
-  caller's token (`mark_verified_user` in `projects/commons/backend/route_usage.py`).
-  IPs, query strings, bodies, headers and tokens are never stored.
+  caller's token (`mark_verified_user` in `projects/commons/backend/route_usage.py`),
+  the user is not an anonymous Supabase user, and the call did not fail with a
+  4xx or 5xx, so refused probes never list someone as a user. IPs, query strings, bodies, headers and tokens are never stored.
 - Each API worker counts in memory and flushes once a minute and on shutdown.
   A failed flush keeps the counts for the next one and logs once. Per-user rows
   are deleted after 400 days.
-- At startup each worker registers every HTTP route and declared MCP tool. A
+- At startup each worker registers every HTTP route and declared MCP tool
+  (`OPTIONS` is left out, since CORS answers preflights before routing), and
+  retries at each flush until registration succeeds. A
   route that disappears in a deploy keeps its old `last_registered_at`, so
   `analytics.route_inventory.is_current` turns false.
 - `project` is the first path segment (`dice`, `trips`, `arcade`) or the MCP
