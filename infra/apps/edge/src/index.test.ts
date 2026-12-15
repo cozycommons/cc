@@ -511,3 +511,46 @@ it("rejects duplicate slugs, hosts and bindings", () => {
     ...workout, slug: "second", host: "second.cozycommons.dev", project_dir: "projects/second",
   }] })).toThrow(/Duplicate Cozy App binding/);
 });
+
+describe("immutable private blob caching exception", () => {
+  const sha = "a".repeat(64);
+  const immutable = "private, max-age=31536000, immutable";
+
+  it.each([
+    [`/api/blobs/app/${sha}`, 200],
+    [`/api/blobs/app/${sha}`, 206],
+    [`/api/blobs/me/${sha}`, 200],
+    [`/api/blobs/me/${sha}`, 206],
+  ])("preserves exact immutable Cache-Control on %s (%i) while stripping CDN/CORS headers", async (path, status) => {
+    managerFetch.mockResolvedValue(Response.json(allow));
+    binding.mockResolvedValue(new Response("bytes", {
+      status,
+      headers: {
+        "Cache-Control": immutable,
+        "CDN-Cache-Control": "public, max-age=60",
+        "Access-Control-Allow-Origin": "*",
+      },
+    }));
+
+    const response = await request(path);
+    expect(response.status).toBe(status);
+    expect(response.headers.get("cache-control")).toBe(immutable);
+    expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(response.headers.has("cdn-cache-control")).toBe(false);
+    expect(response.headers.has("access-control-allow-origin")).toBe(false);
+  });
+
+  it.each([
+    [`/api/blobs/app/${sha}/extra`, 200, immutable],
+    [`/api/blobs/app/${sha}`, 404, immutable],
+    [`/api/blobs/app/${sha}`, 200, "private, max-age=31536000"],
+    [`/api/blobs/app/not-a-sha`, 200, immutable],
+    [`/api/release/live`, 200, immutable],
+  ])("forces private, no-store on %s (%i, %s)", async (path, status, cacheControl) => {
+    managerFetch.mockResolvedValue(Response.json(allow));
+    binding.mockResolvedValue(new Response("x", { status, headers: { "Cache-Control": cacheControl } }));
+
+    const response = await request(path);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+});
