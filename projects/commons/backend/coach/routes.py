@@ -204,6 +204,16 @@ class FlashHoldRequest(BaseModel):
     flash_pop: list[FiniteFloat] | None = Field(default=None, max_length=4)
 
 
+class MatchNoteCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    round_num: int = Field(ge=0, le=99)
+    t_sec: FiniteFloat = Field(ge=0.0, le=600.0)
+    mode: Literal["round", "study", "lab"] = "round"
+    tag: Literal["note", "timing", "utility", "callout", "good"] = "note"
+    text: str = Field(min_length=1, max_length=500)
+
+
 class FlashImproveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game_id: GameId = DEFAULT_GAME
@@ -550,6 +560,24 @@ async def simulate_shared_flash_throw(
         _SHARED_SIM_SEMAPHORE.release()
 
 
+@router.get("/shared/{share_token}/notes")
+def get_shared_match_notes(
+    share_token: str,
+    request: Request,
+):
+    """List timestamped film-review notes for a shared replay link (read-only)."""
+    store = _store(request)
+    resolved = store.resolve_shared_match(share_token, include_details=False)
+    if resolved is None:
+        raise HTTPException(404, "Replay link unavailable")
+    _owner_uid, match = resolved
+    notes = store.list_match_notes(
+        str(match.get("game_id") or DEFAULT_GAME),
+        str(match.get("public_id") or match["match_id"]),
+    )
+    return {"notes": notes or []}
+
+
 @router.post("/shared/{share_token}/flash/hold")
 async def check_shared_flash_hold(
     share_token: str,
@@ -655,6 +683,88 @@ def get_public_match(
         "match": match,
         "map": _public_map_descriptor(map_meta, norm_game) if map_meta else None,
     }
+
+
+@router.get("/public/matches/{match_id}/notes")
+def list_public_match_notes(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+):
+    """List timestamped collaborative review notes for any playable public replay."""
+    try:
+        notes = _store(request).list_match_notes(game_id, match_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if notes is None:
+        raise HTTPException(404, "Replay not found")
+    return {"notes": notes}
+
+
+@router.get("/matches/{match_id}/notes")
+def list_authed_match_notes(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """List review notes with per-user delete permissions for any playable replay."""
+    try:
+        notes = _store(request).list_match_notes(game_id, match_id, viewer_uid=str(user.id))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if notes is None:
+        raise HTTPException(404, "Replay not found")
+    return {"notes": notes}
+
+
+@router.post("/public/matches/{match_id}/notes")
+def add_public_match_note(
+    match_id: str,
+    payload: MatchNoteCreateRequest,
+    request: Request,
+    user=Depends(current_user),
+):
+    """Add a timestamped film-review note on any playable replay as the signed-in Commons user."""
+    try:
+        added = _store(request).add_match_note(
+            payload.game_id,
+            match_id,
+            str(user.id),
+            round_num=payload.round_num,
+            t_sec=payload.t_sec,
+            mode=payload.mode,
+            tag=payload.tag,
+            text=payload.text,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if added is None:
+        raise HTTPException(404, "Replay not found")
+    note, notes = added
+    return {"note": note, "notes": notes}
+
+
+@router.delete("/public/matches/{match_id}/notes/{note_id}")
+def delete_public_match_note(
+    match_id: str,
+    note_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """Delete a timestamped film-review note (allowed for the note author or replay owner)."""
+    try:
+        notes = _store(request).delete_match_note(game_id, match_id, note_id, str(user.id))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except PermissionError as err:
+        raise HTTPException(403, str(err)) from None
+    if notes is None:
+        raise HTTPException(404, "Replay not found")
+    return {"notes": notes}
 
 
 @router.get("/public/matches/{match_id}/replay")

@@ -695,9 +695,11 @@ describe('CoachApp', () => {
     expect(fullBtn).toHaveAttribute('aria-pressed', 'true');
     expect(studyBtn).toHaveAttribute('aria-pressed', 'false');
 
-    // Unified Bot Lab transport, collapsible analysis drawer, and zero dead place-namer chrome
+    // Unified Bot Lab transport, collapsible analysis drawer (including Notes tab), and zero dead place-namer chrome
     expect(document.getElementById('tape-hdr')).not.toBeNull();
     expect(document.getElementById('tape-drawer')).not.toBeNull();
+    expect(document.getElementById('drawer-tab-notes')).not.toBeNull();
+    expect(document.getElementById('notes-panel')).not.toBeNull();
     expect(document.getElementById('seek-ribbon')).not.toBeNull();
     expect(document.getElementById('prev-ev')).not.toBeNull();
     expect(document.getElementById('next-ev')).not.toBeNull();

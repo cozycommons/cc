@@ -85,9 +85,11 @@ export function runViewer(game, opening = null, options = {}) {
   const elDrawerTabEvents = $("drawer-tab-events");
   const elDrawerTabIntel = $("drawer-tab-intel");
   const elDrawerTabFlash = $("drawer-tab-flash");
+  const elDrawerTabNotes = $("drawer-tab-notes");
   const elDrawerPaneEvents = $("drawer-pane-events");
   const elDrawerPaneIntel = $("drawer-pane-intel");
   const elDrawerPaneFlash = $("drawer-pane-flash");
+  const elDrawerPaneNotes = $("drawer-pane-notes");
   const elShortcutsText = $("shortcuts-text");
   let loopRound = false;
   let scrubbing = false;
@@ -832,15 +834,18 @@ export function runViewer(game, opening = null, options = {}) {
     const canEvents = !isMapOnly && !!R;
     const canIntel = !isMapOnly && observerHud.hasIntel;
     const canFlash = enableFlashLab && !game.source;
-    const anyTab = canEvents || canIntel || canFlash;
+    const canNotes = !isMapOnly && !!matchId && !game.source;
+    const anyTab = canEvents || canIntel || canFlash || canNotes;
 
     if (elDrawerTabEvents) elDrawerTabEvents.hidden = !canEvents;
     if (elDrawerTabIntel) elDrawerTabIntel.hidden = !canIntel;
     if (elDrawerTabFlash) elDrawerTabFlash.hidden = !canFlash;
+    if (elDrawerTabNotes) elDrawerTabNotes.hidden = !canNotes;
 
     if (drawerTab === "events" && !canEvents) drawerTab = canFlash ? "flash" : canIntel ? "intel" : "events";
     if (drawerTab === "intel" && !canIntel) drawerTab = canEvents ? "events" : canFlash ? "flash" : "events";
     if (drawerTab === "flash" && !canFlash) drawerTab = canEvents ? "events" : canIntel ? "intel" : "events";
+    if (drawerTab === "notes" && !canNotes) drawerTab = canEvents ? "events" : canFlash ? "flash" : "events";
 
     const show = anyTab && drawerOpen && !studying && !embed && !reference && !guided;
     elDrawer.hidden = !show;
@@ -855,6 +860,7 @@ export function runViewer(game, opening = null, options = {}) {
       ["events", elDrawerTabEvents, elDrawerPaneEvents],
       ["intel", elDrawerTabIntel, elDrawerPaneIntel],
       ["flash", elDrawerTabFlash, elDrawerPaneFlash],
+      ["notes", elDrawerTabNotes, elDrawerPaneNotes],
     ];
     for (const [id, tabBtn, pane] of tabs) {
       const active = drawerTab === id;
@@ -911,7 +917,7 @@ export function runViewer(game, opening = null, options = {}) {
     };
   }
   if (elDrawerClose) elDrawerClose.onclick = () => closeDrawer();
-  for (const btn of [elDrawerTabEvents, elDrawerTabIntel, elDrawerTabFlash]) {
+  for (const btn of [elDrawerTabEvents, elDrawerTabIntel, elDrawerTabFlash, elDrawerTabNotes]) {
     if (btn) btn.onclick = () => openDrawer(btn.dataset.drawer);
   }
   syncDrawerUI();
@@ -4961,6 +4967,15 @@ export function runViewer(game, opening = null, options = {}) {
       if (k === "r" && quizOn && !quizRevealed) { e.preventDefault(); revealQuiz(); return; }
       if (k === "a") { e.preventDefault(); replayAudio.toggle(); syncBarAudio(); return; }
       if (k === "l" && !moment && elBarLoop) { e.preventDefault(); elBarLoop.click(); return; }
+      if (k === "n" && matchId && !game.source) {
+        e.preventDefault();
+        if (drawerOpen && drawerTab === "notes") closeDrawer();
+        else {
+          openDrawer("notes");
+          hostEl.querySelector("#note-text")?.focus();
+        }
+        return;
+      }
     }
     if (e.key === "Escape") {
       if (flashInspectMode) {
@@ -5133,6 +5148,21 @@ export function runViewer(game, opening = null, options = {}) {
     };
   };
   dispose.seek = seek;
+  dispose.jumpTo = async (roundNum, tSec) => {
+    if (disposed) return;
+    const targetRound = Number(roundNum);
+    const targetT = Number(tSec);
+    if (R && Number.isInteger(targetRound) && targetRound !== R.round) {
+      await loadRound(targetRound);
+      if (disposed) return;
+    }
+    if (R && Number.isFinite(targetT)) {
+      playing = false;
+      setPlayButton(false);
+      seek(targetT);
+      setPauseReason(`Jumped to ${clockPrecise(T)} · Space to play`);
+    }
+  };
   dispose.play = (on) => {
     if (!R) return;
     playing = !!on;

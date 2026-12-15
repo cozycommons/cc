@@ -242,6 +242,46 @@ export async function checkSharedFlashHold(shareToken, payload) {
   return parseJson(response);
 }
 
+export async function listMatchNotes(matchId, { token = '', gameId = 'valorant', shareToken = null } = {}) {
+  if (shareToken) {
+    const response = await fetch(`${getUrl()}/coach/shared/${encodeURIComponent(shareToken)}/notes`);
+    return parseJson(response);
+  }
+  if (token) {
+    return coachFetch(
+      token,
+      `/coach/matches/${encodeURIComponent(matchId)}/notes?game_id=${encodeURIComponent(gameId)}`,
+    );
+  }
+  const response = await fetch(
+    `${getUrl()}/coach/public/matches/${encodeURIComponent(matchId)}/notes?game_id=${encodeURIComponent(gameId)}`,
+  );
+  return parseJson(response);
+}
+
+export function addMatchNote(token, matchId, { gameId = 'valorant', roundNum = 0, tSec = 0, mode = 'round', tag = 'note', text }) {
+  return coachFetch(token, `/coach/public/matches/${encodeURIComponent(matchId)}/notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      game_id: gameId,
+      round_num: roundNum,
+      t_sec: tSec,
+      mode,
+      tag,
+      text,
+    }),
+  });
+}
+
+export function deleteMatchNote(token, matchId, noteId, { gameId = 'valorant' } = {}) {
+  return coachFetch(
+    token,
+    `/coach/public/matches/${encodeURIComponent(matchId)}/notes/${encodeURIComponent(noteId)}?game_id=${encodeURIComponent(gameId)}`,
+    { method: 'DELETE' },
+  );
+}
+
 export function improveFlashThrow(token, payload) {
   return coachFetch(token, '/coach/flash/improve', {
     method: 'POST',
