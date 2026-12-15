@@ -36,7 +36,7 @@ import os
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.routing import NoMatchFound
 
@@ -56,7 +56,12 @@ _bearer = HTTPBearer(auto_error=False)
 _ONBOARD_ATTEMPTS: dict[str, list[float]] = {}
 _ONBOARD_LIMIT = 10
 _ONBOARD_WINDOW_S = 3600
-_OAUTH_STATES = OAuthStateStore(ttl_seconds=600)
+_OAUTH_TTL = 600
+_OAUTH_STATES = OAuthStateStore(ttl_seconds=_OAUTH_TTL)
+
+
+def _oauth_cookie(state: str) -> str:
+    return f"__Host-spotify-oauth-{state}"
 
 
 def _account_return_url(status: str) -> str:
@@ -64,14 +69,22 @@ def _account_return_url(status: str) -> str:
     return f"{base}/account?spotify={status}#spotify"
 
 
-def start_oauth(request: Request, owner_user_id: str, *, label: str = "", return_to: str = "json") -> str:
-    """Create a user-bound OAuth state and return Spotify's authorize URL."""
+def start_oauth(
+    request: Request, owner_user_id: str, *, label: str = "", return_to: str = "json"
+) -> JSONResponse:
     try:
         client = get_client()
     except SpotifyError:
         raise HTTPException(status_code=503, detail="Spotify is not configured")
-    state = _OAUTH_STATES.issue(owner_user_id, label=label, return_to=return_to)
-    return client.authorize_url(_redirect_uri(request), state)
+    state, nonce = _OAUTH_STATES.issue(owner_user_id, label=label, return_to=return_to)
+    response = JSONResponse(
+        {"authorize_url": client.authorize_url(_redirect_uri(request), state)},
+        headers={"Cache-Control": "private, no-store"},
+    )
+    response.set_cookie(
+        _oauth_cookie(state), nonce, max_age=_OAUTH_TTL, secure=True, httponly=True, samesite="lax"
+    )
+    return response
 
 
 def _onboard_rate_check(ip: str) -> None:
@@ -120,34 +133,38 @@ def onboard(
     user=Depends(current_user),  # noqa: B008
 ):
     _onboard_rate_check(request.client.host if request.client else "unknown")
-    url = start_oauth(request, str(user.id), label=label or "", return_to="json")
-    return {"authorize_url": url}
+    return start_oauth(request, str(user.id), label=label or "")
 
 
 @router.get("/onboard/callback", name="spotify_onboard_callback")
 def onboard_callback(request: Request, code: str = "", state: str = ""):
-    entry = _OAUTH_STATES.consume(state)
+    cookie = _oauth_cookie(state)
+    entry = _OAUTH_STATES.consume(state, request.cookies.get(cookie))
     if entry is None:
         raise HTTPException(status_code=400, detail="invalid or expired onboarding state")
 
-    def fail(status_code: int, detail: str):
+    def finish(*, created: dict | None = None, error: str = "") -> Response:
         if entry.return_to == "account":
-            return RedirectResponse(
-                _account_return_url("error"),
-                status_code=303,
-                headers={"Cache-Control": "private, no-store"},
+            response = RedirectResponse(
+                _account_return_url("error" if error else "connected"), status_code=303
             )
-        raise HTTPException(status_code=status_code, detail=detail)
+        elif error:
+            response = JSONResponse({"detail": error}, status_code=400)
+        else:
+            response = JSONResponse(created)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.delete_cookie(cookie, secure=True, httponly=True, samesite="lax")
+        return response
 
     if not code:
-        return fail(400, "Spotify authorization was not completed")
+        return finish(error="Spotify authorization was not completed")
     try:
         client = get_client()
         granted = client.exchange_code(code, _redirect_uri(request))
         profile = client.me(granted.get("access_token", ""))
     except SpotifyError:
         logger.warning("spotify onboarding exchange failed")
-        return fail(400, "Spotify authorization failed; try connecting again")
+        return finish(error="Spotify authorization failed; try connecting again")
     try:
         created = accounts.create_account(
             _supabase(request),
@@ -161,14 +178,8 @@ def onboard_callback(request: Request, code: str = "", state: str = ""):
         )
     except AccountError:
         logger.exception("spotify onboarding failed")
-        return fail(400, "could not create the Spotify account")
-    if entry.return_to == "account":
-        return RedirectResponse(
-            _account_return_url("connected"),
-            status_code=303,
-            headers={"Cache-Control": "private, no-store"},
-        )
-    return created
+        return finish(error="could not create the Spotify account")
+    return finish(created=created)
 
 
 @router.get("/me")

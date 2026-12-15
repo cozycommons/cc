@@ -76,5 +76,6 @@ def test_real_authorize_url_carries_scopes_and_state():
     assert url.startswith("https://accounts.spotify.com/authorize?")
     assert "client_id=cid" in url
     assert "state=state-9" in url
+    assert "show_dialog=true" in url
     assert "user-read-recently-played" in url
     assert "user-top-read" in url

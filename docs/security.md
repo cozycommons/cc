@@ -70,18 +70,18 @@ and every `*_CREDENTIALS_KEY`.
   or settings, do all of it in one RPC, as ESPN's `espn_claim_account_proven`
   does. Beli, Resy and Partiful still refresh in a second write; fold that into
   their RPC when next touched.
-- A third-party OAuth connect starts from a signed-in Commons user and carries
-  that user's id in the OAuth state (`connector_auth.OAuthStateStore`), because
-  the provider's redirect back arrives as a bare browser GET with no bearer.
-  Without it, anyone the provider admits gets an unowned account and a poller
-  slot, and `/mcp` has no way to resolve "my account" (Spotify,
-  `projects/commons/backend/spotify/routes.py`, connected from `/account#spotify`).
-  `test_onboard_routes_require_commons_auth_or_legacy_allowlist` enforces this
-  on new `/onboard` routes. Stored history belongs to the provider login, not
-  the Commons user: reconnecting a different login starts a new row. Otherwise
-  a victim tricked into finishing someone else's connect link leaves their
-  history on that person's row. Rows created before an owner was required are
-  not polled.
+- A third-party OAuth connect starts from a signed-in Commons user. The browser
+  that finishes it must be the browser that started it. Bind the user's id and
+  an independent nonce to single-use state in `connector_auth.OAuthStateStore`.
+  Send the nonce only in a short-lived, host-only, Secure, HttpOnly, SameSite=Lax
+  cookie. Consume the state and check the cookie in constant time before
+  exchanging the code. The provider redirects back without a Commons bearer,
+  so a forwarded authorization URL alone must never link an account. See
+  Spotify (`projects/commons/backend/spotify/routes.py`, from `/account#spotify`).
+  `test_onboard_routes_require_commons_auth_or_legacy_allowlist` enforces
+  sign-in on new `/onboard` routes. Stored history belongs to the provider login.
+  Reconnecting a different login starts a new row. Rows created before an
+  owner was required are not polled.
 - Fixture or mock clients run only behind an explicit opt-in
   (`connector_auth.explicit_mock_enabled`, such as `SPOTIFY_USE_MOCK=1`), never
   as the fallback for missing credentials. A deployment that lost its provider

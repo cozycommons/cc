@@ -137,21 +137,21 @@ def test_oauth_state_store_is_single_use_ttl_and_bounded(monkeypatch):
     monkeypatch.setattr("connector_auth.time.time", lambda: now[0])
     store = OAuthStateStore(ttl_seconds=60, max_entries=2)
     s1 = store.issue("user-1", label="mine", return_to="account")
-    entry = store.consume(s1)
+    entry = store.consume(*s1)
     assert entry is not None and entry.owner_user_id == "user-1" and entry.return_to == "account"
-    assert store.consume(s1) is None  # single-use
+    assert store.consume(*s1) is None  # single-use
 
     s2 = store.issue("user-2")
     now[0] += 61
-    assert store.consume(s2) is None  # expired
+    assert store.consume(*s2) is None  # expired
 
     a = store.issue("user-a")
     now[0] += 1
     b = store.issue("user-b")
     now[0] += 1
     c = store.issue("user-c")
-    assert store.consume(a) is None  # evicted when capacity reached
-    assert store.consume(b) is not None and store.consume(c) is not None
+    assert store.consume(*a) is None  # evicted when capacity reached
+    assert store.consume(*b) is not None and store.consume(*c) is not None
 
 
 def test_resolve_row_by_token_queries_by_hash_and_checks_prefix():

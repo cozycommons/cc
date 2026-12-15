@@ -17,13 +17,14 @@ import hmac
 import os
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
 class OAuthState:
     owner_user_id: str
     issued_at: float
+    browser_nonce: str = field(repr=False)
     label: str = ""
     return_to: str = "json"
 
@@ -44,25 +45,29 @@ class OAuthStateStore:
             oldest = min(self._entries, key=lambda k: self._entries[k].issued_at)
             self._entries.pop(oldest, None)
 
-    def issue(self, owner_user_id: str, *, label: str = "", return_to: str = "json") -> str:
+    def issue(self, owner_user_id: str, *, label: str = "", return_to: str = "json") -> tuple[str, str]:
         if not owner_user_id:
             raise ValueError("owner_user_id is required")
         now = time.time()
         self._prune(now)
         token = secrets.token_urlsafe(24)
+        browser_nonce = secrets.token_urlsafe(24)
         self._entries[token] = OAuthState(
             owner_user_id=str(owner_user_id),
             issued_at=now,
+            browser_nonce=browser_nonce,
             label=(label or "").strip()[:80],
             return_to=return_to,
         )
-        return token
+        return token, browser_nonce
 
-    def consume(self, state: str) -> OAuthState | None:
+    def consume(self, state: str, browser_nonce: str | None) -> OAuthState | None:
         if not state:
             return None
         entry = self._entries.pop(state, None)
         if entry is None or time.time() - entry.issued_at > self._ttl:
+            return None
+        if not browser_nonce or not hmac.compare_digest(entry.browser_nonce.encode(), browser_nonce.encode()):
             return None
         return entry
 

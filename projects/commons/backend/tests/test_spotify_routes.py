@@ -13,6 +13,7 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
+from commons_account import routes as account_routes
 from spotify import accounts, poller, routes
 from spotify.spotify_client import MockSpotifyClient
 from tests.spotify_fakes import TEST_CREDENTIALS_KEY, FakeSupabase
@@ -24,6 +25,7 @@ def db(monkeypatch):
     monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
     monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
     monkeypatch.setenv("SPOTIFY_USE_MOCK", "1")
+    monkeypatch.delenv("SPOTIFY_REDIRECT_URI", raising=False)
     return FakeSupabase()
 
 
@@ -40,11 +42,14 @@ def fake_current_user(request: Request):
 def client(db):
     app = FastAPI()
     app.state.spotify_supabase = db
+    app.state.mcp_supabase = db
     app.include_router(routes.router, prefix="/spotify")
+    app.include_router(account_routes.router, prefix="/account")
+    account_routes._CONNECT_ATTEMPTS.clear()
     app.dependency_overrides[routes.current_user] = fake_current_user
     routes._ONBOARD_ATTEMPTS.clear()
     routes._OAUTH_STATES.clear()
-    return TestClient(app)
+    return TestClient(app, base_url="https://api.test")
 
 
 def onboard(client, user="user-1"):
@@ -203,43 +208,51 @@ def test_delete_account_retires_token(client, db):
     assert db.stores["spotify_accounts"] == []
 
 
-def test_account_page_oauth_flow_redirects_without_exposing_token(db, monkeypatch):
-    from commons_account import routes as account_routes
+@pytest.mark.parametrize("wrong_cookie", [False, True], ids=["missing", "mismatched"])
+def test_account_callback_requires_starting_browser(client, db, monkeypatch, wrong_cookie):
+    start = client.post("/account/linked-accounts/spotify", headers={"x-user": "user-42"})
+    callback = start.json()["authorize_url"]
+    other = TestClient(client.app, base_url="https://api.test", follow_redirects=False)
+    if wrong_cookie:
+        (name,) = start.cookies
+        other.cookies.set(name, "wrong-nonce")
 
+    def unexpected_exchange(self, code: str, redirect_uri: str) -> dict:
+        pytest.fail("exchanged a code from another browser")
+
+    monkeypatch.setattr(MockSpotifyClient, "exchange_code", unexpected_exchange)
+    assert other.get(callback).status_code == 400
+    assert client.get(callback, follow_redirects=False).status_code == 400
+    assert db.stores["spotify_accounts"] == []
+
+
+def test_account_page_oauth_flow_redirects_without_exposing_token(client, db, monkeypatch):
     monkeypatch.setenv("SITE_URL", "https://cozycommons.dev")
-    app = FastAPI()
-    app.state.spotify_supabase = db
-    app.state.mcp_supabase = db
-    app.include_router(routes.router, prefix="/spotify")
-    app.include_router(account_routes.router, prefix="/account")
-    app.dependency_overrides[account_routes.current_user] = fake_current_user
-    routes._OAUTH_STATES.clear()
-    account_routes._CONNECT_ATTEMPTS.clear()
-    tc = TestClient(app)
-
-    start = tc.post("/account/linked-accounts/spotify", headers={"x-user": "user-42"}, json={})
+    start = client.post("/account/linked-accounts/spotify", headers={"x-user": "user-42"}, json={})
     assert start.status_code == 200
-    query = urllib.parse.parse_qs(urllib.parse.urlparse(start.json()["authorize_url"]).query)
-
-    cb = tc.get(
-        "/spotify/onboard/callback",
-        params={"code": query["code"][0], "state": query["state"][0]},
-        follow_redirects=False,
-    )
+    cookie = start.headers["set-cookie"].lower()
+    assert all(flag in cookie for flag in ("httponly", "secure", "samesite=lax", "max-age=600"))
+    assert "domain=" not in cookie
+    (nonce,) = start.cookies.values()
+    assert nonce and nonce not in start.json()["authorize_url"]
+    cb = client.get(start.json()["authorize_url"], follow_redirects=False)
     assert cb.status_code == 303
+    assert not client.cookies
+    assert client.get(start.json()["authorize_url"], follow_redirects=False).status_code == 400
     assert cb.headers["location"] == "https://cozycommons.dev/account?spotify=connected#spotify"
     assert cb.headers["cache-control"] == "private, no-store"
     assert "ccs_" not in cb.headers["location"]
     assert db.stores["spotify_accounts"][0]["owner_user_id"] == "user-42"
 
     # Missing code redirects cleanly to the error state instead of raw JSON.
-    start2 = tc.post("/account/linked-accounts/spotify", headers={"x-user": "user-42"}, json={})
+    start2 = client.post("/account/linked-accounts/spotify", headers={"x-user": "user-42"}, json={})
     state2 = urllib.parse.parse_qs(urllib.parse.urlparse(start2.json()["authorize_url"]).query)["state"][0]
-    cb_err = tc.get("/spotify/onboard/callback", params={"state": state2}, follow_redirects=False)
+    cb_err = client.get("/spotify/onboard/callback", params={"state": state2}, follow_redirects=False)
     assert cb_err.status_code == 303
+    assert not client.cookies
     assert cb_err.headers["location"] == "https://cozycommons.dev/account?spotify=error#spotify"
 
     # Self-service disconnect from /account deletes the user's Spotify row.
-    disc = tc.delete("/account/linked-accounts/spotify", headers={"x-user": "user-42"})
+    disc = client.delete("/account/linked-accounts/spotify", headers={"x-user": "user-42"})
     assert disc.status_code == 204
     assert db.stores["spotify_accounts"] == []

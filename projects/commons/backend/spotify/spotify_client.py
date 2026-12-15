@@ -105,6 +105,7 @@ class SpotifyClient:
             {
                 "client_id": self._client_id,
                 "response_type": "code",
+                "show_dialog": "true",
                 "redirect_uri": redirect_uri,
                 "scope": SCOPES,
                 "state": state,
