@@ -883,4 +883,61 @@ describe('coachBridge contracts', () => {
     expect(cam.verticalFov).toBeCloseTo(73.7398, 2);
     expect(() => sourceCamera('bad')).toThrow();
   });
+
+  it('serves cloud CS2 replays, multi-round bundles, and 404 tactical grid fallback without a Local Node', async () => {
+    const cs2Bundle = {
+      game: 'cs2',
+      map: 'de_mirage',
+      players: { p1: { name: 'Matt', team: 'CT' } },
+      rounds: [
+        { round: 0, tracks: { p1: [[0, 1, 2, 0, 90, 0, 0]] }, kills: [] },
+        { round: 1, tracks: { p1: [[0, 5, 6, 0, 180, 0, 0]] }, kills: [{ t: 10, killer: 'p1', victim: 'p2' }] },
+      ],
+    };
+    configureCoachBridge({
+      getToken: () => '',
+      gameId: 'cs2',
+      localNodeUrl: '',
+      maps: [],
+      matches: [{ match_id: 'abc12345~de_mirage-full', public_id: 'abc12345~de_mirage-full', map_id: 'de_mirage' }],
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/public/matches/abc12345~de_mirage-full/replay?game_id=cs2')) {
+        return Promise.resolve(new Response(JSON.stringify(cs2Bundle), { status: 200 }));
+      }
+      if (s.includes('/coach/public/matches/abc12345~de_mirage-full?game_id=cs2')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ match: { match_id: 'de_mirage-full', map_id: 'de_mirage' } }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    // Cloud single/multi-round replay resolves cleanly without localNodeUrl
+    const r0Res = await coachFetch('/api/viewer-rounds/abc12345~de_mirage-full');
+    expect(r0Res.ok).toBe(true);
+    const r0 = await r0Res.json();
+    expect(r0.map).toBe('de_mirage');
+    expect(r0.rounds).toEqual([
+      { n: 0, id: 'abc12345~de_mirage-full::r0' },
+      { n: 1, id: 'abc12345~de_mirage-full::r1' },
+    ]);
+
+    // Secondary round in bundle loads from cached cloud replay
+    const r1Res = await coachFetch('/api/viewer-rounds/abc12345~de_mirage-full::r1');
+    expect(r1Res.ok).toBe(true);
+    const r1 = await r1Res.json();
+    expect(r1.round).toBe(1);
+    expect(r1.kills).toHaveLength(1);
+
+    // Missing BSP map returns clean 404 (not 503) so cs2-viewer renders the 3D tactical grid floor
+    const mapRes = await coachFetch('/api/cs2-maps/de_mirage');
+    expect(mapRes.status).toBe(404);
+
+    // Missing local radar returns 404 (not 503)
+    const radarRes = await coachFetch('/api/csgo-radar/de_mirage');
+    expect(radarRes.status).toBe(404);
+  });
 });

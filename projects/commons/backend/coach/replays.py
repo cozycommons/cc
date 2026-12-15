@@ -115,14 +115,23 @@ def validate_replay_payload(raw_gz: bytes, *, expected_sha256: str) -> dict[str,
     if not isinstance(doc, dict):
         raise ValueError("Replay JSON root must be an object")
 
+    rounds_val = doc.get("rounds")
+    rounds_count: int | None
+    if isinstance(rounds_val, list):
+        rounds_count = len(rounds_val)
+    elif isinstance(doc.get("round"), int) and not isinstance(doc.get("round"), bool):
+        rounds_count = 1
+    else:
+        rounds_count = None
+
     return {
         "sha256": actual_sha,
         "bytes": len(raw_gz),
         "map_id": str(doc.get("map_id") or doc.get("map") or "").strip().lower()[:64],
         "mode": str(doc.get("mode") or "").strip()[:64],
         "agent": str(doc.get("agent") or "").strip()[:64],
-        "played_at": _normalize_played_at(doc.get("played_at") or doc.get("started_at")),
-        "rounds_count": len(doc.get("rounds") or []) if isinstance(doc.get("rounds"), list) else None,
+        "played_at": _normalize_played_at(doc.get("played_at") or doc.get("started_at") or doc.get("date")),
+        "rounds_count": rounds_count,
     }
 
 

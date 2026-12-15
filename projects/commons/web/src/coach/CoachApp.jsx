@@ -373,27 +373,72 @@ function CoachWorkspace({ token, userId }) {
       : null;
     const initialLens = lensParam || null;
     if (isSourceGame) {
-      if (!localNodeUrl) return undefined;
       if (mapParam && !studyParam) {
+        const cloudMap = maps.find((item) => item.map_id === mapParam.toLowerCase());
+        if (cloudMap || localNodeUrl) {
+          setViewerTarget({
+            mapMeta: cloudMap || { map_id: mapParam, display_name: mapParam },
+            matchId: null,
+            isCloudMatch: Boolean(cloudMap),
+            initialClip: null,
+            initialMode: 'round',
+            initialRound: null,
+            initialTimeSec: null,
+          });
+        }
+        return undefined;
+      }
+      const matched = matches.find((m) => (m.public_id || m.match_id) === studyParam);
+      if (matched) {
+        const mapKey = (matched.map_id || '').toLowerCase();
+        const cloudMap = maps.find((item) => item.map_id === mapKey);
         setViewerTarget({
-          mapMeta: { map_id: mapParam, display_name: mapParam },
-          matchId: null,
+          mapMeta: cloudMap || { map_id: mapKey || 'source', display_name: matched.map_id || 'Source Map' },
+          matchId: matched.has_replay ? matched.match_id : null,
+          isCloudMatch: true,
           initialClip: null,
           initialMode: 'round',
-          initialRound: null,
-          initialTimeSec: null,
+          initialRound,
+          initialTimeSec,
         });
         return undefined;
       }
-      setViewerTarget({
-        mapMeta: { map_id: studyParam, display_name: studyParam },
-        matchId: studyParam,
-        initialClip: null,
-        initialMode: 'round',
-        initialRound,
-        initialTimeSec,
-      });
-      return undefined;
+      if (!bootstrapFresh) return undefined;
+      let active = true;
+      getPublicCoachMatch(studyParam, gameId)
+        .then((res) => {
+          if (!active || !res?.match) return;
+          const m = res.match;
+          const mKey = (m.map_id || '').toLowerCase();
+          setViewerTarget({
+            mapMeta: res.map || { map_id: mKey || 'source', display_name: m.map_id || 'Source Map' },
+            matchId: m.public_id || m.match_id,
+            isCloudMatch: true,
+            initialClip: null,
+            initialMode: 'round',
+            initialRound,
+            initialTimeSec,
+          });
+        })
+        .catch(() => {
+          if (!active) return;
+          if (localNodeUrl) {
+            setViewerTarget({
+              mapMeta: { map_id: studyParam, display_name: studyParam },
+              matchId: studyParam,
+              isCloudMatch: false,
+              initialClip: null,
+              initialMode: 'round',
+              initialRound,
+              initialTimeSec,
+            });
+          } else {
+            setBootError('Could not find that 3D replay.');
+          }
+        });
+      return () => {
+        active = false;
+      };
     }
     if (!maps.length) return undefined;
     if (mapParam && !studyParam) {
@@ -867,12 +912,18 @@ function CoachWorkspace({ token, userId }) {
     { mode = 'study', round = null, t = null, clip = null, lens = null, label = '' } = {},
   ) {
     const params = new URLSearchParams();
+    if (gameId !== 'valorant') params.set('game', gameId);
     params.set('study', publicMatchId(matchId));
-    if (mode === 'study' || mode === 'round' || mode === 'lab') params.set('mode', mode);
+    const effectiveMode = isSourceGame ? 'round' : mode;
+    if (effectiveMode === 'study' || effectiveMode === 'round' || effectiveMode === 'lab') {
+      params.set('mode', effectiveMode);
+    }
     if (round != null && Number.isFinite(Number(round))) params.set('round', String(Math.max(0, Number(round))));
     if (t != null && Number.isFinite(Number(t))) params.set('t', String(Number(Number(t).toFixed(2))));
-    if (mode === 'study' && clip != null && Number.isFinite(Number(clip))) params.set('clip', String(Math.max(0, Number(clip))));
-    if (mode === 'study' && lens && lens !== 'watch') params.set('lens', String(lens));
+    if (effectiveMode === 'study' && clip != null && Number.isFinite(Number(clip))) {
+      params.set('clip', String(Math.max(0, Number(clip))));
+    }
+    if (effectiveMode === 'study' && lens && lens !== 'watch') params.set('lens', String(lens));
     const url = `${window.location.origin}/tape?${params.toString()}`;
     const copied = await copyShareUrl(url);
     setActiveShare({ matchId, label: label || matchId, url });
@@ -884,7 +935,10 @@ function CoachWorkspace({ token, userId }) {
     setBootError('');
     try {
       const label = `${formatMapTitle(match.map_id)}${match.agent ? ` (${match.agent})` : ''}`;
-      const { copied } = await buildAndCopyShareLink(match.match_id, { mode: 'study', label });
+      const { copied } = await buildAndCopyShareLink(match.match_id, {
+        mode: isSourceGame ? 'round' : 'study',
+        label,
+      });
       setNotice(copied ? `Direct link copied for ${label} — anyone can open it in 3D.` : `Direct link ready for ${label}.`);
     } catch (err) {
       setBootError(err.message || 'Could not copy replay link');
@@ -938,20 +992,25 @@ function CoachWorkspace({ token, userId }) {
   function enter3D({
     mapMeta,
     matchId = null,
+    isCloudMatch = true,
     initialClip = null,
     initialMode = 'round',
     initialThrowId = null,
     replaySha256 = null,
   }) {
-    warm3D(mapMeta, matchId, replaySha256);
+    if (isCloudMatch) {
+      warm3D(mapMeta, matchId, replaySha256);
+    } else {
+      loadViewerChunk().catch(() => {});
+    }
     dismissedStudyRef.current = null;
     pushedStudyRef.current = true;
-    setViewerTarget({ mapMeta, matchId, initialClip, initialMode, initialThrowId });
+    setViewerTarget({ mapMeta, matchId, isCloudMatch, initialClip, initialMode, initialThrowId });
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
         if (matchId) {
-          next.set('study', publicMatchId(matchId));
+          next.set('study', isCloudMatch ? publicMatchId(matchId) : matchId);
           next.delete('map');
         } else {
           next.set('map', mapMeta.map_id);
@@ -973,15 +1032,16 @@ function CoachWorkspace({ token, userId }) {
   function openMatchIn3D(match, mode = 'study') {
     const mapKey = (match.map_id || '').toLowerCase();
     const mapMeta = maps.find((m) => m.map_id === mapKey);
-    if (!mapMeta) {
+    if (!mapMeta && !isSourceGame) {
       setBootError(`3D map package for "${formatMapTitle(match.map_id)}" is not installed yet.`);
       return;
     }
     enter3D({
-      mapMeta,
+      mapMeta: mapMeta || { map_id: mapKey || 'source', display_name: match.map_id || 'Source Map' },
       matchId: match.has_replay ? match.match_id : null,
+      isCloudMatch: true,
       initialClip: null,
-      initialMode: mode,
+      initialMode: isSourceGame ? 'round' : mode,
       replaySha256: match.replay_sha256 || null,
     });
   }
@@ -1093,12 +1153,14 @@ function CoachWorkspace({ token, userId }) {
             initialLens={viewerTarget.initialLens || null}
             initialThrowId={viewerTarget.initialThrowId || null}
             gameId={gameId}
+            isCloudMatch={viewerTarget.isCloudMatch !== false}
             localNodeUrl={localNodeUrl}
             onSelectRecording={(row) => {
               if (!row?.id) return;
               setViewerTarget({
                 mapMeta: { map_id: row.map || row.id, display_name: row.map || row.id },
                 matchId: row.id,
+                isCloudMatch: false,
                 initialClip: null,
                 initialMode: 'round',
                 initialRound: row.round ?? 0,
@@ -1130,10 +1192,10 @@ function CoachWorkspace({ token, userId }) {
               );
             }}
             onShareClip={
-              viewerTarget.matchId && !isSourceGame
+              viewerTarget.matchId && (!isSourceGame || viewerTarget.isCloudMatch !== false)
                 ? async ({ round, t, mode, clip, lens }) =>
                     buildAndCopyShareLink(viewerTarget.matchId, {
-                      mode: mode || 'study',
+                      mode: isSourceGame ? 'round' : mode || 'study',
                       round,
                       t,
                       clip,
@@ -1174,7 +1236,14 @@ function CoachWorkspace({ token, userId }) {
   }
 
   const tabsConfig = isSourceGame
-    ? [{ id: 'matches', label: `${gameId.toUpperCase()} Local Node`, count: sourceRounds.length, icon: Play }]
+    ? [
+        {
+          id: 'matches',
+          label: `${gameId === 'csgo' ? 'CS:GO' : 'CS2'} Replays`,
+          count: matches.length + sourceRounds.length,
+          icon: Play,
+        },
+      ]
     : isOwnerView
       ? [
           { id: 'matches', label: 'Matches', count: matches.length, icon: Play },
@@ -1230,7 +1299,9 @@ function CoachWorkspace({ token, userId }) {
               <span>
                 {linkedAccounts.length
                   ? `${linkedAccounts[0].handle}${linkedAccounts.length > 1 ? ` +${linkedAccounts.length - 1}` : ''}`
-                  : 'Set Riot ID'}
+                  : isSourceGame
+                    ? 'Set Steam ID'
+                    : 'Set Riot ID'}
               </span>
               <Edit3 size={11} />
             </button>
@@ -1299,7 +1370,7 @@ function CoachWorkspace({ token, userId }) {
                 <Share2 size={13} />
                 Copy Profile Link
               </button>
-              <Link to="/tape" className="coach-btn coach-btn-sm">
+              <Link to={gameId !== 'valorant' ? `/tape?game=${encodeURIComponent(gameId)}` : '/tape'} className="coach-btn coach-btn-sm">
                 All Players
               </Link>
             </div>
@@ -1313,9 +1384,12 @@ function CoachWorkspace({ token, userId }) {
               {publicPeople.map((person) => {
                 const target = person.display_name || person.handle;
                 const PersonLink = person.username || person.handle ? Link : 'span';
+                const gameQs = gameId !== 'valorant' ? `game=${encodeURIComponent(gameId)}` : '';
                 const href = person.username
-                  ? `/tape/@${encodeURIComponent(person.username)}`
-                  : person.handle ? `/tape?player=${encodeURIComponent(person.handle)}` : undefined;
+                  ? `/tape/@${encodeURIComponent(person.username)}${gameQs ? `?${gameQs}` : ''}`
+                  : person.handle
+                    ? `/tape?player=${encodeURIComponent(person.handle)}${gameQs ? `&${gameQs}` : ''}`
+                    : undefined;
                 const acctCount = Array.isArray(person.accounts) ? person.accounts.length : 0;
                 return (
                   <PersonLink
@@ -1403,7 +1477,15 @@ function CoachWorkspace({ token, userId }) {
                 aria-label="Player handle"
                 value={handleDraft}
                 onChange={(e) => setHandleDraft(e.target.value)}
-                placeholder={linkedAccounts.length ? 'Add alt Riot ID (e.g. smurf#NA1)' : 'Riot ID (e.g. bubbal#ooloo)'}
+                placeholder={
+                  isSourceGame
+                    ? linkedAccounts.length
+                      ? 'Add alt Steam name'
+                      : 'Steam display name'
+                    : linkedAccounts.length
+                      ? 'Add alt Riot ID (e.g. smurf#NA1)'
+                      : 'Riot ID (e.g. bubbal#ooloo)'
+                }
                 maxLength={80}
                 autoFocus={editingHandle}
               />
@@ -1512,135 +1594,327 @@ function CoachWorkspace({ token, userId }) {
 
         {tab === 'matches' && isSourceGame && (
           <div className="coach-grid">
-            <section className="coach-card">
-              <div className="coach-section-head">
-                <h2>
-                  <Play size={18} />
-                  {gameId === 'csgo' ? 'CS:GO' : 'CS2'} Local / Tailnet Replays
-                </h2>
-                {localNodeUrl && (
-                  <span className="coach-pill is-good">
-                    Connected · {sourceRounds.length} {sourceRounds.length === 1 ? 'round' : 'rounds'}
-                  </span>
-                )}
-              </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <section className="coach-card">
+                <div className="coach-section-head">
+                  <h2>
+                    <Play size={18} />
+                    {gameId === 'csgo' ? 'CS:GO' : 'CS2'} Cloud Replays
+                  </h2>
+                  {isOwnerView && matches.some((m) => m.has_replay && m.analysis_status !== 'ready') && (
+                    <button
+                      type="button"
+                      className="coach-btn coach-btn-sm coach-btn-accent"
+                      disabled={analyzingAll}
+                      onClick={handleAnalyzeQueued}
+                    >
+                      <Sparkles size={14} />
+                      {analyzingAll ? 'Analyzing…' : 'Analyze All'}
+                    </button>
+                  )}
+                </div>
 
-              <form
-                className="coach-node-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  connectLocalNode(localNodeDraft);
-                }}
-              >
-                <input
-                  type="text"
-                  aria-label="Local or Tailnet Tape node URL"
-                  value={localNodeDraft}
-                  onChange={(e) => setLocalNodeDraft(e.target.value)}
-                  placeholder="http://127.0.0.1:8765 or http://gaming-pc:8765"
-                />
-                <button type="submit" className="coach-btn coach-btn-sm coach-btn-accent" disabled={localNodeLoading}>
-                  {localNodeLoading ? 'Connecting…' : localNodeUrl ? 'Refresh' : 'Connect Node'}
-                </button>
-                {localNodeUrl && (
-                  <button
-                    type="button"
-                    className="coach-btn coach-btn-sm"
-                    onClick={() => {
-                      saveLocalNodeUrl('');
-                      setLocalNodeUrl('');
-                      setLocalHealth(null);
-                      setLocalRounds([]);
-                      setLocalNodeError('');
+                {bootLoading && !matches.length ? (
+                  <div className="coach-skeleton-list">
+                    <div className="coach-skeleton-line" />
+                    <div className="coach-skeleton-line" />
+                  </div>
+                ) : matches.length > 0 ? (
+                  <ul className="coach-list">
+                    {matches.map((m) => {
+                      const s = m.study_summary_json || {};
+                      const isReady = m.analysis_status === 'ready';
+                      const mapMeta = maps.find((item) => item.map_id === (m.map_id || '').toLowerCase());
+                      const gameQs = `?game=${encodeURIComponent(gameId)}`;
+                      return (
+                        <li key={m.match_id} className="coach-match-card">
+                          <div className="coach-map-thumb">
+                            <Compass size={24} color="#c4b59d" />
+                          </div>
+                          <div className="coach-match-main">
+                            <div className="coach-match-head">
+                              <span className="coach-match-title">{formatMapTitle(m.map_id)}</span>
+                              <span className="coach-map-pill">{gameId === 'csgo' ? 'CS:GO' : 'CS2'}</span>
+                              {!isOwnerView && !playerParam && (m.player_username || m.player_handle) && (
+                                <Link
+                                  to={
+                                    m.player_username
+                                      ? `/tape/@${encodeURIComponent(m.player_username)}${gameQs}`
+                                      : `/tape?player=${encodeURIComponent(m.player_handle)}&game=${encodeURIComponent(gameId)}`
+                                  }
+                                  className="coach-muted"
+                                  style={{ textDecoration: 'underline' }}
+                                >
+                                  {m.player_name || m.player_handle}
+                                </Link>
+                              )}
+                              {m.played_at && <span className="coach-muted">{formatShortDate(m.played_at)}</span>}
+                              {isReady && (s.fights_count > 0 || (m.notes_count || 0) > 0) && (
+                                <span className="coach-match-submeta">
+                                  {[
+                                    s.fights_count > 0 ? `${s.fights_count} fights` : '',
+                                    (m.notes_count || 0) > 0
+                                      ? `${m.notes_count} ${m.notes_count === 1 ? 'note' : 'notes'}`
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </span>
+                              )}
+                            </div>
+
+                            {isReady ? (
+                              <div className="coach-stat-pills">
+                                <span className="coach-stat-pill">
+                                  {s.kills ?? 0} / {s.deaths ?? 0} K/D
+                                </span>
+                                <span className={`coach-stat-pill${(s.headshot_pct || 0) >= 35 ? ' is-good' : ''}`}>
+                                  {s.headshot_pct ?? 0}% HS
+                                </span>
+                                {s.total_rounds > 0 && (
+                                  <span className="coach-stat-pill">
+                                    {s.total_rounds} {s.total_rounds === 1 ? 'round' : 'rounds'}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="coach-meta">
+                                Playable in 3D · {m.analysis_status === 'queued' ? 'click Analyze All for K/D & fight summary.' : `Status: ${m.analysis_status}`}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="coach-match-actions">
+                            {m.has_replay && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="coach-btn coach-btn-sm coach-btn-accent"
+                                  title="Open full 3D GOTV replay with smokes, grenades, notes & shareable link"
+                                  onMouseEnter={() => warm3D(mapMeta || null, m.match_id, m.replay_sha256)}
+                                  onClick={() => openMatchIn3D(m, 'round')}
+                                >
+                                  <Play size={14} />
+                                  Full Replay
+                                </button>
+                                <button
+                                  type="button"
+                                  className="coach-btn coach-btn-sm coach-btn-icon"
+                                  aria-label="Share replay"
+                                  title="Copy direct 3D replay link"
+                                  disabled={sharingMatchId === m.match_id}
+                                  onClick={() => handleShareMatch(m)}
+                                >
+                                  <Share2 size={14} />
+                                </button>
+                                {isOwnerView && (
+                                  <button
+                                    type="button"
+                                    className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
+                                    aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
+                                    aria-pressed={Boolean(m.replay_pinned)}
+                                    title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
+                                    onClick={() => handleTogglePin(m)}
+                                  >
+                                    {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="coach-muted">
+                    {isOwnerView
+                      ? `No cloud ${gameId === 'csgo' ? 'CS:GO' : 'CS2'} replays uploaded yet. Drop a parsed .json or .json.gz round on the right to share it publicly in 3D — no local server needed for viewers.`
+                      : `No public cloud ${gameId === 'csgo' ? 'CS:GO' : 'CS2'} replays here yet.`}
+                  </p>
+                )}
+              </section>
+
+              {(localNodeUrl || sourceRounds.length > 0 || sourceMaps.length > 0) && (
+                <section className="coach-card">
+                  <div className="coach-section-head">
+                    <h2>
+                      <Compass size={18} />
+                      Local / Tailnet Node Rounds
+                    </h2>
+                    {localNodeUrl && (
+                      <span className="coach-pill is-good">
+                        Connected · {sourceRounds.length} {sourceRounds.length === 1 ? 'round' : 'rounds'}
+                      </span>
+                    )}
+                  </div>
+
+                  {sourceMaps.length > 0 && (
+                    <div className="coach-node-maps">
+                      <span className="coach-muted">Local 3D maps:</span>
+                      {sourceMaps.map((mapName) => (
+                        <button
+                          key={mapName}
+                          type="button"
+                          className="coach-btn coach-btn-sm"
+                          onClick={() => {
+                            enter3D({
+                              mapMeta: { map_id: mapName, display_name: mapName },
+                              matchId: null,
+                              isCloudMatch: false,
+                              initialMode: 'round',
+                            });
+                          }}
+                        >
+                          <Compass size={13} />
+                          {mapName}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {sourceRounds.length > 0 ? (
+                    <ul className="coach-list">
+                      {sourceRounds.map((r) => {
+                        const score = Array.isArray(r.scoreBefore) ? r.scoreBefore.join(' : ') : '';
+                        return (
+                          <li key={r.id} className="coach-match-card">
+                            <div className="coach-match-main">
+                              <div className="coach-match-head">
+                                <span className="coach-match-title">{r.map || 'Source Map'}</span>
+                                <span className="coach-map-pill">Round {Number(r.round || 0) + 1}</span>
+                                {score && <span className="coach-muted">Score {score}</span>}
+                                {typeof r.kills === 'number' && <span className="coach-muted">{r.kills} kills</span>}
+                              </div>
+                              {r.title && <div className="coach-muted" style={{ marginTop: 4 }}>{r.title}</div>}
+                            </div>
+                            <div className="coach-row-actions">
+                              <button
+                                type="button"
+                                className="coach-btn coach-btn-sm coach-btn-accent"
+                                onClick={() => {
+                                  enter3D({
+                                    mapMeta: { map_id: r.map || r.id, display_name: r.map || r.id },
+                                    matchId: r.id,
+                                    isCloudMatch: false,
+                                    initialMode: 'round',
+                                  });
+                                }}
+                              >
+                                <Play size={13} />
+                                Full Replay
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="coach-muted">
+                      No local {gameId.toUpperCase()} rounds found in <code>viewer-rounds</code> on {localNodeUrl}. Local BSP geometry still layers automatically onto any cloud replay you open.
+                    </p>
+                  )}
+                </section>
+              )}
+            </div>
+
+            <div className="coach-sidebar-stack">
+              {isOwnerView ? (
+                <section className="coach-card">
+                  <h2>
+                    <Upload size={17} />
+                    Upload {gameId === 'csgo' ? 'CS:GO' : 'CS2'} Replays
+                  </h2>
+                  <p id="coach-source-upload-visibility" className="coach-muted" style={{ marginTop: 0 }}>
+                    Uploads are public and shareable via direct link or your profile. Plain <code>viewer-rounds/*.json</code> files are gzipped automatically in-browser.
+                  </p>
+                  <label
+                    className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDraggingFiles(true);
+                    }}
+                    onDragLeave={() => setDraggingFiles(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDraggingFiles(false);
+                      const dropped = Array.from(e.dataTransfer?.files || []);
+                      processUploadedFiles(dropped);
                     }}
                   >
-                    Disconnect
+                    <Upload size={22} />
+                    <span>{uploading ? 'Uploading & analyzing…' : 'Drop or pick .json / .json.gz replays'}</span>
+                    <input
+                      type="file"
+                      aria-describedby="coach-source-upload-visibility"
+                      className="coach-sr-input"
+                      multiple
+                      accept=".json,.gz,.json.gz"
+                      disabled={uploading}
+                      onChange={handleFileUpload}
+                    />
+                  </label>
+                </section>
+              ) : (
+                <section className="coach-card">
+                  <h2>
+                    <BookOpen size={17} />
+                    Open Book Film Room
+                  </h2>
+                  <p className="coach-muted" style={{ marginTop: 0 }}>
+                    Every cloud {gameId === 'csgo' ? 'CS:GO' : 'CS2'} replay opens directly in 3D with tactical silhouettes, smokes, and collaborative notes — no local setup required.
+                  </p>
+                  <Link to={signInHref} className="coach-btn coach-btn-accent" style={{ width: '100%', justifyContent: 'center' }}>
+                    Sign in to Upload &amp; Pin Notes
+                  </Link>
+                </section>
+              )}
+
+              <aside className="coach-card">
+                <h3>Local / Tailnet BSP Node (Optional)</h3>
+                <p className="coach-muted" style={{ marginTop: 0 }}>
+                  Connect your PC&apos;s Tape node to stream full baked BSP maps, rigged models, and local <code>viewer-rounds</code> straight into Tape — zero copyrighted map assets on the public VPS.
+                </p>
+                <form
+                  className="coach-node-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    connectLocalNode(localNodeDraft);
+                  }}
+                >
+                  <input
+                    type="text"
+                    aria-label="Local or Tailnet Tape node URL"
+                    value={localNodeDraft}
+                    onChange={(e) => setLocalNodeDraft(e.target.value)}
+                    placeholder="http://127.0.0.1:8765 or http://gaming-pc:8765"
+                  />
+                  <button type="submit" className="coach-btn coach-btn-sm coach-btn-accent" disabled={localNodeLoading}>
+                    {localNodeLoading ? 'Connecting…' : localNodeUrl ? 'Refresh' : 'Connect Node'}
                   </button>
-                )}
-              </form>
-
-              {localNodeError && <div className="coach-alert coach-alert-error">{localNodeError}</div>}
-
-              {sourceMaps.length > 0 && (
-                <div className="coach-node-maps">
-                  <span className="coach-muted">Local 3D maps:</span>
-                  {sourceMaps.map((mapName) => (
+                  {localNodeUrl && (
                     <button
-                      key={mapName}
                       type="button"
                       className="coach-btn coach-btn-sm"
                       onClick={() => {
-                        enter3D({
-                          mapMeta: { map_id: mapName, display_name: mapName },
-                          matchId: null,
-                          initialMode: 'round',
-                        });
+                        saveLocalNodeUrl('');
+                        setLocalNodeUrl('');
+                        setLocalHealth(null);
+                        setLocalRounds([]);
+                        setLocalNodeError('');
                       }}
                     >
-                      <Compass size={13} />
-                      {mapName}
+                      Disconnect
                     </button>
-                  ))}
-                </div>
-              )}
-
-              {sourceRounds.length > 0 ? (
-                <ul className="coach-list">
-                  {sourceRounds.map((r) => {
-                    const score = Array.isArray(r.scoreBefore) ? r.scoreBefore.join(' : ') : '';
-                    return (
-                      <li key={r.id} className="coach-match-card">
-                        <div className="coach-match-main">
-                          <div className="coach-match-head">
-                            <span className="coach-match-title">{r.map || 'Source Map'}</span>
-                            <span className="coach-map-pill">Round {Number(r.round || 0) + 1}</span>
-                            {score && <span className="coach-muted">Score {score}</span>}
-                            {typeof r.kills === 'number' && <span className="coach-muted">{r.kills} kills</span>}
-                          </div>
-                          {r.title && <div className="coach-muted" style={{ marginTop: 4 }}>{r.title}</div>}
-                        </div>
-                        <div className="coach-row-actions">
-                          <button
-                            type="button"
-                            className="coach-btn coach-btn-sm coach-btn-accent"
-                            onClick={() => {
-                              enter3D({
-                                mapMeta: { map_id: r.map || r.id, display_name: r.map || r.id },
-                                matchId: r.id,
-                                initialMode: 'round',
-                              });
-                            }}
-                          >
-                            <Play size={13} />
-                            Full Replay
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="coach-muted">
-                  {localNodeUrl
-                    ? `No ${gameId.toUpperCase()} rounds found in viewer-rounds on ${localNodeUrl}.`
-                    : 'Heavy CS:GO and CS2 BSP maps, rigged GLB skeletons, and radars stream straight from your PC or Tailnet node — zero copyrighted assets on the public VPS.'}
-                </p>
-              )}
-            </section>
-
-            <aside className="coach-card">
-              <h3>Run Your Local / Tailnet Node</h3>
-              <p className="coach-muted">
-                Start the zero-dependency Tape node on the PC that holds your local exported BSP maps, rigged models, and
-                <code>viewer-rounds</code>:
-              </p>
-              <pre className="coach-cli-code">{`# Local machine only:\npython projects/coach-client/tape_local.py\n\n# Serve across Tailnet:\npython projects/coach-client/tape_local.py --host 0.0.0.0 --port 8765`}</pre>
-              <p className="coach-muted" style={{ marginTop: 10 }}>
-                Defaults to <code>%LOCALAPPDATA%\kayo-lab\data</code> (or pass <code>--data-dir</code>). Once running, click{' '}
-                <strong>Connect Node</strong> to stream baked lightmaps, 3D skyboxes, rigged players, and multi-level radars
-                directly into Tape.
-              </p>
-            </aside>
+                  )}
+                </form>
+                {localNodeError && <div className="coach-alert coach-alert-error">{localNodeError}</div>}
+                <details className="coach-details" style={{ marginTop: 10 }}>
+                  <summary>How to start tape_local.py</summary>
+                  <pre className="coach-cli-code">{`# Local machine only:\npython projects/coach-client/tape_local.py\n\n# Serve across Tailnet:\npython projects/coach-client/tape_local.py --host 0.0.0.0 --port 8765`}</pre>
+                </details>
+              </aside>
+            </div>
           </div>
         )}
 
@@ -2408,7 +2682,8 @@ function SharedCoachView() {
     getSharedCoachMatch(shareToken || '')
       .then((data) => {
         if (!active) return;
-        if (!data?.match || !data?.map) {
+        const isSourceShared = data?.game_id === 'cs2' || data?.game_id === 'csgo';
+        if (!data?.match || (!data?.map && !isSourceShared)) {
           setError('The 3D map for this replay is unavailable.');
         } else {
           setPayload(data);
@@ -2460,21 +2735,28 @@ function SharedCoachView() {
     );
   }
 
+  const isSourceShared = payload.game_id === 'cs2' || payload.game_id === 'csgo';
+  const resolvedMap = payload.map || {
+    map_id: payload.match.map_id || 'source',
+    display_name: payload.match.map_id || 'Source Map',
+  };
+
   return (
     <div className="coach-shell">
       <Suspense fallback={<div className="coach-viewer-loading">Opening shared 3D engine…</div>}>
         <CoachViewer3D
           shareToken={shareToken}
           sharedMatch={payload.match}
-          maps={[payload.map]}
+          maps={payload.map ? [payload.map] : []}
           matches={[payload.match]}
-          mapMeta={payload.map}
+          mapMeta={resolvedMap}
           matchId={payload.match.match_id}
-          initialMode={modeParam === 'round' ? 'round' : 'study'}
+          initialMode={isSourceShared ? 'round' : modeParam === 'round' ? 'round' : 'study'}
           initialRound={roundParam != null && roundParam !== '' ? Number(roundParam) : 0}
           initialTimeSec={timeParam != null && timeParam !== '' ? Number(timeParam) : null}
           gameId={payload.game_id || 'valorant'}
-          onBack={() => navigate('/tape')}
+          isCloudMatch
+          onBack={() => navigate(isSourceShared ? `/tape?game=${encodeURIComponent(payload.game_id)}` : '/tape')}
         />
       </Suspense>
     </div>

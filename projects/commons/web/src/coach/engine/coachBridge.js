@@ -74,6 +74,7 @@ const bridgeState = {
   gameId: 'valorant',
   localNodeUrl: '',
   mapsByKey: new Map(),
+  cloudMatchIds: new Set(),
   replayShaByMatch: new Map(),
   replayCache: new Map(),
   matchCache: new Map(),
@@ -143,7 +144,12 @@ export function configureCoachBridge({
     bridgeState.mapsByKey.set(String(mapMeta.map_id).toLowerCase(), mapMeta);
     if (mapMeta.display_name) bridgeState.mapsByKey.set(String(mapMeta.display_name).toLowerCase(), mapMeta);
   }
+  bridgeState.cloudMatchIds.clear();
+  if (sharedMatch?.match_id) bridgeState.cloudMatchIds.add(String(sharedMatch.match_id));
+  if (sharedMatch?.public_id) bridgeState.cloudMatchIds.add(String(sharedMatch.public_id));
   for (const match of matches || []) {
+    if (match?.match_id) bridgeState.cloudMatchIds.add(String(match.match_id));
+    if (match?.public_id) bridgeState.cloudMatchIds.add(String(match.public_id));
     if (match?.match_id && match?.replay_sha256) {
       bridgeState.replayShaByMatch.set(match.match_id, match.replay_sha256);
     }
@@ -159,6 +165,7 @@ export function clearCoachBridgeCache(matchId = null) {
   }
   bridgeState.replayCache.clear();
   bridgeState.matchCache.clear();
+  bridgeState.cloudMatchIds.clear();
   bridgeState.replayShaByMatch.clear();
   for (const fn of bridgeState.cacheClearers) fn(null);
 }
@@ -216,6 +223,25 @@ function safeMapAssetUrl(meta, suffix) {
     return null;
   }
   return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}`;
+}
+
+function safeMapGlbUrl(meta) {
+  const root = String(meta?.asset_root || '');
+  const isAuthedRoot = root.startsWith('/coach/assets/v/');
+  const isPublicRoot = root.startsWith('/coach/public/assets/v/');
+  const isSharedRoot = SHARED_ASSET_ROOT_RE.test(root);
+  if ((!isAuthedRoot && !isPublicRoot && !isSharedRoot) || root.includes('..')) {
+    return null;
+  }
+  const rawFile =
+    (typeof meta?.files?.scene_glb === 'string' && meta.files.scene_glb) ||
+    (meta?.display_name ? `${meta.display_name}.glb` : '') ||
+    (meta?.map_id ? `${meta.map_id}.glb` : '');
+  const cleanFile = String(rawFile).trim();
+  if (!cleanFile || cleanFile.includes('/') || cleanFile.includes('\\') || cleanFile.includes('..')) {
+    return null;
+  }
+  return `${getUrl()}${root}/${encodeURIComponent(cleanFile)}`;
 }
 
 function assetNeedsAuth(meta) {
@@ -372,16 +398,21 @@ export function prefetchCoach3DSession({ token = '', gameId = 'valorant', maps =
     gameId,
     maps,
     mapMeta,
-    matches: matchId && replaySha256 ? [{ match_id: matchId, replay_sha256: replaySha256 }] : [],
+    matches: matchId ? [{ match_id: matchId, replay_sha256: replaySha256 || undefined }] : [],
   });
   if (matchId) {
     getReplayAndMatch(matchId).catch(() => {});
   }
   if (mapMeta) {
     const assetToken = assetNeedsAuth(mapMeta) ? token : '';
-    for (const suffix of ['json', 'scene.json.gz', 'scene0.bin.gz']) {
-      const url = safeMapAssetUrl(mapMeta, suffix);
-      if (url) fetchMapAssetCached(url, assetToken, undefined, mapAssetCacheKey(mapMeta, url, suffix)).catch(() => {});
+    if (gameId === 'cs2' || gameId === 'csgo') {
+      const glbUrl = safeMapGlbUrl(mapMeta);
+      if (glbUrl) fetchMapAssetCached(glbUrl, assetToken, undefined, mapAssetCacheKey(mapMeta, glbUrl, 'glb')).catch(() => {});
+    } else {
+      for (const suffix of ['json', 'scene.json.gz', 'scene0.bin.gz']) {
+        const url = safeMapAssetUrl(mapMeta, suffix);
+        if (url) fetchMapAssetCached(url, assetToken, undefined, mapAssetCacheKey(mapMeta, url, suffix)).catch(() => {});
+      }
     }
   }
 }
@@ -1950,6 +1981,96 @@ async function handleFlashLabSaved(method, urlObj, body) {
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
+function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
+  const mapName = String(doc?.map || doc?.map_id || rec?.map_id || '').trim();
+  const bundledRounds = Array.isArray(doc?.rounds)
+    ? doc.rounds.filter((r) => r && typeof r === 'object' && r.tracks && typeof r.tracks === 'object')
+    : [];
+  if (bundledRounds.length > 0) {
+    const idx = Math.max(0, Math.min(bundledRounds.length - 1, Number(roundIdx ?? 0) || 0));
+    const chosen = bundledRounds[idx];
+    const roundNum = Number.isInteger(chosen.round) ? chosen.round : Number.isInteger(chosen.n) ? chosen.n : idx;
+    const roundsMeta = bundledRounds.map((r, i) => ({
+      n: Number.isInteger(r.round) ? r.round : Number.isInteger(r.n) ? r.n : i,
+      id: `${baseId}::r${i}`,
+    }));
+    return {
+      ...chosen,
+      id: idx === 0 ? baseId : `${baseId}::r${idx}`,
+      game: chosen.game || doc.game || bridgeState.gameId,
+      map: chosen.map || mapName,
+      round: roundNum,
+      players: chosen.players || doc.players || {},
+      tracks: chosen.tracks || {},
+      kills: chosen.kills || [],
+      shots: chosen.shots || [],
+      grenades: chosen.grenades || [],
+      bomb: chosen.bomb || [],
+      rounds: roundsMeta,
+    };
+  }
+  const roundNum = Number.isInteger(doc?.round) ? doc.round : 0;
+  return {
+    ...doc,
+    id: baseId,
+    game: doc?.game || bridgeState.gameId,
+    map: mapName,
+    round: roundNum,
+    players: doc?.players || {},
+    tracks: doc?.tracks || {},
+    kills: doc?.kills || [],
+    shots: doc?.shots || [],
+    grenades: doc?.grenades || [],
+    bomb: doc?.bomb || [],
+    rounds: Array.isArray(doc?.rounds) && doc.rounds.length ? doc.rounds : [{ n: roundNum }],
+  };
+}
+
+async function handleSourceViewerRound(rawId, path, init) {
+  const decoded = decodeURIComponent(rawId);
+  const splitMatch = decoded.match(/^(.+)::r(\d+)$/);
+  const baseId = splitMatch ? splitMatch[1] : decoded;
+  const roundIdx = splitMatch ? Number(splitMatch[2]) : null;
+  const origin = bridgeState.localNodeUrl;
+  const preferCloud =
+    Boolean(bridgeState.shareToken) ||
+    bridgeState.cloudMatchIds.has(baseId) ||
+    baseId.includes('~') ||
+    !origin;
+
+  const tryCloud = async () => {
+    const { doc, rec } = await getReplayAndMatch(baseId);
+    if (!doc || typeof doc !== 'object') return null;
+    return jsonResponse(formatCloudSourceRound(baseId, doc, rec, roundIdx));
+  };
+
+  if (preferCloud) {
+    try {
+      const res = await tryCloud();
+      if (res) return res;
+    } catch (err) {
+      if (origin && !splitMatch && LOCAL_SOURCE_ROUTE_RE.test(path)) {
+        return fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      }
+      return jsonResponse({ error: err?.message || 'Cloud replay unavailable.' }, 404);
+    }
+  }
+
+  if (origin && LOCAL_SOURCE_ROUTE_RE.test(path)) {
+    const localRes = await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+    if (localRes.ok) return localRes;
+    try {
+      const cloudRes = await tryCloud();
+      if (cloudRes) return cloudRes;
+    } catch {
+      // Return original local error response when cloud lookup also misses.
+    }
+    return localRes;
+  }
+
+  return jsonResponse({ error: 'Round not found.' }, 404);
+}
+
 /**
  * Drop-in fetch replacement for ported engine modules: intercepts `/api/...` routes
  * and serves them from Cozy Commons' authenticated `/coach/...` backend, private map store,
@@ -1966,14 +2087,41 @@ export async function coachFetch(input, init = {}) {
   const method = String(init?.method || 'GET').toUpperCase();
   const token = bridgeState.getToken();
 
-  // 0. Hybrid Local / Tailnet Node routes for CS:GO & CS2 rounds, BSP maps, rigged GLBs, and radars
+  // 0a. Source (CS2 / CS:GO) single or multi-round replay: cloud-first with Local/Tailnet fallback
+  const sourceRoundMatch = method === 'GET' ? path.match(/^\/api\/viewer-rounds\/([^/]+)$/) : null;
+  if (sourceRoundMatch) {
+    return handleSourceViewerRound(sourceRoundMatch[1], path, init);
+  }
+
+  // 0b. Source (CS2 / CS:GO) 3D map geometry: cloud map package first, then Local/Tailnet node, else clean 404 (grid fallback)
+  const sourceMapMatch = method === 'GET' ? path.match(/^\/api\/(?:cs2-maps|csgo-maps)\/([^/]+)$/) : null;
+  if (sourceMapMatch) {
+    const meta = resolveMapMeta(sourceMapMatch[1]);
+    if (meta) {
+      const glbUrl = safeMapGlbUrl(meta);
+      if (glbUrl) {
+        const assetToken = assetNeedsAuth(meta) && !bridgeState.shareToken ? token : '';
+        return fetchMapAssetCached(glbUrl, assetToken, init?.signal, mapAssetCacheKey(meta, glbUrl, 'glb'));
+      }
+    }
+    const origin = bridgeState.localNodeUrl;
+    if (origin && LOCAL_SOURCE_ROUTE_RE.test(path)) {
+      return fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+    }
+    return jsonResponse({ error: 'Map geometry not installed locally; using 3D grid.' }, 404);
+  }
+
+  // 0c. Hybrid Local / Tailnet Node routes for CS:GO & CS2 listings, rigged GLBs, places, and radars
   if (method === 'GET' && LOCAL_SOURCE_ROUTE_RE.test(path)) {
     const origin = bridgeState.localNodeUrl;
     if (!origin) {
-      return jsonResponse(
-        { error: 'Connect a Local / Tailnet Tape node to load CS:GO / CS2 rounds and 3D assets.' },
-        503,
-      );
+      if (path === '/api/viewer-rounds' || path === '/api/health') {
+        return jsonResponse(
+          { error: 'Connect a Local / Tailnet Tape node to list local CS:GO / CS2 rounds.' },
+          503,
+        );
+      }
+      return jsonResponse({ error: 'Optional local Source asset not available.' }, 404);
     }
     const target = `${origin}${path}`;
     return fetch(target, { method: 'GET', mode: 'cors', signal: init?.signal });

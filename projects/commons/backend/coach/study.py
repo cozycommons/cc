@@ -325,6 +325,211 @@ def _grade_flash(
     }
 
 
+def _is_source_replay(doc: dict[str, Any]) -> bool:
+    game = str(doc.get("game") or "").strip().lower()
+    if game in ("cs2", "csgo"):
+        return True
+    has_kills = isinstance(doc.get("kills"), list)
+    has_damage = isinstance(doc.get("damage"), list) and len(doc.get("damage") or []) > 0
+    return has_kills and not has_damage
+
+
+def _source_track_sample_at(samples: list[list[Any]], t_sec: float, *, max_stale_s: float = 1.5) -> list[Any] | None:
+    if not samples:
+        return None
+    best: list[Any] | None = None
+    best_dt = float("inf")
+    for row in samples:
+        if not isinstance(row, list) or len(row) < 4:
+            continue
+        try:
+            rt = float(row[0])
+        except (TypeError, ValueError):
+            continue
+        dt = abs(rt - t_sec)
+        if dt < best_dt:
+            best_dt = dt
+            best = row
+        elif rt > t_sec + max_stale_s:
+            break
+    if best is None or best_dt > max_stale_s:
+        return None
+    return best
+
+
+def _analyze_source_document(
+    doc: dict[str, Any],
+    *,
+    focus_handle: str = "",
+    focus_handles: list[str] | None = None,
+) -> dict[str, Any]:
+    """Extract match summary and fight clips from a CS2 / CS:GO Source-format replay JSON."""
+    players = doc.get("players") if isinstance(doc.get("players"), dict) else {}
+    tracks = doc.get("tracks") if isinstance(doc.get("tracks"), dict) else {}
+    rounds_raw = doc.get("rounds") if isinstance(doc.get("rounds"), list) else []
+    grenades = doc.get("grenades") if isinstance(doc.get("grenades"), list) else []
+
+    focus_puuid = _pick_focus_puuid(doc, focus_handle, focus_handles)
+    focus_info = (players.get(focus_puuid) or {}) if focus_puuid else {}
+    focus_team = str(focus_info.get("team") or "")
+
+    base_round_num = int(doc.get("round") or 0) if isinstance(doc.get("round"), int) else 0
+    raw_kills: list[tuple[int, dict[str, Any]]] = []
+    if isinstance(doc.get("kills"), list) and doc["kills"]:
+        for ev in doc["kills"]:
+            if isinstance(ev, dict):
+                rnum = int(ev.get("round")) if isinstance(ev.get("round"), int) else base_round_num
+                raw_kills.append((rnum, ev))
+    elif rounds_raw:
+        for idx, r in enumerate(rounds_raw):
+            if not isinstance(r, dict):
+                continue
+            rnum = int(r.get("round") if isinstance(r.get("round"), int) else r.get("n") if isinstance(r.get("n"), int) else idx)
+            for ev in (r.get("kills") or []):
+                if isinstance(ev, dict):
+                    raw_kills.append((rnum, ev))
+
+    kills_count = 0
+    deaths_count = 0
+    headshot_kills = 0
+    fights: list[dict[str, Any]] = []
+    round_end_s = float(doc.get("end") or 0.0)
+
+    for idx, (round_num, ev) in enumerate(raw_kills):
+        killer = str(ev.get("killer") or ev.get("attacker") or ev.get("puuid") or "")
+        victim = str(ev.get("victim") or "")
+        if focus_puuid and killer != focus_puuid and victim != focus_puuid:
+            continue
+
+        is_kill = bool(focus_puuid) and killer == focus_puuid and victim != focus_puuid
+        is_hs = bool(ev.get("headshot") or ev.get("hs"))
+        if is_kill:
+            kills_count += 1
+            if is_hs:
+                headshot_kills += 1
+        else:
+            deaths_count += 1
+
+        try:
+            t_sec = float(ev.get("t") or 0.0)
+        except (TypeError, ValueError):
+            t_sec = 0.0
+        t_ms = max(0, int(round(t_sec * 1000.0)))
+        round_end_ms = max(t_ms + CLIP_POST_MS, int(round(round_end_s * 1000.0))) if round_end_s > 0 else t_ms + CLIP_POST_MS
+
+        opp_id = victim if is_kill else killer
+        opp_info = players.get(opp_id) or {}
+        weapon = str(ev.get("weapon") or "")
+
+        dist_m = None
+        if focus_puuid and opp_id:
+            a = _source_track_sample_at(tracks.get(focus_puuid) or [], t_sec)
+            b = _source_track_sample_at(tracks.get(opp_id) or [], t_sec)
+            if a and b:
+                try:
+                    dist_m = round(math.dist((float(a[1]), float(a[2]), float(a[3])), (float(b[1]), float(b[2]), float(b[3]))), 1)
+                except (TypeError, ValueError):
+                    dist_m = None
+
+        traded = False
+        if not is_kill and focus_team and killer:
+            for other_r, other in raw_kills:
+                if other_r != round_num:
+                    continue
+                ok = str(other.get("killer") or other.get("attacker") or other.get("puuid") or "")
+                ov = str(other.get("victim") or "")
+                if ov != killer:
+                    continue
+                if str((players.get(ok) or {}).get("team") or "") != focus_team:
+                    continue
+                try:
+                    ot_ms = int(round(float(other.get("t") or 0.0) * 1000.0))
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= (ot_ms - t_ms) <= TRADE_WINDOW_MS:
+                    traded = True
+                    break
+
+        fell_off = (not is_kill) and (not killer or killer == victim)
+        if fell_off:
+            category = "fall"
+        elif is_kill:
+            category = "kill"
+        elif traded:
+            category = "trade"
+        else:
+            category = "death"
+
+        tags: list[str] = [category]
+        if is_kill and is_hs:
+            tags.append("headshot")
+        if not is_kill and not traded and not fell_off:
+            tags.append("untraded_death")
+
+        clip_start = max(0, t_ms - CLIP_PRE_MS)
+        clip_end = max(clip_start + 500, min(round_end_ms, t_ms + CLIP_POST_MS))
+
+        fights.append({
+            "fight_id": f"r{round_num + 1}-f{idx + 1}",
+            "round_num": round_num,
+            "t_ms": t_ms,
+            "category": category,
+            "metrics_json": {
+                "t_in_round_ms": t_ms,
+                "clip_start_ms": clip_start,
+                "clip_end_ms": clip_end,
+                "is_kill": is_kill,
+                "opponent_puuid": opp_id,
+                "opponent_name": str(opp_info.get("name") or opp_id[:8]),
+                "opponent_agent": str(opp_info.get("team") or ""),
+                "weapon": weapon,
+                "distance_m": dist_m,
+                "hit_part": "head" if is_hs else "body",
+                "damage": 0,
+                "wallbang": bool(ev.get("wallbang") or ev.get("penetrated")),
+                "first_shot_speed_ms": 0.0,
+                "moving_shots": 0,
+                "total_shots": 0,
+                "in_smoke": bool(ev.get("thruSmoke") or ev.get("through_smoke")),
+                "had_flash": bool(ev.get("assistedFlash") or ev.get("attackerBlind")),
+                "traded": traded,
+                "fell_off_map": fell_off,
+                "intel_clues": [],
+            },
+            "reel_tags": tags,
+        })
+
+    flashes_thrown = sum(
+        1
+        for g in grenades
+        if isinstance(g, dict)
+        and str(g.get("kind") or "").lower() == "flash"
+        and (not focus_puuid or str(g.get("thrower") or g.get("player") or "") == focus_puuid)
+    )
+    total_rounds = len(rounds_raw) if rounds_raw else 1
+
+    summary = {
+        "map_id": _normalize_map_id(doc.get("map_id") or doc.get("map")),
+        "total_rounds": total_rounds,
+        "focus_puuid": focus_puuid or "",
+        "focus_name": str(focus_info.get("name") or ""),
+        "focus_agent": focus_team,
+        "kills": kills_count,
+        "deaths": deaths_count,
+        "fights_count": len(fights),
+        "headshot_pct": round((100.0 * headshot_kills / kills_count), 1) if kills_count else 0.0,
+        "moving_shot_pct": 0.0,
+        "flashes_thrown": flashes_thrown,
+        "enemies_blinded": 0,
+        "allies_blinded": 0,
+    }
+    return {
+        "summary": summary,
+        "fights": fights,
+        "utility_grades": [],
+    }
+
+
 def analyze_replay_document(
     doc: dict[str, Any],
     *,
@@ -333,6 +538,8 @@ def analyze_replay_document(
     mesh: flash_sim.CollisionMesh | None = None,
 ) -> dict[str, Any]:
     """Extract fight clips, aim/movement summary, and graded flashes from one parsed replay."""
+    if _is_source_replay(doc):
+        return _analyze_source_document(doc, focus_handle=focus_handle, focus_handles=focus_handles)
     players = doc.get("players") if isinstance(doc.get("players"), dict) else {}
     rounds = doc.get("rounds") if isinstance(doc.get("rounds"), list) else []
     tracks = doc.get("tracks") if isinstance(doc.get("tracks"), dict) else {}
