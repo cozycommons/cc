@@ -56,6 +56,36 @@ The initial dashboard provides range active users/visits and their daily trends.
 Every query uses the same editor, execution boundary, and chart renderer. The
 schema catalog includes a minimal user directory without credentials or tokens.
 
+## Route usage
+
+The shared API counts its own traffic server-side, so `/admin` can answer which
+routes and MCP tools are used, by whom, and which are dead. Nothing is sent from
+browsers and no client change is needed.
+
+- `http` rows count every request by route template (`/dice/games/{game_id}`,
+  never the raw path), method and status class (2xx to 5xx). Legacy
+  `/<project>/mcp` mounts and the OAuth routes count as `http`. Paths that match
+  no route collapse into one `(unmatched)` row. `/health` and `/ready` are skipped.
+- `mcp` rows count `/mcp` tool calls by tool name: status class 2 for success,
+  4 for a refusal or `ToolError`, 5 for anything else.
+- A user id is stored only when an auth helper has already verified the
+  caller's token (`mark_verified_user` in `projects/commons/backend/route_usage.py`).
+  IPs, query strings, bodies, headers and tokens are never stored.
+- Each API worker counts in memory and flushes once a minute and on shutdown.
+  A failed flush keeps the counts for the next one and logs once. Per-user rows
+  are deleted after 400 days.
+- At startup each worker registers every HTTP route and declared MCP tool. A
+  route that disappears in a deploy keeps its old `last_registered_at`, so
+  `analytics.route_inventory.is_current` turns false.
+- `project` is the first path segment (`dice`, `trips`, `arcade`) or the MCP
+  provider. The `$3` project filter matches it.
+
+Saved queries: **Route usage** (calls, distinct users and errors per route in
+range), **Unused routes** (current routes with no calls in range, with the last
+call ever, if any) and **Route users** (who called what, by display name).
+
+Cozy App Workers on Cloudflare are not counted here.
+
 ## Add a product event
 
 ```js
@@ -102,8 +132,9 @@ GROUP BY event_name
 ORDER BY events DESC
 ```
 
-Only approved `analytics.events`, `analytics.legacy_events`, and
-`analytics.users` views are queryable. To add product data, add a reviewed
+Only the approved `analytics.events`, `analytics.legacy_events`,
+`analytics.users`, `analytics.route_inventory`, `analytics.route_usage` and
+`analytics.route_users` views are queryable. To add product data, add a reviewed
 projection and SELECT grant in a forward migration, then extend `VIEWS` in
 `projects/commons/backend/admin/query.py`. Review the view owner, fields, RLS boundary, and parser
 function/type allowlists. Avoid blanket grants on current or future tables.
@@ -122,7 +153,7 @@ Connection setup has a three-second connect timeout.
 ## Validation
 
 ```bash
-RUN_ANALYTICS_DB_TESTS=1 PYTHONPATH=projects/commons/backend projects/commons/backend/.venv/bin/python -m pytest projects/commons/backend/tests/test_admin_analytics.py projects/commons/backend/tests/test_admin_analytics_db.py -q
+RUN_ANALYTICS_DB_TESTS=1 PYTHONPATH=projects/commons/backend projects/commons/backend/.venv/bin/python -m pytest projects/commons/backend/tests/test_admin_analytics.py projects/commons/backend/tests/test_admin_analytics_db.py projects/commons/backend/tests/test_route_usage.py projects/commons/backend/tests/test_route_usage_db.py -q
 cd projects/commons/web
 npm test -- --run src/admin/Admin.test.jsx src/analytics/events.test.js src/App.test.jsx
 ```
