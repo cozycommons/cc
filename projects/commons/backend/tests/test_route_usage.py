@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 from datetime import date, datetime, timezone
@@ -19,7 +20,7 @@ from admin.query import validate_query
 from cc_mcp.server import COMMONS, ToolProvider, build_server
 from route_usage import (
     RECORD_FUNCTION, REGISTER_FUNCTION, RegisteredRoute, RouteTemplates, RouteUsage, RouteUsageMiddleware,
-    UsageKey, UserKey, mcp_inventory, register_routes,
+    UsageKey, UserKey, mcp_inventory, register_routes, run_route_usage,
 )
 from trips.routes import current_user
 
@@ -177,6 +178,19 @@ def test_flush_survives_a_failing_database_and_keeps_counts(caplog):
     [(_, params)] = client.calls
     assert params["p_usage"][0]["calls"] == 2
     assert params["p_users"][0]["calls"] == 2
+
+
+@pytest.mark.asyncio
+async def test_background_task_registers_inventory_and_flushes_on_shutdown():
+    usage = RouteUsage(now=lambda: NOW)
+    client = Rpc()
+    task = asyncio.create_task(run_route_usage(usage, client, lambda: [], interval=3600))
+    await asyncio.sleep(0.05)
+    usage.record("http", "/trips/items/{item_id}", "GET", 200)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert [name for name, _ in client.calls] == [REGISTER_FUNCTION, RECORD_FUNCTION]
+    assert usage.pending() == ({}, {})
 
 
 def test_memory_is_bounded():
