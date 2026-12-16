@@ -9,11 +9,24 @@ go build -o fridge ./cmd/fridge
 ./fridge key init
 ./fridge pack ./photos photos.cold
 ./fridge unpack photos.cold ./restored
+
+export FRIDGE_FREEZER=/path/to/freezer
+./fridge sync
+./fridge freeze ./photos --ns photos/2026 --name trip --class irreplaceable
+./fridge ls photos
+./fridge find trip
+./fridge thaw photos/2026/trip ./restored --member img/001.jpg
+./fridge table put steps.jsonl --table rl/steps --partition 2026-12
+./fridge query "SELECT count(*) FROM rl_steps"
 ```
 
+Catalog commands use the Drive freezer from `drive.json`; `FRIDGE_FREEZER`
+points them at a local freezer directory instead.
+`fridge query` runs the `duckdb` CLI from `PATH` or `FRIDGE_DUCKDB`.
+
 Every command prints one JSON document and never prompts. Exit codes: 0 ok,
-2 not found, 3 integrity or format, 4 identity, 5 would overwrite, 6 control
-plane or Drive unavailable or invalid, 7 not enrolled or not authorized, 8
+1 failed, 2 not found, 3 integrity or format, 4 identity, 5 would overwrite or
+conflict, 6 control plane, Drive or `duckdb` unavailable or invalid, 7 not enrolled or not authorized, 8
 upload or rate limit, 9 `doctor` found a failing check, 64 usage.
 
 ## Install
@@ -53,7 +66,12 @@ token works only with the client that issued it. Neither prints a token.
 opening them.
 
 `testdata/cold` holds archives written by the Python `cold` tool, and the
-identity that opens them. That identity is for tests only and protects nothing.
+identity that opens them. `testdata/coldfreezer` is a whole freezer written by
+`cold` (plain-era and sealed payloads, a dictionary, a snapshot, a Parquet
+part); regenerate it with `uv run --project <playground>/coldstore python
+testdata/make-coldfreezer.py testdata/coldfreezer
+testdata/cold/TEST-ONLY-identity.txt`. That identity is for tests only and
+protects nothing.
 
 Sealed `pack` and `unpack` process 8 MiB blocks across `GOMAXPROCS` workers
 (overridable via `archive.Options.Workers`) with at most `2 * workers` blocks in

@@ -158,3 +158,31 @@ func OpenMaybe(data []byte, k *Keyring) ([]byte, error) {
 	}
 	return k.Open(data)
 }
+
+func (k *Keyring) SealTo(w io.Writer) (io.WriteCloser, error) {
+	recipients := make([]age.Recipient, len(k.recipients))
+	for i, r := range k.recipients {
+		recipients[i] = r
+	}
+	return age.Encrypt(w, recipients...)
+}
+
+func OpenReaderMaybe(r io.Reader, k *Keyring) (io.Reader, error) {
+	buffered := bufio.NewReaderSize(r, 1<<16)
+	head, err := buffered.Peek(len(ageHeader))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if !bytes.Equal(head, ageHeader) {
+		return buffered, nil
+	}
+	if k == nil {
+		return nil, ErrNoIdentity
+	}
+	out, err := age.Decrypt(buffered, k.identity)
+	var noMatch *age.NoIdentityMatchError
+	if errors.As(err, &noMatch) {
+		return nil, ErrNotRecipient
+	}
+	return out, err
+}

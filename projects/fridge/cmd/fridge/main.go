@@ -12,14 +12,19 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/archive"
+	"github.com/cozycommons/cc/projects/fridge/internal/catalog"
 	"github.com/cozycommons/cc/projects/fridge/internal/config"
 	"github.com/cozycommons/cc/projects/fridge/internal/drive"
+	"github.com/cozycommons/cc/projects/fridge/internal/freezer"
 	"github.com/cozycommons/cc/projects/fridge/internal/keys"
 	"github.com/cozycommons/cc/projects/fridge/internal/node"
 	"github.com/cozycommons/cc/projects/fridge/internal/remote"
+	"github.com/cozycommons/cc/projects/fridge/internal/tables"
 )
 
 const usage = `fridge: encrypted cold storage for Cozy Fridge
@@ -36,11 +41,20 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
                             register this machine and wait for browser approval
   fridge handoff serve-once seal Drive access to one newly enrolled machine
   fridge doctor             check identity, node token, Drive, freezer and clock
+  fridge sync               apply new catalog segments and snapshots
+  fridge ls [NAMESPACE]     list frozen objects
+  fridge find QUERY         full-text search names, purposes, tags and meta
+  fridge stats              counts and sizes per kind and namespace
+  fridge freeze SRC --ns NAMESPACE --name NAME [--class regenerable|cited|irreplaceable] [--purpose TEXT]
+  fridge thaw REF DEST [--member PATH]
+  fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
+  fridge query SQL [--table TABLE]... [--limit N]
 
 Every command prints one JSON document and never prompts.
 Env: FRIDGE_HOME (default ~/.fridge), FRIDGE_IDENTITY, FRIDGE_RECIPIENTS,
 FRIDGE_SERVER, FRIDGE_OAUTH_CLIENT_ID, FRIDGE_OAUTH_CLIENT_SECRET,
-FRIDGE_NO_BROWSER.
+FRIDGE_NO_BROWSER, FRIDGE_FREEZER (local freezer directory instead of Drive),
+FRIDGE_HOST, FRIDGE_DUCKDB.
 `
 
 var version = "dev"
@@ -100,6 +114,19 @@ var codes = []struct {
 	{remote.ErrBadPath, "unsafe_path", 3},
 	{remote.ErrNotFound, "not_found", 2},
 	{context.DeadlineExceeded, "timeout", 6},
+	{freezer.ErrUnknownRef, "not_found", 2},
+	{freezer.ErrNoMember, "not_found", 2},
+	{freezer.ErrMismatch, "integrity", 3},
+	{freezer.ErrChanged, "integrity", 3},
+	{catalog.ErrBadSegment, "integrity", 3},
+	{freezer.ErrConflict, "conflict", 5},
+	{tables.ErrDuckDBMissing, "duckdb_missing", 6},
+	{tables.ErrQuery, "query_failed", 1},
+	{tables.ErrNoTables, "not_found", 2},
+	{freezer.ErrBadName, "bad_name", 64},
+	{tables.ErrNotReadOnly, "read_only", 64},
+	{tables.ErrUnsupportedInput, "unsupported_input", 64},
+	{tables.ErrBadRow, "bad_input", 64},
 	{fs.ErrNotExist, "not_found", 2},
 	{fs.ErrExist, "exists", 5},
 }
@@ -330,7 +357,180 @@ func run(args []string) (any, error) {
 	case args[0] == "doctor" && len(args) == 1:
 		return node.Doctor(ctx, nodeEnv(p), code), nil
 	}
+	return runFreezer(p, args)
+}
+
+func openFreezer(p config.Paths) (*freezer.Freezer, error) {
+	k, err := keys.Load(p.Identity, p.Recipients)
+	if err != nil {
+		return nil, err
+	}
+	host := os.Getenv("FRIDGE_HOST")
+	if host == "" {
+		host, _ = os.Hostname()
+	}
+	var r remote.Remote
+	if root := os.Getenv("FRIDGE_FREEZER"); root != "" {
+		r = remote.Local{Root: root}
+	} else if r, err = drive.Open(context.Background(), p.Drive, driveEndpoints, driveOptions); err != nil {
+		return nil, err
+	}
+	return freezer.Open(r, k, p.Home, host)
+}
+
+type parsed struct {
+	pos   []string
+	flags map[string][]string
+}
+
+func parseArgs(args []string, known ...string) (parsed, error) {
+	out := parsed{flags: map[string][]string{}}
+	allowed := map[string]bool{}
+	for _, k := range known {
+		allowed[k] = true
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "--") {
+			out.pos = append(out.pos, a)
+			continue
+		}
+		name, value, inline := strings.Cut(a[2:], "=")
+		if !allowed[name] {
+			return out, errUsage
+		}
+		if !inline {
+			if i+1 >= len(args) {
+				return out, errUsage
+			}
+			i++
+			value = args[i]
+		}
+		out.flags[name] = append(out.flags[name], value)
+	}
+	return out, nil
+}
+
+func (p parsed) one(name, fallback string) string {
+	if v := p.flags[name]; len(v) > 0 {
+		return v[len(v)-1]
+	}
+	return fallback
+}
+
+func withFreezer(p config.Paths, fn func(*freezer.Freezer) (any, error)) (any, error) {
+	f, err := openFreezer(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return fn(f)
+}
+
+func runFreezer(p config.Paths, args []string) (any, error) {
+	ctx := context.Background()
+	switch args[0] {
+	case "sync":
+		if len(args) != 1 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return f.Sync(ctx) })
+	case "ls":
+		if len(args) > 2 {
+			return nil, errUsage
+		}
+		ns := ""
+		if len(args) == 2 {
+			ns = args[1]
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			objs, err := f.Catalog.List(ns)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"objects": summaries(objs)}, nil
+		})
+	case "find":
+		a, err := parseArgs(args[1:], "limit")
+		if err != nil || len(a.pos) != 1 {
+			return nil, errUsage
+		}
+		limit, err := strconv.Atoi(a.one("limit", "100"))
+		if err != nil || limit <= 0 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			objs, err := f.Catalog.Find(a.pos[0], limit)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"objects": summaries(objs)}, nil
+		})
+	case "stats":
+		if len(args) != 1 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			s, err := f.Catalog.Stats()
+			if err != nil {
+				return nil, err
+			}
+			var last *string
+			if _, err := f.Catalog.State("last_sync", &last); err != nil {
+				return nil, err
+			}
+			return map[string]any{"namespaces": s.Namespaces, "items": s.Items, "segments_applied": s.SegmentsApplied, "last_sync": last, "host": f.Host}, nil
+		})
+	case "freeze":
+		a, err := parseArgs(args[1:], "ns", "name", "class", "purpose")
+		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" || a.one("name", "") == "" {
+			return nil, errUsage
+		}
+		opts := freezer.FreezeOptions{Namespace: a.one("ns", ""), Name: a.one("name", ""), Class: a.one("class", "cited"), Purpose: a.one("purpose", "")}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return f.Freeze(ctx, a.pos[0], opts) })
+	case "thaw":
+		a, err := parseArgs(args[1:], "member")
+		if err != nil || len(a.pos) != 2 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			if m := a.one("member", ""); m != "" {
+				return f.ThawMember(ctx, a.pos[0], m, a.pos[1])
+			}
+			return f.Thaw(ctx, a.pos[0], a.pos[1])
+		})
+	case "table":
+		if len(args) < 2 || args[1] != "put" {
+			return nil, errUsage
+		}
+		a, err := parseArgs(args[2:], "table", "partition", "name", "purpose")
+		if err != nil || len(a.pos) != 1 || a.one("table", "") == "" || a.one("partition", "") == "" {
+			return nil, errUsage
+		}
+		opts := tables.PutOptions{Table: a.one("table", ""), Partition: a.one("partition", ""), Name: a.one("name", ""), Purpose: a.one("purpose", "")}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return tables.Put(ctx, f, a.pos[0], opts) })
+	case "query":
+		a, err := parseArgs(args[1:], "table", "limit")
+		if err != nil || len(a.pos) != 1 {
+			return nil, errUsage
+		}
+		limit, err := strconv.Atoi(a.one("limit", strconv.Itoa(tables.DefaultLimit)))
+		if err != nil || limit < 0 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			return tables.Query(ctx, f, a.pos[0], a.flags["table"], limit)
+		})
+	}
 	return nil, errUsage
+}
+
+func summaries(objs []catalog.Object) []freezer.Summary {
+	out := make([]freezer.Summary, len(objs))
+	for i, o := range objs {
+		out[i] = freezer.Summarize("", o)
+	}
+	return out
 }
 
 var errUsage = errors.New("usage")

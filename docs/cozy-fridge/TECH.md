@@ -48,7 +48,49 @@ contents stay readable:
 
 New in Fridge: each catalog record also carries the archive's wrapped data key,
 so a damaged key header does not lose the archive and grants can re-wrap the
-key without reading the archive.
+key without reading the archive. It lives in `meta.fridge.wrapped_key`
+(base64 age ciphertext) next to `meta.fridge.class`, because `cold` keeps only
+its own top-level record fields and would drop new ones in a snapshot.
+
+## Catalog and tables
+
+The CLI writes the record shapes `cold` writes, so one freezer serves both
+tools. `cold` reads a Go-written freezer (`sync`, full and member `get`,
+`verify --full`), and Go reads `projects/fridge/testdata/coldfreezer`, a
+freezer `cold` wrote.
+
+- Segments: `_catalog/segments/<stamp>-<host>-<hex8>.jsonl`, one JSON record
+  per line (`op` `object` or `item`), sealed as one age envelope. Plain-era
+  segments are read as they are.
+- Snapshots: `_catalog/snapshot-<stamp>-<host>.sqlite.zst`, a zstd SQLite
+  database in `cold`'s schema, sealed. `fridge sync` loads the newest one, then
+  applies segments it does not cover. The CLI reads snapshots but does not
+  write them yet.
+- Local index: `$FRIDGE_HOME/catalog.sqlite` in `cold`'s schema with FTS5,
+  through the cgo-free `modernc.org/sqlite`.
+- Payloads: `_sealed/<sha[:2]>/<sha>.cold`, named by the archive's sha256 and
+  checked for size and sha256 after upload. Freezing hashes the source first
+  and returns the existing object when its content digest is already frozen.
+  Plain-era `<namespace>/<yyyy>/<mm>/<name>.cold` objects and
+  `_sealed/dicts/<sha>.zdict` dictionaries are read, never written.
+- Member thaw reads the footer, key header and index, then only the member's
+  byte range.
+- Table parts: zstd Parquet written by `parquet-go`, recorded as
+  `kind=table_part`, `namespace=<table>`, `name=<partition>__<part>`, with
+  `cold`'s meta (`table`, `partition`, `part_name`, `rows`, `row_groups`,
+  `columns`, `compression`, `input_kind`). `cold` writes plain parts to
+  `_tables/<table>/<partition>/<part>.parquet` and refuses tables on sealed
+  hosts. Fridge seals every part as one age envelope of the Parquet file at
+  `_sealed/tables/<sha[:2]>/<sha>.parquet`, where `sha256` is the sealed file's
+  hash and `content_sha256` the Parquet file's, so table names stay out of
+  Drive paths. `cold` lists these parts but cannot query them until it opens
+  the envelope before DuckDB.
+- `fridge query SQL` accepts read-only SQL, thaws the needed parts into
+  `$FRIDGE_HOME/tables/<content_sha256>.parquet` (checked against
+  `content_sha256`), and runs the external `duckdb` CLI with one view per table
+  and its `_` alias (`rl/steps` and `rl_steps`). Without `duckdb` on `PATH` or
+  in `FRIDGE_DUCKDB` it fails with `duckdb_missing`. The binary stays
+  `CGO_ENABLED=0`; DuckDB is never linked in.
 
 Compression uses klauspost's pure-Go zstd at `SpeedBestCompression`. On Python's
 standard library (32.9 MB, 2026-12-16) it packed to 37.8% against 37.6% for C
