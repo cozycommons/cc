@@ -36,6 +36,7 @@ const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
 const CoachApp = lazyWithRecovery(loadCoachApp);
 const Account = lazyWithRecovery(() => import('./account/Account.jsx'));
+const FridgeLibrary = lazyWithRecovery(() => import('./fridge/FridgeLibrary.jsx'));
 const OAuthConsent = lazyWithRecovery(() => import('./auth/OAuthConsent.jsx'));
 
 const DesignIndex = lazyWithRecovery(() => import('./design/DesignIndex.jsx'));
@@ -96,6 +97,7 @@ export default function App() {
           <Route path="/floor-planner/*" element={<React.Suspense fallback={<p>Opening Floor Planner…</p>}><PreloadedSupabaseRoute load={loadFloorPlannerApp}><FloorPlannerApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/connect" element={<React.Suspense fallback={<p>Loading…</p>}><Connect /></React.Suspense>} />
           <Route path="/account" element={<React.Suspense fallback={<p>Loading…</p>}><Account /></React.Suspense>} />
+          <Route path="/fridge" element={<React.Suspense fallback={<p>Loading…</p>}><FridgeLibrary /></React.Suspense>} />
           <Route path="/oauth/consent" element={<React.Suspense fallback={<p>Loading connection request…</p>}><SupabaseProvider><OAuthConsent /></SupabaseProvider></React.Suspense>} />
           <Route path="/bikes" element={<React.Suspense fallback={null}><BikesApp /></React.Suspense>} />
           <Route path="/vital" element={<LegacyVitalRedirect />} />

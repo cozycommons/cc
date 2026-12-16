@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -22,9 +23,12 @@ import (
 	"github.com/cozycommons/cc/projects/fridge/internal/drive"
 	"github.com/cozycommons/cc/projects/fridge/internal/freezer"
 	"github.com/cozycommons/cc/projects/fridge/internal/keys"
+	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
 	"github.com/cozycommons/cc/projects/fridge/internal/node"
 	"github.com/cozycommons/cc/projects/fridge/internal/remote"
+	"github.com/cozycommons/cc/projects/fridge/internal/service"
 	"github.com/cozycommons/cc/projects/fridge/internal/tables"
+	"github.com/cozycommons/cc/projects/fridge/internal/tailnet"
 )
 
 const usage = `fridge: encrypted cold storage for Cozy Fridge
@@ -40,12 +44,24 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge enroll [--server URL] [--name LABEL]
                             register this machine and wait for browser approval
   fridge handoff serve-once seal Drive access to one newly enrolled machine
+  fridge serve [--log PATH] heartbeat, run thaw and handoff tasks, approve own tailnet machines on :7787
+  fridge service install|uninstall|status
+                            start fridge serve at login (launchd, schtasks, systemd --user)
+  fridge add SSH-HOST [--version V]
+                            install fridge on SSH-HOST if missing and enroll it
   fridge doctor             check identity, node token, Drive, freezer and clock
+  fridge version            print the binary version and platform
+  fridge keys migrate       move secret files into the OS keychain
   fridge sync               apply new catalog segments and snapshots
   fridge ls [NAMESPACE]     list frozen objects
-  fridge find QUERY         full-text search names, purposes, tags and meta
+  fridge members REF        list files inside a frozen object from the local catalog
+  fridge find [--path] QUERY [--limit N]
+                            search objects (or member file paths with --path)
   fridge stats              counts and sizes per kind and namespace
-  fridge freeze SRC --ns NAMESPACE --name NAME [--class regenerable|cited|irreplaceable] [--purpose TEXT]
+  fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB]
+                [--publish [--label L] [--kind media|site|game] [--entry PATH]]
+  fridge publish REF [--label L] [--kind media|site|game] [--entry PATH]
+  fridge unpublish REF
   fridge thaw REF DEST [--member PATH]
   fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
   fridge query SQL [--table TABLE]... [--limit N]
@@ -54,7 +70,7 @@ Every command prints one JSON document and never prompts.
 Env: FRIDGE_HOME (default ~/.fridge), FRIDGE_IDENTITY, FRIDGE_RECIPIENTS,
 FRIDGE_SERVER, FRIDGE_OAUTH_CLIENT_ID, FRIDGE_OAUTH_CLIENT_SECRET,
 FRIDGE_NO_BROWSER, FRIDGE_FREEZER (local freezer directory instead of Drive),
-FRIDGE_HOST, FRIDGE_DUCKDB.
+FRIDGE_HOST, FRIDGE_DUCKDB, FRIDGE_TAILSCALE, FRIDGE_KEYSTORE (os or file).
 `
 
 var version = "dev"
@@ -77,11 +93,31 @@ var codes = []struct {
 	{archive.ErrAuth, "integrity", 3},
 	{archive.ErrTruncated, "integrity", 3},
 	{archive.ErrChecksum, "integrity", 3},
+	{archive.ErrKeyHeader, "integrity", 3},
+	{archive.ErrIndex, "integrity", 3},
+	{archive.ErrBadLength, "integrity", 3},
+	{archive.ErrLayout, "integrity", 3},
 	{archive.ErrNotArchive, "not_archive", 3},
 	{archive.ErrNeedsDict, "needs_dictionary", 3},
 	{archive.ErrPathEscape, "unsafe_path", 3},
 	{archive.ErrExists, "exists", 5},
 	{node.ErrIdentityConflict, "identity_conflict", 4},
+	{node.ErrReplicaMismatch, "replica_mismatch", 3},
+	{node.ErrArchiveMismatch, "integrity", 3},
+	{node.ErrSizeMismatch, "integrity", 3},
+	{node.ErrBadTask, "bad_task", 6},
+	{node.ErrForbidden, "forbidden", 7},
+	{node.ErrTooMany, "too_many_members", 64},
+	{node.ErrBadKind, "bad_kind", 64},
+	{node.ErrBadEntry, "bad_entry", 64},
+	{node.ErrNotPublished, "not_published", 2},
+	{tailnet.ErrAbsent, "tailnet_unavailable", 6},
+	{service.ErrUnsupported, "unsupported_platform", 1},
+	{errBadHost, "bad_host", 64},
+	{errSSH, "ssh_failed", 6},
+	{errRemote, "remote_failed", 1},
+	{errNoRelease, "no_release", 6},
+	{errNotPayload, "not_payload", 64},
 	{node.ErrNotEnrolled, "not_enrolled", 7},
 	{node.ErrUnauthorized, "node_unauthorized", 7},
 	{node.ErrDenied, "enrollment_denied", 7},
@@ -124,9 +160,13 @@ var codes = []struct {
 	{tables.ErrQuery, "query_failed", 1},
 	{tables.ErrNoTables, "not_found", 2},
 	{freezer.ErrBadName, "bad_name", 64},
+	{freezer.ErrBlockSize, "bad_block_size", 64},
 	{tables.ErrNotReadOnly, "read_only", 64},
 	{tables.ErrUnsupportedInput, "unsupported_input", 64},
 	{tables.ErrBadRow, "bad_input", 64},
+	{config.ErrBadKeystore, "bad_keystore", 64},
+	{config.ErrFileKeystore, "keystore_file", 7},
+	{config.ErrMigrateCheck, "keystore_mismatch", 3},
 	{fs.ErrNotExist, "not_found", 2},
 	{fs.ErrExist, "exists", 5},
 }
@@ -151,8 +191,9 @@ var (
 	loginOptions   = drive.LoginOptions{}
 	controlHTTP    *http.Client
 	pollEvery      time.Duration
-	browse                   = openBrowser
-	stderr         io.Writer = os.Stderr
+	browse                        = openBrowser
+	keychain       keystore.Store = keystore.OS{Service: keystore.Service}
+	stderr         io.Writer      = os.Stderr
 )
 
 var errNoBrowser = errors.New("browser disabled")
@@ -205,14 +246,14 @@ func nodeEnv(p config.Paths) node.Env {
 			return err
 		},
 		OpenFreezer: func(ctx context.Context) (node.Freezer, error) {
-			return drive.Open(ctx, p.Drive, driveEndpoints, driveOptions)
+			return drive.Open(ctx, p, driveEndpoints, driveOptions)
 		},
 	}
 }
 
 func driveLogin(ctx context.Context, p config.Paths) (map[string]any, error) {
-	var existing drive.Credentials
-	if err := config.ReadJSON(p.Drive, &existing); err != nil && !errors.Is(err, config.ErrMissing) {
+	existing, err := drive.LoadCredentials(p)
+	if err != nil && !errors.Is(err, drive.ErrNoCredentials) && !errors.Is(err, drive.ErrNoClient) && !errors.Is(err, drive.ErrNoToken) {
 		return nil, err
 	}
 	client := existing.Client
@@ -235,14 +276,14 @@ func driveLogin(ctx context.Context, p config.Paths) (map[string]any, error) {
 	if creds.Root == "" && creds.RootFolderID == "" {
 		creds.Root = drive.DefaultRoot
 	}
-	if err := drive.SaveCredentials(p.Drive, creds); err != nil {
+	if err := drive.SaveCredentials(p, creds); err != nil {
 		return nil, err
 	}
 	return map[string]any{"drive": p.Drive, "scope": drive.Scope, "root": creds.Root}, nil
 }
 
 func run(args []string) (any, error) {
-	p, err := config.Resolve()
+	p, err := config.ResolveWith(keychain)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +299,7 @@ func run(args []string) (any, error) {
 	}
 	switch {
 	case args[0] == "key" && len(args) == 2 && args[1] == "init":
-		public, err := keys.Init(p.Identity)
+		public, err := keys.InitOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -268,7 +309,7 @@ func run(args []string) (any, error) {
 			"next":       "Back up this identity offline now: without it, sealed archives cannot be read. Copy it to every machine that reads this freezer.",
 		}, nil
 	case args[0] == "key" && len(args) == 2 && args[1] == "show":
-		k, err := keys.Load(p.Identity, p.Recipients)
+		k, err := keys.LoadOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -280,7 +321,7 @@ func run(args []string) (any, error) {
 		if err := need(3); err != nil {
 			return nil, err
 		}
-		k, err := keys.Load(p.Identity, p.Recipients)
+		k, err := keys.LoadOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -289,7 +330,7 @@ func run(args []string) (any, error) {
 		if err := need(3); err != nil {
 			return nil, err
 		}
-		k, err := keys.Load(p.Identity, p.Recipients)
+		k, err := keys.LoadOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -302,7 +343,7 @@ func run(args []string) (any, error) {
 		if err := need(2); err != nil {
 			return nil, err
 		}
-		k, err := keys.Load(p.Identity, p.Recipients)
+		k, err := keys.LoadOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -335,7 +376,7 @@ func run(args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := drive.SaveCredentials(p.Drive, creds); err != nil {
+		if err := drive.SaveCredentials(p, creds); err != nil {
 			return nil, err
 		}
 		return map[string]any{"drive": p.Drive, "rclone_config": conf, "root": creds.Root, "root_folder_id_set": creds.RootFolderID != ""}, nil
@@ -351,31 +392,73 @@ func run(args []string) (any, error) {
 		if e.Server == "" {
 			e.Server = os.Getenv("FRIDGE_SERVER")
 		}
+		if ts, err := findTailscale(); err == nil {
+			e.TailnetApprove = tailnet.Offer{Tailscale: ts}.Approve
+		}
 		return node.Enroll(ctx, e)
+	case args[0] == "serve":
+		f, err := flags(args[1:], "log")
+		if err != nil {
+			return nil, err
+		}
+		return serve(p, f["log"])
+	case args[0] == "service" && len(args) == 2:
+		return runService(p, args[1])
+	case args[0] == "add":
+		a, err := parseArgs(args[1:], "version")
+		if err != nil || len(a.pos) != 1 {
+			return nil, errUsage
+		}
+		return addHost(ctx, a.pos[0], a.one("version", ""))
 	case args[0] == "handoff" && len(args) == 2 && args[1] == "serve-once":
 		return node.ServeHandoffOnce(ctx, nodeEnv(p))
+	case args[0] == "keys" && len(args) == 2 && args[1] == "migrate":
+		moved, err := p.Secrets().Migrate()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"keystore": p.Secrets().Status(), "accounts": moved}, nil
 	case args[0] == "doctor" && len(args) == 1:
 		return node.Doctor(ctx, nodeEnv(p), code), nil
+	case (args[0] == "version" || args[0] == "--version" || args[0] == "-v") && len(args) == 1:
+		return map[string]any{"version": version, "os": runtime.GOOS, "arch": runtime.GOARCH}, nil
 	}
 	return runFreezer(p, args)
 }
 
-func openFreezer(p config.Paths) (*freezer.Freezer, error) {
-	k, err := keys.Load(p.Identity, p.Recipients)
-	if err != nil {
-		return nil, err
-	}
+func hostName() string {
 	host := os.Getenv("FRIDGE_HOST")
 	if host == "" {
 		host, _ = os.Hostname()
 	}
+	return host
+}
+
+func openLocalFreezer(p config.Paths) (*freezer.Freezer, error) {
+	return freezer.Open(nil, nil, p.Home, hostName())
+}
+
+func withLocalFreezer(p config.Paths, fn func(*freezer.Freezer) (any, error)) (any, error) {
+	f, err := openLocalFreezer(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return fn(f)
+}
+
+func openFreezer(p config.Paths) (*freezer.Freezer, error) {
+	k, err := keys.LoadOwner(p)
+	if err != nil {
+		return nil, err
+	}
 	var r remote.Remote
 	if root := os.Getenv("FRIDGE_FREEZER"); root != "" {
 		r = remote.Local{Root: root}
-	} else if r, err = drive.Open(context.Background(), p.Drive, driveEndpoints, driveOptions); err != nil {
+	} else if r, err = drive.Open(context.Background(), p, driveEndpoints, driveOptions); err != nil {
 		return nil, err
 	}
-	return freezer.Open(r, k, p.Home, host)
+	return freezer.Open(r, k, p.Home, hostName())
 }
 
 type parsed struct {
@@ -443,24 +526,58 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		if len(args) == 2 {
 			ns = args[1]
 		}
-		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
 			objs, err := f.Catalog.List(ns)
 			if err != nil {
 				return nil, err
 			}
 			return map[string]any{"objects": summaries(objs)}, nil
 		})
+	case "members":
+		if len(args) != 2 {
+			return nil, errUsage
+		}
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
+			o, err := f.Resolve(args[1])
+			if err != nil {
+				return nil, err
+			}
+			members, err := f.Catalog.Members(o.ID)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"object_id": o.ID, "name": o.Name, "members": members}, nil
+		})
 	case "find":
-		a, err := parseArgs(args[1:], "limit")
-		if err != nil || len(a.pos) != 1 {
+		rest, byPath := withoutFlag(args[1:], "--path")
+		a, err := parseArgs(rest, "limit", "path")
+		if err != nil {
+			return nil, errUsage
+		}
+		query := ""
+		if pval := a.one("path", ""); pval != "" {
+			if byPath || len(a.pos) != 0 {
+				return nil, errUsage
+			}
+			byPath, query = true, pval
+		} else if len(a.pos) == 1 {
+			query = a.pos[0]
+		} else {
 			return nil, errUsage
 		}
 		limit, err := strconv.Atoi(a.one("limit", "100"))
 		if err != nil || limit <= 0 {
 			return nil, errUsage
 		}
-		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
-			objs, err := f.Catalog.Find(a.pos[0], limit)
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
+			if byPath {
+				matches, err := f.Catalog.FindMembers(query, limit)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"members": matches}, nil
+			}
+			objs, err := f.Catalog.Find(query, limit)
 			if err != nil {
 				return nil, err
 			}
@@ -470,7 +587,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		if len(args) != 1 {
 			return nil, errUsage
 		}
-		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
 			s, err := f.Catalog.Stats()
 			if err != nil {
 				return nil, err
@@ -482,12 +599,43 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			return map[string]any{"namespaces": s.Namespaces, "items": s.Items, "segments_applied": s.SegmentsApplied, "last_sync": last, "host": f.Host}, nil
 		})
 	case "freeze":
-		a, err := parseArgs(args[1:], "ns", "name", "class", "purpose")
-		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" || a.one("name", "") == "" {
+		rest, publish := withoutFlag(args[1:], "--publish")
+		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "block-size")
+		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" {
 			return nil, errUsage
 		}
-		opts := freezer.FreezeOptions{Namespace: a.one("ns", ""), Name: a.one("name", ""), Class: a.one("class", "cited"), Purpose: a.one("purpose", "")}
-		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return f.Freeze(ctx, a.pos[0], opts) })
+		name := a.one("name", "")
+		if name == "" {
+			name = defaultFreezeName(a.pos[0])
+		}
+		opts := freezer.FreezeOptions{Namespace: a.one("ns", ""), Name: name, Class: a.one("class", "cited"), Purpose: a.one("purpose", "")}
+		if b := a.one("block-size", ""); b != "" {
+			if opts.Block, err = freezer.ParseBlock(b); err != nil {
+				return nil, err
+			}
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			s, err := f.Freeze(ctx, a.pos[0], opts)
+			if err != nil || !publish {
+				return s, err
+			}
+			lib, err := publishObject(ctx, p, f, s.ID, a)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"object": s, "library": lib}, nil
+		})
+	case "publish":
+		a, err := parseArgs(args[1:], "label", "kind", "entry")
+		if err != nil || len(a.pos) != 1 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return publishObject(ctx, p, f, a.pos[0], a) })
+	case "unpublish":
+		if len(args) != 2 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return unpublishObject(ctx, p, f, args[1]) })
 	case "thaw":
 		a, err := parseArgs(args[1:], "member")
 		if err != nil || len(a.pos) != 2 {
@@ -523,6 +671,14 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	}
 	return nil, errUsage
+}
+
+func defaultFreezeName(src string) string {
+	base := filepath.Base(filepath.Clean(src))
+	if freezer.Name.MatchString(base) {
+		return base
+	}
+	return node.DefaultLabel(base)
 }
 
 func summaries(objs []catalog.Object) []freezer.Summary {

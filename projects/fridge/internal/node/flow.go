@@ -19,6 +19,7 @@ import (
 	"github.com/cozycommons/cc/projects/fridge/internal/config"
 	"github.com/cozycommons/cc/projects/fridge/internal/drive"
 	"github.com/cozycommons/cc/projects/fridge/internal/keys"
+	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
 	"github.com/cozycommons/cc/projects/fridge/internal/remote"
 	"golang.org/x/oauth2"
 )
@@ -60,6 +61,7 @@ type Env struct {
 	Browse         func(string) error
 	DriveLogin     func(ctx context.Context) error
 	OpenFreezer    func(ctx context.Context) (Freezer, error)
+	TailnetApprove func(ctx context.Context, enrollmentID, publicKey string) bool
 	Log            io.Writer
 	PollEvery      time.Duration
 	PollTimeout    time.Duration
@@ -72,7 +74,7 @@ func (e *Env) defaults() {
 		e.PollEvery = 2 * time.Second
 	}
 	if e.PollTimeout == 0 {
-		e.PollTimeout = 15 * time.Minute
+		e.PollTimeout = 65 * time.Minute
 	}
 	if e.HandoffTimeout == 0 {
 		e.HandoffTimeout = 10 * time.Minute
@@ -109,44 +111,63 @@ func DefaultName() string {
 	return name
 }
 
-func LoadState(path string) (State, error) {
+func LoadState(p config.Paths) (State, error) {
 	var s State
-	err := config.ReadJSON(path, &s)
+	err := config.ReadJSON(p.Node, &s)
 	if errors.Is(err, config.ErrMissing) {
 		return s, ErrNotEnrolled
 	}
 	if err != nil {
 		return s, err
 	}
+	token, err := p.Secrets().Get(config.NodeToken)
+	if errors.Is(err, keystore.ErrNotFound) {
+		return s, ErrNotEnrolled
+	}
+	if err != nil {
+		return s, err
+	}
+	s.NodeToken = string(token)
 	if s.Server == "" || !safeToken.MatchString(s.NodeToken) {
 		return s, ErrNotEnrolled
 	}
 	return s, nil
 }
 
-func machineKey(path string) (*keys.Keyring, string, error) {
-	k, err := keys.Load(path, os.DevNull)
+func SaveState(p config.Paths, s State) error {
+	if err := config.UpdateFields(p.Node, map[string]string{"server": s.Server, "node_id": s.NodeID, "name": s.Name}); err != nil {
+		return err
+	}
+	return p.Secrets().Set(config.NodeToken, []byte(s.NodeToken))
+}
+
+func machineKey(p config.Paths) (*keys.Keyring, string, error) {
+	k, err := keys.LoadMachine(p)
 	if err != nil {
 		return nil, "", err
 	}
 	if k != nil {
 		return k, "present", nil
 	}
-	if _, err := keys.Init(path); err != nil {
+	if _, err := keys.InitMachine(p); err != nil {
 		return nil, "", err
 	}
-	k, err = keys.Load(path, os.DevNull)
+	k, err = keys.LoadMachine(p)
 	return k, "created", err
 }
 
-func readIdentity(path string) (*age.X25519Identity, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+func readIdentity(p config.Paths) (*age.X25519Identity, error) {
+	data, err := p.Secrets().Get(config.OwnerIdentity)
+	if errors.Is(err, keystore.ErrNotFound) {
 		return nil, keys.ErrNoIdentity
 	}
 	if err != nil {
 		return nil, err
 	}
+	return parseIdentity(data)
+}
+
+func parseIdentity(data []byte) (*age.X25519Identity, error) {
 	var found *age.X25519Identity
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
@@ -194,12 +215,12 @@ func Enroll(ctx context.Context, e Env) (EnrollResult, error) {
 	if !label.MatchString(e.Name) {
 		return EnrollResult{}, ErrBadLabel
 	}
-	machine, keyState, err := machineKey(e.Paths.Machine)
+	machine, keyState, err := machineKey(e.Paths)
 	if err != nil {
 		return EnrollResult{}, err
 	}
 	res := EnrollResult{MachineKey: keyState, PublicKey: machine.PublicKey()}
-	state, err := LoadState(e.Paths.Node)
+	state, err := LoadState(e.Paths)
 	switch {
 	case err == nil:
 		res.Enrollment = "existing"
@@ -225,8 +246,8 @@ func Enroll(ctx context.Context, e Env) (EnrollResult, error) {
 		return res, err
 	}
 	res.Drive, res.Identity = "present", "present"
-	_, driveErr := drive.LoadCredentials(e.Paths.Drive)
-	_, idErr := readIdentity(e.Paths.Identity)
+	_, driveErr := drive.LoadCredentials(e.Paths)
+	_, idErr := readIdentity(e.Paths)
 	if driveErr != nil || idErr != nil {
 		if me.OwnerDriveReady {
 			if err := awaitHandoff(ctx, e, c, machine, &res); err != nil {
@@ -240,7 +261,7 @@ func Enroll(ctx context.Context, e Env) (EnrollResult, error) {
 				res.Drive = "login"
 			}
 			if idErr != nil {
-				if _, err := keys.Init(e.Paths.Identity); err != nil {
+				if _, err := keys.InitOwner(e.Paths); err != nil {
 					return res, err
 				}
 				res.Identity = "created"
@@ -259,9 +280,13 @@ func approve(ctx context.Context, e Env, publicKey string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	fmt.Fprintf(e.Log, "fridge: approve this machine (%s, fingerprint %s) at %s\n", e.Name, enr.Fingerprint, enr.ApproveURL)
-	if err := e.Browse(enr.ApproveURL); err != nil {
-		fmt.Fprintln(e.Log, "fridge: could not open a browser; open the link above")
+	if e.TailnetApprove != nil && e.TailnetApprove(ctx, enr.ID, publicKey) {
+		fmt.Fprintf(e.Log, "fridge: approved by an enrolled machine on your tailnet (%s, fingerprint %s)\n", e.Name, enr.Fingerprint)
+	} else {
+		fmt.Fprintf(e.Log, "fridge: approve this machine (%s, fingerprint %s) at %s\n", e.Name, enr.Fingerprint, enr.ApproveURL)
+		if err := e.Browse(enr.ApproveURL); err != nil {
+			fmt.Fprintln(e.Log, "fridge: could not open a browser; open the link above")
+		}
 	}
 	deadline := e.Now().Add(e.PollTimeout)
 	for {
@@ -272,11 +297,7 @@ func approve(ctx context.Context, e Env, publicKey string) (State, error) {
 		switch r.State {
 		case "approved":
 			s := State{Server: e.Server, NodeID: r.NodeID, NodeToken: r.NodeToken, Name: e.Name}
-			data, err := json.MarshalIndent(s, "", " ")
-			if err != nil {
-				return State{}, err
-			}
-			return s, config.WriteSecret(e.Paths.Node, append(data, '\n'), true)
+			return s, SaveState(e.Paths, s)
 		case "denied":
 			return State{}, ErrDenied
 		case "expired":
@@ -360,22 +381,21 @@ func install(e Env, machine *keys.Keyring, h Handoff, res *EnrollResult) error {
 	if err != nil {
 		return ErrResponse
 	}
-	local, err := readIdentity(e.Paths.Identity)
+	local, err := readIdentity(e.Paths)
 	switch {
 	case err == nil && local.Recipient().String() != owner.Recipient().String():
 		return ErrIdentityConflict
 	case err == nil:
 	case errors.Is(err, keys.ErrNoIdentity):
-		content := fmt.Sprintf("# created: %s\n# public key: %s\n%s\n", e.Now().UTC().Format(time.RFC3339), owner.Recipient(), owner)
-		if err := config.WriteSecret(e.Paths.Identity, []byte(content), true); err != nil {
+		if err := e.Paths.Secrets().Create(config.OwnerIdentity, keys.Format(owner, e.Now())); err != nil {
 			return err
 		}
 		res.Identity = "handoff"
 	default:
 		return err
 	}
-	if _, err := drive.LoadCredentials(e.Paths.Drive); err != nil {
-		if err := drive.SaveCredentials(e.Paths.Drive, creds); err != nil {
+	if _, err := drive.LoadCredentials(e.Paths); err != nil {
+		if err := drive.SaveCredentials(e.Paths, creds); err != nil {
 			return err
 		}
 		res.Drive = "handoff"
@@ -390,15 +410,15 @@ type ServeResult struct {
 
 func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 	e.defaults()
-	state, err := LoadState(e.Paths.Node)
+	state, err := LoadState(e.Paths)
 	if err != nil {
 		return ServeResult{}, err
 	}
-	creds, err := drive.LoadCredentials(e.Paths.Drive)
+	creds, err := drive.LoadCredentials(e.Paths)
 	if err != nil {
 		return ServeResult{}, err
 	}
-	owner, err := readIdentity(e.Paths.Identity)
+	owner, err := readIdentity(e.Paths)
 	if err != nil {
 		return ServeResult{}, err
 	}
@@ -407,6 +427,10 @@ func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 	if err != nil || task == nil {
 		return ServeResult{}, err
 	}
+	return serveHandoff(ctx, c, *task, creds, owner)
+}
+
+func serveHandoff(ctx context.Context, c *Client, task Task, creds drive.Credentials, owner *age.X25519Identity) (ServeResult, error) {
 	var params struct {
 		To string `json:"to_node_id"`
 	}
@@ -437,12 +461,11 @@ func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 	if err := w.Close(); err != nil {
 		return ServeResult{}, err
 	}
-	id, err := c.PostHandoff(ctx, params.To, sealed.Bytes())
-	if err != nil {
+	if _, err := c.PostHandoff(ctx, params.To, sealed.Bytes()); err != nil {
 		c.Fail(ctx, task.ID, "post_failed")
 		return ServeResult{}, err
 	}
-	if err := c.Complete(ctx, task.ID, map[string]string{"handoff_id": id}); err != nil {
+	if err := c.Complete(ctx, task.ID, map[string]int{"served": 1}); err != nil {
 		return ServeResult{}, err
 	}
 	return ServeResult{Served: 1, ToNodeID: params.To}, nil
@@ -475,8 +498,9 @@ type Check struct {
 }
 
 type Report struct {
-	OK     bool    `json:"ok"`
-	Checks []Check `json:"checks"`
+	OK       bool          `json:"ok"`
+	Keystore config.Status `json:"keystore"`
+	Checks   []Check       `json:"checks"`
 }
 
 const MaxSkew = 5 * time.Minute
@@ -493,13 +517,13 @@ func Doctor(ctx context.Context, e Env, code func(error) string) Report {
 		}
 		r.Checks = append(r.Checks, c)
 	}
-	_, err := readIdentity(e.Paths.Identity)
+	_, err := readIdentity(e.Paths)
 	add("identity", err)
 	if err == nil {
-		_, err = keys.Load(e.Paths.Identity, e.Paths.Recipients)
+		_, err = keys.LoadOwner(e.Paths)
 	}
 	add("recipients", err)
-	state, err := LoadState(e.Paths.Node)
+	state, err := LoadState(e.Paths)
 	var c *Client
 	if err == nil {
 		c = e.Client(state.Server, state.NodeToken)
@@ -526,6 +550,7 @@ func Doctor(ctx context.Context, e Env, code func(error) string) Report {
 		}
 	}
 	add("clock", err)
+	r.Keystore = e.Paths.Secrets().Status()
 	r.OK = true
 	for _, c := range r.Checks {
 		r.OK = r.OK && c.OK

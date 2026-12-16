@@ -52,6 +52,20 @@ key without reading the archive. It lives in `meta.fridge.wrapped_key`
 (base64 age ciphertext) next to `meta.fridge.class`, because `cold` keeps only
 its own top-level record fields and would drop new ones in a snapshot.
 
+Each Fridge freeze also records the sealed block layout the browser needs:
+`meta.fridge.blocks` is `{"block": <idx.Block>, "members": {<path>: {"sha256":
+<sha256 of the member's sealed byte range>, "lens": <base64 u32le list of each
+block's length prefix>}}}`. Sync copies it into the local `member_blocks`
+table, also after loading a `cold` snapshot. Freezes use 8 MiB blocks, 2 MiB
+when audio and video make up at least half the bytes, or `--block-size`
+(a power of two from 64 KiB to 8 MiB). `cold` reads any of these block sizes.
+Archives frozen without the layout get it by one pass over the member's range.
+
+A member read checks, in order: the remote size against the catalog, the key
+header against the catalog's `wrapped_key`, the authenticated index entry
+against the catalog's member row, each block's tag, the plaintext sha256, and
+the sealed range against `meta.fridge.blocks`.
+
 ## Catalog and tables
 
 The CLI writes the record shapes `cold` writes, so one freezer serves both
@@ -147,7 +161,7 @@ verified.
 | Table | Columns |
 | --- | --- |
 | `fridge_enrollments` | id, name, platform, age_public_key, fingerprint, poll_token_hash, state (`pending`, `approved`, `denied`), owner_user_id and node_id once approved, expires_at, token_issued_at |
-| `fridge_nodes` | id, owner_user_id, name, platform, fingerprint, token_hash, age_public_key, drive_account_id, has_drive, version, approved_at, revoked_at, last_seen_at |
+| `fridge_nodes` | id, owner_user_id, name, platform, fingerprint, token_hash, age_public_key, drive_account_id, has_drive, version, approved_at, approved_by_node_id, approval_witness, revoked_at, last_seen_at |
 | `fridge_handoffs` | node_id, sealed_payload, created_at, picked_up_at, expires_at |
 | `fridge_drive_accounts` | id, owner_user_id, label, upload_bytes_24h, cooldown_until |
 | `fridge_objects` | sha256, owner_user_id, kind, class, label, size, packed, wrapped_key, archive_sha256, replicas_required, replicas_verified, durable_at, hot_until, pinned, revision |
@@ -157,6 +171,10 @@ verified.
 | `fridge_intents` | id, owner_user_id, action (`thaw`, `pin`, `grant`), target, proposed_by (`agent` or `browser`), state, decided_at |
 | `fridge_tasks` | id, kind (`thaw`, `freeze`, `send`, `receive`, `replicate`, `handoff`), sha256, owner, params, eligible_node_ids, lease_node, lease_until, attempts, max_attempts, state (`queued`, `running`, `done`, `failed`), result, code |
 | `fridge_transfers` | grant_id, sha256, chunk_count, chunks_acked, state |
+| `fridge_owner_settings` | owner_user_id, auto_approve_tailnet, cache_ttl_hours |
+| `fridge_library` | id, owner_user_id, object_sha256, label, kind, entry, member_count, bytes, published_at |
+| `fridge_library_members` | library_id, path, size, sha256, content_type |
+| `fridge_cache_items` | item_id, owner_user_id, library_id, path, size, sha256, state, bytes_ready, pinned, task_id, last_access_at, expires_at |
 
 `kind` (`archive`, `table`) and `class` are enums. `label` matches
 `[a-z0-9-]{1,48}` and is set by the member, never taken from a file. The tables
@@ -173,13 +191,14 @@ at-least-once rules, and authenticates each node with its own token.
 
 ## Call paths
 
-- **Hot hit.** Browser calls `GET /fridge/objects/{sha}`. The API checks the
-  owner or a live read grant and answers with an internal redirect that the
-  data plane's web server serves from disk.
-- **Thaw.** On a miss the API reserves fridge space and creates a `thaw` task
-  eligible only for the owner's nodes. A node claims it, reads the archive from
-  Drive, and uploads it to the data plane over the tailnet. The data plane
-  admits it only if the sha256 matches and the reservation covers it.
+- **Hot hit.** Browser opens a library member through a content ticket. The API
+  checks the ticket and streams the member from the hot cache volume, honoring
+  `Range`.
+- **Thaw.** On a miss the API reserves cache space and creates a `thaw` task
+  eligible only for the owner's nodes. A node claims it, reads only the
+  member's blocks from Drive, and uploads the plaintext to the API over HTTPS
+  with its node token. The API admits bytes only within the reservation and
+  marks the item hot only when the member's sha256 matches the catalog.
 - **Freeze.** A browser upload lands in the fridge. A `freeze` task on an owner
   node seals and uploads it, verifies Drive's hash, and reports it. Only
   durable objects are evicted.
@@ -197,7 +216,7 @@ at-least-once rules, and authenticates each node with its own token.
 Every route is under `/fridge`, JSON in and out, on the Commons API. Node
 routes take `Authorization: Bearer fnode_<token>`; the server stores only its
 sha256 and maps it to one node and owner. Browser routes use the Commons
-session. Errors are `{"error": {"code": <enum>}}` with no free text.
+session. Errors are `{"error": {"code": <enum>}}` with no free text; a resumable upload conflict adds an integer `detail`.
 
 | Route | Caller | Body | Answer |
 | --- | --- | --- | --- |
@@ -226,7 +245,7 @@ enforce:
 - `fingerprint` is the first 16 hex digits of sha256 of the `age1...` public key
   string, in groups of four joined by `-` (`ab12-cd34-ef56-7890`). The CLI
   prints the same value so the member can compare it with the approval page.
-- An enrollment expires 10 minutes after `POST /fridge/enroll`. Enroll allows 10
+- An enrollment expires an hour after `POST /fridge/enroll`; the CLI waits 65 minutes. Enroll allows 10
   requests an hour per client address and 500 pending enrollments in all.
   `approve_url` is `https://cozycommons.dev/account?enrollment=<id>#fridge`.
 - Approving an enrollment makes the approving member its owner. Approving it
@@ -265,6 +284,158 @@ prefix. The Drive backend and a local directory backend for tests both satisfy
 it. The freezer layout matches `cold`: `_catalog/segments`, `_sealed/...`,
 `_tables/...`.
 
+## Library, hot cache and auto-approve contract (phase 3)
+
+The owner publishes an object to the **library**. Publishing sends the
+object's member list (paths, sizes, member sha256, content types) to Commons
+in plaintext; unpublished objects stay invisible to the server beyond the
+existing object row. A browser opens a published member; Commons serves it
+from the **hot cache** or asks one of the owner's nodes to thaw it. The cache
+holds plaintext.
+
+### Library and cache routes
+
+| Route | Caller | Body | Answer |
+| --- | --- | --- | --- |
+| `POST /fridge/node/library` | node | `object_sha256`, `label`, `kind` (`media`, `site`, `game`), `entry` (member path or empty), `members` (`path`, `size`, `sha256`, `content_type`; at most 20000) | `library_id`; idempotent on `object_sha256` per owner, a repeat replaces label, kind and entry |
+| `DELETE /fridge/node/library/{library_id}` | node | | 204; evicts its cache items |
+| `GET /fridge/library` | browser | | `items` (`library_id`, `label`, `kind`, `entry`, `member_count`, `bytes`, `published_at`) |
+| `GET /fridge/library/{library_id}/members?cursor=` | browser | | `members` (`path`, `size`, `content_type`, `state`: `cold`, `queued`, `filling`, `hot`, `pinned` bool) and `next`, 500 a page |
+| `POST /fridge/library/{library_id}/ticket` | browser | | `base_url` (`<content origin>/fridge/c/<ticket>/`), `expires_at` |
+| `POST /fridge/library/{library_id}/warm` | browser | `paths` (at most 200) | `items` (`path`, `state`); reserves and queues thaws without opening |
+| `GET /fridge/cache` | browser | | `used_bytes`, `reserved_bytes`, `cap_bytes`, `pinned_bytes`, `items` (`item_id`, `library_id`, `path`, `size`, `state`, `pinned`, `last_access_at`, `expires_at`) |
+| `POST /fridge/cache/{item_id}/pin`, `/unpin` | browser | | `pinned` |
+| `DELETE /fridge/cache/{item_id}` | browser | | 204 |
+| `GET /fridge/c/{ticket}/{path}` | anyone holding the ticket | | the member's bytes; see serving rules |
+| `PUT /fridge/node/cache/{item_id}` | lease holder of the item's thaw task | raw bytes, `Content-Range: bytes a-b/total` | `bytes_ready`, `state` |
+| `GET /fridge/settings`, `PUT /fridge/settings` | browser | `auto_approve_tailnet` (bool, default true), `cache_ttl_hours` (1..720, default 168) | the settings |
+
+Rules:
+
+- An item is one member of one library entry. `item_id` is the first 32 hex
+  digits of sha256 of `library_id`, a NUL byte and the member path.
+- **Reservation before write.** Opening or warming a `cold` member reserves its
+  full size inside a transaction serialized on the cache (Postgres advisory
+  lock). If used plus reserved bytes would exceed `FRIDGE_CACHE_MAX_BYTES`
+  (default 10 GiB), the server evicts unpinned `hot` items in least recently
+  accessed order until it fits; if pinned, filling and queued items still do
+  not fit, it answers 507 `cache_full`. A member larger than
+  `FRIDGE_CACHE_MAX_ITEM_BYTES` (default 4 GiB) is 413 `too_large`. Pinned
+  items may hold at most half the cap; a pin past that is 507 `pin_limit`.
+- **TTL.** Each access sets `expires_at` to now plus `cache_ttl_hours`. A sweep
+  at most every 5 minutes, and every reservation, deletes expired unpinned
+  items. Pinned items never expire.
+- **Thaw task.** A reservation creates a `thaw` task with `sha256` = the
+  object and `params` `{"item_id", "path", "size", "offset"}`, eligible only
+  for the owner's nodes with `has_drive`. One task per item. The node reads only
+  the blocks covering the member and uploads in order.
+- **Upload.** Chunks are at most 64 MiB and must start at `bytes_ready`;
+  anything else is 409 `conflict` with `bytes_ready` in the error body's
+  `detail` integer, so the node resumes there. Writes past the item's size are
+  `invalid_request`. The final chunk makes the server compare the member
+  sha256 with the library row: a match sets `hot`; a mismatch deletes the bytes,
+  returns the item to `cold` and answers 409 `replica_mismatch`. The node then
+  completes or fails the task.
+- **Serving.** A ticket is an HMAC (`FRIDGE_TICKET_SECRET`) over owner,
+  `library_id` and expiry, valid 12 hours, URL-safe base64. `GET /fridge/c/...`
+  answers `hot` members with `Range` support (206) and `ETag` = member sha256.
+  For a `filling` member it streams the ready bytes and waits for more, up to
+  30 seconds without progress; a `Range` start beyond `bytes_ready` waits the
+  same way. A `cold` member requested through a ticket is reserved and queued
+  as if warmed, and the request waits the same way. When the wait ends it is
+  503 `thawing` with `Retry-After: 5`. Every answer has `Cache-Control: private,
+  no-store`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+- **Content origin.** With `FRIDGE_CONTENT_ORIGIN` set, `/fridge/c/` answers
+  only on that host, without cookies or bearer tokens in either direction (the
+  same guard as `ARCADE_PLAYER_ORIGIN`), and every other route is absent there.
+  Without it, `/fridge/c/` answers on the API origin. There, only `video/*`,
+  `audio/*`, `image/png|jpeg|gif|webp|avif`, `application/pdf`, `text/plain` and
+  `text/vtt` are served inline, with `Content-Security-Policy: sandbox`;
+  every other type is `Content-Disposition: attachment`. A `site` or `game`
+  entry opens only when the content origin is set; otherwise the library page
+  says so.
+- **Volume.** Bytes live under `FRIDGE_CACHE_DIR` (default
+  `/var/lib/cozy-fridge-cache`) at `items/<item_id[:2]>/<item_id>`. The DB is
+  the source of truth; startup deletes files with no row and resets `filling`
+  rows whose file is shorter than `bytes_ready`.
+- Error codes added: `cache_full` 507, `pin_limit` 507, `too_large` 413,
+  `thawing` 503.
+
+Server details the routes pin down:
+
+- Publishing needs the object reported through `POST /fridge/node/objects`
+  first (404 otherwise). The first publish fixes the member list; a repeat
+  changes only label, kind and entry, and `entry` must be a member path.
+  Member paths are relative `/`-separated paths of at most 1024 bytes with no
+  empty, `.` or `..` segment, backslash or control character. Content types are
+  lowercase `type/subtype` with an optional `; charset=`.
+- Thaw `params.offset` is the item's `bytes_ready` when the task is created,
+  0 for a fresh reservation. It is not an archive offset; the node finds the
+  member's blocks in its own catalog and resumes from a 409's `detail`.
+- A reservation when the owner has no node with `has_drive` is 503
+  `unavailable`. An empty member is `hot` at once with no task.
+- A `replica_mismatch` keeps the item's task linked. When the node fails it,
+  the task requeues as usual, and the next open or warm reuses it instead of
+  queueing a second one.
+- `used_bytes`, `reserved_bytes` and `pinned_bytes` in `GET /fridge/cache`
+  count the caller's own items. `cap_bytes`, eviction and the pin limit are
+  for the whole volume.
+- `GET /fridge/c/` answers a forged ticket with 403 `forbidden`, an expired one
+  with 410 `expired`, and an unknown library or member with 404. `Range` takes
+  one range; an unsatisfiable one is 416 with `Content-Range: bytes */<size>`.
+  Minting a ticket without `FRIDGE_TICKET_SECRET` is 503 `unavailable`.
+- `POST /fridge/node/enrollments/{id}/approve` on an enrollment another member
+  already approved is 409 `conflict`; on an expired one, 410.
+- Startup returns a `filling` row whose file is shorter than `bytes_ready` to
+  `queued` with `bytes_ready` 0, and drops a `hot` row whose file has the wrong
+  length.
+
+### `fridge serve` and tailnet-owner auto-approve
+
+`fridge serve` is the long-running node agent. It heartbeats, claims `thaw` and
+`handoff` tasks, and listens on the machine's tailnet address only, port 7787.
+
+| Route | Caller | Body | Answer |
+| --- | --- | --- | --- |
+| `POST http://<tailnet ip>:7787/v1/approve` | a new machine on the tailnet | `enrollment_id`, `age_public_key` | `approved` or an error code |
+| `POST /fridge/node/enrollments/{id}/approve` | node | `age_public_key`, `witness` (`tailnet_owner`) | `state`; 403 `forbidden` when the owner turned `auto_approve_tailnet` off or the key differs from the enrollment's |
+
+The serving node approves only when all of these hold. It asks its local
+tailscaled to identify the caller's address (`WhoIs`). The caller's login
+equals this node's own login, and the caller's node has no tags and is not
+shared in. The enrollment is `pending`, and its key equals the key the caller
+sent over that connection. The server records `approved_by_node_id` and
+`approval_witness` on the new node, and `GET /fridge/nodes` shows them.
+
+`fridge enroll` tries it before printing the browser link. It lists online
+peers with the same login from `tailscale status --json`, posts the
+enrollment to each one's `:7787` and stops at the first `approved`. Without
+Tailscale, or when nobody approves within 10 seconds, it falls back to the
+browser link. `fridge add <ssh-host>` runs `fridge enroll --name <ssh-host>`
+on that host over SSH, installing the release binary first when missing.
+
+The tailnet route answers `{"state": "approved"}` or `{"error": {"code"}}`
+(403 `forbidden` for every refused caller, the control plane's 403 included).
+A thaw task completes with `result` `{"bytes": <size>}` and a handoff task with
+`{"served": 1}`. An empty member is uploaded as one empty `PUT` with
+`Content-Range: bytes */0`.
+
+Fridge treats a Tailscale login as the ownership witness only together with
+an already enrolled node of the same Commons owner. Reachability alone never
+approves anything.
+
+### Library CLI
+
+- `fridge publish <object> [--label] [--kind media|site|game] [--entry PATH]`
+  publishes an existing object's members from the local catalog.
+- `fridge freeze ... --publish` does both.
+- `fridge unpublish <object>` uses the `library_id` recorded locally when this
+  machine published it; `fridge unpublish <library_id>` works from any node.
+- `object_sha256` is the catalog record's `content_sha256` (the digest of
+  member paths, sizes and sha256s), the same identity `POST /fridge/node/objects`
+  uses as `sha256`. A `thaw` task's `sha256` may be either it or the archive
+  sha256; the node resolves both.
+
 ## Invariants
 
 1. The control plane is the source of truth; every tier holds copies. Nothing
@@ -282,8 +453,13 @@ it. The freezer layout matches `cold`: `_catalog/segments`, `_sealed/...`,
    fixed-size volume.
 6. The CLI has no delete command for frozen objects.
 7. Disc images and saves are rejected as grant targets by the server.
-8. Hot files are served from a separate origin with
-   `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
+8. Hot files carry `X-Content-Type-Options: nosniff`. Members whose content
+   type can run script (HTML, SVG, JS, XML) are served only on the content
+   origin, which carries no Commons credentials. On the API origin, only
+   allowlisted media types are served inline, with
+   `Content-Security-Policy: sandbox`; anything else is `attachment`.
+9. The hot cache holds plaintext the owner chose to publish. It lives on its
+   own fixed-size volume and is readable by VPS administrators.
 
 ## Open questions to verify before the matching phase
 

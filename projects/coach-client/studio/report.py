@@ -14,7 +14,7 @@ from typing import Any
 
 import evidence
 import meta
-from coach import TRADE_MS, attackers_by_round, contexts, is_competitive, loc
+from coach import attackers_by_round, contexts, is_competitive, loc
 
 Json = dict[str, Any]
 SWING_M = 12  # a teammate this close to a blinded enemy could have peeked them before the blind ends
@@ -570,37 +570,3 @@ def site_entries(docs: list[Json], mine: set[str], matches: dict[str, Json], cal
 
 
 TRADE_WHAT = {"you": "you traded it", "team": "another teammate traded it", "died": "you died too", "none": "nobody traded it"}
-
-
-def _mmss(seconds: float) -> str:
-    s = max(0, int(seconds))
-    return f"{s // 60}:{s % 60:02d}"
-
-
-def match_facts(match: Json, docs: list[Json], mine: set[str], callouts: meta.Callouts) -> dict[int, list[str]]:
-    ctxs = contexts([match], mine)
-    if not ctxs:
-        return {}
-    ctx = ctxs[0]
-    md = match["metadata"]
-    cs = callouts.get(md["map"]["name"])
-    agent = {p["puuid"]: p.get("agent", {}).get("name") or "a player" for p in match.get("players", [])}
-    out: dict[int, list[str]] = {}
-    for c in meta.trade_chances(ctx):
-        at = meta.nearest(cs, c["mate_at"]) if cs else None
-        out.setdefault(c["round"] + 1, []).append(
-            f"{_mmss(c['t_ms'] / 1000)} your {agent.get(c['mate'], 'teammate')} died {c['d']:.0f} m from you"
-            f"{f' at {at}' if at else ''} to {agent.get(c['killer'], 'an enemy')}; {TRADE_WHAT[c['kind']]} within {TRADE_MS / 1000:g} s.")
-    docs = [d for d in docs if d.get("match_id") == md["match_id"]]
-    entries = site_entries(docs, mine, {md["match_id"]: match}, callouts) if docs else None
-    for r in (entries or {}).get("rows", []):
-        lead = (f", {r['first_by_s']:g} s after {r['first_agent']}" if r["first_by_s"] is not None
-                else f", first in; {r['next_agent']} followed {r['next_s']:g} s later" if r["next_s"] is not None else ", alone")
-        near = f"; nearest teammate {r['nearest_agent']} {r['nearest_m']} m away" if r["nearest_m"] is not None else ""
-        fl = r["flash"]
-        flash = (f"; {fl['by']} flashed {fl['lead_s']:g} s before, blinding {fl['enemies']} enem{'y' if fl['enemies'] == 1 else 'ies'}"
-                 if fl else "; no teammate flash in the 3 s before")
-        died = ("; you died within 5 s" + (" and were traded" if r["traded"] else ", not traded")) if r["died"] else ""
-        out.setdefault(r["round"], []).append(
-            f"{_mmss(r['t'])} you stepped onto {r['site']} Site, {r['order']} of {r['of']} attackers{lead}{near}{flash}{died}.")
-    return out

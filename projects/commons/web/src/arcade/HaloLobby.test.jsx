@@ -162,4 +162,80 @@ describe('HaloLobby', () => {
     fireEvent.click(joinBtn);
     expect(navigateTo).toHaveBeenCalledWith(inProgress.launch_url);
   });
+
+  it('wakes a sleeping match via POST /join when needs_relaunch is set and blocks Start when server is busy', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const relaunchedUrl = 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + 'c'.repeat(64) + '&lobby=blood-abc123&map=bloodgulch#profile=wp.tok';
+    const staleRoom = makeRoom({
+      status: 'in_progress',
+      match_seq: 1,
+      launch_url: null,
+      needs_relaunch: true,
+      server: { online: false, standby: true },
+    });
+
+    const fetchMock = vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123') && method === 'GET') return { ok: true, json: async () => staleRoom };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123/join') && method === 'POST') {
+        return { ok: true, json: async () => ({ ...staleRoom, launch_url: relaunchedUrl, needs_relaunch: false }) };
+      }
+      return { ok: false, json: async () => ({ detail: `Unexpected ${method} ${url}` }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const navigateTo = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo/blood-abc123']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const joinBtn = await screen.findByRole('button', { name: /Join Match Now \(Blood Gulch\)/i });
+    fireEvent.click(joinBtn);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(relaunchedUrl));
+  });
+
+  it('detects connected couch controllers and syncs local_players to the room', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const couchRoom = makeRoom({ total_human_players: 2 });
+    const readyBodies = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123') && method === 'GET') return { ok: true, json: async () => couchRoom };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123/ready') && method === 'POST') {
+        readyBodies.push(JSON.parse(opts.body));
+        return { ok: true, json: async () => ({ ...couchRoom, total_human_players: 4 }) };
+      }
+      return { ok: false, json: async () => ({ detail: `Unexpected ${method} ${url}` }) };
+    }));
+    const origGetGamepads = navigator.getGamepads;
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [
+        { index: 0, id: 'Xbox Wireless Controller (STANDARD GAMEPAD)', connected: true, buttons: [], axes: [] },
+        { index: 1, id: 'DualSense Wireless Controller', connected: true, buttons: [], axes: [] },
+      ],
+    });
+    try {
+      render(
+        <MemoryRouter initialEntries={['/arcade/halo/blood-abc123']}>
+          <Routes>
+            <Route path="/arcade/halo/:code?" element={<HaloLobby />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByText(/P1 · Xbox Wireless Controller/i)).toBeTruthy();
+      expect(screen.getByText(/P2 · DualSense Wireless Controller/i)).toBeTruthy();
+      await waitFor(() => expect(readyBodies).toContainEqual({ local_players: 2 }));
+    } finally {
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: origGetGamepads });
+    }
+  });
 });

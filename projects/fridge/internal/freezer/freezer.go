@@ -17,11 +17,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"golang.org/x/crypto/chacha20poly1305"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/archive"
 	"github.com/cozycommons/cc/projects/fridge/internal/catalog"
@@ -44,6 +44,7 @@ var (
 	ErrUnknownRef = errors.New("no such object in the local catalog")
 	ErrNoMember   = errors.New("the object has no such member")
 	ErrChanged    = errors.New("source changed while freezing")
+	ErrBlockSize  = errors.New("block size must be a power of two from 64 KiB to 8 MiB")
 
 	Namespace = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`)
 	Name      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -149,15 +150,18 @@ func (f *Freezer) Sync(ctx context.Context) (*SyncResult, error) {
 			return nil, err
 		}
 		body, err := keys.OpenMaybe(raw, f.Keys)
+		if errors.Is(err, keys.ErrNotRecipient) || errors.Is(err, keys.ErrNoIdentity) {
+			return nil, fmt.Errorf("segment %s: %w", name, err)
+		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: segment %s does not open: %v", catalog.ErrBadSegment, name, err)
 		}
 		records, err := catalog.ParseSegment(body)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("segment %s: %w", name, err)
 		}
 		if err := f.Catalog.ApplySegment(name, records); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("segment %s: %w", name, err)
 		}
 		n++
 	}
@@ -382,6 +386,61 @@ type FreezeOptions struct {
 	Name      string
 	Class     string
 	Purpose   string
+	Block     int
+}
+
+var mediaExtensions = map[string]bool{
+	".mp4": true, ".m4v": true, ".mov": true, ".mkv": true, ".webm": true, ".avi": true, ".ts": true, ".m2ts": true,
+	".mpg": true, ".mpeg": true, ".ogv": true, ".mp3": true, ".m4a": true, ".aac": true, ".flac": true, ".ogg": true,
+	".oga": true, ".opus": true, ".wav": true,
+}
+
+func ValidBlock(block int) error {
+	if block < archive.MinBlock || block > archive.MaxBlock || block&(block-1) != 0 {
+		return ErrBlockSize
+	}
+	return nil
+}
+
+func ParseBlock(s string) (int, error) {
+	units := []struct {
+		suffix string
+		scale  int
+	}{{"KiB", 1 << 10}, {"MiB", 1 << 20}, {"K", 1 << 10}, {"M", 1 << 20}, {"k", 1 << 10}, {"m", 1 << 20}, {"", 1}}
+	for _, u := range units {
+		digits, ok := strings.CutSuffix(s, u.suffix)
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(digits)
+		if err != nil || n <= 0 || n > archive.MaxBlock/u.scale {
+			return 0, ErrBlockSize
+		}
+		return n * u.scale, ValidBlock(n * u.scale)
+	}
+	return 0, ErrBlockSize
+}
+
+func AutoBlock(src string) (int, error) {
+	files, err := sourceFiles(src)
+	if err != nil {
+		return 0, err
+	}
+	var media, total int64
+	for _, sf := range files {
+		st, err := os.Stat(sf.path)
+		if err != nil {
+			return 0, err
+		}
+		total += st.Size()
+		if mediaExtensions[strings.ToLower(path.Ext(sf.rel))] {
+			media += st.Size()
+		}
+	}
+	if total > 0 && 2*media >= total {
+		return archive.MediaBlock, nil
+	}
+	return archive.DefaultBlock, nil
 }
 
 type Summary struct {
@@ -426,6 +485,11 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 	if f.Keys == nil {
 		return nil, keys.ErrNoIdentity
 	}
+	if opts.Block != 0 {
+		if err := ValidBlock(opts.Block); err != nil {
+			return nil, err
+		}
+	}
 	abs, err := filepath.Abs(src)
 	if err != nil {
 		return nil, err
@@ -465,13 +529,24 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 	}
 	defer done()
 	local := filepath.Join(dir, "payload.cold")
-	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys})
+	block := opts.Block
+	if block == 0 {
+		if block, err = AutoBlock(abs); err != nil {
+			return nil, err
+		}
+	}
+	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys, Block: block})
 	if err != nil {
 		return nil, err
 	}
 	members := make([]catalog.Member, len(res.Members))
+	layouts := make([]archive.Layout, len(res.Members))
 	for i, m := range res.Members {
-		members[i] = catalog.Member(m)
+		members[i] = catalog.Member{Path: m.Path, Offset: m.Offset, Packed: m.Packed, Size: m.Size, SHA256: m.SHA256, Mode: m.Mode}
+		layouts[i] = m.Layout(res.Block)
+		if err := layouts[i].Check(); err != nil {
+			return nil, err
+		}
 	}
 	if ContentDigest(members) != digest {
 		return nil, ErrChanged
@@ -484,7 +559,11 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 	if err := f.UploadFile(ctx, rel, local, res.SHA256); err != nil {
 		return nil, err
 	}
-	meta, err := json.Marshal(map[string]any{"fridge": map[string]any{"class": opts.Class, "wrapped_key": base64.StdEncoding.EncodeToString(wrapped)}})
+	meta, err := json.Marshal(map[string]any{"fridge": map[string]any{
+		"class":       opts.Class,
+		"wrapped_key": base64.StdEncoding.EncodeToString(wrapped),
+		"blocks":      catalog.NewBlocksMeta(res.Block, layouts),
+	}})
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +664,7 @@ func (f *Freezer) Thaw(ctx context.Context, ref, dest string) (*ThawResult, erro
 	}
 	members, err := archive.Unpack(local, dest, f.Keys, dict)
 	if err != nil {
-		return nil, err
+		return nil, objectErr(o, err)
 	}
 	return &ThawResult{ID: o.ID, Dest: dest, Files: len(members), BytesRead: o.Packed, SHA256Verified: true}, nil
 }
@@ -601,85 +680,223 @@ func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
+func objectErr(o *catalog.Object, err error) error {
+	return fmt.Errorf("%s (%s): %w", o.RemotePath, o.ID, err)
+}
+
 func (f *Freezer) ThawMember(ctx context.Context, ref, member, dest string) (*ThawResult, error) {
 	o, err := f.Resolve(ref)
 	if err != nil {
 		return nil, err
 	}
-	dict, err := f.Dictionary(ctx, o.DictID)
-	if err != nil {
-		return nil, err
-	}
-	obj, err := f.Remote.Open(ctx, o.RemotePath)
-	if err != nil {
-		return nil, err
-	}
-	defer obj.Close()
-	if obj.Size() != o.Packed {
-		return nil, fmt.Errorf("%w: %s", ErrMismatch, o.RemotePath)
-	}
-	counted := &countingReaderAt{r: obj}
-	a, err := archive.Open(counted, obj.Size(), f.Keys)
-	if err != nil {
-		return nil, err
-	}
-	var m *archive.Member
-	for i := range a.Members {
-		if a.Members[i].Path == member {
-			m = &a.Members[i]
-		}
-	}
-	if m == nil {
-		return nil, ErrNoMember
-	}
 	target := dest
 	if st, err := os.Stat(dest); err == nil && st.IsDir() {
-		if target, err = archive.SafeTarget(dest, path.Base(m.Path)); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := os.Stat(target); err == nil {
-		return nil, fmt.Errorf("%w: %s", archive.ErrExists, target)
-	}
-	var aead interface {
-		Seal(dst, nonce, plaintext, additionalData []byte) []byte
-		Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error)
-	}
-	if a.Sealed {
-		wrapped, err := archive.ReadKeyHeader(counted)
-		if err != nil {
-			return nil, err
-		}
-		if f.Keys == nil {
-			return nil, archive.ErrNeedsKey
-		}
-		dataKey, err := f.Keys.Open(wrapped)
-		if err != nil {
-			return nil, err
-		}
-		if aead, err = chacha20poly1305.New(dataKey); err != nil {
+		if target, err = archive.SafeTarget(dest, path.Base(member)); err != nil {
 			return nil, err
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return nil, err
 	}
-	part := target + ".part"
-	out, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	var read int64
+	err = archive.WriteFile(target, func(w io.Writer) error {
+		var err error
+		read, err = f.StreamMember(ctx, o, member, w)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	src := bufio.NewReaderSize(io.NewSectionReader(counted, int64(m.Offset), int64(m.Packed)), copyBufferSize)
-	err = archive.DecodeMember(src, out, *m, aead, dict)
-	if cerr := out.Close(); err == nil {
-		err = cerr
+	return &ThawResult{ID: o.ID, Dest: target, Member: member, BytesRead: read, SHA256Verified: true}, nil
+}
+
+func WrappedKey(o *catalog.Object) ([]byte, error) {
+	var meta struct {
+		Fridge struct {
+			WrappedKey string `json:"wrapped_key"`
+		} `json:"fridge"`
 	}
-	if err == nil {
-		err = os.Rename(part, target)
+	if len(o.Meta) == 0 || json.Unmarshal(o.Meta, &meta) != nil || meta.Fridge.WrappedKey == "" {
+		return nil, nil
 	}
+	return base64.StdEncoding.DecodeString(meta.Fridge.WrappedKey)
+}
+
+type openedArchive struct {
+	obj     remote.Object
+	counted *countingReaderAt
+	archive *archive.Archive
+}
+
+func (f *Freezer) openArchive(ctx context.Context, o *catalog.Object) (*openedArchive, error) {
+	obj, err := f.Remote.Open(ctx, o.RemotePath)
 	if err != nil {
-		os.Remove(part)
+		return nil, objectErr(o, err)
+	}
+	if obj.Size() != o.Packed {
+		obj.Close()
+		return nil, objectErr(o, fmt.Errorf("%w: remote holds %d bytes, catalog says %d", ErrMismatch, obj.Size(), o.Packed))
+	}
+	counted := &countingReaderAt{r: obj}
+	a, err := f.openVerified(o, counted, obj.Size())
+	if err != nil {
+		obj.Close()
+		return nil, objectErr(o, err)
+	}
+	return &openedArchive{obj, counted, a}, nil
+}
+
+func (f *Freezer) openVerified(o *catalog.Object, r io.ReaderAt, size int64) (*archive.Archive, error) {
+	cataloged, err := WrappedKey(o)
+	if err != nil {
+		return nil, fmt.Errorf("%w: catalog wrapped_key is not base64", catalog.ErrBadSegment)
+	}
+	if cataloged == nil {
+		return archive.Open(r, size, f.Keys)
+	}
+	dataKey, err := archive.UnwrapKey(cataloged, f.Keys)
+	if err != nil {
 		return nil, err
 	}
-	return &ThawResult{ID: o.ID, Dest: target, Member: m.Path, BytesRead: counted.n, SHA256Verified: true}, nil
+	a, err := archive.OpenWithKey(r, size, dataKey)
+	if err != nil {
+		return nil, err
+	}
+	if !a.Sealed {
+		return nil, fmt.Errorf("%w: catalog holds a wrapped key but the archive is plain", ErrMismatch)
+	}
+	if !bytes.Equal(cataloged, a.Wrapped) {
+		return nil, fmt.Errorf("%w: header differs from the catalog's wrapped key", archive.ErrKeyHeader)
+	}
+	return a, nil
+}
+
+func (f *Freezer) catalogMember(o *catalog.Object, member string) (*catalog.Member, error) {
+	members, err := f.Catalog.Members(o.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range members {
+		if members[i].Path == member {
+			return &members[i], nil
+		}
+	}
+	if len(members) == 0 {
+		return nil, nil
+	}
+	return nil, objectErr(o, fmt.Errorf("%w: %s", ErrNoMember, member))
+}
+
+func findMember(a *archive.Archive, member string) *archive.Member {
+	for i := range a.Members {
+		if a.Members[i].Path == member {
+			return &a.Members[i]
+		}
+	}
+	return nil
+}
+
+func sameMember(c catalog.Member, m archive.Member) bool {
+	return c.Path == m.Path && c.Offset == m.Offset && c.Packed == m.Packed && c.Size == m.Size && c.SHA256 == m.SHA256 && c.Mode == m.Mode
+}
+
+func (f *Freezer) StreamMember(ctx context.Context, o *catalog.Object, member string, w io.Writer) (int64, error) {
+	want, err := f.catalogMember(o, member)
+	if err != nil {
+		return 0, err
+	}
+	dict, err := f.Dictionary(ctx, o.DictID)
+	if err != nil {
+		return 0, err
+	}
+	oa, err := f.openArchive(ctx, o)
+	if err != nil {
+		return 0, err
+	}
+	defer oa.obj.Close()
+	m := findMember(oa.archive, member)
+	if m == nil {
+		return oa.counted.n, objectErr(o, fmt.Errorf("%w: %s", ErrNoMember, member))
+	}
+	if want != nil && !sameMember(*want, *m) {
+		return oa.counted.n, objectErr(o, fmt.Errorf("%w: archive index entry for %s differs from the catalog", ErrMismatch, member))
+	}
+	layouts, err := f.Catalog.Layouts(o.ID)
+	if err != nil {
+		return oa.counted.n, err
+	}
+	sealedHash := sha256.New()
+	section := io.TeeReader(io.NewSectionReader(oa.counted, int64(m.Offset), int64(m.Packed)), sealedHash)
+	src := bufio.NewReaderSize(section, copyBufferSize)
+	if err := oa.archive.DecodeFrom(src, *m, w, dict); err != nil {
+		return oa.counted.n, objectErr(o, err)
+	}
+	if l, ok := layouts[member]; ok && hex.EncodeToString(sealedHash.Sum(nil)) != l.SealedSHA256 {
+		return oa.counted.n, objectErr(o, fmt.Errorf("%w: sealed bytes of %s differ from the catalog's sealed sha256", ErrMismatch, member))
+	}
+	return oa.counted.n, nil
+}
+
+func (f *Freezer) MemberLayout(ctx context.Context, o *catalog.Object, member string) (archive.Layout, error) {
+	layouts, err := f.Catalog.Layouts(o.ID)
+	if err != nil {
+		return archive.Layout{}, err
+	}
+	if l, ok := layouts[member]; ok {
+		return l, nil
+	}
+	want, err := f.catalogMember(o, member)
+	if err != nil {
+		return archive.Layout{}, err
+	}
+	oa, err := f.openArchive(ctx, o)
+	if err != nil {
+		return archive.Layout{}, err
+	}
+	defer oa.obj.Close()
+	m := findMember(oa.archive, member)
+	if m == nil {
+		return archive.Layout{}, objectErr(o, fmt.Errorf("%w: %s", ErrNoMember, member))
+	}
+	if want != nil && !sameMember(*want, *m) {
+		return archive.Layout{}, objectErr(o, fmt.Errorf("%w: archive index entry for %s differs from the catalog", ErrMismatch, member))
+	}
+	l, err := oa.archive.Layout(*m)
+	if err != nil {
+		return archive.Layout{}, objectErr(o, err)
+	}
+	return l, nil
+}
+
+func (f *Freezer) DataKey(ctx context.Context, o *catalog.Object) ([]byte, error) {
+	wrapped, err := WrappedKey(o)
+	if err != nil {
+		return nil, objectErr(o, fmt.Errorf("%w: catalog wrapped_key is not base64", catalog.ErrBadSegment))
+	}
+	if wrapped == nil {
+		obj, err := f.Remote.Open(ctx, o.RemotePath)
+		if err != nil {
+			return nil, objectErr(o, err)
+		}
+		defer obj.Close()
+		if wrapped, err = archive.ReadKeyHeader(obj); err != nil {
+			return nil, objectErr(o, err)
+		}
+	}
+	key, err := archive.UnwrapKey(wrapped, f.Keys)
+	if err != nil {
+		return nil, objectErr(o, err)
+	}
+	return key, nil
+}
+
+func (f *Freezer) BySHA256(sha string) (*catalog.Object, error) {
+	o, err := f.Catalog.BySHA256(sha)
+	if err != nil {
+		return nil, err
+	}
+	if o == nil {
+		return nil, ErrUnknownRef
+	}
+	return o, nil
 }

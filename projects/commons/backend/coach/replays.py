@@ -23,11 +23,13 @@ import hashlib
 import io
 import json
 import logging
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 import zlib
 
-from . import study
+from . import mechanics, study
 from .flash_service import replay_prep_slot
 from .store import CoachStore
 from .constants import (
@@ -282,7 +284,13 @@ class CoachReplayStore:
         }
 
     @replay_prep_slot()
-    def analyze_match(self, uid: str, game_id: str, match_id: str) -> dict[str, Any]:
+    def analyze_match(
+        self,
+        uid: str,
+        game_id: str,
+        match_id: str,
+        collision_for: Callable[[str], Path | None] | None = None,
+    ) -> dict[str, Any]:
         raw_gz = self.download_replay(uid, game_id, match_id)
         doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
         store = CoachStore(self.supabase)
@@ -293,6 +301,13 @@ class CoachReplayStore:
             focus_handle=str(profile.get("handle") or ""),
             focus_handles=handles,
         )
+        summary = result["summary"]
+        focus = str(summary.get("focus_puuid") or "")
+        collision = collision_for(str(summary.get("map_id") or "")) if collision_for and focus else None
+        if collision is not None:
+            duels = mechanics.run_isolated(doc, collision, focus)
+            if duels is not None:
+                summary["mechanics"] = duels
         return store.save_match_analysis(
             uid,
             game_id,

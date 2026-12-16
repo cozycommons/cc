@@ -1,21 +1,28 @@
 import base64
 import binascii
 import hashlib
+import re
 import secrets
 import time
+from functools import lru_cache
 from datetime import datetime, timezone
 from typing import Annotated, Callable, Literal
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import Path as PathParam
+from fastapi import Query
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from commons_account.routes import current_user
 
-from .store import Store
+from . import cache
+from .cache import CacheConfig
+from .store import Store, StoreRefusal
 
 ACCOUNT_URL = 'https://cozycommons.dev/account'
 ENROLL_WINDOW_S = 3600
@@ -28,6 +35,20 @@ MAX_WRAPPED_KEY = 4096
 MAX_OBJECT_BYTES = 1 << 40
 MIRROR_PAGE = 200
 NODE_TOKEN_PREFIX = 'fnode_'
+MAX_MEMBERS = 20000
+MEMBER_PAGE = 500
+MAX_WARM = 200
+MAX_CHUNK = 64 << 20
+MAX_LIBRARY_BODY = 16 << 20
+CACHE_LIST = 2000
+WAIT_SECONDS = 30.0
+POLL_SECONDS = 0.5
+SWEEP_SECONDS = 300.0
+READ_BLOCK = 1 << 20
+CONTENT_HEADERS = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+                   'Referrer-Policy': 'no-referrer'}
+REFUSALS = {'not_found': 404, 'too_large': 413, 'cache_full': 507, 'pin_limit': 507, 'unavailable': 503,
+            'invalid_request': 422, 'forbidden': 403, 'conflict': 409, 'expired': 410}
 
 Label = Annotated[str, StringConstraints(pattern=r'^[a-z0-9-]{1,48}$')]
 Sha256 = Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{64}$')]
@@ -35,22 +56,28 @@ AgePublicKey = Annotated[str, StringConstraints(pattern=r'^age1[02-9ac-hj-np-z]{
 Version = Annotated[str, StringConstraints(pattern=r'^[0-9A-Za-z.+-]{1,32}$')]
 Code = Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_]{0,47}$')]
 Platform = Literal['windows', 'darwin', 'linux']
+MemberPath = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+ContentType = Annotated[str, StringConstraints(
+    pattern=r'^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(; ?charset=[a-z0-9_-]{1,24})?$')]
 TaskKind = Literal['thaw', 'freeze', 'send', 'receive', 'replicate', 'handoff']
 
 HTTP_CODES = {400: 'invalid_request', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found',
-              405: 'invalid_request', 409: 'conflict', 410: 'expired', 413: 'too_large', 422: 'invalid_request',
-              429: 'rate_limited', 503: 'unavailable'}
+              405: 'invalid_request', 409: 'conflict', 410: 'expired', 413: 'too_large', 416: 'invalid_request',
+              422: 'invalid_request', 429: 'rate_limited', 503: 'unavailable', 507: 'cache_full'}
 
 
 class FridgeError(Exception):
-    def __init__(self, status: int, code: str):
+    def __init__(self, status: int, code: str, detail: int | None = None, headers: dict | None = None):
         super().__init__(code)
         self.status = status
         self.code = code
+        self.detail = detail
+        self.headers = headers or {}
 
 
-def failure(status: int, code: str) -> JSONResponse:
-    return JSONResponse({'error': {'code': code}}, status_code=status, headers={'Cache-Control': 'no-store'})
+def failure(status: int, code: str, detail: int | None = None) -> JSONResponse:
+    error: dict = {'code': code} if detail is None else {'code': code, 'detail': detail}
+    return JSONResponse({'error': error}, status_code=status, headers={'Cache-Control': 'no-store'})
 
 
 class FridgeRoute(APIRoute):
@@ -61,7 +88,11 @@ class FridgeRoute(APIRoute):
             try:
                 return await handler(request)
             except FridgeError as error:
-                return failure(error.status, error.code)
+                answer = failure(error.status, error.code, error.detail)
+                answer.headers.update(error.headers)
+                return answer
+            except StoreRefusal as refusal:
+                return failure(REFUSALS.get(refusal.code, 409), refusal.code)
             except (RequestValidationError, ValidationError):
                 return failure(422, 'invalid_request')
             except HTTPException as error:
@@ -128,13 +159,13 @@ class ObjectReport(Strict):
     label: Label
     size: int = Field(ge=0, le=MAX_OBJECT_BYTES)
     packed: int = Field(ge=0, le=MAX_OBJECT_BYTES)
-    wrapped_key: str
+    wrapped_key: str | None = None
     replica: Replica
 
     @field_validator('wrapped_key')
     @classmethod
-    def key(cls, value: str) -> str:
-        return sealed(value, MAX_WRAPPED_KEY)
+    def key(cls, value: str | None) -> str | None:
+        return None if value is None else sealed(value, MAX_WRAPPED_KEY)
 
 
 class Claim(Strict):
@@ -277,7 +308,8 @@ def deny(enrollment_id: UUID, user=Depends(current_user), fridge: Store = Depend
 def node_view(node: dict) -> dict:
     return {'node_id': node['id'], 'name': node['name'], 'platform': node['platform'],
             'fingerprint': node['fingerprint'], 'has_drive': node['has_drive'],
-            'approved_at': node['approved_at'], 'last_seen_at': node['last_seen_at']}
+            'approved_at': node['approved_at'], 'last_seen_at': node['last_seen_at'],
+            'approved_by_node_id': node['approved_by_node_id'], 'approval_witness': node['approval_witness']}
 
 
 @router.get('/nodes')
@@ -386,3 +418,391 @@ async def task_complete(task_id: UUID, request: Request, node=Depends(current_no
 async def task_fail(task_id: UUID, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
     form = await body(request, Fail)
     return settled(fridge.settle(str(task_id), node['id'], 'fail', LEASE_SECONDS, code=form.code))
+
+
+ItemId = Annotated[str, PathParam(pattern=r'^[0-9a-f]{32}$')]
+
+
+def checked_member_path(value: str) -> str:
+    if (len(value.encode()) > 1024 or value.startswith('/') or '\\' in value
+            or any(ord(char) < 0x20 or ord(char) == 0x7f for char in value)
+            or any(part in ('', '.', '..') for part in value.split('/'))):
+        raise ValueError('member path must be a relative slash path')
+    return value
+
+
+class Member(Strict):
+    path: MemberPath
+    size: int = Field(ge=0, le=MAX_OBJECT_BYTES)
+    sha256: Sha256
+    content_type: ContentType
+
+    @field_validator('path')
+    @classmethod
+    def relative(cls, value: str) -> str:
+        return checked_member_path(value)
+
+
+class Publish(Strict):
+    object_sha256: Sha256
+    label: Label
+    kind: Literal['media', 'site', 'game']
+    entry: str = Field(max_length=1024)
+    members: list[Member] = Field(min_length=1, max_length=MAX_MEMBERS)
+
+    @model_validator(mode='after')
+    def consistent(self) -> 'Publish':
+        paths = {member.path for member in self.members}
+        if len(paths) != len(self.members) or (self.entry and self.entry not in paths):
+            raise ValueError('paths must be unique and the entry one of them')
+        return self
+
+
+class Warm(Strict):
+    paths: list[MemberPath] = Field(min_length=1, max_length=MAX_WARM)
+
+
+class Settings(Strict):
+    auto_approve_tailnet: bool | None = None
+    cache_ttl_hours: int | None = Field(default=None, ge=1, le=720)
+
+
+class NodeApproval(Strict):
+    age_public_key: AgePublicKey
+    witness: Literal['tailnet_owner']
+
+
+@lru_cache(maxsize=1)
+def env_cache_config() -> CacheConfig:
+    return cache.config_from_env()
+
+
+def app_cache_config(app) -> CacheConfig:
+    return getattr(app.state, 'fridge_cache', None) or env_cache_config()
+
+
+def cache_config(request: Request) -> CacheConfig:
+    return app_cache_config(request.app)
+
+
+_last_sweep = [float('-inf')]
+
+
+def maybe_sweep(fridge: Store, config: CacheConfig) -> None:
+    moment = time.monotonic()
+    if moment - _last_sweep[0] < SWEEP_SECONDS:
+        return
+    _last_sweep[0] = moment
+    cache.remove(config, fridge.sweep())
+
+
+def reconcile_cache(app) -> None:
+    config = app_cache_config(app)
+    fridge = Store(app.state.fridge_supabase)
+    filling, hot = cache.reconcile(config, fridge.live_items)
+    fridge.reset_items(filling, hot)
+    cache.remove(config, fridge.sweep())
+
+
+def open_members(fridge: Store, config: CacheConfig, owner_user_id: str, library_id: str, paths: list[str]) -> list[dict]:
+    answer = fridge.open_items(owner_user_id, library_id, paths, [cache.item_id(library_id, path) for path in paths],
+                               config.max_bytes, config.max_item_bytes)
+    cache.remove(config, answer['evicted'])
+    return answer['items']
+
+
+def owned_library(fridge: Store, owner_user_id: str, library_id: UUID) -> dict:
+    entry = fridge.library_entry(owner_user_id, str(library_id))
+    if not entry:
+        raise FridgeError(404, 'not_found')
+    return entry
+
+
+def library_view(entry: dict) -> dict:
+    return {'library_id': entry['id'], 'label': entry['label'], 'kind': entry['kind'], 'entry': entry['entry'],
+            'member_count': entry['member_count'], 'bytes': entry['bytes'], 'published_at': entry['published_at']}
+
+
+def item_view(item: dict) -> dict:
+    return {'item_id': item['item_id'], 'library_id': item['library_id'], 'path': item['path'], 'size': item['size'],
+            'state': item['state'], 'pinned': item['pinned'], 'last_access_at': item['last_access_at'],
+            'expires_at': item['expires_at']}
+
+
+@router.post('/node/enrollments/{enrollment_id}/approve')
+async def node_approve(enrollment_id: UUID, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
+    form = await body(request, NodeApproval)
+    outcome = fridge.node_approve(str(enrollment_id), node['id'], form.age_public_key, form.witness)
+    if outcome == 'approved':
+        return {'state': 'approved'}
+    raise FridgeError(*{'not_found': (404, 'not_found'), 'expired': (410, 'expired'), 'forbidden': (403, 'forbidden'),
+                        'key_mismatch': (403, 'forbidden')}.get(outcome, (409, 'conflict')))
+
+
+@router.get('/settings')
+def get_settings(user=Depends(current_user), fridge: Store = Depends(store)):
+    return fridge.settings(str(user.id))
+
+
+@router.put('/settings')
+async def put_settings(request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    form = await body(request, Settings)
+    saved = fridge.save_settings(str(user.id), form.model_dump(exclude_none=True))
+    return {'auto_approve_tailnet': saved['auto_approve_tailnet'], 'cache_ttl_hours': saved['cache_ttl_hours']}
+
+
+@router.post('/node/library')
+async def publish(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
+    if int(request.headers.get('content-length') or 0) > MAX_LIBRARY_BODY:
+        raise FridgeError(413, 'too_large')
+    form = await body(request, Publish)
+    outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
+                             [member.model_dump() for member in form.members])
+    if outcome == 'not_found':
+        raise FridgeError(404, 'not_found')
+    if outcome == 'invalid_request':
+        raise FridgeError(422, 'invalid_request')
+    return {'library_id': outcome}
+
+
+@router.delete('/node/library/{library_id}', status_code=204)
+def unpublish(library_id: UUID, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
+    items = fridge.unpublish(node['owner_user_id'], str(library_id))
+    if items is None:
+        raise FridgeError(404, 'not_found')
+    cache.remove(cache_config(request), items)
+
+
+@router.get('/library')
+def library(user=Depends(current_user), fridge: Store = Depends(store)):
+    return {'items': [library_view(entry) for entry in fridge.library(str(user.id))]}
+
+
+@router.get('/library/{library_id}/members')
+def library_members(library_id: UUID, cursor: Annotated[str | None, Query(max_length=1024)] = None,
+                    user=Depends(current_user), fridge: Store = Depends(store)):
+    owned_library(fridge, str(user.id), library_id)
+    page = fridge.members(str(library_id), cursor, MEMBER_PAGE)
+    items = {item['path']: item for item in fridge.items_between(str(library_id), page[0]['path'], page[-1]['path'])} if page else {}
+    return {
+        'members': [{'path': member['path'], 'size': member['size'], 'content_type': member['content_type'],
+                     'state': items[member['path']]['state'] if member['path'] in items else 'cold',
+                     'bytes_ready': items[member['path']]['bytes_ready'] if member['path'] in items else 0,
+                     'pinned': bool(items.get(member['path'], {}).get('pinned'))} for member in page],
+        'next': page[-1]['path'] if len(page) == MEMBER_PAGE else None,
+    }
+
+
+@router.post('/library/{library_id}/ticket')
+def ticket(library_id: UUID, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    config = cache_config(request)
+    if config.ticket_secret is None:
+        raise FridgeError(503, 'unavailable')
+    owned_library(fridge, str(user.id), library_id)
+    expires_at = int(time.time()) + cache.TICKET_SECONDS
+    minted = cache.mint_ticket(config.ticket_secret, str(user.id), str(library_id), expires_at)
+    base = config.content_origin or str(request.base_url).rstrip('/')
+    return {'base_url': f'{base}/fridge/c/{minted}/',
+            'expires_at': datetime.fromtimestamp(expires_at, timezone.utc).isoformat()}
+
+
+@router.post('/library/{library_id}/warm')
+async def warm(library_id: UUID, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    form = await body(request, Warm)
+    config = cache_config(request)
+    owned_library(fridge, str(user.id), library_id)
+    opened = open_members(fridge, config, str(user.id), str(library_id), list(dict.fromkeys(form.paths)))
+    return {'items': [{'path': item['path'], 'state': item['state']} for item in opened]}
+
+
+@router.get('/cache')
+def cache_view(request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    config = cache_config(request)
+    maybe_sweep(fridge, config)
+    usage = fridge.cache_usage(str(user.id))
+    return {'used_bytes': usage['used_bytes'], 'reserved_bytes': usage['reserved_bytes'], 'cap_bytes': config.max_bytes,
+            'pinned_bytes': usage['pinned_bytes'],
+            'items': [item_view(item) for item in fridge.cache_items(str(user.id), CACHE_LIST)]}
+
+
+@router.post('/cache/{item_id}/pin')
+def pin(item_id: ItemId, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    outcome = fridge.pin(str(user.id), item_id, cache_config(request).pin_cap)
+    if outcome == 'not_found':
+        raise FridgeError(404, 'not_found')
+    if outcome == 'pin_limit':
+        raise FridgeError(507, 'pin_limit')
+    return {'pinned': True}
+
+
+@router.post('/cache/{item_id}/unpin')
+def unpin(item_id: ItemId, user=Depends(current_user), fridge: Store = Depends(store)):
+    if not fridge.unpin(str(user.id), item_id):
+        raise FridgeError(404, 'not_found')
+    return {'pinned': False}
+
+
+@router.delete('/cache/{item_id}', status_code=204)
+def evict(item_id: ItemId, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    if not fridge.evict(str(user.id), item_id):
+        raise FridgeError(404, 'not_found')
+    cache.remove(cache_config(request), [item_id])
+
+
+def chunk_range(header: str | None, size: int) -> tuple[int, int]:
+    match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', (header or '').strip())
+    if not match:
+        raise FridgeError(422, 'invalid_request')
+    start, last, total = (int(group) for group in match.groups())
+    if total != size or last < start or last >= size:
+        raise FridgeError(422, 'invalid_request')
+    if last - start + 1 > MAX_CHUNK:
+        raise FridgeError(413, 'too_large')
+    return start, last
+
+
+def open_at(path, start: int):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open('r+b' if path.exists() else 'wb')
+    handle.seek(start)
+    return handle
+
+
+def close_at(handle) -> None:
+    handle.truncate()
+    handle.flush()
+    handle.close()
+
+
+@router.put('/node/cache/{item_id}')
+async def upload(item_id: ItemId, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
+    config = cache_config(request)
+    item = fridge.item(item_id)
+    if not item or item['owner_user_id'] != node['owner_user_id']:
+        raise FridgeError(404, 'not_found')
+    if not item['task_id'] or not fridge.task_lease(item['task_id'], node['id']):
+        raise FridgeError(409, 'lease_lost')
+    if item['state'] not in ('queued', 'filling'):
+        raise FridgeError(409, 'conflict', detail=item['bytes_ready'])
+    start, last = chunk_range(request.headers.get('content-range'), item['size'])
+    if start != item['bytes_ready']:
+        raise FridgeError(409, 'conflict', detail=item['bytes_ready'])
+    path = config.item_path(item_id)
+    on_disk = path.stat().st_size if path.exists() else 0
+    if on_disk < start:
+        fridge.advance(item_id, item['task_id'], start, 0, 'queued')
+        raise FridgeError(409, 'conflict', detail=0)
+    length = last - start + 1
+    received = 0
+    handle = await anyio.to_thread.run_sync(open_at, path, start)
+    try:
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > length:
+                break
+            await anyio.to_thread.run_sync(handle.write, chunk)
+    finally:
+        await anyio.to_thread.run_sync(close_at, handle)
+    if received != length:
+        raise FridgeError(422, 'invalid_request')
+    ready = last + 1
+    if not fridge.advance(item_id, item['task_id'], start, ready, 'filling'):
+        current = fridge.item(item_id)
+        raise FridgeError(409, 'conflict', detail=current['bytes_ready'] if current else 0)
+    if ready < item['size']:
+        return {'bytes_ready': ready, 'state': 'filling'}
+    if await anyio.to_thread.run_sync(cache.file_sha256, path) != item['sha256']:
+        cache.remove(config, [item_id])
+        fridge.chill(item_id, item['task_id'])
+        raise FridgeError(409, 'replica_mismatch')
+    fridge.advance(item_id, item['task_id'], ready, ready, 'hot')
+    return {'bytes_ready': ready, 'state': 'hot'}
+
+
+def thawing() -> FridgeError:
+    return FridgeError(503, 'thawing', headers={'Retry-After': '5'})
+
+
+def wait_for(fridge: Store, item_id: str, position: int) -> dict:
+    seen = None
+    deadline = 0.0
+    while True:
+        row = fridge.item(item_id)
+        if row is None or row['state'] == 'cold':
+            raise thawing()
+        if row['state'] == 'hot' or row['bytes_ready'] > position:
+            return row
+        marker = (row['state'], row['bytes_ready'])
+        if marker != seen:
+            seen = marker
+            deadline = time.monotonic() + WAIT_SECONDS
+        if time.monotonic() >= deadline:
+            raise thawing()
+        time.sleep(POLL_SECONDS)
+
+
+def ready_bytes(row: dict) -> int:
+    return row['size'] if row['state'] == 'hot' else row['bytes_ready']
+
+
+def stream(fridge: Store, config: CacheConfig, row: dict, start: int, end: int):
+    position, ready = start, ready_bytes(row)
+    with config.item_path(row['item_id']).open('rb') as handle:
+        while position <= end:
+            if position >= ready:
+                try:
+                    ready = ready_bytes(wait_for(fridge, row['item_id'], position))
+                except FridgeError:
+                    return
+            handle.seek(position)
+            block = handle.read(min(READ_BLOCK, min(ready, end + 1) - position))
+            if not block:
+                return
+            yield block
+            position += len(block)
+
+
+def content_response(ticket: str, member_path: str, request: Request, fridge: Store) -> Response:
+    config = cache_config(request)
+    if config.ticket_secret is None:
+        raise FridgeError(404, 'not_found')
+    opened = cache.open_ticket(config.ticket_secret, ticket)
+    if opened is None:
+        raise FridgeError(403, 'forbidden')
+    owner_user_id, library_id, expires_at = opened
+    if expires_at <= time.time():
+        raise FridgeError(410, 'expired')
+    if not fridge.library_entry(owner_user_id, library_id):
+        raise FridgeError(404, 'not_found')
+    member = fridge.member(library_id, member_path)
+    if not member:
+        raise FridgeError(404, 'not_found')
+    maybe_sweep(fridge, config)
+    try:
+        open_members(fridge, config, owner_user_id, library_id, [member_path])
+    except StoreRefusal as refusal:
+        raise FridgeError(REFUSALS.get(refusal.code, 409), refusal.code) from None
+    size = member['size']
+    headers = {**CONTENT_HEADERS, 'ETag': f'"{member["sha256"]}"', 'Accept-Ranges': 'bytes',
+               **cache.disposition_headers(member['content_type'], member_path, config.content_origin is not None)}
+    wanted = cache.byte_range(request.headers.get('range'), size)
+    if wanted is False:
+        raise FridgeError(416, 'invalid_request', headers={'Content-Range': f'bytes */{size}'})
+    if size == 0:
+        return Response(b'', status_code=200, headers=headers)
+    start, end = wanted or (0, size - 1)
+    row = wait_for(fridge, cache.item_id(library_id, member_path), start)
+    headers['Content-Length'] = str(end - start + 1)
+    if wanted:
+        headers['Content-Range'] = f'bytes {start}-{end}/{size}'
+    return StreamingResponse(stream(fridge, config, row, start, end), status_code=206 if wanted else 200,
+                             headers=headers)
+
+
+@router.get('/c/{ticket}/{member_path:path}')
+def content(ticket: str, member_path: str, request: Request, fridge: Store = Depends(store)):
+    try:
+        return content_response(ticket, member_path, request, fridge)
+    except FridgeError as error:
+        error.headers = {**CONTENT_HEADERS, **error.headers}
+        raise

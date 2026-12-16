@@ -503,3 +503,77 @@ def test_signed_in_member_first_class_web_bundle_launch(monkeypatch, tmp_path):
     future = time.time() + 120
     monkeypatch.setattr("arcade.web_profiles.time.time", lambda: future)
     assert player.get(f"/arcade/w/{expired}/").status_code == 404
+
+
+def test_halo_wasm_redirects_across_tickets_to_immutable_compressed_asset(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    member_a = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    member_b = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    active = {"u": member_a}
+    env.app.dependency_overrides[current_user] = lambda: active["u"]
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "Spartan")
+
+    api = TestClient(env.app, base_url=API)
+    player = TestClient(env.app, base_url=PLAYER)
+
+    t1 = api.post("/arcade/sessions", json={"game": "halo-ce"}).json()["launch_url"].removeprefix(PLAYER)
+    active["u"] = member_b
+    t2 = api.post("/arcade/sessions", json={"game": "halo-ce"}).json()["launch_url"].removeprefix(PLAYER)
+    assert t1 != t2
+
+    r1 = player.get(f"{t1}halo.wasm", follow_redirects=False)
+    r2 = player.get(f"{t2}halo.wasm", follow_redirects=False)
+    expected_target = f"/arcade/v/{env.digest}/assets/web/halo-ce/halo.wasm"
+    assert r1.status_code == 307
+    assert r2.status_code == 307
+    assert r1.headers["location"] == expected_target
+    assert r2.headers["location"] == expected_target
+    assert "no-store" in r1.headers["cache-control"]
+
+    # Following the digest-pinned target serves precompressed gzip + long immutable cache + COOP/COEP/CORP.
+    wasm = player.get(expected_target, headers={"accept-encoding": "gzip"})
+    assert wasm.status_code == 200
+    assert wasm.headers["content-type"] == "application/wasm"
+    assert wasm.headers["vary"] == "Accept-Encoding"
+    assert "immutable" in wasm.headers["cache-control"]
+    assert "max-age=2592000" in wasm.headers["cache-control"]
+    assert wasm.headers["cross-origin-embedder-policy"] == "require-corp"
+    assert wasm.headers["cross-origin-resource-policy"] == "same-origin"
+    assert wasm.content.startswith(b"\x00asm\x01\x00\x00\x00")
+
+    # HTML entry and JS overlay remain strictly behind the ticket (no redirect, no-store).
+    html = player.get(t1, follow_redirects=False)
+    assert html.status_code == 200
+    assert "no-store" in html.headers["cache-control"]
+
+
+def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets(monkeypatch):
+    import asyncio
+    import importlib
+    import sys
+    from unittest.mock import MagicMock
+    from starlette.responses import Response as StarletteResponse
+
+    was_loaded = "main" in sys.modules
+    if not was_loaded:
+        monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:54321")
+        monkeypatch.setenv("SUPABASE_SERVICE_KEY", "test-service-key")
+        monkeypatch.setattr("supabase.create_client", lambda *_a, **_kw: MagicMock())
+    try:
+        commons_main = importlib.import_module("main")
+
+        async def _run(path: str, initial_cc: str) -> str:
+            req = SimpleNamespace(url=SimpleNamespace(path=path))
+            async def _next(_req):
+                return StarletteResponse(b"ok", headers={"Cache-Control": initial_cc})
+            resp = await commons_main.private_admin_responses(req, _next)
+            return resp.headers.get("Cache-Control", "")
+
+        digest = "a" * 64
+        assert asyncio.run(_run(f"/arcade/v/{digest}/assets/web/halo-ce/halo.wasm", "private, max-age=2592000, immutable")) == "private, max-age=2592000, immutable"
+        assert asyncio.run(_run(f"/arcade/v/{digest}/player/ruffle.js", "private, max-age=21600, immutable")) == "private, max-age=21600, immutable"
+        assert asyncio.run(_run(f"/arcade/v/{digest}/compat/state", "public, max-age=60")) == "private, no-store"
+        assert asyncio.run(_run("/arcade/w/wl.abc.def/halo.wasm", "public, max-age=60")) == "private, no-store"
+    finally:
+        if not was_loaded:
+            sys.modules.pop("main", None)

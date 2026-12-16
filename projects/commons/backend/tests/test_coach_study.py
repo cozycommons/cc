@@ -127,6 +127,42 @@ def test_study_extracts_kills_falls_smoke_and_flash_grades():
         pass
 
 
+def _mech_trend(you: float, lobby: float, won: int) -> dict:
+    return {
+        "close_deaths": 0, "flash_peeks": 0, "lobby_close_deaths": 0, "lobby_flash_peeks": 0,
+        "duels_you": [won, 20], "duels_lobby": [100, 200],
+        "mechanics": {"h": {"you": you, "lobby": lobby, "better": "lower", "unit": "°"}},
+    }
+
+
+def test_mechanics_focus_needs_most_games_worse_than_the_lobby():
+    worse_every_game = [_mech_trend(6.0 + i, 4.0, 8) for i in range(6)]
+    mixed = [_mech_trend(6.0, 4.0, 8), _mech_trend(3.0, 4.0, 8), _mech_trend(6.0, 4.0, 8), _mech_trend(3.0, 4.0, 8)]
+
+    items = insights.mechanics_focus(worse_every_game)
+
+    assert [i["id"] for i in items] == ["mech-h"]
+    assert "6 of 6 games" in items[0]["title"] and "Solid" in items[0]["title"]
+    assert insights.mechanics_focus(mixed) == []
+
+
+def test_duels_vs_lobby_pools_counts_across_games():
+    duels = insights.duels_vs_lobby([_mech_trend(6.0, 4.0, 6)] * 5)
+
+    assert duels["you"] == [30, 100] and duels["lobby"] == [500, 1000]
+    assert duels["label"] == "Solid"
+
+
+def test_rate_focus_pools_first_shot_checks_across_games():
+    trend = {"rates": {"head_height": {"you": [4, 10], "lobby": [60, 100]}, "first_head": {"you": [2, 10], "lobby": [10, 100]}}}
+
+    items = insights.rate_focus([trend] * 4)
+
+    assert [i["id"] for i in items] == ["rate-head_height"]
+    assert "you 16/40 (40%) vs lobby 60%" in items[0]["title"] and "over 4 games" in items[0]["title"]
+    assert insights.rate_focus([trend] * 2) == []
+
+
 def _flash_peek_replay(fired: bool) -> dict:
     doc = _sample_replay()
     doc["tracks"]["p-me"] = [[20000, 1000, 1000, 200, 0.0, 0.0, 0]]
@@ -240,7 +276,8 @@ def test_analyze_match_route_persists_fights_and_grades(tmp_path):
     assert reel_match_ids == {"m-study-42"}
     assert ins["before_queue"]["analyzed_matches"] == 3
     assert ins["before_queue"]["playable_replays"] == 1
-    assert any(item["id"] == "moving-shots" for item in ins["before_queue"]["focus_items"])
+    assert [item["id"] for item in ins["before_queue"]["focus_items"]] == ["keep-rolling"]
+    assert ins["before_queue"]["duels"] is None
 
     # MCP agent_tools set_profile + analyze_match works end-to-end
     from coach import agent_tools

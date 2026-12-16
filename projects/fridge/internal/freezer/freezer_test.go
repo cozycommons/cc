@@ -300,3 +300,16 @@ func TestHostileNamesStayInsideTheFreezer(t *testing.T) {
 		t.Fatalf("LIKE wildcard leaked: %v %v", objs, err)
 	}
 }
+
+func TestParseBlock(t *testing.T) {
+	for in, want := range map[string]int{"2MiB": 2 << 20, "2M": 2 << 20, "64KiB": 64 << 10, "65536": 65536, "8m": 8 << 20} {
+		if got, err := ParseBlock(in); err != nil || got != want {
+			t.Fatalf("ParseBlock(%q) = %d, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "3MiB", "16MiB", "1K", "-2M", "2 MiB", "2GiB", "99999999999999999999"} {
+		if _, err := ParseBlock(in); !errors.Is(err, ErrBlockSize) {
+			t.Fatalf("ParseBlock(%q) = %v", in, err)
+		}
+	}
+}

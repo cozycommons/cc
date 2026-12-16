@@ -14,8 +14,89 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozycommons/cc/projects/fridge/internal/config"
+	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
 	"golang.org/x/oauth2"
 )
+
+func testPaths(t *testing.T, keychain keystore.Store, mode string) config.Paths {
+	t.Setenv("FRIDGE_HOME", t.TempDir())
+	t.Setenv("FRIDGE_IDENTITY", "")
+	t.Setenv("FRIDGE_RECIPIENTS", "")
+	t.Setenv("FRIDGE_KEYSTORE", mode)
+	p, err := config.ResolveWith(keychain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRefreshWritesOnlyTokenEntry(t *testing.T) {
+	f := newFakeDrive(t)
+	f.add("root", "coldstore", folderMime, nil)
+	ts := tokenServer(t, func(url.Values) {})
+	keychain := &keystore.Memory{}
+	paths := testPaths(t, keychain, "os")
+	creds := Credentials{Client: Client{"cid", "csecret"}, Token: &oauth2.Token{AccessToken: "stale", RefreshToken: "keep-refresh", Expiry: time.Now().Add(-time.Hour)}, Root: "coldstore"}
+	if err := SaveCredentials(paths, creds); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(paths.Drive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(before), "csecret") || strings.Contains(string(before), "keep-refresh") {
+		t.Fatalf("drive.json holds secrets: %s", before)
+	}
+	beforeInfo, _ := os.Stat(paths.Drive)
+	client := string(keychain.Entries[config.DriveClient])
+	d, err := Open(context.Background(), paths, Endpoints{API: f.srv.URL, TokenURL: ts.URL, HTTP: f.srv.Client()}, Options{Interval: time.Microsecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(paths.Drive)
+	afterInfo, _ := os.Stat(paths.Drive)
+	if string(after) != string(before) || !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Fatal("refresh rewrote drive.json")
+	}
+	if string(keychain.Entries[config.DriveClient]) != client {
+		t.Fatal("refresh rewrote the client entry")
+	}
+	if !strings.Contains(string(keychain.Entries[config.DriveToken]), "fresh-access") {
+		t.Fatalf("token entry %s", keychain.Entries[config.DriveToken])
+	}
+	got, err := LoadCredentials(paths)
+	if err != nil || got.Token.AccessToken != "fresh-access" || got.Client.Secret != "csecret" || got.Root != "coldstore" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestOversizeTokenStaysInFile(t *testing.T) {
+	keychain := &keystore.Memory{Limit: 200}
+	paths := testPaths(t, keychain, "os")
+	big := strings.Repeat("a", 300)
+	creds := Credentials{Client: Client{"cid", "csecret"}, Token: &oauth2.Token{AccessToken: big, RefreshToken: "r"}, Root: "coldstore"}
+	if err := SaveCredentials(paths, creds); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := keychain.Entries[config.DriveToken]; ok {
+		t.Fatal("oversize token reached the keychain")
+	}
+	if _, ok := keychain.Entries[config.DriveClient]; !ok {
+		t.Fatal("client should be in the keychain")
+	}
+	got, err := LoadCredentials(paths)
+	if err != nil || got.Token.AccessToken != big {
+		t.Fatalf("%v", err)
+	}
+	st := paths.Secrets().Status()
+	if len(st.Warnings) != 1 || st.Warnings[0].Account != config.DriveToken {
+		t.Fatalf("%+v", st)
+	}
+}
 
 func tokenServer(t *testing.T, check func(url.Values)) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,12 +123,13 @@ func TestRefreshPersists(t *testing.T) {
 			t.Errorf("refresh form %v", v)
 		}
 	})
-	path := filepath.Join(t.TempDir(), "drive.json")
+	paths := testPaths(t, &keystore.Memory{}, "")
+	path := paths.Drive
 	creds := Credentials{Client: Client{"cid", "csecret"}, Token: &oauth2.Token{AccessToken: "stale", RefreshToken: "keep-refresh", Expiry: time.Now().Add(-time.Hour)}, Root: "coldstore"}
-	if err := SaveCredentials(path, creds); err != nil {
+	if err := SaveCredentials(paths, creds); err != nil {
 		t.Fatal(err)
 	}
-	d, err := Open(context.Background(), path, Endpoints{API: f.srv.URL, TokenURL: ts.URL, HTTP: f.srv.Client()}, Options{Interval: time.Microsecond})
+	d, err := Open(context.Background(), paths, Endpoints{API: f.srv.URL, TokenURL: ts.URL, HTTP: f.srv.Client()}, Options{Interval: time.Microsecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +142,7 @@ func TestRefreshPersists(t *testing.T) {
 	if refreshes != 1 || f.auth[0] != "Bearer fresh-access" {
 		t.Fatalf("refreshes=%d auth=%v", refreshes, f.auth)
 	}
-	got, err := LoadCredentials(path)
+	got, err := LoadCredentials(paths)
 	if err != nil || got.Token.AccessToken != "fresh-access" || got.Token.RefreshToken != "keep-refresh" || got.Client.Secret != "csecret" {
 		t.Fatalf("%+v %v", got, err)
 	}

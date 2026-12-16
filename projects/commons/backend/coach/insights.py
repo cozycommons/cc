@@ -12,9 +12,9 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from . import mechanics
 from .constants import DEFAULT_GAME, validate_game_id
 
 MAX_TREND_MATCHES = 50
@@ -42,7 +42,7 @@ def _evidence_label(p: float) -> str:
     return "Solid" if p < 0.05 else "Leaning" if p < 0.25 else "Early call"
 
 
-def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, str] | None:
+def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, Any] | None:
     you = sum(t["flash_peeks"] for t in trends)
     you_n = sum(t["close_deaths"] for t in trends)
     lobby = sum(t["lobby_flash_peeks"] for t in trends)
@@ -52,6 +52,8 @@ def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, str] | None:
     p = _fisher(you, you_n, lobby, lobby_n)
     return {
         "id": "flash-peek",
+        "reel": "flash_peek",
+        "p": p,
         "title": (
             f"Flash, then wait for the pop: {you} of {you_n} close deaths came within 2 s of your own flash "
             f"before you fired, vs {lobby} of {lobby_n} for other flash players in your lobbies "
@@ -61,23 +63,103 @@ def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, str] | None:
     }
 
 
-def _parse_iso(val: Any) -> datetime | None:
-    if not isinstance(val, str) or not val:
-        return None
-    try:
-        dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except ValueError:
-        return None
+FOCUS_P = 0.25
+MIN_FOCUS_GAMES = 3
+MECHANIC_TITLES: dict[str, str] = {
+    "h": "Your crosshair starts further to the side at first sight",
+    "react": "You take longer from first sight to first shot",
+    "reversals": "You correct your aim more before shooting",
+    "first_err": "Your first shot lands further from the head",
+    "track": "Your follow-up shots drift off the head",
+    "first_speed": "You are still moving at your first shot",
+    "kill_time": "Your kills take longer after the first shot",
+}
 
 
-def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: datetime | None = None) -> dict[str, Any]:
+def _sign_test(worse: int, better: int) -> float:
+    n = worse + better
+    tail = sum(math.comb(n, k) for k in range(min(worse, better) + 1))
+    return min(1.0, 2 * tail / (1 << n))
+
+
+def _worse(you: float, lobby: float, better: str) -> bool | None:
+    if better == "zero":
+        you, lobby = abs(you), abs(lobby)
+    if you == lobby:
+        return None
+    return you < lobby if better == "higher" else you > lobby
+
+
+def mechanics_focus(trends: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    fixes = {m.key: m.fix for m in mechanics.METRICS}
+    for key, title in MECHANIC_TITLES.items():
+        games = [t["mechanics"][key] for t in trends if key in (t.get("mechanics") or {})]
+        verdicts = [_worse(g["you"], g["lobby"], g["better"]) for g in games]
+        worse = sum(1 for v in verdicts if v is True)
+        better = sum(1 for v in verdicts if v is False)
+        if worse + better < MIN_FOCUS_GAMES or worse <= better:
+            continue
+        p = _sign_test(worse, better)
+        if p >= FOCUS_P:
+            continue
+        unit = games[0]["unit"]
+        you = sorted(g["you"] for g in games)[len(games) // 2]
+        lobby = sorted(g["lobby"] for g in games)[len(games) // 2]
+        items.append({
+            "id": f"mech-{key}",
+            "title": (
+                f"{title}: worse than your lobby in {worse} of {worse + better} games "
+                f"(you {you:g}{unit}, lobby {lobby:g}{unit}; {_evidence_label(p)}, p = {p:.3f})"
+            ),
+            "action": fixes[key],
+            "p": p,
+        })
+    return items
+
+
+def rate_focus(trends: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for rate in mechanics.RATES:
+        games = [t["rates"][rate.key] for t in trends if rate.key in (t.get("rates") or {})]
+        if len(games) < MIN_FOCUS_GAMES:
+            continue
+        k, n = sum(g["you"][0] for g in games), sum(g["you"][1] for g in games)
+        lk, ln = sum(g["lobby"][0] for g in games), sum(g["lobby"][1] for g in games)
+        if not n or not ln or k / n >= lk / ln:
+            continue
+        p = _fisher(k, n, lk, ln)
+        if p >= FOCUS_P:
+            continue
+        items.append({
+            "id": f"rate-{rate.key}",
+            "title": (
+                f"{rate.label}: you {k}/{n} ({round(100 * k / n)}%) vs lobby {round(100 * lk / ln)}% "
+                f"over {len(games)} games ({_evidence_label(p)}, p = {p:.3f})"
+            ),
+            "action": rate.fix,
+            "p": p,
+        })
+    return items
+
+
+def duels_vs_lobby(trends: list[dict[str, Any]]) -> dict[str, Any] | None:
+    rows = [t for t in trends if t.get("duels_you") and t.get("duels_lobby")]
+    if not rows:
+        return None
+    won = sum(t["duels_you"][0] for t in rows)
+    total = sum(t["duels_you"][1] for t in rows)
+    lobby_won = sum(t["duels_lobby"][0] for t in rows)
+    lobby_total = sum(t["duels_lobby"][1] for t in rows)
+    if not total or not lobby_total:
+        return None
+    p = _fisher(won, total, lobby_won, lobby_total)
+    return {"you": [won, total], "lobby": [lobby_won, lobby_total], "games": len(rows), "p": round(p, 4), "label": _evidence_label(p)}
+
+
+def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[str, Any]:
     """Build Trends, playable Learning Reels, and a Before-Queue readiness brief."""
     game_id = validate_game_id(game_id)
-    now = now or datetime.now(timezone.utc)
-
-    # 1. Fetch analyzed matches, recent 7d practice runs, and active cues in parallel.
-    week_ago = now - timedelta(days=7)
 
     def _fetch_matches():
         return (
@@ -89,20 +171,6 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
             .order("played_at", desc=True, nullsfirst=False)
             .order("updated_at", desc=True)
             .limit(MAX_TREND_MATCHES)
-            .execute()
-            .data
-            or []
-        )
-
-    def _fetch_practice():
-        return (
-            supabase.table("coach_practice_runs")
-            .select("id,drill_type,played_at")
-            .eq("user_id", user_id)
-            .eq("game_id", game_id)
-            .gte("played_at", week_ago.isoformat())
-            .order("played_at", desc=True)
-            .limit(200)
             .execute()
             .data
             or []
@@ -120,12 +188,10 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
             or []
         )
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         m_fut = pool.submit(_fetch_matches)
-        p_fut = pool.submit(_fetch_practice)
         c_fut = pool.submit(_fetch_cues)
         match_rows = m_fut.result()
-        practice_rows = p_fut.result()
         cue_rows = c_fut.result()
 
     trends: list[dict[str, Any]] = []
@@ -155,6 +221,16 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
             "flash_peeks": int(s.get("flash_peeks") or 0),
             "lobby_close_deaths": int(s.get("lobby_close_deaths") or 0),
             "lobby_flash_peeks": int(s.get("lobby_flash_peeks") or 0),
+            "duels_you": ((s.get("mechanics") or {}).get("duels") or {}).get("you"),
+            "duels_lobby": ((s.get("mechanics") or {}).get("duels") or {}).get("lobby"),
+            "mechanics": {
+                m["key"]: {"you": m["you"], "lobby": m["lobby"][1], "better": m["better"], "unit": m["unit"]}
+                for m in (s.get("mechanics") or {}).get("metrics") or []
+            },
+            "rates": {
+                r["key"]: {"you": r["you"], "lobby": r["lobby"]}
+                for r in (s.get("mechanics") or {}).get("rates") or []
+            },
             "has_replay": bool(row.get("has_replay")),
         })
     # Chronological order for charts (oldest -> newest)
@@ -219,39 +295,17 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
             "clips": clips,
         })
 
-    # 3. Before-Queue brief: recent 7-day practice count + active cues + top habit leaks.
-    practice_7d = sum(
-        1
-        for r in practice_rows
-        if (dt := _parse_iso(r.get("played_at"))) is not None and dt >= week_ago
-    )
     active_cues = (cue_rows[0].get("active_cues_json") or []) if cue_rows else []
-
-    dated_trends = [t for t in trends if t.get("played_at")] or trends
-    recent = dated_trends[-5:]
-    avg_moving = round(sum(t["moving_shot_pct"] for t in recent) / len(recent), 1) if recent else 0.0
-    avg_hs = round(sum(t["headshot_pct"] for t in recent) / len(recent), 1) if recent else 0.0
-    focus_items: list[dict[str, str]] = []
+    candidates = mechanics_focus(trends) + rate_focus(trends)
     if peek := flash_peek_focus(trends):
-        focus_items.append(peek)
-    if recent and avg_moving >= 20.0:
-        focus_items.append({
-            "id": "moving-shots",
-            "title": f"Stop before firing ({avg_moving}% moving shots over last {len(recent)} games)",
-            "action": "Open Moving Shots reel and run 5 min counter-strafe warmup.",
-        })
-    if reel_counts.get("untraded_death", 0) >= 3:
-        focus_items.append({
-            "id": "untraded-deaths",
-            "title": f"Tighten spacing ({reel_counts['untraded_death']} untraded deaths in retained VODs)",
-            "action": "Review Untraded Deaths reel before queueing.",
-        })
+        candidates.append(peek)
+    focus_items = sorted(candidates, key=lambda item: item["p"])[:3]
     if not focus_items:
-        focus_items.append({
+        focus_items = [{
             "id": "keep-rolling",
-            "title": "Mechanics trending clean" if recent else "Analyze a match to generate your queue brief",
-            "action": "Check your active cues and warm up for 5 minutes before queuing.",
-        })
+            "title": "No clear gap against your lobbies yet" if trends else "Analyze a match to generate your queue brief",
+            "action": "Each analyzed replay adds a game to the comparison. Open the latest match card to see this game's mechanics.",
+        }]
 
     return {
         "game_id": game_id,
@@ -260,10 +314,8 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
         "before_queue": {
             "analyzed_matches": len(trends),
             "playable_replays": len(playable_ids),
-            "practice_runs_7d": practice_7d,
-            "avg_moving_shot_pct": avg_moving,
-            "avg_headshot_pct": avg_hs,
+            "duels": duels_vs_lobby(trends),
             "active_cues": active_cues,
-            "focus_items": focus_items[:3],
+            "focus_items": focus_items,
         },
     }

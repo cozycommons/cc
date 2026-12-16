@@ -17,8 +17,12 @@ import threading
 import time
 from typing import Any
 
+import httpx
+
+from arcade import github_releases
+
 from . import flash_sim
-from .assets import CoachMapAssetStore
+from .assets import CoachMapAssetStore, MapPackageBusyError
 from .constants import validate_game_id, validate_map_id
 
 MAX_MAPPED_MESHES = 3
@@ -89,6 +93,14 @@ def replay_prep_slot() -> Iterator[None]:
         yield
     finally:
         _REPLAY_PREP_SEMAPHORE.release()
+
+
+def collision_path(assets: CoachMapAssetStore, game_id: str, map_id: str) -> Path | None:
+    try:
+        root, row = assets.ensure_unpacked(game_id, map_id)
+        return _find_collision_file(root, row.get("manifest_json") or {})
+    except (LookupError, MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        return None
 
 
 def _find_collision_file(root: Path, manifest: dict[str, Any]) -> Path:

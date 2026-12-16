@@ -444,30 +444,46 @@ def guest_session(payload: dict, session: dict) -> dict:
 # `private` keeps shared caches out: these are private packages, and access grants
 # (arcade-1nv.20) will scope the URLs per player. Six hours matches a game session.
 IMMUTABLE = {"Cache-Control": "private, max-age=21600, immutable"}
+# Open-source WebGL/WASM engine binaries (content-addressed by package digest)
+# are redirected from per-launch tickets to `/arcade/v/{digest}/assets/web/...`
+# so repeat launches and new tickets hit browser disk cache (0 B over the wire).
+IMMUTABLE_WEB_ENGINE = {
+    "Cache-Control": "private, max-age=2592000, immutable",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+}
+CACHEABLE_WEB_ENGINE_FILES = frozenset({"halo.wasm", "halo.data"})
 
 def send_file(path: Path, media_type: str | None, accept_encoding: str, cache: dict) -> FileResponse:
-    """A package file, gzipped when a precompressed copy exists and the browser accepts it."""
+    """A package file, served Brotli- or gzip-compressed when a sidecar exists and the browser accepts it."""
     headers = {"X-Content-Type-Options": "nosniff", **cache}
-    compressed = path.with_name(path.name + ".gz")
-    if compressed.is_file():
+    br_path = path.with_name(path.name + ".br")
+    gz_path = path.with_name(path.name + ".gz")
+    if br_path.is_file() or gz_path.is_file():
         headers["Vary"] = "Accept-Encoding"
-        if "gzip" in accept_encoding:
-            return FileResponse(compressed, media_type=media_type or mimetypes.guess_type(path.name)[0],
+        resolved_type = media_type or mimetypes.guess_type(path.name)[0]
+        if br_path.is_file() and "br" in accept_encoding:
+            return FileResponse(br_path, media_type=resolved_type,
+                                headers={**headers, "Content-Encoding": "br"})
+        if gz_path.is_file() and "gzip" in accept_encoding:
+            return FileResponse(gz_path, media_type=resolved_type,
                                 headers={**headers, "Content-Encoding": "gzip"})
     return FileResponse(path, media_type=media_type, headers=headers)
 
 def serve_player(bundle: Package, name: str, accept_encoding: str, cache: dict) -> FileResponse:
     path = (bundle.root / "player" / name).resolve()
-    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix == ".gz":
+    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix in {".gz", ".br"}:
         raise HTTPException(404)
     return send_file(path, None, accept_encoding, cache)
 
-def serve_asset(bundle: Package, key: str, cache: dict) -> FileResponse:
+def serve_asset(bundle: Package, key: str, cache: dict, accept_encoding: str = "") -> FileResponse:
     found = bundle.file(key)
     if not found:
         raise HTTPException(404, "Asset absent from the installed package")
     path, content_type = found
-    return send_file(path, content_type, "", cache)
+    return send_file(path, content_type, accept_encoding, cache)
 
 @router.get("/v/{digest}/player/{name}")
 def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
@@ -483,8 +499,9 @@ def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
     return serve_player(bundle, name, encoding, IMMUTABLE)
 
 @router.get("/v/{digest}/assets/{key:path}")
-def pinned_asset(key: str, bundle=Depends(pinned)):
-    return serve_asset(bundle, key, IMMUTABLE)
+def pinned_asset(key: str, request: Request, bundle=Depends(pinned)):
+    cache_headers = IMMUTABLE_WEB_ENGINE if key.startswith("web/") else IMMUTABLE
+    return serve_asset(bundle, key, cache_headers, request.headers.get("accept-encoding", ""))
 
 @router.post("/v/{digest}/compat/api")
 async def pinned_game_api(request: Request, state=Depends(store), bundle=Depends(pinned)):
@@ -500,8 +517,8 @@ def player_file(name: str, request: Request, bundle=Depends(package)):
     return serve_player(bundle, name, request.headers.get("accept-encoding", ""), {})
 
 @router.get("/assets/{key:path}")
-def asset(key: str, bundle=Depends(package)):
-    return serve_asset(bundle, key, {})
+def asset(key: str, request: Request, bundle=Depends(package)):
+    return serve_asset(bundle, key, {}, request.headers.get("accept-encoding", ""))
 
 MAX_PLAYER_STATE = 128 * 1024
 
@@ -1110,6 +1127,15 @@ def _serve_web_bundle_asset(game_id: str, digest: str, asset_path: str, request:
     found = bundle.file(web_root + rel)
     if not found:
         raise HTTPException(404)
+    if rel in CACHEABLE_WEB_ENGINE_FILES:
+        # Redirect large content-addressed engine binaries to the digest-pinned
+        # asset URL so new launch tickets reuse the browser disk cache.
+        safe_rel = "halo.wasm" if rel == "halo.wasm" else "halo.data"
+        return RedirectResponse(
+            url=f"/arcade/v/{bundle.digest}/assets/{web_root}{safe_rel}",
+            status_code=307,
+            headers=dict(WEB_BUNDLE_HEADERS),
+        )
     path, content_type = found
     headers = dict(WEB_BUNDLE_HEADERS)
     if content_type.startswith("text/html"):
