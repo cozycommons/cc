@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"bufio"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -13,8 +14,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/klauspost/compress/zstd"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -30,6 +34,12 @@ const (
 	footerSize   = 24
 	keyHeaderLen = 12
 	DefaultBlock = 8 << 20
+
+	poolSmallCap = 512 << 10
+	poolMedCap   = 2 << 20
+	poolLargeCap = DefaultBlock + (64 << 10)
+	poolMinSize  = 64 << 10
+	plainJobSize = 32 << 20
 )
 
 var (
@@ -42,6 +52,141 @@ var (
 	ErrPathEscape = errors.New("member path escapes the destination")
 	ErrExists     = errors.New("refusing to overwrite an existing file")
 )
+
+var (
+	smallBufPool   sync.Pool
+	medBufPool     sync.Pool
+	largeBufPool   sync.Pool
+	sealedEncPools sync.Map
+	plainEncPools  sync.Map
+	blockDecPool   sync.Pool
+)
+
+type plainEncKey struct {
+	level   zstd.EncoderLevel
+	workers int
+}
+
+func getSealedEncoder(level zstd.EncoderLevel) (*zstd.Encoder, error) {
+	v, _ := sealedEncPools.LoadOrStore(level, &sync.Pool{})
+	pool := v.(*sync.Pool)
+	if enc, ok := pool.Get().(*zstd.Encoder); ok {
+		return enc, nil
+	}
+	return zstd.NewWriter(nil, zstd.WithEncoderLevel(level), zstd.WithEncoderCRC(true), zstd.WithEncoderConcurrency(1))
+}
+
+func putSealedEncoder(level zstd.EncoderLevel, enc *zstd.Encoder) {
+	if enc == nil {
+		return
+	}
+	v, _ := sealedEncPools.LoadOrStore(level, &sync.Pool{})
+	v.(*sync.Pool).Put(enc)
+}
+
+func getPlainEncoder(level zstd.EncoderLevel, workers int) (*zstd.Encoder, error) {
+	key := plainEncKey{level: level, workers: workers}
+	v, _ := plainEncPools.LoadOrStore(key, &sync.Pool{})
+	pool := v.(*sync.Pool)
+	if enc, ok := pool.Get().(*zstd.Encoder); ok {
+		return enc, nil
+	}
+	encOpts := []zstd.EOption{
+		zstd.WithEncoderLevel(level),
+		zstd.WithEncoderCRC(true),
+		zstd.WithEncoderConcurrency(workers),
+	}
+	if workers > 1 {
+		encOpts = append(encOpts, zstd.WithConcurrentBlocks(true))
+	}
+	return zstd.NewWriter(nil, encOpts...)
+}
+
+func putPlainEncoder(level zstd.EncoderLevel, workers int, enc *zstd.Encoder) {
+	if enc == nil {
+		return
+	}
+	_ = enc.Close()
+	enc.Reset(nil)
+	key := plainEncKey{level: level, workers: workers}
+	v, _ := plainEncPools.LoadOrStore(key, &sync.Pool{})
+	v.(*sync.Pool).Put(enc)
+}
+
+func getBlockDecoder(dictOpts []zstd.DOption) (*zstd.Decoder, error) {
+	if len(dictOpts) == 0 {
+		if dec, ok := blockDecPool.Get().(*zstd.Decoder); ok {
+			return dec, nil
+		}
+		return zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+	}
+	decOpts := append([]zstd.DOption{zstd.WithDecoderConcurrency(1)}, dictOpts...)
+	return zstd.NewReader(nil, decOpts...)
+}
+
+func putBlockDecoder(dictOpts []zstd.DOption, dec *zstd.Decoder) {
+	if dec == nil {
+		return
+	}
+	if len(dictOpts) == 0 {
+		blockDecPool.Put(dec)
+		return
+	}
+	dec.Close()
+}
+
+func getBuf(n int) []byte {
+	if n < poolMinSize || n > poolLargeCap {
+		return make([]byte, n)
+	}
+	var pool *sync.Pool
+	var allocCap int
+	switch {
+	case n <= poolSmallCap:
+		pool = &smallBufPool
+		allocCap = poolSmallCap
+	case n <= poolMedCap:
+		pool = &medBufPool
+		allocCap = poolMedCap
+	default:
+		pool = &largeBufPool
+		allocCap = poolLargeCap
+	}
+	if p, ok := pool.Get().(*[]byte); ok {
+		b := *p
+		if cap(b) >= n {
+			return b[:n]
+		}
+	}
+	return make([]byte, n, allocCap)
+}
+
+func putBuf(b []byte) {
+	c := cap(b)
+	var pool *sync.Pool
+	switch c {
+	case poolSmallCap:
+		pool = &smallBufPool
+	case poolMedCap:
+		pool = &medBufPool
+	case poolLargeCap:
+		pool = &largeBufPool
+	default:
+		return
+	}
+	b = b[:c]
+	pool.Put(&b)
+}
+
+func resolveWorkers(n int) int {
+	if n <= 0 {
+		n = runtime.GOMAXPROCS(0)
+	}
+	if n < 1 {
+		return 1
+	}
+	return n
+}
 
 type Member struct {
 	Path   string `json:"path"`
@@ -60,9 +205,10 @@ type index struct {
 }
 
 type Options struct {
-	Level zstd.EncoderLevel
-	Block int
-	Keys  *keys.Keyring
+	Level   zstd.EncoderLevel
+	Block   int
+	Keys    *keys.Keyring
+	Workers int
 }
 
 type Result struct {
@@ -122,48 +268,339 @@ func nonce(offset uint64, block uint32) []byte {
 	return n
 }
 
+func putNonce(dst []byte, offset uint64, block uint32) {
+	binary.LittleEndian.PutUint64(dst, offset)
+	binary.LittleEndian.PutUint32(dst[8:], block)
+}
+
+var (
+	aadMid   = []byte(MagicSealed + "\x00")
+	aadFinal = []byte(MagicSealed + "\x01")
+)
+
 func aad(final bool) []byte {
 	if final {
-		return []byte(MagicSealed + "\x01")
+		return aadFinal
 	}
-	return []byte(MagicSealed + "\x00")
+	return aadMid
+}
+
+func sealFramed(aead cipherAEAD, offset uint64, block uint32, final bool, comp []byte) []byte {
+	var n [chacha20poly1305.NonceSize]byte
+	putNonce(n[:], offset, block)
+	need := 4 + len(comp) + chacha20poly1305.Overhead
+	buf := getBuf(need)
+	sealed := aead.Seal(buf[:4], n[:], comp, aad(final))
+	binary.LittleEndian.PutUint32(sealed[:4], uint32(len(sealed)-4))
+	return sealed
+}
+
+type sealedPacker struct {
+	level    zstd.EncoderLevel
+	workers  int
+	aead     cipherAEAD
+	encoders []*zstd.Encoder
+	compBufs [][]byte
+}
+
+func newSealedPacker(level zstd.EncoderLevel, workers int, aead cipherAEAD) *sealedPacker {
+	return &sealedPacker{
+		level:    level,
+		workers:  workers,
+		aead:     aead,
+		encoders: make([]*zstd.Encoder, workers),
+		compBufs: make([][]byte, workers),
+	}
+}
+
+func (p *sealedPacker) encoder(i int) (*zstd.Encoder, error) {
+	if p.encoders[i] != nil {
+		return p.encoders[i], nil
+	}
+	enc, err := getSealedEncoder(p.level)
+	if err != nil {
+		return nil, err
+	}
+	p.encoders[i] = enc
+	return enc, nil
+}
+
+func (p *sealedPacker) close() {
+	for i, enc := range p.encoders {
+		if enc != nil {
+			putSealedEncoder(p.level, enc)
+			p.encoders[i] = nil
+		}
+	}
+	for i, b := range p.compBufs {
+		if b != nil {
+			putBuf(b)
+			p.compBufs[i] = nil
+		}
+	}
+}
+
+type packJob struct {
+	block  uint32
+	final  bool
+	plain  []byte
+	sealed []byte
+	done   chan struct{}
+}
+
+func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Member, error) {
+	in, err := os.Open(f.path)
+	if err != nil {
+		return Member{}, err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return Member{}, err
+	}
+	size := uint64(info.Size())
+	start := w.count
+	plainHash := sha256.New()
+	blocks := (size + uint64(blockSize) - 1) / uint64(blockSize)
+	if blocks == 0 {
+		blocks = 1
+	}
+
+	if p.workers == 1 || blocks == 1 {
+		enc, err := p.encoder(0)
+		if err != nil {
+			return Member{}, err
+		}
+		var read uint64
+		for b := uint64(0); b < blocks; b++ {
+			want := uint64(blockSize)
+			if size-read < want {
+				want = size - read
+			}
+			plain := getBuf(int(want))
+			n, err := io.ReadFull(in, plain)
+			if err != nil && !(errors.Is(err, io.EOF) && want == 0) {
+				putBuf(plain)
+				return Member{}, fmt.Errorf("changed while packing: %w", err)
+			}
+			plainHash.Write(plain[:n])
+			read += uint64(n)
+			if p.compBufs[0] == nil && n >= poolMinSize {
+				compCap := n + (64 << 10)
+				if compCap > poolLargeCap {
+					compCap = poolLargeCap
+				}
+				p.compBufs[0] = getBuf(compCap)[:0]
+			}
+			comp := enc.EncodeAll(plain[:n], p.compBufs[0][:0])
+			p.compBufs[0] = comp
+			putBuf(plain)
+			sealed := sealFramed(p.aead, start, uint32(b), b == blocks-1, comp)
+			_, writeErr := w.Write(sealed)
+			putBuf(sealed)
+			if writeErr != nil {
+				return Member{}, writeErr
+			}
+		}
+		if read != size {
+			return Member{}, errors.New("changed while packing")
+		}
+		return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), sealedPrefix + "zstd"}, nil
+	}
+
+	wCount := p.workers
+	if uint64(wCount) > blocks {
+		wCount = int(blocks)
+	}
+	for i := 0; i < wCount; i++ {
+		if _, err := p.encoder(i); err != nil {
+			return Member{}, err
+		}
+	}
+
+	maxInFlight := 2 * wCount
+	sem := make(chan struct{}, maxInFlight)
+	jobs := make(chan *packJob, maxInFlight)
+	ordered := make(chan *packJob, maxInFlight)
+	var cancelled atomic.Bool
+
+	compInitCap := blockSize + (64 << 10)
+	if compInitCap > poolLargeCap {
+		compInitCap = poolLargeCap
+	}
+
+	var workerWG sync.WaitGroup
+	workerWG.Add(wCount)
+	for id := 0; id < wCount; id++ {
+		enc := p.encoders[id]
+		compBuf := p.compBufs[id]
+		if compBuf == nil && compInitCap >= poolMinSize {
+			compBuf = getBuf(compInitCap)[:0]
+		}
+		go func(id int, enc *zstd.Encoder, compBuf []byte) {
+			defer func() {
+				p.compBufs[id] = compBuf
+				workerWG.Done()
+			}()
+			for job := range jobs {
+				if !cancelled.Load() {
+					comp := enc.EncodeAll(job.plain, compBuf[:0])
+					compBuf = comp
+					job.sealed = sealFramed(p.aead, start, job.block, job.final, comp)
+				}
+				putBuf(job.plain)
+				job.plain = nil
+				close(job.done)
+			}
+		}(id, enc, compBuf)
+	}
+
+	var readErr error
+	var readBytes uint64
+	var readerWG sync.WaitGroup
+	readerWG.Add(1)
+	go func() {
+		defer func() {
+			close(jobs)
+			close(ordered)
+			readerWG.Done()
+		}()
+		for b := uint64(0); b < blocks; b++ {
+			if cancelled.Load() {
+				return
+			}
+			sem <- struct{}{}
+			if cancelled.Load() {
+				<-sem
+				return
+			}
+			want := uint64(blockSize)
+			if size-readBytes < want {
+				want = size - readBytes
+			}
+			plain := getBuf(int(want))
+			n, err := io.ReadFull(in, plain)
+			if err != nil && !(errors.Is(err, io.EOF) && want == 0) {
+				putBuf(plain)
+				<-sem
+				readErr = fmt.Errorf("changed while packing: %w", err)
+				cancelled.Store(true)
+				return
+			}
+			plainHash.Write(plain[:n])
+			readBytes += uint64(n)
+			job := &packJob{
+				block: uint32(b),
+				final: b == blocks-1,
+				plain: plain[:n],
+				done:  make(chan struct{}),
+			}
+			ordered <- job
+			jobs <- job
+		}
+	}()
+
+	var writeErr error
+	for job := range ordered {
+		<-job.done
+		if writeErr == nil && !cancelled.Load() {
+			if _, err := w.Write(job.sealed); err != nil {
+				writeErr = err
+				cancelled.Store(true)
+			}
+		}
+		if job.sealed != nil {
+			putBuf(job.sealed)
+			job.sealed = nil
+		}
+		<-sem
+	}
+
+	readerWG.Wait()
+	workerWG.Wait()
+	if writeErr != nil {
+		return Member{}, writeErr
+	}
+	if readErr != nil {
+		return Member{}, readErr
+	}
+	if readBytes != size {
+		return Member{}, errors.New("changed while packing")
+	}
+	return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), sealedPrefix + "zstd"}, nil
+}
+
+func packMemberPlain(w *countingWriter, sw *zstd.Encoder, f file) (Member, error) {
+	in, err := os.Open(f.path)
+	if err != nil {
+		return Member{}, err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return Member{}, err
+	}
+	size := uint64(info.Size())
+	start := w.count
+	plainHash := sha256.New()
+	src := io.TeeReader(in, plainHash)
+
+	sw.ResetContentSize(w, int64(size))
+	n, err := io.Copy(sw, io.LimitReader(src, int64(size)))
+	if err != nil {
+		return Member{}, err
+	}
+	if err := sw.Close(); err != nil {
+		return Member{}, err
+	}
+	if uint64(n) != size {
+		return Member{}, errors.New("changed while packing")
+	}
+	return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), "zstd"}, nil
 }
 
 func Pack(src, dst string, opts Options) (*Result, error) {
+	return pack(src, dst, opts, nil, nil)
+}
+
+func pack(src, dst string, opts Options, fixedKey, fixedWrapped []byte) (*Result, error) {
 	if opts.Block <= 0 {
 		opts.Block = DefaultBlock
 	}
 	if opts.Level == 0 {
 		opts.Level = zstd.SpeedBestCompression
 	}
+	workers := resolveWorkers(opts.Workers)
 	files, err := sourceFiles(src)
 	if err != nil {
 		return nil, err
 	}
-	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(opts.Level), zstd.WithEncoderCRC(true))
-	if err != nil {
-		return nil, err
-	}
-	defer enc.Close()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	defer out.Close()
-	w := &countingWriter{w: out, hash: sha256.New()}
+	bw := bufio.NewWriterSize(out, 256<<10)
+	w := &countingWriter{w: bw, hash: sha256.New()}
 
 	var aead cipherAEAD
 	if opts.Keys != nil {
-		dataKey := make([]byte, chacha20poly1305.KeySize)
-		if _, err := rand.Read(dataKey); err != nil {
-			return nil, err
+		dataKey := fixedKey
+		if dataKey == nil {
+			dataKey = make([]byte, chacha20poly1305.KeySize)
+			if _, err := rand.Read(dataKey); err != nil {
+				return nil, err
+			}
 		}
 		if aead, err = chacha20poly1305.New(dataKey); err != nil {
 			return nil, err
 		}
-		wrapped, err := opts.Keys.Seal(dataKey)
-		if err != nil {
-			return nil, err
+		wrapped := fixedWrapped
+		if wrapped == nil {
+			wrapped, err = opts.Keys.Seal(dataKey)
+			if err != nil {
+				return nil, err
+			}
 		}
 		header := make([]byte, keyHeaderLen, keyHeaderLen+len(wrapped))
 		copy(header, keyMagic)
@@ -174,12 +611,53 @@ func Pack(src, dst string, opts Options) (*Result, error) {
 	}
 
 	members := make([]Member, 0, len(files))
-	for _, f := range files {
-		m, err := packMember(w, enc, f, aead, opts)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f.rel, err)
+	var indexEnc *zstd.Encoder
+	if aead != nil {
+		packer := newSealedPacker(opts.Level, workers, aead)
+		defer packer.close()
+		for _, f := range files {
+			m, err := packer.packMember(w, f, opts.Block)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f.rel, err)
+			}
+			members = append(members, m)
 		}
-		members = append(members, m)
+		indexEnc, err = packer.encoder(0)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var maxSize uint64
+		for _, f := range files {
+			if info, err := os.Stat(f.path); err == nil && uint64(info.Size()) > maxSize {
+				maxSize = uint64(info.Size())
+			}
+		}
+		plainWorkers := workers
+		if maxSize > 0 {
+			maxJobs := int((maxSize + plainJobSize - 1) / plainJobSize)
+			if maxJobs < 1 {
+				maxJobs = 1
+			}
+			if maxJobs < plainWorkers {
+				plainWorkers = maxJobs
+			}
+		} else {
+			plainWorkers = 1
+		}
+		plainEnc, err := getPlainEncoder(opts.Level, plainWorkers)
+		if err != nil {
+			return nil, err
+		}
+		defer putPlainEncoder(opts.Level, plainWorkers, plainEnc)
+		for _, f := range files {
+			m, err := packMemberPlain(w, plainEnc, f)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f.rel, err)
+			}
+			members = append(members, m)
+		}
+		indexEnc = plainEnc
 	}
 
 	format := 1
@@ -190,7 +668,7 @@ func Pack(src, dst string, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	frame := enc.EncodeAll(raw, nil)
+	frame := indexEnc.EncodeAll(raw, nil)
 	indexOffset := w.count
 	magic := MagicPlain
 	if aead != nil {
@@ -207,6 +685,9 @@ func Pack(src, dst string, opts Options) (*Result, error) {
 	if _, err := w.Write(footer); err != nil {
 		return nil, err
 	}
+	if err := bw.Flush(); err != nil {
+		return nil, err
+	}
 	if err := out.Close(); err != nil {
 		return nil, err
 	}
@@ -220,71 +701,6 @@ func Pack(src, dst string, opts Options) (*Result, error) {
 type cipherAEAD interface {
 	Seal(dst, nonce, plaintext, additionalData []byte) []byte
 	Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error)
-}
-
-func packMember(w *countingWriter, enc *zstd.Encoder, f file, aead cipherAEAD, opts Options) (Member, error) {
-	in, err := os.Open(f.path)
-	if err != nil {
-		return Member{}, err
-	}
-	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return Member{}, err
-	}
-	size := uint64(info.Size())
-	start := w.count
-	plainHash := sha256.New()
-	src := io.TeeReader(in, plainHash)
-	var read uint64
-	mode := "zstd"
-
-	if aead == nil {
-		sw, err := zstd.NewWriter(w, zstd.WithEncoderLevel(opts.Level), zstd.WithEncoderCRC(true))
-		if err != nil {
-			return Member{}, err
-		}
-		sw.ResetContentSize(w, int64(size))
-		n, err := io.Copy(sw, io.LimitReader(src, int64(size)))
-		if err != nil {
-			return Member{}, err
-		}
-		if err := sw.Close(); err != nil {
-			return Member{}, err
-		}
-		read = uint64(n)
-	} else {
-		mode = sealedPrefix + mode
-		blocks := (size + uint64(opts.Block) - 1) / uint64(opts.Block)
-		if blocks == 0 {
-			blocks = 1
-		}
-		buf := make([]byte, opts.Block)
-		for b := uint64(0); b < blocks; b++ {
-			want := uint64(opts.Block)
-			if size-read < want {
-				want = size - read
-			}
-			n, err := io.ReadFull(src, buf[:want])
-			if err != nil && !(errors.Is(err, io.EOF) && want == 0) {
-				return Member{}, fmt.Errorf("changed while packing: %w", err)
-			}
-			read += uint64(n)
-			sealed := aead.Seal(nil, nonce(start, uint32(b)), enc.EncodeAll(buf[:n], nil), aad(b == blocks-1))
-			var length [4]byte
-			binary.LittleEndian.PutUint32(length[:], uint32(len(sealed)))
-			if _, err := w.Write(length[:]); err != nil {
-				return Member{}, err
-			}
-			if _, err := w.Write(sealed); err != nil {
-				return Member{}, err
-			}
-		}
-	}
-	if read != size {
-		return Member{}, errors.New("changed while packing")
-	}
-	return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), mode}, nil
 }
 
 type Archive struct {
@@ -358,7 +774,7 @@ func Open(r io.ReaderAt, size int64, k *keys.Keyring) (*Archive, error) {
 			return nil, ErrAuth
 		}
 	}
-	dec, err := zstd.NewReader(nil)
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return nil, err
 	}
@@ -380,19 +796,238 @@ func (a *Archive) Decode(m Member, dst io.Writer, dict []byte) error {
 }
 
 func DecodeMember(src io.Reader, dst io.Writer, m Member, aead cipherAEAD, dict []byte) error {
+	return decodeMember(src, dst, m, aead, dict, resolveWorkers(0))
+}
+
+func readSealedBlock(limited *io.LimitedReader) ([]byte, bool, error) {
+	var length [4]byte
+	if _, err := io.ReadFull(limited, length[:]); err != nil {
+		return nil, false, ErrTruncated
+	}
+	n := binary.LittleEndian.Uint32(length[:])
+	if uint64(n) > uint64(limited.N) {
+		return nil, false, ErrTruncated
+	}
+	sealed := getBuf(int(n))
+	if _, err := io.ReadFull(limited, sealed); err != nil {
+		putBuf(sealed)
+		return nil, false, ErrTruncated
+	}
+	return sealed, limited.N == 0, nil
+}
+
+func openBlock(aead cipherAEAD, dec *zstd.Decoder, m Member, block uint32, final bool, sealed []byte, plainHint int) ([]byte, error) {
+	var n [chacha20poly1305.NonceSize]byte
+	putNonce(n[:], m.Offset, block)
+	frame, err := aead.Open(sealed[:0], n[:], sealed, aad(final))
+	if err != nil {
+		return nil, fmt.Errorf("%w: block %d of %s", ErrAuth, block, m.Path)
+	}
+	var dst []byte
+	if plainHint > 0 {
+		dst = getBuf(plainHint)[:0]
+	}
+	plain, err := dec.DecodeAll(frame, dst)
+	if err != nil {
+		if dst != nil {
+			putBuf(dst)
+		}
+		return nil, err
+	}
+	return plain, nil
+}
+
+type decodeJob struct {
+	block  uint32
+	final  bool
+	sealed []byte
+	plain  []byte
+	err    error
+	done   chan struct{}
+}
+
+func decodeSealed(limited *io.LimitedReader, out *countingWriter, m Member, aead cipherAEAD, dictOpts []zstd.DOption, workers int) error {
+	if limited.N == 0 {
+		return nil
+	}
+	plainHint := DefaultBlock
+	if m.Size < uint64(plainHint) {
+		plainHint = int(m.Size)
+	}
+
+	firstSealed, firstFinal, err := readSealedBlock(limited)
+	if err != nil {
+		return err
+	}
+
+	if firstFinal || workers == 1 {
+		dec, err := getBlockDecoder(dictOpts)
+		if err != nil {
+			putBuf(firstSealed)
+			return err
+		}
+		defer putBlockDecoder(dictOpts, dec)
+		plain, err := openBlock(aead, dec, m, 0, firstFinal, firstSealed, plainHint)
+		putBuf(firstSealed)
+		if err != nil {
+			return err
+		}
+		_, writeErr := out.Write(plain)
+		putBuf(plain)
+		if writeErr != nil {
+			return writeErr
+		}
+		for block := uint32(1); limited.N > 0; block++ {
+			sealed, final, err := readSealedBlock(limited)
+			if err != nil {
+				return err
+			}
+			plain, err := openBlock(aead, dec, m, block, final, sealed, plainHint)
+			putBuf(sealed)
+			if err != nil {
+				return err
+			}
+			_, writeErr := out.Write(plain)
+			putBuf(plain)
+			if writeErr != nil {
+				return writeErr
+			}
+		}
+		return nil
+	}
+
+	decoders := make([]*zstd.Decoder, workers)
+	for i := 0; i < workers; i++ {
+		dec, err := getBlockDecoder(dictOpts)
+		if err != nil {
+			for j := 0; j < i; j++ {
+				putBlockDecoder(dictOpts, decoders[j])
+			}
+			putBuf(firstSealed)
+			return err
+		}
+		decoders[i] = dec
+	}
+	defer func() {
+		for _, dec := range decoders {
+			putBlockDecoder(dictOpts, dec)
+		}
+	}()
+
+	maxInFlight := 2 * workers
+	sem := make(chan struct{}, maxInFlight)
+	jobs := make(chan *decodeJob, maxInFlight)
+	ordered := make(chan *decodeJob, maxInFlight)
+	var cancelled atomic.Bool
+
+	var workerWG sync.WaitGroup
+	workerWG.Add(workers)
+	for id := 0; id < workers; id++ {
+		dec := decoders[id]
+		go func(dec *zstd.Decoder) {
+			defer workerWG.Done()
+			for job := range jobs {
+				if !cancelled.Load() {
+					job.plain, job.err = openBlock(aead, dec, m, job.block, job.final, job.sealed, plainHint)
+				}
+				putBuf(job.sealed)
+				job.sealed = nil
+				close(job.done)
+			}
+		}(dec)
+	}
+
+	var readErr error
+	var readerWG sync.WaitGroup
+	readerWG.Add(1)
+	go func() {
+		defer func() {
+			close(jobs)
+			close(ordered)
+			readerWG.Done()
+		}()
+		sem <- struct{}{}
+		firstJob := &decodeJob{
+			block:  0,
+			final:  firstFinal,
+			sealed: firstSealed,
+			done:   make(chan struct{}),
+		}
+		ordered <- firstJob
+		jobs <- firstJob
+
+		for block := uint32(1); limited.N > 0; block++ {
+			if cancelled.Load() {
+				return
+			}
+			sem <- struct{}{}
+			if cancelled.Load() {
+				<-sem
+				return
+			}
+			sealed, final, err := readSealedBlock(limited)
+			if err != nil {
+				<-sem
+				readErr = err
+				return
+			}
+			job := &decodeJob{
+				block:  block,
+				final:  final,
+				sealed: sealed,
+				done:   make(chan struct{}),
+			}
+			ordered <- job
+			jobs <- job
+		}
+	}()
+
+	var firstErr error
+	for job := range ordered {
+		<-job.done
+		if firstErr == nil {
+			if job.err != nil {
+				firstErr = job.err
+				cancelled.Store(true)
+			} else if _, err := out.Write(job.plain); err != nil {
+				firstErr = err
+				cancelled.Store(true)
+			}
+		}
+		if job.plain != nil {
+			putBuf(job.plain)
+			job.plain = nil
+		}
+		<-sem
+	}
+
+	readerWG.Wait()
+	workerWG.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	return readErr
+}
+
+func decodeMember(src io.Reader, dst io.Writer, m Member, aead cipherAEAD, dict []byte, workers int) error {
+	workers = resolveWorkers(workers)
 	mode := strings.TrimPrefix(m.Mode, sealedPrefix)
-	decOpts := []zstd.DOption{zstd.WithDecoderConcurrency(1)}
+	var dictOpts []zstd.DOption
 	if mode == "dict" {
 		if dict == nil {
 			return ErrNeedsDict
 		}
-		decOpts = append(decOpts, zstd.WithDecoderDicts(dict))
+		dictOpts = append(dictOpts, zstd.WithDecoderDicts(dict))
 	}
-	plainHash := sha256.New()
-	out := &countingWriter{w: io.MultiWriter(dst, plainHash), hash: sha256.New()}
+	out := &countingWriter{w: dst, hash: sha256.New()}
 	limited := &io.LimitedReader{R: src, N: int64(m.Packed)}
 
 	if !strings.HasPrefix(m.Mode, sealedPrefix) {
+		plainWorkers := workers
+		if plainWorkers > 4 {
+			plainWorkers = 4
+		}
+		decOpts := append([]zstd.DOption{zstd.WithDecoderConcurrency(plainWorkers)}, dictOpts...)
 		dec, err := zstd.NewReader(limited, decOpts...)
 		if err != nil {
 			return err
@@ -405,34 +1040,11 @@ func DecodeMember(src io.Reader, dst io.Writer, m Member, aead cipherAEAD, dict 
 		if aead == nil {
 			return ErrNeedsKey
 		}
-		dec, err := zstd.NewReader(nil, decOpts...)
-		if err != nil {
+		if err := decodeSealed(limited, out, m, aead, dictOpts, workers); err != nil {
 			return err
 		}
-		defer dec.Close()
-		var length [4]byte
-		for block := uint32(0); limited.N > 0; block++ {
-			if _, err := io.ReadFull(limited, length[:]); err != nil {
-				return ErrTruncated
-			}
-			sealed := make([]byte, binary.LittleEndian.Uint32(length[:]))
-			if _, err := io.ReadFull(limited, sealed); err != nil {
-				return ErrTruncated
-			}
-			frame, err := aead.Open(nil, nonce(m.Offset, block), sealed, aad(limited.N == 0))
-			if err != nil {
-				return fmt.Errorf("%w: block %d of %s", ErrAuth, block, m.Path)
-			}
-			plain, err := dec.DecodeAll(frame, nil)
-			if err != nil {
-				return err
-			}
-			if _, err := out.Write(plain); err != nil {
-				return err
-			}
-		}
 	}
-	if out.count != m.Size || hex.EncodeToString(plainHash.Sum(nil)) != m.SHA256 {
+	if out.count != m.Size || hex.EncodeToString(out.hash.Sum(nil)) != m.SHA256 {
 		return fmt.Errorf("%w: %s", ErrChecksum, m.Path)
 	}
 	return nil
@@ -490,7 +1102,11 @@ func writeMember(a *Archive, m Member, target string, dict []byte) error {
 	if err != nil {
 		return err
 	}
-	err = a.Decode(m, out, dict)
+	bw := bufio.NewWriterSize(out, 1<<20)
+	err = a.Decode(m, bw, dict)
+	if flushErr := bw.Flush(); err == nil {
+		err = flushErr
+	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
