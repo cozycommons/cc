@@ -76,7 +76,7 @@ describe('enforced CSP', () => {
   });
   it('excludes public images, gist, REST, realtime and upload origins from credentials', () => {
     expect(policies.credentials).not.toMatch(/https: |gist|rest\/v1|realtime|r2\.cloudflarestorage/);
-    expect(policies.credentials).toContain('connect-src https://api.example.test/account https://api.example.test/account/ https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
+    expect(policies.credentials).toContain('connect-src https://api.example.test/account https://api.example.test/account/ https://api.example.test/fridge/nodes https://api.example.test/fridge/nodes/ https://api.example.test/fridge/enrollments/ https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
     expect(policies.general).toContain('wss://auth.example.test/realtime/v1/');
     const withMedia = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', 'https://upload.example.test');
     expect(withMedia.general).toContain("media-src 'self' blob: https://upload.example.test");
