@@ -1,0 +1,685 @@
+package freezer
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+	"golang.org/x/crypto/chacha20poly1305"
+
+	"github.com/cozycommons/cc/projects/fridge/internal/archive"
+	"github.com/cozycommons/cc/projects/fridge/internal/catalog"
+	"github.com/cozycommons/cc/projects/fridge/internal/keys"
+	"github.com/cozycommons/cc/projects/fridge/internal/remote"
+)
+
+const (
+	Segments       = "_catalog/segments"
+	CatalogDir     = "_catalog"
+	PayloadKind    = "payload"
+	DictKind       = "dict"
+	copyBufferSize = 8 << 20
+)
+
+var (
+	ErrBadName    = errors.New("namespace, name or class is not allowed")
+	ErrConflict   = errors.New("that name already holds different content")
+	ErrMismatch   = errors.New("remote object failed its size or sha256 check")
+	ErrUnknownRef = errors.New("no such object in the local catalog")
+	ErrNoMember   = errors.New("the object has no such member")
+	ErrChanged    = errors.New("source changed while freezing")
+
+	Namespace = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`)
+	Name      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	Classes   = map[string]bool{"regenerable": true, "cited": true, "irreplaceable": true}
+	hostChars = regexp.MustCompile(`[^a-z0-9-]+`)
+)
+
+type Freezer struct {
+	Remote  remote.Remote
+	Keys    *keys.Keyring
+	Catalog *catalog.Catalog
+	Home    string
+	Host    string
+	Now     func() time.Time
+}
+
+func Open(r remote.Remote, k *keys.Keyring, home, host string) (*Freezer, error) {
+	c, err := catalog.Open(filepath.Join(home, "catalog.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+	host = strings.Trim(hostChars.ReplaceAllString(strings.ToLower(host), "-"), "-")
+	if host == "" {
+		host = "host"
+	}
+	return &Freezer{Remote: r, Keys: k, Catalog: c, Home: home, Host: host, Now: time.Now}, nil
+}
+
+func (f *Freezer) Close() error { return f.Catalog.Close() }
+
+func (f *Freezer) TempDir() (string, func(), error) {
+	base := filepath.Join(f.Home, "tmp")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp(base, "fridge-")
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() { os.RemoveAll(dir) }, nil
+}
+
+func Stamp(t time.Time) string {
+	return strings.Replace(t.UTC().Format("20060102T150405.000000Z"), ".", "", 1)
+}
+
+func ISOTime(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05.000000-07:00")
+}
+
+func (f *Freezer) ReadAll(ctx context.Context, rel string) ([]byte, error) {
+	obj, err := f.Remote.Open(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	defer obj.Close()
+	buf := make([]byte, obj.Size())
+	if _, err := obj.ReadAt(buf, 0); err != nil && !(errors.Is(err, io.EOF) && obj.Size() == 0) {
+		return nil, err
+	}
+	return buf, nil
+}
+
+func baseNames(infos []remote.Info, prefix string) []string {
+	var out []string
+	for _, i := range infos {
+		rest := strings.TrimPrefix(i.Path, prefix+"/")
+		if rest != i.Path && !strings.Contains(rest, "/") {
+			out = append(out, rest)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+type SyncResult struct {
+	SnapshotLoaded  *string `json:"snapshot_loaded"`
+	SegmentsApplied int     `json:"segments_applied"`
+	SegmentsListed  int     `json:"segments_listed"`
+}
+
+func (f *Freezer) Sync(ctx context.Context) (*SyncResult, error) {
+	loaded, err := f.loadSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	infos, err := f.Remote.List(ctx, Segments)
+	if err != nil {
+		return nil, err
+	}
+	listed := baseNames(infos, Segments)
+	applied, err := f.Catalog.AppliedSegments()
+	if err != nil {
+		return nil, err
+	}
+	n := 0
+	for _, name := range listed {
+		if !strings.HasSuffix(name, ".jsonl") || applied[name] {
+			continue
+		}
+		raw, err := f.ReadAll(ctx, Segments+"/"+name)
+		if err != nil {
+			return nil, err
+		}
+		body, err := keys.OpenMaybe(raw, f.Keys)
+		if err != nil {
+			return nil, err
+		}
+		records, err := catalog.ParseSegment(body)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.Catalog.ApplySegment(name, records); err != nil {
+			return nil, err
+		}
+		n++
+	}
+	if err := f.Catalog.SetState("last_sync", ISOTime(f.Now())); err != nil {
+		return nil, err
+	}
+	return &SyncResult{loaded, n, len(listed)}, nil
+}
+
+func (f *Freezer) loadSnapshot(ctx context.Context) (*string, error) {
+	infos, err := f.Remote.List(ctx, CatalogDir)
+	if err != nil {
+		return nil, err
+	}
+	var snaps []string
+	for _, n := range baseNames(infos, CatalogDir) {
+		if strings.HasPrefix(n, "snapshot-") && strings.HasSuffix(n, ".sqlite.zst") {
+			snaps = append(snaps, n)
+		}
+	}
+	if len(snaps) == 0 {
+		return nil, nil
+	}
+	latest := snaps[len(snaps)-1]
+	var seen []string
+	if _, err := f.Catalog.State("snapshots_seen", &seen); err != nil {
+		return nil, err
+	}
+	for _, s := range seen {
+		if s == latest {
+			return nil, nil
+		}
+	}
+	raw, err := f.ReadAll(ctx, CatalogDir+"/"+latest)
+	if err != nil {
+		return nil, err
+	}
+	packed, err := keys.OpenMaybe(raw, f.Keys)
+	if err != nil {
+		return nil, err
+	}
+	dec, err := zstd.NewReader(bytes.NewReader(packed))
+	if err != nil {
+		return nil, err
+	}
+	defer dec.Close()
+	dir, done, err := f.TempDir()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	db := filepath.Join(dir, "snapshot.sqlite")
+	out, err := os.Create(db)
+	if err != nil {
+		return nil, err
+	}
+	_, err = io.Copy(out, dec)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, err
+	}
+	replaced, err := f.Catalog.ReplaceFromSnapshot(db)
+	if err != nil {
+		return nil, err
+	}
+	seen = append(seen, latest)
+	sort.Strings(seen)
+	if err := f.Catalog.SetState("snapshots_seen", seen); err != nil {
+		return nil, err
+	}
+	if !replaced {
+		return nil, nil
+	}
+	return &latest, nil
+}
+
+func (f *Freezer) WriteSegment(ctx context.Context, records []catalog.Record) (string, error) {
+	suffix := make([]byte, 4)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%s-%s-%s.jsonl", Stamp(f.Now()), f.Host, hex.EncodeToString(suffix))
+	body, err := catalog.EncodeSegment(records)
+	if err != nil {
+		return "", err
+	}
+	if f.Keys == nil {
+		return "", keys.ErrNoIdentity
+	}
+	sealed, err := f.Keys.Seal(body)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(sealed)
+	if err := f.UploadVerified(ctx, Segments+"/"+name, bytes.NewReader(sealed), int64(len(sealed)), hex.EncodeToString(sum[:])); err != nil {
+		return "", err
+	}
+	return name, f.Catalog.ApplySegment(name, records)
+}
+
+func (f *Freezer) UploadVerified(ctx context.Context, rel string, r io.Reader, size int64, sha string) error {
+	info, err := f.Remote.Stat(ctx, rel)
+	if errors.Is(err, remote.ErrNotFound) {
+		if _, err := f.Remote.Put(ctx, rel, r, size); err != nil {
+			return err
+		}
+		info, err = f.Remote.Stat(ctx, rel)
+	}
+	if err != nil {
+		return err
+	}
+	if info.Size != size || info.SHA256 != sha {
+		return fmt.Errorf("%w: %s", ErrMismatch, rel)
+	}
+	return nil
+}
+
+func (f *Freezer) UploadFile(ctx context.Context, rel, local, sha string) error {
+	in, err := os.Open(local)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	return f.UploadVerified(ctx, rel, in, st.Size(), sha)
+}
+
+func (f *Freezer) Download(ctx context.Context, rel, dst string, size int64, sha string) error {
+	obj, err := f.Remote.Open(ctx, rel)
+	if err != nil {
+		return err
+	}
+	defer obj.Close()
+	if obj.Size() != size {
+		return fmt.Errorf("%w: %s", ErrMismatch, rel)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, err = io.CopyBuffer(io.MultiWriter(out, h), io.NewSectionReader(obj, 0, size), make([]byte, copyBufferSize))
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && hex.EncodeToString(h.Sum(nil)) != sha {
+		err = fmt.Errorf("%w: %s", ErrMismatch, rel)
+	}
+	if err != nil {
+		os.Remove(dst)
+	}
+	return err
+}
+
+type sourceFile struct {
+	rel  string
+	path string
+}
+
+func sourceFiles(src string) ([]sourceFile, error) {
+	info, err := os.Stat(src)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return []sourceFile{{filepath.Base(src), src}}, nil
+	}
+	var out []sourceFile
+	err = filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		out = append(out, sourceFile{filepath.ToSlash(rel), p})
+		return nil
+	})
+	return out, err
+}
+
+func ContentDigest(members []catalog.Member) string {
+	sorted := append([]catalog.Member(nil), members...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	h := sha256.New()
+	for _, m := range sorted {
+		fmt.Fprintf(h, "%s\x00%d\x00%s\n", m.Path, m.Size, m.SHA256)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func sourceDigest(src string) (string, error) {
+	files, err := sourceFiles(src)
+	if err != nil {
+		return "", err
+	}
+	members := make([]catalog.Member, len(files))
+	for i, sf := range files {
+		in, err := os.Open(sf.path)
+		if err != nil {
+			return "", err
+		}
+		h := sha256.New()
+		n, err := io.Copy(h, in)
+		in.Close()
+		if err != nil {
+			return "", err
+		}
+		members[i] = catalog.Member{Path: sf.rel, Size: uint64(n), SHA256: hex.EncodeToString(h.Sum(nil))}
+	}
+	return ContentDigest(members), nil
+}
+
+type FreezeOptions struct {
+	Namespace string
+	Name      string
+	Class     string
+	Purpose   string
+}
+
+type Summary struct {
+	Status        string          `json:"status,omitempty"`
+	ID            string          `json:"id"`
+	Kind          string          `json:"kind"`
+	Namespace     string          `json:"namespace"`
+	Name          string          `json:"name"`
+	RemotePath    string          `json:"remote_path"`
+	SHA256        string          `json:"sha256"`
+	ContentSHA256 string          `json:"content_sha256"`
+	Packed        int64           `json:"packed"`
+	Unpacked      int64           `json:"unpacked"`
+	FileCount     int64           `json:"file_count"`
+	CreatedAt     string          `json:"created_at"`
+	Meta          json.RawMessage `json:"meta"`
+	Segment       string          `json:"segment,omitempty"`
+}
+
+func Summarize(status string, o catalog.Object) Summary {
+	return Summary{status, o.ID, o.Kind, o.Namespace, o.Name, o.RemotePath, o.SHA256, o.ContentSHA256, o.Packed, o.Unpacked, o.FileCount, o.CreatedAt, o.Meta, ""}
+}
+
+func ValidName(namespace, name string) error {
+	if !Namespace.MatchString(namespace) || !Name.MatchString(name) {
+		return ErrBadName
+	}
+	return nil
+}
+
+func SealedPath(sha string) string {
+	return path.Join("_sealed", sha[:2], sha+".cold")
+}
+
+func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*Summary, error) {
+	if err := ValidName(opts.Namespace, opts.Name); err != nil {
+		return nil, err
+	}
+	if !Classes[opts.Class] {
+		return nil, ErrBadName
+	}
+	if f.Keys == nil {
+		return nil, keys.ErrNoIdentity
+	}
+	abs, err := filepath.Abs(src)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Sync(ctx); err != nil {
+		return nil, err
+	}
+	digest, err := sourceDigest(abs)
+	if err != nil {
+		return nil, err
+	}
+	prior, err := f.Catalog.ByName(PayloadKind, opts.Namespace, opts.Name)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range prior {
+		if p.ContentSHA256 == digest {
+			s := Summarize("exists", p)
+			return &s, nil
+		}
+		return nil, ErrConflict
+	}
+	if same, err := f.Catalog.ByContent(PayloadKind, digest); err != nil {
+		return nil, err
+	} else if same != nil {
+		s := Summarize("deduplicated", *same)
+		return &s, nil
+	}
+
+	dir, done, err := f.TempDir()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	local := filepath.Join(dir, "payload.cold")
+	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys})
+	if err != nil {
+		return nil, err
+	}
+	members := make([]catalog.Member, len(res.Members))
+	for i, m := range res.Members {
+		members[i] = catalog.Member(m)
+	}
+	if ContentDigest(members) != digest {
+		return nil, ErrChanged
+	}
+	wrapped, err := wrappedKey(local)
+	if err != nil {
+		return nil, err
+	}
+	rel := SealedPath(res.SHA256)
+	if err := f.UploadFile(ctx, rel, local, res.SHA256); err != nil {
+		return nil, err
+	}
+	meta, err := json.Marshal(map[string]any{"fridge": map[string]any{"class": opts.Class, "wrapped_key": base64.StdEncoding.EncodeToString(wrapped)}})
+	if err != nil {
+		return nil, err
+	}
+	contentType := "file"
+	if info.IsDir() {
+		contentType = "directory"
+	}
+	record := catalog.Record{
+		Op: "object", ID: res.SHA256[:16], Kind: PayloadKind, Namespace: opts.Namespace, Name: opts.Name,
+		RemotePath: rel, SHA256: res.SHA256, ContentSHA256: digest, Packed: int64(res.Packed), Unpacked: int64(res.Unpacked),
+		FileCount: int64(len(members)), CreatedAt: ISOTime(f.Now()), Host: f.Host, Owner: "fridge@" + f.Host,
+		Purpose: opts.Purpose, SourcePath: &abs, ContentType: contentType, Tags: []string{opts.Class}, Meta: meta, Members: members,
+	}
+	segment, err := f.WriteSegment(ctx, []catalog.Record{record})
+	if err != nil {
+		return nil, err
+	}
+	o, err := f.Catalog.Object(record.ID)
+	if err != nil {
+		return nil, err
+	}
+	s := Summarize("stored", *o)
+	s.Segment = segment
+	return &s, nil
+}
+
+func wrappedKey(local string) ([]byte, error) {
+	in, err := os.Open(local)
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+	return archive.ReadKeyHeader(in)
+}
+
+func (f *Freezer) Resolve(ref string) (*catalog.Object, error) {
+	o, err := f.Catalog.Object(ref)
+	if err != nil {
+		return nil, err
+	}
+	if o == nil {
+		return nil, ErrUnknownRef
+	}
+	return o, nil
+}
+
+func (f *Freezer) Dictionary(ctx context.Context, dictID *string) ([]byte, error) {
+	if dictID == nil || *dictID == "" {
+		return nil, nil
+	}
+	o, err := f.Catalog.Object(*dictID)
+	if err != nil {
+		return nil, err
+	}
+	if o == nil || o.Kind != DictKind {
+		return nil, archive.ErrNeedsDict
+	}
+	raw, err := f.ReadAll(ctx, o.RemotePath)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != o.SHA256 {
+		return nil, fmt.Errorf("%w: %s", ErrMismatch, o.RemotePath)
+	}
+	return keys.OpenMaybe(raw, f.Keys)
+}
+
+type ThawResult struct {
+	ID             string `json:"id"`
+	Dest           string `json:"dest"`
+	Files          int    `json:"files,omitempty"`
+	Member         string `json:"member,omitempty"`
+	BytesRead      int64  `json:"bytes_read"`
+	SHA256Verified bool   `json:"sha256_verified"`
+}
+
+func (f *Freezer) Thaw(ctx context.Context, ref, dest string) (*ThawResult, error) {
+	o, err := f.Resolve(ref)
+	if err != nil {
+		return nil, err
+	}
+	dict, err := f.Dictionary(ctx, o.DictID)
+	if err != nil {
+		return nil, err
+	}
+	dir, done, err := f.TempDir()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	local := filepath.Join(dir, "payload.cold")
+	if err := f.Download(ctx, o.RemotePath, local, o.Packed, o.SHA256); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return nil, err
+	}
+	members, err := archive.Unpack(local, dest, f.Keys, dict)
+	if err != nil {
+		return nil, err
+	}
+	return &ThawResult{ID: o.ID, Dest: dest, Files: len(members), BytesRead: o.Packed, SHA256Verified: true}, nil
+}
+
+type countingReaderAt struct {
+	r io.ReaderAt
+	n int64
+}
+
+func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	c.n += int64(n)
+	return n, err
+}
+
+func (f *Freezer) ThawMember(ctx context.Context, ref, member, dest string) (*ThawResult, error) {
+	o, err := f.Resolve(ref)
+	if err != nil {
+		return nil, err
+	}
+	dict, err := f.Dictionary(ctx, o.DictID)
+	if err != nil {
+		return nil, err
+	}
+	obj, err := f.Remote.Open(ctx, o.RemotePath)
+	if err != nil {
+		return nil, err
+	}
+	defer obj.Close()
+	if obj.Size() != o.Packed {
+		return nil, fmt.Errorf("%w: %s", ErrMismatch, o.RemotePath)
+	}
+	counted := &countingReaderAt{r: obj}
+	a, err := archive.Open(counted, obj.Size(), f.Keys)
+	if err != nil {
+		return nil, err
+	}
+	var m *archive.Member
+	for i := range a.Members {
+		if a.Members[i].Path == member {
+			m = &a.Members[i]
+		}
+	}
+	if m == nil {
+		return nil, ErrNoMember
+	}
+	target := dest
+	if st, err := os.Stat(dest); err == nil && st.IsDir() {
+		if target, err = archive.SafeTarget(dest, path.Base(m.Path)); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := os.Stat(target); err == nil {
+		return nil, fmt.Errorf("%w: %s", archive.ErrExists, target)
+	}
+	var aead interface {
+		Seal(dst, nonce, plaintext, additionalData []byte) []byte
+		Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error)
+	}
+	if a.Sealed {
+		wrapped, err := archive.ReadKeyHeader(counted)
+		if err != nil {
+			return nil, err
+		}
+		if f.Keys == nil {
+			return nil, archive.ErrNeedsKey
+		}
+		dataKey, err := f.Keys.Open(wrapped)
+		if err != nil {
+			return nil, err
+		}
+		if aead, err = chacha20poly1305.New(dataKey); err != nil {
+			return nil, err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return nil, err
+	}
+	part := target + ".part"
+	out, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	src := bufio.NewReaderSize(io.NewSectionReader(counted, int64(m.Offset), int64(m.Packed)), copyBufferSize)
+	err = archive.DecodeMember(src, out, *m, aead, dict)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(part, target)
+	}
+	if err != nil {
+		os.Remove(part)
+		return nil, err
+	}
+	return &ThawResult{ID: o.ID, Dest: target, Member: m.Path, BytesRead: counted.n, SHA256Verified: true}, nil
+}
