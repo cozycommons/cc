@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Compass,
   Crosshair,
-  Dumbbell,
   Edit3,
   Film,
   Flame,
@@ -29,7 +28,6 @@ import {
   addMatchNote,
   deleteMatchNote,
   listMatchNotes,
-  addPracticeRun,
   analyzeCoachMatch,
   getCoachBootstrap,
   getCoachInsights,
@@ -41,7 +39,6 @@ import {
   listCoachMaps,
   listCoachMatches,
   listPlaybooks,
-  listPracticeRuns,
   pinCoachReplay,
   saveCoachProfile,
   saveCues,
@@ -70,7 +67,7 @@ const loadViewerChunk = () => import('./CoachViewer3D.jsx');
 const matchNotesApi = { addMatchNote, deleteMatchNote, listMatchNotes };
 const CoachViewer3D = lazyWithRecovery(loadViewerChunk);
 
-const TAB_ORDER = ['matches', 'queue', 'reels', 'trends', 'maps', 'playbooks', 'practice'];
+const TAB_ORDER = ['matches', 'queue', 'reels', 'trends', 'maps', 'playbooks'];
 const BOOTSTRAP_CACHE_PREFIX = 'cozy-coach-bootstrap-v1:';
 
 function readBootstrapCache(userId, gameId) {
@@ -122,12 +119,53 @@ function clipVerb(clip) {
   return `Died to ${opp}`;
 }
 
+function mechanicWorse(metric) {
+  const lobby = metric.lobby[1];
+  if (metric.better === 'zero') return Math.abs(metric.you) > Math.abs(lobby);
+  if (metric.better === 'higher') return metric.you < lobby;
+  return metric.you > lobby;
+}
+
+function mechanicValue(value, unit) {
+  return unit === 'ms' ? `${Math.round(value)} ms` : `${Number(value).toFixed(1)}${unit}`;
+}
+
+function biggestMechanicGap(mechanics) {
+  const gaps = (mechanics?.metrics || []).filter(
+    (metric) => metric.evidence !== 'early call' && metric.key !== 'peek_speed' && mechanicWorse(metric),
+  );
+  return gaps.sort((a, b) => (a.p ?? 1) - (b.p ?? 1))[0] || null;
+}
+
+function headlinePills(mechanics) {
+  if (!mechanics?.duels) return [];
+  const [won, total] = mechanics.duels.you;
+  const [lobbyWon, lobbyTotal] = mechanics.duels.lobby;
+  const youPct = total ? won / total : 0;
+  const lobbyPct = lobbyTotal ? lobbyWon / lobbyTotal : 0;
+  const tested = mechanics.duels.evidence !== 'early call';
+  const pills = [
+    {
+      key: 'duels',
+      text: `${won}/${total} duels`,
+      title: `Lobby won ${Math.round(lobbyPct * 100)}% of duels this game (${mechanics.duels.evidence})`,
+      tone: tested ? (youPct < lobbyPct ? 'warn' : 'good') : '',
+    },
+  ];
+  const killTime = (mechanics.metrics || []).find((metric) => metric.key === 'kill_time');
+  if (killTime) {
+    pills.push({
+      key: 'kill_time',
+      text: `${Math.round(killTime.you)} ms to kill`,
+      title: `First shot to kill. Lobby median ${Math.round(killTime.lobby[1])} ms (${killTime.evidence})`,
+      tone: killTime.evidence !== 'early call' ? (mechanicWorse(killTime) ? 'warn' : 'good') : '',
+    });
+  }
+  return pills;
+}
+
 function matchTakeaway(m) {
   const s = m?.study_summary_json || {};
-  const hs = Number(s.headshot_pct || 0);
-  const mv = Number(s.moving_shot_pct || 0);
-  const kills = Number(s.kills || 0);
-  const deaths = Number(s.deaths || 0);
   const flashes = Number(s.flashes_thrown || 0);
   const enemiesBlinded = Number(s.enemies_blinded || 0);
   const alliesBlinded = Number(s.allies_blinded || 0);
@@ -136,20 +174,18 @@ function matchTakeaway(m) {
     const times = flashPeeks === 1 ? 'once' : `${flashPeeks} times`;
     return { tone: 'warn', text: `You died up close ${times} within 2 s of your own flash, before firing. Stay in cover until your gun is back up and the flash pops, then swing.` };
   }
-  if (mv >= 24) {
-    return { tone: 'warn', text: `You fired ${mv}% of shots while moving. Check your speed at the first shot.` };
-  }
-  if (hs < 15 && kills + deaths >= 8) {
-    return { tone: 'warn', text: `At first sight, was your crosshair already at head height?` };
+  const gap = biggestMechanicGap(s.mechanics);
+  if (gap) {
+    return {
+      tone: 'warn',
+      text: `${gap.label}: you ${mechanicValue(gap.you, gap.unit)}, lobby ${mechanicValue(gap.lobby[1], gap.unit)}. ${gap.fix}`,
+    };
   }
   if (alliesBlinded >= 4) {
     return { tone: 'warn', text: `${alliesBlinded} teammate blinds. Check who was ready to peek at the pop.` };
   }
   if (flashes >= 10 && enemiesBlinded <= Math.floor(flashes * 0.35)) {
     return { tone: 'neutral', text: `Check how early the flash was visible and whether anyone could peek off it.` };
-  }
-  if (mv <= 16 && hs >= 22) {
-    return { tone: 'good', text: `Watch the gap between first contact and the next teammate’s peek.` };
   }
   return { tone: 'neutral', text: `${s.fights_count || 0} duels and ${flashes} flashes to review.` };
 }
@@ -191,8 +227,6 @@ function CoachWorkspace({ token, userId }) {
   const [playbooks, setPlaybooks] = useState([]);
   const [playbooksLoaded, setPlaybooksLoaded] = useState(false);
   const [playbooksError, setPlaybooksError] = useState('');
-  const [practiceRuns, setPracticeRuns] = useState([]);
-  const [practiceLoaded, setPracticeLoaded] = useState(false);
 
   const [bootLoading, setBootLoading] = useState(() => !cachedInit);
   const [bootstrapFresh, setBootstrapFresh] = useState(false);
@@ -234,9 +268,6 @@ function CoachWorkspace({ token, userId }) {
   const [pbNotes, setPbNotes] = useState('');
   const pbDirtyRef = useRef(false);
 
-  // Practice quick log
-  const [drillType, setDrillType] = useState('guardian_dm');
-  const [drillScore, setDrillScore] = useState('');
   const [uploading, setUploading] = useState(false);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [analyzingAll, setAnalyzingAll] = useState(false);
@@ -629,21 +660,6 @@ function CoachWorkspace({ token, userId }) {
     [gameId],
   );
 
-  const loadPractice = useCallback(
-    async (activeGame = gameId) => {
-      if (activeGameRef.current !== activeGame) return;
-      try {
-        const res = await listPracticeRuns(tokenRef.current, activeGame);
-        if (activeGameRef.current !== activeGame) return;
-        setPracticeRuns(res.runs || []);
-        setPracticeLoaded(true);
-      } catch {
-        // Leave existing runs intact on transient error.
-      }
-    },
-    [gameId],
-  );
-
   // Initial load: single fast bootstrap first, then insights in background (never blocks Matches!)
   useEffect(() => {
     setBootstrapFresh(false);
@@ -670,8 +686,6 @@ function CoachWorkspace({ token, userId }) {
     setPlaybooks([]);
     setPlaybooksLoaded(false);
     setPlaybooksError('');
-    setPracticeRuns([]);
-    setPracticeLoaded(false);
     loadBootstrap(gameId);
     if (isOwnerView) loadInsights(gameId);
     // Re-run when game, user, or public ?player= profile changes.
@@ -688,16 +702,13 @@ function CoachWorkspace({ token, userId }) {
     return () => { current = false; };
   }, [gameId, showPublicPlayers]);
 
-  // Lazy-load playbooks & practice when those tabs open (and playbooks on 3D Maps for saved-throw counts)
+  // Lazy-load playbooks when those tabs open (and playbooks on 3D Maps for saved-throw counts)
   useEffect(() => {
     if (!isOwnerView) return;
     if ((tab === 'playbooks' || tab === 'maps') && !playbooksLoaded && !playbooksError) {
       loadPlaybooks(gameId);
     }
-    if (tab === 'practice' && !practiceLoaded) {
-      loadPractice(gameId);
-    }
-  }, [tab, gameId, isOwnerView, playbooksLoaded, playbooksError, practiceLoaded, loadPlaybooks, loadPractice]);
+  }, [tab, gameId, isOwnerView, playbooksLoaded, playbooksError, loadPlaybooks]);
 
   useEffect(() => {
     if (maps.length && !maps.some((m) => m.map_id === pbMapId)) {
@@ -922,24 +933,6 @@ function CoachWorkspace({ token, userId }) {
       setNotice(`Saved ${formatMapTitle(pbMapId)} (${pbSide}) playbook`);
     } catch (err) {
       setBootError(err.message || 'Could not save playbook');
-    }
-  }
-
-  async function handleLogPractice(e) {
-    e.preventDefault();
-    if (!drillType.trim()) return;
-    setBootError('');
-    try {
-      const created = await addPracticeRun(tokenRef.current, {
-        gameId,
-        source: 'coach_native',
-        drillType: drillType.trim(),
-        scoreJson: drillScore.trim() ? { note: drillScore.trim() } : {},
-      });
-      setDrillScore('');
-      setPracticeRuns((prev) => [created, ...prev]);
-    } catch (err) {
-      setBootError(err.message || 'Could not log practice');
     }
   }
 
@@ -1333,7 +1326,6 @@ function CoachWorkspace({ token, userId }) {
           { id: 'trends', label: 'Trends', icon: TrendingUp },
           { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
           { id: 'playbooks', label: 'Playbooks', icon: BookOpen },
-          { id: 'practice', label: 'Practice', count: practiceRuns.length, icon: Dumbbell },
         ]
       : [
           { id: 'matches', label: 'Replays', count: matches.length, icon: Play },
@@ -2154,12 +2146,11 @@ function CoachWorkspace({ token, userId }) {
                                 <span className="coach-stat-pill">
                                   {s.kills ?? 0} / {s.deaths ?? 0} K/D
                                 </span>
-                                <span className={`coach-stat-pill${(s.headshot_pct || 0) >= 25 ? ' is-good' : ''}`}>
-                                  {s.headshot_pct ?? 0}% HS
-                                </span>
-                                <span className={`coach-stat-pill${(s.moving_shot_pct || 0) >= 22 ? ' is-warn' : ''}`}>
-                                  {s.moving_shot_pct ?? 0}% Moving
-                                </span>
+                                {headlinePills(s.mechanics).map((pill) => (
+                                  <span key={pill.key} className={`coach-stat-pill${pill.tone ? ` is-${pill.tone}` : ''}`} title={pill.title}>
+                                    {pill.text}
+                                  </span>
+                                ))}
                               </div>
                               {(() => {
                                 const tip = matchTakeaway(m);
@@ -2367,24 +2358,17 @@ function CoachWorkspace({ token, userId }) {
                   <strong>{insights?.before_queue?.playable_replays ?? (insightsLoading ? '…' : '—')}</strong>
                 </div>
                 <div className="coach-kpi">
-                  <span>7d Practice</span>
-                  <strong>{insights?.before_queue?.practice_runs_7d ?? (insightsLoading ? '…' : '—')}</strong>
-                </div>
-                <div className="coach-kpi">
-                  <span>Recent Moving %</span>
+                  <span>Duels won vs lobby</span>
                   <strong>
-                    {insights?.before_queue?.analyzed_matches
-                      ? `${insights.before_queue.avg_moving_shot_pct}%`
+                    {insights?.before_queue?.duels
+                      ? `${Math.round((100 * insights.before_queue.duels.you[0]) / insights.before_queue.duels.you[1])}% vs ${Math.round((100 * insights.before_queue.duels.lobby[0]) / insights.before_queue.duels.lobby[1])}%`
                       : '—'}
                   </strong>
-                </div>
-                <div className="coach-kpi">
-                  <span>Recent HS %</span>
-                  <strong>
-                    {insights?.before_queue?.analyzed_matches
-                      ? `${insights.before_queue.avg_headshot_pct}%`
-                      : '—'}
-                  </strong>
+                  {insights?.before_queue?.duels && (
+                    <small className="coach-meta">
+                      {insights.before_queue.duels.label}, {insights.before_queue.duels.games} games
+                    </small>
+                  )}
                 </div>
               </div>
               <ul className="coach-list">
@@ -2393,7 +2377,7 @@ function CoachWorkspace({ token, userId }) {
                     <button
                       type="button"
                       className="coach-focus-btn"
-                      onClick={() => setTab(item.id === 'keep-rolling' ? 'matches' : 'reels')}
+                      onClick={() => setTab(item.reel ? 'reels' : 'matches')}
                     >
                       <div>
                         <strong>{item.title}</strong>
@@ -2524,8 +2508,9 @@ function CoachWorkspace({ token, userId }) {
                         <th>Map</th>
                         <th>Agent</th>
                         <th>K / D</th>
+                        <th>Duels (lobby)</th>
+                        <th>Kill time (lobby)</th>
                         <th>HS %</th>
-                        <th>Moving %</th>
                         <th>Flashes (Blinded)</th>
                       </tr>
                     </thead>
@@ -2540,8 +2525,17 @@ function CoachWorkspace({ token, userId }) {
                           <td>
                             {t.kills} / {t.deaths}
                           </td>
+                          <td>
+                            {t.duels_you
+                              ? `${t.duels_you[0]}/${t.duels_you[1]} (${Math.round((100 * t.duels_lobby[0]) / Math.max(1, t.duels_lobby[1]))}%)`
+                              : '—'}
+                          </td>
+                          <td>
+                            {t.mechanics?.kill_time
+                              ? `${Math.round(t.mechanics.kill_time.you)} ms (${Math.round(t.mechanics.kill_time.lobby)})`
+                              : '—'}
+                          </td>
                           <td>{t.headshot_pct}%</td>
-                          <td>{t.moving_shot_pct}%</td>
                           <td>
                             {t.flashes_thrown} ({t.enemies_blinded})
                           </td>
@@ -2770,43 +2764,6 @@ function CoachWorkspace({ token, userId }) {
           </section>
         )}
 
-        {tab === 'practice' && (
-          <section className="coach-card">
-            <h2>
-              <Dumbbell size={18} />
-              Practice Log
-            </h2>
-            <form onSubmit={handleLogPractice} className="coach-inline-form">
-              <input
-                type="text"
-                value={drillType}
-                onChange={(e) => setDrillType(e.target.value)}
-                placeholder="Drill (e.g. guardian_dm)"
-              />
-              <input
-                type="text"
-                value={drillScore}
-                onChange={(e) => setDrillScore(e.target.value)}
-                placeholder="Result note (e.g. 42% HS, clean stops)"
-              />
-              <button type="submit" className="coach-btn coach-btn-accent">
-                Log Run
-              </button>
-            </form>
-            <ul className="coach-list">
-              {practiceRuns.map((run) => (
-                <li key={run.id} className="coach-list-row">
-                  <div>
-                    <strong>{run.drill_type}</strong> · <span className="coach-muted">{run.source}</span>
-                    {run.score_json?.note && <div className="coach-meta">{run.score_json.note}</div>}
-                  </div>
-                  <span className="coach-muted">{formatShortDate(run.played_at)}</span>
-                </li>
-              ))}
-              {!practiceRuns.length && <li className="coach-muted">No practice runs logged yet.</li>}
-            </ul>
-          </section>
-        )}
         <TapeSourceLinks />
       </main>
     </div>
