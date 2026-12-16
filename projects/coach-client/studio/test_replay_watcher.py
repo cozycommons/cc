@@ -86,16 +86,47 @@ def test_valorant_exit_syncs_deathmatch_for_both_accounts_without_a_replay(monke
     accounts = [{"name": "First", "tag": "1", "region": "na"}, {"name": "Second", "tag": "2", "region": "na"}]
     monkeypatch.setattr(server, "load_accounts", lambda: accounts)
     monkeypatch.setattr(server, "sync_account_matches", lambda *args: calls.append(args))
-    watcher.poll_deathmatch(set(), 90)
-    watcher.poll_deathmatch({b"valorant-win64-shipping.exe"}, 100)
-    watcher.poll_deathmatch(set(), 110)
-    watcher.poll_deathmatch(set(), 139)
-    watcher.poll_deathmatch({b"csgo.exe"}, 140)
+    watcher.poll_post_game(set(), 90)
+    watcher.poll_post_game({b"valorant-win64-shipping.exe"}, 100)
+    watcher.poll_post_game(set(), 110)
+    watcher.poll_post_game(set(), 139)
+    watcher.poll_post_game({b"csgo.exe"}, 140)
     assert calls == []
-    watcher.poll_deathmatch(set(), 141)
-    watcher.deathmatch_worker.join(timeout=3)
-    watcher.poll_deathmatch(set(), 190)
-    assert calls == [("First", "1", "na", "deathmatch", 1), ("Second", "2", "na", "deathmatch", 1)]
+    watcher.poll_post_game(set(), 141)
+    watcher.post_game_worker.join(timeout=3)
+    watcher.poll_post_game(set(), 190)
+    assert calls == [
+        ("First", "1", "na", "deathmatch", 1),
+        ("First", "1", "na", "competitive", 1),
+        ("Second", "2", "na", "deathmatch", 1),
+        ("Second", "2", "na", "competitive", 1),
+    ]
+
+
+def _ranked(match_id: str, started_at: str, queue: str = "competitive") -> dict:
+    return {"metadata": {"match_id": match_id, "started_at": started_at, "queue": {"id": queue}, "map": {"name": "Bind"}}}
+
+
+def test_recent_ranked_games_without_a_replay_get_one_reminder(monkeypatch, replay_env):
+    now = server.datetime.fromisoformat("2026-12-16T12:00:00+00:00").timestamp()
+    for match in (
+        _ranked("fresh", "2026-12-15T20:00:00Z"),
+        _ranked("downloaded", "2026-12-15T21:00:00Z"),
+        _ranked("imported", "2026-12-15T22:00:00Z"),
+        _ranked("old", "2026-12-01T20:00:00Z"),
+        _ranked("swift", "2026-12-15T23:00:00Z", "swiftplay"),
+    ):
+        server.write_json(server.DATA / "matches" / f"{match['metadata']['match_id']}.json", match)
+    (replay_env / "downloaded.vrf").write_bytes(b"x")
+    (server.DATA / "replays").mkdir()
+    (server.DATA / "replays" / "imported.json.gz").write_bytes(b"x")
+    toasts = []
+    monkeypatch.setattr(server, "show_toast", lambda title, body: toasts.append((title, body)))
+
+    assert [m["match_id"] for m in server.missing_replays(now)] == ["fresh"]
+    assert [m["match_id"] for m in server.remind_missing_replays(now)] == ["fresh"]
+    assert server.remind_missing_replays(now) == []
+    assert toasts == [("1 ranked game without a replay", "Bind. In VALORANT: Career, open the match, Download replay.")]
 
 
 def test_unsupported_branch_rebuilds_once_and_retries(monkeypatch, replay_env):

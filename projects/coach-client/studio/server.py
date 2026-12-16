@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, datetime
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -257,12 +257,79 @@ def sync_account_matches(name: str, tag: str, region: str, mode: str, pages: int
     return {"seen": seen, "new": new, "total": len(list(folder.glob("*.json")))}
 
 
-def sync_recent_deathmatch() -> None:
+REPLAY_REMIND_DAYS = 7
+TOAST_APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
+
+
+def sync_after_game() -> None:
     for account in load_accounts():
-        try:
-            sync_account_matches(account["name"], account["tag"], account["region"], "deathmatch", 1)
-        except (ApiError, OSError) as err:
-            print(f"Post-game Deathmatch sync failed: {err}", flush=True)
+        for mode in ("deathmatch", "competitive"):
+            try:
+                sync_account_matches(account["name"], account["tag"], account["region"], mode, 1)
+            except (ApiError, OSError) as err:
+                print(f"Post-game {mode} sync failed: {err}", flush=True)
+    remind_missing_replays(time.time())
+
+
+def _started_epoch(match: Json) -> float | None:
+    stamp = str((match.get("metadata") or {}).get("started_at") or "")
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def missing_replays(now: float) -> list[Json]:
+    demos = {Path(name).stem for name in glob.glob(DEMOS_GLOB)}
+    replays = {p.name.split(".")[0] for p in (DATA / "replays").glob("*.json.gz")}
+    out = []
+    for match in load_matches():
+        md = match.get("metadata") or {}
+        started = _started_epoch(match)
+        match_id = str(md.get("match_id") or "")
+        if practice.queue_id(match) != "competitive" or started is None or now - started > REPLAY_REMIND_DAYS * 86400:
+            continue
+        if match_id in demos or match_id in replays:
+            continue
+        out.append({"match_id": match_id, "map": (md.get("map") or {}).get("name"), "started_at": md.get("started_at")})
+    return sorted(out, key=lambda m: str(m["started_at"]), reverse=True)
+
+
+def remind_missing_replays(now: float) -> list[Json]:
+    path = DATA / "meta" / "replay_reminders.json"
+    reminded = set(read_json(path, []))
+    fresh = [m for m in missing_replays(now) if m["match_id"] not in reminded]
+    if not fresh:
+        return []
+    maps = ", ".join(str(m["map"] or "?") for m in fresh)
+    title = f"{len(fresh)} ranked game{'s' if len(fresh) > 1 else ''} without a replay"
+    show_toast(title, f"{maps}. In VALORANT: Career, open the match, Download replay.")
+    write_json(path, sorted(reminded | {m["match_id"] for m in fresh}))
+    return fresh
+
+
+def show_toast(title: str, body: str) -> None:
+    if not WINDOWS:
+        print(f"{title}. {body}", flush=True)
+        return
+    quote = lambda text: "'" + text.replace("'", "''") + "'"
+    script = (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
+        "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
+        "[Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+        "$x = $t.GetElementsByTagName('text');"
+        f"$x.Item(0).AppendChild($t.CreateTextNode({quote(title)})) > $null;"
+        f"$x.Item(1).AppendChild($t.CreateTextNode({quote(body)})) > $null;"
+        f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier({quote(TOAST_APP_ID)})"
+        ".Show([Windows.UI.Notifications.ToastNotification]::new($t))"
+    )
+    try:
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, timeout=30, creationflags=WINDOWS_BACKGROUND,
+        )
+    except (OSError, subprocess.TimeoutExpired) as err:
+        print(f"Replay reminder failed: {err}", flush=True)
 
 
 def location_of(kill: Json, puuid: str) -> Json | None:
@@ -497,7 +564,7 @@ def fetch_match(match_id: str) -> Json:
 
 
 REPLAY_POLL_SECONDS = 15
-DEATHMATCH_SETTLE_SECONDS = 30
+POST_GAME_SETTLE_SECONDS = 30
 PARSER_RETRY_SECONDS = 24 * 60 * 60
 UNSUPPORTED_REPLAY = re.compile(r"Unsupported VALORANT replay version:.*?replay branch ['\"]([^'\"]+)['\"]", re.S)
 WINDOWS_BACKGROUND = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
@@ -1045,22 +1112,22 @@ class ReplayWatcher:
         self.previous: dict[Path, tuple[int, int]] = {}
         self.submitted: dict[Path, tuple[int, int]] = {}
         self.valorant_was_running = False
-        self.deathmatch_due: float | None = None
-        self.deathmatch_worker: threading.Thread | None = None
+        self.post_game_due: float | None = None
+        self.post_game_worker: threading.Thread | None = None
 
-    def poll_deathmatch(self, games: set[bytes], now: float) -> None:
+    def poll_post_game(self, games: set[bytes], now: float) -> None:
         valorant = bool(games & VALORANT_PROCESSES)
         if valorant:
-            self.deathmatch_due = None
+            self.post_game_due = None
         elif self.valorant_was_running:
             # Give Henrik's match history time to reflect the last game.
-            self.deathmatch_due = now + DEATHMATCH_SETTLE_SECONDS
+            self.post_game_due = now + POST_GAME_SETTLE_SECONDS
         self.valorant_was_running = valorant
-        if not games and self.deathmatch_due is not None and now >= self.deathmatch_due:
-            if self.deathmatch_worker is None or not self.deathmatch_worker.is_alive():
-                self.deathmatch_due = None
-                self.deathmatch_worker = threading.Thread(target=sync_recent_deathmatch, daemon=True)
-                self.deathmatch_worker.start()
+        if not games and self.post_game_due is not None and now >= self.post_game_due:
+            if self.post_game_worker is None or not self.post_game_worker.is_alive():
+                self.post_game_due = None
+                self.post_game_worker = threading.Thread(target=sync_after_game, daemon=True)
+                self.post_game_worker.start()
 
     def poll(self) -> None:
         current = {}
@@ -1086,7 +1153,7 @@ class ReplayWatcher:
         self.submitted = {p: stamp for p, stamp in self.submitted.items() if p in current}
         games = running_games()
         if games is not None:
-            self.poll_deathmatch(games, time.monotonic())
+            self.poll_post_game(games, time.monotonic())
             if self.jobs.aim_pending.is_set() and not games:
                 self.jobs.aim_pending.clear()
                 AIM.kick()
@@ -1117,7 +1184,13 @@ def replays_status() -> Json:
         for p in replay_files()
         for md in [read_json(local_path(DATA / "matches", f"{p.stem}.json"), {}).get("metadata", {})]
     ]
-    return {"files": files, "status": JOBS.status, "parser_ready": (VRF_CLI / "CliReader.dll").exists(), "imported": len(imported)}
+    return {
+        "files": files,
+        "status": JOBS.status,
+        "parser_ready": (VRF_CLI / "CliReader.dll").exists(),
+        "imported": len(imported),
+        "missing": missing_replays(time.time()),
+    }
 
 
 def import_replays(match_ids: list[str] | None) -> Json:
