@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -49,12 +50,14 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge add SSH-HOST [--version V]
                             install fridge on SSH-HOST if missing and enroll it
   fridge doctor             check identity, node token, Drive, freezer and clock
+  fridge version            print the binary version and platform
   fridge keys migrate       move secret files into the OS keychain
   fridge sync               apply new catalog segments and snapshots
   fridge ls [NAMESPACE]     list frozen objects
+  fridge members REF        list files inside a frozen object from the local catalog
   fridge find QUERY         full-text search names, purposes, tags and meta
   fridge stats              counts and sizes per kind and namespace
-  fridge freeze SRC --ns NAMESPACE --name NAME [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB]
+  fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB]
                 [--publish [--label L] [--kind media|site|game] [--entry PATH]]
   fridge publish REF [--label L] [--kind media|site|game] [--entry PATH]
   fridge unpublish REF
@@ -99,6 +102,7 @@ var codes = []struct {
 	{archive.ErrExists, "exists", 5},
 	{node.ErrIdentityConflict, "identity_conflict", 4},
 	{node.ErrReplicaMismatch, "replica_mismatch", 3},
+	{node.ErrArchiveMismatch, "integrity", 3},
 	{node.ErrSizeMismatch, "integrity", 3},
 	{node.ErrBadTask, "bad_task", 6},
 	{node.ErrForbidden, "forbidden", 7},
@@ -415,8 +419,31 @@ func run(args []string) (any, error) {
 		return map[string]any{"keystore": p.Secrets().Status(), "accounts": moved}, nil
 	case args[0] == "doctor" && len(args) == 1:
 		return node.Doctor(ctx, nodeEnv(p), code), nil
+	case (args[0] == "version" || args[0] == "--version" || args[0] == "-v") && len(args) == 1:
+		return map[string]any{"version": version, "os": runtime.GOOS, "arch": runtime.GOARCH}, nil
 	}
 	return runFreezer(p, args)
+}
+
+func hostName() string {
+	host := os.Getenv("FRIDGE_HOST")
+	if host == "" {
+		host, _ = os.Hostname()
+	}
+	return host
+}
+
+func openLocalFreezer(p config.Paths) (*freezer.Freezer, error) {
+	return freezer.Open(nil, nil, p.Home, hostName())
+}
+
+func withLocalFreezer(p config.Paths, fn func(*freezer.Freezer) (any, error)) (any, error) {
+	f, err := openLocalFreezer(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return fn(f)
 }
 
 func openFreezer(p config.Paths) (*freezer.Freezer, error) {
@@ -424,17 +451,13 @@ func openFreezer(p config.Paths) (*freezer.Freezer, error) {
 	if err != nil {
 		return nil, err
 	}
-	host := os.Getenv("FRIDGE_HOST")
-	if host == "" {
-		host, _ = os.Hostname()
-	}
 	var r remote.Remote
 	if root := os.Getenv("FRIDGE_FREEZER"); root != "" {
 		r = remote.Local{Root: root}
 	} else if r, err = drive.Open(context.Background(), p, driveEndpoints, driveOptions); err != nil {
 		return nil, err
 	}
-	return freezer.Open(r, k, p.Home, host)
+	return freezer.Open(r, k, p.Home, hostName())
 }
 
 type parsed struct {
@@ -502,12 +525,27 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		if len(args) == 2 {
 			ns = args[1]
 		}
-		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
 			objs, err := f.Catalog.List(ns)
 			if err != nil {
 				return nil, err
 			}
 			return map[string]any{"objects": summaries(objs)}, nil
+		})
+	case "members":
+		if len(args) != 2 {
+			return nil, errUsage
+		}
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
+			o, err := f.Resolve(args[1])
+			if err != nil {
+				return nil, err
+			}
+			members, err := f.Catalog.Members(o.ID)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"object_id": o.ID, "name": o.Name, "members": members}, nil
 		})
 	case "find":
 		a, err := parseArgs(args[1:], "limit")
@@ -518,7 +556,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		if err != nil || limit <= 0 {
 			return nil, errUsage
 		}
-		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
 			objs, err := f.Catalog.Find(a.pos[0], limit)
 			if err != nil {
 				return nil, err
@@ -529,7 +567,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		if len(args) != 1 {
 			return nil, errUsage
 		}
-		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
 			s, err := f.Catalog.Stats()
 			if err != nil {
 				return nil, err
@@ -543,10 +581,14 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 	case "freeze":
 		rest, publish := withoutFlag(args[1:], "--publish")
 		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "block-size")
-		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" || a.one("name", "") == "" {
+		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" {
 			return nil, errUsage
 		}
-		opts := freezer.FreezeOptions{Namespace: a.one("ns", ""), Name: a.one("name", ""), Class: a.one("class", "cited"), Purpose: a.one("purpose", "")}
+		name := a.one("name", "")
+		if name == "" {
+			name = defaultFreezeName(a.pos[0])
+		}
+		opts := freezer.FreezeOptions{Namespace: a.one("ns", ""), Name: name, Class: a.one("class", "cited"), Purpose: a.one("purpose", "")}
 		if b := a.one("block-size", ""); b != "" {
 			if opts.Block, err = freezer.ParseBlock(b); err != nil {
 				return nil, err
@@ -609,6 +651,14 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	}
 	return nil, errUsage
+}
+
+func defaultFreezeName(src string) string {
+	base := filepath.Base(filepath.Clean(src))
+	if freezer.Name.MatchString(base) {
+		return base
+	}
+	return node.DefaultLabel(base)
 }
 
 func summaries(objs []catalog.Object) []freezer.Summary {

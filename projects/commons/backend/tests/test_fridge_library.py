@@ -315,6 +315,8 @@ def test_upload_resumes_at_bytes_ready_and_a_sha_mismatch_returns_the_item_to_co
     assert lib.machine.put(f'/fridge/node/cache/{item}', content=b'x', headers=lib.auth).status_code == 422
     assert put(10, 19, data[10:20]).json() == {'bytes_ready': 20, 'state': 'filling'}
     assert states(lib)['a.mp4'] == ('filling', False)
+    rows = lib.browser.get(f'/fridge/library/{lib.library_id}/members').json()['members']
+    assert next(m for m in rows if m['path'] == 'a.mp4')['bytes_ready'] == 20
 
     mismatch = put(20, 39, b'z' * 20)
     assert (mismatch.status_code, mismatch.json()) == (409, {'error': {'code': 'replica_mismatch'}})

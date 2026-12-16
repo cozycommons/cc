@@ -189,3 +189,38 @@ func TestKeysMigrate(t *testing.T) {
 		t.Fatalf("%v", doc)
 	}
 }
+
+func TestVersionAndOfflineCatalogCommands(t *testing.T) {
+	isolate(t)
+	for _, flag := range []string{"version", "--version", "-v"} {
+		doc, code, raw := runCLI(t, flag)
+		if code != 0 || doc["version"] == "" || doc["os"] == "" || doc["arch"] == "" {
+			t.Fatalf("%s: %d %s", flag, code, raw)
+		}
+	}
+	// ls and stats work offline without Drive credentials or FRIDGE_FREEZER.
+	if doc, code, raw := runCLI(t, "ls"); code != 0 || len(doc["objects"].([]any)) != 0 {
+		t.Fatalf("offline ls: %d %s", code, raw)
+	}
+	if _, code, raw := runCLI(t, "stats"); code != 0 {
+		t.Fatalf("offline stats: %d %s", code, raw)
+	}
+
+	// Freeze without --name defaults from the source basename, and members lists files offline.
+	t.Setenv("FRIDGE_FREEZER", t.TempDir())
+	if _, code, raw := runCLI(t, "key", "init"); code != 0 {
+		t.Fatal(raw)
+	}
+	src := filepath.Join(t.TempDir(), "Rust Course (2026)")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "lesson1.mp4"), []byte("video"), 0o644)
+	frozen, code, raw := runCLI(t, "freeze", src, "--ns", "courses/rust")
+	if code != 0 || frozen["name"] != "rust-course-2026" {
+		t.Fatalf("default name freeze: %d %s", code, raw)
+	}
+	t.Setenv("FRIDGE_FREEZER", "")
+	mem, code, raw := runCLI(t, "members", "courses/rust/rust-course-2026")
+	if code != 0 || mem["name"] != "rust-course-2026" || len(mem["members"].([]any)) != 1 {
+		t.Fatalf("offline members: %d %s", code, raw)
+	}
+}

@@ -276,3 +276,16 @@ def test_enroll_is_rate_limited_per_address(fridge):
     codes = [machine.post('/fridge/enroll', json=enrollment_body()).status_code for _ in range(routes.ENROLL_PER_ADDRESS + 1)]
     assert codes[:-1] == [201] * routes.ENROLL_PER_ADDRESS
     assert codes[-1] == 429
+
+
+@needs_database
+def test_plain_archives_report_without_a_wrapped_key(fridge):
+    client, (alice, _), sql = fridge
+    machine = api(client)
+    _, auth = enrolled_node(client, alice, 'plain')
+    record = {'sha256': 'f' * 64, 'kind': 'archive', 'class': 'regenerable', 'label': 'games', 'size': 10,
+              'packed': 8, 'replica': {'drive_account_label': 'main', 'verified_sha256': 'e' * 64}}
+    assert machine.post('/fridge/node/objects', headers=auth, json=record).json() == {'durable': True}
+    assert sql(f"SELECT wrapped_key IS NULL FROM fridge_objects WHERE sha256='{'f' * 64}'") == 't'
+    assert machine.post('/fridge/node/objects', headers=auth, json={**record, 'wrapped_key': ''}).json() == {
+        'error': {'code': 'invalid_request'}}

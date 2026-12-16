@@ -13,6 +13,15 @@ const READY = new Set(['filling', 'hot']);
 const RETRY_MS = 5000;
 const MAX_RETRIES = 24;
 
+function memberState(member) {
+  const label = STATES[member.state] || member.state;
+  if (member.state === 'filling' && member.size > 0 && member.bytes_ready > 0) {
+    const pct = Math.min(99, Math.floor((member.bytes_ready / member.size) * 100));
+    return `${label} (${pct}%)`;
+  }
+  return label;
+}
+
 export function useTickets() {
   const tickets = useRef(new Map());
   return useCallback(async (libraryId) => {
@@ -77,7 +86,7 @@ function Player({ item, member, ticket, refresh, videos, onPick }) {
   return <section className="cc-fridge-player" aria-label="Player">
     <h3 className="cc-fridge-subheading cc-fridge-path">{member.path}</h3>
     {phase === 'opening' && <p role="status" className="cc-account-muted">Opening…</p>}
-    {phase === 'thawing' && <p role="status" className="cc-account-muted">Thawing from your freezer: {STATES[member.state] || member.state}. Retrying every few seconds.</p>}
+    {phase === 'thawing' && <p role="status" className="cc-account-muted">Thawing from your freezer: {memberState(member)}. Retrying every few seconds.</p>}
     {phase === 'failed' && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
     {phase === 'playing' && src && (
       kind === 'video' ? <video {...media} controls preload="metadata" data-testid="fridge-video" />
@@ -146,7 +155,7 @@ function Members({ item, ticket, onOpenEntry }) {
         {members.map((member) => <tr key={member.path} aria-current={member.path === current || undefined}>
           <td className="cc-fridge-path">{member.path}</td>
           <td>{formatBytes(member.size)}</td>
-          <td>{STATES[member.state] || member.state}{member.pinned ? ' · Pinned' : ''}</td>
+          <td>{memberState(member)}{member.pinned ? ' · Pinned' : ''}</td>
           <td>{item.kind === 'media' && <button type="button" className="cc-button cc-button--ghost" aria-label={`Open ${member.path}`} onClick={() => setCurrent(member.path)}>Open</button>}</td>
         </tr>)}
       </tbody>
