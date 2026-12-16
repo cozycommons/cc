@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { StickyNote } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
-import CoachMascot from './CoachMascot.jsx';
+import TapeMark from './TapeMark.jsx';
 import { getCues, saveCues } from './coachApi';
 
 export default function CoachCueOverlay({ token, gameId: propGameId = 'valorant' }) {
@@ -65,7 +65,7 @@ export default function CoachCueOverlay({ token, gameId: propGameId = 'valorant'
       <SiteHeader
         product="Tape"
         to="/tape"
-        icon={<CoachMascot size={26} tone="light" animated />}
+        icon={<TapeMark />}
       />
       <main className="coach-cue-card">
         <div className="coach-cue-header">

@@ -60,9 +60,9 @@ import {
   saveLocalNodeUrl,
 } from './engine/coachBridge.js';
 import CoachCueOverlay from './CoachCueOverlay.jsx';
-import CoachMascot from './CoachMascot.jsx';
+import TapeMark from './TapeMark.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
-import { TapeFilmRoom, TapeReelMark, TapeSourceLinks } from './TapeFilmRoom.jsx';
+import { TapeFilmRoom, TapeSourceLinks } from './TapeFilmRoom.jsx';
 import './coach.css';
 
 const loadViewerChunk = () => import('./CoachViewer3D.jsx');
@@ -1349,7 +1349,7 @@ function CoachWorkspace({ token, userId }) {
       <SiteHeader
         product="Tape"
         to="/tape"
-        icon={<TapeReelMark size={26} />}
+        icon={<TapeMark />}
       >
         {isOwnerView ? (
           <>
@@ -2563,7 +2563,7 @@ function CoachWorkspace({ token, userId }) {
             </div>
             {!maps.length ? bootstrapFresh && (
               <div className="tape-maps-empty" role="status">
-                <TapeReelMark size={36} />
+                <TapeMark size={36} />
                 <p className="coach-muted">
                   No 3D maps are installed for {gameId.toUpperCase()} on this server, so recordings can&apos;t open in 3D yet.
                 </p>
@@ -2859,12 +2859,12 @@ function SharedCoachView() {
         <SiteHeader
           product="Tape"
           to="/tape"
-          icon={<TapeReelMark size={26} />}
+          icon={<TapeMark />}
         />
         <main className="coach-container">
           <div className="coach-card coach-signin-card">
             <div className="coach-brand-icon-wrap">
-              <CoachMascot size={46} tone="light" animated />
+              <TapeMark size={46} />
             </div>
             <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Shared Replay Unavailable</h1>
             <p className="coach-muted" style={{ margin: 0 }}>
@@ -2959,7 +2959,7 @@ function AuthenticatedCoachApp() {
         <SiteHeader
           product="Tape"
           to="/tape"
-          icon={<TapeReelMark size={26} />}
+          icon={<TapeMark />}
         />
         <main className="coach-container">
           <div className="coach-card">
@@ -2987,12 +2987,12 @@ function AuthenticatedCoachApp() {
               <SiteHeader
                 product="Tape"
                 to="/tape"
-                icon={<TapeReelMark size={26} />}
+                icon={<TapeMark />}
               />
               <main className="coach-container">
                 <div className="coach-card coach-signin-card">
                   <div className="coach-brand-icon-wrap">
-                    <CoachMascot size={46} tone="light" animated />
+                    <TapeMark size={46} />
                   </div>
                   <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Tape Sticky Note</h1>
                   <p className="coach-muted" style={{ margin: 0 }}>

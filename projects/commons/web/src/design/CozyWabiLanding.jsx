@@ -4,7 +4,7 @@ import '@cozy/design-system/cozy-wabi/components.css';
 import './cozy-home.css';
 import { Bike, LayoutGrid } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
-import CoachMascot from '../coach/CoachMascot.jsx';
+import TapeMark from '../coach/TapeMark.jsx';
 
 export default function CozyWabiLanding() {
   React.useEffect(() => {
@@ -42,7 +42,7 @@ export default function CozyWabiLanding() {
             </Link>
             <Link className="cc-home-project" to="/tape" aria-label="Open Tape 3D FPS film room and flash lab">
               <span className="cc-home-project__icon" aria-hidden="true">
-                <CoachMascot size={38} tone="light" />
+                <TapeMark size={38} />
               </span>
               <div className="cc-home-project__body">
                 <h2>Tape</h2>

@@ -9,6 +9,7 @@ describe('home shelf', () => {
     render(<MemoryRouter><CozyWabiLanding /></MemoryRouter>);
     const apps = screen.getByRole('link', { name: 'Open Cozy Apps directory' });
     expect(apps.getAttribute('href')).toBe('https://apps.cozycommons.dev');
+    expect(screen.getByRole('link', { name: /Open Tape/ })).toHaveAttribute('href', '/tape');
     const links = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
     for (const path of ['/dice', '/crowdset', '/fantasy', '/trips', '/bikes', '/floor-planner']) expect(links).toContain(path);
   });
