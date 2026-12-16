@@ -258,6 +258,7 @@ def simulate_throw(
         "mate_verdicts": mate_verdicts,
         "recorded_verdicts": recorded_verdicts,
         "calibrated": launch is not None,
+        "lineup": None if launch is not None else flash_sim.lineup_aid(mesh, origin_cm, wrapped_yaw, pitch_deg, kind),
     }
 
 

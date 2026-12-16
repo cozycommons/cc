@@ -2330,6 +2330,37 @@ def evaluate_flash_lab(
     }
 
 
+AIM_WIGGLE_DEG = 1.0
+STEP_WIGGLE_M = 0.5
+ANCHOR_RANGE_M = 120.0
+
+
+def lineup_aid(mesh: CollisionMesh | None, eye_cm: Vec3, yaw_deg: float, pitch_deg: float, kind: str) -> Json:
+    base = simulate_flash(mesh, eye_cm, yaw_deg, pitch_deg, kind)["pop"][1:]
+
+    def shift_m(eye: Vec3, yaw: float, pitch: float) -> float:
+        return math.dist(base, simulate_flash(mesh, eye, yaw, pitch, kind)["pop"][1:]) / 100
+
+    a, s = AIM_WIGGLE_DEG, STEP_WIGGLE_M * 100
+    aim_m = max(shift_m(eye_cm, yaw_deg + dy, pitch_deg + dp) for dy, dp in ((a, 0), (-a, 0), (0, a), (0, -a)))
+    step_m = max(
+        shift_m((eye_cm[0] + dx, eye_cm[1] + dy, eye_cm[2]), yaw_deg, pitch_deg)
+        for dx, dy in ((s, 0), (-s, 0), (0, s), (0, -s))
+    )
+    anchor = None
+    if mesh is not None:
+        d = direction(yaw_deg, pitch_deg)
+        eye_m = (eye_cm[0] * 0.01, eye_cm[1] * 0.01, eye_cm[2] * 0.01)
+        hit = mesh.raycast(eye_m, (d[0] * ANCHOR_RANGE_M, d[1] * ANCHOR_RANGE_M, d[2] * ANCHOR_RANGE_M))
+        if hit is not None:
+            frac, pos, _ = hit
+            anchor = {
+                "point": [round(pos[0] * 100, 1), round(pos[1] * 100, 1), round(pos[2] * 100, 1)],
+                "distance_m": round(frac * ANCHOR_RANGE_M, 1),
+            }
+    return {"anchor": anchor, "aim_wiggle_m": round(aim_m, 2), "step_wiggle_m": round(step_m, 2)}
+
+
 def _cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Build packed memory-mappable .collision.idx files from .collision.tri.gz meshes."

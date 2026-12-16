@@ -8,6 +8,22 @@ const LAB_THROWS = {
   underhand: { label: "Underhand", range: "Short", maxFuse: "1.0", input: "Right-click" },
   overhand: { label: "Overhand", range: "Long", maxFuse: "1.6", input: "Left-click" },
 };
+const SIM_STANDING_ERROR_M = 0.8;
+const ANCHOR_ZOOM = 4;
+
+export function lineupFeel(lineup) {
+  const aim = Number(lineup?.aim_wiggle_m);
+  const step = Number(lineup?.step_wiggle_m);
+  if (!Number.isFinite(aim) || !Number.isFinite(step)) return null;
+  const worst = Math.max(aim, step);
+  const grade = worst <= 1.5 ? "forgiving" : worst <= 3 ? "careful" : "tight";
+  const lead = { forgiving: "Forgiving.", careful: "Careful.", tight: "Tight. Match the zoomed picture exactly." }[grade];
+  return {
+    grade,
+    text: `${lead} Aim 1° off and the pop moves up to ${aim.toFixed(1)} m. Stand half a step off and it moves ${step.toFixed(1)} m.`,
+  };
+}
+
 const GRADE_CLASSES = new Map([
   ["A", "fl-g-a"], ["B", "fl-g-b"], ["C", "fl-g-c"], ["D", "fl-g-d"], ["F", "fl-g-f"],
 ]);
@@ -62,6 +78,7 @@ export function createFlashLab({
   onInspectChange,
   onFlashesLoaded,
   onInvalidate,
+  onSnapshot,
   enabled,
 }) {
   if (!enabled) {
@@ -92,6 +109,12 @@ export function createFlashLab({
     new THREE.MeshBasicMaterial({ color: 0x4ef2a1, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false })
   );
   aimRing.renderOrder = 12;
+  const anchorMark = new THREE.Mesh(
+    new THREE.RingGeometry(0.12, 0.2, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffe066, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false })
+  );
+  anchorMark.renderOrder = 13;
+  anchorMark.visible = false;
   // Animated flash orb + pop burst so you can WATCH the throw fly, bounce, and pop live.
   const simOrbMat = new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0.98, depthWrite: false });
   const simOrb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), simOrbMat);
@@ -105,7 +128,7 @@ export function createFlashLab({
   aimRing.visible = false;
   simOrb.visible = false;
   simBurst.visible = false;
-  group.add(actualTube, altTube, actualPopMesh, altPopMesh, altPopRing, aimRing, simOrb, simBurst);
+  group.add(actualTube, altTube, actualPopMesh, altPopMesh, altPopRing, aimRing, anchorMark, simOrb, simBurst);
 
   // Pooled bounce rings (up to 4)
   const bounceGeo = new THREE.RingGeometry(0.18, 0.30, 18);
@@ -147,6 +170,7 @@ export function createFlashLab({
   let labKind = "underhand";
   let lastLabResult = null;
   let lastLabOrigin = null;
+  let anchorShots = null;
   let lineupName = "";
   let savedThrows = [];
   let savedOpen = false;
@@ -176,6 +200,7 @@ export function createFlashLab({
     altPopMesh.visible = false;
     altPopRing.visible = false;
     aimRing.visible = false;
+    anchorMark.visible = false;
     simOrb.visible = false;
     simBurst.visible = false;
     animPath = null;
@@ -505,6 +530,7 @@ export function createFlashLab({
     lineupName = name;
     lastLabOrigin = pose;
     lastLabResult = null;
+    anchorShots = null;
     labError = "";
     previewPending = true;
     clear3d();
@@ -538,6 +564,7 @@ export function createFlashLab({
       if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
       lastLabResult = nextResult;
       showLabResult(lastLabResult);
+      showAnchor(pose, nextResult.lineup);
     } catch (err) {
       if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
       labError = err?.message || "Could not simulate throw right now.";
@@ -547,6 +574,42 @@ export function createFlashLab({
         if (open && activeTab === "lab") renderPanel();
       }
     }
+  }
+
+  function showAnchor(pose, lineup) {
+    const point = lineup?.anchor?.point;
+    if (Array.isArray(point) && point.length === 3) {
+      anchorMark.position.copy(W(point[0], point[1], point[2]));
+      anchorMark.lookAt(W(pose.x, pose.y, pose.z));
+      anchorMark.visible = true;
+    }
+    anchorShots = onSnapshot && lineup
+      ? { full: onSnapshot(pose, 1), zoom: onSnapshot(pose, ANCHOR_ZOOM) }
+      : null;
+    onInvalidate?.();
+  }
+
+  function renderAnchor() {
+    const lineup = lastLabResult?.lineup;
+    if (!lineup) return "";
+    const anchor = lineup.anchor;
+    const feel = lineupFeel(lineup);
+    const where = anchor
+      ? `Put your crosshair on the spot in the zoomed picture, ${anchor.distance_m} m away. It is ringed in yellow on the map.`
+      : "Your crosshair points at open sky. Aim at a wall or roof edge you can find again.";
+    const shots = anchorShots?.full && anchorShots?.zoom
+      ? `<div class="fl-shots">
+          <figure class="fl-shot"><img src="${anchorShots.full}" alt="Your view from this spot with the crosshair in the middle"><i class="fl-xhair" aria-hidden="true"></i><figcaption>Your view</figcaption></figure>
+          <figure class="fl-shot"><img src="${anchorShots.zoom}" alt="The crosshair zoomed in ${ANCHOR_ZOOM} times"><i class="fl-xhair" aria-hidden="true"></i><figcaption>Crosshair, ${ANCHOR_ZOOM}× zoom</figcaption></figure>
+        </div>`
+      : "";
+    return `<section class="fl-anchor" aria-label="Aim here">
+      <strong>Aim here</strong>
+      ${shots}
+      <p>${esc(where)}</p>
+      ${feel ? `<p class="fl-feel" data-grade="${feel.grade}">${esc(feel.text)}</p>` : ""}
+      <p class="fl-note">Simulated pops land within about ${SIM_STANDING_ERROR_M} m of real standing throws.</p>
+    </section>`;
   }
 
   async function loadSavedThrows() {
@@ -782,6 +845,7 @@ export function createFlashLab({
           <strong>${lineupName ? esc(lineupName) + " · " : ""}${selected.label} · ${fuse}${bounces ? ` · ${bounces} bounce${bounces === 1 ? "" : "s"}` : ""}</strong>
           <p>${esc(lastLabResult.verdict)}</p>
           <div class="fl-legend"><span><i style="background:#4ef2a1"></i>Pop-flash (&le;250 ms)</span><span><i style="background:#ffc65c"></i>Telegraphed</span></div>
+          ${renderAnchor()}
           ${saveForm}
         </div>`
       : "";
@@ -987,6 +1051,7 @@ export function createFlashLab({
     lineupName = "";
     lastLabOrigin = null;
     lastLabResult = null;
+    anchorShots = null;
     labError = "";
   }
 

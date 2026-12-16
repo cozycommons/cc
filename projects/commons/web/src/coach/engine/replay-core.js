@@ -335,6 +335,37 @@ export function runViewer(game, opening = null, options = {}) {
   const pipCamera = new THREE.PerspectiveCamera(FOV_EYES, 16 / 9, 0.05, 2000);
   const pipEye = new THREE.Vector3(), pipDir = new THREE.Vector3(), pipLook = new THREE.Vector3();
 
+  const snapCamera = new THREE.PerspectiveCamera(FOV_EYES, 16 / 9, 0.05, 2000);
+  const SNAP_W = 480, SNAP_H = 270;
+
+  function snapshotFromEye(pose, zoom = 1) {
+    if (!pose || !stageW || !stageH) return "";
+    const w = Math.min(stageW, Math.round((stageH * 16) / 9));
+    const h = Math.round((w * 9) / 16);
+    const ratio = renderer.getPixelRatio();
+    const eye = W(pose.x, pose.y, pose.z);
+    snapCamera.fov = (2 * Math.atan(Math.tan((FOV_EYES * Math.PI) / 360) / zoom) * 180) / Math.PI;
+    snapCamera.updateProjectionMatrix();
+    snapCamera.position.copy(eye);
+    snapCamera.up.set(0, 1, 0);
+    snapCamera.lookAt(eye.clone().add(dir(pose.yaw, pose.pitch)));
+    snapCamera.updateMatrixWorld();
+    renderer.setScissorTest(true);
+    renderer.setViewport(0, 0, w, h);
+    renderer.setScissor(0, 0, w, h);
+    if (map.renderWorld) map.renderWorld(snapCamera);
+    else renderer.render(scene, snapCamera);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, stageW, stageH);
+    const out = document.createElement("canvas");
+    out.width = SNAP_W;
+    out.height = SNAP_H;
+    const ink = out.getContext("2d");
+    ink.drawImage(renderer.domElement, 0, (stageH - h) * ratio, w * ratio, h * ratio, 0, 0, SNAP_W, SNAP_H);
+    frozenFrame = "";
+    return out.toDataURL("image/jpeg", 0.86);
+  }
+
   function hidePipOverlay() {
     pipRectH = 0;
     if (!lastPipHidden) {
@@ -732,6 +763,7 @@ export function runViewer(game, opening = null, options = {}) {
     matchId,
     enabled: enableFlashLab,
     onInvalidate: () => { frozenFrame = ""; },
+    onSnapshot: snapshotFromEye,
     choosingSpot: () => !!sandbox?.picking,
     onInspectChange: (active) => {
       flashInspectMode = !!active;

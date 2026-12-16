@@ -28,3 +28,13 @@ def test_recorded_throw_reproduces_its_own_pop():
     [throw] = flash_accuracy.recorded_throws(doc)
     assert throw.standing
     assert flash_accuracy.pop_error_m(None, throw) < 0.01
+
+
+def test_lineup_aid_finds_the_wall_under_the_crosshair_and_measures_wiggle():
+    wall = [400, -500, 0, 400, 500, 0, 400, 500, 500, 400, -500, 0, 400, 500, 500, 400, -500, 500]
+    mesh = flash_sim.CollisionMesh.from_raw_cm(wall)
+    aid = flash_sim.lineup_aid(mesh, (0, 0, 160), 0.0, 5.0, "overhand")
+    assert aid["anchor"]["distance_m"] == 4.0
+    assert aid["anchor"]["point"][0] == 400.0
+    assert 0 < aid["aim_wiggle_m"] < 2
+    assert 0 < aid["step_wiggle_m"] < 2

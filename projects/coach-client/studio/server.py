@@ -1666,7 +1666,8 @@ def flash_lab_simulate(body: Json) -> Json:
         raise ApiError(400, "x, y, z, yaw, and pitch must be numbers") from err
     mesh = flash_sim.load_map_collision(DATA, map_name)
     res = flash_sim.evaluate_flash_lab(mesh, eye, yaw, pitch, kind=kind)
-    return {**res, "map": map_name, "has_mesh": mesh is not None}
+    lineup = flash_sim.lineup_aid(mesh, eye, yaw, pitch, kind)
+    return {**res, "lineup": lineup, "map": map_name, "has_mesh": mesh is not None}
 
 
 def flash_lab_saved(map_name: str = "") -> Json:
