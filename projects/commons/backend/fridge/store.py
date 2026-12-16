@@ -1,12 +1,31 @@
 from datetime import datetime, timedelta, timezone
 
+from postgrest.exceptions import APIError
 from supabase import Client
 
-NODE_COLUMNS = 'id,owner_user_id,name,platform,age_public_key,fingerprint,has_drive,approved_at,last_seen_at'
+NODE_COLUMNS = ('id,owner_user_id,name,platform,age_public_key,fingerprint,has_drive,approved_at,last_seen_at,'
+                'approved_by_node_id,approval_witness')
 ENROLLMENT_COLUMNS = 'id,name,platform,fingerprint,state,owner_user_id,node_id,expires_at,token_issued_at'
 OBJECT_COLUMNS = ('sha256,kind,class,label,size,packed,wrapped_key,replicas_required,replicas_verified,'
                   'durable_at,pinned,revision')
 TASK_COLUMNS = 'id,kind,sha256,params,lease_until'
+LIBRARY_COLUMNS = 'id,label,kind,entry,member_count,bytes,published_at'
+MEMBER_COLUMNS = 'path,size,sha256,content_type'
+ITEM_COLUMNS = 'item_id,library_id,path,size,sha256,state,bytes_ready,pinned,task_id,last_access_at,expires_at'
+SETTINGS_DEFAULTS = {'auto_approve_tailnet': True, 'cache_ttl_hours': 168}
+
+
+class StoreRefusal(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def refused(error: APIError) -> StoreRefusal:
+    message = error.message or ''
+    if message.startswith('fridge:'):
+        return StoreRefusal(message.removeprefix('fridge:'))
+    raise error
 
 
 def now() -> datetime:
@@ -128,3 +147,125 @@ class Store:
             'p_task_id': task_id, 'p_node_id': node_id, 'p_action': action, 'p_lease_seconds': lease_seconds,
             'p_result': result, 'p_code': code,
         }).execute().data
+
+    def node_approve(self, enrollment_id: str, node_id: str, age_public_key: str, witness: str) -> str:
+        return self.client.rpc('fridge_node_approve_enrollment', {
+            'p_enrollment_id': enrollment_id, 'p_node_id': node_id, 'p_age_public_key': age_public_key,
+            'p_witness': witness,
+        }).execute().data
+
+    def settings(self, owner_user_id: str) -> dict:
+        rows = (self.table('owner_settings').select('auto_approve_tailnet,cache_ttl_hours')
+                .eq('owner_user_id', owner_user_id).limit(1).execute().data)
+        return rows[0] if rows else dict(SETTINGS_DEFAULTS)
+
+    def save_settings(self, owner_user_id: str, changes: dict) -> dict:
+        merged = {**self.settings(owner_user_id), **changes}
+        return (self.table('owner_settings').upsert({'owner_user_id': owner_user_id, **merged, 'updated_at': iso(now())})
+                .execute().data[0])
+
+    def publish(self, owner_user_id: str, object_sha256: str, label: str, kind: str, entry: str,
+                members: list[dict]) -> str:
+        return self.client.rpc('fridge_publish_library', {
+            'p_owner_user_id': owner_user_id, 'p_object_sha256': object_sha256, 'p_label': label, 'p_kind': kind,
+            'p_entry': entry, 'p_members': members,
+        }).execute().data
+
+    def library(self, owner_user_id: str) -> list[dict]:
+        return (self.table('library').select(LIBRARY_COLUMNS).eq('owner_user_id', owner_user_id)
+                .order('published_at').execute().data)
+
+    def library_entry(self, owner_user_id: str, library_id: str) -> dict | None:
+        rows = (self.table('library').select(LIBRARY_COLUMNS).eq('owner_user_id', owner_user_id)
+                .eq('id', library_id).limit(1).execute().data)
+        return rows[0] if rows else None
+
+    def unpublish(self, owner_user_id: str, library_id: str) -> list[str] | None:
+        if not self.library_entry(owner_user_id, library_id):
+            return None
+        items = [row['item_id'] for row in self.table('cache_items').select('item_id')
+                 .eq('library_id', library_id).execute().data]
+        self.table('library').delete().eq('id', library_id).eq('owner_user_id', owner_user_id).execute()
+        return items
+
+    def members(self, library_id: str, cursor: str | None, limit: int) -> list[dict]:
+        query = self.table('library_members').select(MEMBER_COLUMNS).eq('library_id', library_id)
+        if cursor is not None:
+            query = query.gt('path', cursor)
+        return query.order('path').limit(limit).execute().data
+
+    def member(self, library_id: str, path: str) -> dict | None:
+        rows = (self.table('library_members').select(MEMBER_COLUMNS).eq('library_id', library_id)
+                .eq('path', path).limit(1).execute().data)
+        return rows[0] if rows else None
+
+    def items_between(self, library_id: str, first: str, last: str) -> list[dict]:
+        return (self.table('cache_items').select(ITEM_COLUMNS).eq('library_id', library_id)
+                .gte('path', first).lte('path', last).execute().data)
+
+    def open_items(self, owner_user_id: str, library_id: str, paths: list[str], item_ids: list[str],
+                   cap: int, item_cap: int) -> dict:
+        try:
+            return self.client.rpc('fridge_open_items', {
+                'p_owner_user_id': owner_user_id, 'p_library_id': library_id, 'p_paths': paths,
+                'p_item_ids': item_ids, 'p_cap': cap, 'p_item_cap': item_cap,
+            }).execute().data
+        except APIError as error:
+            raise refused(error) from None
+
+    def sweep(self) -> list[str]:
+        return self.client.rpc('fridge_sweep_cache', {}).execute().data or []
+
+    def item(self, item_id: str) -> dict | None:
+        rows = (self.table('cache_items').select(ITEM_COLUMNS + ',owner_user_id').eq('item_id', item_id)
+                .limit(1).execute().data)
+        return rows[0] if rows else None
+
+    def owned_item(self, owner_user_id: str, item_id: str) -> dict | None:
+        rows = (self.table('cache_items').select(ITEM_COLUMNS).eq('item_id', item_id)
+                .eq('owner_user_id', owner_user_id).limit(1).execute().data)
+        return rows[0] if rows else None
+
+    def cache_items(self, owner_user_id: str, limit: int) -> list[dict]:
+        return (self.table('cache_items').select(ITEM_COLUMNS).eq('owner_user_id', owner_user_id)
+                .order('last_access_at', desc=True).limit(limit).execute().data)
+
+    def cache_usage(self, owner_user_id: str) -> dict:
+        return self.client.rpc('fridge_cache_usage', {'p_owner_user_id': owner_user_id}).execute().data
+
+    def live_items(self) -> list[dict]:
+        return (self.table('cache_items').select('item_id,state,size,bytes_ready')
+                .neq('state', 'cold').execute().data)
+
+    def reset_items(self, filling: list[str], hot: list[str]) -> None:
+        if filling:
+            (self.table('cache_items').update({'state': 'queued', 'bytes_ready': 0})
+             .in_('item_id', filling).eq('state', 'filling').execute())
+        if hot:
+            self.table('cache_items').delete().in_('item_id', hot).eq('state', 'hot').execute()
+
+    def pin(self, owner_user_id: str, item_id: str, pin_cap: int) -> str:
+        return self.client.rpc('fridge_pin_item', {
+            'p_owner_user_id': owner_user_id, 'p_item_id': item_id, 'p_pin_cap': pin_cap,
+        }).execute().data
+
+    def unpin(self, owner_user_id: str, item_id: str) -> bool:
+        return bool(self.table('cache_items').update({'pinned': False}).eq('item_id', item_id)
+                    .eq('owner_user_id', owner_user_id).execute().data)
+
+    def evict(self, owner_user_id: str, item_id: str) -> bool:
+        return bool(self.table('cache_items').delete().eq('item_id', item_id)
+                    .eq('owner_user_id', owner_user_id).execute().data)
+
+    def task_lease(self, task_id: str, node_id: str) -> bool:
+        return bool(self.table('tasks').select('id').eq('id', task_id).eq('kind', 'thaw').eq('state', 'running')
+                    .eq('lease_node', node_id).gt('lease_until', iso(now())).limit(1).execute().data)
+
+    def advance(self, item_id: str, task_id: str, start: int, ready: int, state: str) -> bool:
+        return bool(self.table('cache_items').update({'bytes_ready': ready, 'state': state})
+                    .eq('item_id', item_id).eq('task_id', task_id).eq('bytes_ready', start)
+                    .in_('state', ['queued', 'filling']).execute().data)
+
+    def chill(self, item_id: str, task_id: str) -> bool:
+        return bool(self.table('cache_items').update({'bytes_ready': 0, 'state': 'cold'})
+                    .eq('item_id', item_id).eq('task_id', task_id).execute().data)
