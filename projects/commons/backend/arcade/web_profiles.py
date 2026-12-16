@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -33,6 +34,10 @@ from .package_store import BUCKET, _is_missing_blob_error
 PROFILE_PREFIX = "web-profiles"
 TOKEN_PREFIX = "wp."
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
+LAUNCH_TICKET_PREFIX = "wl."
+LAUNCH_TICKET_TTL_SECONDS = 24 * 3600
+LAUNCH_TICKET_RE = re.compile(r"^wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}$")
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_COMPRESSED_BYTES = 8 * 1024 * 1024  # 8 MiB compressed per user/game
 MAX_RAW_JSON_BYTES = 16 * 1024 * 1024
 MAX_FILES_PER_STATE = 256
@@ -53,6 +58,62 @@ def _signing_key() -> bytes:
     if material:
         return hashlib.sha256(f"cozy-arcade-web-profile-v1:{material}".encode("utf-8")).digest()
     return _FALLBACK_SECRET
+
+
+def _launch_signing_key() -> bytes:
+    """Separate HMAC key domain for signed-in member web_bundle launch tickets."""
+    material = os.environ.get("ARCADE_PROFILE_TOKEN_SECRET") or os.environ.get("SUPABASE_SERVICE_KEY") or ""
+    if material:
+        return hashlib.sha256(f"cozy-arcade-web-launch-v1:{material}".encode("utf-8")).digest()
+    return hashlib.sha256(b"cozy-arcade-web-launch-fallback:" + _FALLBACK_SECRET).digest()
+
+
+def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: int = LAUNCH_TICKET_TTL_SECONDS) -> dict[str, Any]:
+    """Mint a stateless 24-hour player-origin launch ticket for a signed-in Commons member."""
+    if not isinstance(game, str) or not GAME_ID.match(game):
+        raise ValueError("Invalid game id")
+    if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
+        raise ValueError("Invalid package digest")
+    now = int(time.time())
+    exp = now + max(60, int(ttl_seconds))
+    raw = json.dumps({"g": game, "d": digest, "u": str(user_id)[:64], "e": exp}, separators=(",", ":")).encode("utf-8")
+    payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = base64.urlsafe_b64encode(
+        hmac.new(_launch_signing_key(), payload.encode("ascii"), hashlib.sha256).digest()[:16]
+    ).decode("ascii").rstrip("=")
+    return {"ticket": f"{LAUNCH_TICKET_PREFIX}{payload}.{sig}", "expires_at": exp}
+
+
+def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
+    """Verify a member launch ticket and return ``{game, digest, user_id, expires_at}`` or None."""
+    if not isinstance(ticket, str) or not LAUNCH_TICKET_RE.fullmatch(ticket):
+        return None
+    body = ticket.removeprefix(LAUNCH_TICKET_PREFIX)
+    payload, _, sig = body.partition(".")
+    expected = base64.urlsafe_b64encode(
+        hmac.new(_launch_signing_key(), payload.encode("ascii"), hashlib.sha256).digest()[:16]
+    ).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(sig, expected):
+        return None
+    try:
+        padded = payload + "=" * ((4 - len(payload) % 4) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(claims, dict):
+        return None
+    game = claims.get("g")
+    digest = claims.get("d")
+    user_id = claims.get("u")
+    exp = claims.get("e")
+    if (
+        not isinstance(game, str) or not GAME_ID.match(game)
+        or not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest)
+        or not isinstance(user_id, str) or not user_id
+        or not isinstance(exp, int) or exp < int(time.time())
+    ):
+        return None
+    return {"game": game, "digest": digest, "user_id": user_id, "expires_at": exp}
 
 
 def issue_profile_token(user_id: str, game: str, *, display_name: str | None = None) -> dict[str, Any]:

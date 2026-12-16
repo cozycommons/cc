@@ -109,9 +109,9 @@ export default function Arcade() {
   const frameOrigin = new URL(frameSource, location.href).origin;
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
-  const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm';
-  const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || classicSelection;
-  const coopSupported = Boolean(launch?.coop || current?.coop);
+  const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm' || current?.kind === 'web_bundle';
+  const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || launch?.kind === 'web_bundle' || classicSelection;
+  const coopSupported = Boolean((launch?.coop && launch?.kind !== 'web_bundle') || (current?.coop && current?.kind !== 'web_bundle'));
   const historyPath = shell || shellSelection ? 'runs' : 'runs?game=' + game;
 
   useEffect(() => {
@@ -359,6 +359,12 @@ export default function Arcade() {
       if (targetVersion && !ephemeral) payload.version = targetVersion;
       const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload);
       if (!stillHere()) return;
+      if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
+        const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(joinRoom || '') ? `?room=${encodeURIComponent(joinRoom)}` : '';
+        const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
+        window.location.assign(`${next.launch_url}${safeRoom}${hash}`);
+        return;
+      }
       // The code is used once: Play again starts without it.
       if (joinRoom) setSearch(previous => {
         const kept = new URLSearchParams(previous);
@@ -455,7 +461,11 @@ export default function Arcade() {
     return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
       ? Math.min(best ?? Infinity, elapsed) : best;
   }, null);
-  const playLabel = detail?.id === 'rstris' ? 'Play Tetris Friends' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
+  const playLabel = detail?.id === 'rstris'
+    ? 'Play Tetris Friends'
+    : detail?.kind === 'web_bundle'
+      ? `Play ${detail.title}`
+      : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
   const runHistory = <RunHistory runs={runs} game={game}/>;
   const shellTabs = [{id: 'hub', label: 'Hub'}, {id: 'sprint', label: 'Sprint', key: '1'}, {id: 'marathon', label: 'Marathon', key: '2'}, {id: 'battle', label: 'Battle', key: '3'}, {id: 'practice', label: 'Practice', key: '4'}, ...(launch?.rooms ? [{id: 'room', label: '2P Room', key: 'F'}] : [])];
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
@@ -504,8 +514,14 @@ export default function Arcade() {
       (guest || settings) && <>
         {!launch ? <ModeLobby games={modes} hub={rstrisHub}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
-          guestSeat={invite && (session ? <CoopGuest key={invite} room={invite} request={request} /> :
-            <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)}
+          guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
+            <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)
+            : guest && requestedGame === 'halo-ce' ? (
+              <section className="portal-panel portal-panel-body">
+                <strong>Xbox Games require a Cozy Commons account</strong>
+                <p><a href={signInHref}>Sign in with Cozy Commons</a> to play Halo: Combat Evolved{joinRoom ? ' and join your friend’s room' : ''} with cloud profile sync.</p>
+              </section>
+            ) : null}
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>

@@ -105,6 +105,33 @@ function WasmCore() {
   </>;
 }
 
+function HaloRing() {
+  return <>
+    {/* Deep space stars */}
+    <path fill="#132c47" d="M0 24h64v16H0z"/>
+    <path fill="#1b4363" d="M24 27h40v13H24z"/>
+    <path fill="#cfefff" d="M6 5h1v1H6zm14 3h1v1h-1zm33 4h1v1h-1zm8 2h1v1h-1zM9 17h1v1H9zm48 5h1v1h-1zM4 28h1v1H4z"/>
+    <path fill="#ffd98a" d="M21 11h1v1h-1zm41 6h1v1h-1z"/>
+    {/* Crescent moon */}
+    <path fill="#1c3d5e" d="M10 8h6v6h-6z"/>
+    <path fill="#8ad8ff" d="M14 8h2v6h-2zm-1-1h2v1h-2zm0 7h2v1h-2z"/>
+    {/* Planetary horizon & sun flare */}
+    <path fill="#0a1626" d="M0 32h64v8H0z"/>
+    <path fill="#4be3ff" d="M0 31h64v1H0z"/>
+    <path fill="#ffbf66" d="M46 29h8v3h-8zm2-1h4v1h-4z"/>
+    <path fill="#fff4cc" d="M49 30h2v2h-2z"/>
+    {/* Back inner Halo ring (terrain + oceans) */}
+    <path fill="#143752" d="M26 7h14v2h5v2h3v3h2v4h-3v-3h-3v-2h-5v-2H27v2h-5v2h-3v3h-3v-4h2v-3h3V9h5z"/>
+    <path fill="#2d7a94" d="M27 8h12v2h5v2h2v2h-3v-1h-4v-2H27v2h-4v1h-3v-2h2v-2h5z"/>
+    <path fill="#5fc8a5" d="M30 8h5v2h-5zm9 2h4v1h-4zM23 11h3v1h-3z"/>
+    {/* Front outer Forerunner metallic hull */}
+    <path fill="#0b1d30" d="M16 17h3v4h3v2h5v2h12v-2h5v-2h3v-4h3v5h-2v3h-4v2h-5v2H27v-2h-5v-2h-4v-3h-2z"/>
+    <path fill="#5d88a8" d="M17 18h2v3h3v2h5v2h12v-2h5v-2h3v-3h2v4h-2v2h-4v2h-4v2H27v-2h-4v-2h-4v-2h-2z"/>
+    <path fill="#8ff4ff" d="M22 23h5v1h-5zm6 2h10v1H28zm11-2h5v1h-5z"/>
+    <path fill="#d8fbff" d="M31 25h4v1h-4z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -114,6 +141,8 @@ const SCENES = {
   flash: {Scene: FlashShooter, background: '#264663'},
   coop: {Scene: CoopArena, background: '#255a58'},
   wasm: {Scene: WasmCore, background: '#273654'},
+  'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
+  web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
@@ -124,7 +153,7 @@ export default function ModeArt({mode, kind, coop, thumb, transparent = false}) 
     return <img className="arcade-mode-art arcade-mode-thumb" src={thumb} alt="" loading="lazy"
       width="192" height="120" onError={() => setBroken(true)} />;
   }
-  const key = SCENES[mode] ? mode : coop ? 'coop' : kind === 'wasm' ? 'wasm' : kind === 'flash' ? 'flash' : 'battle';
+  const key = SCENES[mode] ? mode : kind === 'web_bundle' ? 'web_bundle' : coop ? 'coop' : kind === 'wasm' ? 'wasm' : kind === 'flash' ? 'flash' : 'battle';
   const {Scene, background} = SCENES[key];
   return <svg className="arcade-mode-art" viewBox="0 0 64 40" width="192" height="120" shapeRendering="crispEdges" aria-hidden="true">
     {!transparent && <path fill={background} d="M0 0h64v40H0z"/>}

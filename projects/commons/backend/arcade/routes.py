@@ -33,10 +33,13 @@ from .shares import (
 )
 from .ephemeral_cache import EphemeralAssetCache, shared_ephemeral_cache
 from .web_profiles import (
+    LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
     WebProfileStore,
+    issue_launch_ticket,
     issue_profile_token,
     shared_web_profiles,
+    verify_launch_ticket,
     verify_profile_token,
 )
 from . import controls, github_releases, guest, practice, wire
@@ -268,7 +271,18 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
     if game.get("kind") == "web_bundle":
-        raise HTTPException(400, "Web bundle games launch via a secret share link (/arcade/s/{code}/)")
+        display_name = state.display_name(str(user.id))
+        ticket = issue_launch_ticket(str(user.id), game_id, bundle.digest)
+        profile_tok = issue_profile_token(str(user.id), game_id, display_name=display_name)
+        base = player_origin() or str(request.base_url).rstrip("/")
+        return {
+            "kind": "web_bundle",
+            "game": game_id,
+            "title": game.get("title") or game_id,
+            "launch_url": f"{base}/arcade/w/{ticket['ticket']}/",
+            "profile_token": profile_tok["token"],
+            "expires_at": ticket["expires_at"],
+        }
     profile = state.profile(str(user.id))
     frame_rate = profile["settings"]["frame_rate"]
     if frame_rate not in game.get("frame_rates", [0]):
@@ -299,7 +313,6 @@ def hosted_practice(request: Request, bundle: Package, mode: str) -> tuple[Packa
 
 def catalog_games(request: Request, bundle: Package, guests: bool = False) -> list[dict]:
     games = [game for game in summary(bundle) if game["id"] not in {*practice.MODES, wire.SHELL, SHELL_PRACTICE}
-             and game.get("kind") != "web_bundle"
              and (not guests or game["id"] in wire.INITS or game.get("kind") in ("flash", "wasm"))]
     digest = getattr(bundle, "digest", None)
     if digest:
@@ -787,6 +800,7 @@ def revoke_web_share(
 
 
 _SAFE_SHARE_CHARS = {c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"}
+_SAFE_TICKET_CHARS = {c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-."}
 _EPHEMERAL_MAP_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _HALO_CORE_MAPS = frozenset({"ui.map", "loading.tga"})
 _HALO_MP_MAPS = frozenset({
@@ -936,16 +950,8 @@ def sweep_ephemeral_cache(
     return JSONResponse(report, headers={"Cache-Control": "no-store"})
 
 
-@router.get("/s/{code}/data/maps.json")
-def web_share_maps_manifest(
-    code: str,
-    shares: WebShareStore = Depends(web_share_store),
-    cache: EphemeralAssetCache = Depends(ephemeral_cache),
-):
-    share = shares.resolve(code)
-    if share is None:
-        raise HTTPException(404)
-    files_map = cache.game_maps(share["game"])
+def _serve_web_bundle_maps_manifest(game_id: str, cache: EphemeralAssetCache) -> JSONResponse:
+    files_map = cache.game_maps(game_id)
     items = []
     mp_files: list[str] = []
     mp_bytes = 0
@@ -967,7 +973,7 @@ def web_share_maps_manifest(
         {
             "available": bool(items),
             "ephemeral": True,
-            "game": share["game"],
+            "game": game_id,
             "cache": {
                 "ttl_seconds": cache.ttl_seconds,
                 "max_bytes": cache.max_bytes,
@@ -983,44 +989,26 @@ def web_share_maps_manifest(
     )
 
 
-@router.get("/s/{code}/data/maps/{filename}")
-def web_share_map_file(
-    code: str,
-    filename: str,
-    shares: WebShareStore = Depends(web_share_store),
-    cache: EphemeralAssetCache = Depends(ephemeral_cache),
-):
-    share = shares.resolve(code)
-    if share is None:
-        raise HTTPException(404)
+def _serve_web_bundle_map_file(game_id: str, filename: str, cache: EphemeralAssetCache) -> FileResponse:
     if not _EPHEMERAL_MAP_RE.fullmatch(filename):
         raise HTTPException(404)
-    path = cache.game_maps(share["game"]).get(filename)
+    path = cache.game_maps(game_id).get(filename)
     if path is None:
         raise HTTPException(404)
-    cache.touch(share["game"], filename)
+    cache.touch(game_id, filename)
     return FileResponse(path, media_type="application/octet-stream", headers={**WEB_BUNDLE_HEADERS, "X-Content-Type-Options": "nosniff"})
 
 
-@router.get("/s/{code}/profile")
-def web_share_get_profile(
-    code: str,
-    request: Request,
-    shares: WebShareStore = Depends(web_share_store),
-    profiles: WebProfileStore = Depends(web_profile_store),
-):
-    share = shares.resolve(code)
-    if share is None:
-        raise HTTPException(404)
-    claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=share["game"])
+def _serve_web_bundle_get_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
+    claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
-    saved = profiles.get(claims["user_id"], share["game"])
+    saved = profiles.get(claims["user_id"], game_id)
     if saved is None:
         return JSONResponse(
             {
                 "synced": False,
-                "game": share["game"],
+                "game": game_id,
                 "user_id": claims["user_id"],
                 "display_name": claims.get("display_name"),
                 "preset": "smooth",
@@ -1036,17 +1024,8 @@ def web_share_get_profile(
     )
 
 
-@router.put("/s/{code}/profile")
-async def web_share_put_profile(
-    code: str,
-    request: Request,
-    shares: WebShareStore = Depends(web_share_store),
-    profiles: WebProfileStore = Depends(web_profile_store),
-):
-    share = shares.resolve(code)
-    if share is None:
-        raise HTTPException(404)
-    claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=share["game"])
+async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
+    claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
     body = bytearray()
@@ -1060,27 +1039,18 @@ async def web_share_put_profile(
         raise HTTPException(400, "Invalid JSON payload") from None
     try:
         saved = await run_in_threadpool(
-            profiles.put, claims["user_id"], share["game"], payload, display_name=claims.get("display_name"),
+            profiles.put, claims["user_id"], game_id, payload, display_name=claims.get("display_name"),
         )
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
     return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
 
 
-@router.get("/s/{code}/{asset_path:path}")
-def web_share_asset(
-    code: str,
-    asset_path: str,
-    request: Request,
-    shares: WebShareStore = Depends(web_share_store),
-):
-    share = shares.resolve(code)
-    if share is None:
-        raise HTTPException(404)
-    bundle = _resolve_share_bundle(request, share["digest"])
+def _serve_web_bundle_asset(game_id: str, digest: str, asset_path: str, request: Request) -> Response:
+    bundle = _resolve_share_bundle(request, digest)
     if bundle is None:
         raise HTTPException(404)
-    game = bundle.game(share["game"])
+    game = bundle.game(game_id)
     if game is None or game.get("kind") != "web_bundle":
         raise HTTPException(404)
     web_root = game.get("web_root")
@@ -1106,3 +1076,138 @@ def web_share_asset(
     if content_type.startswith("text/html"):
         headers["Content-Security-Policy"] = WEB_BUNDLE_CSP
     return send_file(path, content_type, request.headers.get("accept-encoding", ""), headers)
+
+
+@router.get("/s/{code}/data/maps.json")
+def web_share_maps_manifest(
+    code: str,
+    shares: WebShareStore = Depends(web_share_store),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_maps_manifest(share["game"], cache)
+
+
+@router.get("/s/{code}/data/maps/{filename}")
+def web_share_map_file(
+    code: str,
+    filename: str,
+    shares: WebShareStore = Depends(web_share_store),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_map_file(share["game"], filename, cache)
+
+
+@router.get("/s/{code}/profile")
+def web_share_get_profile(
+    code: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_get_profile(share["game"], request, profiles)
+
+
+@router.put("/s/{code}/profile")
+async def web_share_put_profile(
+    code: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return await _serve_web_bundle_put_profile(share["game"], request, profiles)
+
+
+@router.get("/s/{code}/{asset_path:path}")
+def web_share_asset(
+    code: str,
+    asset_path: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_asset(share["game"], share["digest"], asset_path, request)
+
+
+@router.get("/w/{ticket}")
+def member_web_launch_redirect(ticket: str):
+    if not LAUNCH_TICKET_RE.fullmatch(ticket) or verify_launch_ticket(ticket) is None:
+        raise HTTPException(404)
+    safe_ticket = "".join(_SAFE_TICKET_CHARS[ch] for ch in ticket)
+    return RedirectResponse(
+        url=f"/arcade/w/{safe_ticket}/",
+        status_code=307,
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@router.get("/w/{ticket}/data/maps.json")
+def member_web_launch_maps_manifest(
+    ticket: str,
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_maps_manifest(claims["game"], cache)
+
+
+@router.get("/w/{ticket}/data/maps/{filename}")
+def member_web_launch_map_file(
+    ticket: str,
+    filename: str,
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_map_file(claims["game"], filename, cache)
+
+
+@router.get("/w/{ticket}/profile")
+def member_web_launch_get_profile(
+    ticket: str,
+    request: Request,
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_get_profile(claims["game"], request, profiles)
+
+
+@router.put("/w/{ticket}/profile")
+async def member_web_launch_put_profile(
+    ticket: str,
+    request: Request,
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return await _serve_web_bundle_put_profile(claims["game"], request, profiles)
+
+
+@router.get("/w/{ticket}/{asset_path:path}")
+def member_web_launch_asset(
+    ticket: str,
+    asset_path: str,
+    request: Request,
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_asset(claims["game"], claims["digest"], asset_path, request)

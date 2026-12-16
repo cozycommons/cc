@@ -166,13 +166,13 @@ def test_secret_short_link_lifecycle_headers_origin_isolation_and_gzip(monkeypat
     api = TestClient(env.app, base_url=API)
     player = TestClient(env.app, base_url=PLAYER)
 
-    # web_bundle stays unlisted from public and member Flash/Rstris catalogs.
+    # web_bundle stays hidden from logged-out guest catalogs, and is first-class for signed-in members.
     guest_games = [g["id"] for g in api.get("/arcade/guest/catalog").json()["games"]]
     assert "boxhead-2play" in guest_games
     assert "halo-ce" not in guest_games
     member_games = [g["id"] for g in api.get("/arcade/package").json()["games"]]
     assert "boxhead-2play" in member_games
-    assert "halo-ce" not in member_games
+    assert "halo-ce" in member_games
 
     # Attempting to launch a web_bundle through guest Ruffle sessions is rejected cleanly.
     assert api.post("/arcade/guest/sessions", json={"game": "halo-ce"}).status_code == 400
@@ -433,3 +433,73 @@ def test_per_account_web_profile_token_and_save_state_sync(monkeypatch):
         json={"files": {"../escape.bin": save_b64}},
     )
     assert bad_path.status_code == 400
+
+
+def test_signed_in_member_first_class_web_bundle_launch(monkeypatch, tmp_path):
+    from arcade.ephemeral_cache import EphemeralAssetCache
+    from arcade.web_profiles import WebProfileStore, issue_launch_ticket
+
+    env = _make_app(monkeypatch, origin=PLAYER)
+    profiles = WebProfileStore(env.client)
+    env.app.state.arcade_web_profiles = profiles
+    maps_dir = tmp_path / "halo-ce" / "maps"
+    maps_dir.mkdir(parents=True)
+    (maps_dir / "ui.map").write_bytes(b"UI" * 32)
+    (maps_dir / "bloodgulch.map").write_bytes(b"BG" * 64)
+    env.app.state.arcade_ephemeral_cache = EphemeralAssetCache(tmp_path, max_bytes=10_000, ttl_seconds=86400, sweep_interval_seconds=0)
+
+    api = TestClient(env.app, base_url=API)
+    player = TestClient(env.app, base_url=PLAYER)
+
+    # Signed-in member (even non-admin!) can launch halo-ce directly from /arcade/sessions.
+    member = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    env.roles[member.id] = "member"
+    env.app.dependency_overrides[current_user] = lambda: member
+    # Store.display_name needs a mock lookup; fake client returns empty profile cleanly.
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "Chief")
+
+    launched = api.post("/arcade/sessions", json={"game": "halo-ce"})
+    assert launched.status_code == 200
+    body = launched.json()
+    assert body["kind"] == "web_bundle"
+    assert body["game"] == "halo-ce"
+    assert body["launch_url"].startswith(f"{PLAYER}/arcade/w/wl.")
+    assert body["launch_url"].endswith("/")
+    assert body["profile_token"].startswith("wp.")
+
+    ticket_path = body["launch_url"].removeprefix(PLAYER)
+    ticket = ticket_path.removeprefix("/arcade/w/").rstrip("/")
+
+    # PlayerOriginGuard blocks /arcade/w/{ticket}/ on API host.
+    assert api.get(ticket_path).status_code == 404
+
+    # Trailing slash redirect works cleanly.
+    redir = player.get(f"/arcade/w/{ticket}", follow_redirects=False)
+    assert redir.status_code == 307
+    assert redir.headers["location"] == f"/arcade/w/{ticket}/"
+
+    # Serves HTML + WASM with COOP/COEP/CORP/CSP isolation.
+    index = player.get(ticket_path)
+    assert index.status_code == 200
+    assert b"OpenCE" in index.content
+    assert index.headers["cross-origin-opener-policy"] == "same-origin"
+    assert index.headers["cross-origin-embedder-policy"] == "require-corp"
+    assert player.get(f"{ticket_path}halo.wasm").status_code == 200
+
+    # Streams ephemeral VPS maps & serves profile sync with the returned profile_token.
+    manifest = player.get(f"{ticket_path}data/maps.json").json()
+    assert manifest["available"] is True
+    assert manifest["packs"]["multiplayer"]["available"] is True
+    assert player.get(f"{ticket_path}data/maps/bloodgulch.map").content == b"BG" * 64
+
+    prof = player.get(f"{ticket_path}profile", headers={"x-profile-token": body["profile_token"]})
+    assert prof.status_code == 200
+    assert prof.json()["display_name"] == "Chief"
+
+    # Tampered and expired tickets return 404.
+    tampered = ticket[:-1] + ("A" if ticket[-1] != "A" else "B")
+    assert player.get(f"/arcade/w/{tampered}/").status_code == 404
+    expired = issue_launch_ticket(member.id, "halo-ce", env.digest, ttl_seconds=60)["ticket"]
+    future = time.time() + 120
+    monkeypatch.setattr("arcade.web_profiles.time.time", lambda: future)
+    assert player.get(f"/arcade/w/{expired}/").status_code == 404
