@@ -108,28 +108,22 @@ app.add_middleware(
 # The Arcade player host answers only player routes, and carries no credentials.
 app.add_middleware(PlayerOriginGuard, origin=player_origin())
 
+# Share one underlying service-role Supabase client (and one httpx pool) across
+# all uncached service handles; cached routes wrap it with SupabaseTTLCacheStore.
 cache_store = SupabaseTTLCacheStore(ttl_seconds=120)
-app.state.supabase: Client = CachedSupabaseClient(
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY), cache_store=cache_store
-)
-app.state.supabase_admin: Client = CachedSupabaseClient(
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY), cache_store=cache_store
-)
-app.state.analytics_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.readiness_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.trips_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.floor_planner_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-# Partiful credential reads must never be cached: /partiful/mcp and the /mcp
-# connector persist rotated refresh tokens through their own clients, and a
-# cached row would hand /partiful a refresh token Partiful has already retired.
-app.state.partiful_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-# Maple telemetry token reads must never be cached either: a deleted
-# account's token has to stop working on the next request.
-app.state.maple_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-# Spotify credential/token reads must never be cached either: a deleted
-# account's token (and a rotated refresh token) has to take effect on
-# the next request.
-app.state.spotify_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+_service_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+_cached_supabase: Client = CachedSupabaseClient(_service_supabase, cache_store=cache_store)
+app.state.supabase: Client = _cached_supabase
+app.state.supabase_admin: Client = _cached_supabase
+app.state.analytics_supabase: Client = _service_supabase
+app.state.readiness_supabase: Client = _service_supabase
+app.state.trips_supabase: Client = _service_supabase
+app.state.floor_planner_supabase: Client = _service_supabase
+# Partiful, Maple, and Spotify credential/token reads must never be cached so
+# rotated refresh tokens and deleted accounts take effect on the next request.
+app.state.partiful_supabase: Client = _service_supabase
+app.state.maple_supabase: Client = _service_supabase
+app.state.spotify_supabase: Client = _service_supabase
 
 
 @app.middleware("http")
@@ -171,7 +165,7 @@ def root():
 app.include_router(health_router)
 app.include_router(arcade_router, prefix="/arcade")
 from venmo.routes import router as venmo_router
-app.state.venmo_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.state.venmo_supabase = _service_supabase
 app.include_router(venmo_router, prefix="/venmo")
 app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
@@ -197,8 +191,8 @@ app.include_router(maple_router, prefix="/telemetry")
 app.mount("/telemetry/mcp", maple_mcp.streamable_http_app())
 app.include_router(spotify_router, prefix="/spotify")
 
-app.state.mcp_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.coach_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.state.mcp_supabase = _service_supabase
+app.state.coach_supabase = _service_supabase
 app.state.coach_assets = shared_coach_assets(app.state.coach_supabase)
 app.state.arcade_packages = shared_store(app.state.mcp_supabase)
 app.state.arcade_web_shares = shared_web_shares(app.state.mcp_supabase)
