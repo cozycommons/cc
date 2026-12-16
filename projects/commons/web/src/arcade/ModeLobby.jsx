@@ -10,8 +10,10 @@ function resolveThumb(game) {
   return playerAssetUrl(game?.thumb_url);
 }
 
+const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf'};
+
 function modeLink(id) {
-  if (id === 'halo-ce') return '/arcade/halo';
+  if (LOBBY_PATHS[id]) return LOBBY_PATHS[id];
   return '/arcade?game=' + encodeURIComponent(id);
 }
 
@@ -69,7 +71,22 @@ const CLASSICS = {
     highlights: ['System Link multiplayer', '10-mission Campaign', 'Cloud saves'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', 'Interact / Use': 'E / Tab', Reload: 'R', Grenade: 'G / Right click', Melee: 'F', Pause: 'Esc'},
   },
+  openbf: {
+    genre: 'Xbox · Shooter', by: 'openbf contributors', site: 'WebGPU', year: 2004,
+    renderer: 'WebGPU',
+    summary: 'Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
+    highlights: ['Online rooms for 8', 'Clone Wars & Galactic Civil War', 'AI bots', 'Cloud saves'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
+  },
 };
+
+function rendererOf(game) {
+  return CLASSICS[game?.id]?.renderer || 'WebGL 2';
+}
+
+function xboxBadge(game) {
+  return game.coop ? rendererOf(game) + ' · Co-op' : rendererOf(game);
+}
 const MODES = {
   sprint: ['40 lines', 'Clear 40 lines as fast as you can.'],
   marathon: ['High score', 'Keep clearing lines as the speed climbs.'],
@@ -101,7 +118,7 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   const mode = MODES[game.id];
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
   const badge = isXbox(game)
-    ? 'WebGL 2 · Co-op'
+    ? xboxBadge(game)
     : game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
   function handleClick(event) {
     if (!directShell || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -139,7 +156,7 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
   const [open, setOpen] = useState(false);
   const game = games[Math.min(picked, games.length - 1)];
   const info = CLASSICS[game.id];
-  const highlights = info?.highlights || ['WebGL 2', ...(game.coop ? ['Multiplayer'] : [])];
+  const highlights = info?.highlights || [rendererOf(game), ...(game.coop ? ['Multiplayer'] : [])];
   const actions = <SpotlightActions game={game} guest={guest} signInHref={signInHref} onPlay={onPlay} launching={launching} />;
   return <section className="portal-spotlight" aria-labelledby="portal-spotlight-title">
     <button type="button" className="portal-spot-art" onClick={() => setOpen(true)} aria-label={'About ' + game.title}>
@@ -152,8 +169,8 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
       <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
       <div className="portal-spot-actions">
         {actions}
-        {!guest && game.id === 'halo-ce' && (
-          <Link className="portal-spot-more" to="/arcade/halo">
+        {!guest && LOBBY_PATHS[game.id] && (
+          <Link className="portal-spot-more" to={LOBBY_PATHS[game.id]}>
             <Users size={16} aria-hidden="true" />Multiplayer Lobby
           </Link>
         )}
@@ -171,7 +188,7 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
       <DialogContent className="portal-spot-dialog max-w-3xl p-0 gap-0 border-0 bg-transparent shadow-none">
         <div className="portal-spot-dialog-art"><Cover game={game} /></div>
         <div className="portal-spot-dialog-body">
-          <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Xbox · WebGL 2</p>
+          <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Xbox · {rendererOf(game)}</p>
           <DialogTitle className="portal-spot-dialog-title">{game.title}</DialogTitle>
           {info && <p className="portal-spot-byline">{info.by} · {info.year}</p>}
           <DialogDescription className="portal-spot-dialog-summary">{info?.summary || game.description}</DialogDescription>
@@ -296,7 +313,7 @@ export default function ModeLobby({
           <div className="portal-feature">
             <Cover game={detail} />
             <div>
-              <strong>{isXbox(detail) ? 'Xbox · WebGL 2' : classic ? (detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
+              <strong>{isXbox(detail) ? 'Xbox · ' + rendererOf(detail) : classic ? (detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
                 {detail.coop && (isXbox(detail) ? ' · Multiplayer & Campaign' : ' · 2P WebRTC Co-op')}</strong>
               {info && <p className="portal-byline">{info.by} · {info.site}, {info.year}</p>}
               <p>{detail === hub && hub.shell ? 'Choose a mode in the game, check your stats or invite a friend. You can also start a mode below.' : info?.summary || detail.description || MODES[detail.id]?.[1]}</p>

@@ -20,6 +20,7 @@ const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rise
 
 const GUEST_SETTINGS = {sound: true};
 const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 'room']);
+const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)'};
 
 const FOCUS_KEY = 'arcade.practice.focus';
 const THEME_KEY = 'arcade.theme';
@@ -74,6 +75,8 @@ export default function Arcade() {
   const singleSprint = modes.length === 1 && !rstrisHub && defaultGame.id === 'sprint';
   const detail = requestedGame === 'rstris' ? rstrisHub :
     !requestedGame && singleSprint ? defaultGame : modes.find(entry => entry.id === requestedGame);
+  const xboxRequest = modes.find(entry => entry.id === requestedGame && entry.kind === 'web_bundle')
+    || (Object.hasOwn(XBOX_TITLES, requestedGame || '') ? {id: requestedGame, title: XBOX_TITLES[requestedGame]} : null);
   const current = detail && detail !== rstrisHub ? detail : rstrisHub?.shell ? rstrisHub : defaultGame;
   const game = current?.id ?? 'sprint';
   const coopCode = search.get('coop');
@@ -535,10 +538,10 @@ export default function Arcade() {
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
           guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
             <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)
-            : guest && requestedGame === 'halo-ce' ? (
+            : guest && xboxRequest ? (
               <section className="portal-panel portal-panel-body">
                 <strong>Xbox Games require a Cozy Commons account</strong>
-                <p><a href={signInHref}>Sign in with Cozy Commons</a> to play Halo: Combat Evolved{joinRoom ? ' and join your friend’s room' : ''} with cloud profile sync.</p>
+                <p><a href={signInHref}>Sign in with Cozy Commons</a> to play {xboxRequest.title}{joinRoom ? ' and join your friend’s room' : ''} with cloud profile sync.</p>
               </section>
             ) : null}
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
