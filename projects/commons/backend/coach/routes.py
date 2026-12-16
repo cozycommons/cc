@@ -920,7 +920,14 @@ async def analyze_match_endpoint(
 ):
     """Extract Fight Study clips, gunfight metrics, and flash grades for a stored replay."""
     try:
-        return await run_in_threadpool(_replays(request).analyze_match, str(user.id), game_id, match_id)
+        assets = _assets(request)
+        return await run_in_threadpool(
+            _replays(request).analyze_match,
+            str(user.id),
+            game_id,
+            match_id,
+            lambda map_id: flash_service.collision_path(assets, game_id, map_id) if map_id else None,
+        )
     except flash_service.FlashSearchBusyError as err:
         raise HTTPException(429, str(err), headers={"Retry-After": "5"}) from None
     except ValueError as err:
