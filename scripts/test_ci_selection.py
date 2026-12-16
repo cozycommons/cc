@@ -420,6 +420,32 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(ci.select([path], TEST_FILES)["backend_projects"], expected)
 
+    def test_non_ci_workflows_do_not_trigger_the_full_matrix(self):
+        for path in (
+            ".github/workflows/publish-commons-images.yml",
+            ".github/workflows/fridge-release.yml",
+            ".github/workflows/codeql.yml",
+        ):
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], [])
+        self.assertEqual(
+            [j for j in ci.JOBS if ci.select([".github/workflows/ci-images.yml"], TEST_FILES)[j]],
+            ["crowdset", "crowdset-container"],
+        )
+        self.assertEqual(
+            [j for j in ci.JOBS if ci.select([".github/workflows/deploy-workers.yml"], TEST_FILES)[j]],
+            ["app-edge"],
+        )
+
+    def test_backend_shards_scale_down_for_small_selections(self):
+        small = ci.select(["projects/commons/backend/arcade/routes.py"], TEST_FILES)
+        self.assertEqual(small["backend_projects"], ["arcade"])
+        self.assertEqual(small["backend_shards"], [1])
+        many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(25))]
+        large = ci.select(["projects/commons/backend/main.py"], many_files)
+        self.assertEqual(large["backend_shards"], [1, 2])
+
     def test_ci_and_unmapped_infrastructure_skip_unrelated_media(self):
         for path in [".github/workflows/ci.yml", "scripts/ci-selection.py", "scripts/test_ci_selection.py", "scripts/new-build.sh", ".dockerignore", "new-runtime/config.json"]:
             with self.subTest(path=path):
@@ -561,6 +587,12 @@ class DiffTests(unittest.TestCase):
     def test_missing_base_fails_instead_of_skipping(self):
         with self.assertRaises(subprocess.CalledProcessError):
             ci.changed_paths("push", {"before": "1" * 40, "after": self.base})
+
+    def test_workflow_dispatch_selects_tracked_files(self):
+        self.write("projects/commons/backend/arcade/routes.py")
+        self.commit()
+        paths = ci.changed_paths("workflow_dispatch", {})
+        self.assertIn("projects/commons/backend/arcade/routes.py", paths)
 
     def test_plan_and_gate_commands_use_github_output_format(self):
         self.write("projects/commons/web/src/dice/App.test.jsx")

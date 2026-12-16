@@ -3,8 +3,7 @@ name: CI
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,6 +37,7 @@ jobs:
       crowdset-container: ${{ steps.select.outputs.crowdset-container }}
       frontend_files: ${{ steps.select.outputs.frontend_files }}
       backend_files: ${{ steps.select.outputs.backend_files }}
+      backend_shards: ${{ steps.select.outputs.backend_shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -556,10 +556,14 @@ jobs:
           VITE_API_URL: http://127.0.0.1:8000
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_SUPABASE_ANON_KEY: sb_publishable_ci_placeholder
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - name: Build frontend container
         working-directory: .
         run: >-
-          docker build
+          docker buildx build --load
+          --cache-from=type=gha,scope=commons-web
+          --cache-to=type=gha,scope=commons-web,mode=max
           --tag cozy-commons-frontend-ci
           -f projects/commons/web/Dockerfile
           --build-arg VITE_API_URL=http://127.0.0.1:8000
@@ -620,7 +624,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(needs.changes.outputs.backend_shards) }}
     runs-on: ubuntu-latest
     env:
       DB_URL: postgresql://postgres:postgres@localhost:5432/dummi_test

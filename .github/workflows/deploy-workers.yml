@@ -5,6 +5,14 @@ on:
     branches: [main]
     paths:
       - projects/**
+      - '!projects/commons/**'
+      - projects/commons/web/src/design/commons-theme.css
+      - '!projects/chat/**'
+      - '!projects/coach-client/**'
+      - '!projects/courtside/**'
+      - '!projects/espn-connector/**'
+      - '!projects/fridge/**'
+      - '!projects/maple-shipper/**'
       - infra/apps/edge/**
       - 'packages/design-system/cozy-wabi/**'
       - 'packages/cozy-app/src/**'
