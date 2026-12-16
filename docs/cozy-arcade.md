@@ -161,8 +161,11 @@ can't plan a piece in time, the built-in CPU takes that piece.
 Only the verified movies and Ruffle build advertise their Practice modes. The
 versioned `ruffle-practice-v1.js` player is derived from the archived Ruffle
 by replacing the one verified ExternalInterface glue function. It invokes
-only the Practice hooks for that mode. The stock player, all scored modes, and the
-player frame CSP stay unchanged. To support another build, verify the
+only the Practice hooks for that mode. A shell package whose `player/ruffle.js`
+is that same verified build also gets it: its launch says `bridge: true`, and
+the frame answers only `blocksShellMode(mode)`, the shell's report of the
+catalog mode it entered, by posting `arcade-shell-mode` so the page's mode tabs follow the game. Other scored modes, the stock
+player and the player frame CSP stay unchanged. To support another build, verify the
 event, overlay or opponent input loop for each Practice mode before updating the recognized hashes.
 
 ### Browser regression check
@@ -491,7 +494,8 @@ The reloaded page finds that seat itself. `GET /arcade/rooms/held` (Commons
 bearer, API host) returns `{"room": "<room>.<invite>"}` for the user's most
 recently dropped seat still inside its grace period, or `{"room": null}`. The
 Arcade page asks once after loading and, if a seat is held, launches Battle
-with that join code, so the player lands back in the room lobby. The match in
+with that join code and `rejoin: true`, which the frame passes as the flashvar
+`roomRejoin=1` so the movie can join without a press. The match in
 progress when the page closed still counts as a quit for that player.
 
 ### Envelope
@@ -591,12 +595,14 @@ limits, so a stream client and a text client can share a room.
   movie as the flashvars `roomsHost` and `roomsPort`, and maps exactly that
   pair to `ws(s)://<frame origin>/arcade/rooms/stream`. The name never
   resolves. Guest launches get no rooms.
-- **Who and where.** The launch's `rooms` also carries what the movie shows
-  the other member before a match, since the relay carries no names: `name`
-  (the Commons display name, omitted when there is none) and `avatar` (the
-  player's Arcade tile). It carries `game`, the cabinet id, so a host can share
-  a challenge link, and `room` when the launch asked for one. The frame passes
-  them as the flashvars `playerName`, `playerAvatar`, `roomsLink`
+- **Who and where.** Every signed-in launch, rooms on or off, carries
+  `player`: `name` (the Commons display name, omitted when there is none),
+  `avatar` (the player's Arcade tile) and `rank` (the Battle rank from
+  `arcade_standings`, 1 before any Battle). The frame passes them as the
+  flashvars `playerName`, `playerAvatar` and `playerRank`; the movie shows them
+  to the other member, since the relay carries no names. The launch's `rooms`
+  carries `game`, the cabinet id, so a host can share a challenge link, and
+  `room` when the launch asked for one. The frame passes them as `roomsLink`
   (`<Commons origin>/arcade?game=<game>&room={code}`; the movie fills in
   `{code}`) and `room`. Opening such a link selects that cabinet, and Play
   sends `{game, room}` to `POST /arcade/sessions`. A join code is

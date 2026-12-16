@@ -117,6 +117,7 @@ class LaunchRequest(BaseModel):
     room: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}$")
     # Optional pinned package digest (for launching a warmed friend mod / PR preview recipe).
     version: str | None = Field(default=None, pattern=DIGEST.pattern)
+    rejoin: bool = False
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -221,18 +222,32 @@ SHELL_HUB = "rstris"
 ROOMS_SOCKET = {"host": "arcade-rooms.invalid", "port": 443}
 
 
+def battle_rank(state, user_id: str) -> int:
+    standing = state.standing(user_id, "battle")
+    if standing and standing.get("rank") is not None:
+        return standing["rank"]
+    return wire.FIRST_BATTLE["rank"]
+
+
+def with_player(payload: dict, state, user_id: str, profile: dict) -> dict:
+    player = {"avatar": profile.get("avatar") or wire.DEFAULT_AVATAR, "rank": battle_rank(state, user_id)}
+    if name := state.display_name(user_id):
+        player["name"] = name
+    return {**payload, "player": player}
+
+
 def with_rooms(request: Request, payload: dict, state, user_id: str, profile: dict,
                choice: LaunchRequest) -> dict:
-    """Signed-in launches learn the rooms address while the relay is on, with what the
-    movie shows the other member (the relay carries no names) and the cabinet a
-    challenge link reopens. The frame turns these into flashvars."""
+    """Signed-in launches learn the rooms address while the relay is on, and the
+    cabinet a challenge link reopens. The frame turns these into flashvars."""
+    payload = with_player(payload, state, user_id, profile)
     if request is None or not getattr(request.app.state, "arcade_rooms", None):
         return payload
-    rooms = {**ROOMS_SOCKET, "game": choice.game, "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
-    if name := state.display_name(user_id):
-        rooms["name"] = name
+    rooms = {**ROOMS_SOCKET, "game": choice.game}
     if choice.room:
         rooms["room"] = choice.room
+        if choice.rejoin:
+            rooms["rejoin"] = True
     return {**payload, "rooms": rooms}
 
 
@@ -251,7 +266,7 @@ def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> d
     game = {"entry": bundle.shell.entry, "title": "Blocks and Friends", "callbacks": {}}
     # Keep the existing pad bindings, but the shell owns physical keys and FPS.
     payload = launch_payload(bundle, mode, game, 0, session, profile, trusted, origin)
-    return {**payload, "game": wire.SHELL, "shell_mode": mode,
+    return {**payload, "game": wire.SHELL, "shell_mode": mode, "bridge": bundle.practice_player is not None,
             "input": {**payload["input"], "keys": {}}}
 
 

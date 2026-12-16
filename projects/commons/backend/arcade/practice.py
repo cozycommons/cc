@@ -33,7 +33,7 @@ def movie(bundle, game_id: str) -> dict | None:
 
 def player(bundle) -> PracticePlayer | None:
     # A replacement package can opt in by carrying the same verified files.
-    if not any(movie(bundle, game) for game in ("sprint", "battle")):
+    if not bundle.trusted or not (getattr(bundle, "shell", None) or any(movie(bundle, game) for game in ("sprint", "battle"))):
         return None
     try:
         source = (bundle.root / "player" / "ruffle.js").read_bytes()

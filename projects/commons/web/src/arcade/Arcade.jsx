@@ -17,6 +17,7 @@ import './arcade.css';
 const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements', 'battle-practice': 'Classic solid garbage against a bot'};
 
 const GUEST_SETTINGS = {sound: true};
+const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 'room']);
 
 const FOCUS_KEY = 'arcade.practice.focus';
 const THEME_KEY = 'arcade.theme';
@@ -232,7 +233,7 @@ export default function Arcade() {
     if (heldRoomChecked.current || ephemeral || !session || !bundle || launch || joinRoom || !rstrisHub?.shell) return;
     heldRoomChecked.current = true;
     request('rooms/held').then(held => {
-      if (held?.room && owner.current === session.user.id) play({game: 'battle', room: held.room});
+      if (held?.room && owner.current === session.user.id) play({game: 'battle', room: held.room, rejoin: true});
     }).catch(() => {});
   }, [ephemeral, session, bundle, launch, joinRoom, rstrisHub?.shell]);
   const recipes = Array.isArray(bundle?.recipes) ? bundle.recipes : [];
@@ -276,6 +277,7 @@ export default function Arcade() {
       const {type} = event.data || {};
       if (type === 'arcade-ready') send({type: 'arcade-launch', launch, settings: ephemeral ? GUEST_SETTINGS : settings});
       if (type === 'arcade-input-ready') setInputReady(true);
+      if (shell && type === 'arcade-shell-mode' && SHELL_VIEWS.has(event.data.mode)) setShellView(event.data.mode);
       if (type === 'arcade-result') {
         if (!shell) setFinished(true);
         if (!ephemeral) request(shell ? 'runs' : 'runs?game=' + launch.game)
@@ -366,6 +368,7 @@ export default function Arcade() {
       const room = !ephemeral && /^[\w-]{1,64}\.[\w-]{1,64}$/.test(code || '') ? code : null;
       const payload = {game: targetGame};
       if (room) payload.room = room;
+      if (room && options.rejoin === true) payload.rejoin = true;
       if (targetVersion && !ephemeral) payload.version = targetVersion;
       const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload);
       if (!stillHere()) return;

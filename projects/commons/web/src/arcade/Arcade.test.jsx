@@ -639,6 +639,21 @@ it('puts one Tetris Friends card alongside the classics and launches the hub in 
  expect(JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/sessions'))[1].body)).toEqual({game: 'rstris'});
 });
 
+it('relaunches Battle into a held room seat and asks the movie to rejoin it', async () => {
+ shared.bundle = {installed: true, games: shellGames};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/rooms/held')
+  ? {ok: true, json: async () => ({room: 'abcdefghijkl.' + 'x'.repeat(24)})}
+  : url.endsWith('/sessions')
+   ? {ok: true, json: async () => ({id: 'shell-rejoin', game: 'blocks-shell', shell_mode: 'battle', title: 'Blocks and Friends'})}
+   : base(url, options));
+ renderArcade();
+ await screen.findByTitle('Blocks and Friends game');
+ const launches = fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'));
+ expect(launches).toHaveLength(1);
+ expect(JSON.parse(launches[0][1].body)).toEqual({game: 'battle', room: 'abcdefghijkl.' + 'x'.repeat(24), rejoin: true});
+});
+
 it.each([['Sprint','sprint'], ['Marathon','marathon'], ['Battle','battle'], ['Practice','shell-practice']])(
  'starts %s directly from the guest hub', async (name, id) => {
   shared.session = null;
@@ -678,6 +693,15 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
  expect(container.querySelector('.arcade-bar .portal-stick')).toBeInTheDocument();
  expect(container.querySelector('.arcade-layout')).toHaveAttribute('data-centered', 'true');
  expect(container.querySelector('.arcade-side')).toBeNull();
+ const shellMode = (mode, origin = 'http://localhost:8000') => fireEvent(window, new MessageEvent('message',
+  {origin, source: iframe.contentWindow, data: {type: 'arcade-shell-mode', mode}}));
+ shellMode('marathon');
+ expect(screen.getByRole('button', {name: /^Marathon/})).toHaveClass('active');
+ shellMode('practice', 'http://evil.test');
+ shellMode('settings');
+ expect(screen.getByRole('button', {name: /^Marathon/})).toHaveClass('active');
+ shellMode('room');
+ expect(screen.getByRole('button', {name: /^2P Room/})).toHaveClass('active');
  const postMessage = vi.fn();
  Object.defineProperty(iframe, 'contentWindow', {value: {postMessage, focus: vi.fn()}, configurable: true});
  fireEvent.click(screen.getByRole('button', {name: /Battle/}));

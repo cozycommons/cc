@@ -286,14 +286,31 @@ function roomsProxy(rooms) {
 
 // Flashvars for the movie's rooms (blocks-and-friends docs/ROOMS.md). A challenge link
 // reopens this cabinet on the Commons page with the join code in `room`.
+const text = value => typeof value === 'string' && value !== '';
 function roomsVars(rooms) {
   if (!rooms) return {};
-  const text = value => typeof value === 'string' && value !== '';
   return {roomsHost: rooms.host, roomsPort: String(rooms.port),
     ...(text(rooms.room) ? {room: rooms.room} : {}),
-    ...(text(rooms.game) ? {roomsLink: commons + '/arcade?game=' + encodeURIComponent(rooms.game) + '&room={code}'} : {}),
-    ...(text(rooms.name) ? {playerName: rooms.name} : {}),
-    ...(text(rooms.avatar) ? {playerAvatar: rooms.avatar} : {})};
+    ...(text(rooms.room) && rooms.rejoin === true ? {roomRejoin: '1'} : {}),
+    ...(text(rooms.game) ? {roomsLink: commons + '/arcade?game=' + encodeURIComponent(rooms.game) + '&room={code}'} : {})};
+}
+
+function playerVars(player) {
+  if (!player || typeof player !== 'object') return {};
+  return {...(text(player.name) ? {playerName: player.name} : {}),
+    ...(text(player.avatar) ? {playerAvatar: player.avatar} : {}),
+    ...(Number.isSafeInteger(player.rank) && player.rank > 0 ? {playerRank: String(player.rank)} : {})};
+}
+
+const SHELL_TABS = {rstris: 'hub', '': 'hub', sprint: 'sprint', marathon: 'marathon', battle: 'battle',
+  practice: 'practice', 'shell-practice': 'practice', room: 'room'};
+function bindShellMode() {
+  window.arcadePracticeCall = (name, args) => {
+    const mode = args?.[0];
+    if (name === 'blocksShellMode' && typeof mode === 'string' && Object.hasOwn(SHELL_TABS, mode)) {
+      send('arcade-shell-mode', {mode: SHELL_TABS[mode]});
+    }
+  };
 }
 
 addEventListener('message', async event => {
@@ -310,7 +327,8 @@ addEventListener('message', async event => {
     const practicing = launch.trusted === true && launch.game === 'practice';
     const battlePractice = launch.trusted === true && launch.game === 'battle-practice';
     const pinnedPractice = practicing || battlePractice;
-    const runtime = await loadPlayer(base + '/player/' + (pinnedPractice ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled);
+    const bridged = pinnedPractice || (shelled && launch.bridge === true);
+    const runtime = await loadPlayer(base + '/player/' + (bridged ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled);
     const player = runtime.createPlayer();
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
     // Observe the successful record acknowledgement without reading protocol bodies.
@@ -358,6 +376,7 @@ addEventListener('message', async event => {
     }
     if (practicing) bindPractice(player);
     if (battlePractice) bindBattlePractice(player);
+    if (shelled && bridged) bindShellMode();
     // A hidden tab or another window takes the keys without a word to the movie. Taking
     // focus from the player tells the shell (its keys-lost hook), which pauses a solo run
     // and shows its keys-off notice in a room match. A key from here could not: Esc and P
@@ -389,6 +408,7 @@ addEventListener('message', async event => {
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
       parameters: {...(shelled && launch.shell_mode ? {startMode: launch.shell_mode} : {}),
+        ...playerVars(launch.player),
         ...roomsVars(rooms),
         ...(launch.state_sync === true ? {stateUrl: base + '/compat/state'} : {}),
         sessionId: launch.session, sessionToken: '', loginId: '1',

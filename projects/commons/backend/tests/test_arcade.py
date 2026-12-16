@@ -675,6 +675,44 @@ def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path)
         assert client.post("/arcade/" + path, json={"game": wire.SHELL}).status_code == 404
 
 
+def test_shell_launch_carries_the_player_and_offers_the_no_eval_bridge_for_the_verified_ruffle(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from arcade.package_store import unpack
+    from tests.test_arcade_package import package_bytes
+
+    shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
+    stock = unpack(package_bytes(games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "stock")
+    bridged = unpack(package_bytes(movie=b"other", games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "bridged")
+    runtime = b"before;" + practice.STOCK + b";after"
+    (bridged.root / "player" / "ruffle.js").write_bytes(runtime)
+    monkeypatch.setattr(practice, "RUFFLE_DIGEST", sha256(runtime).hexdigest())
+    state = Profiles()
+    state.names = {"alice": "Alice B."}
+    current = {"bundle": stock}
+    app = FastAPI()
+    app.dependency_overrides.update({current_user: lambda: SimpleNamespace(id="alice"),
+                                     package: lambda: current["bundle"], store: lambda: state})
+    app.include_router(router, prefix="/arcade")
+    app.state.arcade_packages = SimpleNamespace(current=lambda: current["bundle"],
+                                                version={stock.digest: stock, bridged.digest: bridged}.get)
+    client = TestClient(app)
+
+    payload = client.post("/arcade/sessions", json={"game": "sprint"}).json()
+    assert payload["bridge"] is False
+    assert payload["player"] == {"name": "Alice B.", "avatar": wire.DEFAULT_AVATAR, "rank": wire.FIRST_BATTLE["rank"]}
+    assert "rooms" not in payload
+    assert client.get(payload["root"] + "/player/" + practice.PLAYER).status_code == 404
+
+    current["bundle"] = bridged
+    state.standings = {"battle": {"rank": 6, "half_stars": 3}}
+    payload = client.post("/arcade/sessions", json={"game": "marathon"}).json()
+    assert payload["bridge"] is True and payload["player"]["rank"] == 6
+    assert client.get(payload["root"] + "/player/" + practice.PLAYER).content == b"before;" + practice.LOOKUP + b";after"
+    assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()["bridge"] is True
+    assert "player" not in client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()
+
+
 def test_shell_catalog_keeps_verified_hosted_practice_on_its_own_version(tmp_path, monkeypatch):
     from hashlib import sha256
 

@@ -96,6 +96,9 @@ class Profiles:
     def display_name(self, user_id):
         return {"alice": "Alice B."}.get(user_id)
 
+    def standing(self, user_id, game):
+        return {"rank": 4, "half_stars": 2} if (user_id, game) == ("alice", "battle") else None
+
 
 def bundle(trusted):
     import json
@@ -146,9 +149,12 @@ def test_signed_launch_learns_the_rooms_address_only_while_rooms_are_on(monkeypa
     user = SimpleNamespace(id="alice")
     def request(hub):
         return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(arcade_rooms=hub)))
-    assert "rooms" not in launch(None, user, Profiles(), bundle(True), request(None))
-    rooms = launch(None, user, Profiles(), bundle(True), request(object()))["rooms"]
-    assert rooms == {**ROOMS_SOCKET, "game": "sprint", "name": "Alice B.", "avatar": "1.gif"}
+    off = launch(None, user, Profiles(), bundle(True), request(None))
+    assert "rooms" not in off
+    assert off["player"] == {"name": "Alice B.", "avatar": "1.gif", "rank": 4}
+    on = launch(None, user, Profiles(), bundle(True), request(object()))
+    assert on["rooms"] == {**ROOMS_SOCKET, "game": "sprint"}
+    assert on["player"] == off["player"]
 
 
 def test_rooms_launch_carries_a_join_code_and_the_chosen_avatar(monkeypatch):
@@ -160,9 +166,12 @@ def test_rooms_launch_carries_a_join_code_and_the_chosen_avatar(monkeypatch):
             return {**super().profile(user_id), "avatar": "7.gif"}
     on = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(arcade_rooms=object())))
     code = "a" * 12 + "." + "b-_" * 8
-    rooms = launch(LaunchRequest(room=code), SimpleNamespace(id="bob"), Chosen(), bundle(True), on)["rooms"]
-    assert rooms["room"] == code and rooms["avatar"] == "7.gif"
-    assert "name" not in rooms  # no Commons name: the movie falls back to its own
+    launched = launch(LaunchRequest(room=code), SimpleNamespace(id="bob"), Chosen(), bundle(True), on)
+    assert launched["rooms"]["room"] == code and "rejoin" not in launched["rooms"]
+    assert launched["player"] == {"avatar": "7.gif", "rank": 1}
+    rejoin = launch(LaunchRequest(room=code, rejoin=True), SimpleNamespace(id="bob"), Chosen(), bundle(True), on)
+    assert rejoin["rooms"]["rejoin"] is True
+    assert "rejoin" not in launch(LaunchRequest(rejoin=True), SimpleNamespace(id="bob"), Chosen(), bundle(True), on)["rooms"]
     for bad in ["nodot", "a.b.c", "a b.c", "a." + "x" * 65, "<x>.y"]:
         with pytest.raises(ValidationError):
             LaunchRequest(room=bad)
