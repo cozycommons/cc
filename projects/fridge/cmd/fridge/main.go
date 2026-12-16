@@ -22,6 +22,7 @@ import (
 	"github.com/cozycommons/cc/projects/fridge/internal/drive"
 	"github.com/cozycommons/cc/projects/fridge/internal/freezer"
 	"github.com/cozycommons/cc/projects/fridge/internal/keys"
+	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
 	"github.com/cozycommons/cc/projects/fridge/internal/node"
 	"github.com/cozycommons/cc/projects/fridge/internal/remote"
 	"github.com/cozycommons/cc/projects/fridge/internal/tables"
@@ -41,6 +42,7 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
                             register this machine and wait for browser approval
   fridge handoff serve-once seal Drive access to one newly enrolled machine
   fridge doctor             check identity, node token, Drive, freezer and clock
+  fridge keys migrate       move secret files into the OS keychain
   fridge sync               apply new catalog segments and snapshots
   fridge ls [NAMESPACE]     list frozen objects
   fridge find QUERY         full-text search names, purposes, tags and meta
@@ -54,7 +56,7 @@ Every command prints one JSON document and never prompts.
 Env: FRIDGE_HOME (default ~/.fridge), FRIDGE_IDENTITY, FRIDGE_RECIPIENTS,
 FRIDGE_SERVER, FRIDGE_OAUTH_CLIENT_ID, FRIDGE_OAUTH_CLIENT_SECRET,
 FRIDGE_NO_BROWSER, FRIDGE_FREEZER (local freezer directory instead of Drive),
-FRIDGE_HOST, FRIDGE_DUCKDB.
+FRIDGE_HOST, FRIDGE_DUCKDB, FRIDGE_KEYSTORE (os or file).
 `
 
 var version = "dev"
@@ -127,6 +129,9 @@ var codes = []struct {
 	{tables.ErrNotReadOnly, "read_only", 64},
 	{tables.ErrUnsupportedInput, "unsupported_input", 64},
 	{tables.ErrBadRow, "bad_input", 64},
+	{config.ErrBadKeystore, "bad_keystore", 64},
+	{config.ErrFileKeystore, "keystore_file", 7},
+	{config.ErrMigrateCheck, "keystore_mismatch", 3},
 	{fs.ErrNotExist, "not_found", 2},
 	{fs.ErrExist, "exists", 5},
 }
@@ -151,8 +156,9 @@ var (
 	loginOptions   = drive.LoginOptions{}
 	controlHTTP    *http.Client
 	pollEvery      time.Duration
-	browse                   = openBrowser
-	stderr         io.Writer = os.Stderr
+	browse                        = openBrowser
+	keychain       keystore.Store = keystore.OS{Service: keystore.Service}
+	stderr         io.Writer      = os.Stderr
 )
 
 var errNoBrowser = errors.New("browser disabled")
@@ -205,14 +211,14 @@ func nodeEnv(p config.Paths) node.Env {
 			return err
 		},
 		OpenFreezer: func(ctx context.Context) (node.Freezer, error) {
-			return drive.Open(ctx, p.Drive, driveEndpoints, driveOptions)
+			return drive.Open(ctx, p, driveEndpoints, driveOptions)
 		},
 	}
 }
 
 func driveLogin(ctx context.Context, p config.Paths) (map[string]any, error) {
-	var existing drive.Credentials
-	if err := config.ReadJSON(p.Drive, &existing); err != nil && !errors.Is(err, config.ErrMissing) {
+	existing, err := drive.LoadCredentials(p)
+	if err != nil && !errors.Is(err, drive.ErrNoCredentials) && !errors.Is(err, drive.ErrNoClient) && !errors.Is(err, drive.ErrNoToken) {
 		return nil, err
 	}
 	client := existing.Client
@@ -235,14 +241,14 @@ func driveLogin(ctx context.Context, p config.Paths) (map[string]any, error) {
 	if creds.Root == "" && creds.RootFolderID == "" {
 		creds.Root = drive.DefaultRoot
 	}
-	if err := drive.SaveCredentials(p.Drive, creds); err != nil {
+	if err := drive.SaveCredentials(p, creds); err != nil {
 		return nil, err
 	}
 	return map[string]any{"drive": p.Drive, "scope": drive.Scope, "root": creds.Root}, nil
 }
 
 func run(args []string) (any, error) {
-	p, err := config.Resolve()
+	p, err := config.ResolveWith(keychain)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +264,7 @@ func run(args []string) (any, error) {
 	}
 	switch {
 	case args[0] == "key" && len(args) == 2 && args[1] == "init":
-		public, err := keys.Init(p.Identity)
+		public, err := keys.InitOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -268,7 +274,7 @@ func run(args []string) (any, error) {
 			"next":       "Back up this identity offline now: without it, sealed archives cannot be read. Copy it to every machine that reads this freezer.",
 		}, nil
 	case args[0] == "key" && len(args) == 2 && args[1] == "show":
-		k, err := keys.Load(p.Identity, p.Recipients)
+		k, err := keys.LoadOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -280,7 +286,7 @@ func run(args []string) (any, error) {
 		if err := need(3); err != nil {
 			return nil, err
 		}
-		k, err := keys.Load(p.Identity, p.Recipients)
+		k, err := keys.LoadOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -289,7 +295,7 @@ func run(args []string) (any, error) {
 		if err := need(3); err != nil {
 			return nil, err
 		}
-		k, err := keys.Load(p.Identity, p.Recipients)
+		k, err := keys.LoadOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -302,7 +308,7 @@ func run(args []string) (any, error) {
 		if err := need(2); err != nil {
 			return nil, err
 		}
-		k, err := keys.Load(p.Identity, p.Recipients)
+		k, err := keys.LoadOwner(p)
 		if err != nil {
 			return nil, err
 		}
@@ -335,7 +341,7 @@ func run(args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := drive.SaveCredentials(p.Drive, creds); err != nil {
+		if err := drive.SaveCredentials(p, creds); err != nil {
 			return nil, err
 		}
 		return map[string]any{"drive": p.Drive, "rclone_config": conf, "root": creds.Root, "root_folder_id_set": creds.RootFolderID != ""}, nil
@@ -354,6 +360,12 @@ func run(args []string) (any, error) {
 		return node.Enroll(ctx, e)
 	case args[0] == "handoff" && len(args) == 2 && args[1] == "serve-once":
 		return node.ServeHandoffOnce(ctx, nodeEnv(p))
+	case args[0] == "keys" && len(args) == 2 && args[1] == "migrate":
+		moved, err := p.Secrets.Migrate()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"keystore": p.Secrets.Status(), "accounts": moved}, nil
 	case args[0] == "doctor" && len(args) == 1:
 		return node.Doctor(ctx, nodeEnv(p), code), nil
 	}
@@ -361,7 +373,7 @@ func run(args []string) (any, error) {
 }
 
 func openFreezer(p config.Paths) (*freezer.Freezer, error) {
-	k, err := keys.Load(p.Identity, p.Recipients)
+	k, err := keys.LoadOwner(p)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +384,7 @@ func openFreezer(p config.Paths) (*freezer.Freezer, error) {
 	var r remote.Remote
 	if root := os.Getenv("FRIDGE_FREEZER"); root != "" {
 		r = remote.Local{Root: root}
-	} else if r, err = drive.Open(context.Background(), p.Drive, driveEndpoints, driveOptions); err != nil {
+	} else if r, err = drive.Open(context.Background(), p, driveEndpoints, driveOptions); err != nil {
 		return nil, err
 	}
 	return freezer.Open(r, k, p.Home, host)

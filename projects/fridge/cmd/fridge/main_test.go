@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
 )
 
 const hostile = "HOSTILE<script>‮"
@@ -20,6 +22,8 @@ func isolate(t *testing.T) string {
 	t.Setenv("FRIDGE_HOME", dir)
 	t.Setenv("FRIDGE_IDENTITY", "")
 	t.Setenv("FRIDGE_RECIPIENTS", "")
+	t.Setenv("FRIDGE_KEYSTORE", "")
+	keychain = &keystore.Memory{}
 	t.Setenv("FRIDGE_SERVER", "")
 	t.Setenv("FRIDGE_OAUTH_CLIENT_ID", "")
 	t.Setenv("FRIDGE_OAUTH_CLIENT_SECRET", "")
@@ -27,7 +31,13 @@ func isolate(t *testing.T) string {
 	stderr = &log
 	browse = func(string) error { return nil }
 	pollEvery = time.Millisecond
-	t.Cleanup(func() { stderr = os.Stderr; browse = openBrowser; pollEvery = 0; controlHTTP = nil })
+	t.Cleanup(func() {
+		stderr = os.Stderr
+		browse = openBrowser
+		pollEvery = 0
+		controlHTTP = nil
+		keychain = keystore.OS{Service: keystore.Service}
+	})
 	return dir
 }
 
@@ -143,5 +153,35 @@ func TestUsage(t *testing.T) {
 	}
 	if _, code, raw := runCLI(t, "enroll", "--server", "http://example.com"); code != 64 || !strings.Contains(raw, "bad_server") {
 		t.Fatalf("%d %s", code, raw)
+	}
+}
+
+func TestKeysMigrate(t *testing.T) {
+	dir := isolate(t)
+	doc, code, _ := runCLI(t, "keys", "migrate")
+	if code != 7 || doc["error"].(map[string]any)["code"] != "keystore_file" {
+		t.Fatalf("file backend: %d %v", code, doc)
+	}
+	t.Setenv("FRIDGE_KEYSTORE", "os")
+	memory := &keystore.Memory{}
+	keychain = memory
+	os.WriteFile(filepath.Join(dir, "machine.txt"), []byte("AGE-SECRET-KEY-MACHINE-SENTINEL\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "node.json"), []byte(`{"server":"https://api","node_id":"node-1","node_token":"fnode_SENTINEL","name":"pc"}`), 0o600)
+	doc, code, raw := runCLI(t, "keys", "migrate")
+	if code != 0 || strings.Contains(raw, "SENTINEL") {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if string(memory.Entries["node-token"]) != "fnode_SENTINEL" || doc["keystore"].(map[string]any)["backend"] != "os" {
+		t.Fatalf("%v %v", memory.Entries, doc)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "machine.txt")); !os.IsNotExist(err) {
+		t.Fatal("machine.txt left behind")
+	}
+	if _, code, _ := runCLI(t, "keys", "migrate"); code != 0 {
+		t.Fatal("second run must succeed")
+	}
+	doc, _, _ = runCLI(t, "doctor")
+	if doc["keystore"].(map[string]any)["backend"] != "os" {
+		t.Fatalf("%v", doc)
 	}
 }
