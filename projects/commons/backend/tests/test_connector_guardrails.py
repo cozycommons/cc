@@ -235,6 +235,7 @@ SQL_LINT_BASELINES = (
     (BACKEND_ROOT / "migrations", 105),
     (BACKEND_ROOT / "cc_mcp" / "migrations", 3),
     (BACKEND_ROOT / "floor_planner" / "migrations", 2),
+    (BACKEND_ROOT / "fridge" / "migrations", 0),
     (BACKEND_ROOT / "trips" / "migrations", 3),
 )
 
