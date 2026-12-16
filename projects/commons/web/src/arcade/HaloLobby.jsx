@@ -32,11 +32,13 @@ const DEFAULT_SKILLS = ['recruit', 'easy', 'normal', 'heroic', 'veteran', 'legen
 
 function shortGamepadName(id) {
   const cleaned = String(id || 'Controller')
-    .replace(/\s*\([^)]*Vendor:[^)]*\)/gi, '')
+    .replace(/\s*\([^)]*(?:Vendor|STANDARD GAMEPAD)[^)]*\)/gi, '')
     .replace(/STANDARD GAMEPAD/gi, '')
     .replace(/XInput/gi, '')
+    .replace(/\s*\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
     .trim();
-  return cleaned.length > 24 ? `${cleaned.slice(0, 23)}…` : (cleaned || 'Gamepad');
+  return cleaned.length > 30 ? `${cleaned.slice(0, 29)}…` : (cleaned || 'Gamepad');
 }
 
 function pulsePad(pad, ms = 90) {
