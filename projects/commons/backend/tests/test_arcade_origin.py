@@ -151,7 +151,7 @@ def test_signed_launch_learns_the_rooms_address_only_while_rooms_are_on(monkeypa
         return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(arcade_rooms=hub)))
     off = launch(None, user, Profiles(), bundle(True), request(None))
     assert "rooms" not in off
-    assert off["player"] == {"name": "Alice B.", "avatar": "1.gif", "rank": 4}
+    assert off["player"] == {"name": "Alice B.", "avatar": "1.gif", "rank": 4, "half_stars": 2}
     on = launch(None, user, Profiles(), bundle(True), request(object()))
     assert on["rooms"] == {**ROOMS_SOCKET, "game": "sprint"}
     assert on["player"] == off["player"]
@@ -168,7 +168,7 @@ def test_rooms_launch_carries_a_join_code_and_the_chosen_avatar(monkeypatch):
     code = "a" * 12 + "." + "b-_" * 8
     launched = launch(LaunchRequest(room=code), SimpleNamespace(id="bob"), Chosen(), bundle(True), on)
     assert launched["rooms"]["room"] == code and "rejoin" not in launched["rooms"]
-    assert launched["player"] == {"avatar": "7.gif", "rank": 1}
+    assert launched["player"] == {"avatar": "7.gif", "rank": 1, "half_stars": 4}
     rejoin = launch(LaunchRequest(room=code, rejoin=True), SimpleNamespace(id="bob"), Chosen(), bundle(True), on)
     assert rejoin["rooms"]["rejoin"] is True
     assert "rejoin" not in launch(LaunchRequest(rejoin=True), SimpleNamespace(id="bob"), Chosen(), bundle(True), on)["rooms"]
