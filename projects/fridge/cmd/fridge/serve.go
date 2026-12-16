@@ -77,7 +77,7 @@ func serve(p config.Paths, logPath string) (any, error) {
 		defer out.Close()
 		e.Log = out
 	}
-	state, err := node.LoadState(p.Node)
+	state, err := node.LoadState(p)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func runService(p config.Paths, action string) (any, error) {
 	}
 	switch action {
 	case "install":
-		if _, err := node.LoadState(p.Node); err != nil {
+		if _, err := node.LoadState(p); err != nil {
 			return nil, err
 		}
 		return service.Install(s, serviceRunner)
@@ -164,7 +164,7 @@ func withoutFlag(args []string, name string) ([]string, bool) {
 func libraryKey(objectID string) string { return "library:" + objectID }
 
 func nodeClient(p config.Paths) (*node.Client, error) {
-	state, err := node.LoadState(p.Node)
+	state, err := node.LoadState(p)
 	if err != nil {
 		return nil, err
 	}

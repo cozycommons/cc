@@ -73,14 +73,14 @@ func (l *serveLog) event(v map[string]any) {
 func Serve(ctx context.Context, e Env, o ServeOptions) error {
 	e.defaults()
 	o.defaults()
-	state, err := LoadState(e.Paths.Node)
+	state, err := LoadState(e.Paths)
 	if err != nil {
 		return err
 	}
 	c := e.Client(state.Server, state.NodeToken)
 	log := &serveLog{w: e.Log}
-	creds, driveErr := drive.LoadCredentials(e.Paths.Drive)
-	owner, idErr := readIdentity(e.Paths.Identity)
+	creds, driveErr := drive.LoadCredentials(e.Paths)
+	owner, idErr := readIdentity(e.Paths)
 	hasDrive := idErr == nil && o.Members != nil
 	kinds := []string{"thaw"}
 	if driveErr == nil && idErr == nil {

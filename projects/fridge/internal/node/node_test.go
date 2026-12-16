@@ -18,6 +18,7 @@ import (
 	"github.com/cozycommons/cc/projects/fridge/internal/config"
 	"github.com/cozycommons/cc/projects/fridge/internal/drive"
 	"github.com/cozycommons/cc/projects/fridge/internal/keys"
+	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
 	"github.com/cozycommons/cc/projects/fridge/internal/remote"
 	"golang.org/x/oauth2"
 )
@@ -33,7 +34,8 @@ func home(t *testing.T) config.Paths {
 	t.Setenv("FRIDGE_HOME", t.TempDir())
 	t.Setenv("FRIDGE_IDENTITY", "")
 	t.Setenv("FRIDGE_RECIPIENTS", "")
-	p, err := config.Resolve()
+	t.Setenv("FRIDGE_KEYSTORE", "")
+	p, err := config.ResolveWith(&keystore.Memory{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func testEnv(p config.Paths, cp *fakeCP) Env {
 			return &Client{Server: server, Token: token, HTTP: cp.srv.Client()}
 		},
 		DriveLogin: func(context.Context) error {
-			return drive.SaveCredentials(p.Drive, sampleCreds())
+			return drive.SaveCredentials(p, sampleCreds())
 		},
 		OpenFreezer: func(context.Context) (Freezer, error) { return stubFreezer{}, nil },
 	}
@@ -79,7 +81,7 @@ func TestEnrollFirstMachine(t *testing.T) {
 	if len(browsed) != 1 || !strings.HasPrefix(browsed[0], cp.srv.URL+"/account") {
 		t.Fatalf("browsed %v", browsed)
 	}
-	st, err := LoadState(p.Node)
+	st, err := LoadState(p)
 	if err != nil || !strings.HasPrefix(st.NodeToken, "fnode_") || st.Server != cp.srv.URL {
 		t.Fatalf("%+v %v", st, err)
 	}
@@ -211,7 +213,7 @@ func TestHandoffBetweenMachines(t *testing.T) {
 	if ka.PublicKey() != kb.PublicKey() {
 		t.Fatal("owner identity differs")
 	}
-	cb, err := drive.LoadCredentials(b.Drive)
+	cb, err := drive.LoadCredentials(b)
 	if err != nil || cb.Token.RefreshToken != "refresh-SENTINEL" || cb.Client.Secret != "csecret" || cb.Root != "coldstore" {
 		t.Fatalf("%+v %v", cb, err)
 	}
@@ -231,7 +233,7 @@ func TestHandoffBetweenMachines(t *testing.T) {
 
 func TestHandoffIdentityConflict(t *testing.T) {
 	p := home(t)
-	machine, _, err := machineKey(p.Machine)
+	machine, _, err := machineKey(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +242,8 @@ func TestHandoffIdentityConflict(t *testing.T) {
 	}
 	other := filepath.Join(t.TempDir(), "other.txt")
 	keys.Init(other)
-	owner, _ := readIdentity(other)
+	otherData, _ := os.ReadFile(other)
+	owner, _ := parseIdentity(otherData)
 	sealed, _ := sealTo(machine.PublicKey(), Payload{DriveToken: sampleCreds().Token, DriveClient: sampleCreds().Client, OwnerIdentity: owner.String()})
 	err = install(Env{Paths: p, Now: time.Now}, machine, Handoff{ID: "h", SealedPayload: base64.StdEncoding.EncodeToString(sealed)}, &EnrollResult{})
 	if !errors.Is(err, ErrIdentityConflict) {

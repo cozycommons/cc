@@ -85,6 +85,19 @@ Tailscale it runs without the listener. `enroll` asks those same-login peers
 first and falls back to the browser link after 10 seconds. `FRIDGE_TAILSCALE`
 overrides the `tailscale` binary.
 
+## Secrets
+
+The machine key, owner identity, Drive client, Drive token and node token live
+in the OS keychain (service `cozy-fridge`) when the default home can write and
+read a probe entry, otherwise in mode-0600 files in `FRIDGE_HOME`.
+`FRIDGE_KEYSTORE=os|file` forces a backend; any other `FRIDGE_HOME` uses
+files. A secret still in a file is read and updated there until
+`fridge keys migrate` copies it into the keychain, reads it back, compares and
+removes it from the file; rerunning is safe. `drive.json` and `node.json` keep
+only the Drive root and node id. A Drive token over Windows' 2560-byte limit
+stays in its file. `fridge doctor` reports the backend and every secret still in
+a file.
+
 `testdata/cold` holds archives written by the Python `cold` tool, and the
 identity that opens them. `testdata/coldfreezer` is a whole freezer written by
 `cold` (plain-era and sealed payloads, a dictionary, a snapshot, a Parquet
