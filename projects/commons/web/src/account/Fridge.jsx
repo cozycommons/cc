@@ -9,10 +9,11 @@ const PROBLEMS = {
   conflict: 'This machine was already approved or denied.',
   not_found: 'This request no longer exists.',
   unauthenticated: 'Sign in again to manage your machines.',
+  forbidden: 'Sign in with Google to manage your machines.',
   rate_limited: 'Too many requests. Wait a minute and try again.',
 };
 
-const problem = (err) => PROBLEMS[err?.code] || 'Something went wrong. Try again.';
+const problem = (err) => PROBLEMS[err?.code] || (err?.code ? `Something went wrong (${err.code}). Try again.` : err?.message || 'Something went wrong. Try again.');
 const seen = (value) => (value ? new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 
 function remembered() {

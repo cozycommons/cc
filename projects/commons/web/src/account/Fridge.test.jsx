@@ -60,6 +60,16 @@ it('explains an expired request and ignores a malformed one', async () => {
   expect(mocked.request.mock.calls.map(([path]) => path)).toEqual(['/fridge/nodes']);
 });
 
+it('shows the sign-in message and names unknown error codes', async () => {
+  mocked.request.mockImplementation(async (path) => {
+    if (path === '/fridge/nodes') throw new Error('Sign in to manage your account.');
+    throw coded('teapot');
+  });
+  render(<Fridge search={`?enrollment=${ENROLLMENT}`} />);
+  expect(await screen.findByText('Sign in to manage your account.', { exact: false })).toBeInTheDocument();
+  expect(await screen.findByText('Something went wrong (teapot). Try again.', { exact: false })).toBeInTheDocument();
+});
+
 it('lists machines and revokes one after confirming', async () => {
   mocked.request.mockImplementation(async (path) => (path === '/fridge/nodes' ? { nodes: [desk] } : null));
   render(<Fridge search="" />);
