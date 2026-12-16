@@ -42,7 +42,7 @@ export default function CozyWabiLanding() {
             </Link>
             <Link className="cc-home-project" to="/tape" aria-label="Open Tape 3D FPS film room and flash lab">
               <span className="cc-home-project__icon" aria-hidden="true">
-                <TapeMark size={44} />
+                <TapeMark size={42} />
               </span>
               <div className="cc-home-project__body">
                 <h2>Tape</h2>
