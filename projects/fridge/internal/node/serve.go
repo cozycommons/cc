@@ -1,0 +1,221 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/cozycommons/cc/projects/fridge/internal/drive"
+)
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+type MemberReader interface {
+	StreamMember(ctx context.Context, objectSHA256, path string, w io.Writer) error
+}
+
+type ServeOptions struct {
+	Members MemberReader
+	Thaws   int
+	Idle    time.Duration
+	Beat    time.Duration
+	Lease   time.Duration
+	Chunk   int64
+	Backoff time.Duration
+	Code    func(error) string
+}
+
+func (o *ServeOptions) defaults() {
+	if o.Thaws <= 0 {
+		o.Thaws = 2
+	}
+	if o.Idle == 0 {
+		o.Idle = 5 * time.Second
+	}
+	if o.Beat == 0 {
+		o.Beat = time.Minute
+	}
+	if o.Lease == 0 {
+		o.Lease = time.Minute
+	}
+	if o.Code == nil {
+		o.Code = func(error) string { return "failed" }
+	}
+}
+
+type ThawParams struct {
+	ItemID string `json:"item_id"`
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	Offset int64  `json:"offset"`
+}
+
+type serveLog struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *serveLog) event(v map[string]any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	fmt.Fprintln(l.w, string(data))
+}
+
+func Serve(ctx context.Context, e Env, o ServeOptions) error {
+	e.defaults()
+	o.defaults()
+	state, err := LoadState(e.Paths.Node)
+	if err != nil {
+		return err
+	}
+	c := e.Client(state.Server, state.NodeToken)
+	log := &serveLog{w: e.Log}
+	creds, driveErr := drive.LoadCredentials(e.Paths.Drive)
+	owner, idErr := readIdentity(e.Paths.Identity)
+	hasDrive := idErr == nil && o.Members != nil
+	kinds := []string{"thaw"}
+	if driveErr == nil && idErr == nil {
+		kinds = append(kinds, "handoff")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	fatal := make(chan error, 1)
+	stop := func(err error) {
+		select {
+		case fatal <- err:
+		default:
+		}
+		cancel()
+	}
+	go func() {
+		for {
+			_, err := c.Heartbeat(ctx, hasDrive, e.Version)
+			if errors.Is(err, ErrUnauthorized) {
+				stop(err)
+				return
+			}
+			if err != nil && ctx.Err() == nil {
+				log.event(map[string]any{"event": "heartbeat", "code": o.Code(err)})
+			}
+			if wait(ctx, o.Beat) != nil {
+				return
+			}
+		}
+	}()
+	log.event(map[string]any{"event": "serve", "node_id": state.NodeID, "has_drive": hasDrive})
+	if !hasDrive {
+		<-ctx.Done()
+		return firstErr(fatal)
+	}
+	slots := make(chan struct{}, o.Thaws)
+	var running sync.WaitGroup
+	defer running.Wait()
+	for ctx.Err() == nil {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			continue
+		}
+		task, err := c.Claim(ctx, kinds...)
+		if err != nil || task == nil {
+			<-slots
+			if errors.Is(err, ErrUnauthorized) {
+				stop(err)
+				break
+			}
+			if err != nil && ctx.Err() == nil {
+				log.event(map[string]any{"event": "claim", "code": o.Code(err)})
+			}
+			wait(ctx, o.Idle)
+			continue
+		}
+		switch task.Kind {
+		case "handoff":
+			_, err := serveHandoff(ctx, c, *task, creds, owner)
+			log.event(map[string]any{"event": "handoff", "task_id": task.ID, "ok": err == nil, "code": eventCode(o, err)})
+			<-slots
+		case "thaw":
+			running.Add(1)
+			go func(t Task) {
+				defer running.Done()
+				defer func() { <-slots }()
+				err := runThaw(ctx, c, t, o)
+				log.event(map[string]any{"event": "thaw", "task_id": t.ID, "ok": err == nil, "code": eventCode(o, err)})
+			}(*task)
+		default:
+			c.Fail(ctx, task.ID, "unsupported")
+			<-slots
+		}
+	}
+	return firstErr(fatal)
+}
+
+func firstErr(fatal chan error) error {
+	select {
+	case err := <-fatal:
+		return err
+	default:
+		return nil
+	}
+}
+
+func eventCode(o ServeOptions, err error) string {
+	if err == nil {
+		return ""
+	}
+	return o.Code(err)
+}
+
+func runThaw(ctx context.Context, c *Client, t Task, o ServeOptions) error {
+	var p ThawParams
+	if json.Unmarshal(t.Params, &p) != nil || !itemID.MatchString(p.ItemID) || p.Path == "" || p.Size < 0 || !sha256Hex.MatchString(t.SHA256) {
+		c.Fail(ctx, t.ID, "bad_task")
+		return ErrBadTask
+	}
+	lctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	lost := make(chan struct{})
+	go func() {
+		for wait(lctx, o.Lease) == nil {
+			if err := c.TaskHeartbeat(lctx, t.ID); errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
+				close(lost)
+				cancel()
+				return
+			}
+		}
+	}()
+	up := Upload{
+		Client:  c,
+		Item:    p.ItemID,
+		Size:    p.Size,
+		Chunk:   o.Chunk,
+		Backoff: o.Backoff,
+		Stream: func(ctx context.Context, w io.Writer) error {
+			return o.Members.StreamMember(ctx, t.SHA256, p.Path, w)
+		},
+	}
+	_, err := up.Run(lctx)
+	cancel()
+	select {
+	case <-lost:
+		return ErrConflict
+	default:
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		c.Fail(ctx, t.ID, o.Code(err))
+		return err
+	}
+	return c.Complete(ctx, t.ID, map[string]int64{"bytes": p.Size})
+}

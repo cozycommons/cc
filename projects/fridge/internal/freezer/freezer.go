@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"golang.org/x/crypto/chacha20poly1305"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/archive"
 	"github.com/cozycommons/cc/projects/fridge/internal/catalog"
@@ -606,60 +605,14 @@ func (f *Freezer) ThawMember(ctx context.Context, ref, member, dest string) (*Th
 	if err != nil {
 		return nil, err
 	}
-	dict, err := f.Dictionary(ctx, o.DictID)
-	if err != nil {
-		return nil, err
-	}
-	obj, err := f.Remote.Open(ctx, o.RemotePath)
-	if err != nil {
-		return nil, err
-	}
-	defer obj.Close()
-	if obj.Size() != o.Packed {
-		return nil, fmt.Errorf("%w: %s", ErrMismatch, o.RemotePath)
-	}
-	counted := &countingReaderAt{r: obj}
-	a, err := archive.Open(counted, obj.Size(), f.Keys)
-	if err != nil {
-		return nil, err
-	}
-	var m *archive.Member
-	for i := range a.Members {
-		if a.Members[i].Path == member {
-			m = &a.Members[i]
-		}
-	}
-	if m == nil {
-		return nil, ErrNoMember
-	}
 	target := dest
 	if st, err := os.Stat(dest); err == nil && st.IsDir() {
-		if target, err = archive.SafeTarget(dest, path.Base(m.Path)); err != nil {
+		if target, err = archive.SafeTarget(dest, path.Base(member)); err != nil {
 			return nil, err
 		}
 	}
 	if _, err := os.Stat(target); err == nil {
 		return nil, fmt.Errorf("%w: %s", archive.ErrExists, target)
-	}
-	var aead interface {
-		Seal(dst, nonce, plaintext, additionalData []byte) []byte
-		Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error)
-	}
-	if a.Sealed {
-		wrapped, err := archive.ReadKeyHeader(counted)
-		if err != nil {
-			return nil, err
-		}
-		if f.Keys == nil {
-			return nil, archive.ErrNeedsKey
-		}
-		dataKey, err := f.Keys.Open(wrapped)
-		if err != nil {
-			return nil, err
-		}
-		if aead, err = chacha20poly1305.New(dataKey); err != nil {
-			return nil, err
-		}
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return nil, err
@@ -669,8 +622,7 @@ func (f *Freezer) ThawMember(ctx context.Context, ref, member, dest string) (*Th
 	if err != nil {
 		return nil, err
 	}
-	src := bufio.NewReaderSize(io.NewSectionReader(counted, int64(m.Offset), int64(m.Packed)), copyBufferSize)
-	err = archive.DecodeMember(src, out, *m, aead, dict)
+	read, err := f.StreamMember(ctx, o, member, out)
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -681,5 +633,50 @@ func (f *Freezer) ThawMember(ctx context.Context, ref, member, dest string) (*Th
 		os.Remove(part)
 		return nil, err
 	}
-	return &ThawResult{ID: o.ID, Dest: target, Member: m.Path, BytesRead: counted.n, SHA256Verified: true}, nil
+	return &ThawResult{ID: o.ID, Dest: target, Member: member, BytesRead: read, SHA256Verified: true}, nil
+}
+
+func (f *Freezer) BySHA256(sha string) (*catalog.Object, error) {
+	o, err := f.Catalog.BySHA256(sha)
+	if err != nil {
+		return nil, err
+	}
+	if o == nil {
+		return nil, ErrUnknownRef
+	}
+	return o, nil
+}
+
+func (f *Freezer) StreamMember(ctx context.Context, o *catalog.Object, member string, w io.Writer) (int64, error) {
+	dict, err := f.Dictionary(ctx, o.DictID)
+	if err != nil {
+		return 0, err
+	}
+	obj, err := f.Remote.Open(ctx, o.RemotePath)
+	if err != nil {
+		return 0, err
+	}
+	defer obj.Close()
+	if obj.Size() != o.Packed {
+		return 0, fmt.Errorf("%w: %s", ErrMismatch, o.RemotePath)
+	}
+	counted := &countingReaderAt{r: obj}
+	a, err := archive.Open(counted, obj.Size(), f.Keys)
+	if err != nil {
+		return 0, err
+	}
+	var m *archive.Member
+	for i := range a.Members {
+		if a.Members[i].Path == member {
+			m = &a.Members[i]
+		}
+	}
+	if m == nil {
+		return 0, ErrNoMember
+	}
+	src := bufio.NewReaderSize(io.NewSectionReader(counted, int64(m.Offset), int64(m.Packed)), copyBufferSize)
+	if err := a.DecodeFrom(src, *m, w, dict); err != nil {
+		return counted.n, err
+	}
+	return counted.n, nil
 }

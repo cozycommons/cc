@@ -60,6 +60,7 @@ type Env struct {
 	Browse         func(string) error
 	DriveLogin     func(ctx context.Context) error
 	OpenFreezer    func(ctx context.Context) (Freezer, error)
+	TailnetApprove func(ctx context.Context, enrollmentID, publicKey string) bool
 	Log            io.Writer
 	PollEvery      time.Duration
 	PollTimeout    time.Duration
@@ -259,9 +260,13 @@ func approve(ctx context.Context, e Env, publicKey string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	fmt.Fprintf(e.Log, "fridge: approve this machine (%s, fingerprint %s) at %s\n", e.Name, enr.Fingerprint, enr.ApproveURL)
-	if err := e.Browse(enr.ApproveURL); err != nil {
-		fmt.Fprintln(e.Log, "fridge: could not open a browser; open the link above")
+	if e.TailnetApprove != nil && e.TailnetApprove(ctx, enr.ID, publicKey) {
+		fmt.Fprintf(e.Log, "fridge: approved by an enrolled machine on your tailnet (%s, fingerprint %s)\n", e.Name, enr.Fingerprint)
+	} else {
+		fmt.Fprintf(e.Log, "fridge: approve this machine (%s, fingerprint %s) at %s\n", e.Name, enr.Fingerprint, enr.ApproveURL)
+		if err := e.Browse(enr.ApproveURL); err != nil {
+			fmt.Fprintln(e.Log, "fridge: could not open a browser; open the link above")
+		}
 	}
 	deadline := e.Now().Add(e.PollTimeout)
 	for {
@@ -407,6 +412,10 @@ func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 	if err != nil || task == nil {
 		return ServeResult{}, err
 	}
+	return serveHandoff(ctx, c, *task, creds, owner)
+}
+
+func serveHandoff(ctx context.Context, c *Client, task Task, creds drive.Credentials, owner *age.X25519Identity) (ServeResult, error) {
 	var params struct {
 		To string `json:"to_node_id"`
 	}
@@ -437,12 +446,11 @@ func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 	if err := w.Close(); err != nil {
 		return ServeResult{}, err
 	}
-	id, err := c.PostHandoff(ctx, params.To, sealed.Bytes())
-	if err != nil {
+	if _, err := c.PostHandoff(ctx, params.To, sealed.Bytes()); err != nil {
 		c.Fail(ctx, task.ID, "post_failed")
 		return ServeResult{}, err
 	}
-	if err := c.Complete(ctx, task.ID, map[string]string{"handoff_id": id}); err != nil {
+	if err := c.Complete(ctx, task.ID, map[string]int{"served": 1}); err != nil {
 		return ServeResult{}, err
 	}
 	return ServeResult{Served: 1, ToNodeID: params.To}, nil
