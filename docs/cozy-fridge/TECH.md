@@ -146,18 +146,22 @@ verified.
 
 | Table | Columns |
 | --- | --- |
-| `fridge_nodes` | id, owner_user_id, name, token_hash, age_public_key, drive_account_id, approved_at, revoked_at, last_seen_at |
+| `fridge_enrollments` | id, name, platform, age_public_key, fingerprint, poll_token_hash, state (`pending`, `approved`, `denied`), owner_user_id and node_id once approved, expires_at, token_issued_at |
+| `fridge_nodes` | id, owner_user_id, name, platform, fingerprint, token_hash, age_public_key, drive_account_id, has_drive, version, approved_at, revoked_at, last_seen_at |
 | `fridge_handoffs` | node_id, sealed_payload, created_at, picked_up_at, expires_at |
 | `fridge_drive_accounts` | id, owner_user_id, label, upload_bytes_24h, cooldown_until |
-| `fridge_objects` | sha256, owner_user_id, kind, class, label, size, packed, wrapped_key, replicas_required, replicas_verified, durable_at, hot_until, pinned |
+| `fridge_objects` | sha256, owner_user_id, kind, class, label, size, packed, wrapped_key, archive_sha256, replicas_required, replicas_verified, durable_at, hot_until, pinned, revision |
+| `fridge_object_replicas` | owner_user_id, sha256, drive_account_id, verified_at |
 | `fridge_grants` | id, object_or_collection, owner_user_id, grantee_user_id, mode (`read` or `copy`), byte_budget, expires_at, created_by_session, revoked_at |
 | `fridge_key_grants` | grant_id, object sha256, grantee key, wrapped_data_key |
 | `fridge_intents` | id, owner_user_id, action (`thaw`, `pin`, `grant`), target, proposed_by (`agent` or `browser`), state, decided_at |
-| `fridge_tasks` | id, kind (`thaw`, `freeze`, `send`, `receive`, `replicate`), object, owner, eligible_node_ids, lease_node, lease_until, attempts, state |
+| `fridge_tasks` | id, kind (`thaw`, `freeze`, `send`, `receive`, `replicate`, `handoff`), sha256, owner, params, eligible_node_ids, lease_node, lease_until, attempts, max_attempts, state (`queued`, `running`, `done`, `failed`), result, code |
 | `fridge_transfers` | grant_id, sha256, chunk_count, chunks_acked, state |
 
-`kind` and `class` are enums. `label` matches `[a-z0-9-]{1,48}` and is set by
-the member, never taken from a file.
+`kind` (`archive`, `table`) and `class` are enums. `label` matches
+`[a-z0-9-]{1,48}` and is set by the member, never taken from a file. The tables
+are their own migration family in `projects/commons/backend/fridge/migrations`;
+the API reaches them only with the service role.
 
 ## Why not the shared compute queue
 
@@ -210,6 +214,34 @@ session. Errors are `{"error": {"code": <enum>}}` with no free text.
 | `GET /fridge/node/objects?since=<cursor>` | node | | catalog mirror page and next cursor |
 | `POST /fridge/node/tasks/claim` | node | `kinds` | one task (`task_id`, `kind`, `sha256`, `lease_until`, `params`) or 204 |
 | `POST /fridge/node/tasks/{id}/heartbeat`, `/complete`, `/fail` | lease holder | `result` or `code` | 409 when the lease is lost |
+
+| `GET /fridge/nodes` | browser | | `nodes` (`node_id`, `name`, `platform`, `fingerprint`, `has_drive`, `approved_at`, `last_seen_at`) |
+| `POST /fridge/nodes/{id}/revoke` | browser | | 204; clears the token, requeues its leases, drops its handoffs |
+
+Error codes and statuses: `invalid_request` 422, `unauthenticated` 401,
+`forbidden` 403, `not_found` 404, `conflict` 409, `lease_lost` 409,
+`replica_mismatch` 409, `expired` 410, `rate_limited` 429. Rules the routes
+enforce:
+
+- `fingerprint` is the first 16 hex digits of sha256 of the `age1...` public key
+  string, in groups of four joined by `-` (`ab12-cd34-ef56-7890`). The CLI
+  prints the same value so the member can compare it with the approval page.
+- An enrollment expires 10 minutes after `POST /fridge/enroll`. Enroll allows 10
+  requests an hour per client address and 500 pending enrollments in all.
+  `approve_url` is `https://cozycommons.dev/account?enrollment=<id>#fridge`.
+- Approving an enrollment makes the approving member its owner. Approving it
+  again as that member answers `approved`; anyone else gets `conflict`.
+- Handoff payloads are at most 16384 base64 characters, at most 8 wait per
+  target node, and expire after 24 hours.
+- An object's first verified replica fixes its archive sha256; a later replica
+  with another hash is `replica_mismatch`. `irreplaceable` needs 2 replicas in
+  distinct Drive accounts, the other classes 1. `durable` turns true once.
+- The catalog mirror answers `objects` and `next` (a revision number to pass as
+  `since`), 200 objects a page.
+- A claim leases a task for 300 seconds and a heartbeat extends it. `fail`
+  requeues it until its fifth attempt, then marks it failed; an expired lease
+  counts as an attempt. `complete` takes `result`, an object of at most 16
+  integer fields. Answers are `state` and `lease_until`.
 
 Approving an enrollment of a member who already has a node with Drive creates
 a `handoff` task eligible for that member's Drive nodes. The sealed handoff

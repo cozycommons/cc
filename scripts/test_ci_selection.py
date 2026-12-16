@@ -406,11 +406,13 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/commons/migrations/0013_commons_example.sql": ["commons"],
             "projects/commons/backend/trips/migrations/0003_trips_example.sql": ["trips"],
             "projects/commons/backend/floor_planner/migrations/0001_floor_planner_documents.sql": ["floor_planner"],
+            "projects/commons/backend/fridge/migrations/0001_fridge_control_plane.sql": ["fridge"],
             "projects/commons/backend/migrations/0008_beli_espn_lineup.sql": sorted(ci.INTEGRATIONS),
             "projects/commons/backend/jobs/dice_rating_rebuild.py": ["dice"],
             "projects/commons/backend/jobs/espn_lineup.py": ["espn"],
             "scripts/trips-dev.py": ["trips"],
             "scripts/check-floor-planner-migration-contract.sh": ["floor_planner"],
+            "scripts/check-fridge-migration-contract.sh": ["fridge"],
             "scripts/start-local-dice-backend.sh": ["dice"],
             "scripts/verify-commons-schema.sh": ["commons"],
         }

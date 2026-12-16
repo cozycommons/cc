@@ -47,6 +47,7 @@ from trips.routes import router as trips_router
 from bikes.routes import router as bikes_router
 from sousvide.routes import router as sousvide_router
 from chefs.routes import router as chefs_router
+from fridge.routes import router as fridge_router
 from coach.assets import shared_asset_store as shared_coach_assets
 from coach.routes import router as coach_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
@@ -171,6 +172,8 @@ app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
 app.include_router(sousvide_router, prefix="/sousvide")
 app.include_router(chefs_router, prefix="/chefs")
+app.state.fridge_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.include_router(fridge_router, prefix="/fridge")
 app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")
 app.include_router(floor_planner_scans_router, prefix="/floor-planner")

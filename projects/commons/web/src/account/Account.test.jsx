@@ -8,6 +8,7 @@ const mocked = vi.hoisted(() => ({ identity: null, request: vi.fn(), shown: vi.f
 vi.mock('../components/commonsIdentity.js', () => ({
   useCommonsIdentity: () => mocked.identity,
   accountRequest: (...args) => mocked.request(...args),
+  commonsRequest: async (path) => (path === '/fridge/nodes' ? { nodes: [] } : null),
   showCommonsProfile: (...args) => mocked.shown(...args),
   signInToCommons: (...args) => mocked.signIn(...args),
   signOutOfCommons: vi.fn(),
