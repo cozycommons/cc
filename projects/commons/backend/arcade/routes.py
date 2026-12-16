@@ -420,19 +420,24 @@ IMMUTABLE_WEB_ENGINE = {
 CACHEABLE_WEB_ENGINE_FILES = frozenset({"halo.wasm", "halo.data"})
 
 def send_file(path: Path, media_type: str | None, accept_encoding: str, cache: dict) -> FileResponse:
-    """A package file, gzipped when a precompressed copy exists and the browser accepts it."""
+    """A package file, served Brotli- or gzip-compressed when a sidecar exists and the browser accepts it."""
     headers = {"X-Content-Type-Options": "nosniff", **cache}
-    compressed = path.with_name(path.name + ".gz")
-    if compressed.is_file():
+    br_path = path.with_name(path.name + ".br")
+    gz_path = path.with_name(path.name + ".gz")
+    if br_path.is_file() or gz_path.is_file():
         headers["Vary"] = "Accept-Encoding"
-        if "gzip" in accept_encoding:
-            return FileResponse(compressed, media_type=media_type or mimetypes.guess_type(path.name)[0],
+        resolved_type = media_type or mimetypes.guess_type(path.name)[0]
+        if br_path.is_file() and "br" in accept_encoding:
+            return FileResponse(br_path, media_type=resolved_type,
+                                headers={**headers, "Content-Encoding": "br"})
+        if gz_path.is_file() and "gzip" in accept_encoding:
+            return FileResponse(gz_path, media_type=resolved_type,
                                 headers={**headers, "Content-Encoding": "gzip"})
     return FileResponse(path, media_type=media_type, headers=headers)
 
 def serve_player(bundle: Package, name: str, accept_encoding: str, cache: dict) -> FileResponse:
     path = (bundle.root / "player" / name).resolve()
-    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix == ".gz":
+    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix in {".gz", ".br"}:
         raise HTTPException(404)
     return send_file(path, None, accept_encoding, cache)
 

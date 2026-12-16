@@ -69,7 +69,7 @@ ALLOWED_BOT_TEAMS = ("even", "against")
 
 MAX_ROOMS = 40
 MAX_MEMBERS_PER_ROOM = 16
-MAX_SERVER_BOTS = 12
+MAX_SERVER_BOTS = 24
 ROOM_IDLE_TTL_SECONDS = 30 * 60
 ROOM_IN_PROGRESS_TTL_SECONDS = 4 * 3600
 MEMBER_STALE_SECONDS = 45
@@ -126,6 +126,7 @@ class DedicatedServerClient:
         self._session: httpx.Client | None = None
         self._csrf: str = ""
         self._status_cache: tuple[float, dict[str, Any]] | None = None
+        self._last_prewarm_at: float = 0.0
 
     @property
     def configured(self) -> bool:
@@ -158,6 +159,33 @@ class DedicatedServerClient:
         with httpx.Client(timeout=15.0, trust_env=False) as wake_client:
             resp = wake_client.post(self.wake_url, headers={"X-Wake-Token": self.password})
             resp.raise_for_status()
+
+    def prewarm_async(self, *, debounce_s: float = 20.0) -> bool:
+        """Fire-and-forget wake when a player opens a Halo lobby so Start Match feels instant."""
+        if not self.configured or not self.wake_url:
+            return False
+        now = time.monotonic()
+        with self._lock:
+            if self._status_cache is not None:
+                cached_at, cached_payload = self._status_cache
+                if now - cached_at < self.status_cache_ttl and cached_payload.get("online"):
+                    return False
+            if now - self._last_prewarm_at < debounce_s:
+                return False
+            self._last_prewarm_at = now
+
+        def _bg() -> None:
+            try:
+                st = self.status()
+                if not st.get("online"):
+                    self._wake_container()
+                    with self._lock:
+                        self._status_cache = None
+            except Exception:
+                pass
+
+        threading.Thread(target=_bg, name="halo-prewarm", daemon=True).start()
+        return True
 
     def _ensure_awake(self, max_wait_s: float = 18.0) -> None:
         """If the dedicated server is scaled to zero, wake it and wait until its invite is ready."""
@@ -241,20 +269,33 @@ class DedicatedServerClient:
             self._status_cache = (time.monotonic(), payload)
             return dict(payload)
 
-    def start_match(self, *, map_name: str, gametype: str, bots_count: int, bots_skill: str, bots_teams: str) -> dict[str, Any]:
+    def start_match(
+        self,
+        *,
+        map_name: str,
+        gametype: str,
+        bots_count: int,
+        bots_skill: str,
+        bots_teams: str,
+        max_players: int = 16,
+    ) -> dict[str, Any]:
         if not self.configured:
             raise HTTPException(503, "Halo dedicated server is not configured on this environment yet.")
         entry = f"{map_name}:{GAMETYPE_SERVER_ENTRY[gametype]}"
-        effective_bots = bots_count if gametype in {"slayer", "team_slayer"} else 0
+        effective_bots = max(0, min(MAX_SERVER_BOTS, int(bots_count)))
+        target_max_players = max(16, min(32, int(max_players)))
         try:
             self._ensure_awake()
             with self._lock:
-                for cmd in (
+                cmds = [
                     f"sv_set bots.count {effective_bots}",
                     f"sv_set bots.skill {bots_skill}",
                     f"sv_set bots.teams {bots_teams}",
-                    f"sv_map {entry}",
-                ):
+                ]
+                if target_max_players > 16:
+                    cmds.append(f"sv_set server.max_players {target_max_players}")
+                cmds.append(f"sv_map {entry}")
+                for cmd in cmds:
                     r = self._request_with_reauth_locked("POST", "/api/command", json={"line": cmd})
                     # Older stock servers ignore unknown bots.* settings cleanly; sv_map must succeed.
                     if cmd.startswith("sv_map") and r.status_code >= 400:
@@ -522,17 +563,21 @@ class HaloRoomHub:
                         409,
                         f"Dedicated server is currently running room {other.code} ({other_map}). Join that room or wait for it to finish.",
                     )
-            max_players = int((server_status or {}).get("max_players") or 16)
             reserved_humans = max(MIN_HUMAN_SLOTS_RESERVED, len(room.members) + 2)
-            max_bots_for_room = max(0, min(MAX_SERVER_BOTS, max_players - reserved_humans))
+            base_cap = int((server_status or {}).get("max_players") or 16)
+            desired_cap = max(base_cap, min(32, room.bots_count + reserved_humans)) if room.bots_count > 12 else base_cap
+            max_bots_for_room = max(0, min(MAX_SERVER_BOTS, desired_cap - reserved_humans))
             effective_bots = min(room.bots_count, max_bots_for_room)
-            return {
+            cfg = {
                 "map_name": room.map_name,
                 "gametype": room.gametype,
                 "bots_count": effective_bots,
                 "bots_skill": room.bots_skill,
                 "bots_teams": room.bots_teams,
             }
+            if desired_cap > 16:
+                cfg["max_players"] = desired_cap
+            return cfg
 
     def mark_started(self, code: str, *, user_id: str, invite: str, bump_seq: bool = True) -> dict[str, Any]:
         now = time.time()
@@ -689,10 +734,12 @@ def create_halo_room(
     user=Depends(current_user),
     state: Store = Depends(_store),
     hub: HaloRoomHub = Depends(halo_hub),
+    server: DedicatedServerClient = Depends(halo_server_client),
 ):
     req = payload or CreateHaloRoomRequest()
     _validate_map_and_mode(req.map, req.gametype)
     display_name = state.display_name(str(user.id)) or "Spartan"
+    server.prewarm_async()
     return hub.create_room(
         user_id=str(user.id),
         name=display_name,
@@ -717,6 +764,8 @@ async def get_halo_room(
         raise HTTPException(404, "Halo room not found.")
     display_name = await run_in_threadpool(state.display_name, str(user.id))
     srv = await run_in_threadpool(server.status)
+    if not srv.get("online"):
+        server.prewarm_async()
     hub.sync_server_liveness(srv)
     room, invite = hub.join_or_heartbeat(code, user_id=str(user.id), name=display_name or "Spartan")
     srv_invite = srv.get("invite")
