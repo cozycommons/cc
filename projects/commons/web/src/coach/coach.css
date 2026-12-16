@@ -1724,3 +1724,10 @@
   .coach-mech-row { grid-template-columns: 1fr 70px; }
   .coach-mech-strip { grid-column: 1 / -1; grid-row: 2; }
 }
+
+.coach-usage { margin: 18px 0 6px; font-size: 12px; color: var(--coach-muted); }
+.coach-usage > summary { cursor: pointer; }
+.coach-usage-actions { display: flex; gap: 8px; margin: 6px 0; }
+.coach-usage-table { border-collapse: collapse; width: 100%; color: var(--coach-ink); }
+.coach-usage-table th, .coach-usage-table td { text-align: left; padding: 3px 6px; border-top: 1px solid var(--coach-line); }
+.coach-usage-table td:first-child { font-variant-numeric: tabular-nums; width: 48px; }

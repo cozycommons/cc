@@ -60,6 +60,8 @@ import CoachCueOverlay from './CoachCueOverlay.jsx';
 import TapeMark from './TapeMark.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
 import MechanicsCard from './MechanicsCard.jsx';
+import UsagePanel from './UsagePanel.jsx';
+import { installUsageCapture, recordUsage, usageWhere } from './usage.js';
 import { TapeFilmRoom, TapeSourceLinks } from './TapeFilmRoom.jsx';
 import './coach.css';
 
@@ -196,6 +198,10 @@ function CoachWorkspace({ token, userId }) {
   const isSignedIn = Boolean(token);
   const navigate = useNavigate();
   const location = useLocation();
+  useEffect(() => installUsageCapture(document), []);
+  useEffect(() => {
+    recordUsage('view', usageWhere(location.search), usageWhere(location.search));
+  }, [location.search]);
   const [searchParams, setSearchParams] = useSearchParams();
   const gameId = (searchParams.get('game') || 'valorant').toLowerCase();
   const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
@@ -2764,6 +2770,7 @@ function CoachWorkspace({ token, userId }) {
           </section>
         )}
 
+        {isOwnerView && <UsagePanel />}
         <TapeSourceLinks />
       </main>
     </div>
