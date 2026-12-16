@@ -896,7 +896,7 @@ export function runViewer(game, opening = null, options = {}) {
       elDrawerToggle.hidden = !anyTab || studying || embed || reference || guided;
       elDrawerToggle.setAttribute("aria-expanded", String(show));
       elDrawerToggle.classList.toggle("is-active", show);
-      elDrawerToggle.textContent = show ? "Hide panel" : (isMapOnly ? "Sandbox" : "Panel");
+      elDrawerToggle.textContent = show ? "Hide panel" : (isMapOnly && canFlash ? "Choose throw" : "Panel");
     }
     const tabs = [
       ["events", elDrawerTabEvents, elDrawerPaneEvents],
