@@ -199,6 +199,12 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["compute"])
 
+    def test_fridge_changes_select_only_the_fridge_suite(self):
+        for path in ["projects/fridge/internal/archive/archive.go", "projects/fridge/go.mod", "projects/fridge/testdata/cold/sealed.cold"]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["fridge"])
+
     def test_bikes_offline_and_api_suites(self):
         for path in ["projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py", "projects/commons/backend/bikes/tests/test_ingest.py", "projects/commons/backend/requirements-bikes.txt"]:
             with self.subTest(path=path):

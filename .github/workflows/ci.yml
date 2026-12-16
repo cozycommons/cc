@@ -33,6 +33,7 @@ jobs:
       app-edge: ${{ steps.select.outputs.app-edge }}
       clients: ${{ steps.select.outputs.clients }}
       chat: ${{ steps.select.outputs.chat }}
+      fridge: ${{ steps.select.outputs.fridge }}
       crowdset: ${{ steps.select.outputs.crowdset }}
       crowdset-container: ${{ steps.select.outputs.crowdset-container }}
       frontend_files: ${{ steps.select.outputs.frontend_files }}
@@ -203,6 +204,26 @@ jobs:
           done
           docker logs "$container"
           exit 1
+
+  fridge:
+    needs: changes
+    if: needs.changes.outputs.fridge == 'true'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: projects/fridge/go.mod
+          cache-dependency-path: projects/fridge/go.sum
+      - name: Format, vet and test
+        working-directory: projects/fridge
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -count=1 ./...
 
   compute:
     needs: changes
@@ -783,7 +804,7 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
 
   backend:
-    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, courtside-backend, courtside-frontend, chat, clients, supply-chain, lint]
+    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, courtside-backend, courtside-frontend, chat, clients, fridge, supply-chain, lint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
