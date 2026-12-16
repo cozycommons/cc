@@ -110,7 +110,7 @@ Windows-path syntax to repository scripts or documented developer commands.
 ## GitHub batching and CI cost
 
 - Distinguish branch backups from PR updates. This repository's CI runs on
-  `pull_request` events, merge queues, and pushes to `main`. Pushing a feature
+  `pull_request` events and merge queues (plus manual `workflow_dispatch`). Pushing a feature
   branch without an open PR does not trigger this workflow; frequent branch
   backups are fine when useful. Draft PRs still trigger CI.
 - Open a PR when a coherent delivery is ready for review and proportional local
