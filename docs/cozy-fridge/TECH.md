@@ -367,6 +367,12 @@ Tailscale, or when nobody approves within 10 seconds, it falls back to the
 browser link. `fridge add <ssh-host>` runs `fridge enroll --name <ssh-host>`
 on that host over SSH, installing the release binary first when missing.
 
+The tailnet route answers `{"state": "approved"}` or `{"error": {"code"}}`
+(403 `forbidden` for every refused caller, the control plane's 403 included).
+A thaw task completes with `result` `{"bytes": <size>}` and a handoff task with
+`{"served": 1}`. An empty member is uploaded as one empty `PUT` with
+`Content-Range: bytes */0`.
+
 Fridge treats a Tailscale login as the ownership witness only together with
 an already enrolled node of the same Commons owner. Reachability alone never
 approves anything.
@@ -376,7 +382,12 @@ approves anything.
 - `fridge publish <object> [--label] [--kind media|site|game] [--entry PATH]`
   publishes an existing object's members from the local catalog.
 - `fridge freeze ... --publish` does both.
-- `fridge unpublish <object>`.
+- `fridge unpublish <object>` uses the `library_id` recorded locally when this
+  machine published it; `fridge unpublish <library_id>` works from any node.
+- `object_sha256` is the catalog record's `content_sha256` (the digest of
+  member paths, sizes and sha256s), the same identity `POST /fridge/node/objects`
+  uses as `sha256`. A `thaw` task's `sha256` may be either it or the archive
+  sha256; the node resolves both.
 
 ## Invariants
 
