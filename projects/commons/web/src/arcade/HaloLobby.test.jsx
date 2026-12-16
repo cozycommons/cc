@@ -5,16 +5,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
+const mockSupabase = {
+  auth: {
+    getSession: mockGetSession,
+    onAuthStateChange: mockOnAuthStateChange,
+  },
+};
 
 vi.mock('../contexts/SupabaseContext', () => ({
-  useSupabase: () => ({
-    supabase: {
-      auth: {
-        getSession: mockGetSession,
-        onAuthStateChange: mockOnAuthStateChange,
-      },
-    },
-  }),
+  useSupabase: () => ({ supabase: mockSupabase }),
 }));
 
 vi.mock('../api', () => ({
