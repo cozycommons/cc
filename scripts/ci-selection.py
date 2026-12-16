@@ -15,7 +15,7 @@ BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "coach", "
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
-JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients")
+JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 SHARED_BACKEND_INPUTS = {
@@ -78,6 +78,7 @@ def select(paths, test_files):
     courtside_backend = courtside_frontend = False
     clients = trips = mcp_providers = False
     chat = False
+    fridge = False
 
     for path in paths:
         app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
@@ -115,6 +116,8 @@ def select(paths, test_files):
                 courtside_frontend = True
             else:
                 courtside_backend = True
+        elif path.startswith("projects/fridge/"):
+            fridge = True
         elif path.startswith("projects/commons/backend/compute/") or path in {"projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"}:
             compute = True
             if not path.startswith("projects/commons/backend/compute/tests/"):
@@ -216,13 +219,13 @@ def select(paths, test_files):
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
-                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
+                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = True
                 cozy_app_dirs.update(cozy_apps)
         elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
-            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
+            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = True
             cozy_app_dirs.update(cozy_apps)
 
     frontend_tests = sorted(
@@ -263,6 +266,7 @@ def select(paths, test_files):
         "courtside-frontend": courtside_frontend,
         "clients": clients,
         "chat": chat,
+        "fridge": fridge,
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,
