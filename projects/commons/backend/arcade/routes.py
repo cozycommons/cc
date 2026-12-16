@@ -3,6 +3,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import tarfile
 import time
 from functools import lru_cache
@@ -30,6 +31,13 @@ from .shares import (
     WebShareStore,
     shared_web_shares,
 )
+from .web_profiles import (
+    MAX_RAW_JSON_BYTES,
+    WebProfileStore,
+    issue_profile_token,
+    shared_web_profiles,
+    verify_profile_token,
+)
 from . import controls, github_releases, guest, practice, wire
 from .coop import router as coop_router
 from .recipes import router as recipes_router
@@ -52,6 +60,12 @@ def web_share_store(request: Request) -> WebShareStore:
     if existing is not None:
         return existing
     return shared_web_shares(getattr(request.app.state, "mcp_supabase", None))
+
+def web_profile_store(request: Request) -> WebProfileStore:
+    existing = getattr(request.app.state, "arcade_web_profiles", None)
+    if existing is not None:
+        return existing
+    return shared_web_profiles(getattr(request.app.state, "mcp_supabase", None))
 
 def package(request: Request) -> Package:
     # A local package is still supported for offline development.
@@ -765,6 +779,112 @@ def revoke_web_share(
 
 
 _SAFE_SHARE_CHARS = {c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"}
+_EPHEMERAL_MAP_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_HALO_CORE_MAPS = frozenset({"ui.map", "loading.tga"})
+_HALO_MP_MAPS = frozenset({
+    "beavercreek.map", "bloodgulch.map", "boardingaction.map", "carousel.map",
+    "chillout.map", "damnation.map", "hangemhigh.map", "longest.map",
+    "prisoner.map", "putput.map", "ratrace.map", "sidewinder.map", "wizard.map",
+})
+_HALO_CAMPAIGN_MAPS = frozenset({
+    "a10.map", "a30.map", "a50.map", "b30.map", "b40.map",
+    "c10.map", "c20.map", "c40.map", "d20.map", "d40.map",
+})
+
+
+def _ephemeral_maps_dir(game_id: str) -> Path | None:
+    """Resolve the unbacked-up ephemeral VPS maps folder for a validated game_id, if staged."""
+    if not controls.GAME_ID.match(game_id):
+        return None
+    base = Path(os.environ.get("ARCADE_EPHEMERAL_DATA_DIR", "/tmp/cozy-arcade-ephemeral")).resolve()
+    maps_dir = (base / game_id / "maps").resolve()
+    if not maps_dir.is_relative_to(base) or not maps_dir.is_dir():
+        return None
+    return maps_dir
+
+
+def _ephemeral_map_files(game_id: str) -> dict[str, Path]:
+    """Enumerate safe, non-symlink .map / loading.tga files in the ephemeral VPS directory."""
+    maps_dir = _ephemeral_maps_dir(game_id)
+    if maps_dir is None:
+        return {}
+    found: dict[str, Path] = {}
+    for entry in sorted(maps_dir.iterdir(), key=lambda p: p.name.lower()):
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        name = entry.name
+        if not _EPHEMERAL_MAP_RE.fullmatch(name):
+            continue
+        lower = name.lower()
+        if not (lower.endswith(".map") or lower == "loading.tga"):
+            continue
+        found[name] = entry
+    return found
+
+
+def _classify_map(name: str) -> str:
+    lower = name.lower()
+    if lower in _HALO_CORE_MAPS:
+        return "core"
+    if lower in _HALO_MP_MAPS:
+        return "multiplayer"
+    if lower in _HALO_CAMPAIGN_MAPS:
+        return "campaign"
+    return "custom"
+
+
+@router.get("/web-profiles/{game_id}")
+def get_web_profile(
+    game_id: str,
+    user=Depends(current_user),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    if not controls.GAME_ID.match(game_id):
+        raise HTTPException(400, "Invalid game")
+    saved = profiles.get(str(user.id), game_id)
+    if saved is None:
+        return JSONResponse({"synced": False, "game": game_id, "files": {}, "slots": []}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"synced": True, **saved}, headers={"Cache-Control": "no-store"})
+
+
+@router.put("/web-profiles/{game_id}")
+async def put_web_profile(
+    game_id: str,
+    request: Request,
+    user=Depends(current_user),
+    state: Store = Depends(store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    if not controls.GAME_ID.match(game_id):
+        raise HTTPException(400, "Invalid game")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_RAW_JSON_BYTES:
+            raise HTTPException(413, "Profile save state exceeds size limit")
+    try:
+        payload = json.loads(bytes(body).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "Invalid JSON payload") from None
+    display_name = await run_in_threadpool(state.display_name, str(user.id))
+    try:
+        saved = await run_in_threadpool(profiles.put, str(user.id), game_id, payload, display_name=display_name)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/web-profiles/{game_id}/token")
+def create_web_profile_token(
+    game_id: str,
+    user=Depends(current_user),
+    state: Store = Depends(store),
+):
+    if not controls.GAME_ID.match(game_id):
+        raise HTTPException(400, "Invalid game")
+    display_name = state.display_name(str(user.id))
+    issued = issue_profile_token(str(user.id), game_id, display_name=display_name)
+    return JSONResponse(issued, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/s/{code}")
@@ -778,6 +898,120 @@ def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_stor
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )
+
+
+@router.get("/s/{code}/data/maps.json")
+def web_share_maps_manifest(code: str, shares: WebShareStore = Depends(web_share_store)):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    files_map = _ephemeral_map_files(share["game"])
+    items = []
+    mp_files: list[str] = []
+    mp_bytes = 0
+    camp_files: list[str] = []
+    camp_bytes = 0
+    for name, path in files_map.items():
+        size = path.stat().st_size
+        category = _classify_map(name)
+        items.append({"name": name, "size": size, "category": category, "url": f"data/maps/{name}"})
+        if category in {"core", "multiplayer"}:
+            mp_files.append(name)
+            mp_bytes += size
+        elif category == "campaign":
+            camp_files.append(name)
+            camp_bytes += size
+    return JSONResponse(
+        {
+            "available": bool(items),
+            "ephemeral": True,
+            "game": share["game"],
+            "files": items,
+            "packs": {
+                "multiplayer": {"available": any(i["category"] == "multiplayer" for i in items), "files": mp_files, "bytes": mp_bytes},
+                "campaign": {"available": bool(camp_files), "files": camp_files, "bytes": camp_bytes},
+            },
+        },
+        headers=dict(WEB_BUNDLE_HEADERS),
+    )
+
+
+@router.get("/s/{code}/data/maps/{filename}")
+def web_share_map_file(code: str, filename: str, shares: WebShareStore = Depends(web_share_store)):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    if not _EPHEMERAL_MAP_RE.fullmatch(filename):
+        raise HTTPException(404)
+    path = _ephemeral_map_files(share["game"]).get(filename)
+    if path is None:
+        raise HTTPException(404)
+    return FileResponse(path, media_type="application/octet-stream", headers={**WEB_BUNDLE_HEADERS, "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/s/{code}/profile")
+def web_share_get_profile(
+    code: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=share["game"])
+    if claims is None:
+        raise HTTPException(401, "Missing or expired profile sync token")
+    saved = profiles.get(claims["user_id"], share["game"])
+    if saved is None:
+        return JSONResponse(
+            {
+                "synced": False,
+                "game": share["game"],
+                "user_id": claims["user_id"],
+                "display_name": claims.get("display_name"),
+                "preset": "smooth",
+                "config_toml": None,
+                "files": {},
+                "slots": [],
+            },
+            headers=dict(WEB_BUNDLE_HEADERS),
+        )
+    return JSONResponse(
+        {"synced": True, **saved, "display_name": claims.get("display_name") or saved.get("display_name")},
+        headers=dict(WEB_BUNDLE_HEADERS),
+    )
+
+
+@router.put("/s/{code}/profile")
+async def web_share_put_profile(
+    code: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=share["game"])
+    if claims is None:
+        raise HTTPException(401, "Missing or expired profile sync token")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_RAW_JSON_BYTES:
+            raise HTTPException(413, "Profile save state exceeds size limit")
+    try:
+        payload = json.loads(bytes(body).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "Invalid JSON payload") from None
+    try:
+        saved = await run_in_threadpool(
+            profiles.put, claims["user_id"], share["game"], payload, display_name=claims.get("display_name"),
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
 
 
 @router.get("/s/{code}/{asset_path:path}")

@@ -36,6 +36,7 @@ from commons_account.routes import router as account_router
 from arcade.routes import router as arcade_router
 from arcade.package_store import shared_store
 from arcade.shares import shared_web_shares
+from arcade.web_profiles import shared_web_profiles
 from arcade.origin import PlayerOriginGuard, player_origin
 from arcade.rooms import RoomHub, rooms_enabled
 from arcade.coop import CoopHub
@@ -201,6 +202,7 @@ app.state.coach_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 app.state.coach_assets = shared_coach_assets(app.state.coach_supabase)
 app.state.arcade_packages = shared_store(app.state.mcp_supabase)
 app.state.arcade_web_shares = shared_web_shares(app.state.mcp_supabase)
+app.state.arcade_web_profiles = shared_web_profiles(app.state.mcp_supabase)
 # Live rooms are on by default on this single API process; set ARCADE_ROOMS=off to disable.
 app.state.arcade_rooms = RoomHub() if rooms_enabled() else None
 app.state.arcade_coop = CoopHub()

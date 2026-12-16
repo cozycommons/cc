@@ -319,3 +319,117 @@ def test_mcp_web_share_tools_enforce_admin_and_manage_links(monkeypatch):
     # Rejects non-web_bundle games.
     with pytest.raises(ToolError, match="web_bundle"):
         agent_tools.create_web_share(client, admin, "boxhead-2play")
+
+
+def test_ephemeral_vps_maps_manifest_and_streaming(monkeypatch, tmp_path):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    ephemeral_root = tmp_path / "ephemeral"
+    maps_dir = ephemeral_root / "halo-ce" / "maps"
+    maps_dir.mkdir(parents=True)
+    (maps_dir / "ui.map").write_bytes(b"headUI" + b"\x00" * 64)
+    (maps_dir / "bloodgulch.map").write_bytes(b"headBG" + b"\x01" * 128)
+    (maps_dir / "sidewinder.map").write_bytes(b"headSW" + b"\x02" * 96)
+    (maps_dir / "secret.txt").write_bytes(b"ignored")
+    monkeypatch.setenv("ARCADE_EPHEMERAL_DATA_DIR", str(ephemeral_root))
+
+    api = TestClient(env.app, base_url=API)
+    player = TestClient(env.app, base_url=PLAYER)
+    code = api.post("/arcade/web-shares", json={"game": "halo-ce"}).json()["code"]
+
+    manifest_resp = player.get(f"/arcade/s/{code}/data/maps.json")
+    assert manifest_resp.status_code == 200
+    assert manifest_resp.headers["cross-origin-opener-policy"] == "same-origin"
+    assert manifest_resp.headers["cross-origin-embedder-policy"] == "require-corp"
+    manifest = manifest_resp.json()
+    assert manifest["available"] is True
+    assert manifest["ephemeral"] is True
+    names = [f["name"] for f in manifest["files"]]
+    assert names == ["bloodgulch.map", "sidewinder.map", "ui.map"]
+    assert "secret.txt" not in names
+    assert manifest["packs"]["multiplayer"]["available"] is True
+    assert manifest["packs"]["campaign"]["available"] is False
+    assert set(manifest["packs"]["multiplayer"]["files"]) == {"ui.map", "bloodgulch.map", "sidewinder.map"}
+
+    bg = player.get(f"/arcade/s/{code}/data/maps/bloodgulch.map")
+    assert bg.status_code == 200
+    assert bg.content == b"headBG" + b"\x01" * 128
+    assert bg.headers["cross-origin-resource-policy"] == "same-origin"
+
+    # Non-map files, traversal, and invalid share codes are rejected with 404.
+    assert player.get(f"/arcade/s/{code}/data/maps/secret.txt").status_code == 404
+    assert player.get(f"/arcade/s/{code}/data/maps/..%2fsecret.txt").status_code == 404
+    assert player.get("/arcade/s/badcode123456789/data/maps.json").status_code == 404
+
+
+def test_per_account_web_profile_token_and_save_state_sync(monkeypatch):
+    import base64
+    from arcade.web_profiles import WebProfileStore, issue_profile_token
+
+    env = _make_app(monkeypatch, origin=PLAYER)
+    profiles = WebProfileStore(env.client)
+    env.app.state.arcade_web_profiles = profiles
+
+    api = TestClient(env.app, base_url=API)
+    player = TestClient(env.app, base_url=PLAYER)
+    code = api.post("/arcade/web-shares", json={"game": "halo-ce"}).json()["code"]
+
+    # Unauthenticated profile access on player host fails with 401.
+    assert player.get(f"/arcade/s/{code}/profile").status_code == 401
+
+    # Alice mints a scoped profile token (using her Commons account).
+    alice_token = issue_profile_token("alice-user", "halo-ce", display_name="Alice")["token"]
+    bob_token = issue_profile_token("bob-user", "halo-ce", display_name="Bob")["token"]
+    wrong_game = issue_profile_token("alice-user", "other-game", display_name="Alice")["token"]
+
+    assert player.get(f"/arcade/s/{code}/profile", headers={"x-profile-token": wrong_game}).status_code == 401
+
+    initial = player.get(f"/arcade/s/{code}/profile", headers={"x-profile-token": alice_token})
+    assert initial.status_code == 200
+    assert initial.json()["synced"] is False
+    assert initial.json()["display_name"] == "Alice"
+
+    save_b64 = base64.b64encode(b"HALO-SAVE-CHECKPOINT-1").decode("ascii")
+    put_resp = player.put(
+        f"/arcade/s/{code}/profile",
+        headers={"x-profile-token": alice_token},
+        json={
+            "preset": "smooth",
+            "config_toml": "[display]\nvsync = true\nanti_aliasing = \"fxaa\"\n",
+            "files": {"save/u/profile/savegame.bin": save_b64},
+            "slots": [
+                {
+                    "id": "slot-1",
+                    "name": "Pillar of Autumn",
+                    "files": {"save/u/profile/savegame.bin": save_b64},
+                    "config_toml": "[display]\nvsync = true\n",
+                }
+            ],
+        },
+    )
+    assert put_resp.status_code == 200
+    assert put_resp.json()["file_count"] == 1
+    assert put_resp.json()["slot_count"] == 1
+
+    # Alice reads her saved state back; Bob sees his own empty profile (strict per-account isolation).
+    alice_back = player.get(f"/arcade/s/{code}/profile", headers={"x-profile-token": alice_token}).json()
+    assert alice_back["synced"] is True
+    assert alice_back["files"]["save/u/profile/savegame.bin"] == save_b64
+    assert alice_back["slots"][0]["name"] == "Pillar of Autumn"
+
+    bob_state = player.get(f"/arcade/s/{code}/profile", headers={"x-profile-token": bob_token}).json()
+    assert bob_state["synced"] is False
+    assert bob_state["files"] == {}
+
+    # Rejects cache*.map files and traversal paths inside save payloads.
+    bad_cache = player.put(
+        f"/arcade/s/{code}/profile",
+        headers={"x-profile-token": alice_token},
+        json={"files": {"save/z/cache000.map": save_b64}},
+    )
+    assert bad_cache.status_code == 400
+    bad_path = player.put(
+        f"/arcade/s/{code}/profile",
+        headers={"x-profile-token": alice_token},
+        json={"files": {"../escape.bin": save_b64}},
+    )
+    assert bad_path.status_code == 400
