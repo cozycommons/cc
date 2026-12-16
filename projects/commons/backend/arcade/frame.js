@@ -299,7 +299,8 @@ function playerVars(player) {
   if (!player || typeof player !== 'object') return {};
   return {...(text(player.name) ? {playerName: player.name} : {}),
     ...(text(player.avatar) ? {playerAvatar: player.avatar} : {}),
-    ...(Number.isSafeInteger(player.rank) && player.rank > 0 ? {playerRank: String(player.rank)} : {})};
+    ...(Number.isSafeInteger(player.rank) && player.rank > 0 ? {playerRank: String(player.rank)} : {}),
+    ...(Number.isSafeInteger(player.half_stars) && player.half_stars >= 0 ? {playerHalfStars: String(player.half_stars)} : {})};
 }
 
 const SHELL_TABS = {rstris: 'hub', '': 'hub', sprint: 'sprint', marathon: 'marathon', battle: 'battle',

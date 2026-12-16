@@ -244,15 +244,15 @@ SHELL_HUB = "rstris"
 ROOMS_SOCKET = {"host": "arcade-rooms.invalid", "port": 443}
 
 
-def battle_rank(state, user_id: str) -> int:
-    standing = state.standing(user_id, "battle")
-    if standing and standing.get("rank") is not None:
-        return standing["rank"]
-    return wire.FIRST_BATTLE["rank"]
+def battle_standing(state, user_id: str) -> dict:
+    standing = state.standing(user_id, "battle") or {}
+    if standing.get("rank") is None or standing.get("half_stars") is None:
+        return dict(wire.FIRST_BATTLE)
+    return {"rank": standing["rank"], "half_stars": standing["half_stars"]}
 
 
 def with_player(payload: dict, state, user_id: str, profile: dict) -> dict:
-    player = {"avatar": profile.get("avatar") or wire.DEFAULT_AVATAR, "rank": battle_rank(state, user_id)}
+    player = {"avatar": profile.get("avatar") or wire.DEFAULT_AVATAR, **battle_standing(state, user_id)}
     if name := state.display_name(user_id):
         player["name"] = name
     return {**payload, "player": player}
