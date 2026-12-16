@@ -15,6 +15,11 @@ class FakeDedicatedServer:
     def __init__(self):
         self.configured = True
         self.calls = []
+        self.prewarms = 0
+
+    def prewarm_async(self):
+        self.prewarms += 1
+        return True
 
     def status(self):
         return {
@@ -285,3 +290,42 @@ def test_bot_slots_scale_down_for_large_human_squads():
     # 8 humans + 2 reserved split-screen/late slots = 10 reserved -> max 6 bots on 16-player server.
     cfg = hub.get_for_start(code, user_id=host, server_status={"online": True, "max_players": 16})
     assert cfg["bots_count"] == 6
+
+
+def test_big_team_bots_expand_max_players_and_prewarm_runs_on_lobby_create(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    hub = HaloRoomHub()
+    srv = FakeDedicatedServer()
+    env.app.state.arcade_halo_rooms = hub
+    env.app.state.arcade_halo_server = srv
+    alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "Chief")
+    env.app.dependency_overrides[current_user] = lambda: alice
+    api = TestClient(env.app, base_url=API)
+
+    created = api.post("/arcade/halo/rooms", json={"map": "bloodgulch", "gametype": "ctf", "bots_count": 20, "bots_skill": "heroic"})
+    assert created.status_code == 200
+    assert srv.prewarms >= 1
+    code = created.json()["code"]
+    cfg = hub.get_for_start(code, user_id=alice.id, server_status={"online": True, "max_players": 16})
+    assert cfg["bots_count"] == 20
+    assert cfg["max_players"] == 24
+
+
+def test_send_file_prefers_brotli_sidecar_when_accepted(tmp_path):
+    from arcade.routes import send_file
+
+    raw = tmp_path / "halo.wasm"
+    raw.write_bytes(b"raw-wasm")
+    (tmp_path / "halo.wasm.gz").write_bytes(b"gz-wasm")
+    (tmp_path / "halo.wasm.br").write_bytes(b"br-wasm")
+
+    br_resp = send_file(raw, "application/wasm", "gzip, deflate, br", {"Cache-Control": "immutable"})
+    assert br_resp.headers.get("content-encoding") == "br"
+    assert br_resp.headers.get("vary") == "Accept-Encoding"
+
+    gz_resp = send_file(raw, "application/wasm", "gzip, deflate", {"Cache-Control": "immutable"})
+    assert gz_resp.headers.get("content-encoding") == "gzip"
+
+    raw_resp = send_file(raw, "application/wasm", "", {"Cache-Control": "immutable"})
+    assert "content-encoding" not in raw_resp.headers

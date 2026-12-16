@@ -338,7 +338,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
   const serverInfo = room?.server || meta.server;
   const serverOnline = Boolean(serverInfo?.online);
   const currentSettings = room?.settings || draft;
-  const botsSupported = currentSettings.gametype === 'slayer' || currentSettings.gametype === 'team_slayer';
+  const botsSupported = ['slayer', 'team_slayer', 'ctf', 'oddball', 'king'].includes(currentSettings.gametype);
 
   return (
     <main className="halo-lobby-page">
@@ -413,7 +413,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                 </label>
                 <label>AI Bots
                   <select className="halo-select" value={draft.bots_count} onChange={(e) => setDraft({ ...draft, bots_count: Number(e.target.value) })}>
-                    {[0, 3, 6, 8, 10, 12].map((n) => <option key={n} value={n}>{n === 0 ? 'Off (Humans only)' : `${n} Server Bots`}</option>)}
+                    {[0, 3, 6, 8, 10, 12, 16, 20, 24].map((n) => <option key={n} value={n}>{n === 0 ? 'Off (Humans only)' : `${n} Server Bots`}</option>)}
                   </select>
                 </label>
                 <label>Bot Skill
@@ -478,7 +478,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                 </label>
                 <label>AI Bots
                   <select className="halo-select" value={room.settings.bots_count} disabled={!room.is_host || !botsSupported} onChange={(e) => updateSettings({ bots_count: Number(e.target.value) })}>
-                    {[0, 3, 6, 8, 10, 12].map((n) => <option key={n} value={n}>{n === 0 ? 'Off' : `${n} Bots`}</option>)}
+                    {[0, 3, 6, 8, 10, 12, 16, 20, 24].map((n) => <option key={n} value={n}>{n === 0 ? 'Off' : `${n} Bots`}</option>)}
                   </select>
                 </label>
                 <label>Bot Skill
