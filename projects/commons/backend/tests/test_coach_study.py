@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from coach import assets, routes, study
+from coach import assets, insights, routes, study
 from commons_account.routes import current_user
 from tests.test_coach import FakeSupabase
 
@@ -125,6 +125,35 @@ def test_study_extracts_kills_falls_smoke_and_flash_grades():
         raise AssertionError("Expected ValueError for unknown focus player")
     except ValueError:
         pass
+
+
+def _flash_peek_replay(fired: bool) -> dict:
+    doc = _sample_replay()
+    doc["tracks"]["p-me"] = [[20000, 1000, 1000, 200, 0.0, 0.0, 0]]
+    doc["tracks"]["p-foe"] = [[20000, 1500, 1000, 200, 180.0, 0.0, 0]]
+    doc["flashes"] = [{"t": 19000, "round": 0, "puuid": "p-me", "kind": "kayo_flash", "x": 1000, "y": 1000, "z": 200, "hits": []}]
+    doc["shots"] = [{"t": 19500, "round": 0, "puuid": "p-me", "weapon": "Vandal", "speed": 0}] if fired else []
+    doc["damage"] = [{"t": 20000, "round": 0, "puuid": "p-foe", "victim": "p-me", "part": "head", "damage": 160, "killed": True}]
+    return doc
+
+
+def test_close_death_after_own_flash_without_firing_is_a_flash_peek():
+    peek = study.analyze_replay_document(_flash_peek_replay(fired=False), focus_handle="Matt#NA1")
+    fought = study.analyze_replay_document(_flash_peek_replay(fired=True), focus_handle="Matt#NA1")
+
+    assert "flash_peek" in peek["fights"][0]["reel_tags"]
+    assert (peek["summary"]["close_deaths"], peek["summary"]["flash_peeks"]) == (1, 1)
+    assert "flash_peek" not in fought["fights"][0]["reel_tags"]
+    assert (fought["summary"]["close_deaths"], fought["summary"]["flash_peeks"]) == (1, 0)
+
+
+def test_flash_peek_focus_compares_against_lobby_flash_players():
+    trends = [{"close_deaths": 23, "flash_peeks": 5, "lobby_close_deaths": 42, "lobby_flash_peeks": 0}]
+    item = insights.flash_peek_focus(trends)
+
+    assert item is not None
+    assert "5 of 23" in item["title"] and "0 of 42" in item["title"] and "Solid" in item["title"]
+    assert insights.flash_peek_focus([{**trends[0], "flash_peeks": 1}]) is None
 
 
 def test_analyze_match_route_persists_fights_and_grades(tmp_path):

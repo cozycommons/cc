@@ -25,6 +25,8 @@ MATE_GRAZE_S = 0.60
 MATE_FULL_BLIND_S = 1.25
 SWING_READY_M = 20.0
 EYE_Z_CM = 76.0
+FLASH_PEEK_WINDOW_MS = 2000
+CLOSE_FIGHT_M = 10.0
 
 
 def _normalize_map_id(raw: Any) -> str:
@@ -92,6 +94,39 @@ def _max_track_time_ms(tracks: dict[str, Any]) -> int:
             if t > last:
                 last = t
     return last
+
+
+def _flash_peek(victim: str, t_ms: int, casts: dict[str, list[int]], shot_times: dict[str, list[int]]) -> bool:
+    recent = [c for c in casts.get(victim, ()) if t_ms - FLASH_PEEK_WINDOW_MS <= c <= t_ms]
+    if not recent:
+        return False
+    cast = max(recent)
+    return not any(cast <= s <= t_ms for s in shot_times.get(victim, ()))
+
+
+def _close_deaths(
+    kills_list: list[dict[str, Any]],
+    players: dict[str, Any],
+    tracks: dict[str, Any],
+    casts: dict[str, list[int]],
+    shot_times: dict[str, list[int]],
+) -> dict[str, tuple[int, int]]:
+    counts: dict[str, tuple[int, int]] = {}
+    for ev in kills_list:
+        killer = str(ev.get("puuid") or "")
+        victim = str(ev.get("victim") or "")
+        if not killer or not victim or killer == victim:
+            continue
+        if str((players.get(killer) or {}).get("team") or "") == str((players.get(victim) or {}).get("team") or ""):
+            continue
+        t_ms = int(ev.get("t") or 0)
+        a = _track_sample_at(tracks.get(killer) or [], t_ms)
+        b = _track_sample_at(tracks.get(victim) or [], t_ms)
+        if not a or not b or len(a) < 4 or len(b) < 4 or math.dist(a[1:4], b[1:4]) >= CLOSE_FIGHT_M * 100.0:
+            continue
+        deaths, peeks = counts.get(victim, (0, 0))
+        counts[victim] = (deaths + 1, peeks + _flash_peek(victim, t_ms, casts, shot_times))
+    return counts
 
 
 def _round_timing(rounds: list[dict[str, Any]], round_num: int, *, match_end_ms: int = 0) -> tuple[int, int, int]:
@@ -555,6 +590,14 @@ def analyze_replay_document(
     # Group shots by player for quick window queries
     focus_shots = [s for s in shots if isinstance(s, dict) and str(s.get("puuid") or "") == focus_puuid]
     kills_list = [d for d in damage if isinstance(d, dict) and d.get("killed")]
+    casts: dict[str, list[int]] = {}
+    for f in flashes:
+        if isinstance(f, dict) and f.get("puuid"):
+            casts.setdefault(str(f["puuid"]), []).append(int(f.get("t") or 0))
+    shot_times: dict[str, list[int]] = {}
+    for s in shots:
+        if isinstance(s, dict) and s.get("puuid"):
+            shot_times.setdefault(str(s["puuid"]), []).append(int(s.get("t") or 0))
 
     total_shots = len(focus_shots)
     moving_shots = sum(1 for s in focus_shots if float(s.get("speed") or 0) > MOVING_SPEED_THRESHOLD_CM_S)
@@ -636,6 +679,14 @@ def analyze_replay_document(
         else:
             category = "death"
 
+        flash_peek = (
+            not is_kill
+            and not fell_off
+            and dist_m is not None
+            and dist_m < CLOSE_FIGHT_M
+            and _flash_peek(focus_puuid, t_ms, casts, shot_times)
+        )
+
         tags: list[str] = [category]
         if is_kill and str(ev.get("part") or "").lower() == "head":
             tags.append("headshot")
@@ -647,6 +698,8 @@ def analyze_replay_document(
             tags.append("flash_fight")
         if not is_kill and not traded and not fell_off:
             tags.append("untraded_death")
+        if flash_peek:
+            tags.append("flash_peek")
 
         clip_start = max(r_start, t_ms - CLIP_PRE_MS)
         clip_end = max(clip_start + 500, min(r_end, t_ms + (400 if fell_off else CLIP_POST_MS)))
@@ -714,6 +767,7 @@ def analyze_replay_document(
                 "total_shots": len(window_shots),
                 "in_smoke": in_smoke,
                 "had_flash": had_flash,
+                "flash_peek": flash_peek,
                 "traded": traded,
                 "fell_off_map": fell_off,
                 "intel_clues": intel_clues,
@@ -743,6 +797,9 @@ def analyze_replay_document(
             **graded,
         })
 
+    close = _close_deaths(kills_list, players, tracks, casts, shot_times)
+    lobby = [v for pid, v in close.items() if pid != focus_puuid and pid in casts]
+    you_close = close.get(focus_puuid, (0, 0))
     summary = {
         "map_id": _normalize_map_id(doc.get("map_id") or doc.get("map")),
         "total_rounds": len(rounds),
@@ -757,6 +814,10 @@ def analyze_replay_document(
         "flashes_thrown": len(utility_grades),
         "enemies_blinded": enemies_blinded_total,
         "allies_blinded": allies_blinded_total,
+        "close_deaths": you_close[0],
+        "flash_peeks": you_close[1],
+        "lobby_close_deaths": sum(d for d, _ in lobby),
+        "lobby_flash_peeks": sum(k for _, k in lobby),
     }
 
     return {
