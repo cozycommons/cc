@@ -159,13 +159,13 @@ class ObjectReport(Strict):
     label: Label
     size: int = Field(ge=0, le=MAX_OBJECT_BYTES)
     packed: int = Field(ge=0, le=MAX_OBJECT_BYTES)
-    wrapped_key: str
+    wrapped_key: str | None = None
     replica: Replica
 
     @field_validator('wrapped_key')
     @classmethod
-    def key(cls, value: str) -> str:
-        return sealed(value, MAX_WRAPPED_KEY)
+    def key(cls, value: str | None) -> str | None:
+        return None if value is None else sealed(value, MAX_WRAPPED_KEY)
 
 
 class Claim(Strict):
@@ -587,6 +587,7 @@ def library_members(library_id: UUID, cursor: Annotated[str | None, Query(max_le
     return {
         'members': [{'path': member['path'], 'size': member['size'], 'content_type': member['content_type'],
                      'state': items[member['path']]['state'] if member['path'] in items else 'cold',
+                     'bytes_ready': items[member['path']]['bytes_ready'] if member['path'] in items else 0,
                      'pinned': bool(items.get(member['path'], {}).get('pinned'))} for member in page],
         'next': page[-1]['path'] if len(page) == MEMBER_PAGE else None,
     }

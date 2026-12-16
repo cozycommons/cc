@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
@@ -180,4 +181,58 @@ func (c *Client) ApproveEnrollment(ctx context.Context, enrollmentID, publicKey 
 		return "", ErrResponse
 	}
 	return r.State, nil
+}
+
+type ObjectReplica struct {
+	DriveAccountLabel string `json:"drive_account_label"`
+	VerifiedSHA256    string `json:"verified_sha256"`
+}
+
+type ObjectReport struct {
+	SHA256     string        `json:"sha256"`
+	Kind       string        `json:"kind"`
+	Class      string        `json:"class"`
+	Label      string        `json:"label"`
+	Size       int64         `json:"size"`
+	Packed     int64         `json:"packed"`
+	WrappedKey *string       `json:"wrapped_key,omitempty"`
+	Replica    ObjectReplica `json:"replica"`
+}
+
+var ErrArchiveMismatch = errors.New("the freezer copy does not match the catalog sha256")
+
+func BuildObjectReport(o catalog.Object, verifiedSHA256 string) (ObjectReport, error) {
+	if verifiedSHA256 != o.SHA256 {
+		return ObjectReport{}, ErrArchiveMismatch
+	}
+	var meta struct {
+		Fridge struct {
+			Class      string `json:"class"`
+			WrappedKey string `json:"wrapped_key"`
+		} `json:"fridge"`
+	}
+	if len(o.Meta) > 0 {
+		_ = json.Unmarshal(o.Meta, &meta)
+	}
+	class := meta.Fridge.Class
+	if class != "regenerable" && class != "cited" && class != "irreplaceable" {
+		class = "cited"
+	}
+	r := ObjectReport{SHA256: o.ContentSHA256, Kind: "archive", Class: class, Label: DefaultLabel(o.Name),
+		Size: o.Unpacked, Packed: o.Packed, Replica: ObjectReplica{DriveAccountLabel: "main", VerifiedSHA256: verifiedSHA256}}
+	if meta.Fridge.WrappedKey != "" {
+		key := meta.Fridge.WrappedKey
+		r.WrappedKey = &key
+	}
+	return r, nil
+}
+
+func (c *Client) ReportObject(ctx context.Context, r ObjectReport) (bool, error) {
+	var out struct {
+		Durable bool `json:"durable"`
+	}
+	if _, err := c.call(ctx, http.MethodPost, "/fridge/node/objects", r, &out); err != nil {
+		return false, err
+	}
+	return out.Durable, nil
 }

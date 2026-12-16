@@ -115,9 +115,10 @@ it('thaws a cold member, polls the members list and plays once it fills', async 
   fireEvent.click(within(table).getByRole('button', { name: 'Open lesson 2.mp4' }));
   expect(await screen.findByText('Thawing from your freezer: Queued. Retrying every few seconds.')).toBeInTheDocument();
   expect(screen.queryByTestId('fridge-video')).toBeNull();
-  members = members.map((member) => (member.path === 'lesson 2.mp4' ? { ...member, state: 'filling' } : member));
+  members = members.map((member) => (member.path === 'lesson 2.mp4' ? { ...member, state: 'filling', bytes_ready: 512 * 1024 ** 2 } : member));
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(await screen.findByTestId('fridge-video')).toHaveAttribute('src', `${API_BASE}lesson%202.mp4`);
+  expect(within(table).getByText('Thawing (50%)')).toBeInTheDocument();
 });
 
 it('treats a failed load as thawing and retries the element', async () => {
