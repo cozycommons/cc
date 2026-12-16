@@ -44,12 +44,18 @@ Selection: `FRIDGE_KEYSTORE` if set. Otherwise `file` whenever `FRIDGE_HOME`
 is set to anything but the default, so tests and alternate homes never touch
 the real keychain entries. Otherwise `os` when a probe write and read
 succeeds, else `file`. `fridge doctor` reports the backend.
-`fridge keys migrate` copies each secret into the keychain, reads it back,
-compares, then deletes the file.
+A secret still found in its file wins over the keychain, and writes go back
+to that file until it is migrated, so an upgraded binary keeps working before
+`fridge keys migrate` runs. Migrate copies each secret into the keychain,
+reads it back and compares. Only then does it remove the secret: it deletes
+`machine.txt` and `identity.txt`, and removes just the token fields from
+`drive.json` and `node.json`. Re-running it is safe after an interruption.
+With `FRIDGE_IDENTITY` set, the owner identity stays in that file.
 
 Secrets and config split: `drive.json` keeps the freezer root and folder id;
-the token and client move to their own entries. The refreshing token source
-writes only `drive-token` on refresh, never the config.
+the token and client move to their own entries. With the `os` backend, the
+refreshing token source writes only `drive-token`. With `file`, the token is a
+field of `drive.json`, so a refresh still rewrites that file.
 
 Constraints:
 
