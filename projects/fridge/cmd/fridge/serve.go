@@ -191,6 +191,17 @@ func publishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref 
 	if err != nil {
 		return nil, err
 	}
+	info, err := f.Remote.Stat(ctx, o.RemotePath)
+	if err != nil {
+		return nil, err
+	}
+	report, err := node.BuildObjectReport(*o, info.SHA256)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.ReportObject(ctx, report); err != nil {
+		return nil, err
+	}
 	id, err := c.Publish(ctx, entry)
 	if err != nil {
 		return nil, err

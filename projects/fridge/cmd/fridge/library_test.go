@@ -18,11 +18,17 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	t.Setenv("FRIDGE_FREEZER", t.TempDir())
 	var mu sync.Mutex
 	var calls []string
-	var published map[string]any
+	var published, reported map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodPost && r.URL.Path == "/fridge/node/objects" {
+			raw, _ := io.ReadAll(r.Body)
+			json.Unmarshal(raw, &reported)
+			w.Write([]byte(`{"durable":true}`))
+			return
+		}
 		if r.Method == http.MethodPost {
 			raw, _ := io.ReadAll(r.Body)
 			json.Unmarshal(raw, &published)
@@ -52,6 +58,10 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	if lib["library_id"] != "lib-42" || lib["members"] != float64(2) || lib["label"] != "site" || published["object_sha256"] != object["content_sha256"] {
 		t.Fatalf("%s / %v", raw, published)
 	}
+	replica := reported["replica"].(map[string]any)
+	if reported["sha256"] != object["content_sha256"] || replica["verified_sha256"] != object["sha256"] || reported["kind"] != "archive" || reported["wrapped_key"] == nil {
+		t.Fatalf("reported %v", reported)
+	}
 	types := map[string]string{}
 	for _, m := range published["members"].([]any) {
 		mm := m.(map[string]any)
@@ -74,7 +84,7 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	if _, code, raw := runCLI(t, "unpublish", "test/site"); code != 2 || !strings.Contains(raw, "not_published") {
 		t.Fatalf("%d %s", code, raw)
 	}
-	if strings.Join(calls, ",") != "POST /fridge/node/library,DELETE /fridge/node/library/lib-42" {
+	if strings.Join(calls, ",") != "POST /fridge/node/objects,POST /fridge/node/library,DELETE /fridge/node/library/lib-42" {
 		t.Fatalf("calls %v", calls)
 	}
 }

@@ -159,13 +159,13 @@ class ObjectReport(Strict):
     label: Label
     size: int = Field(ge=0, le=MAX_OBJECT_BYTES)
     packed: int = Field(ge=0, le=MAX_OBJECT_BYTES)
-    wrapped_key: str
+    wrapped_key: str | None = None
     replica: Replica
 
     @field_validator('wrapped_key')
     @classmethod
-    def key(cls, value: str) -> str:
-        return sealed(value, MAX_WRAPPED_KEY)
+    def key(cls, value: str | None) -> str | None:
+        return None if value is None else sealed(value, MAX_WRAPPED_KEY)
 
 
 class Claim(Strict):
