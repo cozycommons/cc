@@ -47,6 +47,7 @@ MAX_CONFIG_BYTES = 64 * 1024
 SLOT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 CACHE_MAP_RE = re.compile(r"^cache\d+\.map$", re.IGNORECASE)
 PRESETS = frozenset({"smooth", "balanced", "crisp", "max_fps"})
+USER_KEY_HEX_CHARS = 24
 
 _FALLBACK_SECRET = secrets.token_bytes(32)
 logger = logging.getLogger(__name__)
@@ -114,6 +115,40 @@ def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
     ):
         return None
     return {"game": game, "digest": digest, "user_id": user_id, "expires_at": exp}
+
+
+def _user_key_secret() -> bytes:
+    material = os.environ.get("ARCADE_PROFILE_TOKEN_SECRET") or os.environ.get("SUPABASE_SERVICE_KEY") or ""
+    return hashlib.sha256(f"cozy-arcade-web-user-key-v1:{material}".encode("utf-8")).digest()
+
+
+def user_key(user_id: str) -> str:
+    return hmac.new(_user_key_secret(), str(user_id).encode("utf-8"), hashlib.sha256).hexdigest()[:USER_KEY_HEX_CHARS]
+
+
+class ProfileConflict(Exception):
+    def __init__(self, current_rev: int, updated_at: int | None):
+        super().__init__("conflict")
+        self.current_rev = current_rev
+        self.updated_at = updated_at
+
+    def body(self) -> dict[str, Any]:
+        return {"error": "conflict", "current_rev": self.current_rev, "updated_at": self.updated_at}
+
+
+def stored_rev(doc: dict[str, Any] | None) -> int:
+    if doc is None:
+        return 0
+    rev = doc.get("rev")
+    return rev if isinstance(rev, int) and not isinstance(rev, bool) and rev >= 1 else 1
+
+
+def _validate_base_rev(base_rev: Any) -> int | None:
+    if base_rev is None:
+        return None
+    if not isinstance(base_rev, int) or isinstance(base_rev, bool) or base_rev < 0:
+        raise ValueError("base_rev must be a non-negative integer")
+    return base_rev
 
 
 def issue_profile_token(user_id: str, game: str, *, display_name: str | None = None) -> dict[str, Any]:
@@ -258,6 +293,12 @@ class WebProfileStore:
         return f"{PROFILE_PREFIX}/{safe_user}/{game}.json.gz"
 
     def get(self, user_id: str, game: str) -> dict[str, Any] | None:
+        doc = self._load(user_id, game)
+        if doc is None:
+            return None
+        return {**doc, "rev": stored_rev(doc), "user_key": user_key(user_id)}
+
+    def _load(self, user_id: str, game: str) -> dict[str, Any] | None:
         key = self._key(user_id, game)
         with self.lock:
             if self.client is None:
@@ -282,6 +323,7 @@ class WebProfileStore:
     def put(self, user_id: str, game: str, payload: dict[str, Any], *, display_name: str | None = None) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError("Profile payload must be a JSON object")
+        base_rev = _validate_base_rev(payload.get("base_rev"))
         preset = payload.get("preset")
         if preset is not None and (not isinstance(preset, str) or preset not in PRESETS):
             raise ValueError(f"preset must be one of {sorted(PRESETS)}")
@@ -300,12 +342,18 @@ class WebProfileStore:
         raw_json = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
         if len(raw_json) > MAX_RAW_JSON_BYTES:
             raise ValueError("Profile save state exceeds uncompressed size limit")
-        compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
-        if len(compressed) > MAX_COMPRESSED_BYTES:
-            raise ValueError("Profile save state exceeds 8 MiB compressed size limit")
 
         key = self._key(user_id, game)
         with self.lock:
+            existing = self._load(user_id, game)
+            current_rev = stored_rev(existing)
+            if base_rev is not None and base_rev != current_rev:
+                raise ProfileConflict(current_rev, existing.get("updated_at") if existing else None)
+            doc["rev"] = current_rev + 1
+            raw_json = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
+            if len(compressed) > MAX_COMPRESSED_BYTES:
+                raise ValueError("Profile save state exceeds 8 MiB compressed size limit")
             if self.client is None:
                 self._mem[key] = compressed
             else:
@@ -318,6 +366,8 @@ class WebProfileStore:
             "ok": True,
             "game": game,
             "updated_at": now,
+            "rev": doc["rev"],
+            "user_key": user_key(user_id),
             "preset": doc["preset"],
             "file_count": len(doc["files"]),
             "slot_count": len(doc["slots"]),
