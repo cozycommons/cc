@@ -543,3 +543,68 @@ def test_env_config_defaults():
     assert cache.config_from_env({'FRIDGE_CONTENT_ORIGIN': 'https://Files.Example/'}).content_origin == 'https://files.example'
     with pytest.raises(RuntimeError):
         cache.config_from_env({'FRIDGE_CONTENT_ORIGIN': 'http://files.example'})
+
+
+def test_v2_origin_tickets_round_trip_and_reject_tampering(tmp_path):
+    owner, library_id = str(uuid4()), str(uuid4())
+    exp = int(time.time()) + 300
+    origin = 'https://sprout.cozycommons.dev'
+    tok = cache.mint_ticket(SECRET, owner, library_id, exp, origin=origin)
+    assert tok.startswith('v2_')
+    assert cache.open_ticket_with_origin(SECRET, tok) == (owner, library_id, exp, origin)
+    assert cache.open_ticket(SECRET, tok) == (owner, library_id, exp)
+    tampered = tok[:-1] + ('A' if tok[-1] != 'A' else 'B')
+    assert cache.open_ticket_with_origin(SECRET, tampered) is None
+    with pytest.raises(ValueError):
+        cache.mint_ticket(SECRET, owner, library_id, exp, origin='https://evil.example/path')
+    reader = http(None, config(tmp_path))
+    preflight = reader.options(f'/fridge/c/{tok}/lesson1.mp4')
+    assert preflight.status_code == 204
+    assert preflight.headers['access-control-allow-origin'] == origin
+    assert 'access-control-allow-credentials' not in preflight.headers
+    assert reader.options(f'/fridge/c/{tampered}/lesson1.mp4').status_code == 403
+
+
+@needs_database
+def test_app_scoped_library_isolates_entries_and_mints_origin_bound_tickets(fridge, tmp_path, monkeypatch):
+    client, (alice, _), _ = fridge
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    settings = config(tmp_path, max_bytes=1000)
+    plain = library_for(client, alice, settings)
+    sprout_sha = 'c' * 64
+    assert plain.machine.post('/fridge/node/objects', headers=plain.auth, json={
+        'sha256': sprout_sha, 'kind': 'archive', 'class': 'cited', 'label': 'canto-101', 'size': 40, 'packed': 30,
+        'wrapped_key': 'YWdl', 'replica': {'drive_account_label': 'main', 'verified_sha256': 'd' * 64},
+    }).status_code == 200
+    pub = plain.machine.post('/fridge/node/library', headers=plain.auth, json={
+        'object_sha256': sprout_sha, 'label': 'canto-101', 'kind': 'media', 'entry': '', 'app': 'sprout',
+        'members': [{'path': 'ep1.mp4', 'size': 40, 'sha256': sha(blob('ep1.mp4', 40)), 'content_type': 'video/mp4'}],
+    })
+    assert pub.status_code == 200, pub.text
+    sprout_id = pub.json()['library_id']
+
+    app_headers = {'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+                   'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}
+    bad_headers = {**app_headers, 'X-Commons-Apps-Caller': 'wrong'}
+    assert plain.browser.get('/fridge/library', headers=bad_headers).status_code == 403
+    listed = plain.browser.get('/fridge/library', headers=app_headers).json()['items']
+    assert [(i['library_id'], i['label'], i['app']) for i in listed] == [(sprout_id, 'canto-101', 'sprout')]
+    assert plain.browser.get(f'/fridge/library/{plain.library_id}/members', headers=app_headers).status_code == 404
+    assert plain.browser.post(f'/fridge/library/{plain.library_id}/ticket', headers=app_headers, json={}).status_code == 404
+
+    minted = plain.browser.post(f'/fridge/library/{sprout_id}/ticket', headers=app_headers, json={}).json()
+    assert '/fridge/c/v2_' in minted['base_url']
+    assert plain.browser.post(f'/fridge/library/{sprout_id}/warm', headers=app_headers,
+                              json={'paths': ['ep1.mp4']}).status_code == 200
+    task = plain.machine.post('/fridge/node/tasks/claim', headers=plain.auth, json={'kinds': ['thaw']}).json()
+    data = blob('ep1.mp4', 40)
+    plain.machine.put(f"/fridge/node/cache/{task['params']['item_id']}",
+                      headers={**plain.auth, 'Content-Range': 'bytes 0-39/40'}, content=data)
+    plain.machine.post(f"/fridge/node/tasks/{task['task_id']}/complete", headers=plain.auth, json={'result': {}})
+
+    reader = http(client, settings)
+    resp = reader.get(minted['base_url'].removeprefix('http://testserver') + 'ep1.mp4')
+    assert resp.status_code == 200 and resp.content == data
+    assert resp.headers['access-control-allow-origin'] == 'https://sprout.cozycommons.dev'
+    assert resp.headers['cross-origin-resource-policy'] == 'cross-origin'
+    assert 'access-control-allow-credentials' not in resp.headers
