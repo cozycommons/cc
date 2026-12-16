@@ -8,7 +8,7 @@ vi.mock('./coachBridge.js', () => ({
 
 import { createFlashLab } from './flash-lab.js';
 
-function createLabHarness() {
+function createLabHarness({ choosingSpot } = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1000);
   const panel = document.createElement('div');
@@ -29,6 +29,7 @@ function createLabHarness() {
     compareBar,
     btnToggle,
     matchId: 'match-1',
+    choosingSpot,
     onSeek,
     onTeleportCamera,
     onLookFromEye,
@@ -41,7 +42,7 @@ function createLabHarness() {
     onInvalidate: vi.fn(),
     enabled: true,
   });
-  return { lab, panel, onSeek, onTeleportCamera, onLookFromEye };
+  return { lab, panel, camera, onSeek, onTeleportCamera, onLookFromEye };
 }
 
 function flushMicrotasks() {
@@ -52,6 +53,85 @@ describe('flash-lab async safety & auto-throw', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
     mockCoachFetch.mockReset();
+  });
+
+  it('lets you pick either KAY/O throw before placement and keeps it when aiming or clearing', async () => {
+    const shots = [];
+    mockCoachFetch.mockImplementation(async (url, init) => {
+      if (url.includes('/saved')) return Response.json({ items: [] });
+      shots.push(JSON.parse(init.body));
+      return Response.json({ verdict: 'Visible', fuse_s: 1.1, bounces: [[0.3, 2, 3, 4], [0.6, 3, 4, 5]] });
+    });
+    let picking = true;
+    const { lab, panel, camera } = createLabHarness({ choosingSpot: () => picking });
+    await lab.setRound({ map: 'Bind', round: -1 });
+    lab.toggle(true, 'lab');
+    await flushMicrotasks();
+    const choice = kind => panel.querySelector(`[data-kind="${kind}"]`);
+    const preview = () => panel.querySelector('#fl-sim-btn');
+    expect(panel).toHaveTextContent('KAY/O');
+    expect(panel).toHaveTextContent('FLASH/drive');
+    expect(choice('underhand')).toHaveTextContent(/underhand.*short/i);
+    expect(choice('overhand')).toHaveTextContent(/overhand.*long/i);
+    expect(choice('underhand')).toHaveAttribute('aria-pressed', 'true');
+    choice('overhand').focus();
+    choice('overhand').click();
+    expect(choice('overhand')).toHaveFocus();
+    expect(choice('overhand')).toHaveAttribute('aria-pressed', 'true');
+    expect(choice('underhand')).toHaveAttribute('aria-pressed', 'false');
+    expect(preview()).toBeDisabled();
+    await lab.runLabSimulate();
+    expect(shots).toHaveLength(0);
+    picking = false;
+    camera.position.set(1, 1.6, 2);
+    lab.clearPreview();
+    expect(preview()).toBeEnabled();
+    expect(preview()).toHaveTextContent(/preview overhand/i);
+    preview().click();
+    await flushMicrotasks();
+    expect(shots[0]).toMatchObject({ kind: 'overhand', x: 100, y: 200, z: 160 });
+    expect(panel.querySelector('.fl-res')).toHaveTextContent(/overhand.*1.1 s.*2 bounces/i);
+    choice('underhand').click();
+    await flushMicrotasks();
+    expect(shots.map(s => s.kind)).toEqual(['overhand', 'underhand']);
+    panel.querySelector('#fl-clear-btn').click();
+    expect(choice('underhand')).toHaveAttribute('aria-pressed', 'true');
+    expect(preview()).toHaveTextContent(/preview underhand/i);
+  });
+
+  it('loads saved lineups from the overview with the saved throw, eye and aim', async () => {
+    const saved = { id: 'fl-1', side: 'defense', name: 'B <Lamps>', kind: 'overhand', eye: [120, 320, 160], yaw: 35, pitch: 8 };
+    const shots = [];
+    mockCoachFetch.mockImplementation(async (url, init) => {
+      if (url.includes('/saved')) return Response.json({ items: [saved] });
+      shots.push(JSON.parse(init.body));
+      return Response.json({ verdict: 'Loaded throw', fuse_s: 1.3 });
+    });
+    let picking = true;
+    const { lab, panel, onTeleportCamera } = createLabHarness({ choosingSpot: () => picking });
+    onTeleportCamera.mockImplementation(() => { picking = false; lab.clearPreview(); });
+    await lab.setRound({ map: 'Bind', round: -1 });
+    lab.toggle(true, 'lab');
+    await flushMicrotasks();
+    const savedButton = panel.querySelector('#fl-saved-toggle');
+    expect(savedButton).toHaveAccessibleName(/saved lineups.*1/i);
+    savedButton.click();
+    expect(savedButton).toHaveAttribute('aria-expanded', 'true');
+    const load = panel.querySelector('[data-load="fl-1"]');
+    expect(load).toBeVisible();
+    expect(load).toHaveTextContent(/B <Lamps>.*defense.*overhand/i);
+    expect(load.querySelector('lamps')).toBeNull();
+    load.click();
+    await flushMicrotasks();
+    const pose = { x: 120, y: 320, z: 160, yaw: 35, pitch: 8 };
+    expect(onTeleportCamera).toHaveBeenCalledWith(pose);
+    expect(shots).toEqual([{ map: 'Bind', kind: 'overhand', ...pose }]);
+    expect(panel.querySelector('[data-kind="overhand"]')).toHaveAttribute('aria-pressed', 'true');
+    expect(panel.querySelector('#fl-saved-toggle')).toHaveAttribute('aria-expanded', 'false');
+    expect(panel.querySelector('.fl-res')).toHaveTextContent('B <Lamps>');
+    panel.querySelector('[data-kind="underhand"]').click();
+    await flushMicrotasks();
+    expect(panel.querySelector('.fl-res')).not.toHaveTextContent('B <Lamps>');
   });
 
   it('renders only known grade classes and finite flash timings', async () => {
