@@ -98,10 +98,12 @@ export function activityLog(repo: Repository, start?: string, end?: string, type
   if ((start === undefined) !== (end === undefined)) throw new ApiError(400, 'start_date and end_date must be provided together');
   if (start && end && start > end) throw new ApiError(400, 'start_date must be on or before end_date');
   const rows = repo.activities(start, end, type, limit ?? (start ? undefined : 50));
+  const sessionIds = new Set(rows.filter(row => row.activity_type === 'lift' && row.session_id).map(row => str(row.session_id)));
+  const sessions = repo.sessionsByIds(sessionIds);
   const names = new Map(repo.library().map(ex => [ex.id, ex.name]));
   return rows.map(row => {
     const entry = activityEntry(row);
-    const session = entry.activity_type === 'lift' && entry.session_id ? repo.session(str(entry.session_id))?.value : undefined;
+    const session = entry.activity_type === 'lift' && entry.session_id ? sessions.get(str(entry.session_id)) : undefined;
     const date = datePart(session?.session_date);
     if (!session || (date && entry.date && date !== entry.date)) return entry;
     return {

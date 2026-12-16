@@ -172,6 +172,18 @@ export class Repository {
     return this.select(tables.sessions, { user_id: userId, session_id: id }, 'ORDER BY rowid LIMIT 1')[0];
   }
 
+  sessionsByIds(ids: ReadonlySet<string>) {
+    const sessions = new Map<string, Data>();
+    if (!ids.size) return sessions;
+    const rows = this.select(tables.sessions, { user_id: userId, deleted_at: null },
+      `AND ${field('session_id')} IN (SELECT value FROM json_each(?)) ORDER BY rowid`, [JSON.stringify([...ids])]);
+    for (const { value } of rows) {
+      const id = str(value.session_id);
+      if (!sessions.has(id)) sessions.set(id, value);
+    }
+    return sessions;
+  }
+
   clearActive(id?: string) {
     const filters: Record<string, string | null> = { user_id: userId, deleted_at: null };
     if (id) filters.session_id = id;

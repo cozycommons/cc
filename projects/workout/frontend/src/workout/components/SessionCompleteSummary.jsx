@@ -3,13 +3,15 @@ import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
 import { StatusMessage } from '../../components/ui/status-message';
 
-export function SessionCompleteSummary({ summary, syncWarning, retryingSync = false, onRetrySync, onDone }) {
+export function SessionCompleteSummary({ summary, syncStatus, retryingSync = false, onRetrySync, onDone }) {
   const rows = summary ? [
     { label: 'Duration', value: summary.durationLabel },
     { label: 'Sets completed', value: summary.totalSets },
     { label: 'Total tonnage', value: `${summary.tonnage?.toLocaleString() ?? 0} lb` },
   ] : [];
 
+  const failed = syncStatus === 'failed';
+  const saving = syncStatus === 'saving';
   return (
     <section aria-labelledby="workout-summary-heading" className="space-y-4 py-3">
       <header className="space-y-1">
@@ -26,10 +28,11 @@ export function SessionCompleteSummary({ summary, syncWarning, retryingSync = fa
         ))}
       </dl>
 
-      {syncWarning && (
-        <StatusMessage tone="warning" live>
+      {(syncStatus === 'local-only' || failed) && (
+        <StatusMessage tone={failed ? 'danger' : 'warning'} live>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>Saved on this device, but cloud save failed.</span>
+            <span>{failed ? 'Could not save your workout. Your progress is still available. Retry to finish saving.'
+              : 'Saved on this device, but cloud save failed.'}</span>
             {onRetrySync && (
               <Button variant="secondary" size="sm" disabled={retryingSync} onClick={onRetrySync}>
                 {retryingSync ? 'Retrying…' : 'Retry save'}
@@ -38,7 +41,8 @@ export function SessionCompleteSummary({ summary, syncWarning, retryingSync = fa
           </div>
         </StatusMessage>
       )}
-      <Button onClick={onDone} variant="primary" size="lg" className="w-full">Done</Button>
+      {saving && <StatusMessage live>Saving workout…</StatusMessage>}
+      <Button disabled={failed || saving} onClick={onDone} variant="primary" size="lg" className="w-full">Done</Button>
     </section>
   );
 }
