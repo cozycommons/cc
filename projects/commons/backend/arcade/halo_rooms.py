@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
+from .ephemeral_cache import EphemeralAssetCache, shared_ephemeral_cache
 from .origin import player_origin
 from .package_store import PackageStore
 from .store import Store
@@ -641,6 +642,10 @@ async def start_halo_match(
     if not ROOM_CODE_RE.fullmatch(code):
         raise HTTPException(404, "Halo room not found.")
     cfg = hub.get_for_start(code, user_id=str(user.id))
+    cache: EphemeralAssetCache | None = getattr(request.app.state, "arcade_ephemeral_cache", None)
+    if cache is None:
+        cache = shared_ephemeral_cache()
+    cache.touch("halo-ce", f"{cfg['map_name']}.map")
     started = await run_in_threadpool(server.start_match, **cfg)
     room = hub.mark_started(code, user_id=str(user.id), invite=started["invite"])
     display_name = await run_in_threadpool(state.display_name, str(user.id))
