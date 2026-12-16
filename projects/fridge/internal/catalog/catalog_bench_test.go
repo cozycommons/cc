@@ -27,7 +27,7 @@ func summarizeDurations(name string, d []time.Duration) latencySummary {
 		return latencySummary{Name: name}
 	}
 	p50 := cp[n/2]
-	p95Idx := (n*95 + 99) / 100 - 1
+	p95Idx := (n*95+99)/100 - 1
 	if p95Idx < 0 {
 		p95Idx = 0
 	}
