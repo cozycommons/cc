@@ -34,6 +34,12 @@ const (
 	footerSize   = 24
 	keyHeaderLen = 12
 	DefaultBlock = 8 << 20
+	MinBlock     = 64 << 10
+	MaxBlock     = DefaultBlock
+	MediaBlock   = 2 << 20
+	maxSealedLen = MaxBlock + (1 << 20)
+	maxKeyHeader = 64 << 10
+	maxIndexLen  = 256 << 20
 
 	poolSmallCap = 512 << 10
 	poolMedCap   = 2 << 20
@@ -51,6 +57,10 @@ var (
 	ErrNeedsDict  = errors.New("member needs its zstd dictionary")
 	ErrPathEscape = errors.New("member path escapes the destination")
 	ErrExists     = errors.New("refusing to overwrite an existing file")
+	ErrKeyHeader  = errors.New("archive key header is damaged")
+	ErrIndex      = errors.New("archive index failed authentication")
+	ErrBadLength  = errors.New("sealed block length is out of range")
+	ErrLayout     = errors.New("member block layout is inconsistent")
 )
 
 var (
@@ -189,12 +199,14 @@ func resolveWorkers(n int) int {
 }
 
 type Member struct {
-	Path   string `json:"path"`
-	Offset uint64 `json:"offset"`
-	Packed uint64 `json:"packed"`
-	Size   uint64 `json:"size"`
-	SHA256 string `json:"sha256"`
-	Mode   string `json:"mode"`
+	Path         string   `json:"path"`
+	Offset       uint64   `json:"offset"`
+	Packed       uint64   `json:"packed"`
+	Size         uint64   `json:"size"`
+	SHA256       string   `json:"sha256"`
+	Mode         string   `json:"mode"`
+	BlockLens    []uint32 `json:"-"`
+	SealedSHA256 string   `json:"-"`
 }
 
 type index struct {
@@ -216,6 +228,7 @@ type Result struct {
 	Packed   uint64   `json:"packed"`
 	Unpacked uint64   `json:"unpacked"`
 	Sealed   bool     `json:"sealed"`
+	Block    int      `json:"block"`
 	Members  []Member `json:"members"`
 }
 
@@ -361,7 +374,16 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 	size := uint64(info.Size())
 	start := w.count
 	plainHash := sha256.New()
+	sealedHash := sha256.New()
 	blocks := (size + uint64(blockSize) - 1) / uint64(blockSize)
+	lens := make([]uint32, 0, blocks+1)
+	record := func(sealed []byte) {
+		lens = append(lens, uint32(len(sealed)-4))
+		sealedHash.Write(sealed)
+	}
+	finish := func() Member {
+		return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), sealedPrefix + "zstd", lens, hex.EncodeToString(sealedHash.Sum(nil))}
+	}
 	if blocks == 0 {
 		blocks = 1
 	}
@@ -396,6 +418,7 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 			p.compBufs[0] = comp
 			putBuf(plain)
 			sealed := sealFramed(p.aead, start, uint32(b), b == blocks-1, comp)
+			record(sealed)
 			_, writeErr := w.Write(sealed)
 			putBuf(sealed)
 			if writeErr != nil {
@@ -405,7 +428,7 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 		if read != size {
 			return Member{}, errors.New("changed while packing")
 		}
-		return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), sealedPrefix + "zstd"}, nil
+		return finish(), nil
 	}
 
 	wCount := p.workers
@@ -504,6 +527,7 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 	for job := range ordered {
 		<-job.done
 		if writeErr == nil && !cancelled.Load() {
+			record(job.sealed)
 			if _, err := w.Write(job.sealed); err != nil {
 				writeErr = err
 				cancelled.Store(true)
@@ -527,7 +551,7 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 	if readBytes != size {
 		return Member{}, errors.New("changed while packing")
 	}
-	return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), sealedPrefix + "zstd"}, nil
+	return finish(), nil
 }
 
 func packMemberPlain(w *countingWriter, sw *zstd.Encoder, f file) (Member, error) {
@@ -556,7 +580,7 @@ func packMemberPlain(w *countingWriter, sw *zstd.Encoder, f file) (Member, error
 	if uint64(n) != size {
 		return Member{}, errors.New("changed while packing")
 	}
-	return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), "zstd"}, nil
+	return Member{Path: f.rel, Offset: start, Packed: w.count - start, Size: size, SHA256: hex.EncodeToString(plainHash.Sum(nil)), Mode: "zstd"}, nil
 }
 
 func Pack(src, dst string, opts Options) (*Result, error) {
@@ -566,6 +590,9 @@ func Pack(src, dst string, opts Options) (*Result, error) {
 func pack(src, dst string, opts Options, fixedKey, fixedWrapped []byte) (*Result, error) {
 	if opts.Block <= 0 {
 		opts.Block = DefaultBlock
+	}
+	if opts.Block > MaxBlock {
+		return nil, fmt.Errorf("%w: block size %d is above %d", ErrBadLength, opts.Block, MaxBlock)
 	}
 	if opts.Level == 0 {
 		opts.Level = zstd.SpeedBestCompression
@@ -695,7 +722,7 @@ func pack(src, dst string, opts Options, fixedKey, fixedWrapped []byte) (*Result
 	for _, m := range members {
 		unpacked += m.Size
 	}
-	return &Result{hex.EncodeToString(w.hash.Sum(nil)), w.count, unpacked, aead != nil, members}, nil
+	return &Result{hex.EncodeToString(w.hash.Sum(nil)), w.count, unpacked, aead != nil, opts.Block, members}, nil
 }
 
 type cipherAEAD interface {
@@ -708,51 +735,87 @@ type Archive struct {
 	DictID  *string
 	Members []Member
 	Sealed  bool
+	Block   int
+	Wrapped []byte
 	aead    cipherAEAD
+	dataKey []byte
+}
+
+func readFull(r io.ReaderAt, buf []byte, off int64) error {
+	n, err := r.ReadAt(buf, off)
+	if n == len(buf) {
+		return nil
+	}
+	if err == nil || errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 func ReadKeyHeader(r io.ReaderAt) ([]byte, error) {
 	head := make([]byte, keyHeaderLen)
-	if _, err := r.ReadAt(head, 0); err != nil {
-		return nil, err
+	if err := readFull(r, head, 0); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrKeyHeader, err)
 	}
 	if string(head[:8]) != keyMagic {
-		return nil, ErrNotArchive
+		return nil, fmt.Errorf("%w: bad magic", ErrKeyHeader)
 	}
-	wrapped := make([]byte, binary.LittleEndian.Uint32(head[8:]))
-	if _, err := r.ReadAt(wrapped, keyHeaderLen); err != nil {
-		return nil, err
+	n := binary.LittleEndian.Uint32(head[8:])
+	if n == 0 || n > maxKeyHeader {
+		return nil, fmt.Errorf("%w: wrapped key length %d", ErrKeyHeader, n)
+	}
+	wrapped := make([]byte, n)
+	if err := readFull(r, wrapped, keyHeaderLen); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrKeyHeader, err)
 	}
 	return wrapped, nil
 }
 
-func unwrap(wrapped []byte, k *keys.Keyring) (cipherAEAD, error) {
+func UnwrapKey(wrapped []byte, k *keys.Keyring) ([]byte, error) {
 	if k == nil {
 		return nil, ErrNeedsKey
 	}
 	dataKey, err := k.Open(wrapped)
-	if err != nil {
+	if errors.Is(err, keys.ErrNotRecipient) {
 		return nil, err
 	}
-	if len(dataKey) != chacha20poly1305.KeySize {
-		return nil, ErrNotArchive
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrKeyHeader, err)
 	}
-	return chacha20poly1305.New(dataKey)
+	if len(dataKey) != chacha20poly1305.KeySize {
+		return nil, fmt.Errorf("%w: data key is %d bytes", ErrKeyHeader, len(dataKey))
+	}
+	return dataKey, nil
 }
 
 func Open(r io.ReaderAt, size int64, k *keys.Keyring) (*Archive, error) {
+	return open(r, size, k, nil)
+}
+
+func OpenWithKey(r io.ReaderAt, size int64, dataKey []byte) (*Archive, error) {
+	if len(dataKey) != chacha20poly1305.KeySize {
+		return nil, ErrNeedsKey
+	}
+	return open(r, size, nil, dataKey)
+}
+
+func open(r io.ReaderAt, size int64, k *keys.Keyring, dataKey []byte) (*Archive, error) {
 	if size < footerSize {
-		return nil, ErrNotArchive
+		return nil, fmt.Errorf("%w: %d bytes is shorter than a footer", ErrNotArchive, size)
 	}
 	footer := make([]byte, footerSize)
-	if _, err := r.ReadAt(footer, size-footerSize); err != nil {
+	if err := readFull(r, footer, size-footerSize); err != nil {
 		return nil, err
 	}
 	magic := string(footer[:8])
 	offset := binary.LittleEndian.Uint64(footer[8:])
 	length := binary.LittleEndian.Uint64(footer[16:])
-	if magic != MagicPlain && magic != MagicSealed || offset+length > uint64(size) {
-		return nil, ErrNotArchive
+	end := uint64(size - footerSize)
+	if magic != MagicPlain && magic != MagicSealed {
+		return nil, fmt.Errorf("%w: bad footer magic", ErrNotArchive)
+	}
+	if offset > end || length != end-offset || length == 0 || length > maxIndexLen {
+		return nil, fmt.Errorf("%w: footer index range %d+%d does not end at %d", ErrNotArchive, offset, length, end)
 	}
 	a := &Archive{r: r, Sealed: magic == MagicSealed}
 	if a.Sealed {
@@ -760,18 +823,25 @@ func Open(r io.ReaderAt, size int64, k *keys.Keyring) (*Archive, error) {
 		if err != nil {
 			return nil, err
 		}
-		if a.aead, err = unwrap(wrapped, k); err != nil {
+		a.Wrapped = wrapped
+		if dataKey == nil {
+			if dataKey, err = UnwrapKey(wrapped, k); err != nil {
+				return nil, err
+			}
+		}
+		if a.aead, err = chacha20poly1305.New(dataKey); err != nil {
 			return nil, err
 		}
+		a.dataKey = dataKey
 	}
 	frame := make([]byte, length)
-	if _, err := r.ReadAt(frame, int64(offset)); err != nil {
+	if err := readFull(r, frame, int64(offset)); err != nil {
 		return nil, err
 	}
 	if a.Sealed {
 		var err error
 		if frame, err = a.aead.Open(nil, nonce(offset, 0), frame, aad(true)); err != nil {
-			return nil, ErrAuth
+			return nil, ErrIndex
 		}
 	}
 	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
@@ -781,15 +851,37 @@ func Open(r io.ReaderAt, size int64, k *keys.Keyring) (*Archive, error) {
 	defer dec.Close()
 	raw, err := dec.DecodeAll(frame, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: index does not decompress: %v", ErrNotArchive, err)
 	}
 	var idx index
 	if err := json.Unmarshal(raw, &idx); err != nil {
+		return nil, fmt.Errorf("%w: index is not JSON: %v", ErrNotArchive, err)
+	}
+	if err := checkMembers(idx.Members, offset, a.Sealed); err != nil {
 		return nil, err
 	}
-	a.DictID, a.Members = idx.DictID, idx.Members
+	a.DictID, a.Members, a.Block = idx.DictID, idx.Members, idx.Block
 	return a, nil
 }
+
+func checkMembers(members []Member, indexOffset uint64, sealed bool) error {
+	seen := make(map[string]bool, len(members))
+	for _, m := range members {
+		if seen[m.Path] {
+			return fmt.Errorf("%w: member %q appears twice", ErrNotArchive, m.Path)
+		}
+		seen[m.Path] = true
+		if m.Offset > indexOffset || m.Packed > indexOffset-m.Offset {
+			return fmt.Errorf("%w: member %q range %d+%d runs past the index at %d", ErrNotArchive, m.Path, m.Offset, m.Packed, indexOffset)
+		}
+		if strings.HasPrefix(m.Mode, sealedPrefix) != sealed {
+			return fmt.Errorf("%w: member %q mode %q does not match the archive", ErrNotArchive, m.Path, m.Mode)
+		}
+	}
+	return nil
+}
+
+func (a *Archive) DataKey() []byte { return a.dataKey }
 
 func (a *Archive) Decode(m Member, dst io.Writer, dict []byte) error {
 	return DecodeMember(io.NewSectionReader(a.r, int64(m.Offset), int64(m.Packed)), dst, m, a.aead, dict)
@@ -803,19 +895,22 @@ func DecodeMember(src io.Reader, dst io.Writer, m Member, aead cipherAEAD, dict 
 	return decodeMember(src, dst, m, aead, dict, resolveWorkers(0))
 }
 
-func readSealedBlock(limited *io.LimitedReader) ([]byte, bool, error) {
+func readSealedBlock(limited *io.LimitedReader, m Member, block uint32) ([]byte, bool, error) {
 	var length [4]byte
 	if _, err := io.ReadFull(limited, length[:]); err != nil {
-		return nil, false, ErrTruncated
+		return nil, false, fmt.Errorf("%w: block %d of %s: %v", ErrTruncated, block, m.Path, err)
 	}
 	n := binary.LittleEndian.Uint32(length[:])
+	if n < chacha20poly1305.Overhead || n > maxSealedLen {
+		return nil, false, fmt.Errorf("%w: block %d of %s claims %d bytes", ErrBadLength, block, m.Path, n)
+	}
 	if uint64(n) > uint64(limited.N) {
-		return nil, false, ErrTruncated
+		return nil, false, fmt.Errorf("%w: block %d of %s claims %d bytes, %d remain", ErrTruncated, block, m.Path, n, limited.N)
 	}
 	sealed := getBuf(int(n))
 	if _, err := io.ReadFull(limited, sealed); err != nil {
 		putBuf(sealed)
-		return nil, false, ErrTruncated
+		return nil, false, fmt.Errorf("%w: block %d of %s: %v", ErrTruncated, block, m.Path, err)
 	}
 	return sealed, limited.N == 0, nil
 }
@@ -836,7 +931,7 @@ func openBlock(aead cipherAEAD, dec *zstd.Decoder, m Member, block uint32, final
 		if dst != nil {
 			putBuf(dst)
 		}
-		return nil, err
+		return nil, fmt.Errorf("block %d of %s does not decompress: %w", block, m.Path, err)
 	}
 	return plain, nil
 }
@@ -859,7 +954,7 @@ func decodeSealed(limited *io.LimitedReader, out *countingWriter, m Member, aead
 		plainHint = int(m.Size)
 	}
 
-	firstSealed, firstFinal, err := readSealedBlock(limited)
+	firstSealed, firstFinal, err := readSealedBlock(limited, m, 0)
 	if err != nil {
 		return err
 	}
@@ -882,7 +977,7 @@ func decodeSealed(limited *io.LimitedReader, out *countingWriter, m Member, aead
 			return writeErr
 		}
 		for block := uint32(1); limited.N > 0; block++ {
-			sealed, final, err := readSealedBlock(limited)
+			sealed, final, err := readSealedBlock(limited, m, block)
 			if err != nil {
 				return err
 			}
@@ -969,7 +1064,7 @@ func decodeSealed(limited *io.LimitedReader, out *countingWriter, m Member, aead
 				<-sem
 				return
 			}
-			sealed, final, err := readSealedBlock(limited)
+			sealed, final, err := readSealedBlock(limited, m, block)
 			if err != nil {
 				<-sem
 				readErr = err
@@ -1093,32 +1188,49 @@ func Unpack(path, dest string, k *keys.Keyring, dict []byte) ([]Member, error) {
 		if err := os.MkdirAll(filepath.Dir(targets[i]), 0o755); err != nil {
 			return nil, err
 		}
-		if err := writeMember(a, m, targets[i], dict); err != nil {
+		if err := WriteMember(a, m, targets[i], dict); err != nil {
 			return nil, err
 		}
 	}
 	return a.Members, nil
 }
 
-func writeMember(a *Archive, m Member, target string, dict []byte) error {
-	part := target + ".part"
-	out, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+func WriteMember(a *Archive, m Member, target string, dict []byte) error {
+	return WriteFile(target, func(w io.Writer) error { return a.Decode(m, w, dict) })
+}
+
+func WriteFile(target string, fill func(io.Writer) error) error {
+	if _, err := os.Lstat(target); err == nil {
+		return fmt.Errorf("%w: %s", ErrExists, target)
+	}
+	out, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*.part")
 	if err != nil {
 		return err
 	}
+	part := out.Name()
 	bw := bufio.NewWriterSize(out, 1<<20)
-	err = a.Decode(m, bw, dict)
+	err = fill(bw)
 	if flushErr := bw.Flush(); err == nil {
 		err = flushErr
 	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
+	if err == nil {
+		err = os.Chmod(part, 0o644)
+	}
+	if err == nil {
+		if _, statErr := os.Lstat(target); statErr == nil {
+			err = fmt.Errorf("%w: %s", ErrExists, target)
+		}
+	}
+	if err == nil {
+		err = os.Rename(part, target)
+	}
 	if err != nil {
 		os.Remove(part)
-		return err
 	}
-	return os.Rename(part, target)
+	return err
 }
 
 func SHA256File(path string) (string, error) {

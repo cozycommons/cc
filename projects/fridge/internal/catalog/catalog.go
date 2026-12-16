@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/cozycommons/cc/projects/fridge/internal/archive"
 )
 
 var ErrBadSegment = errors.New("catalog segment is malformed")
@@ -59,6 +61,14 @@ CREATE TABLE IF NOT EXISTS items(
 );
 CREATE INDEX IF NOT EXISTS items_kind ON items(kind);
 CREATE VIRTUAL TABLE IF NOT EXISTS objects_fts USING fts5(id UNINDEXED, name, purpose, tags, meta_text);
+CREATE TABLE IF NOT EXISTS member_blocks(
+  object_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  block INTEGER NOT NULL,
+  lens BLOB NOT NULL,
+  sealed_sha256 TEXT NOT NULL,
+  PRIMARY KEY(object_id, path)
+);
 CREATE TABLE IF NOT EXISTS segments(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `
@@ -72,6 +82,24 @@ type Member struct {
 	Size   uint64 `json:"size"`
 	SHA256 string `json:"sha256"`
 	Mode   string `json:"mode"`
+}
+
+type BlocksMeta struct {
+	Block   int                     `json:"block"`
+	Members map[string]BlocksMember `json:"members"`
+}
+
+type BlocksMember struct {
+	SHA256 string `json:"sha256"`
+	Lens   string `json:"lens"`
+}
+
+func NewBlocksMeta(block int, layouts []archive.Layout) BlocksMeta {
+	out := BlocksMeta{Block: block, Members: make(map[string]BlocksMember, len(layouts))}
+	for _, l := range layouts {
+		out.Members[l.Path] = BlocksMember{SHA256: l.SealedSHA256, Lens: archive.EncodeLens(l.Lens)}
+	}
+	return out
 }
 
 type Record struct {
@@ -280,12 +308,22 @@ func insertObject(tx *sql.Tx, r Record) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		var existing string
+		if err := tx.QueryRow("SELECT sha256 FROM objects WHERE id=?", r.ID).Scan(&existing); err != nil {
+			return err
+		}
+		if existing != r.SHA256 {
+			return fmt.Errorf("%w: object %s is already cataloged with sha256 %s, segment says %s", ErrBadSegment, r.ID, existing, r.SHA256)
+		}
 		return nil
 	}
 	for _, m := range r.Members {
 		if _, err := tx.Exec("INSERT OR IGNORE INTO members VALUES(?,?,?,?,?,?,?)", r.ID, m.Path, m.Offset, m.Packed, m.Size, m.SHA256, m.Mode); err != nil {
 			return err
 		}
+	}
+	if err := insertBlocks(tx, r.ID, meta, r.Members); err != nil {
+		return err
 	}
 	var metaValue any
 	if err := json.Unmarshal([]byte(meta), &metaValue); err != nil {
@@ -301,7 +339,7 @@ func textLeaves(v any, out []string) []string {
 		out = append(out, t)
 	case map[string]any:
 		for k, x := range t {
-			if k != "wrapped_key" {
+			if k != "wrapped_key" && k != "blocks" {
 				out = textLeaves(x, out)
 			}
 		}
@@ -311,6 +349,85 @@ func textLeaves(v any, out []string) []string {
 		}
 	}
 	return out
+}
+
+func blocksMeta(meta string) (*BlocksMeta, error) {
+	var parsed struct {
+		Fridge struct {
+			Blocks *BlocksMeta `json:"blocks"`
+		} `json:"fridge"`
+	}
+	if err := json.Unmarshal([]byte(meta), &parsed); err != nil {
+		return nil, fmt.Errorf("%w: meta: %v", ErrBadSegment, err)
+	}
+	return parsed.Fridge.Blocks, nil
+}
+
+func insertBlocks(tx *sql.Tx, objectID, meta string, members []Member) error {
+	sealed, err := blocksMeta(meta)
+	if err != nil || sealed == nil {
+		return err
+	}
+	byPath := make(map[string]Member, len(members))
+	for _, m := range members {
+		byPath[m.Path] = m
+	}
+	for path, sm := range sealed.Members {
+		m, ok := byPath[path]
+		if !ok {
+			return fmt.Errorf("%w: object %s block layout names unknown member %q", ErrBadSegment, objectID, path)
+		}
+		lens, err := archive.DecodeLens(sm.Lens)
+		if err != nil {
+			return fmt.Errorf("%w: object %s member %q: %v", ErrBadSegment, objectID, path, err)
+		}
+		l := layoutOf(m, sealed.Block, lens, sm.SHA256)
+		if err := l.Check(); err != nil {
+			return fmt.Errorf("%w: object %s: %v", ErrBadSegment, objectID, err)
+		}
+		if _, err := tx.Exec("INSERT OR REPLACE INTO member_blocks VALUES(?,?,?,?,?)", objectID, path, sealed.Block, archive.LensBytes(lens), sm.SHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func layoutOf(m Member, block int, lens []uint32, sealedSHA256 string) archive.Layout {
+	return archive.Layout{Path: m.Path, Offset: m.Offset, Packed: m.Packed, Size: m.Size, Mode: m.Mode, Block: block, Lens: lens, SealedSHA256: sealedSHA256}
+}
+
+func rebuildBlocks(tx *sql.Tx) error {
+	if _, err := tx.Exec("DELETE FROM main.member_blocks"); err != nil {
+		return err
+	}
+	rows, err := tx.Query("SELECT id, meta FROM main.objects WHERE meta LIKE '%\"blocks\"%'")
+	if err != nil {
+		return err
+	}
+	type pending struct{ id, meta string }
+	var objs []pending
+	for rows.Next() {
+		var p pending
+		if err := rows.Scan(&p.id, &p.meta); err != nil {
+			rows.Close()
+			return err
+		}
+		objs = append(objs, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, o := range objs {
+		members, err := membersOf(tx, o.id)
+		if err != nil {
+			return err
+		}
+		if err := insertBlocks(tx, o.id, o.meta, members); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func upsertItem(tx *sql.Tx, r Record) error {
@@ -352,6 +469,9 @@ func (c *Catalog) ReplaceFromSnapshot(path string) (bool, error) {
 		if _, err := tx.Exec("INSERT INTO main." + table + " SELECT * FROM snap." + table); err != nil {
 			return false, err
 		}
+	}
+	if err := rebuildBlocks(tx); err != nil {
+		return false, err
 	}
 	return true, tx.Commit()
 }
@@ -457,8 +577,41 @@ func (c *Catalog) Find(text string, limit int) ([]Object, error) {
 	return c.query("kind IN ('payload', 'table_part') AND id IN (SELECT id FROM objects_fts WHERE objects_fts MATCH ?) ORDER BY created_at, name LIMIT ?", q, limit)
 }
 
+type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
 func (c *Catalog) Members(objectID string) ([]Member, error) {
-	rows, err := c.db.Query("SELECT path, offset, packed, size, sha256, mode FROM members WHERE object_id=? ORDER BY offset", objectID)
+	return membersOf(c.db, objectID)
+}
+
+func (c *Catalog) Layouts(objectID string) (map[string]archive.Layout, error) {
+	rows, err := c.db.Query(`SELECT m.path, m.offset, m.packed, m.size, m.sha256, m.mode, b.block, b.lens, b.sealed_sha256
+FROM members m JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.path WHERE m.object_id=?`, objectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]archive.Layout{}
+	for rows.Next() {
+		var m Member
+		var block int
+		var raw []byte
+		var sealed string
+		if err := rows.Scan(&m.Path, &m.Offset, &m.Packed, &m.Size, &m.SHA256, &m.Mode, &block, &raw, &sealed); err != nil {
+			return nil, err
+		}
+		lens, err := archive.LensFromBytes(raw)
+		if err != nil {
+			return nil, err
+		}
+		out[m.Path] = layoutOf(m, block, lens, sealed)
+	}
+	return out, rows.Err()
+}
+
+func membersOf(q querier, objectID string) ([]Member, error) {
+	rows, err := q.Query("SELECT path, offset, packed, size, sha256, mode FROM members WHERE object_id=? ORDER BY offset", objectID)
 	if err != nil {
 		return nil, err
 	}

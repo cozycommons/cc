@@ -277,7 +277,7 @@ func packSealedReference(t *testing.T, src string, blockSize int, level zstd.Enc
 				t.Fatal(err)
 			}
 		}
-		members = append(members, Member{f.rel, start, w.count - start, size, hex.EncodeToString(sum[:]), sealedPrefix + "zstd"})
+		members = append(members, Member{Path: f.rel, Offset: start, Packed: w.count - start, Size: size, SHA256: hex.EncodeToString(sum[:]), Mode: sealedPrefix + "zstd"})
 	}
 	raw, err := json.Marshal(index{Block: blockSize, Format: 2, Members: members})
 	if err != nil {
@@ -500,7 +500,7 @@ func TestParallelDecodeErrorsAndOrder(t *testing.T) {
 
 		badLen := bytes.Clone(orig)
 		binary.LittleEndian.PutUint32(badLen[spans[5][0]:spans[5][0]+4], 0xffffffff)
-		if err := decodeWith(badLen, m, io.Discard); !errors.Is(err, ErrTruncated) {
+		if err := decodeWith(badLen, m, io.Discard); !errors.Is(err, ErrBadLength) {
 			t.Fatalf("workers=%d oversized length prefix: %v", workers, err)
 		}
 

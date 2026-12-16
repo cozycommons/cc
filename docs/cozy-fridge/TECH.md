@@ -52,6 +52,20 @@ key without reading the archive. It lives in `meta.fridge.wrapped_key`
 (base64 age ciphertext) next to `meta.fridge.class`, because `cold` keeps only
 its own top-level record fields and would drop new ones in a snapshot.
 
+Each Fridge freeze also records the sealed block layout the browser needs:
+`meta.fridge.blocks` is `{"block": <idx.Block>, "members": {<path>: {"sha256":
+<sha256 of the member's sealed byte range>, "lens": <base64 u32le list of each
+block's length prefix>}}}`. Sync copies it into the local `member_blocks`
+table, also after loading a `cold` snapshot. Freezes use 8 MiB blocks, 2 MiB
+when audio and video make up at least half the bytes, or `--block-size`
+(a power of two from 64 KiB to 8 MiB). `cold` reads any of these block sizes.
+Archives frozen without the layout get it by one pass over the member's range.
+
+A member read checks, in order: the remote size against the catalog, the key
+header against the catalog's `wrapped_key`, the authenticated index entry
+against the catalog's member row, each block's tag, the plaintext sha256, and
+the sealed range against `meta.fridge.blocks`.
+
 ## Catalog and tables
 
 The CLI writes the record shapes `cold` writes, so one freezer serves both
