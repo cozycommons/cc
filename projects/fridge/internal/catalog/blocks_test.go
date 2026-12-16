@@ -1,0 +1,117 @@
+package catalog
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cozycommons/cc/projects/fridge/internal/archive"
+)
+
+func blockRecord(t *testing.T, id, sha string) Record {
+	t.Helper()
+	members := []Member{
+		{Path: "a.bin", Offset: 100, Packed: 4 + 40 + 4 + 30, Size: 1500, SHA256: strings.Repeat("a", 64), Mode: "sealed-zstd"},
+		{Path: "b", Offset: 178, Packed: 4 + 20, Size: 0, SHA256: strings.Repeat("b", 64), Mode: "sealed-zstd"},
+	}
+	layouts := []archive.Layout{
+		{Path: "a.bin", Lens: []uint32{40, 30}, SealedSHA256: strings.Repeat("c", 64)},
+		{Path: "b", Lens: []uint32{20}, SealedSHA256: strings.Repeat("d", 64)},
+	}
+	meta, err := json.Marshal(map[string]any{"fridge": map[string]any{"class": "cited", "blocks": NewBlocksMeta(1024, layouts)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Record{Op: "object", ID: id, Kind: "payload", Namespace: "n", Name: "x", RemotePath: "_sealed/" + sha + ".cold", SHA256: sha, Meta: meta, Members: members}
+}
+
+func checkLayouts(t *testing.T, c *Catalog, id string) {
+	t.Helper()
+	got, err := c.Layouts(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got["a.bin"]
+	if len(got) != 2 || a.Block != 1024 || a.Offset != 100 || a.Size != 1500 || !slices.Equal(a.Lens, []uint32{40, 30}) || a.SealedSHA256 != strings.Repeat("c", 64) {
+		t.Fatalf("layouts = %+v", got)
+	}
+	if err := a.Check(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBlocksSurviveSegmentsAndColdSnapshots(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(filepath.Join(dir, "a.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	sha := strings.Repeat("e", 64)
+	if err := c.ApplySegment("s1.jsonl", []Record{blockRecord(t, "e1", sha)}); err != nil {
+		t.Fatal(err)
+	}
+	checkLayouts(t, c, "e1")
+	if found, err := c.Find(strings.Repeat("c", 64), 5); err != nil || len(found) != 0 {
+		t.Fatalf("block metadata leaked into search: %v %v", found, err)
+	}
+
+	snap := filepath.Join(dir, "snap.sqlite")
+	if _, err := c.db.Exec("VACUUM INTO ?", snap); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(snap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TABLE member_blocks"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	fresh, err := Open(filepath.Join(dir, "b.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if replaced, err := fresh.ReplaceFromSnapshot(snap); err != nil || !replaced {
+		t.Fatalf("replace = %v, %v", replaced, err)
+	}
+	checkLayouts(t, fresh, "e1")
+}
+
+func TestSegmentsCannotRedefineObjects(t *testing.T) {
+	c, err := Open(filepath.Join(t.TempDir(), "c.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	r := blockRecord(t, "f1", strings.Repeat("f", 64))
+	if err := c.ApplySegment("s1.jsonl", []Record{r}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ApplySegment("s2.jsonl", []Record{r}); err != nil {
+		t.Fatalf("identical replay: %v", err)
+	}
+	forged := r
+	forged.SHA256 = strings.Repeat("0", 64)
+	if err := c.ApplySegment("s3.jsonl", []Record{forged}); !errors.Is(err, ErrBadSegment) {
+		t.Fatalf("redefinition: %v", err)
+	}
+	applied, _ := c.AppliedSegments()
+	if applied["s3.jsonl"] {
+		t.Fatal("rejected segment marked applied")
+	}
+	bad := blockRecord(t, "f2", strings.Repeat("9", 64))
+	bad.Members[0].Packed++
+	if err := c.ApplySegment("s4.jsonl", []Record{bad}); !errors.Is(err, ErrBadSegment) {
+		t.Fatalf("inconsistent layout: %v", err)
+	}
+	if o, _ := c.Object("f2"); o != nil {
+		t.Fatal("inconsistent object applied")
+	}
+}

@@ -45,7 +45,7 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge ls [NAMESPACE]     list frozen objects
   fridge find QUERY         full-text search names, purposes, tags and meta
   fridge stats              counts and sizes per kind and namespace
-  fridge freeze SRC --ns NAMESPACE --name NAME [--class regenerable|cited|irreplaceable] [--purpose TEXT]
+  fridge freeze SRC --ns NAMESPACE --name NAME [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB]
   fridge thaw REF DEST [--member PATH]
   fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
   fridge query SQL [--table TABLE]... [--limit N]
@@ -77,6 +77,10 @@ var codes = []struct {
 	{archive.ErrAuth, "integrity", 3},
 	{archive.ErrTruncated, "integrity", 3},
 	{archive.ErrChecksum, "integrity", 3},
+	{archive.ErrKeyHeader, "integrity", 3},
+	{archive.ErrIndex, "integrity", 3},
+	{archive.ErrBadLength, "integrity", 3},
+	{archive.ErrLayout, "integrity", 3},
 	{archive.ErrNotArchive, "not_archive", 3},
 	{archive.ErrNeedsDict, "needs_dictionary", 3},
 	{archive.ErrPathEscape, "unsafe_path", 3},
@@ -124,6 +128,7 @@ var codes = []struct {
 	{tables.ErrQuery, "query_failed", 1},
 	{tables.ErrNoTables, "not_found", 2},
 	{freezer.ErrBadName, "bad_name", 64},
+	{freezer.ErrBlockSize, "bad_block_size", 64},
 	{tables.ErrNotReadOnly, "read_only", 64},
 	{tables.ErrUnsupportedInput, "unsupported_input", 64},
 	{tables.ErrBadRow, "bad_input", 64},
@@ -482,11 +487,16 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			return map[string]any{"namespaces": s.Namespaces, "items": s.Items, "segments_applied": s.SegmentsApplied, "last_sync": last, "host": f.Host}, nil
 		})
 	case "freeze":
-		a, err := parseArgs(args[1:], "ns", "name", "class", "purpose")
+		a, err := parseArgs(args[1:], "ns", "name", "class", "purpose", "block-size")
 		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" || a.one("name", "") == "" {
 			return nil, errUsage
 		}
 		opts := freezer.FreezeOptions{Namespace: a.one("ns", ""), Name: a.one("name", ""), Class: a.one("class", "cited"), Purpose: a.one("purpose", "")}
+		if b := a.one("block-size", ""); b != "" {
+			if opts.Block, err = freezer.ParseBlock(b); err != nil {
+				return nil, err
+			}
+		}
 		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return f.Freeze(ctx, a.pos[0], opts) })
 	case "thaw":
 		a, err := parseArgs(args[1:], "member")
