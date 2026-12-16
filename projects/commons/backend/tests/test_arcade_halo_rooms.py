@@ -329,3 +329,25 @@ def test_send_file_prefers_brotli_sidecar_when_accepted(tmp_path):
 
     raw_resp = send_file(raw, "application/wasm", "", {"Cache-Control": "immutable"})
     assert "content-encoding" not in raw_resp.headers
+
+
+def test_couch_splitscreen_local_players_reserve_human_slots():
+    hub = HaloRoomHub()
+    host = "couch-host"
+    created = hub.create_room(user_id=host, name="LivingRoomPC", bots_count=12, local_players=4)
+    assert created["total_human_players"] == 4
+    assert created["members"][0]["local_players"] == 4
+
+    # A second friend joins on a 4-player couch too -> 8 total humans + 2 reserved = 10 -> 6 bots on 16p server.
+    code = created["code"]
+    hub.join_or_heartbeat(code, user_id="couch-2", name="FriendCouch")
+    updated = hub.set_ready(code, user_id="couch-2", ready=True, local_players=4)
+    assert updated["total_human_players"] == 8
+    cfg = hub.get_for_start(code, user_id=host, server_status={"online": True, "max_players": 16})
+    assert cfg["bots_count"] == 6
+
+    # Big-team couch (8 humans + 16 bots) expands server max_players above 16 so everyone fits.
+    hub.update_settings(code, user_id=host, bots_count=16)
+    big_cfg = hub.get_for_start(code, user_id=host, server_status={"online": True, "max_players": 16})
+    assert big_cfg["bots_count"] == 16
+    assert big_cfg["max_players"] == 26

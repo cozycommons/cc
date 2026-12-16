@@ -282,3 +282,71 @@
   font-size: 13px;
   font-weight: 600;
 }
+
+.halo-btn:focus-visible,
+.halo-select:focus-visible {
+  outline: 2px solid #4be3ff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(75, 227, 255, 0.28);
+}
+
+.halo-couch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(75, 227, 255, 0.26);
+  background: rgba(8, 19, 34, 0.82);
+}
+
+.halo-couch-pads {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.halo-pad-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #032030;
+  background: linear-gradient(180deg, #8df0ff, #54d4f2);
+}
+
+.halo-pad-chip.empty {
+  color: #9eb6cf;
+  background: rgba(136, 189, 235, 0.08);
+  border: 1px dashed rgba(136, 189, 235, 0.25);
+  font-weight: 500;
+}
+
+.halo-couch-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.halo-couch-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbe2f8;
+}
+
+.halo-couch-controls .halo-select {
+  width: auto;
+  padding: 5px 9px;
+  font-size: 12.5px;
+}

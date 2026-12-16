@@ -30,6 +30,148 @@ const DEFAULT_GAMETYPES = [
 
 const DEFAULT_SKILLS = ['recruit', 'easy', 'normal', 'heroic', 'veteran', 'legendary'];
 
+function shortGamepadName(id) {
+  const cleaned = String(id || 'Controller')
+    .replace(/\s*\([^)]*(?:Vendor|STANDARD GAMEPAD)[^)]*\)/gi, '')
+    .replace(/STANDARD GAMEPAD/gi, '')
+    .replace(/XInput/gi, '')
+    .replace(/\s*\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned.length > 30 ? `${cleaned.slice(0, 29)}…` : (cleaned || 'Gamepad');
+}
+
+function pulsePad(pad, ms = 90) {
+  try {
+    const actuator = pad?.vibrationActuator;
+    if (actuator && typeof actuator.playEffect === 'function') {
+      actuator.playEffect('dual-rumble', { startDelay: 0, duration: ms, weakMagnitude: 0.45, strongMagnitude: 0.35 }).catch(() => {});
+    }
+  } catch { /* unsupported browser */ }
+}
+
+function readConnectedPads() {
+  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return [];
+  try {
+    return Array.from(navigator.getGamepads()).filter((g) => g && g.connected).slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+function useCouchGamepads({ onStart, onBack }) {
+  const [pads, setPads] = useState([]);
+  const onStartRef = useRef(onStart);
+  const onBackRef = useRef(onBack);
+  onStartRef.current = onStart;
+  onBackRef.current = onBack;
+
+  const testRumble = useCallback(() => {
+    const current = readConnectedPads();
+    current.forEach((pad, idx) => {
+      setTimeout(() => pulsePad(pad, 130), idx * 90);
+    });
+    return current.length;
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return undefined;
+    }
+    let rafId = 0;
+    let lastSig = '';
+    let lastMoveAt = 0;
+    const prevButtons = new Map();
+
+    const syncPads = (pulseIndex = -1) => {
+      const current = readConnectedPads();
+      const sig = current.map((p) => `${p.index}:${p.id}`).join('|');
+      if (sig !== lastSig) {
+        lastSig = sig;
+        setPads(current.map((p, idx) => ({ index: p.index, slot: idx + 1, name: shortGamepadName(p.id) })));
+      }
+      if (pulseIndex >= 0) {
+        const hit = current.find((p) => p.index === pulseIndex);
+        if (hit) pulsePad(hit, 95);
+      }
+      return current;
+    };
+
+    const onConnected = (e) => syncPads(e.gamepad ? e.gamepad.index : -1);
+    const onDisconnected = () => syncPads(-1);
+    window.addEventListener('gamepadconnected', onConnected);
+    window.addEventListener('gamepaddisconnected', onDisconnected);
+
+    const poll = () => {
+      const current = syncPads(-1);
+      const p1 = current[0];
+      if (p1) {
+        const now = performance.now();
+        const pressed = (idx) => Boolean(p1.buttons?.[idx]?.pressed);
+        const edge = (idx) => {
+          const cur = pressed(idx);
+          const was = prevButtons.get(idx) || false;
+          prevButtons.set(idx, cur);
+          return cur && !was;
+        };
+        const axX = p1.axes?.[0] || 0;
+        const axY = p1.axes?.[1] || 0;
+        const dirNext = pressed(13) || pressed(15) || axY > 0.6 || axX > 0.6;
+        const dirPrev = pressed(12) || pressed(14) || axY < -0.6 || axX < -0.6;
+        if ((dirNext || dirPrev) && now - lastMoveAt > 180) {
+          lastMoveAt = now;
+          const root = document.querySelector('.halo-lobby-page');
+          const list = root
+            ? Array.from(root.querySelectorAll('button:not([disabled]), select:not([disabled]), a[href]')).filter((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            })
+            : [];
+          if (list.length) {
+            const curIdx = list.indexOf(document.activeElement);
+            const nextIdx = curIdx < 0 ? 0 : (curIdx + (dirNext ? 1 : -1) + list.length) % list.length;
+            list[nextIdx].focus();
+            list[nextIdx].scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+          }
+        }
+        const aPressed = edge(0);
+        const bPressed = edge(1);
+        const startPressed = edge(9);
+        if (aPressed) {
+          const active = document.activeElement;
+          if (active && active.closest?.('.halo-lobby-page')) {
+            if (active.tagName === 'SELECT') {
+              active.selectedIndex = (active.selectedIndex + 1) % active.options.length;
+              active.dispatchEvent(new Event('change', { bubbles: true }));
+            } else {
+              active.click();
+            }
+          }
+        }
+        if (startPressed && onStartRef.current) onStartRef.current();
+        if (bPressed && onBackRef.current) onBackRef.current();
+      } else {
+        prevButtons.clear();
+      }
+      if (typeof window.requestAnimationFrame === 'function') {
+        rafId = window.requestAnimationFrame(poll);
+      }
+    };
+
+    syncPads(-1);
+    if (typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(poll);
+    }
+    return () => {
+      if (rafId && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId);
+      window.removeEventListener('gamepadconnected', onConnected);
+      window.removeEventListener('gamepaddisconnected', onDisconnected);
+    };
+  }, []);
+
+  return { pads, testRumble };
+}
+
 function useOrbitalChoirMusic() {
   const ctxRef = useRef(null);
   const gainRef = useRef(null);
@@ -123,12 +265,39 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
   const [draft, setDraft] = useState({ map: 'bloodgulch', gametype: 'slayer', bots_count: 6, bots_skill: 'normal', bots_teams: 'even' });
+  const [localPlayers, setLocalPlayers] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const launchedSeqRef = useRef(null);
   const sawWaitingRef = useRef(false);
   const music = useOrbitalChoirMusic();
+
+  const handleGamepadStart = useCallback(() => {
+    if (!session || busy) return;
+    if (!code) {
+      document.querySelector('[data-halo-primary="create"]')?.click();
+    } else {
+      document.querySelector('[data-halo-primary="room"]')?.click();
+    }
+  }, [session, busy, code]);
+
+  const handleGamepadBack = useCallback(() => {
+    if (code) {
+      document.querySelector('[data-halo-back="leave"]')?.click();
+    } else {
+      navigate('/arcade');
+    }
+  }, [code, navigate]);
+
+  const { pads, testRumble } = useCouchGamepads({ onStart: handleGamepadStart, onBack: handleGamepadBack });
+
+  useEffect(() => {
+    if (pads.length > 1) {
+      const target = Math.min(4, pads.length);
+      setLocalPlayers((prev) => (target > prev ? target : prev));
+    }
+  }, [pads.length]);
 
   useEffect(() => {
     let cancelled = false;
@@ -158,6 +327,16 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
     if (!resp.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Request failed.');
     return payload;
   }, [api, supabase]);
+
+  useEffect(() => {
+    if (!room || !session) return;
+    const me = room.members.find((m) => m.user_id === session.user.id);
+    if (me && (me.local_players ?? 1) !== localPlayers) {
+      request(`halo/rooms/${encodeURIComponent(room.code)}/ready`, 'POST', { local_players: localPlayers })
+        .then((next) => setRoom((prev) => (prev ? { ...prev, ...next } : prev)))
+        .catch(() => {});
+    }
+  }, [localPlayers, room?.code, session, request]);
 
   // Load metadata & room list when on /arcade/halo
   useEffect(() => {
@@ -220,12 +399,23 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
   async function createRoom() {
     setBusy(true); setError('');
     try {
-      const created = await request('halo/rooms', 'POST', draft);
+      const created = await request('halo/rooms', 'POST', { ...draft, local_players: localPlayers });
       navigate(`/arcade/halo/${created.code}`);
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function updateLocalPlayers(nextCount) {
+    const clamped = Math.max(1, Math.min(4, Number(nextCount) || 1));
+    setLocalPlayers(clamped);
+    if (room) {
+      try {
+        const next = await request(`halo/rooms/${encodeURIComponent(room.code)}/ready`, 'POST', { local_players: clamped });
+        setRoom((prev) => ({ ...prev, ...next }));
+      } catch { /* ignore transient poll race */ }
     }
   }
 
@@ -244,7 +434,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
     if (!room) return;
     const me = room.members.find((m) => m.user_id === session?.user?.id);
     try {
-      const next = await request(`halo/rooms/${encodeURIComponent(room.code)}/ready`, 'POST', { ready: !me?.ready });
+      const next = await request(`halo/rooms/${encodeURIComponent(room.code)}/ready`, 'POST', { ready: !me?.ready, local_players: localPlayers });
       setRoom((prev) => ({ ...prev, ...next }));
     } catch (err) {
       setError(err.message);
@@ -355,7 +545,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
             </button>
             {session && (
               <button type="button" className="halo-btn" onClick={launchSoloCampaign} disabled={busy}>
-                Solo Campaign / Launcher →
+                Local Couch Split-Screen / Campaign →
               </button>
             )}
           </div>
@@ -384,6 +574,54 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
 
         {error && <div className="halo-error" role="alert">{error}</div>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
+
+        {session && (
+          <section className="halo-couch-bar" aria-label="Couch Controllers">
+            <div className="halo-couch-pads">
+              {pads.length === 0 ? (
+                <span className="halo-pad-chip empty">Couch Play: Plug in 1–4 controllers &amp; press A/Start to wake (D-Pad navigates lobby)</span>
+              ) : (
+                <>
+                  {pads.map((p) => (
+                    <span key={p.index} className="halo-pad-chip">P{p.slot} · {p.name}</span>
+                  ))}
+                  {pads.length < 4 && (
+                    <span className="halo-pad-chip empty">+ Press A on P{pads.length + 1} to add</span>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="halo-couch-controls">
+              <label>
+                This TV / PC
+                <select
+                  className="halo-select"
+                  value={localPlayers}
+                  onChange={(e) => updateLocalPlayers(Number(e.target.value))}
+                  aria-label="Local split-screen players on this machine"
+                >
+                  <option value={1}>1P</option>
+                  <option value={2}>2P Split-Screen</option>
+                  <option value={3}>3P Split-Screen</option>
+                  <option value={4}>4P Split-Screen</option>
+                </select>
+              </label>
+              {pads.length > 0 && (
+                <button
+                  type="button"
+                  className="halo-btn"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  onClick={() => {
+                    const count = testRumble();
+                    setToast(`Sent rumble test to ${count} controller(s).`);
+                  }}
+                >
+                  Test Rumble
+                </button>
+              )}
+            </div>
+          </section>
+        )}
 
         {session === undefined ? (
           <section className="halo-card"><p>Opening Cozy Halo lobby…</p></section>
@@ -423,8 +661,11 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                 </label>
               </div>
               <div className="halo-lobby-actions">
-                <button type="button" className="halo-btn halo-btn-primary" onClick={createRoom} disabled={busy}>
+                <button type="button" className="halo-btn halo-btn-primary" data-halo-primary="create" onClick={createRoom} disabled={busy}>
                   {busy ? 'Creating…' : 'Open Waiting Room'}
+                </button>
+                <button type="button" className="halo-btn" onClick={launchSoloCampaign} disabled={busy}>
+                  Local Couch Split-Screen / Campaign
                 </button>
               </div>
             </section>
@@ -496,39 +737,40 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
               )}
 
               {!botsSupported && (
-                <p style={{ color: '#ffcf70' }}>Note: AI bots currently support Slayer &amp; Team Slayer. {room.settings.gametype_label} runs humans-only.</p>
+                <p style={{ color: '#ffcf70' }}>Note: AI bots support Slayer, Team Slayer, CTF, Oddball, and King of the Hill.</p>
               )}
 
               <div className="halo-lobby-actions">
                 {room.status === 'in_progress' && (room.launch_url || room.needs_relaunch) && (
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={joinMatchNow} disabled={busy}>
+                  <button type="button" className="halo-btn halo-btn-primary" data-halo-primary="room" onClick={joinMatchNow} disabled={busy}>
                     {busy ? 'Waking Server…' : `Join Match Now (${room.settings.map_label})`}
                   </button>
                 )}
                 {room.is_host && (
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={startMatch} disabled={busy || Boolean(room.server_busy_room)}>
+                  <button type="button" className="halo-btn halo-btn-primary" data-halo-primary={room.status === 'in_progress' ? undefined : 'room'} onClick={startMatch} disabled={busy || Boolean(room.server_busy_room)}>
                     {busy ? 'Starting Server…' : room.status === 'in_progress' ? 'Restart / Switch Map' : 'Start Match for Everyone'}
                   </button>
                 )}
                 {!room.is_host && room.status === 'waiting' && (
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={toggleReady}>
+                  <button type="button" className="halo-btn halo-btn-primary" data-halo-primary="room" onClick={toggleReady}>
                     {room.members.find((m) => m.user_id === session.user.id)?.ready ? 'Unready' : 'Ready Up'}
                   </button>
                 )}
                 {room.is_host && room.status === 'in_progress' && (
                   <button type="button" className="halo-btn" onClick={returnToWaiting} disabled={busy}>Back to Waiting</button>
                 )}
-                <button type="button" className="halo-btn halo-btn-danger" onClick={leaveRoom}>Leave Room</button>
+                <button type="button" className="halo-btn halo-btn-danger" data-halo-back="leave" onClick={leaveRoom}>Leave Room</button>
               </div>
             </section>
 
             <section className="halo-card">
-              <h2>Squad Roster ({room.member_count} human{room.member_count === 1 ? '' : 's'})</h2>
+              <h2>Squad Roster ({room.total_human_players ?? room.member_count} human{(room.total_human_players ?? room.member_count) === 1 ? '' : 's'})</h2>
               <ul className="halo-roster">
                 {room.members.map((m) => (
                   <li key={m.user_id}>
                     <span className="halo-roster-name">{m.name}</span>
                     <div className="halo-lobby-actions">
+                      {m.local_players > 1 && <span className="halo-tag">{m.local_players}P Split</span>}
                       {m.is_host && <span className="halo-tag host">Host</span>}
                       <span className={`halo-tag ${m.ready ? 'ready' : ''}`}>{m.ready ? 'Ready' : 'Waiting'}</span>
                     </div>
