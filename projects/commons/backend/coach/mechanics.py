@@ -63,8 +63,6 @@ class Rate:
 RATES: tuple[Rate, ...] = (
     Rate("head_height", "Crosshair at head height when they appear", "Walk the next corner with your crosshair at head height, not on the floor."),
     Rate("first_head", "First shot hits the head", "Stop fully and make the first bullet the head."),
-    Rate("shot_first", "You fire first", "Pre-aim the angle so the first shot needs no flick."),
-    Rate("won_shot_first", "Won after firing first", "Fire first from the edge of cover, so you can step back if your first shots don't kill."),
 )
 
 
@@ -152,7 +150,6 @@ def _duel_side(
     first = fired[0]
     t_first = int(first["t"])
     row["react"] = float(t_first - t_sight)
-    row["t_first"] = float(t_first)
     row["first_head"] = float((hits or {}).get(t_first) == "head")
     a1, b1 = _interp(me, t_first), _interp(foe, t_first)
     if a1 and b1:
@@ -170,15 +167,6 @@ def _duel_side(
     if won:
         row["kill_time"] = float(t_kill - t_first)
     return row
-
-
-def _mark_first(sides: list[dict[str, float]]) -> None:
-    if len(sides) != 2 or not all("t_first" in s for s in sides):
-        return
-    for me, foe in (sides, sides[::-1]):
-        me["shot_first"] = float(me["t_first"] < foe["t_first"])
-        if me["shot_first"]:
-            me["won_shot_first"] = me["won"]
 
 
 def _reversals(me: Track, start: int, end: int) -> int:
@@ -291,13 +279,10 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
         killer, victim, t = str(ev.get("puuid") or ""), str(ev.get("victim") or ""), int(ev.get("t") or 0)
         if not killer or not victim or team.get(killer) == team.get(victim) or killer not in tracks or victim not in tracks:
             continue
-        sides = []
         for who, foe in ((killer, victim), (victim, killer)):
             row = _duel_side(mesh, tracks[who], tracks[foe], shots[who], t, who == killer, parts[(who, foe)])
             if row is not None:
-                sides.append(row)
                 (you if who == focus_puuid else lobby).append(row)
-        _mark_first(sides)
     if not you or not lobby:
         return None
     metrics = []

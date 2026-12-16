@@ -69,8 +69,7 @@ def test_duel_mechanics_counts_first_shot_checks():
 
     assert rates["head_height"]["you"] == [1, 1]
     assert rates["first_head"]["you"] == [1, 1]
-    assert rates["shot_first"]["you"] == [1, 1] and rates["shot_first"]["lobby"] == [1, 3]
-    assert rates["won_shot_first"]["you"] == [1, 1] and rates["won_shot_first"]["lobby"] == [1, 1]
+    assert set(rates) == {"head_height", "first_head"}
 
 
 def test_duel_mechanics_needs_the_focus_player_in_a_duel():

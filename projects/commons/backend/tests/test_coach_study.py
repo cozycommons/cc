@@ -154,11 +154,11 @@ def test_duels_vs_lobby_pools_counts_across_games():
 
 
 def test_rate_focus_pools_first_shot_checks_across_games():
-    trend = {"rates": {"won_shot_first": {"you": [4, 10], "lobby": [60, 100]}, "first_head": {"you": [2, 10], "lobby": [10, 100]}}}
+    trend = {"rates": {"head_height": {"you": [4, 10], "lobby": [60, 100]}, "first_head": {"you": [2, 10], "lobby": [10, 100]}}}
 
     items = insights.rate_focus([trend] * 4)
 
-    assert [i["id"] for i in items] == ["rate-won_shot_first"]
+    assert [i["id"] for i in items] == ["rate-head_height"]
     assert "you 16/40 (40%) vs lobby 60%" in items[0]["title"] and "over 4 games" in items[0]["title"]
     assert insights.rate_focus([trend] * 2) == []
 
