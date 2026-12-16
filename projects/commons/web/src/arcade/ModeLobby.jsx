@@ -1,5 +1,6 @@
-import React from 'react';
-import {Gamepad2, Users, Trophy, Wrench, Keyboard, UserRound, ChevronRight, LayoutGrid} from 'lucide-react';
+import React, {useState} from 'react';
+import {Gamepad2, Users, Trophy, Wrench, Keyboard, UserRound, ChevronRight, LayoutGrid, Star, X, Info, Play} from 'lucide-react';
+import {Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle} from '@/components/ui/dialog';
 import {Link} from 'react-router-dom';
 import {getUrl} from '../api';
 import ModeArt from './ModeArt';
@@ -71,6 +72,7 @@ const CLASSICS = {
   'halo-ce': {
     genre: 'Xbox · FPS', by: 'Bungie · OpenCE', site: 'WebGL 2', year: 2001,
     summary: 'Multiplayer System Link with friends and the full 10-mission Campaign in your browser with cloud saves.',
+    highlights: ['System Link multiplayer', '10-mission Campaign', 'Cloud saves'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', 'Interact / Use': 'E / Tab', Reload: 'R', Grenade: 'G / Right click', Melee: 'F', Pause: 'Esc'},
   },
 };
@@ -126,6 +128,67 @@ function GameCard({game, modeCount, onLaunch, launching}) {
       </span>
     </Link>
   </li>;
+}
+
+const GUEST_SPOTLIGHT = {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true};
+
+function SpotlightActions({game, guest, signInHref, onPlay, launching}) {
+  return guest
+    ? <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>
+    : <button type="button" className="portal-spot-play" disabled={launching} onClick={() => onPlay(game.id)}>
+      <Play size={16} aria-hidden="true" />{launching ? 'Starting…' : 'Play now'}
+    </button>;
+}
+
+function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
+  const [picked, setPicked] = useState(0);
+  const [open, setOpen] = useState(false);
+  const game = games[Math.min(picked, games.length - 1)];
+  const info = CLASSICS[game.id];
+  const highlights = info?.highlights || ['WebGL 2', ...(game.coop ? ['Multiplayer'] : [])];
+  const actions = <SpotlightActions game={game} guest={guest} signInHref={signInHref} onPlay={onPlay} launching={launching} />;
+  return <section className="portal-spotlight" aria-labelledby="portal-spotlight-title">
+    <button type="button" className="portal-spot-art" onClick={() => setOpen(true)} aria-label={'About ' + game.title}>
+      <Cover game={game} />
+    </button>
+    <div className="portal-spot-copy">
+      <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Featured · Xbox Games</p>
+      <h2 id="portal-spotlight-title">{game.title}</h2>
+      <p className="portal-spot-summary">{info?.summary || game.description}</p>
+      <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
+      <div className="portal-spot-actions">
+        {actions}
+        <button type="button" className="portal-spot-more" onClick={() => setOpen(true)}><Info size={16} aria-hidden="true" />Game info</button>
+      </div>
+      {guest && <p className="portal-spot-note">Xbox Games need a Cozy Commons account for cloud saves.</p>}
+      {games.length > 1 && <nav className="portal-spot-picker" aria-label="Xbox Games">
+        {games.map((item, index) => <button type="button" key={item.id} aria-pressed={item === game} onClick={() => setPicked(index)}>
+          <Cover game={item} /><span>{item.title}</span>
+        </button>)}
+      </nav>}
+    </div>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogBackdrop className="portal-spot-backdrop" />
+      <DialogContent className="portal-spot-dialog max-w-3xl p-0 gap-0 border-0 bg-transparent shadow-none">
+        <div className="portal-spot-dialog-art"><Cover game={game} /></div>
+        <div className="portal-spot-dialog-body">
+          <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Xbox · WebGL 2</p>
+          <DialogTitle className="portal-spot-dialog-title">{game.title}</DialogTitle>
+          {info && <p className="portal-spot-byline">{info.by} · {info.year}</p>}
+          <DialogDescription className="portal-spot-dialog-summary">{info?.summary || game.description}</DialogDescription>
+          <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
+          {info?.controls && <dl className="portal-spot-keys">
+            {Object.entries(info.controls).map(([action, value]) => <div key={action}><dt>{action}</dt><dd><kbd>{value}</kbd></dd></div>)}
+          </dl>}
+          <div className="portal-spot-actions">
+            {actions}
+            <Link className="portal-spot-more" to={modeLink(game.id)}>Game page <ChevronRight size={15} aria-hidden="true" /></Link>
+          </div>
+        </div>
+        <DialogClose variant="ghost" size="icon" className="portal-spot-close" aria-label="Close"><X aria-hidden="true" /></DialogClose>
+      </DialogContent>
+    </Dialog>
+  </section>;
 }
 
 function ModePicker({modes, extras, onPlay, launching}) {
@@ -205,6 +268,7 @@ export default function ModeLobby({
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
   const xboxGames = games.filter(game => isXbox(game));
+  const spotlight = xboxGames.length ? xboxGames : guest && canSignIn ? [GUEST_SPOTLIGHT] : [];
   const classicCatalog = hub
     ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
     : games.filter(game => !isXbox(game));
@@ -219,15 +283,12 @@ export default function ModeLobby({
       {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={modeLink(hub.id)}>{hub.title}</Link></>}
       {detail && <><ChevronRight size={14} /><Link to={modeLink(detail.id)} aria-current="page">{detail.title}</Link></>}
     </nav>
+    {!detail && spotlight.length > 0 && <XboxSpotlight games={spotlight} guest={guest} signInHref={signInHref} onPlay={onMode} launching={launching} />}
     <div className="portal-columns">
       <div className="portal-main">
         {!detail && classicCatalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
           <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{classicCatalog.length} {classicCatalog.length === 1 ? 'game' : 'games'}</span></h2>
           <ul className="portal-grid">{classicCatalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
-        </section>}
-        {!detail && xboxGames.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-xbox">
-          <h2 id="portal-xbox"><Gamepad2 />Xbox Games <span aria-hidden="true">{xboxGames.length} {xboxGames.length === 1 ? 'game' : 'games'}</span></h2>
-          <ul className="portal-grid">{xboxGames.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
         </section>}
         {guestSeat}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
