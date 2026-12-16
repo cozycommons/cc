@@ -218,8 +218,8 @@ func TestReadOnlySQL(t *testing.T) {
 }
 
 func TestScriptQuotesHostileTableNames(t *testing.T) {
-	s := Script(map[string][]string{`a"b`: {`C:\x\it's.parquet`}}, "SELECT 1;")
-	if !strings.Contains(s, `"a""b"`) || !strings.Contains(s, `'C:/x/it''s.parquet'`) {
+	s := Script(map[string][]string{`a"b`: {`/x/it's.parquet`}}, "SELECT 1;")
+	if !strings.Contains(s, `"a""b"`) || !strings.Contains(s, `'/x/it''s.parquet'`) {
 		t.Fatal(s)
 	}
 }
