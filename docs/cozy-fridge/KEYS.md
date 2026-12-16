@@ -1,180 +1,171 @@
 # Cozy Fridge keys and edge decryption (draft)
 
-Status: design draft for review. It extends `TECH.md` phase 3 and does not
-change the archive format.
+Status: design draft, revised after one review. It extends `TECH.md` phase 3
+and keeps the `COLDAR02` format; new archives may choose a smaller block size,
+which the format already records.
 
 Goals:
 
 1. No long-lived secret sits in a plain file where the OS offers a keychain.
-2. Browsers decrypt and decompress, so the VPS hot cache holds only sealed
-   blocks and the server does no per-byte work beyond copying.
-3. Adding a browser takes no copied codes, the same bar as adding a machine.
+2. Browsers decrypt and decompress media, so the VPS cache holds sealed bytes
+   and the server does no per-byte work beyond what it does today (copy and
+   sha256).
+3. Adding a browser takes no copied codes on a desktop.
 
-Non-goals: protecting keys from malware running as the signed-in user, and
-retroactive revocation of a data key a browser has already used.
+Threat model. Browser decryption trusts the JavaScript that
+`cozycommons.dev` serves, because the decrypted data key lives in that page.
+A compromised Commons frontend therefore reads anything an approved browser
+can read, and no approval step changes that. The approval steps below stop a
+stolen Commons session or a remote attacker from adding a decrypt key. They do
+not stop malware running as the user. Revocation is not retroactive for data
+keys a browser already used.
 
 ## Key inventory
 
 | Key | What it is | Where it lives today | Who needs it |
 | --- | --- | --- | --- |
 | Machine key | age X25519, one per machine, its enrollment key | `~/.fridge/machine.txt` | that machine |
-| Owner identity | age X25519, shared by all of one owner's machines; unwraps every data key and catalog segment | `~/.fridge/identity.txt` | the owner's machines |
-| Data key | random 32-byte ChaCha20-Poly1305 key per archive, age-wrapped to the owner identity in the `COLDKEY1` header and in `meta.fridge.wrapped_key` | Drive, catalog | whoever decrypts that archive |
-| Drive credential | OAuth client id, secret and token, freezer root | `~/.fridge/drive.json` | machines with Drive |
+| Owner identity | age X25519, shared by the owner's machines; unwraps every data key and catalog segment | `~/.fridge/identity.txt` | the owner's machines |
+| Data key | random 32-byte ChaCha20-Poly1305 key per archive, age-wrapped to the owner identity in `COLDKEY1` and `meta.fridge.wrapped_key` | Drive, catalog | whoever decrypts that archive |
+| Drive credential | OAuth client id and secret, token | `~/.fridge/drive.json` | machines with Drive |
 | Node token | `fnode_` bearer for Commons | `~/.fridge/node.json` | that machine |
 
 ## 1. Machine keychain
 
-`internal/keystore` gets one interface, `Get(name)`, `Set(name, bytes)` and
-`Delete(name)`, with two backends:
+`internal/keystore` has `Get(name)`, `Set(name, bytes)` and `Delete(name)`
+with two backends:
 
-- `os`: Windows Credential Manager (DPAPI, per user), macOS Keychain and Linux
-  Secret Service, through `github.com/zalando/go-keyring` (no CGO). Service
-  `cozy-fridge`, accounts `machine`, `owner-identity`, `drive-token`,
-  `drive-client` and `node-token`.
-- `file`: today's mode-0600 files, for headless Linux without Secret Service,
-  for tests, and when `FRIDGE_KEYSTORE=file`.
+- `os`: Windows Credential Manager, macOS Keychain, Linux Secret Service, via
+  `github.com/zalando/go-keyring` (no CGO). Service `cozy-fridge`, accounts
+  `machine`, `owner-identity`, `drive-token`, `drive-client`, `node-token`.
+- `file`: today's mode-0600 files.
 
-Selection: `FRIDGE_KEYSTORE` if set, else `os` when a probe write and read
-succeeds, else `file`. `fridge doctor` reports the backend in use.
-`fridge keys migrate` copies each file into the keychain, reads it back and
-compares, and only then deletes the file. Non-secret config (server URL, node
-id, freezer root) stays in `node.json` and `drive.json`.
+Selection: `FRIDGE_KEYSTORE` if set. Otherwise `file` whenever `FRIDGE_HOME`
+is set to anything but the default, so tests and alternate homes never touch
+the real keychain entries. Otherwise `os` when a probe write and read
+succeeds, else `file`. `fridge doctor` reports the backend.
+`fridge keys migrate` copies each secret into the keychain, reads it back,
+compares, then deletes the file.
 
-Constraints to respect:
+Secrets and config split: `drive.json` keeps the freezer root and folder id;
+the token and client move to their own entries. The refreshing token source
+writes only `drive-token` on refresh, never the config.
 
-- Windows Credential Manager caps a blob at 2560 bytes, so the Drive token and
-  the client are separate entries. A token over the cap falls back to `file`
-  with a doctor warning.
-- macOS Keychain ties item access to the binary's code signature. An unsigned
-  `fridge`, replaced on every update, prompts "allow access" after each
-  update. The release must sign and notarize the darwin binaries (Developer ID)
-  for this to be quiet.
-- `fridge serve` runs as the logged-in user (LaunchAgent, logon task, systemd
-  user unit), so the keychain is unlocked when it runs. A Linux box without a
-  session keyring stays on `file`.
+Constraints:
 
-What it buys: secrets stop riding along with backup, sync and dotfile tools
-that copy `~/.fridge`, other local users cannot read them, and Windows and
-macOS encrypt them at rest. What it does not buy: anything against code running
-as the same user.
+- Windows Credential Manager caps a blob at 2560 bytes. A token over the cap
+  stays in `file` with a doctor warning.
+- On macOS, cgo-free `go-keyring` shells out to `/usr/bin/security`, so the
+  item's access list names `security`, not `fridge`; replacing an unsigned
+  `fridge` should not re-prompt. Inferred from the library; check on a Mac
+  before relying on it.
+- `fridge serve` runs as the logged-in user, so the keychain is unlocked. A
+  Linux box without a session keyring stays on `file`.
 
 ## 2. Browser recipients
 
-A browser that should decrypt becomes another recipient, like a read grant.
-
-**Key.** The page generates an X25519 key pair with WebCrypto
-(`generateKey({name: "X25519"}, false, ["deriveBits"])`), with a
-non-extractable private key stored in IndexedDB. The public key goes to
-`POST /fridge/browsers` with a label, giving a `pending` row in
+**Key.** On the UI origin (`cozycommons.dev`), the page generates an X25519
+key pair with WebCrypto, private key non-extractable, stored in IndexedDB. The
+public key goes to `POST /fridge/browsers` with a label: a `pending` row in
 `fridge_browsers` (owner, public key, fingerprint, label, state, created_at,
-last_used_at).
+expires_at, last_used_at). A pending row expires after an hour; at most 5
+pending per owner.
 
-**Approval without copying codes.** A Commons session alone must not be
-enough, because a stolen session or a compromised Commons would then mint a
-decrypt key. Ways to approve, in order of preference:
+**Approval.**
 
-1. **Same machine.** The page calls `fridge serve` on
-   `http://127.0.0.1:7787/v1/browser` with the browser's public key and the
-   browser key id. The node confirms with Commons that the row is pending for
-   its own owner and the key matches, then approves it. Chrome's Local Network
-   Access asks the user once to allow the site to reach this device. The
-   loopback listener answers only the Commons origins and requires the
-   preflight.
-2. **Any enrolled machine.** `fridge browsers` lists pending browsers with
-   fingerprints; `fridge browsers approve <fingerprint prefix>` approves one.
-   This is the path for phones.
-3. **Later: passkey.** Derive the browser key's seed from a passkey with the
-   WebAuthn PRF extension, so every device that syncs that passkey has the same
-   key and needs approving once. The private key then exists in page memory
-   while it is derived, unlike option 1.
+1. **Desktop, no codes.** The page posts the browser id and public key to
+   `http://127.0.0.1:7787/v1/browser`. `fridge serve` runs this listener on a
+   loopback-only socket, separate from its tailnet listener. It accepts only
+   `Host: 127.0.0.1:7787`, `Origin: https://cozycommons.dev`,
+   `Content-Type: application/json` and an `X-Fridge-Browser: 1` header, so
+   every browser sends a preflight. Chrome also asks once for local network
+   access. The node checks with Commons that the row is pending for its own
+   owner with that key, approves it, and shows a desktop notification naming
+   the browser label.
+2. **Phone or any machine.** `fridge browsers` lists pending rows;
+   `fridge browsers approve <fingerprint prefix>` takes at least 8 hex digits
+   and must match exactly one row.
+3. **Later: passkey PRF.** Derive the X25519 seed from a passkey's PRF output
+   and import it non-extractable, so devices sharing the passkey share the
+   key. Phones then need no CLI step.
 
-**Wrapping.** On approval, and on every later publish, the approving or
-publishing node unwraps each published object's data key with the owner
-identity and re-wraps it to each approved browser key as an age X25519 stanza.
-The results go into `fridge_key_grants` (`object sha256`, `browser_id`,
-`wrapped_data_key`). The browser fetches its grants for a library item,
-unwraps with `deriveBits` plus HKDF, and holds the data key in page memory.
-Unwrapping needs age's ChaCha20-Poly1305 in JS, since WebCrypto has none.
+**Wrapping.** A key grant is X25519 (ephemeral to browser key), HKDF-SHA256
+(salt = ephemeral public key, info `cozy-fridge grant v1`), then AES-256-GCM
+over the 32-byte data key: 80 bytes, opened entirely with native WebCrypto.
+Nodes write grants for every approved browser on approval and on each
+publish, into `fridge_key_grants` (`object sha256`, `browser_id`,
+`wrapped_data_key`).
 
-**Revocation.** Revoking a browser deletes its row and its grants. Data keys
-are per archive and immutable, so a revoked browser that kept a key can still
-decrypt that archive's blocks if it gets them. Real revocation means
-re-freezing under a new data key. Ticket and cache access stop at once, because
-the cache refuses revoked browsers.
+**Revocation.** Revoking deletes the row and its grants. Sealed tickets carry
+`browser_id` and live 30 minutes, and minting one checks the browser is
+approved, so a revoked browser loses cache access within 30 minutes. Data keys
+it already unwrapped stay usable on bytes it already has; full revocation
+means re-freezing.
 
 ## 3. Sealed streaming
 
-**What gets cached.** A cache item becomes the member's sealed byte range
-`[offset, offset + packed)` copied from the archive. The node does no
-decryption or decompression and checks the range's sha256, which `fridge
-publish` records per member. The server checks that hash on the final chunk
-instead of the plaintext hash.
+**What the browser needs per member.** Its archive offset (`m.Offset`, which
+is in every block nonce), the archive block size (`idx.Block`), its mode (no
+`sealed-dict` on this path at first), the sealed length of each block, and
+the sha256 of its sealed byte range. `fridge freeze` already writes these, so
+it records them in the catalog when it freezes. `fridge publish` sends them,
+and scans Drive only for older archives that lack them.
 
-**Block offset table.** Sealed blocks are length-prefixed and sequential, and
-the archive index has no per-block offsets, so seeking to block *n* means
-walking *n* prefixes. `fridge publish` already reads the member; it records
-each block's offset within the member (`u32` deltas, about 4 bytes per 8 MiB)
-in the library member row. That gives the browser a direct range for any
-plaintext position.
+**What gets cached.** The member's sealed byte range
+`[offset, offset + packed)`, copied from the archive with no decrypt or
+decompress. The server checks the sealed sha256 on the final chunk.
 
-**Decrypting in the browser.** A service worker on the API origin, scoped to
-`/fridge/v/`, answers the `<video>`, `<audio>`, `<img>` and PDF viewer's
-`Range` requests for `/fridge/v/<item>/<path>`. It maps the range to blocks,
-fetches the sealed blocks through the ticket URL, opens each with
-ChaCha20-Poly1305 (nonce `u64le(member offset) u32le(block)`, AAD `COLDAR02`
-plus the final-block flag), decompresses the zstd frame, and answers with
-plaintext bytes. Media elements see an ordinary ranged file, so every codec
-and container works, with no MediaSource repackaging.
+**Opening one block.** Block *n* starts at the sum of earlier block lengths.
+Drop its 4-byte length prefix, then open with ChaCha20-Poly1305: nonce
+`u64le(m.Offset) || u32le(n)`, AAD `COLDAR02` plus the final flag (set only on
+the last block). Decompress the zstd frame. A zero-length member still has
+one block. Opening the last block detects truncation; a seek into the middle
+does not until playback reaches the end. The sealed index, which binds
+members to the archive, is not checked on this path; the member's sealed
+sha256 from the owner's catalog stands in for it.
 
-**Sites and games.** The service worker and the browser key live on the API
-origin, which runs only Commons code. HTML courses and web games run their
-own scripts; on the content origin they could read any key stored there. So
-`site` and `game` entries stay on the plaintext path in `TECH.md` until we pick
-one of these:
+**Where it runs.** A service worker on `cozycommons.dev`, scope `/fridge/`,
+holds the IndexedDB key. Requests from the `/fridge` page for
+`/fridge/v/<item>/<path>` go through it. It fetches sealed ranges from the
+ticket URL on the API or content origin over CORS, opens and decompresses the
+needed blocks, and answers `206` with exact `Content-Range`, `Content-Length`
+and `Accept-Ranges: bytes`. Open-ended ranges are clamped to one block. Two
+recent blocks are kept. The worker re-reads the key after the browser stops
+it when idle. Images and PDFs skip the worker: the page decrypts them whole
+into a `Blob` URL.
 
-- per-item sandboxed origins with a key scoped to that item, or
-- a decrypting service worker on the content origin that holds only the data
-  key of the item being viewed, handed over per ticket.
+**Libraries.** Start in pure JS: `@noble/ciphers` and `fzstd`, about 15 KB
+gzipped, no CSP relaxation beyond `worker-src 'self'` on `/fridge`. Expected
+throughput, from published benchmarks and not yet measured here: decrypt about
+50 to 120 MB/s on desktop and 15 to 40 MB/s on a phone. A 4K stream needs 5 to
+10 MB/s. Move to wasm (needs `'wasm-unsafe-eval'`) only if phone seeks
+measure slow.
 
-**Cost.** Each 8 MiB block is one zstd level 9 frame. zstd stores
-incompressible data (already-compressed video) as raw blocks, so decoding those
-costs about a memory copy. Decryption runs at hundreds of MB/s in JS or wasm,
-against 5 to 10 MB/s for a 4K stream; these browser figures are estimates and
-not yet measured. The real cost is seek latency: a seek fetches a whole 8 MiB
-sealed block before the first frame (about 1.3 s at 50 Mbit/s). Smaller blocks
-for media would cut that, but block size is fixed when an archive is frozen.
+**Block size.** Reading stays compatible with 8 MiB. New `media` freezes use
+2 MiB blocks: seek fetches drop about 4x (about 0.3 s instead of 1.3 s at 50
+Mbit/s), Drive request count is unchanged for contiguous reads, and the length
+table is about 2 KB per GiB. Check that Python `cold` reads non-default
+`idx.Block` before shipping.
 
-**Later: straight from Drive.** With browser decryption in place, the browser
-could read sealed ranges from Drive directly with the owner's Drive token and
-bypass the VPS. That needs a browser-side Drive token, which `drive.file` makes
-awkward, so it is not planned.
+**CSP.** The `/fridge` document needs `worker-src 'self'`, `connect-src` for the
+ticket origin and `http://127.0.0.1:7787`, and `media-src 'self' blob:`.
 
-## 4. Plain-era objects
+## 4. Not on the sealed path
 
-The 11 `COLDAR01` objects are unencrypted, and each member is one zstd frame,
-so a seek decompresses from the member's start. They stay on the plaintext
-cache path. Re-freezing them as `COLDAR02` (block-seekable) is a separate job.
+- **Sites and games** stay on the plaintext path in `TECH.md`. A shared content
+  origin would expose one game's key to another; this waits for per-item
+  origins.
+- **The 11 plain-era `COLDAR01` objects** stay plaintext. Each member is one
+  zstd frame, so seeking decompresses from the start. Re-freezing them is a
+  separate job.
 
 ## Phasing
 
-- **A. Machine keychain.** Go only: `internal/keystore`, migrate, doctor, the
-  release signing question for darwin.
-- **B. Browser recipients and sealed media.** `fridge_browsers`, the approval
-  routes, key grants, `fridge serve` re-wrapping, per-member block offsets and
-  sealed hashes in publish, the service worker, the JS cipher and zstd decoder.
-- **C. Sites and games sealed.** After the origin question.
-
-## Questions for review
-
-1. Is loopback approval (Local Network Access prompt plus a preflight-checked
-   listener on 127.0.0.1) sound against a malicious page in another tab or a
-   DNS-rebinding attempt?
-2. Service worker versus a JS player for sealed media: is a service worker
-   answering `Range` for `<video>` reliable across Chrome, Safari (iOS
-   included) and Firefox?
-3. JS versus wasm for ChaCha20-Poly1305 and zstd decode: which libraries,
-   bundle size, and measured throughput on a phone.
-4. Block size: keep 8 MiB, or freeze media with smaller blocks, given seek
-   latency against per-block overhead and Drive request counts?
-5. Does any step here make the VPS do per-byte work it does not do today?
+- **A. Machine keychain.** `internal/keystore`, the secret/config split,
+  `keys migrate`, doctor.
+- **B. Sealed media.** Freeze-time block metadata and 2 MiB media blocks,
+  `fridge_browsers` with the loopback and CLI approvals, WebCrypto grants,
+  browser-bound sealed tickets, the service worker with `@noble/ciphers` and
+  `fzstd`, CSP. Done when a sealed video plays and seeks in Chrome, Firefox,
+  and Safari on iOS, measured, with the VPS holding only sealed bytes.
+- **C. Sites and games sealed**, when per-item origins exist.
