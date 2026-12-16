@@ -253,7 +253,8 @@ When it is set (`projects/commons/backend/arcade/origin.py`):
   posts only to its verified parent origin, never `*`. The player origin is
   never its own allowed parent.
 - Frame CSP: `default-src 'none'`, scripts and connections `'self'` only
-  (WebAssembly allowed, eval not), `frame-ancestors` the Commons frontends.
+  (WebAssembly allowed, eval not), media `'self' blob: data:` (Ruffle's silent
+  `data:` audio probe), `frame-ancestors` the Commons frontends.
   Commons page CSP: `frame-src` adds the player frame when the frontend is built
   with `VITE_ARCADE_PLAYER_ORIGIN`.
 
@@ -485,6 +486,13 @@ reloaded or reopened page is a new launch session for the same user, so a join
 also takes back that user's seat: one whose socket dropped and is held for the
 grace period, or, in a full room, one whose older socket has not yet been seen
 to close (it gets 4409, as any replaced socket does).
+
+The reloaded page finds that seat itself. `GET /arcade/rooms/held` (Commons
+bearer, API host) returns `{"room": "<room>.<invite>"}` for the user's most
+recently dropped seat still inside its grace period, or `{"room": null}`. The
+Arcade page asks once after loading and, if a seat is held, launches Battle
+with that join code, so the player lands back in the room lobby. The match in
+progress when the page closed still counts as a quit for that player.
 
 ### Envelope
 
