@@ -585,7 +585,7 @@ def frame(request: Request):
     # keeps the socket proxy working where 'self' does not match ws(s) schemes.
     rooms = " " + rooms_stream_url(request) if getattr(request.app.state, "arcade_rooms", None) else ""
     policy = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
-              f"connect-src 'self'{rooms}; img-src 'self' data: blob:; media-src 'self' blob:; "
+              f"connect-src 'self'{rooms}; img-src 'self' data: blob:; media-src 'self' blob: data:; "
               "object-src 'none'; base-uri 'none'; form-action 'none'; "
               "frame-ancestors " + " ".join(origins))
     return FileResponse(Path(__file__).with_name("frame.html"), headers={
