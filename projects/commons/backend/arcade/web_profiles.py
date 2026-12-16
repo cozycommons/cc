@@ -214,7 +214,7 @@ class WebProfileStore:
             decoded = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
             doc = json.loads(decoded.decode("utf-8"))
         except (OSError, EOFError, UnicodeDecodeError, json.JSONDecodeError):
-            logger.warning("Corrupt web profile blob at %s", key)
+            logger.warning("Corrupt web profile blob in storage")
             return None
         return doc if isinstance(doc, dict) else None
 
