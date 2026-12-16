@@ -10,11 +10,14 @@ import base64
 import binascii
 import hmac
 import json
+import logging
+import math
 import os
 import secrets
 import time
 from collections import deque
 from contextlib import suppress
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from fastapi import APIRouter, Depends, Request, WebSocket
@@ -22,10 +25,11 @@ from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 
-from . import wire
+from . import guest, wire
 from .store import Store
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def rooms_enabled(value: str | None = None) -> bool:
@@ -81,6 +85,9 @@ class Room:
     members: dict[str, Member] = field(default_factory=dict)
     match: int = 0
     snapshots: dict[tuple[str, str], str] = field(default_factory=dict)
+    players: dict[str, str] = field(default_factory=dict)
+    ends: dict[str, dict] = field(default_factory=dict)
+    decided: bool = True
 
 
 class Connection:
@@ -292,9 +299,47 @@ def parse(text: str | None) -> dict | None:
     return message if isinstance(message, dict) and isinstance(message.get("t"), str) else None
 
 
+LOSSES = frozenset({"topout", "ko", "quit"})
+QUIT = {"k": "end", "reason": "quit"}
+WON = {"k": "end", "reason": "won"}
+
+
+def whole(end: dict, key: str) -> int:
+    value = end.get(key)
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return int(value)
+    return 0
+
+
+def judge(mine: dict, theirs: dict) -> str:
+    mine_lost, theirs_lost = mine.get("reason") in LOSSES, theirs.get("reason") in LOSSES
+    if mine_lost and theirs_lost:
+        fell, they_fell = whole(mine, "t"), whole(theirs, "t")
+        return "draw" if fell == they_fell else "lose" if fell < they_fell else "win"
+    if mine_lost:
+        return "lose"
+    if theirs_lost:
+        return "win"
+    for key, higher_wins in (("kod", False), ("sent", True), ("height", False)):
+        ours, others = whole(mine, key), whole(theirs, key)
+        if ours != others:
+            return "win" if (ours > others) == higher_wins else "lose"
+    return "draw"
+
+
+def recordable(user_id: str, opponent_id: str) -> bool:
+    return user_id != opponent_id and not any(user.startswith(guest.PREFIX) for user in (user_id, opponent_id))
+
+
+MatchResult = Callable[[str, str, str], None]
+
+
 class RoomHub:
-    def __init__(self, limits: Limits | None = None):
+    def __init__(self, limits: Limits | None = None, on_result: MatchResult | None = None):
         self.limits = limits or Limits()
+        self.on_result = on_result
         self.rooms: dict[str, Room] = {}
         self.sockets: dict[str, int] = {}
 
@@ -445,10 +490,15 @@ class RoomHub:
     def _ready(self, conn: Connection, message: dict, op: str | None):
         room, member = self._member(conn)
         member.ready = message.get("ready", True) is True
+        if member.ready:
+            self._end(room, member.id, QUIT)
         self._broadcast_state(room)
         members = room.members.values()
         if len(room.members) == room.capacity and all(m.ready and m.socket for m in members):
             room.match += 1
+            room.players = {m.id: m.user_id for m in members} if room.capacity == 2 else {}
+            room.ends = {}
+            room.decided = not room.players
             seed = secrets.randbits(31)
             for each in members:
                 each.ready = False
@@ -507,6 +557,7 @@ class RoomHub:
             elif other.socket:
                 other.socket.send({"t": "room.message", "from": member.id, "seq": seq, "data": data})
         conn.send({"t": "ack", "seq": seq})
+        self._observe(room, member, data)
 
     def _ack(self, conn: Connection, message: dict, op: str | None):
         _, member = self._member(conn)
@@ -517,6 +568,39 @@ class RoomHub:
         while queued and queued[0][0] <= seq:
             queued.popleft()
             member.pending_count -= 1
+
+    def _observe(self, room: Room, member: Member, data: str):
+        if room.decided or member.id not in room.players or member.id in room.ends:
+            return
+        try:
+            message = json.loads(base64.b64decode(data))
+        except (ValueError, RecursionError):
+            return
+        if (isinstance(message, dict) and message.get("k") == "end"
+                and not isinstance(message.get("m"), bool) and message.get("m") == room.match):
+            self._end(room, member.id, message)
+
+    def _end(self, room: Room, member_id: str, end: dict):
+        if room.decided or member_id not in room.players or member_id in room.ends:
+            return
+        room.ends[member_id] = end
+        if len(room.ends) == len(room.players):
+            self._decide(room)
+
+    def _forfeit(self, room: Room, member: Member):
+        if room.decided or member.id not in room.players:
+            return
+        room.ends.setdefault(member.id, QUIT)
+        for other in room.players:
+            room.ends.setdefault(other, WON)
+        self._decide(room)
+
+    def _decide(self, room: Room):
+        room.decided = True
+        (first, first_user), (second, second_user) = room.players.items()
+        outcome = judge(room.ends[first], room.ends[second])
+        if self.on_result and recordable(first_user, second_user):
+            self.on_result(first_user, second_user, outcome)
 
     # Membership changes
 
@@ -530,6 +614,7 @@ class RoomHub:
             socket.close(4503, "too far behind")
 
     def _remove(self, room: Room, member: Member):
+        self._forfeit(room, member)
         if member.expiry:
             member.expiry.cancel()
         room.members.pop(member.id, None)
@@ -550,6 +635,19 @@ class RoomHub:
         for member in room.members.values():
             if member.socket:
                 member.socket.send(self._state_for(room, member))
+
+
+def match_recorder(client) -> MatchResult:
+    def record(user_id: str, opponent_id: str, outcome: str):
+        work = asyncio.get_running_loop().run_in_executor(
+            None, Store(client).record_match, user_id, opponent_id, outcome)
+        work.add_done_callback(report_record_failure)
+    return record
+
+
+def report_record_failure(work: asyncio.Future):
+    if not work.cancelled() and (error := work.exception()):
+        logger.error("Arcade room match was not recorded", exc_info=error)
 
 
 def sessions(websocket: WebSocket) -> Store:
