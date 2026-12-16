@@ -62,6 +62,7 @@ import {
 import CoachCueOverlay from './CoachCueOverlay.jsx';
 import TapeMark from './TapeMark.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
+import MechanicsCard from './MechanicsCard.jsx';
 import { TapeFilmRoom, TapeSourceLinks } from './TapeFilmRoom.jsx';
 import './coach.css';
 
@@ -2164,6 +2165,7 @@ function CoachWorkspace({ token, userId }) {
                                 const tip = matchTakeaway(m);
                                 return <div className={`coach-match-takeaway is-${tip.tone}`}>{tip.text}</div>;
                               })()}
+                              <MechanicsCard mechanics={s.mechanics} />
                             </>
                           ) : (
                             <div className="coach-meta">
