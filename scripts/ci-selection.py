@@ -11,7 +11,7 @@ import subprocess
 
 
 FRONTEND_PROJECTS = ("bikes", "chefs", "coach", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide")
-BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "coach", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips")
+BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "coach", "commons", "dice", "espn", "floor_planner", "fridge", "partiful", "resy", "sousvide", "trips")
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
@@ -204,6 +204,8 @@ def select(paths, test_files):
             name = Path(path).name
             if "floor-planner" in name:
                 backend.add("floor_planner")
+            elif "fridge" in name:
+                backend.add("fridge")
             elif "trips" in name or path == "infra/supabase/dice-local-table-grants.sql":
                 backend.add("trips")
                 trips = True
