@@ -32,6 +32,10 @@ body.cc-account-body { margin: 0; background: var(--paper); color: var(--ink); f
 .cc-account-field { display: flex; flex-direction: column; gap: 4px; }
 .cc-account-check { display: flex; align-items: center; gap: 8px; }
 
+.cc-fridge-subheading { margin: 16px 0 0; font-size: 15px; line-height: 1.4; }
+.cc-fridge-fingerprint { font-family: var(--mono); letter-spacing: .04em; }
+p.cc-fridge-fingerprint { margin: 2px 0 0; font-size: 18px; }
+
 @media (max-width: 640px) {
   .cc-account-page main { margin-top: 28px; }
   .cc-account-profile { flex-direction: column; gap: 12px; }
