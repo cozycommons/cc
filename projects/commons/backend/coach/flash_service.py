@@ -210,10 +210,9 @@ def simulate_throw(
     if recorded_path and recorded_aim and recorded_aim["kind"] == kind:
         velocity = flash_sim.recorded_velocity(recorded_path, 0.0)
         if velocity is not None and 0.1 < math.hypot(*velocity) < 40:
-            before = flash_sim.direction(recorded_aim["yaw_deg"], recorded_aim["pitch_deg"])
-            after = flash_sim.direction(wrapped_yaw, pitch_deg)
-            speed = flash_sim.SPECS[kind].speed
-            launch = tuple(v + speed * (b - a) for v, a, b in zip(velocity, before, after))
+            before = flash_sim.aimed_launch(kind, recorded_aim["yaw_deg"], recorded_aim["pitch_deg"])
+            after = flash_sim.aimed_launch(kind, wrapped_yaw, pitch_deg)
+            launch = tuple(v + b - a for v, a, b in zip(velocity, before, after))
             origin_cm = tuple(recorded_path[0][1:])
     lab = flash_sim.evaluate_flash_lab(mesh, origin_cm, wrapped_yaw, pitch_deg, kind=kind, launch_velocity_m=launch)
     pop = lab.get("pop")

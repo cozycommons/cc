@@ -1,9 +1,10 @@
 """Pure-stdlib 3D KAY/O flash simulator, dodge-window raycaster, and forgiving pop-flash solver.
 
 Calibrated empirically against 99 real KAY/O flashes in imported VALORANT replays:
-- Gravity: 7.50 m/s^2
-- Overhand (LMB): 19.1 m/s forward + 2.12 m/s upward loft, 1.60 s max fuse, 0.80 s after first bounce
-- Underhand (RMB): 6.19 m/s forward + 3.88 m/s upward loft, 1.00 s max fuse, 0.80 s after first bounce
+- Gravity: 7.50 m/s^2, no drag
+- Overhand (LMB): 18.28 m/s along the aim tilted up by 0.15, full player velocity, 1.60 s max fuse
+- Underhand (RMB): 6.59 m/s along the aim tilted up by 0.66, 0.3 of player velocity, 1.00 s max fuse
+- Both pop 0.80 s after the first bounce
 - Wall bounce: normal restitution ~0.42, tangential retention ~0.45
 
 All public coordinates are in VALORANT world cm (z up); internal physics run in metres.
@@ -65,13 +66,13 @@ class ThrowSpec:
     kind: str
     label: str
     speed: float
-    z_loft: float
+    up_tilt: float
     vel_inherit: float
     fuse_max: float
 
 
-OVERHAND = ThrowSpec("overhand", "Left-click", 19.1, 2.12, 1.0, 1.60)
-UNDERHAND = ThrowSpec("underhand", "Right-click", 6.19, 3.88, 0.3, 1.00)
+OVERHAND = ThrowSpec("overhand", "Left-click", 18.28, 0.15, 1.0, 1.60)
+UNDERHAND = ThrowSpec("underhand", "Right-click", 6.59, 0.66, 0.3, 1.00)
 SPECS = {"overhand": OVERHAND, "underhand": UNDERHAND}
 
 
@@ -80,6 +81,14 @@ def direction(yaw_deg: float, pitch_deg: float) -> Vec3:
     p = math.radians(pitch_deg)
     cp = math.cos(p)
     return (cp * math.cos(y), cp * math.sin(y), math.sin(p))
+
+
+def aimed_launch(kind: str, yaw_deg: float, pitch_deg: float) -> Vec3:
+    spec = SPECS.get(kind, OVERHAND)
+    d = direction(yaw_deg, pitch_deg)
+    tilted = (d[0], d[1], d[2] + spec.up_tilt)
+    scale = spec.speed / math.sqrt(sum(c * c for c in tilted))
+    return (tilted[0] * scale, tilted[1] * scale, tilted[2] * scale)
 
 
 def _angle_diff(a: float, b: float) -> float:
@@ -1865,9 +1874,10 @@ def simulate_flash(
     px = eye_cm[0] * 0.01 + 0.25 * d[0]
     py = eye_cm[1] * 0.01 + 0.25 * d[1]
     pz = eye_cm[2] * 0.01 + 0.25 * d[2]
-    vx = spec.speed * d[0] + spec.vel_inherit * player_vel_m[0]
-    vy = spec.speed * d[1] + spec.vel_inherit * player_vel_m[1]
-    vz = spec.speed * d[2] + spec.z_loft + spec.vel_inherit * player_vel_m[2]
+    aimed = aimed_launch(spec.kind, yaw_deg, pitch_deg)
+    vx = aimed[0] + spec.vel_inherit * player_vel_m[0]
+    vy = aimed[1] + spec.vel_inherit * player_vel_m[1]
+    vz = aimed[2] + spec.vel_inherit * player_vel_m[2]
 
     if launch_velocity_m is not None:
         # Replay cast coordinates already include the spawn offset.

@@ -1624,10 +1624,9 @@ def study_throw(world: Json, body: Json) -> Json:
         if measured:
             # Keep the recorded momentum and loft. Change only the aimed component.
             eye = tuple(path[0][1:])
-            before = flash_sim.direction(origin[4], origin[5])
-            after = flash_sim.direction(*aim)
-            launch = tuple(v + flash_sim.SPECS[kind].speed * (b - a)
-                           for v, a, b in zip(measured, before, after))
+            before = flash_sim.aimed_launch(kind, origin[4], origin[5])
+            after = flash_sim.aimed_launch(kind, *aim)
+            launch = tuple(v + b - a for v, a, b in zip(measured, before, after))
     sim = flash_sim.simulate_flash(mesh, eye, *aim, kind=kind, player_vel_m=velocity,
                                    launch_velocity_m=launch)
     pop = sim["pop"]
