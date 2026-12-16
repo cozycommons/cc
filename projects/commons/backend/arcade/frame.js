@@ -304,7 +304,8 @@ function playerVars(player) {
 }
 
 const SHELL_TABS = {rstris: 'hub', '': 'hub', sprint: 'sprint', marathon: 'marathon', battle: 'battle',
-  practice: 'practice', 'shell-practice': 'practice', room: 'room'};
+  practice: 'practice', 'shell-practice': 'practice', room: 'room',
+  ultra: 'hub', survival: 'hub', mono: 'hub', nblox: 'hub'};
 function bindShellMode() {
   window.arcadePracticeCall = (name, args) => {
     const mode = args?.[0];

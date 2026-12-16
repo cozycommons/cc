@@ -161,10 +161,12 @@ it('tells the page which mode the shell entered, through the no-eval player only
     window.arcadePracticeCall('blocksShellMode', ['battle']);
     window.arcadePracticeCall('blocksShellMode', ['shell-practice']);
     window.arcadePracticeCall('blocksShellMode', ['rstris']);
+    window.arcadePracticeCall('blocksShellMode', ['marathon']);
+    window.arcadePracticeCall('blocksShellMode', ['ultra']);
     window.arcadePracticeCall('blocksShellMode', ['options']);
     window.arcadePracticeCall('blocksShellMode', [{mode: 'battle'}]);
     expect(window.arcadePracticeCall('blocksCoachEnabled', [null])).toBeUndefined();
-    expect(modes()).toEqual(['battle', 'practice', 'hub']);
+    expect(modes()).toEqual(['battle', 'practice', 'hub', 'marathon', 'hub']);
     send.mockRestore();
   } finally {
     delete window.arcadePracticeCall;
