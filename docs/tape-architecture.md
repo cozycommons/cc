@@ -4,6 +4,8 @@
 
 ## Watch a recording
 
+Open [Public replays](https://cozycommons.dev/tape/public) to browse players with or without a Commons account. When signed in, **My Tape** returns to your own recordings. **Share Profile** copies a link to your public library for the selected game. **Share** on a recording copies a direct link to it. Use **Share** in the player to include the current round, time and study view.
+
 Start with the question above the recording. Choose **Match view** for the full round, **Study** for a duel, or **Sandbox** to try a throw on an installed VALORANT map. A missing map is identified in the library. The Maps tab links to the latest recording on each installed map.
 
 Study opens the first tracked duel when the recording supplies fight locations. A link with a round or clip opens that exact selection. Watch the approach before comparing aim, movement, utility and the opponent’s view. When a flash was thrown elsewhere in the round, Utility offers that throw separately.

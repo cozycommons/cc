@@ -38,6 +38,113 @@ describe('CoachApp', () => {
     mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
   });
 
+  it('shows public recordings to Commons guests without sending their anonymous token to owner routes', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'guest', user: { id: 'guest', is_anonymous: true } } } });
+    const requests = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ maps: [], matches: [], people: [{ username: 'casey', display_name: 'Casey', matches_count: 1 }] }),
+    });
+    render(<MemoryRouter initialEntries={['/tape']}><CoachApp /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: /Casey/ })).toHaveAttribute('href', '/tape/@casey');
+    for (const [url, init] of requests.mock.calls) {
+      expect(String(url)).toContain('/coach/public/');
+      expect(init?.headers?.Authorization).toBeUndefined();
+    }
+  });
+
+  it('opens a public profile when the account session cannot be restored', async () => {
+    mockGetSession.mockRejectedValue(new Error('Unable to restore account'));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ maps: [], matches: [], player_profile: { display_name: 'Casey', username: 'casey' } }),
+    });
+    render(<MemoryRouter initialEntries={['/tape/@casey']}><CoachApp /></MemoryRouter>);
+    expect(await screen.findByText('Casey')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'All Players' })).toHaveAttribute('href', '/tape/public');
+  });
+
+  it('distinguishes a slow or failed profile lookup from an empty library and retries in place', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    const pending = Promise.withResolvers();
+    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        maps: [{ map_id: 'bind', display_name: 'Bind' }],
+        matches: [{ match_id: 'demo', map_id: 'bind', has_replay: true, analysis_status: 'ready' }],
+      }),
+    });
+    render(<MemoryRouter initialEntries={['/tape/@casey']}><CoachApp /></MemoryRouter>);
+    expect(await screen.findByText(/Loading recordings/)).toBeInTheDocument();
+    expect(screen.queryByText(/0 playable/)).toBeNull();
+    pending.reject(new Error('Server unavailable'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server unavailable');
+    expect(screen.queryByText(/0 playable|Nothing to watch|No recordings/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/1 playable match/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Share replay' })).toBeEnabled();
+  });
+
+  it('lets a signed-in friend browse public replays from an empty account and return to their own Tape', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'friend', user: { id: 'friend' } } } });
+    const shared = { match_id: 'demo', public_id: 'demo~upload', agent: 'Skye', map_id: 'bind', has_replay: true, analysis_status: 'ready' };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = String(url);
+      const pub = path.includes('/coach/public/bootstrap');
+      const profile = path.includes('player=%40casey');
+      return { ok: true, json: async () => ({
+        maps: [{ map_id: 'bind', display_name: 'Bind' }],
+        profile: { handle: 'Friend' },
+        people: pub ? [{ username: 'casey', display_name: 'Casey', matches_count: 1 }] : [],
+        player_profile: profile ? { username: 'casey', display_name: 'Casey' } : null,
+        matches: pub ? [shared] : [],
+      }) };
+    });
+    render(<MemoryRouter initialEntries={['/tape']}><CoachApp /></MemoryRouter>);
+    expect(await screen.findByText('Friend')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Casey/ })).toHaveAttribute('href', '/tape/@casey');
+    expect(screen.queryByRole('button', { name: 'Share replay' })).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Public replays' }));
+    fireEvent.click(await screen.findByRole('link', { name: /Casey/ }));
+    fireEvent.click(await screen.findByRole('link', { name: 'All Players' }));
+    expect(await screen.findByRole('button', { name: 'Share replay' })).toBeEnabled();
+    expect(screen.queryByRole('link', { name: /Sign in to upload/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pin' })).toBeNull();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Clipboard blocked'));
+    fireEvent.click(screen.getByRole('button', { name: 'Share replay' }));
+    const share = await screen.findByLabelText('Direct replay URL');
+    expect(share).toHaveFocus();
+    expect(share.selectionEnd - share.selectionStart).toBe(share.value.length);
+    const link = new URL(share.value);
+    expect(link.pathname).toBe('/tape/public');
+    expect(link.searchParams.get('study')).toBe('demo~upload');
+    fireEvent.click(screen.getByRole('link', { name: 'My Tape' }));
+    expect(await screen.findByText('Friend')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Share replay' })).toBeNull();
+  });
+
+  it.each([true, false])('opens the shared duel and lens outside the catalog when bootstrap succeeds = %s', async (available) => {
+    mockRunViewer.mockClear();
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'friend', user: { id: 'friend' } } } });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = String(url);
+      const match = { public_id: 'demo~upload', map_id: 'abyss', has_replay: true };
+      if (path.includes('/coach/public/matches/demo~upload?')) {
+        return { ok: true, json: async () => ({ match, map: { map_id: 'abyss', display_name: 'Abyss' } }) };
+      }
+      if (path.includes('bootstrap') && !available) throw new Error('Library unavailable');
+      return { ok: true, json: async () => ({ maps: [], matches: [], notes: [] }) };
+    });
+    render(
+      <MemoryRouter initialEntries={['/tape/public?study=demo%7Eupload&mode=study&round=2&t=14.2&clip=1&lens=aim']}>
+        <CoachApp />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(1));
+    const query = new URLSearchParams(mockRunViewer.mock.calls[0][2].query);
+    expect(Object.fromEntries(query)).toMatchObject({ replay: 'demo~upload', round: '2', t: '14.2', clip: '1', lens: 'aim' });
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/coach/bootstrap'))).toBe(false);
+  });
+
   it('loads Open Book replays & 3D maps for signed-out visitors and opens direct ?study= links without sign-in', async () => {
     mockRunViewer.mockClear();
     mockGetSession.mockResolvedValue({ data: { session: null } });

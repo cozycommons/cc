@@ -523,6 +523,10 @@
   color: var(--coach-ink);
 }
 
+.tape-browse-link {
+  text-decoration: none;
+}
+
 .coach-tab.is-active {
   background: var(--coach-moss);
   border-color: var(--coach-moss-deep);
@@ -1694,6 +1698,8 @@
   .tape-mode { flex-direction: column; align-items: center; text-align: center; min-height: 66px; }
   .tape-mode small { display: none; }
   .tape-mode-text strong { font-size: 0.79rem; }
+  .tape-browse-link,
+  .coach-match-actions .tape-share-btn,
   .tape-public-library .coach-match-actions .coach-btn { min-height: 44px; }
   .tape-public-library .coach-match-card { padding: 10px; }
 }
