@@ -1,0 +1,165 @@
+import React from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockGetSession = vi.fn();
+const mockOnAuthStateChange = vi.fn();
+const mockSupabase = {
+  auth: {
+    getSession: mockGetSession,
+    onAuthStateChange: mockOnAuthStateChange,
+  },
+};
+
+vi.mock('../contexts/SupabaseContext', () => ({
+  useSupabase: () => ({ supabase: mockSupabase }),
+}));
+
+vi.mock('../api', () => ({
+  getUrl: () => 'https://api.example.test',
+}));
+
+import HaloLobby from './HaloLobby.jsx';
+
+const SESSION = {
+  access_token: 'supa-jwt',
+  user: { id: 'u-host', is_anonymous: false },
+};
+
+const META = {
+  maps: [
+    { id: 'bloodgulch', label: 'Blood Gulch' },
+    { id: 'hangemhigh', label: "Hang 'Em High" },
+  ],
+  gametypes: [
+    { id: 'slayer', label: 'Slayer' },
+    { id: 'team_slayer', label: 'Team Slayer' },
+  ],
+  bot_skills: ['recruit', 'easy', 'normal', 'heroic', 'veteran', 'legendary'],
+  server: { online: true, tick_ms_avg: 0.7 },
+};
+
+function makeRoom(overrides = {}) {
+  return {
+    code: 'blood-abc123',
+    host_user_id: 'u-host',
+    is_host: true,
+    status: 'waiting',
+    match_seq: 0,
+    settings: {
+      map: 'bloodgulch',
+      map_label: 'Blood Gulch',
+      gametype: 'slayer',
+      gametype_label: 'Slayer',
+      bots_count: 6,
+      bots_skill: 'normal',
+      bots_teams: 'even',
+    },
+    member_count: 2,
+    members: [
+      { user_id: 'u-host', name: 'MasterChief', ready: true, is_host: true },
+      { user_id: 'u-friend', name: 'Cortana', ready: true, is_host: false },
+    ],
+    launch_url: null,
+    server: { online: true, tick_ms_avg: 0.7 },
+    ...overrides,
+  };
+}
+
+describe('HaloLobby', () => {
+  beforeEach(() => {
+    mockGetSession.mockReset();
+    mockOnAuthStateChange.mockReset();
+    mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    vi.restoreAllMocks();
+  });
+
+  it('shows sign-in gate when signed out', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Sign in to play Halo: Combat Evolved/i)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /← All Games/i }).getAttribute('href')).toBe('/arcade');
+  });
+
+  it('creates a waiting room and launches directly into match when host clicks Start Match', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const waitingRoom = makeRoom();
+    const startedRoom = makeRoom({
+      status: 'in_progress',
+      match_seq: 1,
+      launch_url: 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + 'a'.repeat(64) + '&lobby=blood-abc123#profile=wp.tok',
+    });
+
+    const fetchMock = vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/halo/rooms') && method === 'POST') return { ok: true, json: async () => waitingRoom };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123') && method === 'GET') return { ok: true, json: async () => waitingRoom };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123/start') && method === 'POST') return { ok: true, json: async () => startedRoom };
+      return { ok: false, json: async () => ({ detail: `Unexpected ${method} ${url}` }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const navigateTo = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Dedicated Server Online/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Open Waiting Room/i }));
+
+    expect(await screen.findByText(/Squad Roster \(2 humans\)/i)).toBeTruthy();
+    expect(screen.getByText(/\+ 6 Server AI Bots \(normal\)/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Match for Everyone/i }));
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(startedRoom.launch_url));
+  });
+
+  it('shows Join Match Now for late joiners entering an in-progress room', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'supa-jwt', user: { id: 'u-friend', is_anonymous: false } } },
+    });
+    const inProgress = makeRoom({
+      is_host: false,
+      status: 'in_progress',
+      match_seq: 1,
+      launch_url: 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + 'b'.repeat(64) + '&lobby=blood-abc123#profile=wp.tok',
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms')) return { ok: true, json: async () => ({ rooms: [inProgress] }) };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123')) return { ok: true, json: async () => inProgress };
+      return { ok: false, json: async () => ({ detail: 'Unexpected' }) };
+    }));
+    const navigateTo = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo/blood-abc123']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const joinBtn = await screen.findByRole('button', { name: /Join Match Now \(Blood Gulch\)/i });
+    expect(navigateTo).not.toHaveBeenCalled();
+    fireEvent.click(joinBtn);
+    expect(navigateTo).toHaveBeenCalledWith(inProgress.launch_url);
+  });
+});

@@ -18,6 +18,7 @@ function resolveThumb(game) {
 }
 
 function modeLink(id) {
+  if (id === 'halo-ce') return '/arcade/halo';
   return '/arcade?game=' + encodeURIComponent(id);
 }
 
@@ -158,6 +159,11 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
       <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
       <div className="portal-spot-actions">
         {actions}
+        {!guest && game.id === 'halo-ce' && (
+          <Link className="portal-spot-more" to="/arcade/halo">
+            <Users size={16} aria-hidden="true" />Multiplayer Lobby
+          </Link>
+        )}
         <button type="button" className="portal-spot-more" onClick={() => setOpen(true)}><Info size={16} aria-hidden="true" />Game info</button>
       </div>
       {guest && <p className="portal-spot-note">Xbox Games need a Cozy Commons account for cloud saves.</p>}
