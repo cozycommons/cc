@@ -269,7 +269,7 @@ function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, laun
 
 export default function ModeLobby({
   games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history,
-  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children,
+  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, fridge, children,
 }) {
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
@@ -297,6 +297,7 @@ export default function ModeLobby({
           <ul className="portal-grid">{classicCatalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
         </section>}
         {guestSeat}
+        {!detail && fridge}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
           <h2 id="portal-title"><Gamepad2 />{detail.title}</h2>
           <div className="portal-feature">
