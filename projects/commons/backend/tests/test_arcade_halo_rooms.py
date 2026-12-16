@@ -81,7 +81,7 @@ def test_halo_waiting_room_lifecycle_start_and_join_in_progress(monkeypatch):
     assert sbody["status"] == "in_progress"
     assert sbody["match_seq"] == 1
     assert sbody["launch_url"].startswith(f"{PLAYER}/arcade/w/wl.")
-    assert f"?play=1&join={FAKE_INVITE}&lobby={code}#profile=wp." in sbody["launch_url"]
+    assert f"?play=1&join={FAKE_INVITE}&lobby={code}&map=hangemhigh#profile=wp." in sbody["launch_url"]
     assert srv.calls == [("hangemhigh", "team_slayer", 8, "heroic", "even")]
 
     # Bob polls or joins in progress and receives his own personal launch URL with the active invite.
@@ -89,7 +89,7 @@ def test_halo_waiting_room_lifecycle_start_and_join_in_progress(monkeypatch):
     bstate = api.get(f"/arcade/halo/rooms/{code}").json()
     assert bstate["status"] == "in_progress"
     assert bstate["launch_url"].startswith(f"{PLAYER}/arcade/w/wl.")
-    assert f"?play=1&join={FAKE_INVITE}&lobby={code}#profile=wp." in bstate["launch_url"]
+    assert f"?play=1&join={FAKE_INVITE}&lobby={code}&map=hangemhigh#profile=wp." in bstate["launch_url"]
     assert bstate["launch_url"] != sbody["launch_url"]
 
     # Host can return room to waiting for next round.
@@ -177,3 +177,111 @@ def test_dedicated_server_client_wakes_sleeping_container(monkeypatch):
     client._ensure_awake(max_wait_s=5.0)
     assert awake["woke"] == 1
     assert client.status()["online"] is True
+
+
+def test_dedicated_server_client_reuses_session_and_caches_status(monkeypatch):
+    import httpx
+
+    counts = {"login": 0, "status": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/login":
+            counts["login"] += 1
+            return httpx.Response(200, json={"ok": True, "csrf": "csrf-tok"})
+        if request.url.path == "/api/status":
+            counts["status"] += 1
+            return httpx.Response(
+                200,
+                json={"ok": True, "state": "lobby", "players": 2, "max_players": 16, "tick_ms_avg": 0.9, "listing": {"invite": f"halo://join/{FAKE_INVITE}"}},
+            )
+        raise AssertionError(f"Unexpected {request.url.path}")
+
+    client = DedicatedServerClient(base_url="http://cozy-halo-server:8080", password="pw")
+    monkeypatch.setattr(
+        client,
+        "_client",
+        lambda: httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(handler)),
+    )
+
+    # 10 rapid status polls should only login ONCE and hit /api/status ONCE inside the cache window.
+    for _ in range(10):
+        st = client.status()
+        assert st["online"] is True
+        assert st["invite"] == FAKE_INVITE
+    assert counts["login"] == 1
+    assert counts["status"] == 1
+
+    # Forced status poll reuses the existing login session without logging in again.
+    client.status(force=True)
+    assert counts["login"] == 1
+    assert counts["status"] == 2
+
+
+def test_single_active_match_lock_and_join_wakes_stale_invite(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    hub = HaloRoomHub()
+    srv = FakeDedicatedServer()
+    srv_state = {"online": True, "invite": FAKE_INVITE}
+    srv.status = lambda: {
+        "configured": True,
+        "online": srv_state["online"],
+        "state": "playing" if srv_state["online"] else None,
+        "map": "bloodgulch",
+        "gametype": "slayer",
+        "players": 2 if srv_state["online"] else 0,
+        "max_players": 16,
+        "tick_ms_avg": 1.0,
+        "invite": srv_state["invite"] if srv_state["online"] else None,
+    }
+    new_invite = "b" * 64
+
+    def fake_start(**kwargs):
+        srv.calls.append(kwargs)
+        srv_state["online"] = True
+        srv_state["invite"] = new_invite if len(srv.calls) > 1 else FAKE_INVITE
+        return {"invite": srv_state["invite"], "state": "playing", "tick_ms_avg": 1.1, "players": 1}
+
+    srv.start_match = fake_start
+    env.app.state.arcade_halo_rooms = hub
+    env.app.state.arcade_halo_server = srv
+
+    alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    bob = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "Spartan")
+
+    active_user = {"u": alice}
+    env.app.dependency_overrides[current_user] = lambda: active_user["u"]
+    api = TestClient(env.app, base_url=API)
+
+    r1 = api.post("/arcade/halo/rooms", json={"map": "bloodgulch", "gametype": "slayer", "bots_count": 6}).json()["code"]
+    assert api.post(f"/arcade/halo/rooms/{r1}/start").status_code == 200
+
+    # Bob creates a second room -> sees server_busy_room and cannot hijack the live match.
+    active_user["u"] = bob
+    r2_body = api.post("/arcade/halo/rooms", json={"map": "wizard", "gametype": "slayer", "bots_count": 4}).json()
+    assert r2_body["server_busy_room"] == r1
+    conflict = api.post(f"/arcade/halo/rooms/{r2_body['code']}/start")
+    assert conflict.status_code == 409
+
+    # If the server idled out while r1 was in_progress, GET reports needs_relaunch and POST /join wakes & restarts it.
+    active_user["u"] = alice
+    srv_state["online"] = False
+    stale_view = api.get(f"/arcade/halo/rooms/{r1}").json()
+    assert stale_view["needs_relaunch"] is True
+    assert stale_view["launch_url"] is None
+
+    rejoined = api.post(f"/arcade/halo/rooms/{r1}/join")
+    assert rejoined.status_code == 200
+    assert rejoined.json()["needs_relaunch"] is False
+    assert f"&join={new_invite}&lobby={r1}&map=bloodgulch#profile=wp." in rejoined.json()["launch_url"]
+
+
+def test_bot_slots_scale_down_for_large_human_squads():
+    hub = HaloRoomHub()
+    host = "u-0"
+    code = hub.create_room(user_id=host, name="Host", bots_count=12)["code"]
+    for i in range(1, 8):
+        hub.join_or_heartbeat(code, user_id=f"u-{i}", name=f"P{i}")
+    # 8 humans + 2 reserved split-screen/late slots = 10 reserved -> max 6 bots on 16-player server.
+    cfg = hub.get_for_start(code, user_id=host, server_status={"online": True, "max_players": 16})
+    assert cfg["bots_count"] == 6
