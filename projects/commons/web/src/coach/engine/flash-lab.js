@@ -9,6 +9,13 @@ const LAB_THROWS = {
   overhand: { label: "Overhand", range: "Long", maxFuse: "1.6", input: "Left-click" },
 };
 const SIM_STANDING_ERROR_M = 0.8;
+const MAX_HOLDS = 16;
+
+export function holdsLine(holds) {
+  if (!holds || !Array.isArray(holds.spots) || !holds.spots.length) return "";
+  const pct = (v) => `${Math.round(Number(v) * 100)}%`;
+  return `${holds.site} site: blinds ${pct(holds.blinded_share)} of the usual Immortal+ holds, ${pct(holds.pop_share)} as pop-flashes. Early call: not yet shown to predict real blinds.`;
+}
 const ANCHOR_ZOOM = 4;
 
 export function lineupFeel(lineup) {
@@ -130,6 +137,21 @@ export function createFlashLab({
   simBurst.visible = false;
   group.add(actualTube, altTube, actualPopMesh, altPopMesh, altPopRing, aimRing, anchorMark, simOrb, simBurst);
 
+  const holdMats = {
+    pop: new THREE.MeshBasicMaterial({ color: 0x4ef2a1, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthTest: false }),
+    slow: new THREE.MeshBasicMaterial({ color: 0xffc65c, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthTest: false }),
+    miss: new THREE.MeshBasicMaterial({ color: 0xff6b6b, side: THREE.DoubleSide, transparent: true, opacity: 0.75, depthTest: false }),
+  };
+  const holdGeo = new THREE.RingGeometry(0.35, 0.6, 28);
+  const holdPool = Array.from({ length: MAX_HOLDS }, () => {
+    const m = new THREE.Mesh(holdGeo, holdMats.miss);
+    m.rotation.x = -Math.PI / 2;
+    m.renderOrder = 12;
+    m.visible = false;
+    group.add(m);
+    return m;
+  });
+
   // Pooled bounce rings (up to 4)
   const bounceGeo = new THREE.RingGeometry(0.18, 0.30, 18);
   const bounceMat = new THREE.MeshBasicMaterial({ color: 0xffd166, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
@@ -208,6 +230,7 @@ export function createFlashLab({
     singlePreview = false;
     for (const r of bounceRings) r.visible = false;
     for (const d of dotPool) d.visible = false;
+    for (const h of holdPool) h.visible = false;
     setInspecting(false);
     onInvalidate?.();
   }
@@ -564,6 +587,7 @@ export function createFlashLab({
       if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
       lastLabResult = nextResult;
       showLabResult(lastLabResult);
+      showHolds(nextResult.holds);
       showAnchor(pose, nextResult.lineup);
     } catch (err) {
       if (disposed || mySeq !== simSeq || !open || reqMap !== currentMap) return;
@@ -574,6 +598,20 @@ export function createFlashLab({
         if (open && activeTab === "lab") renderPanel();
       }
     }
+  }
+
+  function showHolds(holds) {
+    const spots = Array.isArray(holds?.spots) ? holds.spots : [];
+    const top = Math.max(...spots.map((s) => Number(s.share) || 0), 0.001);
+    holdPool.forEach((m, i) => {
+      const s = spots[i];
+      m.visible = !!s;
+      if (!s) return;
+      m.position.copy(W(s.x, s.y, s.eye_z - 155));
+      m.material = s.pop_flash ? holdMats.pop : s.blinded ? holdMats.slow : holdMats.miss;
+      m.scale.setScalar(0.7 + 0.8 * Math.sqrt((Number(s.share) || 0) / top));
+    });
+    onInvalidate?.();
   }
 
   function showAnchor(pose, lineup) {
@@ -844,7 +882,8 @@ export function createFlashLab({
       ? `<div class="fl-res">
           <strong>${lineupName ? esc(lineupName) + " · " : ""}${selected.label} · ${fuse}${bounces ? ` · ${bounces} bounce${bounces === 1 ? "" : "s"}` : ""}</strong>
           <p>${esc(lastLabResult.verdict)}</p>
-          <div class="fl-legend"><span><i style="background:#4ef2a1"></i>Pop-flash (&le;250 ms)</span><span><i style="background:#ffc65c"></i>Telegraphed</span></div>
+          ${holdsLine(lastLabResult.holds) ? `<p class="fl-holds">${esc(holdsLine(lastLabResult.holds))}</p>` : ""}
+          <div class="fl-legend"><span><i style="background:#4ef2a1"></i>Pop-flash (&le;250 ms)</span><span><i style="background:#ffc65c"></i>Telegraphed</span>${lastLabResult.holds ? '<span><i style="background:#ff6b6b"></i>Hold missed</span>' : ""}</div>
           ${renderAnchor()}
           ${saveForm}
         </div>`

@@ -1667,7 +1667,8 @@ def flash_lab_simulate(body: Json) -> Json:
     mesh = flash_sim.load_map_collision(DATA, map_name)
     res = flash_sim.evaluate_flash_lab(mesh, eye, yaw, pitch, kind=kind)
     lineup = flash_sim.lineup_aid(mesh, eye, yaw, pitch, kind)
-    return {**res, "lineup": lineup, "map": map_name, "has_mesh": mesh is not None}
+    holds = flash_sim.hold_coverage(mesh, res["path"], res["pop"], eye, flash_sim.load_holds(map_name))
+    return {**res, "lineup": lineup, "holds": holds, "map": map_name, "has_mesh": mesh is not None}
 
 
 def flash_lab_saved(map_name: str = "") -> Json:

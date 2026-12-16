@@ -38,3 +38,22 @@ def test_lineup_aid_finds_the_wall_under_the_crosshair_and_measures_wiggle():
     assert aid["anchor"]["point"][0] == 400.0
     assert 0 < aid["aim_wiggle_m"] < 2
     assert 0 < aid["step_wiggle_m"] < 2
+
+
+def test_hold_coverage_weights_holds_on_the_nearest_site():
+    floor = [-3000, -3000, 0, 3000, -3000, 0, 3000, 3000, 0, -3000, -3000, 0, 3000, 3000, 0, -3000, 3000, 0]
+    wall = [1500, 200, 0, 1500, 3000, 0, 1500, 3000, 600, 1500, 200, 0, 1500, 3000, 600, 1500, 200, 600]
+    mesh = flash_sim.CollisionMesh.from_raw_cm(floor + wall)
+    sites = {
+        "A": [
+            {"x": 2000, "y": -500, "eye_z": 160, "share": 0.3},
+            {"x": 2000, "y": 1500, "eye_z": 160, "share": 0.1},
+        ],
+        "B": [{"x": -90000, "y": 0, "eye_z": 160, "share": 0.5}],
+    }
+    path = [[0.0, 0, 0, 160], [0.5, 1000, -300, 300]]
+    pop = [0.5, 1000, -300, 300]
+    cover = flash_sim.hold_coverage(mesh, path, pop, (0, 0, 160), sites)
+    assert cover["site"] == "A"
+    assert [s["blinded"] for s in cover["spots"]] == [True, False]
+    assert cover["blinded_share"] == 0.75

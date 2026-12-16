@@ -2891,3 +2891,8 @@
   font-size: 11px;
   color: var(--muted);
 }
+
+.coach-engine-root .fl-res .fl-holds {
+  color: var(--text, #e6e8ee);
+  font-weight: 600;
+}

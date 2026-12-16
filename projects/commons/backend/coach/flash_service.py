@@ -111,72 +111,6 @@ def warm_collision_index(assets: CoachMapAssetStore, game_id: str, map_id: str, 
     _MESH_CACHE.get(collision_gz)
 
 
-def _actor_angle_deg(eye_cm: tuple[float, float, float], yaw_deg: float | None, pop_cm: list[float], pitch_deg: float = 0.0) -> float | None:
-    if yaw_deg is None or len(pop_cm) < 4:
-        return None
-    dx = float(pop_cm[1]) - eye_cm[0]
-    dy = float(pop_cm[2]) - eye_cm[1]
-    dz = float(pop_cm[3]) - eye_cm[2]
-    dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-    if dist < 1e-3:
-        return 0.0
-    fx, fy, fz = flash_sim.direction(yaw_deg, pitch_deg)
-    dot = (dx * fx + dy * fy + dz * fz) / dist
-    return round(math.degrees(math.acos(max(-1.0, min(1.0, dot)))), 1)
-
-
-def _eval_actor_flash(
-    mesh: flash_sim.CollisionMesh,
-    path_cm: list[list[float]],
-    pop_cm: list[float],
-    actor: dict[str, Any],
-    smokes_m: list[tuple[float, float, float, float]],
-) -> dict[str, Any] | None:
-    pos = actor.get("eye_cm") or actor.get("pos_cm")
-    if not (isinstance(pos, (list, tuple)) and len(pos) == 3) or len(pop_cm) < 4:
-        return None
-    eye = (float(pos[0]), float(pos[1]), float(pos[2]))
-    actor_yaw = float(actor["yaw_deg"]) if actor.get("yaw_deg") is not None else None
-    actor_pitch = float(actor.get("pitch_deg", 0.0))
-    angle = _actor_angle_deg(eye, actor_yaw, pop_cm, actor_pitch)
-    eye_m = (eye[0] * 0.01, eye[1] * 0.01, eye[2] * 0.01)
-    pop_m = (float(pop_cm[1]) * 0.01, float(pop_cm[2]) * 0.01, float(pop_cm[3]) * 0.01)
-
-    reason: str | None = None
-    dw: int | None = None
-    if math.dist(eye_m, pop_m) > flash_sim.MAX_BLIND_DIST_M:
-        reason = "Out of range"
-    elif flash_sim._segment_blocked_by_smokes(eye_m, pop_m, smokes_m):
-        reason = "Blocked by smoke"
-    elif not mesh.has_los(eye_m, pop_m):
-        reason = "Blocked by wall"
-    elif angle is not None and angle > 90.0:
-        reason = "Facing away"
-    else:
-        dw = flash_sim.dodge_window_ms(
-            mesh,
-            path_cm,
-            pop_cm,
-            eye,
-            actor_yaw,
-            times_are_ms=False,
-            enemy_pitch_deg=actor_pitch,
-            smokes_m=smokes_m,
-        )
-        if dw is None:
-            reason = "Blocked by wall"
-
-    return {
-        "id": str(actor.get("id") or ""),
-        "label": str(actor.get("label") or actor.get("agent") or ""),
-        "blinded": dw is not None,
-        "dodge_ms": dw,
-        "pop_flash": dw is not None and dw <= flash_sim.POP_FLASH_MS,
-        "angle_deg": angle,
-        "reason": reason,
-    }
-
-
 def simulate_throw(
     assets: CoachMapAssetStore,
     *,
@@ -226,7 +160,7 @@ def simulate_throw(
         if not pop_cm or not path_cm or not actors:
             return out
         for actor in actors[:16]:
-            verdict = _eval_actor_flash(mesh, path_cm, pop_cm, actor, smokes_m)
+            verdict = flash_sim.actor_blind(mesh, path_cm, pop_cm, actor, smokes_m)
             if verdict is not None:
                 out.append(verdict)
         return out
@@ -259,6 +193,9 @@ def simulate_throw(
         "recorded_verdicts": recorded_verdicts,
         "calibrated": launch is not None,
         "lineup": None if launch is not None else flash_sim.lineup_aid(mesh, origin_cm, wrapped_yaw, pitch_deg, kind),
+        "holds": None if launch is not None else flash_sim.hold_coverage(
+            mesh, lab.get("path", []), pop or [], origin_cm, flash_sim.load_holds(map_id)
+        ),
     }
 
 
@@ -330,7 +267,7 @@ def check_hold_los(
     direct: bool | None = None
     warning: int | None = None
     if flash_path and flash_pop and len(flash_pop) >= 4:
-        verdict = _eval_actor_flash(
+        verdict = flash_sim.actor_blind(
             mesh,
             flash_path,
             flash_pop,

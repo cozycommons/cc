@@ -6,7 +6,7 @@ vi.mock('./coachBridge.js', () => ({
   coachFetch: (...args) => mockCoachFetch(...args),
 }));
 
-import { createFlashLab, lineupFeel } from './flash-lab.js';
+import { createFlashLab, holdsLine, lineupFeel } from './flash-lab.js';
 
 function createLabHarness({ choosingSpot, onSnapshot } = {}) {
   const scene = new THREE.Scene();
@@ -125,6 +125,13 @@ describe('flash-lab async safety & auto-throw', () => {
     expect(card.querySelector('.fl-feel')).toHaveAttribute('data-grade', 'forgiving');
     panel.querySelector('#fl-clear-btn').click();
     expect(panel.querySelector('.fl-anchor')).toBeNull();
+  });
+
+  it('says what share of the usual holds a throw blinds', () => {
+    expect(holdsLine({ site: 'B', blinded_share: 0.64, pop_share: 0.3, spots: [{}] }))
+      .toBe('B site: blinds 64% of the usual Immortal+ holds, 30% as pop-flashes. Early call: not yet shown to predict real blinds.');
+    expect(holdsLine(null)).toBe('');
+    expect(holdsLine({ site: 'A', blinded_share: 0, pop_share: 0, spots: [] })).toBe('');
   });
 
   it('grades wiggle room by the worst of aim and footing error', () => {
