@@ -21,7 +21,11 @@ function modeLink(id) {
 }
 
 function isClassic(game) {
-  return game?.kind === 'flash' || game?.kind === 'wasm' || game?.group === 'Classic Games';
+  return game?.kind === 'flash' || game?.kind === 'wasm' || game?.kind === 'web_bundle' || game?.group === 'Classic Games';
+}
+
+function isXbox(game) {
+  return game?.kind === 'web_bundle';
 }
 
 function BlockBoard() {
@@ -64,6 +68,11 @@ const CLASSICS = {
     summary: 'Build a squad of five soldier classes and take on the campaign.',
     controls: {Move: 'A / D', Jump: 'W / ↑', Crouch: 'S / ↓', 'Aim & fire': 'Mouse', Reload: 'R / Right click', Switch: 'Q / Shift', Killstreak: 'E / Ctrl'},
   },
+  'halo-ce': {
+    genre: 'Xbox · FPS', by: 'Bungie · OpenCE', site: 'WebGL 2', year: 2001,
+    summary: 'Multiplayer System Link with friends and the full 10-mission Campaign in your browser with cloud saves.',
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', 'Interact / Use': 'E / Tab', Reload: 'R', Grenade: 'G / Right click', Melee: 'F', Pause: 'Esc'},
+  },
 };
 const MODES = {
   sprint: ['40 lines', 'Clear 40 lines as fast as you can.'],
@@ -95,7 +104,9 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   const info = CLASSICS[game.id];
   const mode = MODES[game.id];
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
-  const badge = game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
+  const badge = isXbox(game)
+    ? 'WebGL 2 · Co-op'
+    : game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
   function handleClick(event) {
     if (!directShell || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
@@ -168,7 +179,8 @@ function KeyGuide({game}) {
 }
 
 function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, launching, invite}) {
-  const coop = games.find(game => game.coop);
+  const coop = games.find(game => game.coop && !isXbox(game));
+  const detailCoop = Boolean(detail?.coop && !isXbox(detail));
   if (!coop && !rooms.length) return null;
   return <section className="portal-panel" aria-labelledby="portal-coop-rooms">
     <h2 id="portal-coop-rooms"><Users />Live Co-op Rooms</h2>
@@ -179,7 +191,7 @@ function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, laun
           <Link to={modeLink(room.game_id) + '&coop=' + encodeURIComponent(room.room) + '&role=guest'}>Join P2</Link>
         </li>)}
       </ul> : !invite && <p>No open rooms right now.</p>}
-      {detail?.coop ? guest ? <p>{canSignIn ? <><a href={signInHref}>Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
+      {detailCoop ? guest ? <p>{canSignIn ? <><a href={signInHref}>Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
         <button type="button" className="portal-host" disabled={launching} onClick={onHost}>Host Co-op</button>
         : coop && <p><Link to={modeLink(coop.id)}>Play {coop.title} ›</Link></p>}
     </div>
@@ -192,7 +204,11 @@ export default function ModeLobby({
 }) {
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
-  const catalog = hub ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id)] : games;
+  const xboxGames = games.filter(game => isXbox(game));
+  const classicCatalog = hub
+    ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
+    : games.filter(game => !isXbox(game));
+  const catalog = [...classicCatalog, ...xboxGames];
   const classic = isClassic(detail);
   const info = CLASSICS[detail?.id];
   const inRstris = hub && detail && (detail === hub || MODES[detail.id]);
@@ -205,9 +221,13 @@ export default function ModeLobby({
     </nav>
     <div className="portal-columns">
       <div className="portal-main">
-        {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
-          <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{catalog.length} {catalog.length === 1 ? 'game' : 'games'}</span></h2>
-          <ul className="portal-grid">{catalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
+        {!detail && classicCatalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
+          <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{classicCatalog.length} {classicCatalog.length === 1 ? 'game' : 'games'}</span></h2>
+          <ul className="portal-grid">{classicCatalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
+        </section>}
+        {!detail && xboxGames.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-xbox">
+          <h2 id="portal-xbox"><Gamepad2 />Xbox Games <span aria-hidden="true">{xboxGames.length} {xboxGames.length === 1 ? 'game' : 'games'}</span></h2>
+          <ul className="portal-grid">{xboxGames.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
         </section>}
         {guestSeat}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
@@ -215,8 +235,8 @@ export default function ModeLobby({
           <div className="portal-feature">
             <Cover game={detail} />
             <div>
-              <strong>{classic ? (detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
-                {detail.coop && ' · 2P WebRTC Co-op'}</strong>
+              <strong>{isXbox(detail) ? 'Xbox · WebGL 2' : classic ? (detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
+                {detail.coop && (isXbox(detail) ? ' · Multiplayer & Campaign' : ' · 2P WebRTC Co-op')}</strong>
               {info && <p className="portal-byline">{info.by} · {info.site}, {info.year}</p>}
               <p>{detail === hub && hub.shell ? 'Choose a mode in the game, check your stats or invite a friend. You can also start a mode below.' : info?.summary || detail.description || MODES[detail.id]?.[1]}</p>
               {detail.id === 'boxhead-2play' && <p>Pick Cooperative or Death Match for two players. Use Controls on the room screen to change keys.</p>}

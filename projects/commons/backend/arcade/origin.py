@@ -10,11 +10,13 @@ import re
 from urllib.parse import urlsplit
 
 # Everything the frame document loads, plus the trusted compatibility API, the
-# rooms byte stream, and secret short links for unlisted WebGL/WASM bundles
-# (`/arcade/s/{code}/...`), all served without Commons cookies or bearer tokens.
+# rooms byte stream, secret short links (`/arcade/s/{code}/...`), and signed-in
+# member web_bundle launch routes (`/arcade/w/{ticket}/...`), all served without
+# Commons cookies or bearer tokens.
 PLAYER_PATH = re.compile(
     r"^/arcade/(frame|frame\.js|frame\.css|rooms/stream"
     r"|s/[A-Za-z0-9_-]{8,32}(/.*)?"
+    r"|w/wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}(/.*)?"
     r"|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+))$"
 )
 
