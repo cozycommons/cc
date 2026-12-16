@@ -65,7 +65,7 @@
     "lightningcss": "^1.32.0",
     "postcss": "^8.4.47",
     "tailwindcss": "^4.1.11",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vite-plugin-singlefile": "2.3.4",
     "vitest": "^4.1.12"
   },
