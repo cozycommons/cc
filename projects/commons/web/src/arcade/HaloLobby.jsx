@@ -269,6 +269,28 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
     }
   }
 
+  async function joinMatchNow() {
+    if (!room) return;
+    if (room.launch_url && !room.needs_relaunch) {
+      navigateTo(room.launch_url);
+      return;
+    }
+    setBusy(true); setError('');
+    try {
+      const joined = await request(`halo/rooms/${encodeURIComponent(room.code)}/join`, 'POST');
+      setRoom((prev) => ({ ...prev, ...joined }));
+      if (joined.launch_url) {
+        launchedSeqRef.current = joined.match_seq;
+        setToast('Server awake — dropping into the match…');
+        navigateTo(joined.launch_url);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function returnToWaiting() {
     if (!room) return;
     setBusy(true); setError('');
@@ -466,18 +488,25 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                 </label>
               </div>
 
+              {room.server_busy_room && (
+                <p style={{ color: '#ffcf70' }}>
+                  Dedicated server is currently hosting room <code>{room.server_busy_room}</code>.{' '}
+                  <Link to={`/arcade/halo/${room.server_busy_room}`} style={{ color: '#8ad8ff' }}>Join that room</Link> or wait for it to finish.
+                </p>
+              )}
+
               {!botsSupported && (
                 <p style={{ color: '#ffcf70' }}>Note: AI bots currently support Slayer &amp; Team Slayer. {room.settings.gametype_label} runs humans-only.</p>
               )}
 
               <div className="halo-lobby-actions">
-                {room.status === 'in_progress' && room.launch_url && (
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={() => navigateTo(room.launch_url)}>
-                    Join Match Now ({room.settings.map_label})
+                {room.status === 'in_progress' && (room.launch_url || room.needs_relaunch) && (
+                  <button type="button" className="halo-btn halo-btn-primary" onClick={joinMatchNow} disabled={busy}>
+                    {busy ? 'Waking Server…' : `Join Match Now (${room.settings.map_label})`}
                   </button>
                 )}
                 {room.is_host && (
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={startMatch} disabled={busy}>
+                  <button type="button" className="halo-btn halo-btn-primary" onClick={startMatch} disabled={busy || Boolean(room.server_busy_room)}>
                     {busy ? 'Starting Server…' : room.status === 'in_progress' ? 'Restart / Switch Map' : 'Start Match for Everyone'}
                   </button>
                 )}
@@ -512,6 +541,9 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                   </li>
                 )}
               </ul>
+              <p style={{ marginTop: 12, fontSize: 12, opacity: 0.78, lineHeight: 1.45 }}>
+                <strong>Controllers &amp; Split-Screen:</strong> Plug in 1–4 Xbox, PlayStation, or Switch controllers and press any button so the browser detects them. On Halo&apos;s join screen, choose <em>ADD PLAYER</em> (or press <em>Space</em> to separate Keyboard P1 + Controller P2) to bring up to 4 local players into the same online match.
+              </p>
             </section>
           </div>
         )}
