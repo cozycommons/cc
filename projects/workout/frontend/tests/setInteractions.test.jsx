@@ -405,12 +405,20 @@ function withBrowserStorage(run) {
 }
 
 test('completed workout cannot be restored or rewritten by stale progress', () => withBrowserStorage(values => {
-  const snapshot = sessionPersistence.saveCurrentSessionSnapshot(LIFECYCLE_SESSION);
-  assert.ok(snapshot);
+  const snapshot = sessionPersistence.toCurrentSessionSnapshot(LIFECYCLE_SESSION);
+  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), true);
   sessionPersistence.saveCompletedSessionSnapshot(snapshot.id, { session_id: snapshot.id });
   sessionPersistence.clearCurrentSessionSnapshot();
-  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), null);
+  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), false);
   values.set(workoutStorageKey('currentSession'), JSON.stringify(snapshot));
+  assert.equal(sessionPersistence.loadCurrentSessionSnapshot(), null);
+  assert.equal(values.has(workoutStorageKey('currentSession')), false);
+}));
+
+test('durable workout history prevents restoring a completed snapshot without its completion marker', () => withBrowserStorage(values => {
+  const snapshot = sessionPersistence.toCurrentSessionSnapshot(LIFECYCLE_SESSION);
+  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), true);
+  assert.equal(workoutStore.saveSession({ id: snapshot.id }), true);
   assert.equal(sessionPersistence.loadCurrentSessionSnapshot(), null);
   assert.equal(values.has(workoutStorageKey('currentSession')), false);
 }));
@@ -440,9 +448,9 @@ test('active and completed workout snapshots are scoped to the signed-in account
   values.set('currentSession', JSON.stringify(LIFECYCLE_SESSION));
   setWorkoutAccount(first);
   assert.equal(sessionPersistence.loadCurrentSessionSnapshot(), null);
-  const snapshot = sessionPersistence.saveCurrentSessionSnapshot(LIFECYCLE_SESSION);
-  assert.ok(snapshot);
-  workoutStore.saveSession({ id: snapshot.id });
+  const snapshot = sessionPersistence.toCurrentSessionSnapshot(LIFECYCLE_SESSION);
+  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), true);
+  workoutStore.saveSession({ id: 'separate-completed-session' });
   setWorkoutAccount(second);
   assert.equal(sessionPersistence.loadCurrentSessionSnapshot(), null);
   assert.deepEqual(workoutStore.getSessions(), []);
