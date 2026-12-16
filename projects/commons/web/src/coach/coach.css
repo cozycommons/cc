@@ -1574,10 +1574,6 @@
   color: var(--coach-muted);
 }
 
-.tape-reel-mark {
-  display: block;
-}
-
 .tape-maps-count {
   font-size: 0.8rem;
 }

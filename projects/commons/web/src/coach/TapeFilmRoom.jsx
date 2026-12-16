@@ -1,5 +1,6 @@
 import React from 'react';
 import { formatMapTitle, getMapVisual } from './coachMaps.js';
+import TapeMark from './TapeMark.jsx';
 
 export const TAPE_SOURCE_URL = 'https://github.com/cozycommons/cc/tree/main/projects/commons/web/src/coach';
 export const TAPE_ROADMAP_URL = 'https://github.com/cozycommons/cc/blob/main/docs/tape-architecture.md';
@@ -24,26 +25,6 @@ const MODE_GLYPHS = {
     </svg>
   ),
 };
-
-export function TapeReelMark({ size = 40 }) {
-  return (
-    <svg className="tape-reel-mark" viewBox="0 0 40 40" width={size} height={size} aria-hidden="true" focusable="false">
-      <circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <circle cx="20" cy="20" r="3" fill="currentColor" />
-      {[0, 72, 144, 216, 288].map((deg) => (
-        <circle
-          key={deg}
-          cx={20 + 9 * Math.cos((deg * Math.PI) / 180)}
-          cy={20 + 9 * Math.sin((deg * Math.PI) / 180)}
-          r="3.4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.3"
-        />
-      ))}
-    </svg>
-  );
-}
 
 export function pickLeadRecording(matches, focus) {
   const footage = matches.filter((m) => m.has_replay);
@@ -75,7 +56,7 @@ function LeadArt({ mapId }) {
   const src = vis?.splash || vis?.banner || vis?.minimap;
   return (
     <div className="tape-lead-art">
-      {src ? <img src={src} alt="" loading="lazy" /> : <TapeReelMark size={44} />}
+      {src ? <img src={src} alt="" loading="lazy" /> : <TapeMark size={44} />}
     </div>
   );
 }
