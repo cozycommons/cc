@@ -223,4 +223,13 @@ func TestVersionAndOfflineCatalogCommands(t *testing.T) {
 	if code != 0 || mem["name"] != "rust-course-2026" || len(mem["members"].([]any)) != 1 {
 		t.Fatalf("offline members: %d %s", code, raw)
 	}
+	for _, args := range [][]string{{"find", "--path", "lesson1"}, {"find", "--path=lesson1"}, {"find", "lesson1", "--path", "--limit", "5"}} {
+		found, code, raw := runCLI(t, args...)
+		if code != 0 || len(found["members"].([]any)) != 1 {
+			t.Fatalf("%v: %d %s", args, code, raw)
+		}
+	}
+	if _, code, _ := runCLI(t, "find", "--path"); code != 64 {
+		t.Fatalf("find --path without query: exit %d", code)
+	}
 }

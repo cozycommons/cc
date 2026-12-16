@@ -55,7 +55,8 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge sync               apply new catalog segments and snapshots
   fridge ls [NAMESPACE]     list frozen objects
   fridge members REF        list files inside a frozen object from the local catalog
-  fridge find QUERY         full-text search names, purposes, tags and meta
+  fridge find [--path] QUERY [--limit N]
+                            search objects (or member file paths with --path)
   fridge stats              counts and sizes per kind and namespace
   fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB]
                 [--publish [--label L] [--kind media|site|game] [--entry PATH]]
@@ -548,8 +549,20 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			return map[string]any{"object_id": o.ID, "name": o.Name, "members": members}, nil
 		})
 	case "find":
-		a, err := parseArgs(args[1:], "limit")
-		if err != nil || len(a.pos) != 1 {
+		rest, byPath := withoutFlag(args[1:], "--path")
+		a, err := parseArgs(rest, "limit", "path")
+		if err != nil {
+			return nil, errUsage
+		}
+		query := ""
+		if pval := a.one("path", ""); pval != "" {
+			if byPath || len(a.pos) != 0 {
+				return nil, errUsage
+			}
+			byPath, query = true, pval
+		} else if len(a.pos) == 1 {
+			query = a.pos[0]
+		} else {
 			return nil, errUsage
 		}
 		limit, err := strconv.Atoi(a.one("limit", "100"))
@@ -557,7 +570,14 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			return nil, errUsage
 		}
 		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
-			objs, err := f.Catalog.Find(a.pos[0], limit)
+			if byPath {
+				matches, err := f.Catalog.FindMembers(query, limit)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"members": matches}, nil
+			}
+			objs, err := f.Catalog.Find(query, limit)
 			if err != nil {
 				return nil, err
 			}
