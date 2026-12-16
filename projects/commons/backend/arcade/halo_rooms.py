@@ -85,6 +85,7 @@ class HaloMember:
     name: str
     avatar_url: str | None = None
     ready: bool = False
+    local_players: int = 1
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
 
@@ -394,12 +395,14 @@ class HaloRoomHub:
                 "bots_teams": room.bots_teams,
             },
             "member_count": len(members),
+            "total_human_players": sum(max(1, min(4, m.local_players)) for m in members),
             "members": [
                 {
                     "user_id": m.user_id,
                     "name": m.name,
                     "avatar_url": m.avatar_url,
                     "ready": m.ready,
+                    "local_players": max(1, min(4, m.local_players)),
                     "is_host": m.user_id == room.host_user_id,
                 }
                 for m in members
@@ -428,6 +431,7 @@ class HaloRoomHub:
         bots_count: int = 6,
         bots_skill: str = "normal",
         bots_teams: str = "even",
+        local_players: int = 1,
     ) -> dict[str, Any]:
         now = time.time()
         with self._lock:
@@ -452,6 +456,7 @@ class HaloRoomHub:
                 name=name or "Spartan",
                 avatar_url=avatar_url,
                 ready=True,
+                local_players=max(1, min(4, int(local_players))),
                 joined_at=now,
                 last_seen_at=now,
             )
@@ -517,7 +522,14 @@ class HaloRoomHub:
             room.touched_at = now
             return self._serialize_room(room, viewer_user_id=user_id)
 
-    def set_ready(self, code: str, *, user_id: str, ready: bool) -> dict[str, Any]:
+    def set_ready(
+        self,
+        code: str,
+        *,
+        user_id: str,
+        ready: bool | None = None,
+        local_players: int | None = None,
+    ) -> dict[str, Any]:
         now = time.time()
         with self._lock:
             self._sweep_locked(now)
@@ -527,7 +539,10 @@ class HaloRoomHub:
             member = room.members.get(user_id)
             if member is None:
                 raise HTTPException(403, "Join the room first.")
-            member.ready = ready
+            if ready is not None:
+                member.ready = ready
+            if local_players is not None:
+                member.local_players = max(1, min(4, int(local_players)))
             member.last_seen_at = now
             room.touched_at = now
             return self._serialize_room(room, viewer_user_id=user_id)
@@ -563,9 +578,10 @@ class HaloRoomHub:
                         409,
                         f"Dedicated server is currently running room {other.code} ({other_map}). Join that room or wait for it to finish.",
                     )
-            reserved_humans = max(MIN_HUMAN_SLOTS_RESERVED, len(room.members) + 2)
+            total_humans = sum(max(1, min(4, m.local_players)) for m in room.members.values())
+            reserved_humans = max(MIN_HUMAN_SLOTS_RESERVED, total_humans + 2)
             base_cap = int((server_status or {}).get("max_players") or 16)
-            desired_cap = max(base_cap, min(32, room.bots_count + reserved_humans)) if room.bots_count > 12 else base_cap
+            desired_cap = max(base_cap, min(32, room.bots_count + reserved_humans)) if (room.bots_count > 12 or total_humans > 12) else base_cap
             max_bots_for_room = max(0, min(MAX_SERVER_BOTS, desired_cap - reserved_humans))
             effective_bots = min(room.bots_count, max_bots_for_room)
             cfg = {
@@ -679,6 +695,7 @@ class CreateHaloRoomRequest(BaseModel):
     bots_count: int = Field(default=6, ge=0, le=MAX_SERVER_BOTS)
     bots_skill: Literal["recruit", "easy", "normal", "heroic", "veteran", "legendary"] = "normal"
     bots_teams: Literal["even", "against"] = "even"
+    local_players: int = Field(default=1, ge=1, le=4)
 
 
 class UpdateHaloRoomRequest(BaseModel):
@@ -692,7 +709,8 @@ class UpdateHaloRoomRequest(BaseModel):
 
 class ReadyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    ready: bool
+    ready: bool | None = None
+    local_players: int | None = Field(default=None, ge=1, le=4)
 
 
 def _validate_map_and_mode(map_name: str | None, gametype: str | None) -> None:
@@ -748,6 +766,7 @@ def create_halo_room(
         bots_count=req.bots_count,
         bots_skill=req.bots_skill,
         bots_teams=req.bots_teams,
+        local_players=req.local_players,
     )
 
 
@@ -818,7 +837,7 @@ def ready_halo_room(
 ):
     if not ROOM_CODE_RE.fullmatch(code):
         raise HTTPException(404, "Halo room not found.")
-    return hub.set_ready(code, user_id=str(user.id), ready=payload.ready)
+    return hub.set_ready(code, user_id=str(user.id), ready=payload.ready, local_players=payload.local_players)
 
 
 @router.post("/rooms/{code}/start")
