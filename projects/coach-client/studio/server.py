@@ -1624,10 +1624,9 @@ def study_throw(world: Json, body: Json) -> Json:
         if measured:
             # Keep the recorded momentum and loft. Change only the aimed component.
             eye = tuple(path[0][1:])
-            before = flash_sim.direction(origin[4], origin[5])
-            after = flash_sim.direction(*aim)
-            launch = tuple(v + flash_sim.SPECS[kind].speed * (b - a)
-                           for v, a, b in zip(measured, before, after))
+            before = flash_sim.aimed_launch(kind, origin[4], origin[5])
+            after = flash_sim.aimed_launch(kind, *aim)
+            launch = tuple(v + b - a for v, a, b in zip(measured, before, after))
     sim = flash_sim.simulate_flash(mesh, eye, *aim, kind=kind, player_vel_m=velocity,
                                    launch_velocity_m=launch)
     pop = sim["pop"]
@@ -1667,7 +1666,9 @@ def flash_lab_simulate(body: Json) -> Json:
         raise ApiError(400, "x, y, z, yaw, and pitch must be numbers") from err
     mesh = flash_sim.load_map_collision(DATA, map_name)
     res = flash_sim.evaluate_flash_lab(mesh, eye, yaw, pitch, kind=kind)
-    return {**res, "map": map_name, "has_mesh": mesh is not None}
+    lineup = flash_sim.lineup_aid(mesh, eye, yaw, pitch, kind)
+    holds = flash_sim.hold_coverage(mesh, res["path"], res["pop"], eye, flash_sim.load_holds(map_name))
+    return {**res, "lineup": lineup, "holds": holds, "map": map_name, "has_mesh": mesh is not None}
 
 
 def flash_lab_saved(map_name: str = "") -> Json:

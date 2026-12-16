@@ -1890,7 +1890,7 @@ async function handleFlashLabSaved(method, urlObj, body) {
   if (bridgeState.shareToken || !token) {
     if (method === 'GET') {
       const mapKey = String(urlObj.searchParams.get('map') || '').trim().toLowerCase();
-      return jsonResponse({ map: mapKey, items: [] });
+      return jsonResponse({ map: mapKey, items: [], access: bridgeState.shareToken ? 'shared' : 'guest' });
     }
     return jsonResponse(
       { error: bridgeState.shareToken ? 'Read-only shared replay cannot save or delete throws.' : 'Sign in to save throws to your Playbook.' },
