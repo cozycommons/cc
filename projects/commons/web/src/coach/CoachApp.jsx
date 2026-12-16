@@ -1,5 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import {
   BookOpen,
   Check,
@@ -158,7 +159,10 @@ function CoachWorkspace({ token, userId }) {
   const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
   const pathHandleMatch = location.pathname.match(/^\/(?:tape|coach)\/@([a-zA-Z0-9_-]{2,30})\/?$/);
   const playerParam = (pathHandleMatch ? `@${pathHandleMatch[1]}` : searchParams.get('player') || '').trim();
-  const isOwnerView = isSignedIn && !playerParam;
+  const publicLibrary = /^\/(?:tape|coach)\/public\/?$/.test(location.pathname);
+  const isOwnerView = isSignedIn && !playerParam && !publicLibrary;
+  const gameQuery = gameId === 'valorant' ? '' : `?game=${encodeURIComponent(gameId)}`;
+  const publicLibraryHref = `/tape/public${gameQuery}`;
   const rawTab = (searchParams.get('tab') || 'matches').toLowerCase();
   const allowedTabs = isSourceGame ? ['matches'] : isOwnerView ? TAB_ORDER : ['matches', 'maps'];
   const tab = allowedTabs.includes(rawTab) ? rawTab : 'matches';
@@ -188,7 +192,8 @@ function CoachWorkspace({ token, userId }) {
   const [bootstrapFresh, setBootstrapFresh] = useState(false);
   const [bootError, setBootError] = useState('');
   const [notice, setNotice] = useState('');
-  const [activeShare, setActiveShare] = useState(null); // { matchId, label, url }
+  const [activeShare, setActiveShare] = useState(null);
+  const shareInputRef = useRef(null);
   const [sharingMatchId, setSharingMatchId] = useState(null);
 
   // Profile & multi-account inline manager
@@ -231,7 +236,7 @@ function CoachWorkspace({ token, userId }) {
   const [analyzingAll, setAnalyzingAll] = useState(false);
 
   // Hybrid Local / Tailnet Tape Node state for CS:GO & CS2 local assets/rounds
-  const [localNodeUrl, setLocalNodeUrl] = useState(() => getSavedLocalNodeUrl());
+  const [localNodeUrl, setLocalNodeUrl] = useState(() => publicLibrary || playerParam ? '' : getSavedLocalNodeUrl());
   const [localNodeDraft, setLocalNodeDraft] = useState(() => getSavedLocalNodeUrl() || 'http://127.0.0.1:8765');
   const [localNodeLoading, setLocalNodeLoading] = useState(false);
   const [localNodeError, setLocalNodeError] = useState('');
@@ -248,6 +253,10 @@ function CoachWorkspace({ token, userId }) {
   useEffect(() => {
     document.title = 'Tape · Cozy Commons';
   }, []);
+
+  useEffect(() => {
+    if (activeShare && !activeShare.copied) shareInputRef.current?.focus();
+  }, [activeShare]);
 
   const setTab = useCallback(
     (nextTab) => {
@@ -298,9 +307,9 @@ function CoachWorkspace({ token, userId }) {
       dismissedStudyRef.current = null;
       pushedStudyRef.current = false;
       setViewerTarget(null);
-      if (tokenRef.current) loadPlaybooks(gameId);
+      if (isOwnerView) loadPlaybooks(gameId);
     }
-  }, [activeTargetParam, gameId, loadPlaybooks]);
+  }, [activeTargetParam, gameId, isOwnerView, loadPlaybooks]);
 
   const setGame = useCallback(
     (nextGame) => {
@@ -417,7 +426,7 @@ function CoachWorkspace({ token, userId }) {
         });
         return undefined;
       }
-      if (!bootstrapFresh) return undefined;
+      if (!bootstrapFresh && bootLoading) return undefined;
       let active = true;
       getPublicCoachMatch(studyParam, gameId)
         .then((res) => {
@@ -454,7 +463,7 @@ function CoachWorkspace({ token, userId }) {
         active = false;
       };
     }
-    if (!maps.length && !bootstrapFresh) return undefined;
+    if (!maps.length && !bootstrapFresh && (bootLoading || !studyParam)) return undefined;
     if (mapParam && !studyParam) {
       const mapMeta = maps.find((item) => item.map_id === mapParam.toLowerCase());
       if (mapMeta) {
@@ -500,7 +509,7 @@ function CoachWorkspace({ token, userId }) {
       });
       return undefined;
     }
-    if (!bootstrapFresh) return undefined;
+    if (!bootstrapFresh && bootLoading) return undefined;
     let active = true;
     getPublicCoachMatch(studyParam, gameId)
       .then((res) => {
@@ -520,6 +529,8 @@ function CoachWorkspace({ token, userId }) {
           initialMode: modeParam === 'round' || modeParam === 'lab' ? modeParam : 'study',
           initialRound,
           initialTimeSec,
+          initialClipIndex,
+          initialLens,
         });
       })
       .catch(() => {
@@ -528,16 +539,15 @@ function CoachWorkspace({ token, userId }) {
     return () => {
       active = false;
     };
-  }, [activeTargetParam, studyParam, mapParam, modeParam, roundParam, timeParam, clipParam, lensParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, gameId, isSourceGame, localNodeUrl, rejectViewerTarget]);
+  }, [activeTargetParam, studyParam, mapParam, modeParam, roundParam, timeParam, clipParam, lensParam, throwParam, viewerTarget, maps, matches, bootstrapFresh, bootLoading, gameId, isSourceGame, localNodeUrl, rejectViewerTarget]);
 
   const loadBootstrap = useCallback(
     async (activeGame = gameId) => {
-      const usePublic = !tokenRef.current || Boolean(playerParam);
-      const hasWarm = Boolean(!usePublic && userId && readBootstrapCache(userId, activeGame));
+      const hasWarm = Boolean(isOwnerView && userId && readBootstrapCache(userId, activeGame));
       if (!hasWarm) setBootLoading(true);
       setBootError('');
       try {
-        if (usePublic) {
+        if (!isOwnerView) {
           const pub = await getPublicCoachBootstrap(activeGame, playerParam);
           if (activeGameRef.current !== activeGame) return;
           setProfile(null);
@@ -550,7 +560,6 @@ function CoachWorkspace({ token, userId }) {
           return;
         }
         setPublicProfile(null);
-        setPublicPeople([]);
         let boot = null;
         try {
           const res = await getCoachBootstrap(tokenRef.current, activeGame);
@@ -592,7 +601,7 @@ function CoachWorkspace({ token, userId }) {
         if (activeGameRef.current === activeGame) setBootLoading(false);
       }
     },
-    [gameId, userId, playerParam],
+    [gameId, userId, playerParam, isOwnerView],
   );
 
   const loadInsights = useCallback(
@@ -632,6 +641,7 @@ function CoachWorkspace({ token, userId }) {
   // Initial load: single fast bootstrap first, then insights in background (never blocks Matches!)
   useEffect(() => {
     setBootstrapFresh(false);
+    setPublicPeople([]);
     setHandleBannerDismissed(false);
     pbDirtyRef.current = false;
     const cached = isOwnerView && userId ? readBootstrapCache(userId, gameId) : null;
@@ -660,7 +670,17 @@ function CoachWorkspace({ token, userId }) {
     if (isOwnerView) loadInsights(gameId);
     // Re-run when game, user, or public ?player= profile changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameId, userId, playerParam]);
+  }, [gameId, userId, playerParam, isOwnerView]);
+
+  const showPublicPlayers = isOwnerView && bootstrapFresh && tab === 'matches' && !matches.length;
+  useEffect(() => {
+    if (!showPublicPlayers) return undefined;
+    let current = true;
+    getPublicCoachBootstrap(gameId).then(({ people }) => {
+      if (current && Array.isArray(people)) setPublicPeople(people);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [gameId, showPublicPlayers]);
 
   // Lazy-load playbooks & practice when those tabs open (and playbooks on 3D Maps for saved-throw counts)
   useEffect(() => {
@@ -950,9 +970,9 @@ function CoachWorkspace({ token, userId }) {
       params.set('clip', String(Math.max(0, Number(clip))));
     }
     if (effectiveMode === 'study' && lens && lens !== 'watch') params.set('lens', String(lens));
-    const url = `${window.location.origin}/tape?${params.toString()}`;
+    const url = `${window.location.origin}/tape/public?${params.toString()}`;
     const copied = await copyShareUrl(url);
-    setActiveShare({ matchId, label: label || matchId, url });
+    setActiveShare({ matchId, label: label || matchId, url, copied });
     return { url, copied };
   }
 
@@ -965,7 +985,7 @@ function CoachWorkspace({ token, userId }) {
         mode: isSourceGame ? 'round' : 'study',
         label,
       });
-      setNotice(copied ? `Direct link copied for ${label} — anyone can open it in 3D.` : `Direct link ready for ${label}.`);
+      setNotice(copied ? `Link copied for ${label}. Anyone with the link can watch.` : 'Select and copy the replay link below.');
     } catch (err) {
       setBootError(err.message || 'Could not copy replay link');
     } finally {
@@ -995,11 +1015,12 @@ function CoachWorkspace({ token, userId }) {
       matchId: '__profile__',
       label: `${label}'s Tape profile`,
       url,
+      copied,
     });
     setNotice(
       copied
-        ? `Profile link copied (${label}) — anyone can browse all your accounts & 3D replays.`
-        : `Profile link ready (${label}).`,
+        ? `Profile link copied. Anyone can watch ${label}’s public replays.`
+        : 'Select and copy the profile link below.',
     );
   }
 
@@ -1285,6 +1306,8 @@ function CoachWorkspace({ token, userId }) {
     );
   }
 
+  const libraryFailed = !bootstrapFresh && !bootLoading && Boolean(bootError);
+  const publicTab = { id: 'public', label: 'Public replays', icon: Film, href: publicLibraryHref };
   const tabsConfig = isSourceGame
     ? [
         {
@@ -1293,10 +1316,12 @@ function CoachWorkspace({ token, userId }) {
           count: matches.length + sourceRounds.length,
           icon: Play,
         },
+        ...(isOwnerView ? [publicTab] : []),
       ]
     : isOwnerView
       ? [
           { id: 'matches', label: 'Matches', count: matches.length, icon: Play },
+          publicTab,
           { id: 'queue', label: 'Before Queue', icon: Flame },
           { id: 'reels', label: 'Reels', count: insights?.reels?.length || 0, icon: Film },
           { id: 'trends', label: 'Trends', icon: TrendingUp },
@@ -1371,8 +1396,8 @@ function CoachWorkspace({ token, userId }) {
             </Link>
           </>
         ) : (
-          playerParam && isSignedIn ? (
-            <Link to="/tape" className="coach-btn coach-btn-sm">
+          isSignedIn ? (
+            <Link to={`/tape${gameQuery}`} className="coach-btn coach-btn-sm">
               My Tape
             </Link>
           ) : null
@@ -1399,9 +1424,11 @@ function CoachWorkspace({ token, userId }) {
                     </span>
                   ) : null}
                 </strong>
-                <div className="coach-meta">
-                  Cozy Commons · {gameId.toUpperCase()} · {matches.length} playable{' '}
-                  {matches.length === 1 ? 'match' : 'matches'}
+                <div className="coach-meta" aria-live="polite">
+                  Cozy Commons · {gameId.toUpperCase()} ·{' '}
+                  {bootstrapFresh
+                    ? `${matches.length} playable ${matches.length === 1 ? 'match' : 'matches'}`
+                    : libraryFailed ? 'Recordings unavailable' : 'Loading recordings…'}
                 </div>
                 {Array.isArray(publicProfile?.accounts) && publicProfile.accounts.length > 0 && (
                   <div className="coach-accounts-list" style={{ marginTop: 6 }}>
@@ -1420,16 +1447,16 @@ function CoachWorkspace({ token, userId }) {
                 <Share2 size={13} />
                 Copy Profile Link
               </button>
-              <Link to={gameId !== 'valorant' ? `/tape?game=${encodeURIComponent(gameId)}` : '/tape'} className="coach-btn coach-btn-sm">
+              <Link to={publicLibraryHref} className="coach-btn coach-btn-sm">
                 All Players
               </Link>
             </div>
           </section>
         )}
 
-        {!isOwnerView && !playerParam && publicPeople.length > 0 && (
+        {(!isOwnerView || showPublicPlayers) && !playerParam && publicPeople.length > 0 && (
           <section className="coach-people-strip" aria-label="Cozy Commons players">
-            <span className="coach-people-label">Players</span>
+            <span className="coach-people-label">{isOwnerView ? 'Public players' : 'Players'}</span>
             <div className="coach-people-list">
               {publicPeople.map((person) => {
                 const target = person.display_name || person.handle;
@@ -1568,7 +1595,12 @@ function CoachWorkspace({ token, userId }) {
 
         <div className="coach-tabs-row">
           <nav className="coach-tabs" aria-label="Tape sections">
-            {tabsConfig.map(({ id, label, count, icon: Icon }) => (
+            {tabsConfig.map(({ id, label, count, icon: Icon, href }) => href ? (
+              <Link key={id} to={href} className="coach-tab tape-browse-link">
+                <Icon size={15} aria-hidden="true" />
+                {label}
+              </Link>
+            ) : (
               <button
                 key={id}
                 ref={(node) => {
@@ -1580,7 +1612,7 @@ function CoachWorkspace({ token, userId }) {
               >
                 <Icon size={15} />
                 <span>{label}</span>
-                {typeof count === 'number' && <span className="coach-tab-badge">{count}</span>}
+                {typeof count === 'number' && (bootstrapFresh || count > 0) && <span className="coach-tab-badge">{count}</span>}
               </button>
             ))}
           </nav>
@@ -1603,13 +1635,23 @@ function CoachWorkspace({ token, userId }) {
           </div>
         </div>
 
-        {bootError && <div className="coach-alert coach-alert-error">{bootError}</div>}
+        {bootError && (
+          <div className="coach-alert coach-alert-error coach-row-actions" role="alert">
+            <span>{bootError}</span>
+            {libraryFailed && (
+              <Button type="button" variant="outline" className="coach-btn coach-btn-sm" onClick={() => loadBootstrap(gameId)}>
+                Try again
+              </Button>
+            )}
+          </div>
+        )}
         {notice && <div className="coach-alert coach-alert-ok">{notice}</div>}
         {activeShare && (
           <div className="coach-share-banner" role="status">
             <div className="coach-share-banner-copy">
-              <strong>Direct replay link · {activeShare.label}</strong>
+              <strong>{activeShare.label}</strong>
               <input
+                ref={shareInputRef}
                 type="text"
                 readOnly
                 aria-label="Direct replay URL"
@@ -1623,7 +1665,8 @@ function CoachWorkspace({ token, userId }) {
                 className="coach-btn coach-btn-sm coach-btn-accent"
                 onClick={async () => {
                   const ok = await copyShareUrl(activeShare.url);
-                  if (ok) setNotice(`Copied replay link for ${activeShare.label}.`);
+                  if (ok) setNotice(`Copied link for ${activeShare.label}.`);
+                  else shareInputRef.current?.focus();
                 }}
               >
                 Copy link
@@ -1639,7 +1682,7 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {tab === 'matches' && (
+        {tab === 'matches' && (bootstrapFresh || matches.length > 0) && (
           <TapeFilmRoom
             matches={matches}
             maps={maps}
@@ -1765,13 +1808,14 @@ function CoachWorkspace({ token, userId }) {
                                 </button>
                                 <button
                                   type="button"
-                                  className="coach-btn coach-btn-sm coach-btn-icon"
+                                  className="coach-btn coach-btn-sm tape-share-btn"
                                   aria-label="Share replay"
                                   title="Copy direct 3D replay link"
                                   disabled={sharingMatchId === m.match_id}
                                   onClick={() => handleShareMatch(m)}
                                 >
-                                  <Share2 size={14} />
+                                  <Share2 size={14} aria-hidden="true" />
+                                  Share
                                 </button>
                                 {isOwnerView && (
                                   <button
@@ -1792,7 +1836,7 @@ function CoachWorkspace({ token, userId }) {
                       );
                     })}
                   </ul>
-                ) : (
+                ) : bootstrapFresh && (
                   <p className="coach-muted">
                     {isOwnerView
                       ? `No cloud ${gameId === 'csgo' ? 'CS:GO' : 'CS2'} replays uploaded yet. Drop a parsed .json or .json.gz round on the right to share it publicly in 3D — no local server needed for viewers.`
@@ -1930,9 +1974,11 @@ function CoachWorkspace({ token, userId }) {
                   <p className="coach-muted" style={{ marginTop: 0 }}>
                     Every cloud {gameId === 'csgo' ? 'CS:GO' : 'CS2'} replay opens directly in 3D with tactical silhouettes, smokes, and collaborative notes — no local setup required.
                   </p>
-                  <Link to={signInHref} className="coach-btn coach-btn-accent" style={{ width: '100%', justifyContent: 'center' }}>
-                    Sign in to Upload &amp; Pin Notes
-                  </Link>
+                  {!isSignedIn && (
+                    <Link to={signInHref} className="coach-btn coach-btn-accent" style={{ width: '100%', justifyContent: 'center' }}>
+                      Sign in to Upload &amp; Pin Notes
+                    </Link>
+                  )}
                 </section>
               )}
 
@@ -1990,7 +2036,7 @@ function CoachWorkspace({ token, userId }) {
               <div className="coach-section-head">
                 <h2>
                   <Play size={18} />
-                  Recent recordings
+                  {publicLibrary && !playerParam ? 'Public replays' : 'Recent recordings'}
                 </h2>
                 {isOwnerView && matches.some((m) => m.has_replay && m.analysis_status !== 'ready') && (
                   <button
@@ -2022,9 +2068,11 @@ function CoachWorkspace({ token, userId }) {
                   <div className="coach-skeleton-line" />
                   <div className="coach-skeleton-line" />
                 </div>
-              ) : !matches.length && !bootError ? (
+              ) : !matches.length && bootstrapFresh && !bootError ? (
                 <p className="coach-muted">
-                  No replays uploaded yet. Drop one or more parsed <code>.json.gz</code> demos on the right to start studying in 3D.
+                  {isOwnerView
+                    ? `${profile?.username ? `@${profile.username}` : 'This account'} has no VALORANT recordings yet. Open Public replays to watch a friend’s matches, or upload your own here.`
+                    : playerParam ? 'This player has no public recordings for this game yet.' : 'No public recordings for this game yet.'}
                 </p>
               ) : (
                 <ul className="coach-list">
@@ -2144,13 +2192,14 @@ function CoachWorkspace({ token, userId }) {
                               </button>
                               <button
                                 type="button"
-                                className="coach-btn coach-btn-sm coach-btn-icon"
+                                className="coach-btn coach-btn-sm tape-share-btn"
                                 aria-label="Share replay"
                                 title="Copy direct 3D replay link"
                                 disabled={sharingMatchId === m.match_id}
                                 onClick={() => handleShareMatch(m)}
                               >
-                                <Share2 size={14} />
+                                <Share2 size={14} aria-hidden="true" />
+                                Share
                               </button>
                               {isOwnerView && (
                                 <button
@@ -2282,9 +2331,11 @@ function CoachWorkspace({ token, userId }) {
                   <p className="coach-muted" style={{ marginTop: 0 }}>
                     You can watch and study every public recording here without an account.
                   </p>
-                  <Link to={signInHref} className="coach-btn coach-btn-sm coach-btn-accent">
-                    Sign in to upload &amp; save playbooks
-                  </Link>
+                  {!isSignedIn && (
+                    <Link to={signInHref} className="coach-btn coach-btn-sm coach-btn-accent">
+                      Sign in to upload &amp; save playbooks
+                    </Link>
+                  )}
                 </section>
               )}
             </div>
@@ -2505,10 +2556,12 @@ function CoachWorkspace({ token, userId }) {
                 3D Maps
               </h2>
               <span className="coach-muted tape-maps-count">
-                {maps.length} installed for {gameId.toUpperCase()}
+                {bootstrapFresh || maps.length > 0
+                  ? `${maps.length} installed for ${gameId.toUpperCase()}`
+                  : libraryFailed ? 'Maps unavailable' : 'Loading maps…'}
               </span>
             </div>
-            {!maps.length ? (
+            {!maps.length ? bootstrapFresh && (
               <div className="tape-maps-empty" role="status">
                 <TapeReelMark size={36} />
                 <p className="coach-muted">
@@ -2867,11 +2920,17 @@ function AuthenticatedCoachApp() {
       return undefined;
     }
     let mounted = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (mounted) setSession(data?.session ?? null);
-    });
+    let receivedChange = false;
+    const receive = (value) => {
+      if (mounted) setSession(value?.user?.is_anonymous ? null : value ?? null);
+    };
+    supabase.auth.getSession().then(
+      ({ data }) => { if (!receivedChange) receive(data?.session); },
+      () => { if (!receivedChange) receive(null); },
+    );
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (mounted) setSession(nextSession ?? null);
+      receivedChange = true;
+      receive(nextSession);
     });
     return () => {
       mounted = false;
@@ -2952,7 +3011,7 @@ function AuthenticatedCoachApp() {
         path="*"
         element={
           <CoachWorkspace
-            key={activeUserId || 'public'}
+            key={JSON.stringify([activeUserId, location.pathname, new URLSearchParams(location.search).get('player')])}
             userId={activeUserId}
             token={session?.access_token || ''}
           />
