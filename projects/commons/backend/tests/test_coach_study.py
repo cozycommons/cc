@@ -159,6 +159,7 @@ def test_rate_focus_pools_first_shot_checks_across_games():
     items = insights.rate_focus([trend] * 4)
 
     assert [i["id"] for i in items] == ["rate-head_height"]
+    assert items[0]["reel"] == "off_head_height"
     assert "you 16/40 (40%) vs lobby 60%" in items[0]["title"] and "over 4 games" in items[0]["title"]
     assert insights.rate_focus([trend] * 2) == []
 
