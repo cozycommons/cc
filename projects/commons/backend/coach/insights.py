@@ -57,7 +57,7 @@ def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, str] | None:
             f"before you fired, vs {lobby} of {lobby_n} for other flash players in your lobbies "
             f"({_evidence_label(p)}, p = {p:.3f})"
         ),
-        "action": "Throw, keep your gun out until it pops, then swing. Or flash for the teammate next to you and swing second.",
+        "action": "Throw from cover and stay there until your gun is back up and the flash pops, then swing. Or flash for the teammate next to you and swing second.",
     }
 
 
