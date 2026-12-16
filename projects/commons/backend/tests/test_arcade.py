@@ -891,3 +891,29 @@ def test_custom_in_game_nickname_overrides_commons_display_name():
         Settings(avatar="0.gif")
     with pytest.raises(Exception):
         Settings(avatar="../19.gif")
+
+
+def test_leaderboards_and_head_to_head_are_per_signed_in_player():
+    calls = []
+
+    class Boards(Profiles):
+        def leaderboard(self, game, user_id, friends, limit):
+            calls.append((game, user_id, friends, limit))
+            return [{"place": 1, "me": True, "name": "Ada", "avatar": None, "best_time_ms": 61230}]
+
+        def rivals(self, user_id, limit):
+            return [{"name": "Grace", "avatar": "12.gif", "wins": 2, "losses": 1, "draws": 0,
+                     "last_played_at": "2026-12-16T05:00:00+00:00"}]
+
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides.update({store: Boards})
+    client = TestClient(app)
+    assert client.get("/arcade/leaderboards").status_code == 401
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="ada")
+    boards = client.get("/arcade/leaderboards?scope=friends").json()
+    assert boards["scope"] == "friends" and set(boards["boards"]) == {"sprint", "marathon", "battle"}
+    assert boards["boards"]["sprint"][0]["avatar"] == wire.DEFAULT_AVATAR
+    assert calls == [(game, "ada", True, boards["size"]) for game in ("sprint", "marathon", "battle")]
+    assert client.get("/arcade/leaderboards?scope=world").status_code == 422
+    assert client.get("/arcade/head-to-head").json()["rivals"][0]["avatar"] == "12.gif"

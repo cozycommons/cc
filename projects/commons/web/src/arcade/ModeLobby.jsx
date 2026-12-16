@@ -261,7 +261,7 @@ function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, laun
 }
 
 export default function ModeLobby({
-  games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history,
+  games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
   recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children,
 }) {
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
@@ -309,6 +309,7 @@ export default function ModeLobby({
           <h2><Trophy />Your runs</h2>
           <div className="portal-panel-body"><a href={signInHref}>Sign in</a> to track your personal bests and recent runs.</div>
         </section>))}
+        {boards}
         {detail && others.length > 0 && <section className="portal-panel">
           <h2><LayoutGrid />More games</h2>
           <ul className="portal-related">{others.map(game => <li key={game.id}>

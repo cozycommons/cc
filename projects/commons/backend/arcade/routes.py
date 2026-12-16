@@ -175,6 +175,28 @@ def get_runs(game: str | None = None, user=Depends(current_user), state=Depends(
     # A run that was started but never recorded (quit, reload, Retry) is not history.
     return state.runs(str(user.id), game, finished_only=True)
 
+BOARD_GAMES = ("sprint", "marathon", "battle")
+BOARD_SIZE = 10
+RIVALS_SHOWN = 20
+
+
+def with_avatar(row: dict) -> dict:
+    return {**row, "avatar": row.get("avatar") or wire.DEFAULT_AVATAR}
+
+
+@router.get("/leaderboards")
+def get_leaderboards(scope: Literal["everyone", "friends"] = "everyone", user=Depends(current_user),
+                     state=Depends(store)):
+    friends = scope == "friends"
+    return {"scope": scope, "size": BOARD_SIZE, "boards": {
+        game: [with_avatar(row) for row in state.leaderboard(game, str(user.id), friends, BOARD_SIZE)]
+        for game in BOARD_GAMES}}
+
+
+@router.get("/head-to-head")
+def get_head_to_head(user=Depends(current_user), state=Depends(store)):
+    return {"rivals": [with_avatar(row) for row in state.rivals(str(user.id), RIVALS_SHOWN)]}
+
 def controls_for(xml: str) -> dict[str, int]:
     root = wire.parse_xml(xml)
     actions = ["left", "right", "hard", "soft", "cw", "ccw", "hold"]

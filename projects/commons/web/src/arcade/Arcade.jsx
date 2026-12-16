@@ -9,6 +9,7 @@ import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
 import ModeLobby, {rstrisHubFor} from './ModeLobby';
 import RunHistory from './RunHistory';
+import Leaderboards, {BOARD_MODES} from './Leaderboards';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
 import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
@@ -480,6 +481,10 @@ export default function Arcade() {
       ? `Play ${detail.title}`
       : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
   const runHistory = <RunHistory runs={runs} game={game}/>;
+  const boardModes = ephemeral || !rstrisHub?.shell || !detail ? [] :
+    detail === rstrisHub ? BOARD_MODES : BOARD_MODES.filter(id => id === detail.id);
+  const boards = boardModes.length > 0 && <Leaderboards request={request} modes={boardModes}
+    avatarBase={bundle?.avatar_base ? player + bundle.avatar_base : null} />;
   const shellTabs = [{id: 'hub', label: 'Hub'}, {id: 'sprint', label: 'Sprint', key: '1'}, {id: 'marathon', label: 'Marathon', key: '2'}, {id: 'battle', label: 'Battle', key: '3'}, {id: 'practice', label: 'Practice', key: '4'}, ...(launch?.rooms ? [{id: 'room', label: '2P Room', key: 'F'}] : [])];
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
   const battleWins = runs.filter(run => run.game === 'battle' && run.complete && run.metrics?.won).length;
@@ -535,7 +540,7 @@ export default function Arcade() {
                 <p><a href={signInHref}>Sign in with Cozy Commons</a> to play Halo: Combat Evolved{joinRoom ? ' and join your friend’s room' : ''} with cloud profile sync.</p>
               </section>
             ) : null}
-          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
+          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
