@@ -59,3 +59,25 @@ def test_duel_mechanics_compares_focus_with_lobby():
 
 def test_duel_mechanics_needs_the_focus_player_in_a_duel():
     assert mechanics.duel_mechanics(_doc(), OpenMesh(), "nobody") is None
+
+
+def test_agent_analyze_passes_the_map_collision_resolver(monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from coach import agent_tools, flash_service
+
+    seen = {}
+
+    class FakeReplays:
+        def analyze_match(self, uid, game_id, match_id, collision_for=None):
+            seen["path"] = collision_for("lotus") if collision_for else None
+            return {"ok": True}
+
+    monkeypatch.setattr(agent_tools, "replays_for", lambda client: FakeReplays())
+    monkeypatch.setattr(agent_tools, "assets_for", lambda client: "assets")
+    monkeypatch.setattr(flash_service, "collision_path", lambda assets, game_id, map_id: Path(f"{assets}/{game_id}/{map_id}"))
+
+    agent_tools.analyze_match(object(), SimpleNamespace(id="u1"), "m1", "valorant")
+
+    assert seen["path"] == Path("assets/valorant/lotus")
