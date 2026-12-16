@@ -37,6 +37,10 @@ async function readRoster(path) {
   throw new Error(`Unexpected request ${path}`);
 }
 
+async function directoryLoaded() {
+  await waitFor(() => expect(adminRequest).toHaveBeenCalledWith('/users?offset=0', expect.anything()));
+}
+
 function show(props = {}) {
   return render(<MemoryRouter><ProjectAccess project={project} peopleLink="?section=users" onAccessLost={onAccessLost} {...props} /></MemoryRouter>);
 }
@@ -173,6 +177,7 @@ it('keeps the confirmation open after a failed removal so it can be retried', as
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Jules' }));
   expect(screen.queryByRole('heading', { name: 'Legacy environment allowlist' })).not.toBeInTheDocument();
   const confirm = screen.getByRole('button', { name: 'Confirm removal' });
+  await directoryLoaded();
   adminRequest.mockRejectedValueOnce(new Error('Could not remove access'));
   fireEvent.click(confirm);
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not remove access');
@@ -187,6 +192,7 @@ it('refreshes a claimed invite into the active roster without announcing cancell
   const cancel = await screen.findByRole('button', { name: `Cancel invite for ${invite.email}` });
   const claimed = { ...member, user_id: 'claimed', display_name: 'Casey', email: invite.email, claimed_at: created_at };
   let finishRefresh;
+  await directoryLoaded();
   adminRequest.mockResolvedValueOnce({ cancelled: false }).mockImplementationOnce(
     () => new Promise((resolve) => { finishRefresh = resolve; }),
   );
@@ -206,6 +212,7 @@ it('refreshes a claimed invite into the active roster without announcing cancell
 it('refreshes an already removed membership without announcing a new removal', async () => {
   show();
   const remove = await screen.findByRole('button', { name: 'Remove Jules' });
+  await directoryLoaded();
   adminRequest.mockResolvedValueOnce({ revoked: false }).mockResolvedValueOnce({ ...access, members: [admin] });
   fireEvent.click(remove);
   fireEvent.click(screen.getByRole('button', { name: 'Confirm removal' }));
