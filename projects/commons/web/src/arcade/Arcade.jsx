@@ -7,6 +7,7 @@ import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
 import ModeLobby, {rstrisHubFor} from './ModeLobby';
+import FridgeShelf from '../fridge/FridgeShelf.jsx';
 import RunHistory from './RunHistory';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
@@ -132,7 +133,7 @@ export default function Arcade() {
       if (!data.session) throw new Error('Sign in to save your runs and settings.');
       headers.Authorization = 'Bearer ' + data.session.access_token;
     }
-    const endpoint = path === '/account' ? path : '/arcade/' + path;
+    const endpoint = path.startsWith('/') ? path : '/arcade/' + path;
     const response = await fetch(api + endpoint, {
       method, headers, ...(body === undefined ? {} : {body: JSON.stringify(body)})
     });
@@ -523,7 +524,7 @@ export default function Arcade() {
               </section>
             ) : null}
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
-          recipes={recipes} coopRooms={coopRooms} launching={launching}
+          recipes={recipes} coopRooms={coopRooms} launching={launching} fridge={!guest && <FridgeShelf request={request} />}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
           {bundle && !bundle.installed && installer}

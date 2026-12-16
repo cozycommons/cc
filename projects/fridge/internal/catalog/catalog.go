@@ -216,6 +216,11 @@ func (c *Catalog) SetState(key string, value any) error {
 	return err
 }
 
+func (c *Catalog) DeleteState(key string) error {
+	_, err := c.db.Exec("DELETE FROM state WHERE key=?", key)
+	return err
+}
+
 func ParseSegment(body []byte) ([]Record, error) {
 	var out []Record
 	for _, line := range strings.Split(string(body), "\n") {
@@ -533,6 +538,10 @@ func (c *Catalog) ByName(kind, namespace, name string) ([]Object, error) {
 
 func (c *Catalog) ByContent(kind, contentSHA256 string) (*Object, error) {
 	return c.first("kind=? AND content_sha256=? ORDER BY created_at", kind, contentSHA256)
+}
+
+func (c *Catalog) BySHA256(sha string) (*Object, error) {
+	return c.first("kind=? AND (sha256=? OR content_sha256=?) ORDER BY created_at", "payload", sha, sha)
 }
 
 func (c *Catalog) Kind(kind string) ([]Object, error) {

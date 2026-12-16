@@ -70,7 +70,15 @@ type Handoff struct {
 type Task struct {
 	ID     string          `json:"task_id"`
 	Kind   string          `json:"kind"`
+	SHA256 string          `json:"sha256"`
 	Params json.RawMessage `json:"params"`
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Timeout: 30 * time.Second}
 }
 
 func (c *Client) call(ctx context.Context, method, path string, in, out any) (int, error) {
@@ -93,11 +101,7 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) (in
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
@@ -262,6 +266,11 @@ func (c *Client) Claim(ctx context.Context, kinds ...string) (*Task, error) {
 
 func (c *Client) Complete(ctx context.Context, id string, result any) error {
 	_, err := c.call(ctx, http.MethodPost, "/fridge/node/tasks/"+url.PathEscape(id)+"/complete", map[string]any{"result": result}, nil)
+	return err
+}
+
+func (c *Client) TaskHeartbeat(ctx context.Context, id string) error {
+	_, err := c.call(ctx, http.MethodPost, "/fridge/node/tasks/"+url.PathEscape(id)+"/heartbeat", map[string]string{}, nil)
 	return err
 }
 

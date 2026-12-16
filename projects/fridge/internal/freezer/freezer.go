@@ -889,3 +889,14 @@ func (f *Freezer) DataKey(ctx context.Context, o *catalog.Object) ([]byte, error
 	}
 	return key, nil
 }
+
+func (f *Freezer) BySHA256(sha string) (*catalog.Object, error) {
+	o, err := f.Catalog.BySHA256(sha)
+	if err != nil {
+		return nil, err
+	}
+	if o == nil {
+		return nil, ErrUnknownRef
+	}
+	return o, nil
+}

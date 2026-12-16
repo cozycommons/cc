@@ -46,7 +46,8 @@ grep -q "fridge_schema_migrations WHERE version = $contract_number" "$latest_fil
   echo 'Latest Fridge migration does not attest its own receipt.' >&2
   exit 1
 }
-for table in fridge_drive_accounts fridge_nodes fridge_enrollments fridge_handoffs fridge_objects fridge_object_replicas fridge_tasks; do
+for table in fridge_drive_accounts fridge_nodes fridge_enrollments fridge_handoffs fridge_objects fridge_object_replicas fridge_tasks \
+  fridge_owner_settings fridge_library fridge_library_members fridge_cache_items; do
   grep -q "ALTER TABLE public.$table ENABLE ROW LEVEL SECURITY" "$migration_dir"/[0-9][0-9][0-9][0-9]_fridge_*.sql || {
     echo "Fridge table $table has no row level security." >&2
     exit 1

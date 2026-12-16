@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"filippo.io/age"
+	"github.com/cozycommons/cc/projects/fridge/internal/config"
+	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
 )
 
 var ageHeader = []byte("age-encryption.org/v1\n")
@@ -34,8 +37,12 @@ func lines(path string) ([]string, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return scan(f)
+}
+
+func scan(r io.Reader) ([]string, error) {
 	var out []string
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line != "" && !strings.HasPrefix(line, "#") {
@@ -53,6 +60,33 @@ func Load(identityPath, recipientsPath string) (*Keyring, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parse(secret, recipientsPath)
+}
+
+func LoadOwner(p config.Paths) (*Keyring, error) {
+	return loadAccount(p.Secrets(), config.OwnerIdentity, p.Recipients)
+}
+
+func LoadMachine(p config.Paths) (*Keyring, error) {
+	return loadAccount(p.Secrets(), config.MachineKey, os.DevNull)
+}
+
+func loadAccount(s *config.Secrets, account, recipientsPath string) (*Keyring, error) {
+	data, err := s.Get(account)
+	if errors.Is(err, keystore.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	secret, err := scan(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return parse(secret, recipientsPath)
+}
+
+func parse(secret []string, recipientsPath string) (*Keyring, error) {
 	if len(secret) != 1 {
 		return nil, ErrBadIdentity
 	}
@@ -77,6 +111,33 @@ func Load(identityPath, recipientsPath string) (*Keyring, error) {
 		}
 	}
 	return k, nil
+}
+
+func InitOwner(p config.Paths) (string, error) {
+	return initAccount(p.Secrets(), config.OwnerIdentity, time.Now())
+}
+
+func InitMachine(p config.Paths) (string, error) {
+	return initAccount(p.Secrets(), config.MachineKey, time.Now())
+}
+
+func Format(identity *age.X25519Identity, created time.Time) []byte {
+	return []byte(fmt.Sprintf("# created: %s\n# public key: %s\n%s\n", created.UTC().Format(time.RFC3339), identity.Recipient(), identity))
+}
+
+func initAccount(s *config.Secrets, account string, now time.Time) (string, error) {
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		return "", err
+	}
+	err = s.Create(account, Format(identity, now))
+	if errors.Is(err, fs.ErrExist) {
+		return "", ErrIdentityExists
+	}
+	if err != nil {
+		return "", err
+	}
+	return identity.Recipient().String(), nil
 }
 
 func Init(identityPath string) (string, error) {

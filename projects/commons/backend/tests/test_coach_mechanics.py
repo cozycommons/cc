@@ -57,6 +57,22 @@ def test_duel_mechanics_compares_focus_with_lobby():
     assert out["movement"]["you"]["still"] == 1.0
 
 
+def test_duel_mechanics_counts_first_shot_checks():
+    doc = _doc()
+    doc["shots"] += [
+        {"t": 3500, "puuid": "foe", "view_yaw": 180.0, "view_pitch": 0.0, "speed": 0},
+        {"t": 4150, "puuid": "foe2", "view_yaw": 180.0, "view_pitch": 0.0, "speed": 0},
+    ]
+    doc["damage"].insert(0, {"t": 3400, "puuid": "me", "victim": "foe", "part": "head", "killed": False})
+
+    rates = {r["key"]: r for r in mechanics.duel_mechanics(doc, OpenMesh(), "me")["rates"]}
+
+    assert rates["head_height"]["you"] == [1, 1]
+    assert rates["first_head"]["you"] == [1, 1]
+    assert rates["shot_first"]["you"] == [1, 1] and rates["shot_first"]["lobby"] == [1, 3]
+    assert rates["won_shot_first"]["you"] == [1, 1] and rates["won_shot_first"]["lobby"] == [1, 1]
+
+
 def test_duel_mechanics_needs_the_focus_player_in_a_duel():
     assert mechanics.duel_mechanics(_doc(), OpenMesh(), "nobody") is None
 

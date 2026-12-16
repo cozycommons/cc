@@ -65,6 +65,39 @@ token works only with the client that issued it. Neither prints a token.
 `https://api.cozycommons.dev`); `FRIDGE_NO_BROWSER=1` prints links instead of
 opening them.
 
+## Node agent and library
+
+```sh
+fridge serve                      # heartbeat, run thaw and handoff tasks, approve own tailnet machines on :7787
+fridge service install            # start serve at login: launchd, schtasks ONLOGON (HKCU Run fallback), systemd --user
+fridge add mini-box               # over ssh: install the release binary if missing, then enroll it
+fridge publish games/arcade/site --kind site --entry index.html
+fridge freeze ./clips --ns media --name clips --publish
+fridge unpublish media/clips      # or a library_id
+```
+
+`serve` thaws at most two members at once: it reads only the member's blocks,
+uploads plaintext in chunks of up to 64 MiB to `PUT /fridge/node/cache/{item}`
+and resumes at the server's `bytes_ready` after a 409. It listens on this
+machine's Tailscale addresses only, and approves an enrollment only for an
+untagged, not shared-in caller with the same Tailscale login. Without
+Tailscale it runs without the listener. `enroll` asks those same-login peers
+first and falls back to the browser link after 10 seconds. `FRIDGE_TAILSCALE`
+overrides the `tailscale` binary.
+
+## Secrets
+
+The machine key, owner identity, Drive client, Drive token and node token live
+in the OS keychain (service `cozy-fridge`) when the default home can write and
+read a probe entry, otherwise in mode-0600 files in `FRIDGE_HOME`.
+`FRIDGE_KEYSTORE=os|file` forces a backend; any other `FRIDGE_HOME` uses
+files. A secret still in a file is read and updated there until
+`fridge keys migrate` copies it into the keychain, reads it back, compares and
+removes it from the file; rerunning is safe. `drive.json` and `node.json` keep
+only the Drive root and node id. A Drive token over Windows' 2560-byte limit
+stays in its file. `fridge doctor` reports the backend and every secret still in
+a file.
+
 `testdata/cold` holds archives written by the Python `cold` tool, and the
 identity that opens them. `testdata/coldfreezer` is a whole freezer written by
 `cold` (plain-era and sealed payloads, a dictionary, a snapshot, a Parquet

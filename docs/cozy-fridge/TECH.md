@@ -161,7 +161,7 @@ verified.
 | Table | Columns |
 | --- | --- |
 | `fridge_enrollments` | id, name, platform, age_public_key, fingerprint, poll_token_hash, state (`pending`, `approved`, `denied`), owner_user_id and node_id once approved, expires_at, token_issued_at |
-| `fridge_nodes` | id, owner_user_id, name, platform, fingerprint, token_hash, age_public_key, drive_account_id, has_drive, version, approved_at, revoked_at, last_seen_at |
+| `fridge_nodes` | id, owner_user_id, name, platform, fingerprint, token_hash, age_public_key, drive_account_id, has_drive, version, approved_at, approved_by_node_id, approval_witness, revoked_at, last_seen_at |
 | `fridge_handoffs` | node_id, sealed_payload, created_at, picked_up_at, expires_at |
 | `fridge_drive_accounts` | id, owner_user_id, label, upload_bytes_24h, cooldown_until |
 | `fridge_objects` | sha256, owner_user_id, kind, class, label, size, packed, wrapped_key, archive_sha256, replicas_required, replicas_verified, durable_at, hot_until, pinned, revision |
@@ -171,6 +171,10 @@ verified.
 | `fridge_intents` | id, owner_user_id, action (`thaw`, `pin`, `grant`), target, proposed_by (`agent` or `browser`), state, decided_at |
 | `fridge_tasks` | id, kind (`thaw`, `freeze`, `send`, `receive`, `replicate`, `handoff`), sha256, owner, params, eligible_node_ids, lease_node, lease_until, attempts, max_attempts, state (`queued`, `running`, `done`, `failed`), result, code |
 | `fridge_transfers` | grant_id, sha256, chunk_count, chunks_acked, state |
+| `fridge_owner_settings` | owner_user_id, auto_approve_tailnet, cache_ttl_hours |
+| `fridge_library` | id, owner_user_id, object_sha256, label, kind, entry, member_count, bytes, published_at |
+| `fridge_library_members` | library_id, path, size, sha256, content_type |
+| `fridge_cache_items` | item_id, owner_user_id, library_id, path, size, sha256, state, bytes_ready, pinned, task_id, last_access_at, expires_at |
 
 `kind` (`archive`, `table`) and `class` are enums. `label` matches
 `[a-z0-9-]{1,48}` and is set by the member, never taken from a file. The tables
@@ -357,6 +361,35 @@ Rules:
 - Error codes added: `cache_full` 507, `pin_limit` 507, `too_large` 413,
   `thawing` 503.
 
+Server details the routes pin down:
+
+- Publishing needs the object reported through `POST /fridge/node/objects`
+  first (404 otherwise). The first publish fixes the member list; a repeat
+  changes only label, kind and entry, and `entry` must be a member path.
+  Member paths are relative `/`-separated paths of at most 1024 bytes with no
+  empty, `.` or `..` segment, backslash or control character. Content types are
+  lowercase `type/subtype` with an optional `; charset=`.
+- Thaw `params.offset` is the item's `bytes_ready` when the task is created,
+  0 for a fresh reservation. It is not an archive offset; the node finds the
+  member's blocks in its own catalog and resumes from a 409's `detail`.
+- A reservation when the owner has no node with `has_drive` is 503
+  `unavailable`. An empty member is `hot` at once with no task.
+- A `replica_mismatch` keeps the item's task linked. When the node fails it,
+  the task requeues as usual, and the next open or warm reuses it instead of
+  queueing a second one.
+- `used_bytes`, `reserved_bytes` and `pinned_bytes` in `GET /fridge/cache`
+  count the caller's own items. `cap_bytes`, eviction and the pin limit are
+  for the whole volume.
+- `GET /fridge/c/` answers a forged ticket with 403 `forbidden`, an expired one
+  with 410 `expired`, and an unknown library or member with 404. `Range` takes
+  one range; an unsatisfiable one is 416 with `Content-Range: bytes */<size>`.
+  Minting a ticket without `FRIDGE_TICKET_SECRET` is 503 `unavailable`.
+- `POST /fridge/node/enrollments/{id}/approve` on an enrollment another member
+  already approved is 409 `conflict`; on an expired one, 410.
+- Startup returns a `filling` row whose file is shorter than `bytes_ready` to
+  `queued` with `bytes_ready` 0, and drops a `hot` row whose file has the wrong
+  length.
+
 ### `fridge serve` and tailnet-owner auto-approve
 
 `fridge serve` is the long-running node agent. It heartbeats, claims `thaw` and
@@ -381,6 +414,12 @@ Tailscale, or when nobody approves within 10 seconds, it falls back to the
 browser link. `fridge add <ssh-host>` runs `fridge enroll --name <ssh-host>`
 on that host over SSH, installing the release binary first when missing.
 
+The tailnet route answers `{"state": "approved"}` or `{"error": {"code"}}`
+(403 `forbidden` for every refused caller, the control plane's 403 included).
+A thaw task completes with `result` `{"bytes": <size>}` and a handoff task with
+`{"served": 1}`. An empty member is uploaded as one empty `PUT` with
+`Content-Range: bytes */0`.
+
 Fridge treats a Tailscale login as the ownership witness only together with
 an already enrolled node of the same Commons owner. Reachability alone never
 approves anything.
@@ -390,7 +429,12 @@ approves anything.
 - `fridge publish <object> [--label] [--kind media|site|game] [--entry PATH]`
   publishes an existing object's members from the local catalog.
 - `fridge freeze ... --publish` does both.
-- `fridge unpublish <object>`.
+- `fridge unpublish <object>` uses the `library_id` recorded locally when this
+  machine published it; `fridge unpublish <library_id>` works from any node.
+- `object_sha256` is the catalog record's `content_sha256` (the digest of
+  member paths, sizes and sha256s), the same identity `POST /fridge/node/objects`
+  uses as `sha256`. A `thaw` task's `sha256` may be either it or the archive
+  sha256; the node resolves both.
 
 ## Invariants
 

@@ -48,7 +48,8 @@ from trips.routes import router as trips_router
 from bikes.routes import router as bikes_router
 from sousvide.routes import router as sousvide_router
 from chefs.routes import router as chefs_router
-from fridge.routes import router as fridge_router
+from fridge.origin import ContentOriginGuard
+from fridge.routes import env_cache_config, reconcile_cache, router as fridge_router
 from coach.assets import shared_asset_store as shared_coach_assets
 from coach.routes import router as coach_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
@@ -88,6 +89,7 @@ async def lifespan(_app: FastAPI):
     logger.info("Dice API starting")
     # The first Arcade launch after a deploy would otherwise wait for the package download.
     threading.Thread(target=_app.state.arcade_packages.warm, name="arcade-warm", daemon=True).start()
+    threading.Thread(target=reconcile_cache, args=(_app,), name="fridge-reconcile", daemon=True).start()
     async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
         yield
 
@@ -109,6 +111,7 @@ app.add_middleware(
 )
 # The Arcade player host answers only player routes, and carries no credentials.
 app.add_middleware(PlayerOriginGuard, origin=player_origin())
+app.add_middleware(ContentOriginGuard, origin=env_cache_config().content_origin)
 
 # Share one underlying service-role Supabase client (and one httpx pool) across
 # all uncached service handles; cached routes wrap it with SupabaseTTLCacheStore.
