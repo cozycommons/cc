@@ -712,3 +712,29 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
  fireEvent.click(screen.getByRole('button', {name: 'Dark'}));
  expect(container.querySelector('main.arcade')).toHaveAttribute('data-theme', 'dark');
 });
+
+it('shows leaderboards and head-to-head on the Tetris Friends lobby for a signed-in player only', async () => {
+ shared.bundle = {installed: true, games: shellGames};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.includes('/arcade/leaderboards')
+  ? {ok: true, json: async () => ({scope: 'everyone', size: 10, boards: {sprint: [], marathon: [], battle: []}})}
+  : url.endsWith('/arcade/head-to-head') ? {ok: true, json: async () => ({rivals: []})} : base(url, options));
+ renderArcade('/arcade?game=rstris');
+ for (const mode of ['Sprint', 'Marathon', 'Battle']) {
+  expect(await screen.findByRole('region', {name: mode + ' leaderboard'})).toBeVisible();
+ }
+ expect(await screen.findByRole('region', {name: 'Head-to-head'})).toBeVisible();
+ cleanup();
+ renderArcade('/arcade?game=marathon');
+ expect(await screen.findByRole('region', {name: 'Marathon leaderboard'})).toBeVisible();
+ expect(screen.queryByRole('region', {name: 'Sprint leaderboard'})).toBeNull();
+ cleanup();
+ shared.session = null;
+ fetch.mockClear();
+ fetch.mockImplementation(async url => ({ok: true, json: async () => url.endsWith('/guest/catalog')
+  ? {installed: true, games: shellGames} : {}}));
+ renderArcade('/arcade?game=rstris');
+ await screen.findByRole('button', {name: 'Play Sprint'});
+ expect(screen.queryByRole('region', {name: /leaderboard/})).toBeNull();
+ expect(fetch.mock.calls.some(([url]) => url.includes('leaderboards'))).toBe(false);
+});

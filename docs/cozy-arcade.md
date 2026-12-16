@@ -371,6 +371,18 @@ Keys reach the game only while its frame has keyboard focus. When the page
 itself takes focus during a run (a click on the side panel, say), a **Click to
 keep playing** notice covers the board until a click returns focus to the game.
 
+### Leaderboards
+
+`GET /arcade/leaderboards?scope=everyone|friends` (Commons bearer) ranks one row
+per player from `arcade_standings`: Sprint's best 40-line time, Marathon's best
+score (with its level) and Battle's current rank and stars. Each board has the
+top 10 plus the caller's own row when it falls outside them; ties share a
+place. `friends` limits the board to the caller and everyone they have played
+in a room (`arcade_head_to_head`). Names are the Arcade nickname, else the
+Commons display name. `arcade_leaderboard` and `arcade_rivals` are
+service-role-only SQL functions. The Tetris Friends lobby shows a board per mode
+and the head-to-head list to signed-in players.
+
 The earlier SQLite store was never configured on the deployed backend. Local
 proof databases contain synthetic runs and are not production state. The local
 classic client's accounts and recordings are untouched.
@@ -465,14 +477,15 @@ inside Commons rather than requiring server administration.
 
 `projects/commons/backend/arcade/rooms.py` is the first Arcade service games use for live play:
 small rooms joined by a challenge link and a bounded WebSocket relay between
-their members. The relay forwards opaque game bytes. It does not interpret
-moves, decide winners or record results; results and ratings are a separate
-contract that must not trust a single client's report.
+their members. The relay forwards game bytes without interpreting moves. It
+reads one thing: each player's own `end` message, to record the result of a
+two-player match (below). That record is a friendly head-to-head, not a rating:
+it never moves rank or stars.
 
 It is on by default. Setting `ARCADE_ROOMS=off` disables it so the socket
-refuses the handshake (HTTP 403). No migration, table or credential is
-involved: rooms are in-memory and end when their last member leaves or the
-process restarts.
+refuses the handshake (HTTP 403). Rooms are in-memory and end when their last
+member leaves or the process restarts; only decided match results reach the
+database.
 
 ### Connection and identity
 
@@ -564,6 +577,30 @@ full and every member is ready and connected.
 | Malformed or unknown frame | | Close 4400 |
 
 The capability is checked when the socket says hello, not again during a match.
+
+### Match results and head-to-head
+
+When a two-player room starts a match, the relay remembers which member is
+which account. Each movie reports only its own game's end as a reliable message,
+JSON `{"m": match, "k": "end", "reason", "t", "kod", "sent", "height"}`
+(blocks-and-friends `docs/ROOMS.md`). The relay decodes reliable messages for
+that `end` of the current match and, once it holds both, judges them exactly as
+the movie's `BattleRoom.judge` does: one loss (`topout`, `ko`, `quit`) decides
+it, two losses go to whoever fell later, and on time it is knock-outs taken,
+then lines sent, then the lower stack. A member that leaves, is dropped, or
+never returns inside the grace period forfeits a match it has not ended, and a
+reloaded page that marks itself ready without an end counts as `quit`. Each
+match is decided once; a later or duplicate `end` is ignored.
+
+The decided result goes to `arcade_record_match` (migration
+`0112_dice_arcade_head_to_head.sql`) in a worker thread, off the event loop. It
+updates `arcade_head_to_head` from both sides: wins, losses, draws and when the
+pair last played. Guest launches (`g.` capabilities) and a player against
+their own account are never recorded. A modified client can misreport its own
+end, so the record is as trustworthy as the two friends playing.
+
+`GET /arcade/head-to-head` (Commons bearer) lists the caller's opponents, most
+recent first, with their in-game name, avatar tile and record.
 
 ### Deployment path and scaling
 
