@@ -150,3 +150,30 @@ def test_dedicated_server_client_sends_origin_csrf_and_line(monkeypatch):
         "sv_set bots.teams even",
         "sv_map bloodgulch:slayer+teams=1",
     ]
+
+
+def test_dedicated_server_client_wakes_sleeping_container(monkeypatch):
+    awake = {"on": False, "woke": 0}
+    client = DedicatedServerClient(
+        base_url="http://cozy-halo-server:8080",
+        password="pw",
+        wake_url="http://10.0.1.1:18082/wake",
+    )
+
+    def fake_status():
+        if not awake["on"]:
+            return {"configured": True, "online": False, "standby": True}
+        return {"configured": True, "online": True, "invite": FAKE_INVITE}
+
+    def fake_wake():
+        awake["woke"] += 1
+        awake["on"] = True
+
+    monkeypatch.setattr(client, "status", fake_status)
+    monkeypatch.setattr(client, "_wake_container", fake_wake)
+    monkeypatch.setattr("arcade.halo_rooms.time.sleep", lambda _s: None)
+
+    assert client.status()["standby"] is True
+    client._ensure_awake(max_wait_s=5.0)
+    assert awake["woke"] == 1
+    assert client.status()["online"] is True
