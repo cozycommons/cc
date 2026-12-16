@@ -50,6 +50,24 @@ METRICS: tuple[Metric, ...] = (
 )
 
 
+HEAD_HEIGHT_DEG = 1.0
+
+
+@dataclass(frozen=True)
+class Rate:
+    key: str
+    label: str
+    fix: str
+
+
+RATES: tuple[Rate, ...] = (
+    Rate("head_height", "Crosshair at head height when they appear", "Walk the next corner with your crosshair at head height, not on the floor."),
+    Rate("first_head", "First shot hits the head", "Stop fully and make the first bullet the head."),
+    Rate("shot_first", "You fire first", "Pre-aim the angle so the first shot needs no flick."),
+    Rate("won_shot_first", "Won after firing first", "Fire first from the edge of cover, so you can step back if your first shots don't kill."),
+)
+
+
 Row = list[float]
 Track = tuple[list[Row], list[float]]
 
@@ -95,6 +113,7 @@ def _duel_side(
     shots: list[dict[str, Any]],
     t_kill: int,
     won: bool,
+    hits: dict[int, str] | None = None,
 ) -> dict[str, float] | None:
     def seen(ms: int) -> tuple[Row, float, float] | None:
         a, b = _interp(me, ms), _interp(foe, ms)
@@ -124,13 +143,17 @@ def _duel_side(
             lo = mid
     t_sight = hi
     a0, h0, v0 = hit
-    row: dict[str, float] = {"won": float(won), "h": abs(h0), "v": v0, "peek_speed": a0[6] / 100.0}
+    row: dict[str, float] = {
+        "won": float(won), "h": abs(h0), "v": v0, "peek_speed": a0[6] / 100.0, "head_height": float(abs(v0) <= HEAD_HEIGHT_DEG),
+    }
     fired = [s for s in shots if t_sight - 200 <= int(s["t"]) <= t_kill]
     if not fired:
         return row
     first = fired[0]
     t_first = int(first["t"])
     row["react"] = float(t_first - t_sight)
+    row["t_first"] = float(t_first)
+    row["first_head"] = float((hits or {}).get(t_first) == "head")
     a1, b1 = _interp(me, t_first), _interp(foe, t_first)
     if a1 and b1:
         row["first_err"] = _shot_error(first, a1, b1)
@@ -147,6 +170,15 @@ def _duel_side(
     if won:
         row["kill_time"] = float(t_kill - t_first)
     return row
+
+
+def _mark_first(sides: list[dict[str, float]]) -> None:
+    if len(sides) != 2 or not all("t_first" in s for s in sides):
+        return
+    for me, foe in (sides, sides[::-1]):
+        me["shot_first"] = float(me["t_first"] < foe["t_first"])
+        if me["shot_first"]:
+            me["won_shot_first"] = me["won"]
 
 
 def _reversals(me: Track, start: int, end: int) -> int:
@@ -247,6 +279,10 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
     for s in doc.get("shots") or []:
         if isinstance(s, dict) and s.get("puuid"):
             shots[str(s["puuid"])].append(s)
+    parts: dict[tuple[str, str], dict[int, str]] = defaultdict(dict)
+    for ev in doc.get("damage") or []:
+        if isinstance(ev, dict) and ev.get("puuid") and ev.get("victim"):
+            parts[(str(ev["puuid"]), str(ev["victim"]))].setdefault(int(ev.get("t") or 0), str(ev.get("part") or "body"))
     you: list[dict[str, float]] = []
     lobby: list[dict[str, float]] = []
     for ev in doc.get("damage") or []:
@@ -255,10 +291,13 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
         killer, victim, t = str(ev.get("puuid") or ""), str(ev.get("victim") or ""), int(ev.get("t") or 0)
         if not killer or not victim or team.get(killer) == team.get(victim) or killer not in tracks or victim not in tracks:
             continue
+        sides = []
         for who, foe in ((killer, victim), (victim, killer)):
-            row = _duel_side(mesh, tracks[who], tracks[foe], shots[who], t, who == killer)
+            row = _duel_side(mesh, tracks[who], tracks[foe], shots[who], t, who == killer, parts[(who, foe)])
             if row is not None:
+                sides.append(row)
                 (you if who == focus_puuid else lobby).append(row)
+        _mark_first(sides)
     if not you or not lobby:
         return None
     metrics = []
@@ -273,12 +312,25 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
             "you": round(statistics.median(ys), 2), "lobby": [round(x, 2) for x in _quartiles(ls)],
             "n": len(ys), "lobby_n": len(ls), "p": None if p is None else round(p, 4), "evidence": evidence_label(p),
         })
+    rates = []
+    for r in RATES:
+        ys = [x[r.key] for x in you if r.key in x]
+        ls = [x[r.key] for x in lobby if r.key in x]
+        if not ys or not ls:
+            continue
+        k_you, k_lobby = int(sum(ys)), int(sum(ls))
+        p = _fisher(k_you, len(ys), k_lobby, len(ls))
+        rates.append({
+            "key": r.key, "label": r.label, "fix": r.fix, "you": [k_you, len(ys)], "lobby": [k_lobby, len(ls)],
+            "p": round(p, 4), "evidence": evidence_label(p),
+        })
     won_you = int(sum(r["won"] for r in you))
     won_lobby = int(sum(r["won"] for r in lobby))
     p_won = _fisher(won_you, len(you), won_lobby, len(lobby))
     others = {pid for pid in tracks if pid != focus_puuid}
     return {
         "metrics": metrics,
+        "rates": rates,
         "duels": {"you": [won_you, len(you)], "lobby": [won_lobby, len(lobby)], "p": round(p_won, 4), "evidence": evidence_label(p_won)},
         "movement": {"you": _movement(tracks, doc.get("rounds") or [], {focus_puuid}), "lobby": _movement(tracks, doc.get("rounds") or [], others)},
     }

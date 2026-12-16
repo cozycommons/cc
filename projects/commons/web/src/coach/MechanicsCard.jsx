@@ -47,6 +47,35 @@ export function MechanicsRow({ metric }) {
   );
 }
 
+function share([k, n]) {
+  return n ? Math.round((100 * k) / n) : 0;
+}
+
+export function RateRow({ rate }) {
+  const you = share(rate.you);
+  const lobby = share(rate.lobby);
+  const tip = `You ${rate.you[0]} of ${rate.you[1]} duels · lobby ${rate.lobby[0]} of ${rate.lobby[1]} · higher is better`;
+  return (
+    <div className="coach-mech-row" title={tip}>
+      <div className="coach-mech-name">
+        <strong>{rate.label}</strong>
+        <span>
+          You <b>{rate.you[0]}/{rate.you[1]} ({you}%)</b> · lobby {lobby}%
+        </span>
+      </div>
+      <div className="coach-mech-strip" aria-label={tip}>
+        <div className="coach-mech-axis" />
+        <div className="coach-mech-med" style={{ left: `${lobby}%` }} />
+        <div className="coach-mech-you" style={{ left: `${you}%` }} />
+      </div>
+      <div className={`coach-mech-chip is-${rate.evidence.replace(' ', '-')}`}>
+        {EVIDENCE[rate.evidence] || rate.evidence}
+        <small>{pText(rate.p)}</small>
+      </div>
+    </div>
+  );
+}
+
 export default function MechanicsCard({ mechanics }) {
   if (!mechanics?.metrics?.length) return null;
   const [won, total] = mechanics.duels.you;
@@ -67,6 +96,11 @@ export default function MechanicsCard({ mechanics }) {
         <span><i className="coach-mech-dot" /> You (median)</span>
         <span><i className="coach-mech-band" /> Other players this game, middle half and median</span>
       </div>
+      {mechanics.rates?.length > 0 && <h4 className="coach-mech-head">First shot</h4>}
+      {mechanics.rates?.map((rate) => (
+        <RateRow key={rate.key} rate={rate} />
+      ))}
+      {mechanics.rates?.length > 0 && <h4 className="coach-mech-head">Aim and movement</h4>}
       {mechanics.metrics.map((metric) => (
         <MechanicsRow key={metric.key} metric={metric} />
       ))}

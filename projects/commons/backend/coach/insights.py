@@ -67,7 +67,6 @@ FOCUS_P = 0.25
 MIN_FOCUS_GAMES = 3
 MECHANIC_TITLES: dict[str, str] = {
     "h": "Your crosshair starts further to the side at first sight",
-    "v": "Your crosshair sits off head height at first sight",
     "react": "You take longer from first sight to first shot",
     "reversals": "You correct your aim more before shooting",
     "first_err": "Your first shot lands further from the head",
@@ -114,6 +113,31 @@ def mechanics_focus(trends: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 f"(you {you:g}{unit}, lobby {lobby:g}{unit}; {_evidence_label(p)}, p = {p:.3f})"
             ),
             "action": fixes[key],
+            "p": p,
+        })
+    return items
+
+
+def rate_focus(trends: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for rate in mechanics.RATES:
+        games = [t["rates"][rate.key] for t in trends if rate.key in (t.get("rates") or {})]
+        if len(games) < MIN_FOCUS_GAMES:
+            continue
+        k, n = sum(g["you"][0] for g in games), sum(g["you"][1] for g in games)
+        lk, ln = sum(g["lobby"][0] for g in games), sum(g["lobby"][1] for g in games)
+        if not n or not ln or k / n >= lk / ln:
+            continue
+        p = _fisher(k, n, lk, ln)
+        if p >= FOCUS_P:
+            continue
+        items.append({
+            "id": f"rate-{rate.key}",
+            "title": (
+                f"{rate.label}: you {k}/{n} ({round(100 * k / n)}%) vs lobby {round(100 * lk / ln)}% "
+                f"over {len(games)} games ({_evidence_label(p)}, p = {p:.3f})"
+            ),
+            "action": rate.fix,
             "p": p,
         })
     return items
@@ -203,6 +227,10 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
                 m["key"]: {"you": m["you"], "lobby": m["lobby"][1], "better": m["better"], "unit": m["unit"]}
                 for m in (s.get("mechanics") or {}).get("metrics") or []
             },
+            "rates": {
+                r["key"]: {"you": r["you"], "lobby": r["lobby"]}
+                for r in (s.get("mechanics") or {}).get("rates") or []
+            },
             "has_replay": bool(row.get("has_replay")),
         })
     # Chronological order for charts (oldest -> newest)
@@ -268,7 +296,7 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
         })
 
     active_cues = (cue_rows[0].get("active_cues_json") or []) if cue_rows else []
-    candidates = mechanics_focus(trends)
+    candidates = mechanics_focus(trends) + rate_focus(trends)
     if peek := flash_peek_focus(trends):
         candidates.append(peek)
     focus_items = sorted(candidates, key=lambda item: item["p"])[:3]
