@@ -72,7 +72,7 @@ func (e *Env) defaults() {
 		e.PollEvery = 2 * time.Second
 	}
 	if e.PollTimeout == 0 {
-		e.PollTimeout = 15 * time.Minute
+		e.PollTimeout = 65 * time.Minute
 	}
 	if e.HandoffTimeout == 0 {
 		e.HandoffTimeout = 10 * time.Minute

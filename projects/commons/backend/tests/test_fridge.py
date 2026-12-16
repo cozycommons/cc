@@ -116,7 +116,7 @@ def test_enroll_approve_and_the_node_token_is_returned_once(fridge):
     def poll(token=started['poll_token']):
         return machine.post(f"/fridge/enroll/{started['enrollment_id']}/poll", json={'poll_token': token})
     assert poll().json() == {'state': 'pending'}
-    assert sql(f"SELECT expires_at - created_at FROM fridge_enrollments WHERE id='{started['enrollment_id']}'") == '00:10:00'
+    assert sql(f"SELECT expires_at - created_at FROM fridge_enrollments WHERE id='{started['enrollment_id']}'") == '01:00:00'
     assert poll('x' * 43).status_code == 404
 
     view = browser.get(f"/fridge/enrollments/{started['enrollment_id']}").json()

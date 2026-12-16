@@ -226,7 +226,7 @@ enforce:
 - `fingerprint` is the first 16 hex digits of sha256 of the `age1...` public key
   string, in groups of four joined by `-` (`ab12-cd34-ef56-7890`). The CLI
   prints the same value so the member can compare it with the approval page.
-- An enrollment expires 10 minutes after `POST /fridge/enroll`. Enroll allows 10
+- An enrollment expires an hour after `POST /fridge/enroll`; the CLI waits 65 minutes. Enroll allows 10
   requests an hour per client address and 500 pending enrollments in all.
   `approve_url` is `https://cozycommons.dev/account?enrollment=<id>#fridge`.
 - Approving an enrollment makes the approving member its owner. Approving it
