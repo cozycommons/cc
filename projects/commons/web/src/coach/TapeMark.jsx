@@ -1,21 +1,21 @@
 import React from 'react';
 
-export default function TapeMark({ size = 28 }) {
+export default function TapeMark({ size = 30 }) {
   return (
-    <svg viewBox="0 0 48 48" width={size} height={size} aria-hidden="true" focusable="false">
-      <rect x="2" y="7" width="44" height="34" rx="5" fill="#222b2e" stroke="#fff5df" strokeWidth="2.5" />
-      <rect x="5" y="10.5" width="38" height="6" rx="2" fill="#fff5df" />
-      <path fill="#f4b253" d="M15 10.5h7l-4 6h-7z" />
-      <path fill="#e87044" d="M21 10.5h7l-4 6h-7z" />
-      <path fill="#709b90" d="M27 10.5h7l-4 6h-7z" />
-      <g fill="none" stroke="#fff5df" strokeWidth="4">
-        <circle cx="12" cy="25" r="5" />
-        <circle cx="36" cy="25" r="5" />
+    <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true" focusable="false">
+      <g stroke="#302434" strokeWidth="3.25" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M30 16L24 6m10 10 8-12" fill="none" />
+        <path fill="#ff946b" d="M16 13L9 9Q5 8 5 13L6 26M47 13L55 9Q59 8 59 13L58 26" />
+        <path d="M12 47q-2 4-1 10 2 5 8 2l6-8m27-4q2 4 1 10-2 5-8 2l-6-8" fill="#ff9566" />
+        <rect x="3" y="12" rx="12" width="58" height="42" fill="#ffefcf" />
+        <rect x="8" y="17" rx="10" width="48" height="29" fill="#302434" />
+        <path d="M21 26v6M43 26v6" strokeWidth="5.5" stroke="#88ffe1" />
+        <path d="M28 34q4 5 8 0" strokeWidth="3" stroke="#88ffe1" fill="none" />
+        <path d="M15 36h5m24 0h5" stroke="#ff938a" />
+        <path fill="#302434" stroke="none" d="M14 48h17v3H14z" />
+        <circle fill="#ff755a" cx="47" cy="50" r="2.1" stroke="none" />
+        <path d="M55 5v11m-5-5.5h10" strokeWidth="4" stroke="#ffcc67" />
       </g>
-      <path fill="#f4b253" d="M21 20v10l8-5z" />
-      <path fill="#82978b" d="M9 39l3-5h24l3 5z" />
-      <circle cx="15" cy="37" r="1.4" fill="#222b2e" />
-      <circle cx="33" cy="37" r="1.4" fill="#222b2e" />
     </svg>
   );
 }
