@@ -42,7 +42,8 @@ describe('ModeLobby Xbox spotlight', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Game info' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('W A S D')).toBeTruthy();
-    expect(within(dialog).getByRole('link', { name: /Game page/ }).getAttribute('href')).toBe('/arcade?game=halo-ce');
+    expect(within(dialog).getByRole('link', { name: /Game page/ }).getAttribute('href')).toBe('/arcade/halo');
+    expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/halo');
   });
 
   it('shows guests a sign-in spotlight for Halo', () => {
