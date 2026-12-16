@@ -17,6 +17,7 @@ function resolveThumb(game) {
 }
 
 function modeLink(id) {
+  if (id === 'halo-ce') return '/arcade/halo';
   return '/arcade?game=' + encodeURIComponent(id);
 }
 
