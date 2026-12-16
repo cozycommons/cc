@@ -1,9 +1,10 @@
 """Pure-stdlib 3D KAY/O flash simulator, dodge-window raycaster, and forgiving pop-flash solver.
 
 Calibrated empirically against 99 real KAY/O flashes in imported VALORANT replays:
-- Gravity: 7.50 m/s^2
-- Overhand (LMB): 19.1 m/s forward + 2.12 m/s upward loft, 1.60 s max fuse, 0.80 s after first bounce
-- Underhand (RMB): 6.19 m/s forward + 3.88 m/s upward loft, 1.00 s max fuse, 0.80 s after first bounce
+- Gravity: 7.50 m/s^2, no drag
+- Overhand (LMB): 18.28 m/s along the aim tilted up by 0.15, full player velocity, 1.60 s max fuse
+- Underhand (RMB): 6.59 m/s along the aim tilted up by 0.66, 0.3 of player velocity, 1.00 s max fuse
+- Both pop 0.80 s after the first bounce
 - Wall bounce: normal restitution ~0.42, tangential retention ~0.45
 
 All public coordinates are in VALORANT world cm (z up); internal physics run in metres.
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import array
 import gzip
+import json
 import math
 import mmap
 import os
@@ -65,13 +67,13 @@ class ThrowSpec:
     kind: str
     label: str
     speed: float
-    z_loft: float
+    up_tilt: float
     vel_inherit: float
     fuse_max: float
 
 
-OVERHAND = ThrowSpec("overhand", "Left-click", 19.1, 2.12, 1.0, 1.60)
-UNDERHAND = ThrowSpec("underhand", "Right-click", 6.19, 3.88, 0.3, 1.00)
+OVERHAND = ThrowSpec("overhand", "Left-click", 18.28, 0.15, 1.0, 1.60)
+UNDERHAND = ThrowSpec("underhand", "Right-click", 6.59, 0.66, 0.3, 1.00)
 SPECS = {"overhand": OVERHAND, "underhand": UNDERHAND}
 
 
@@ -80,6 +82,14 @@ def direction(yaw_deg: float, pitch_deg: float) -> Vec3:
     p = math.radians(pitch_deg)
     cp = math.cos(p)
     return (cp * math.cos(y), cp * math.sin(y), math.sin(p))
+
+
+def aimed_launch(kind: str, yaw_deg: float, pitch_deg: float) -> Vec3:
+    spec = SPECS.get(kind, OVERHAND)
+    d = direction(yaw_deg, pitch_deg)
+    tilted = (d[0], d[1], d[2] + spec.up_tilt)
+    scale = spec.speed / math.sqrt(sum(c * c for c in tilted))
+    return (tilted[0] * scale, tilted[1] * scale, tilted[2] * scale)
 
 
 def _angle_diff(a: float, b: float) -> float:
@@ -1865,9 +1875,10 @@ def simulate_flash(
     px = eye_cm[0] * 0.01 + 0.25 * d[0]
     py = eye_cm[1] * 0.01 + 0.25 * d[1]
     pz = eye_cm[2] * 0.01 + 0.25 * d[2]
-    vx = spec.speed * d[0] + spec.vel_inherit * player_vel_m[0]
-    vy = spec.speed * d[1] + spec.vel_inherit * player_vel_m[1]
-    vz = spec.speed * d[2] + spec.z_loft + spec.vel_inherit * player_vel_m[2]
+    aimed = aimed_launch(spec.kind, yaw_deg, pitch_deg)
+    vx = aimed[0] + spec.vel_inherit * player_vel_m[0]
+    vy = aimed[1] + spec.vel_inherit * player_vel_m[1]
+    vz = aimed[2] + spec.vel_inherit * player_vel_m[2]
 
     if launch_velocity_m is not None:
         # Replay cast coordinates already include the spawn offset.
@@ -2318,6 +2329,146 @@ def evaluate_flash_lab(
             else "Pop point is tucked behind cover with no open sightlines nearby."
         ),
     }
+
+
+def actor_angle_deg(eye_cm: tuple[float, float, float], yaw_deg: float | None, pop_cm: list[float], pitch_deg: float = 0.0) -> float | None:
+    if yaw_deg is None or len(pop_cm) < 4:
+        return None
+    dx = float(pop_cm[1]) - eye_cm[0]
+    dy = float(pop_cm[2]) - eye_cm[1]
+    dz = float(pop_cm[3]) - eye_cm[2]
+    dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if dist < 1e-3:
+        return 0.0
+    fx, fy, fz = direction(yaw_deg, pitch_deg)
+    dot = (dx * fx + dy * fy + dz * fz) / dist
+    return round(math.degrees(math.acos(max(-1.0, min(1.0, dot)))), 1)
+
+
+def actor_blind(
+    mesh: CollisionMesh,
+    path_cm: list[list[float]],
+    pop_cm: list[float],
+    actor: dict[str, Any],
+    smokes_m: list[tuple[float, float, float, float]],
+) -> dict[str, Any] | None:
+    pos = actor.get("eye_cm") or actor.get("pos_cm")
+    if not (isinstance(pos, (list, tuple)) and len(pos) == 3) or len(pop_cm) < 4:
+        return None
+    eye = (float(pos[0]), float(pos[1]), float(pos[2]))
+    actor_yaw = float(actor["yaw_deg"]) if actor.get("yaw_deg") is not None else None
+    actor_pitch = float(actor.get("pitch_deg", 0.0))
+    angle = actor_angle_deg(eye, actor_yaw, pop_cm, actor_pitch)
+    eye_m = (eye[0] * 0.01, eye[1] * 0.01, eye[2] * 0.01)
+    pop_m = (float(pop_cm[1]) * 0.01, float(pop_cm[2]) * 0.01, float(pop_cm[3]) * 0.01)
+
+    reason: str | None = None
+    dw: int | None = None
+    if math.dist(eye_m, pop_m) > MAX_BLIND_DIST_M:
+        reason = "Out of range"
+    elif _segment_blocked_by_smokes(eye_m, pop_m, smokes_m):
+        reason = "Blocked by smoke"
+    elif not mesh.has_los(eye_m, pop_m):
+        reason = "Blocked by wall"
+    elif angle is not None and angle > 90.0:
+        reason = "Facing away"
+    else:
+        dw = dodge_window_ms(
+            mesh,
+            path_cm,
+            pop_cm,
+            eye,
+            actor_yaw,
+            times_are_ms=False,
+            enemy_pitch_deg=actor_pitch,
+            smokes_m=smokes_m,
+        )
+        if dw is None:
+            reason = "Blocked by wall"
+
+    return {
+        "id": str(actor.get("id") or ""),
+        "label": str(actor.get("label") or actor.get("agent") or ""),
+        "blinded": dw is not None,
+        "dodge_ms": dw,
+        "pop_flash": dw is not None and dw <= POP_FLASH_MS,
+        "angle_deg": angle,
+        "reason": reason,
+    }
+
+
+HOLDS_DIR = Path(__file__).resolve().parent / "holds"
+HOLD_SITE_RANGE_M = 30.0
+
+
+def load_holds(map_name: str) -> dict[str, list[Json]]:
+    path = HOLDS_DIR / f"{map_name.strip().lower()}.json"
+    if not map_name or Path(map_name).name != map_name or not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8")).get("sites") or {}
+
+
+def _site_centre(spots: list[Json]) -> tuple[float, float]:
+    total = sum(s["share"] for s in spots) or 1.0
+    return (sum(s["x"] * s["share"] for s in spots) / total, sum(s["y"] * s["share"] for s in spots) / total)
+
+
+def hold_coverage(
+    mesh: CollisionMesh | None,
+    path_cm: list[list[float]],
+    pop_cm: list[float],
+    thrower_eye_cm: Vec3,
+    sites: dict[str, list[Json]],
+) -> Json | None:
+    if mesh is None or len(pop_cm) < 4 or not sites:
+        return None
+    site, spots = min(sites.items(), key=lambda kv: math.dist(_site_centre(kv[1]), pop_cm[1:3]))
+    if not spots or math.dist(_site_centre(spots), pop_cm[1:3]) > HOLD_SITE_RANGE_M * 100:
+        return None
+    rows = []
+    for spot in spots:
+        eye = (float(spot["x"]), float(spot["y"]), float(spot["eye_z"]))
+        facing = math.degrees(math.atan2(thrower_eye_cm[1] - eye[1], thrower_eye_cm[0] - eye[0]))
+        verdict = actor_blind(mesh, path_cm, pop_cm, {"eye_cm": eye, "yaw_deg": facing}, [])
+        rows.append({**spot, "blinded": bool(verdict and verdict["blinded"]), "pop_flash": bool(verdict and verdict["pop_flash"])})
+    total = sum(r["share"] for r in rows) or 1.0
+    return {
+        "site": site,
+        "blinded_share": round(sum(r["share"] for r in rows if r["blinded"]) / total, 2),
+        "pop_share": round(sum(r["share"] for r in rows if r["pop_flash"]) / total, 2),
+        "spots": rows,
+    }
+
+
+AIM_WIGGLE_DEG = 1.0
+STEP_WIGGLE_M = 0.5
+ANCHOR_RANGE_M = 120.0
+
+
+def lineup_aid(mesh: CollisionMesh | None, eye_cm: Vec3, yaw_deg: float, pitch_deg: float, kind: str) -> Json:
+    base = simulate_flash(mesh, eye_cm, yaw_deg, pitch_deg, kind)["pop"][1:]
+
+    def shift_m(eye: Vec3, yaw: float, pitch: float) -> float:
+        return math.dist(base, simulate_flash(mesh, eye, yaw, pitch, kind)["pop"][1:]) / 100
+
+    a, s = AIM_WIGGLE_DEG, STEP_WIGGLE_M * 100
+    aim_m = max(shift_m(eye_cm, yaw_deg + dy, pitch_deg + dp) for dy, dp in ((a, 0), (-a, 0), (0, a), (0, -a)))
+    step_m = max(
+        shift_m((eye_cm[0] + dx, eye_cm[1] + dy, eye_cm[2]), yaw_deg, pitch_deg)
+        for dx, dy in ((s, 0), (-s, 0), (0, s), (0, -s))
+    )
+    anchor = None
+    if mesh is not None:
+        d = direction(yaw_deg, pitch_deg)
+        eye_m = (eye_cm[0] * 0.01, eye_cm[1] * 0.01, eye_cm[2] * 0.01)
+        hit = mesh.raycast(eye_m, (d[0] * ANCHOR_RANGE_M, d[1] * ANCHOR_RANGE_M, d[2] * ANCHOR_RANGE_M))
+        if hit is not None:
+            frac, pos, _ = hit
+            anchor = {
+                "point": [round(pos[0] * 100, 1), round(pos[1] * 100, 1), round(pos[2] * 100, 1)],
+                "distance_m": round(frac * ANCHOR_RANGE_M, 1),
+            }
+    return {"anchor": anchor, "aim_wiggle_m": round(aim_m, 2), "step_wiggle_m": round(step_m, 2)}
 
 
 def _cli(argv: list[str] | None = None) -> int:
