@@ -64,11 +64,11 @@ func Load(identityPath, recipientsPath string) (*Keyring, error) {
 }
 
 func LoadOwner(p config.Paths) (*Keyring, error) {
-	return loadAccount(p.Secrets, config.OwnerIdentity, p.Recipients)
+	return loadAccount(p.Secrets(), config.OwnerIdentity, p.Recipients)
 }
 
 func LoadMachine(p config.Paths) (*Keyring, error) {
-	return loadAccount(p.Secrets, config.MachineKey, os.DevNull)
+	return loadAccount(p.Secrets(), config.MachineKey, os.DevNull)
 }
 
 func loadAccount(s *config.Secrets, account, recipientsPath string) (*Keyring, error) {
@@ -114,11 +114,11 @@ func parse(secret []string, recipientsPath string) (*Keyring, error) {
 }
 
 func InitOwner(p config.Paths) (string, error) {
-	return initAccount(p.Secrets, config.OwnerIdentity, time.Now())
+	return initAccount(p.Secrets(), config.OwnerIdentity, time.Now())
 }
 
 func InitMachine(p config.Paths) (string, error) {
-	return initAccount(p.Secrets, config.MachineKey, time.Now())
+	return initAccount(p.Secrets(), config.MachineKey, time.Now())
 }
 
 func Format(identity *age.X25519Identity, created time.Time) []byte {

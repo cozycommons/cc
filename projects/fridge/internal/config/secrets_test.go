@@ -31,37 +31,37 @@ func env(t *testing.T, home, keystoreMode string) string {
 func TestSelection(t *testing.T) {
 	env(t, t.TempDir(), "")
 	p, err := ResolveWith(untouchable{t})
-	if err != nil || p.Secrets.Backend() != BackendFile {
+	if err != nil || p.Secrets().Backend() != BackendFile {
 		t.Fatalf("alternate home: %v", err)
 	}
-	if _, err := p.Secrets.Get(NodeToken); !errors.Is(err, keystore.ErrNotFound) {
+	if _, err := p.Secrets().Get(NodeToken); !errors.Is(err, keystore.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if err := p.Secrets.Set(NodeToken, []byte("fnode_x")); err != nil {
+	if err := p.Secrets().Set(NodeToken, []byte("fnode_x")); err != nil {
 		t.Fatal(err)
 	}
-	p.Secrets.Status()
+	p.Secrets().Status()
 
 	def := env(t, "", "")
 	p, _ = ResolveWith(&keystore.Memory{})
-	if p.Home != def || p.Secrets.Backend() != BackendOS {
-		t.Fatalf("default home %s backend %s", p.Home, p.Secrets.Backend())
+	if p.Home != def || p.Secrets().Backend() != BackendOS {
+		t.Fatalf("default home %s backend %s", p.Home, p.Secrets().Backend())
 	}
 	env(t, "", "")
-	if p, _ = ResolveWith(&keystore.Memory{Broken: true}); p.Secrets.Backend() != BackendFile {
+	if p, _ = ResolveWith(&keystore.Memory{Broken: true}); p.Secrets().Backend() != BackendFile {
 		t.Fatal("failed probe must fall back to file")
 	}
 	def = env(t, "", "")
 	t.Setenv("FRIDGE_HOME", def+string(filepath.Separator))
-	if p, _ = ResolveWith(&keystore.Memory{}); p.Secrets.Backend() != BackendOS {
+	if p, _ = ResolveWith(&keystore.Memory{}); p.Secrets().Backend() != BackendOS {
 		t.Fatal("FRIDGE_HOME set to the default home is not an alternate home")
 	}
 	env(t, t.TempDir(), "os")
-	if p, _ = ResolveWith(&keystore.Memory{Broken: true}); p.Secrets.Backend() != BackendOS {
+	if p, _ = ResolveWith(&keystore.Memory{Broken: true}); p.Secrets().Backend() != BackendOS {
 		t.Fatal("FRIDGE_KEYSTORE=os wins over the home rule")
 	}
 	env(t, "", "file")
-	if p, _ = ResolveWith(untouchable{t}); p.Secrets.Backend() != BackendFile {
+	if p, _ = ResolveWith(untouchable{t}); p.Secrets().Backend() != BackendFile {
 		t.Fatal("FRIDGE_KEYSTORE=file")
 	}
 	env(t, "", "keychain")
@@ -84,7 +84,7 @@ func TestIdentityOverridePinsToFile(t *testing.T) {
 	p := osHome(t, keychain)
 	t.Setenv("FRIDGE_IDENTITY", filepath.Join(t.TempDir(), "id.txt"))
 	p, _ = ResolveWith(keychain)
-	if err := p.Secrets.Set(OwnerIdentity, []byte("AGE-SECRET-KEY-X")); err != nil {
+	if err := p.Secrets().Set(OwnerIdentity, []byte("AGE-SECRET-KEY-X")); err != nil {
 		t.Fatal(err)
 	}
 	if len(keychain.Entries) != 0 {
@@ -100,7 +100,7 @@ func legacyHome(t *testing.T, p Paths) map[string]string {
 	os.WriteFile(p.Node, []byte(`{"server":"https://api","node_id":"node-1","node_token":"fnode_tok","name":"pc"}`), 0o600)
 	want := map[string]string{}
 	for _, name := range Accounts {
-		v, err := p.Secrets.Get(name)
+		v, err := p.Secrets().Get(name)
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -113,10 +113,10 @@ func TestMigrate(t *testing.T) {
 	keychain := &keystore.Memory{}
 	p := osHome(t, keychain)
 	want := legacyHome(t, p)
-	if st := p.Secrets.Status(); len(st.Warnings) != len(Accounts) {
+	if st := p.Secrets().Status(); len(st.Warnings) != len(Accounts) {
 		t.Fatalf("%+v", st)
 	}
-	moved, err := p.Secrets.Migrate()
+	moved, err := p.Secrets().Migrate()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,18 +143,18 @@ func TestMigrate(t *testing.T) {
 		t.Fatal("node config lost")
 	}
 	for name, v := range want {
-		got, err := p.Secrets.Get(name)
+		got, err := p.Secrets().Get(name)
 		if err != nil || string(got) != v || string(keychain.Entries[name]) != v {
 			t.Fatalf("%s: %q %v", name, got, err)
 		}
-		if where, _ := p.Secrets.Where(name); where != BackendOS {
+		if where, _ := p.Secrets().Where(name); where != BackendOS {
 			t.Fatalf("%s in %s", name, where)
 		}
 	}
-	if st := p.Secrets.Status(); st.Backend != BackendOS || len(st.Warnings) != 0 {
+	if st := p.Secrets().Status(); st.Backend != BackendOS || len(st.Warnings) != 0 {
 		t.Fatalf("%+v", st)
 	}
-	again, err := p.Secrets.Migrate()
+	again, err := p.Secrets().Migrate()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,16 +170,16 @@ func TestMigrateInterruptedBeforeDelete(t *testing.T) {
 	p := osHome(t, keychain)
 	want := legacyHome(t, p)
 	keychain.Set(NodeToken, []byte("fnode_stale"))
-	if got, _ := p.Secrets.Get(NodeToken); string(got) != want[NodeToken] {
+	if got, _ := p.Secrets().Get(NodeToken); string(got) != want[NodeToken] {
 		t.Fatal("an unmigrated file must win over the keychain")
 	}
-	if err := p.Secrets.Set(NodeToken, []byte("fnode_new")); err != nil {
+	if err := p.Secrets().Set(NodeToken, []byte("fnode_new")); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(p.Node); !strings.Contains(string(data), "fnode_new") {
 		t.Fatal("writes must go where the secret lives")
 	}
-	if _, err := p.Secrets.Migrate(); err != nil {
+	if _, err := p.Secrets().Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	if string(keychain.Entries[NodeToken]) != "fnode_new" {
@@ -201,7 +201,7 @@ const probeName = "probe"
 func TestMigrateKeepsFileOnMismatch(t *testing.T) {
 	p := osHome(t, &lying{})
 	legacyHome(t, p)
-	if _, err := p.Secrets.Migrate(); !errors.Is(err, ErrMigrateCheck) {
+	if _, err := p.Secrets().Migrate(); !errors.Is(err, ErrMigrateCheck) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p.Machine); err != nil {
@@ -212,7 +212,7 @@ func TestMigrateKeepsFileOnMismatch(t *testing.T) {
 func TestMigrateOversizeStaysInFile(t *testing.T) {
 	p := osHome(t, &keystore.Memory{Limit: 39})
 	legacyHome(t, p)
-	moved, err := p.Secrets.Migrate()
+	moved, err := p.Secrets().Migrate()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestMigrateOversizeStaysInFile(t *testing.T) {
 	if states[DriveToken] != "too_large_kept_in_file" || states[NodeToken] != "moved" {
 		t.Fatalf("%v", states)
 	}
-	if where, _ := p.Secrets.Where(DriveToken); where != BackendFile {
+	if where, _ := p.Secrets().Where(DriveToken); where != BackendFile {
 		t.Fatal(where)
 	}
 }
@@ -231,7 +231,7 @@ func TestMigrateOversizeStaysInFile(t *testing.T) {
 func TestMigrateNeedsKeychain(t *testing.T) {
 	env(t, t.TempDir(), "")
 	p, _ := ResolveWith(untouchable{t})
-	if _, err := p.Secrets.Migrate(); !errors.Is(err, ErrFileKeystore) {
+	if _, err := p.Secrets().Migrate(); !errors.Is(err, ErrFileKeystore) {
 		t.Fatal(err)
 	}
 }

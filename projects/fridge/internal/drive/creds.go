@@ -62,7 +62,7 @@ func LoadCredentials(p config.Paths) (Credentials, error) {
 	c.Root, c.RootFolderID = cfg.Root, cfg.RootFolderID
 	found := cfgErr == nil
 	for account, dst := range map[string]any{config.DriveClient: &c.Client, config.DriveToken: &c.Token} {
-		data, err := p.Secrets.Get(account)
+		data, err := p.Secrets().Get(account)
 		if errors.Is(err, keystore.ErrNotFound) {
 			continue
 		}
@@ -88,7 +88,7 @@ func SaveCredentials(p config.Paths, c Credentials) error {
 	if err != nil {
 		return err
 	}
-	if err := p.Secrets.Set(config.DriveClient, client); err != nil {
+	if err := p.Secrets().Set(config.DriveClient, client); err != nil {
 		return err
 	}
 	if err := saveToken(p, c.Token); err != nil {
@@ -102,7 +102,7 @@ func saveToken(p config.Paths, t *oauth2.Token) error {
 	if err != nil {
 		return err
 	}
-	return p.Secrets.Set(config.DriveToken, data)
+	return p.Secrets().Set(config.DriveToken, data)
 }
 
 func EnvClient() Client {

@@ -20,7 +20,14 @@ type Paths struct {
 	Machine    string
 	Drive      string
 	Node       string
-	Secrets    *Secrets
+	secrets    *Secrets
+}
+
+func (p Paths) Secrets() *Secrets {
+	if p.secrets != nil {
+		return p.secrets
+	}
+	return newSecrets(p, nil, map[string]bool{}, BackendFile)
 }
 
 func Resolve() (Paths, error) {
@@ -66,7 +73,12 @@ func ResolveWith(keychain keystore.Store) (Paths, error) {
 	default:
 		return Paths{}, ErrBadKeystore
 	}
-	p.Secrets = &Secrets{
+	p.secrets = newSecrets(p, keychain, pinned, mode)
+	return p, nil
+}
+
+func newSecrets(p Paths, keychain keystore.Store, pinned map[string]bool, mode string) *Secrets {
+	return &Secrets{
 		Files: keystore.File{
 			MachineKey:    {Path: p.Machine},
 			OwnerIdentity: {Path: p.Identity},
@@ -78,7 +90,6 @@ func ResolveWith(keychain keystore.Store) (Paths, error) {
 		pinned:   pinned,
 		mode:     mode,
 	}
-	return p, nil
 }
 
 func sameDir(a, b string) bool {

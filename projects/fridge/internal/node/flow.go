@@ -61,6 +61,7 @@ type Env struct {
 	Browse         func(string) error
 	DriveLogin     func(ctx context.Context) error
 	OpenFreezer    func(ctx context.Context) (Freezer, error)
+	TailnetApprove func(ctx context.Context, enrollmentID, publicKey string) bool
 	Log            io.Writer
 	PollEvery      time.Duration
 	PollTimeout    time.Duration
@@ -119,7 +120,7 @@ func LoadState(p config.Paths) (State, error) {
 	if err != nil {
 		return s, err
 	}
-	token, err := p.Secrets.Get(config.NodeToken)
+	token, err := p.Secrets().Get(config.NodeToken)
 	if errors.Is(err, keystore.ErrNotFound) {
 		return s, ErrNotEnrolled
 	}
@@ -137,7 +138,7 @@ func SaveState(p config.Paths, s State) error {
 	if err := config.UpdateFields(p.Node, map[string]string{"server": s.Server, "node_id": s.NodeID, "name": s.Name}); err != nil {
 		return err
 	}
-	return p.Secrets.Set(config.NodeToken, []byte(s.NodeToken))
+	return p.Secrets().Set(config.NodeToken, []byte(s.NodeToken))
 }
 
 func machineKey(p config.Paths) (*keys.Keyring, string, error) {
@@ -156,7 +157,7 @@ func machineKey(p config.Paths) (*keys.Keyring, string, error) {
 }
 
 func readIdentity(p config.Paths) (*age.X25519Identity, error) {
-	data, err := p.Secrets.Get(config.OwnerIdentity)
+	data, err := p.Secrets().Get(config.OwnerIdentity)
 	if errors.Is(err, keystore.ErrNotFound) {
 		return nil, keys.ErrNoIdentity
 	}
@@ -279,9 +280,13 @@ func approve(ctx context.Context, e Env, publicKey string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	fmt.Fprintf(e.Log, "fridge: approve this machine (%s, fingerprint %s) at %s\n", e.Name, enr.Fingerprint, enr.ApproveURL)
-	if err := e.Browse(enr.ApproveURL); err != nil {
-		fmt.Fprintln(e.Log, "fridge: could not open a browser; open the link above")
+	if e.TailnetApprove != nil && e.TailnetApprove(ctx, enr.ID, publicKey) {
+		fmt.Fprintf(e.Log, "fridge: approved by an enrolled machine on your tailnet (%s, fingerprint %s)\n", e.Name, enr.Fingerprint)
+	} else {
+		fmt.Fprintf(e.Log, "fridge: approve this machine (%s, fingerprint %s) at %s\n", e.Name, enr.Fingerprint, enr.ApproveURL)
+		if err := e.Browse(enr.ApproveURL); err != nil {
+			fmt.Fprintln(e.Log, "fridge: could not open a browser; open the link above")
+		}
 	}
 	deadline := e.Now().Add(e.PollTimeout)
 	for {
@@ -382,7 +387,7 @@ func install(e Env, machine *keys.Keyring, h Handoff, res *EnrollResult) error {
 		return ErrIdentityConflict
 	case err == nil:
 	case errors.Is(err, keys.ErrNoIdentity):
-		if err := e.Paths.Secrets.Create(config.OwnerIdentity, keys.Format(owner, e.Now())); err != nil {
+		if err := e.Paths.Secrets().Create(config.OwnerIdentity, keys.Format(owner, e.Now())); err != nil {
 			return err
 		}
 		res.Identity = "handoff"
@@ -422,6 +427,10 @@ func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 	if err != nil || task == nil {
 		return ServeResult{}, err
 	}
+	return serveHandoff(ctx, c, *task, creds, owner)
+}
+
+func serveHandoff(ctx context.Context, c *Client, task Task, creds drive.Credentials, owner *age.X25519Identity) (ServeResult, error) {
 	var params struct {
 		To string `json:"to_node_id"`
 	}
@@ -452,12 +461,11 @@ func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 	if err := w.Close(); err != nil {
 		return ServeResult{}, err
 	}
-	id, err := c.PostHandoff(ctx, params.To, sealed.Bytes())
-	if err != nil {
+	if _, err := c.PostHandoff(ctx, params.To, sealed.Bytes()); err != nil {
 		c.Fail(ctx, task.ID, "post_failed")
 		return ServeResult{}, err
 	}
-	if err := c.Complete(ctx, task.ID, map[string]string{"handoff_id": id}); err != nil {
+	if err := c.Complete(ctx, task.ID, map[string]int{"served": 1}); err != nil {
 		return ServeResult{}, err
 	}
 	return ServeResult{Served: 1, ToNodeID: params.To}, nil
@@ -542,7 +550,7 @@ func Doctor(ctx context.Context, e Env, code func(error) string) Report {
 		}
 	}
 	add("clock", err)
-	r.Keystore = e.Paths.Secrets.Status()
+	r.Keystore = e.Paths.Secrets().Status()
 	r.OK = true
 	for _, c := range r.Checks {
 		r.OK = r.OK && c.OK

@@ -25,7 +25,9 @@ import (
 	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
 	"github.com/cozycommons/cc/projects/fridge/internal/node"
 	"github.com/cozycommons/cc/projects/fridge/internal/remote"
+	"github.com/cozycommons/cc/projects/fridge/internal/service"
 	"github.com/cozycommons/cc/projects/fridge/internal/tables"
+	"github.com/cozycommons/cc/projects/fridge/internal/tailnet"
 )
 
 const usage = `fridge: encrypted cold storage for Cozy Fridge
@@ -41,6 +43,11 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge enroll [--server URL] [--name LABEL]
                             register this machine and wait for browser approval
   fridge handoff serve-once seal Drive access to one newly enrolled machine
+  fridge serve [--log PATH] heartbeat, run thaw and handoff tasks, approve own tailnet machines on :7787
+  fridge service install|uninstall|status
+                            start fridge serve at login (launchd, schtasks, systemd --user)
+  fridge add SSH-HOST [--version V]
+                            install fridge on SSH-HOST if missing and enroll it
   fridge doctor             check identity, node token, Drive, freezer and clock
   fridge keys migrate       move secret files into the OS keychain
   fridge sync               apply new catalog segments and snapshots
@@ -48,6 +55,9 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge find QUERY         full-text search names, purposes, tags and meta
   fridge stats              counts and sizes per kind and namespace
   fridge freeze SRC --ns NAMESPACE --name NAME [--class regenerable|cited|irreplaceable] [--purpose TEXT]
+                [--publish [--label L] [--kind media|site|game] [--entry PATH]]
+  fridge publish REF [--label L] [--kind media|site|game] [--entry PATH]
+  fridge unpublish REF
   fridge thaw REF DEST [--member PATH]
   fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
   fridge query SQL [--table TABLE]... [--limit N]
@@ -56,7 +66,7 @@ Every command prints one JSON document and never prompts.
 Env: FRIDGE_HOME (default ~/.fridge), FRIDGE_IDENTITY, FRIDGE_RECIPIENTS,
 FRIDGE_SERVER, FRIDGE_OAUTH_CLIENT_ID, FRIDGE_OAUTH_CLIENT_SECRET,
 FRIDGE_NO_BROWSER, FRIDGE_FREEZER (local freezer directory instead of Drive),
-FRIDGE_HOST, FRIDGE_DUCKDB, FRIDGE_KEYSTORE (os or file).
+FRIDGE_HOST, FRIDGE_DUCKDB, FRIDGE_TAILSCALE, FRIDGE_KEYSTORE (os or file).
 `
 
 var version = "dev"
@@ -84,6 +94,21 @@ var codes = []struct {
 	{archive.ErrPathEscape, "unsafe_path", 3},
 	{archive.ErrExists, "exists", 5},
 	{node.ErrIdentityConflict, "identity_conflict", 4},
+	{node.ErrReplicaMismatch, "replica_mismatch", 3},
+	{node.ErrSizeMismatch, "integrity", 3},
+	{node.ErrBadTask, "bad_task", 6},
+	{node.ErrForbidden, "forbidden", 7},
+	{node.ErrTooMany, "too_many_members", 64},
+	{node.ErrBadKind, "bad_kind", 64},
+	{node.ErrBadEntry, "bad_entry", 64},
+	{node.ErrNotPublished, "not_published", 2},
+	{tailnet.ErrAbsent, "tailnet_unavailable", 6},
+	{service.ErrUnsupported, "unsupported_platform", 1},
+	{errBadHost, "bad_host", 64},
+	{errSSH, "ssh_failed", 6},
+	{errRemote, "remote_failed", 1},
+	{errNoRelease, "no_release", 6},
+	{errNotPayload, "not_payload", 64},
 	{node.ErrNotEnrolled, "not_enrolled", 7},
 	{node.ErrUnauthorized, "node_unauthorized", 7},
 	{node.ErrDenied, "enrollment_denied", 7},
@@ -357,15 +382,32 @@ func run(args []string) (any, error) {
 		if e.Server == "" {
 			e.Server = os.Getenv("FRIDGE_SERVER")
 		}
+		if ts, err := findTailscale(); err == nil {
+			e.TailnetApprove = tailnet.Offer{Tailscale: ts}.Approve
+		}
 		return node.Enroll(ctx, e)
-	case args[0] == "handoff" && len(args) == 2 && args[1] == "serve-once":
-		return node.ServeHandoffOnce(ctx, nodeEnv(p))
-	case args[0] == "keys" && len(args) == 2 && args[1] == "migrate":
-		moved, err := p.Secrets.Migrate()
+	case args[0] == "serve":
+		f, err := flags(args[1:], "log")
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"keystore": p.Secrets.Status(), "accounts": moved}, nil
+		return serve(p, f["log"])
+	case args[0] == "service" && len(args) == 2:
+		return runService(p, args[1])
+	case args[0] == "add":
+		a, err := parseArgs(args[1:], "version")
+		if err != nil || len(a.pos) != 1 {
+			return nil, errUsage
+		}
+		return addHost(ctx, a.pos[0], a.one("version", ""))
+	case args[0] == "handoff" && len(args) == 2 && args[1] == "serve-once":
+		return node.ServeHandoffOnce(ctx, nodeEnv(p))
+	case args[0] == "keys" && len(args) == 2 && args[1] == "migrate":
+		moved, err := p.Secrets().Migrate()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"keystore": p.Secrets().Status(), "accounts": moved}, nil
 	case args[0] == "doctor" && len(args) == 1:
 		return node.Doctor(ctx, nodeEnv(p), code), nil
 	}
@@ -494,12 +536,34 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			return map[string]any{"namespaces": s.Namespaces, "items": s.Items, "segments_applied": s.SegmentsApplied, "last_sync": last, "host": f.Host}, nil
 		})
 	case "freeze":
-		a, err := parseArgs(args[1:], "ns", "name", "class", "purpose")
+		rest, publish := withoutFlag(args[1:], "--publish")
+		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry")
 		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" || a.one("name", "") == "" {
 			return nil, errUsage
 		}
 		opts := freezer.FreezeOptions{Namespace: a.one("ns", ""), Name: a.one("name", ""), Class: a.one("class", "cited"), Purpose: a.one("purpose", "")}
-		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return f.Freeze(ctx, a.pos[0], opts) })
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			s, err := f.Freeze(ctx, a.pos[0], opts)
+			if err != nil || !publish {
+				return s, err
+			}
+			lib, err := publishObject(ctx, p, f, s.ID, a)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"object": s, "library": lib}, nil
+		})
+	case "publish":
+		a, err := parseArgs(args[1:], "label", "kind", "entry")
+		if err != nil || len(a.pos) != 1 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return publishObject(ctx, p, f, a.pos[0], a) })
+	case "unpublish":
+		if len(args) != 2 {
+			return nil, errUsage
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return unpublishObject(ctx, p, f, args[1]) })
 	case "thaw":
 		a, err := parseArgs(args[1:], "member")
 		if err != nil || len(a.pos) != 2 {

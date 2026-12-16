@@ -795,6 +795,10 @@ func (a *Archive) Decode(m Member, dst io.Writer, dict []byte) error {
 	return DecodeMember(io.NewSectionReader(a.r, int64(m.Offset), int64(m.Packed)), dst, m, a.aead, dict)
 }
 
+func (a *Archive) DecodeFrom(src io.Reader, m Member, dst io.Writer, dict []byte) error {
+	return DecodeMember(src, dst, m, a.aead, dict)
+}
+
 func DecodeMember(src io.Reader, dst io.Writer, m Member, aead cipherAEAD, dict []byte) error {
 	return decodeMember(src, dst, m, aead, dict, resolveWorkers(0))
 }

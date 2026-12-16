@@ -92,7 +92,7 @@ func TestOversizeTokenStaysInFile(t *testing.T) {
 	if err != nil || got.Token.AccessToken != big {
 		t.Fatalf("%v", err)
 	}
-	st := paths.Secrets.Status()
+	st := paths.Secrets().Status()
 	if len(st.Warnings) != 1 || st.Warnings[0].Account != config.DriveToken {
 		t.Fatalf("%+v", st)
 	}
