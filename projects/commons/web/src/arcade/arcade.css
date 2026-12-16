@@ -407,6 +407,65 @@
   background:linear-gradient(#fff9 0%,#fff2 19%,transparent 20%),linear-gradient(#fff,var(--tint));box-shadow:inset 0 1px 1px #fff,0 1px 2px #1f4e7229}
 .arcade[data-portal] .arcade-lobby-history .run-bests strong{font-family:"Trebuchet MS",Verdana,sans-serif;text-shadow:0 1px #fff}
 .arcade[data-portal] .arcade-lobby-history .run-list li{color:#182f44;background:#fff;border:1px solid #d1e1ea;border-left:4px solid var(--chip)}
+.portal-spotlight{
+  position:relative;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:center;gap:22px;
+  margin:14px 14px 0;padding:20px;border:1px solid #04101f;border-radius:8px;overflow:hidden;color:#e8f6ff;
+  background:
+    radial-gradient(1.5px 1.5px at 12% 18%,#fff 90%,transparent),radial-gradient(1.5px 1.5px at 46% 8%,#bfe3ff 90%,transparent),
+    radial-gradient(2px 2px at 63% 22%,#ffe9a8 90%,transparent),radial-gradient(1.5px 1.5px at 88% 12%,#fff 90%,transparent),
+    radial-gradient(1.5px 1.5px at 94% 64%,#bfe3ff 90%,transparent),
+    radial-gradient(120% 90% at 100% 0%,#1d5f8a 0%,transparent 55%),
+    radial-gradient(90% 80% at 0% 100%,#0f3d3a 0%,transparent 60%),
+    linear-gradient(160deg,#0b1a2e,#06101e 70%);
+  box-shadow:inset 0 0 0 1px #6fd6ff33,inset 0 -3px 0 #4be3ff55,0 3px 0 #001a34,0 10px 26px #00112355
+}
+.arcade .portal-spot-art{display:block;width:100%;margin:0;padding:0;border:0;background:none;box-shadow:none;cursor:pointer;border-radius:6px;transition:transform .15s}
+.portal-spot-art .portal-cover{border-color:#4be3ff;box-shadow:0 0 0 1px #04101f,0 0 28px #4be3ff55;background:#0b1a2e}
+.arcade .portal-spot-art:hover{transform:translateY(-2px)}
+.portal-spot-copy{min-width:0}
+.portal-spot-eyebrow{display:inline-flex;align-items:center;gap:6px;margin:0;padding:3px 9px;border-radius:999px;
+  background:linear-gradient(#ffdd69,#ffb22a);color:#452908;font:bold 11px/1.3 Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase}
+.portal-spot-eyebrow svg{fill:currentColor}
+.portal-spotlight h2,.portal-spot-dialog-title{margin:10px 0 0;color:#fff;font:italic 900 clamp(26px,3.6vw,38px)/1.05 'Arial Black',Arial,sans-serif;
+  letter-spacing:-1px;text-shadow:0 3px #03101f,0 0 18px #4be3ff66}
+.portal-spot-summary,.portal-spot-dialog-summary{margin:10px 0 0;color:#cfe6f7;font-size:15px;line-height:1.45}
+.portal-spot-chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0;padding:0;list-style:none}
+.portal-spot-chips li{padding:2px 9px;border:1px solid #4be3ff77;border-radius:4px;background:#0c2a44;color:#bdf4ff;font:bold 12px/1.5 Arial,sans-serif}
+.portal-spot-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+:is(.arcade,.portal-spot-dialog) :is(.portal-spot-play,.portal-spot-more){display:inline-flex;align-items:center;gap:8px;margin:0;border-radius:6px;cursor:pointer;text-decoration:none}
+:is(.arcade,.portal-spot-dialog) .portal-spot-play{padding:10px 24px;border:1px solid #265a07;background:linear-gradient(#95de45,#70b829 48%,#529c13 51%,#64af19);
+  color:white;text-shadow:0 1px 2px #164400;box-shadow:inset 0 1px 1px #f1ffb9,0 3px #2f610d;font:bold 18px/1.2 'Trebuchet MS',Arial,sans-serif}
+:is(.arcade,.portal-spot-dialog) .portal-spot-play svg{fill:currentColor}
+:is(.arcade,.portal-spot-dialog) .portal-spot-play:hover:not(:disabled){filter:brightness(1.08);text-decoration:none}
+:is(.arcade,.portal-spot-dialog) .portal-spot-play:active:not(:disabled){transform:translateY(2px);box-shadow:0 1px #2f610d}
+:is(.arcade,.portal-spot-dialog) .portal-spot-more{padding:10px 16px;border:1px solid #4be3ff88;background:#0c2a44cc;color:#e8f6ff;font:bold 15px/1.2 Arial,sans-serif}
+:is(.arcade,.portal-spot-dialog) .portal-spot-more:hover{background:#15426a;text-decoration:none}
+.portal-spot-note{margin:10px 0 0;color:#9fc3dc;font-size:12px}
+.portal-spot-picker{display:flex;gap:8px;margin-top:14px;overflow-x:auto}
+.arcade .portal-spot-picker button{display:grid;gap:4px;width:110px;flex:none;padding:4px;border:1px solid #4be3ff44;border-radius:5px;background:#0c2a44;color:#cfe6f7;font:bold 11px/1.2 Arial,sans-serif;cursor:pointer;text-align:left}
+.arcade .portal-spot-picker button[aria-pressed=true]{border-color:#ffcf40;box-shadow:0 0 0 1px #ffcf40}
+.portal-spot-backdrop{background:#020a16cc;backdrop-filter:blur(3px)}
+.portal-spot-dialog{color:#e8f6ff;font:14px/1.45 Arial,Helvetica,sans-serif}
+.portal-spot-dialog>.portal-spot-dialog-art,.portal-spot-dialog>.portal-spot-dialog-body{background:#08182b}
+.portal-spot-dialog{border:1px solid #4be3ff66 !important;border-radius:10px;overflow:auto;box-shadow:0 0 0 1px #04101f,0 24px 60px #000a,0 0 60px #4be3ff33 !important}
+.portal-spot-dialog-art .portal-cover{border:0;border-radius:0;box-shadow:none;aspect-ratio:16/7;background:#0b1a2e}
+.portal-spot-dialog-art{border-bottom:3px solid #4be3ff}
+.portal-spot-dialog-body{padding:18px 22px 22px}
+.portal-spot-dialog .portal-spot-eyebrow{margin-top:0}
+.portal-spot-byline{margin:4px 0 0;color:#8fb3cc;font-size:13px}
+.portal-spot-keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:4px 14px;margin:16px 0 0;padding:12px;border-radius:6px;background:#0c2a44}
+.portal-spot-keys div{display:flex;justify-content:space-between;gap:8px}
+.portal-spot-keys dt{color:#9fc3dc}
+.portal-spot-keys dd{margin:0}
+.portal-spot-keys kbd{padding:0 5px;border:1px solid #4be3ff66;border-radius:3px;background:#06101e;color:#fff;font:bold 11px/1.6 Arial,sans-serif}
+.portal-spot-dialog .portal-spot-close{position:absolute;top:10px;right:10px;border-radius:999px;background:#06101ecc;color:white}
+.portal-spot-dialog .portal-spot-close:hover{background:#15426a;color:white}
+.arcade-portal .portal-spot-dialog a,.portal-spot-dialog a{color:#e8f6ff}
+@media(max-width:760px){
+  .portal-spotlight{grid-template-columns:1fr;gap:14px;margin:10px 10px 0;padding:14px}
+  .portal-spot-art{max-width:420px;justify-self:center;width:100%}
+  .portal-spot-dialog-body{padding:14px 16px 18px}
+}
 @media(max-width:960px){
   .arcade[data-portal]{padding:0}
   .portal-columns{grid-template-columns:minmax(0,1fr) 212px;gap:10px;padding:10px}
