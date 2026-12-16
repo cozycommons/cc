@@ -6,9 +6,9 @@ vi.mock('./coachBridge.js', () => ({
   coachFetch: (...args) => mockCoachFetch(...args),
 }));
 
-import { createFlashLab } from './flash-lab.js';
+import { createFlashLab, holdsLine, lineupFeel } from './flash-lab.js';
 
-function createLabHarness({ choosingSpot } = {}) {
+function createLabHarness({ choosingSpot, onSnapshot } = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1000);
   const panel = document.createElement('div');
@@ -40,6 +40,7 @@ function createLabHarness({ choosingSpot } = {}) {
     onInspectChange: vi.fn(),
     onFlashesLoaded: vi.fn(),
     onInvalidate: vi.fn(),
+    onSnapshot,
     enabled: true,
   });
   return { lab, panel, camera, onSeek, onTeleportCamera, onLookFromEye };
@@ -97,6 +98,47 @@ describe('flash-lab async safety & auto-throw', () => {
     panel.querySelector('#fl-clear-btn').click();
     expect(choice('underhand')).toHaveAttribute('aria-pressed', 'true');
     expect(preview()).toHaveTextContent(/preview underhand/i);
+  });
+
+  it('shows where to put the crosshair and how much wiggle room the throw has', async () => {
+    mockCoachFetch.mockImplementation(async (url) => {
+      if (url.includes('/saved')) return Response.json({ items: [] });
+      return Response.json({
+        verdict: 'Blinds 9 sightlines.', fuse_s: 1.6, bounces: [],
+        lineup: { anchor: { point: [400, 0, 300], distance_m: 23.4 }, aim_wiggle_m: 0.9, step_wiggle_m: 0.4 },
+      });
+    });
+    const onSnapshot = vi.fn((pose, zoom) => `data:image/jpeg;zoom=${zoom}`);
+    const { lab, panel, camera } = createLabHarness({ choosingSpot: () => false, onSnapshot });
+    await lab.setRound({ map: 'Bind', round: -1 });
+    lab.toggle(true, 'lab');
+    await flushMicrotasks();
+    camera.position.set(1, 1.6, 2);
+    panel.querySelector('#fl-sim-btn').click();
+    await flushMicrotasks();
+    expect(onSnapshot.mock.calls.map(([, zoom]) => zoom)).toEqual([1, 4]);
+    expect(onSnapshot.mock.calls[0][0]).toMatchObject({ x: 100, y: 200, z: 160 });
+    const card = panel.querySelector('.fl-anchor');
+    expect(card).toHaveTextContent(/aim here/i);
+    expect(card).toHaveTextContent('23.4 m away');
+    expect([...card.querySelectorAll('img')].map(img => img.getAttribute('src'))).toEqual(['data:image/jpeg;zoom=1', 'data:image/jpeg;zoom=4']);
+    expect(card.querySelector('.fl-feel')).toHaveAttribute('data-grade', 'forgiving');
+    panel.querySelector('#fl-clear-btn').click();
+    expect(panel.querySelector('.fl-anchor')).toBeNull();
+  });
+
+  it('says what share of the usual holds a throw blinds', () => {
+    expect(holdsLine({ site: 'B', blinded_share: 0.64, pop_share: 0.3, spots: [{}] }))
+      .toBe('B site: blinds 64% of the usual Immortal+ holds, 30% as pop-flashes. Early call: not yet shown to predict real blinds.');
+    expect(holdsLine(null)).toBe('');
+    expect(holdsLine({ site: 'A', blinded_share: 0, pop_share: 0, spots: [] })).toBe('');
+  });
+
+  it('grades wiggle room by the worst of aim and footing error', () => {
+    expect(lineupFeel({ aim_wiggle_m: 0.6, step_wiggle_m: 1.2 }).grade).toBe('forgiving');
+    expect(lineupFeel({ aim_wiggle_m: 2.4, step_wiggle_m: 0.3 }).grade).toBe('careful');
+    expect(lineupFeel({ aim_wiggle_m: 0.5, step_wiggle_m: 7 }).grade).toBe('tight');
+    expect(lineupFeel(null)).toBeNull();
   });
 
   it('loads saved lineups from the overview with the saved throw, eye and aim', async () => {
