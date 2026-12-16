@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from cc_mcp.server import EDIT_SCOPE, READ_SCOPE, ToolProvider
 from commons_roles import user_role
 from . import controls, github_releases
+from .ephemeral_cache import shared_ephemeral_cache
 from .origin import player_origin
 from .package_store import MAX_UPLOAD, MAX_UPLOAD_PARTS, SINGLE_OBJECT_LIMIT, UPLOAD_LIFETIME, shared_store
 from .shares import (
@@ -188,7 +189,28 @@ def create_web_share(client, user, game: str, ttl_hours: int = DEFAULT_TTL_HOURS
     except ValueError as error:
         raise ToolError(str(error)) from None
     base = player_origin() or "https://api.cozycommons.dev"
-    return {**created, "title": entry["title"], "url": f"{base}/arcade/s/{created['code']}/"}
+    return {
+        **created,
+        "title": entry["title"],
+        "share_url": f"https://cozycommons.dev/arcade/s/{created['code']}",
+        "url": f"{base}/arcade/s/{created['code']}/",
+    }
+
+
+def ephemeral_cache_status(client, user):
+    require_admin(client, user)
+    return shared_ephemeral_cache().status()
+
+
+def ephemeral_cache_sweep(client, user, dry_run: bool = True, evict_game: str | None = None):
+    require_admin(client, user)
+    try:
+        report = shared_ephemeral_cache().sweep(force=True, dry_run=dry_run, evict_game=evict_game)
+    except ValueError as error:
+        raise ToolError(str(error)) from None
+    if dry_run:
+        report["next_step"] = "Call arcade_ephemeral_cache_sweep with dry_run false to apply these evictions."
+    return report
 
 
 def list_web_shares(client, user, include_inactive: bool = False):
@@ -281,11 +303,25 @@ def register_tools(mcp, context):
         """Immediately revoke a secret web-bundle share link by its share_id."""
         return await invoke(EDIT_SCOPE, revoke_web_share, share_id)
 
+    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
+    async def arcade_ephemeral_cache_status() -> dict:
+        """Inspect the ephemeral VPS game asset cache (bytes used, cap, sliding TTL, per-game packs, and LRU queue)."""
+        return await invoke(READ_SCOPE, ephemeral_cache_status)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
+    async def arcade_ephemeral_cache_sweep(
+        dry_run: Annotated[bool, Field(strict=True)] = True,
+        evict_game: GameId | None = None,
+    ) -> dict:
+        """Reconcile newly rclone-staged assets and apply sliding TTL + LRU size-cap eviction (or evict one game)."""
+        return await invoke(EDIT_SCOPE, ephemeral_cache_sweep, dry_run, evict_game)
+
 
 provider = ToolProvider(
     "arcade", register_tools,
     {"arcade_versions": "read", "arcade_begin_upload": "edit", "arcade_publish": "edit",
      "arcade_activate": "edit", "arcade_prune": "edit", "arcade_publish_github": "edit",
-     "arcade_create_web_share": "edit", "arcade_list_web_shares": "read", "arcade_revoke_web_share": "edit"},
-    title="Cozy Arcade", description="Publish, roll back, prune, and share Arcade game packages (verified admins only).",
+     "arcade_create_web_share": "edit", "arcade_list_web_shares": "read", "arcade_revoke_web_share": "edit",
+     "arcade_ephemeral_cache_status": "read", "arcade_ephemeral_cache_sweep": "edit"},
+    title="Cozy Arcade", description="Publish, roll back, prune, share, and manage ephemeral cache for Arcade packages (verified admins only).",
     url="https://cozycommons.dev/arcade", status=status)

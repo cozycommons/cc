@@ -262,7 +262,9 @@ FIXTURES = {
                          'arcade_publish_github': {'tag': 'v1', 'sha256': 'd' * 64},
                          'arcade_create_web_share': {'game': 'halo-ce'},
                          'arcade_list_web_shares': {},
-                         'arcade_revoke_web_share': {'share_id': 'a' * 12}},
+                         'arcade_revoke_web_share': {'share_id': 'a' * 12},
+                         'arcade_ephemeral_cache_status': {},
+                         'arcade_ephemeral_cache_sweep': {'dry_run': True}},
         foreign=arcade_foreign, foreign_error='No uploaded archive',
         no_resource={'arcade_versions': 'one shared catalog, readable only by verified admins',
                      'arcade_begin_upload': 'creates an upload under the caller’s own prefix',
@@ -271,7 +273,9 @@ FIXTURES = {
                      'arcade_publish_github': 'fetches allowlisted GitHub releases; only verified admins may publish them',
                      'arcade_create_web_share': 'mints shared short links for admin-installed web bundles; only verified admins may mint them',
                      'arcade_list_web_shares': 'lists shared web-bundle share metadata; only verified admins may read them',
-                     'arcade_revoke_web_share': 'revokes shared web-bundle links; only verified admins may revoke them'}),
+                     'arcade_revoke_web_share': 'revokes shared web-bundle links; only verified admins may revoke them',
+                     'arcade_ephemeral_cache_status': 'inspects shared VPS ephemeral asset cache; only verified admins may read it',
+                     'arcade_ephemeral_cache_sweep': 'sweeps shared VPS ephemeral asset cache; only verified admins may run it'}),
     'coach': Fixture(
         args=lambda db: {
             'coach_list_maps': {},
