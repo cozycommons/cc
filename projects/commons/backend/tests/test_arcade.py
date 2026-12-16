@@ -351,6 +351,11 @@ def test_battle_record_is_summarised_and_signals_the_finished_run():
     ("", {}),  # an older record
     ("<MatchType>sudden</MatchType>", {}),
     ("<BattleGameRecord><MatchType>timed</MatchType></BattleGameRecord>", {}),  # only a direct child counts
+    ("<MatchType>timed</MatchType><Opponent> Grace H. </Opponent>", {"match_type": "timed", "opponent": "Grace H."}),
+    ("<Opponent></Opponent>", {}),
+    (f"<Opponent>{'x' * 65}</Opponent>", {}),
+    ("<Opponent>a&#10;b</Opponent>", {}),
+    ("<BattleGameRecord><Opponent>Grace</Opponent></BattleGameRecord>", {}),
 ])
 def test_battle_record_keeps_its_match_type_and_duration(fields, expected):
     root = wire.parse_xml(f"<CreateBattleBucketGameRecordRQ><WonGame>true</WonGame>{fields}</CreateBattleBucketGameRecordRQ>")
@@ -700,14 +705,14 @@ def test_shell_launch_carries_the_player_and_offers_the_no_eval_bridge_for_the_v
 
     payload = client.post("/arcade/sessions", json={"game": "sprint"}).json()
     assert payload["bridge"] is False
-    assert payload["player"] == {"name": "Alice B.", "avatar": wire.DEFAULT_AVATAR, "rank": wire.FIRST_BATTLE["rank"]}
+    assert payload["player"] == {"name": "Alice B.", "avatar": wire.DEFAULT_AVATAR, **wire.FIRST_BATTLE}
     assert "rooms" not in payload
     assert client.get(payload["root"] + "/player/" + practice.PLAYER).status_code == 404
 
     current["bundle"] = bridged
     state.standings = {"battle": {"rank": 6, "half_stars": 3}}
     payload = client.post("/arcade/sessions", json={"game": "marathon"}).json()
-    assert payload["bridge"] is True and payload["player"]["rank"] == 6
+    assert payload["bridge"] is True and payload["player"] | {"name": None} == {"name": None, "avatar": wire.DEFAULT_AVATAR, "rank": 6, "half_stars": 3}
     assert client.get(payload["root"] + "/player/" + practice.PLAYER).content == b"before;" + practice.LOOKUP + b";after"
     assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()["bridge"] is True
     assert "player" not in client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()

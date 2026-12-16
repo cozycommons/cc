@@ -209,15 +209,15 @@ it('picks a game from the catalog and launches that game with its own controls a
  expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
 });
 
-it('shows a Battle run’s match type, and none for an older record',async()=>{
+it('shows a Battle run’s opponent and match type, and none for an older record',async()=>{
  shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0,60]}]};
  const base=fetch.getMockImplementation();
  fetch.mockImplementation(async(url,options={})=>url.split('?')[0].endsWith('/runs')?{ok:true,json:async()=>[
-  {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing'}},
+  {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing',opponent:'Grace H.'}},
   {id:'r3',game:'battle',started_at:1.5,complete:true,metrics:{tied:true,kos:0,match_type:'timed'}},
   {id:'r2',game:'battle',started_at:1,complete:true,metrics:{won:false,kos:1}}]}:base(url,options));
  renderArcade('/arcade?game=battle');
- await screen.findByText('Last one standing · 2 KOs');
+ await screen.findByText('vs Grace H. · Last one standing · 2 KOs');
  expect(screen.getByText('Won')).toBeInTheDocument();
  expect(screen.getByText('1 KO')).toBeInTheDocument();
  expect(screen.getByText('Lost')).toBeInTheDocument();
