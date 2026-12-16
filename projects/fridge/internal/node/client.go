@@ -140,7 +140,10 @@ func (c *Client) sameOrigin(raw string) bool {
 	if err != nil {
 		return false
 	}
-	return u.Scheme == s.Scheme && u.Host == s.Host && u.User == nil
+	if u.Scheme != s.Scheme || u.User != nil {
+		return false
+	}
+	return u.Host == s.Host || "api."+u.Host == s.Host
 }
 
 func (c *Client) Enroll(ctx context.Context, name, publicKey, platform string) (Enrollment, error) {

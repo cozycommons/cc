@@ -154,6 +154,24 @@ func TestEnrollRejectsBadInput(t *testing.T) {
 	}
 }
 
+func TestApproveURLMayUseTheSiteOfAnAPIHost(t *testing.T) {
+	c := &Client{Server: "https://api.cozycommons.dev"}
+	for raw, want := range map[string]bool{
+		"https://cozycommons.dev/account?enrollment=x#fridge": true,
+		"https://api.cozycommons.dev/account":                 true,
+		"https://evil.example/account":                        false,
+		"https://cozycommons.dev.evil.example/account":        false,
+		"https://evilcozycommons.dev/account":                 false,
+		"http://cozycommons.dev/account":                      false,
+		"https://user@cozycommons.dev/account":                false,
+		"https://other.cozycommons.dev/account":               false,
+	} {
+		if got := c.sameOrigin(raw); got != want {
+			t.Errorf("%s: got %v", raw, got)
+		}
+	}
+}
+
 func TestHandoffBetweenMachines(t *testing.T) {
 	cp := newFakeCP(t)
 	a := home(t)
