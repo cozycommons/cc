@@ -130,6 +130,11 @@ function matchTakeaway(m) {
   const flashes = Number(s.flashes_thrown || 0);
   const enemiesBlinded = Number(s.enemies_blinded || 0);
   const alliesBlinded = Number(s.allies_blinded || 0);
+  const flashPeeks = Number(s.flash_peeks || 0);
+  if (flashPeeks >= 1) {
+    const times = flashPeeks === 1 ? 'once' : `${flashPeeks} times`;
+    return { tone: 'warn', text: `You died up close ${times} within 2 s of your own flash, before firing. Wait for the pop with your gun out, then swing.` };
+  }
   if (mv >= 24) {
     return { tone: 'warn', text: `You fired ${mv}% of shots while moving. Check your speed at the first shot.` };
   }

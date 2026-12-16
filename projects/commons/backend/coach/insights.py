@@ -9,6 +9,7 @@ Follows a strict two-query design over existing Postgres tables (no new tables):
 """
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -23,10 +24,41 @@ REEL_LABELS: dict[str, tuple[str, str]] = {
     "moving_shot": ("Moving Shots", "Fights where you fired above accurate stop-to-shoot speed."),
     "untraded_death": ("Untraded Deaths", "Deaths where no teammate traded within 4 seconds."),
     "flash_fight": ("Flash Fights", "Duels inside a recent flash window."),
+    "flash_peek": ("Flash Then Died", "Close deaths within 2 s of your own flash, before you fired a shot."),
     "smoke_fight": ("Smoke Fights", "Duels fought around an active smoke."),
     "headshot": ("Clean Headshots", "Headshot kills and crisp first-bullet timings."),
     "fall": ("Fall Deaths", "Deaths from falling off the map."),
 }
+
+
+def _fisher(k1: int, n1: int, k2: int, n2: int) -> float:
+    k = k1 + k2
+    observed = math.comb(n1, k1) * math.comb(n2, k2)
+    weights = (math.comb(n1, x) * math.comb(n2, k - x) for x in range(max(0, k - n2), min(k, n1) + 1))
+    return sum(w for w in weights if w <= observed) / math.comb(n1 + n2, k)
+
+
+def _evidence_label(p: float) -> str:
+    return "Solid" if p < 0.05 else "Leaning" if p < 0.25 else "Early call"
+
+
+def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, str] | None:
+    you = sum(t["flash_peeks"] for t in trends)
+    you_n = sum(t["close_deaths"] for t in trends)
+    lobby = sum(t["lobby_flash_peeks"] for t in trends)
+    lobby_n = sum(t["lobby_close_deaths"] for t in trends)
+    if you < 2 or not you_n or not lobby_n:
+        return None
+    p = _fisher(you, you_n, lobby, lobby_n)
+    return {
+        "id": "flash-peek",
+        "title": (
+            f"Flash, then wait for the pop: {you} of {you_n} close deaths came within 2 s of your own flash "
+            f"before you fired, vs {lobby} of {lobby_n} for other flash players in your lobbies "
+            f"({_evidence_label(p)}, p = {p:.3f})"
+        ),
+        "action": "Throw, keep your gun out until it pops, then swing. Or flash for the teammate next to you and swing second.",
+    }
 
 
 def _parse_iso(val: Any) -> datetime | None:
@@ -119,6 +151,10 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
             "moving_shot_pct": float(s.get("moving_shot_pct") or 0.0),
             "flashes_thrown": int(s.get("flashes_thrown") or 0),
             "enemies_blinded": int(s.get("enemies_blinded") or 0),
+            "close_deaths": int(s.get("close_deaths") or 0),
+            "flash_peeks": int(s.get("flash_peeks") or 0),
+            "lobby_close_deaths": int(s.get("lobby_close_deaths") or 0),
+            "lobby_flash_peeks": int(s.get("lobby_flash_peeks") or 0),
             "has_replay": bool(row.get("has_replay")),
         })
     # Chronological order for charts (oldest -> newest)
@@ -196,6 +232,8 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME, *, now: 
     avg_moving = round(sum(t["moving_shot_pct"] for t in recent) / len(recent), 1) if recent else 0.0
     avg_hs = round(sum(t["headshot_pct"] for t in recent) / len(recent), 1) if recent else 0.0
     focus_items: list[dict[str, str]] = []
+    if peek := flash_peek_focus(trends):
+        focus_items.append(peek)
     if recent and avg_moving >= 20.0:
         focus_items.append({
             "id": "moving-shots",
