@@ -31,6 +31,7 @@ from .shares import (
     WebShareStore,
     shared_web_shares,
 )
+from .ephemeral_cache import EphemeralAssetCache, shared_ephemeral_cache
 from .web_profiles import (
     MAX_RAW_JSON_BYTES,
     WebProfileStore,
@@ -66,6 +67,13 @@ def web_profile_store(request: Request) -> WebProfileStore:
     if existing is not None:
         return existing
     return shared_web_profiles(getattr(request.app.state, "mcp_supabase", None))
+
+
+def ephemeral_cache(request: Request) -> EphemeralAssetCache:
+    existing = getattr(request.app.state, "arcade_ephemeral_cache", None)
+    if existing is not None:
+        return existing
+    return shared_ephemeral_cache()
 
 def package(request: Request) -> Package:
     # A local package is still supported for offline development.
@@ -900,19 +908,53 @@ def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_stor
     )
 
 
+class EphemeralCacheSweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dry_run: bool = False
+    evict_game: str | None = Field(default=None, pattern=controls.GAME_ID.pattern)
+
+
+@router.get("/ephemeral-cache")
+def get_ephemeral_cache_status(
+    _user=Depends(require_package_admin),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    return JSONResponse(cache.status(), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/ephemeral-cache/sweep")
+def sweep_ephemeral_cache(
+    payload: EphemeralCacheSweepRequest | None = None,
+    _user=Depends(require_package_admin),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    req = payload or EphemeralCacheSweepRequest()
+    try:
+        report = cache.sweep(force=True, dry_run=req.dry_run, evict_game=req.evict_game)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(report, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/s/{code}/data/maps.json")
-def web_share_maps_manifest(code: str, shares: WebShareStore = Depends(web_share_store)):
+def web_share_maps_manifest(
+    code: str,
+    shares: WebShareStore = Depends(web_share_store),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
     share = shares.resolve(code)
     if share is None:
         raise HTTPException(404)
-    files_map = _ephemeral_map_files(share["game"])
+    files_map = cache.game_maps(share["game"])
     items = []
     mp_files: list[str] = []
     mp_bytes = 0
     camp_files: list[str] = []
     camp_bytes = 0
+    total_bytes = 0
     for name, path in files_map.items():
         size = path.stat().st_size
+        total_bytes += size
         category = _classify_map(name)
         items.append({"name": name, "size": size, "category": category, "url": f"data/maps/{name}"})
         if category in {"core", "multiplayer"}:
@@ -926,6 +968,11 @@ def web_share_maps_manifest(code: str, shares: WebShareStore = Depends(web_share
             "available": bool(items),
             "ephemeral": True,
             "game": share["game"],
+            "cache": {
+                "ttl_seconds": cache.ttl_seconds,
+                "max_bytes": cache.max_bytes,
+                "game_bytes": total_bytes,
+            },
             "files": items,
             "packs": {
                 "multiplayer": {"available": any(i["category"] == "multiplayer" for i in items), "files": mp_files, "bytes": mp_bytes},
@@ -937,15 +984,21 @@ def web_share_maps_manifest(code: str, shares: WebShareStore = Depends(web_share
 
 
 @router.get("/s/{code}/data/maps/{filename}")
-def web_share_map_file(code: str, filename: str, shares: WebShareStore = Depends(web_share_store)):
+def web_share_map_file(
+    code: str,
+    filename: str,
+    shares: WebShareStore = Depends(web_share_store),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
     share = shares.resolve(code)
     if share is None:
         raise HTTPException(404)
     if not _EPHEMERAL_MAP_RE.fullmatch(filename):
         raise HTTPException(404)
-    path = _ephemeral_map_files(share["game"]).get(filename)
+    path = cache.game_maps(share["game"]).get(filename)
     if path is None:
         raise HTTPException(404)
+    cache.touch(share["game"], filename)
     return FileResponse(path, media_type="application/octet-stream", headers={**WEB_BUNDLE_HEADERS, "X-Content-Type-Options": "nosniff"})
 
 
