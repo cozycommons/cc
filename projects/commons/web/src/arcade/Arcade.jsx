@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
+import {playerBase} from './playerOrigin';
 import Controls from './Controls';
 import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
@@ -104,6 +105,7 @@ export default function Arcade() {
   const panelClose = useRef(null);
 
   const api = getUrl().replace(/\/$/, '');
+  const player = playerBase();
   // The server names the separate player origin when one is configured.
   const frameSource = launch?.frame || api + '/arcade/frame';
   const frameOrigin = new URL(frameSource, location.href).origin;
@@ -159,15 +161,14 @@ export default function Arcade() {
       try {
         const issued = await request(`web-profiles/${linkWebGame}/token`, 'POST');
         if (cancelled || !issued?.token) return;
-        const playerBase = (import.meta.env.VITE_ARCADE_PLAYER_ORIGIN || '').trim().replace(/\/+$/, '') || api;
         const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(linkWebRoom || '') ? `?room=${encodeURIComponent(linkWebRoom)}` : '';
-        window.location.replace(`${playerBase}/arcade/s/${linkWebShare}/${safeRoom}#profile=${encodeURIComponent(issued.token)}`);
+        window.location.replace(`${player}/arcade/s/${linkWebShare}/${safeRoom}#profile=${encodeURIComponent(issued.token)}`);
       } catch (err) {
         if (!cancelled) setError(err?.message || 'Could not link your Cozy Commons profile.');
       }
     })();
     return () => {cancelled = true;};
-  }, [validLinkShare, linkWebShare, linkWebGame, linkWebRoom, session, signInHref, request, api]);
+  }, [validLinkShare, linkWebShare, linkWebGame, linkWebRoom, session, signInHref, request, player]);
 
   useEffect(() => {
     let cancelled = false;
@@ -497,7 +498,7 @@ export default function Arcade() {
       <div className="arcade-shell-tools">
         {!ephemeral && settings && <button type="button" className="arcade-handle-btn" aria-expanded={panel === 'settings'} aria-controls="arcade-settings"
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('settings', event)}>
-          {bundle?.avatar_base && settings.avatar && <img className="arcade-tile-mini" src={api + bundle.avatar_base + settings.avatar} alt="" width="20" height="20" />}
+          {bundle?.avatar_base && settings.avatar && <img className="arcade-tile-mini" src={player + bundle.avatar_base + settings.avatar} alt="" width="20" height="20" />}
           {settings.nickname ? settings.nickname : 'In-game name'}
         </button>}
         {!ephemeral && <button type="button" aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel"
@@ -629,7 +630,7 @@ export default function Arcade() {
                   aria-label={'Avatar ' + tile.replace('.gif', '')}
                   aria-pressed={(settings.avatar || '1.gif') === tile}
                   onClick={() => update('avatar', tile)}>
-                  <img src={api + bundle.avatar_base + tile} alt="" width="34" height="34" loading="lazy" />
+                  <img src={player + bundle.avatar_base + tile} alt="" width="34" height="34" loading="lazy" />
                 </button>)}
               </div>
             </div>}

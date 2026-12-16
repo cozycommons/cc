@@ -2,19 +2,12 @@ import React, {useState} from 'react';
 import {Gamepad2, Users, Trophy, Wrench, Keyboard, UserRound, ChevronRight, LayoutGrid, Star, X, Info, Play} from 'lucide-react';
 import {Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle} from '@/components/ui/dialog';
 import {Link} from 'react-router-dom';
-import {getUrl} from '../api';
+import {playerAssetUrl} from './playerOrigin';
 import ModeArt from './ModeArt';
 import RecipesShelf from './RecipesShelf';
 
 function resolveThumb(game) {
-  const raw = game?.thumb_url;
-  if (!raw || typeof raw !== 'string') return null;
-  if (!raw.startsWith('/')) return null;
-  try {
-    return getUrl().replace(/\/+$/, '') + raw;
-  } catch {
-    return raw;
-  }
+  return playerAssetUrl(game?.thumb_url);
 }
 
 function modeLink(id) {
