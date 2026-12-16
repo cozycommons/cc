@@ -545,3 +545,22 @@ def test_halo_wasm_redirects_across_tickets_to_immutable_compressed_asset(monkey
     html = player.get(t1, follow_redirects=False)
     assert html.status_code == 200
     assert "no-store" in html.headers["cache-control"]
+
+
+def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets():
+    import asyncio
+    from starlette.responses import Response as StarletteResponse
+    import main as commons_main
+
+    async def _run(path: str, initial_cc: str) -> str:
+        req = SimpleNamespace(url=SimpleNamespace(path=path))
+        async def _next(_req):
+            return StarletteResponse(b"ok", headers={"Cache-Control": initial_cc})
+        resp = await commons_main.private_admin_responses(req, _next)
+        return resp.headers.get("Cache-Control", "")
+
+    digest = "a" * 64
+    assert asyncio.run(_run(f"/arcade/v/{digest}/assets/web/halo-ce/halo.wasm", "private, max-age=2592000, immutable")) == "private, max-age=2592000, immutable"
+    assert asyncio.run(_run(f"/arcade/v/{digest}/player/ruffle.js", "private, max-age=21600, immutable")) == "private, max-age=21600, immutable"
+    assert asyncio.run(_run(f"/arcade/v/{digest}/compat/state", "public, max-age=60")) == "private, no-store"
+    assert asyncio.run(_run("/arcade/w/wl.abc.def/halo.wasm", "public, max-age=60")) == "private, no-store"

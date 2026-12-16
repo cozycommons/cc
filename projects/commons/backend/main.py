@@ -1,6 +1,7 @@
 import logging
 import json
 import os
+import re
 import threading
 from time import perf_counter
 from contextlib import asynccontextmanager
@@ -127,12 +128,15 @@ app.state.maple_supabase: Client = _service_supabase
 app.state.spotify_supabase: Client = _service_supabase
 
 
+_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets|player)/")
+
+
 @app.middleware("http")
 async def private_admin_responses(request, call_next):
     response = await call_next(request)
     if (request.url.path == '/admin' or request.url.path.startswith('/admin/')
             or request.url.path == '/floor-planner' or request.url.path.startswith('/floor-planner/')
-            or request.url.path.startswith('/arcade/')
+            or (request.url.path.startswith('/arcade/') and not _ARCADE_IMMUTABLE_ASSET_RE.match(request.url.path))
             or (request.url.path.startswith('/coach/') and not request.url.path.startswith('/coach/assets/v/'))
             or request.url.path == '/account' or request.url.path.startswith('/account/')
             or request.url.path in {'/mcp', '/authorize', '/token', '/register', '/revoke', '/consent', '/auth/callback'}):
