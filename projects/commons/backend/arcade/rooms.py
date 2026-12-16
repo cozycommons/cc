@@ -17,8 +17,10 @@ from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 
-from fastapi import APIRouter, Depends, WebSocket
+from fastapi import APIRouter, Depends, Request, WebSocket
 from starlette.concurrency import run_in_threadpool
+
+from commons_account.routes import current_user
 
 from . import wire
 from .store import Store
@@ -323,6 +325,14 @@ class RoomHub:
             self.limits.grace_s, self._expire, room, member)
         self._broadcast_state(room)
 
+    def held(self, user_id: str) -> str | None:
+        seats = [(member.expiry.when(), room) for room in self.rooms.values() for member in room.members.values()
+                 if member.user_id == user_id and member.socket is None and member.expiry]
+        if not seats:
+            return None
+        _, room = max(seats, key=lambda seat: seat[0])
+        return f"{room.id}.{room.invite}"
+
     def _expire(self, room: Room, member: Member):
         if member.socket is None and room.members.get(member.id) is member:
             self._remove(room, member)
@@ -562,6 +572,12 @@ async def serve(websocket: WebSocket, kind: type[Connection], authenticate):
         return
     await websocket.accept()
     await kind(hub, websocket).run(authenticate)
+
+
+@router.get("/rooms/held")
+async def held_room(request: Request, user=Depends(current_user)):
+    hub = getattr(request.app.state, "arcade_rooms", None)
+    return {"room": hub.held(str(user.id)) if hub else None}
 
 
 @router.websocket("/rooms/socket")

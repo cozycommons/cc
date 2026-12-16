@@ -227,6 +227,14 @@ export default function Arcade() {
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
   }, [session?.user.id, game, historyPath]);
+  const heldRoomChecked = useRef(false);
+  useEffect(() => {
+    if (heldRoomChecked.current || ephemeral || !session || !bundle || launch || joinRoom || !rstrisHub?.shell) return;
+    heldRoomChecked.current = true;
+    request('rooms/held').then(held => {
+      if (held?.room && owner.current === session.user.id) play({game: 'battle', room: held.room});
+    }).catch(() => {});
+  }, [ephemeral, session, bundle, launch, joinRoom, rstrisHub?.shell]);
   const recipes = Array.isArray(bundle?.recipes) ? bundle.recipes : [];
   const coopRooms = Array.isArray(bundle?.coop_rooms) ? bundle.coop_rooms : [];
   // Replace the listener in the same commit as the iframe and its origin.
@@ -354,7 +362,8 @@ export default function Arcade() {
         if (!stillHere()) return;
         setSettings(profile);
       }
-      const room = !ephemeral && /^[\w-]{1,64}\.[\w-]{1,64}$/.test(joinRoom || '') ? joinRoom : null;
+      const code = options.room || joinRoom;
+      const room = !ephemeral && /^[\w-]{1,64}\.[\w-]{1,64}$/.test(code || '') ? code : null;
       const payload = {game: targetGame};
       if (room) payload.room = room;
       if (targetVersion && !ephemeral) payload.version = targetVersion;

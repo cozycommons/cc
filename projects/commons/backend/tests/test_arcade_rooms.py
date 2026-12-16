@@ -6,6 +6,7 @@ import base64
 import json
 import time
 from contextlib import suppress
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from arcade import wire
+from commons_account.routes import current_user
 from arcade.rooms import Limits, RoomHub, rooms_enabled, launch_keys, room_socket, router, sessions
 
 KEY = b"test-package-key"
@@ -260,6 +262,25 @@ def test_a_reopened_page_reclaims_the_players_seat_within_grace(make_client):
     assert (replay["seq"], replay["data"]) == (1, b64(b"att"))
     members = expect(a, "room.state")["members"]
     assert [m["connected"] for m in members] == [True, True] and len(members) == 2
+
+
+def test_a_reloaded_page_learns_the_seat_held_for_it_until_grace_ends(make_client):
+    client = make_client(RoomHub(Limits(grace_s=0.5)))
+    as_user = lambda name: client.app.dependency_overrides.__setitem__(
+        current_user, lambda: SimpleNamespace(id=f"user-{name}"))
+    a, b, created, _ = pair(client)
+    as_user("b")
+    assert client.get("/arcade/rooms/held").json() == {"room": None}
+
+    b.close()
+    expect(a, "room.state")
+    assert client.get("/arcade/rooms/held").json() == {"room": f"{created['room']}.{created['invite']}"}
+    as_user("a")
+    assert client.get("/arcade/rooms/held").json() == {"room": None}
+
+    as_user("b")
+    time.sleep(0.8)
+    assert client.get("/arcade/rooms/held").json() == {"room": None}
 
 
 def test_a_reopened_page_replaces_a_socket_not_yet_seen_closing(make_client):
