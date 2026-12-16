@@ -753,7 +753,7 @@ jobs:
           test "$(psql "$DB_URL" -Atc 'select trips_release_readiness()')" = t
           test "$(psql "$DB_URL" -Atc 'select max(version) from cc_mcp_schema_migrations')" = 3
           test "$(psql "$DB_URL" -Atc 'select cc_mcp_release_readiness()')" = t
-          test "$(psql "$DB_URL" -Atc 'select max(version) from fridge_schema_migrations')" = 4
+          test "$(psql "$DB_URL" -Atc 'select max(version) from fridge_schema_migrations')" = 5
           test "$(psql "$DB_URL" -Atc 'select fridge_release_readiness()')" = t
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
             http://127.0.0.1:8000/trips/groups)" = 401

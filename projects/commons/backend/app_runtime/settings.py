@@ -16,6 +16,7 @@ class Settings:
     caller_secret: str = ''
     edge_auth_secret: str = ''
     edge_apps_manifest: Path | None = None
+    api_url: str = ''
 
     @classmethod
     def load(cls):
@@ -49,9 +50,13 @@ class Settings:
         caller = os.environ.get('APPS_MANAGER_CALLER_SECRET', '')
         if not re.fullmatch(r'[A-Za-z0-9+/=_-]{32,256}', caller):
             raise ValueError('APPS_MANAGER_CALLER_SECRET must be a random secret of at least 32 characters')
+        api_url = os.environ.get('APPS_API_URL', '').strip().rstrip('/') or f'https://api.{domain}'
+        if not re.fullmatch(r'https://[a-z0-9-]+(?:\.[a-z0-9-]+)+|http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?', api_url):
+            raise ValueError('APPS_API_URL must be an HTTPS origin (or loopback HTTP)')
         return cls(hosted=True, domain=domain, supabase_url=url, publishable_key=key,
                    mcp_client_id=client_id, caller_secret=caller,
-                   edge_auth_secret=os.environ.get('APPS_EDGE_AUTH_SECRET', ''), edge_apps_manifest=manifest)
+                   edge_auth_secret=os.environ.get('APPS_EDGE_AUTH_SECRET', ''), edge_apps_manifest=manifest,
+                   api_url=api_url)
 
     @property
     def portal(self):
