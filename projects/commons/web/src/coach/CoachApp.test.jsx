@@ -633,8 +633,8 @@ describe('CoachApp', () => {
           json: async () => ({
             game_id: 'valorant',
             trends: [
-              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', kills: 10, deaths: 10, headshot_pct: 22, moving_shot_pct: 26, flashes_thrown: 5, enemies_blinded: 2 },
-              { match_id: 'm-2', map_id: 'abyss', agent: 'KAY/O', kills: 14, deaths: 9, headshot_pct: 29, moving_shot_pct: 17, flashes_thrown: 8, enemies_blinded: 5 },
+              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', kills: 10, deaths: 10, headshot_pct: 22, moving_shot_pct: 26, flashes_thrown: 5, enemies_blinded: 2, duels_you: [8, 20], duels_lobby: [110, 200] },
+              { match_id: 'm-2', map_id: 'abyss', agent: 'KAY/O', kills: 14, deaths: 9, headshot_pct: 29, moving_shot_pct: 17, flashes_thrown: 8, enemies_blinded: 5, duels_you: [12, 22], duels_lobby: [100, 210] },
             ],
             reels: [],
             before_queue: {},
@@ -661,7 +661,8 @@ describe('CoachApp', () => {
     expect(document.activeElement).toBe(handleInput);
 
     fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
-    expect(await screen.findByLabelText(/Headshot and moving shot trend/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/Duels won per game/i)).toBeInTheDocument();
+    expect(screen.getByText('8/20 (55%)')).toBeInTheDocument();
   });
 
   it('opens a shared /coach/share/:token replay without requiring sign-in', async () => {

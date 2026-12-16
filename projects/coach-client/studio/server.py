@@ -1431,18 +1431,6 @@ def report_data(*, preloaded: tuple[tuple, list[Json]] | None = None) -> Json:
     return result
 
 
-def match_facts(match_id: str) -> Json:
-    match = read_json(local_path(DATA / "matches", f"{match_id}.json"), None)
-    if match is None:
-        raise ApiError(404, "No such match here")
-    replay = local_path(DATA / "replays", f"{match_id}.json.gz")
-    docs = [_load_replay_doc(replay)] if replay.is_file() else []
-    mine = {a["puuid"] for a in load_accounts()}
-    callouts = meta.world_callouts(read_json(DATA / "maps.json", []))
-    rounds = report.match_facts(match, docs, mine, callouts)
-    return {"match_id": match_id, "replay": bool(docs), "rounds": {str(n): v for n, v in sorted(rounds.items())}}
-
-
 def replay_moments(match_id: str) -> Json:
     match = read_json(local_path(DATA / "matches", f"{match_id}.json"), {})
     replay = local_path(DATA / "replays", f"{match_id}.json.gz")
@@ -2701,9 +2689,6 @@ class Handler(BaseHTTPRequestHandler):
             moment = re.fullmatch(r"/api/replays/([0-9a-f-]{36})/moments", url.path)
             if method == "GET" and moment:
                 return self.send_json(200, replay_moments(moment.group(1)), revalidate=True)
-            rf = re.fullmatch(r"/api/facts/([0-9a-f-]{36})", url.path)
-            if method == "GET" and rf:
-                return self.send_json(200, match_facts(rf.group(1)), revalidate=True)
             rm = re.fullmatch(r"/api/maps3d/([A-Za-z ]+)", urllib.parse.unquote(url.path))
             if method == "GET" and rm:
                 return self.send_json(200, map_3d(rm.group(1)), revalidate=True)

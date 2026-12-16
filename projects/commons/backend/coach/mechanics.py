@@ -34,18 +34,19 @@ class Metric:
     unit: str
     better: Better
     domain: tuple[float, float]
+    fix: str
 
 
 METRICS: tuple[Metric, ...] = (
-    Metric("peek_speed", "Speed when the enemy appears", "m/s", "lower", (0.0, 7.0)),
-    Metric("h", "Crosshair off sideways at first sight", "°", "lower", (0.0, 25.0)),
-    Metric("v", "Crosshair height at first sight", "°", "zero", (-4.0, 2.0)),
-    Metric("react", "First sight to first shot", "ms", "lower", (0.0, 800.0)),
-    Metric("reversals", "Aim corrections before the shot", "", "lower", (0.0, 4.0)),
-    Metric("first_err", "First shot off the head", "°", "lower", (0.0, 6.0)),
-    Metric("track", "Later shots off the head", "°", "lower", (0.0, 6.0)),
-    Metric("first_speed", "Speed at your first shot", "m/s", "lower", (0.0, 3.0)),
-    Metric("kill_time", "First shot to kill", "ms", "lower", (0.0, 1000.0)),
+    Metric("peek_speed", "Speed when the enemy appears", "m/s", "lower", (0.0, 7.0), "Slow to a walk as you reach the angle."),
+    Metric("h", "Crosshair off sideways at first sight", "°", "lower", (0.0, 25.0), "Before you swing, put your crosshair on the edge where a head will appear."),
+    Metric("v", "Crosshair height at first sight", "°", "zero", (-4.0, 2.0), "Walk the next corner with your crosshair at head height, not on the floor."),
+    Metric("react", "First sight to first shot", "ms", "lower", (0.0, 800.0), "Pre-aim the angle so the first shot needs no flick."),
+    Metric("reversals", "Aim corrections before the shot", "", "lower", (0.0, 4.0), "One movement to the head, then shoot. Don't correct twice."),
+    Metric("first_err", "First shot off the head", "°", "lower", (0.0, 6.0), "Stop fully and make the first bullet the head."),
+    Metric("track", "Later shots off the head", "°", "lower", (0.0, 6.0), "After the first shot, pull down with the recoil and stay on the head."),
+    Metric("first_speed", "Speed at your first shot", "m/s", "lower", (0.0, 3.0), "Stop before you fire."),
+    Metric("kill_time", "First shot to kill", "ms", "lower", (0.0, 1000.0), "When the first shot hits the body, fire the next one straight away."),
 )
 
 
@@ -268,7 +269,7 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
             continue
         p = _rank_test(ys, ls)
         metrics.append({
-            "key": m.key, "label": m.label, "unit": m.unit, "better": m.better, "domain": list(m.domain),
+            "key": m.key, "label": m.label, "unit": m.unit, "better": m.better, "domain": list(m.domain), "fix": m.fix,
             "you": round(statistics.median(ys), 2), "lobby": [round(x, 2) for x in _quartiles(ls)],
             "n": len(ys), "lobby_n": len(ls), "p": None if p is None else round(p, 4), "evidence": evidence_label(p),
         })
