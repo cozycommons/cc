@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cozycommons/cc/projects/fridge/internal/tailnet"
 )
 
 const hostile = "HOSTILE<script>‮"
@@ -27,7 +29,15 @@ func isolate(t *testing.T) string {
 	stderr = &log
 	browse = func(string) error { return nil }
 	pollEvery = time.Millisecond
-	t.Cleanup(func() { stderr = os.Stderr; browse = openBrowser; pollEvery = 0; controlHTTP = nil })
+	t.Setenv("FRIDGE_FREEZER", "")
+	findTailscale = func() (tailnet.Tailscale, error) { return nil, tailnet.ErrAbsent }
+	t.Cleanup(func() {
+		stderr = os.Stderr
+		browse = openBrowser
+		pollEvery = 0
+		controlHTTP = nil
+		findTailscale = realFindTailscale
+	})
 	return dir
 }
 
