@@ -6,6 +6,7 @@ require (
 	filippo.io/age v1.4.0
 	github.com/klauspost/compress v1.20.5
 	golang.org/x/crypto v0.60.0
+	golang.org/x/oauth2 v0.38.0
 )
 
 require (
