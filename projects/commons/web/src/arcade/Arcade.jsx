@@ -142,6 +142,33 @@ export default function Arcade() {
     }
     return response.json();
   }, [api, supabase]);
+
+  const linkWebShare = search.get('link_web_share');
+  const linkWebGame = search.get('game') || 'halo-ce';
+  const linkWebRoom = search.get('room');
+  const validLinkShare = /^[A-Za-z0-9_-]{8,32}$/.test(linkWebShare || '') && /^[a-z0-9][a-z0-9-]{0,63}$/.test(linkWebGame);
+
+  useEffect(() => {
+    if (!validLinkShare || session === undefined) return;
+    if (session === null) {
+      window.location.assign(signInHref);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const issued = await request(`web-profiles/${linkWebGame}/token`, 'POST');
+        if (cancelled || !issued?.token) return;
+        const playerBase = (import.meta.env.VITE_ARCADE_PLAYER_ORIGIN || '').trim().replace(/\/+$/, '') || api;
+        const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(linkWebRoom || '') ? `?room=${encodeURIComponent(linkWebRoom)}` : '';
+        window.location.replace(`${playerBase}/arcade/s/${linkWebShare}/${safeRoom}#profile=${encodeURIComponent(issued.token)}`);
+      } catch (err) {
+        if (!cancelled) setError(err?.message || 'Could not link your Cozy Commons profile.');
+      }
+    })();
+    return () => {cancelled = true;};
+  }, [validLinkShare, linkWebShare, linkWebGame, linkWebRoom, session, signInHref, request, api]);
+
   useEffect(() => {
     let cancelled = false;
     const receiveSession = authSession => {

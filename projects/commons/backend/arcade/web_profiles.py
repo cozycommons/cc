@@ -1,0 +1,271 @@
+"""Per-account cloud profile & save-state sync for WebGL / WASM web bundles.
+
+Each signed-in Cozy Commons user's OPFS save state (`save/**` excluding cache maps,
+plus `config.toml`, UI preset, and up to 5 named save-state snapshots) is stored as
+a gzip-compressed JSON blob in the private `arcade-packages` Storage bucket at:
+
+    web-profiles/{user_id}/{game_id}.json.gz
+
+A short-lived, game-scoped HMAC token (`wp.<jwt>`) allows the credential-free player
+page (`/arcade/s/{code}/`) to sync that user's own profile without ever holding a
+Commons bearer token or cookies.
+"""
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+from pathlib import PurePosixPath
+from typing import Any
+
+import jwt
+
+from .controls import GAME_ID
+from .package_store import BUCKET, _is_missing_blob_error
+
+PROFILE_PREFIX = "web-profiles"
+TOKEN_PREFIX = "wp."
+TOKEN_TTL_SECONDS = 7 * 24 * 3600
+MAX_COMPRESSED_BYTES = 8 * 1024 * 1024  # 8 MiB compressed per user/game
+MAX_RAW_JSON_BYTES = 16 * 1024 * 1024
+MAX_FILES_PER_STATE = 256
+MAX_FILE_BYTES = 4 * 1024 * 1024
+MAX_SLOTS = 5
+MAX_CONFIG_BYTES = 64 * 1024
+SLOT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+CACHE_MAP_RE = re.compile(r"^cache\d+\.map$", re.IGNORECASE)
+PRESETS = frozenset({"smooth", "balanced", "crisp", "max_fps"})
+
+_FALLBACK_SECRET = secrets.token_bytes(32)
+logger = logging.getLogger(__name__)
+
+
+def _signing_key() -> bytes:
+    """Derive a stable HMAC key from server env so profile tokens survive container restarts."""
+    material = os.environ.get("ARCADE_PROFILE_TOKEN_SECRET") or os.environ.get("SUPABASE_SERVICE_KEY") or ""
+    if material:
+        return hashlib.sha256(f"cozy-arcade-web-profile-v1:{material}".encode("utf-8")).digest()
+    return _FALLBACK_SECRET
+
+
+def issue_profile_token(user_id: str, game: str, *, display_name: str | None = None) -> dict[str, Any]:
+    if not isinstance(game, str) or not GAME_ID.match(game):
+        raise ValueError("Invalid game id")
+    now = int(time.time())
+    exp = now + TOKEN_TTL_SECONDS
+    claims: dict[str, Any] = {
+        "sub": str(user_id),
+        "game": game,
+        "scope": "arcade:web_profile",
+        "iat": now,
+        "exp": exp,
+    }
+    if display_name:
+        claims["name"] = str(display_name)[:64]
+    encoded = jwt.encode(claims, _signing_key(), algorithm="HS256")
+    return {
+        "token": TOKEN_PREFIX + encoded,
+        "expires_at": exp,
+        "expires_in": TOKEN_TTL_SECONDS,
+        "user_id": str(user_id),
+        "game": game,
+        "display_name": claims.get("name"),
+    }
+
+
+def verify_profile_token(token: str, *, expected_game: str) -> dict[str, Any] | None:
+    if not isinstance(token, str) or not token.startswith(TOKEN_PREFIX) or len(token) > 1024:
+        return None
+    try:
+        claims = jwt.decode(
+            token.removeprefix(TOKEN_PREFIX),
+            _signing_key(),
+            algorithms=["HS256"],
+            options={"require": ["sub", "game", "scope", "exp"]},
+        )
+    except jwt.InvalidTokenError:
+        return None
+    if claims.get("scope") != "arcade:web_profile" or claims.get("game") != expected_game:
+        return None
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or not sub:
+        return None
+    return {
+        "user_id": sub,
+        "game": expected_game,
+        "display_name": claims.get("name") if isinstance(claims.get("name"), str) else None,
+        "expires_at": int(claims["exp"]),
+    }
+
+
+def _validate_file_map(files: Any) -> dict[str, str]:
+    if files is None:
+        return {}
+    if not isinstance(files, dict):
+        raise ValueError("files must be an object mapping relative paths to base64 payloads")
+    if len(files) > MAX_FILES_PER_STATE:
+        raise ValueError(f"At most {MAX_FILES_PER_STATE} save files are allowed per snapshot")
+    cleaned: dict[str, str] = {}
+    for raw_path, raw_b64 in files.items():
+        if not isinstance(raw_path, str) or not isinstance(raw_b64, str):
+            raise ValueError("Save file entries must be strings")
+        if "\\" in raw_path or "\x00" in raw_path or len(raw_path) > 180:
+            raise ValueError("Invalid save file path")
+        parsed = PurePosixPath(raw_path)
+        if parsed.is_absolute() or ".." in parsed.parts or not parsed.parts:
+            raise ValueError("Unsafe save file path")
+        if any(part in {"", "."} for part in parsed.parts):
+            raise ValueError("Unsafe save file path")
+        norm = parsed.as_posix()
+        if not (norm == "config.toml" or norm.startswith("save/")):
+            raise ValueError("Save files must live under save/ or be config.toml")
+        if CACHE_MAP_RE.match(parsed.name) or norm.startswith("save/z/maps/"):
+            raise ValueError("Cache map files must not be uploaded into profile saves")
+        try:
+            decoded = base64.b64decode(raw_b64.encode("ascii"), validate=True)
+        except Exception:
+            raise ValueError(f"Invalid base64 payload for {norm}") from None
+        if len(decoded) > MAX_FILE_BYTES:
+            raise ValueError(f"Save file {norm} exceeds size limit")
+        cleaned[norm] = raw_b64
+    return cleaned
+
+
+def _validate_config(config_toml: Any) -> str | None:
+    if config_toml is None:
+        return None
+    if not isinstance(config_toml, str):
+        raise ValueError("config_toml must be a string")
+    if len(config_toml.encode("utf-8")) > MAX_CONFIG_BYTES:
+        raise ValueError("config_toml exceeds size limit")
+    return config_toml
+
+
+def _validate_slots(slots: Any) -> list[dict[str, Any]]:
+    if slots is None:
+        return []
+    if not isinstance(slots, list):
+        raise ValueError("slots must be a list")
+    if len(slots) > MAX_SLOTS:
+        raise ValueError(f"At most {MAX_SLOTS} save-state slots are allowed")
+    cleaned: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in slots:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid save slot")
+        slot_id = item.get("id")
+        name = item.get("name")
+        if not isinstance(slot_id, str) or not SLOT_ID_RE.fullmatch(slot_id) or slot_id in seen_ids:
+            raise ValueError("Invalid or duplicate save slot id")
+        seen_ids.add(slot_id)
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 64:
+            raise ValueError("Save slot name must be 1 to 64 characters")
+        saved_at = item.get("saved_at")
+        stamp = int(saved_at) if isinstance(saved_at, (int, float)) and not isinstance(saved_at, bool) and saved_at > 0 else int(time.time())
+        cleaned.append({
+            "id": slot_id,
+            "name": name.strip(),
+            "saved_at": stamp,
+            "config_toml": _validate_config(item.get("config_toml")),
+            "files": _validate_file_map(item.get("files")),
+        })
+    return cleaned
+
+
+class WebProfileStore:
+    """Thread-safe per-user profile & save-state store backed by private Storage."""
+
+    def __init__(self, client=None):
+        self.client = client
+        self.lock = threading.RLock()
+        self._mem: dict[str, bytes] = {}
+
+    @staticmethod
+    def _key(user_id: str, game: str) -> str:
+        safe_user = re.sub(r"[^A-Za-z0-9_-]", "", str(user_id))
+        if not safe_user:
+            raise ValueError("Invalid user id")
+        if not GAME_ID.match(game):
+            raise ValueError("Invalid game id")
+        return f"{PROFILE_PREFIX}/{safe_user}/{game}.json.gz"
+
+    def get(self, user_id: str, game: str) -> dict[str, Any] | None:
+        key = self._key(user_id, game)
+        with self.lock:
+            if self.client is None:
+                raw = self._mem.get(key)
+            else:
+                try:
+                    raw = self.client.storage.from_(BUCKET).download(key)
+                except Exception as exc:
+                    if _is_missing_blob_error(exc):
+                        return None
+                    raise
+        if not raw:
+            return None
+        try:
+            decoded = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+            doc = json.loads(decoded.decode("utf-8"))
+        except (OSError, EOFError, UnicodeDecodeError, json.JSONDecodeError):
+            logger.warning("Corrupt web profile blob in storage")
+            return None
+        return doc if isinstance(doc, dict) else None
+
+    def put(self, user_id: str, game: str, payload: dict[str, Any], *, display_name: str | None = None) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("Profile payload must be a JSON object")
+        preset = payload.get("preset")
+        if preset is not None and (not isinstance(preset, str) or preset not in PRESETS):
+            raise ValueError(f"preset must be one of {sorted(PRESETS)}")
+        now = int(time.time())
+        doc: dict[str, Any] = {
+            "v": 1,
+            "game": game,
+            "user_id": str(user_id),
+            "display_name": display_name or (payload.get("display_name") if isinstance(payload.get("display_name"), str) else None),
+            "preset": preset or "smooth",
+            "updated_at": now,
+            "config_toml": _validate_config(payload.get("config_toml")),
+            "files": _validate_file_map(payload.get("files")),
+            "slots": _validate_slots(payload.get("slots")),
+        }
+        raw_json = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        if len(raw_json) > MAX_RAW_JSON_BYTES:
+            raise ValueError("Profile save state exceeds uncompressed size limit")
+        compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
+        if len(compressed) > MAX_COMPRESSED_BYTES:
+            raise ValueError("Profile save state exceeds 8 MiB compressed size limit")
+
+        key = self._key(user_id, game)
+        with self.lock:
+            if self.client is None:
+                self._mem[key] = compressed
+            else:
+                self.client.storage.from_(BUCKET).upload(
+                    key,
+                    compressed,
+                    file_options={"content-type": "application/gzip", "upsert": "true"},
+                )
+        return {
+            "ok": True,
+            "game": game,
+            "updated_at": now,
+            "preset": doc["preset"],
+            "file_count": len(doc["files"]),
+            "slot_count": len(doc["slots"]),
+            "compressed_bytes": len(compressed),
+        }
+
+
+_shared: dict[int, WebProfileStore] = {}
+
+
+def shared_web_profiles(client) -> WebProfileStore:
+    return _shared.setdefault(id(client), WebProfileStore(client))
