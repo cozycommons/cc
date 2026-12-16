@@ -97,9 +97,15 @@ Windows-path syntax to repository scripts or documented developer commands.
 - Record the concrete reason and operational tradeoffs in the project's docs
   when choosing a separate service. Reuse standard deployment patterns and
   automate repeated setup rather than copying bespoke configuration per project.
-- Follow the policy in `docs/deployment.md#project-placement-policy`. This policy
-  does not authorize consolidating, provisioning or redeploying existing services;
-  deployment changes need their own task scope.
+- Follow the policy in `docs/deployment.md#project-placement-policy` and the
+  lean runtime/container defaults in `docs/vps-resource-defaults.md` (prefer
+  zero-VPS Cozy Apps, lazy-import heavy optional Python deps, share service
+  client pools, use multi-stage slim/alpine/scratch Dockerfiles with
+  `MALLOC_ARENA_MAX=2` / `MALLOC_TRIM_THRESHOLD_=65536` or `NODE_OPTIONS`,
+  scale sporadic game/worker containers to zero, build heavy native images
+  off-VPS in GitHub Actions → GHCR, and never duplicate media into container
+  layers). This policy does not authorize consolidating, provisioning or
+  redeploying existing services; deployment changes need their own task scope.
 
 ## GitHub batching and CI cost
 

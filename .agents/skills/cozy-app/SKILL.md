@@ -21,6 +21,7 @@ For registration, use the confirmed Commons owner UUID with `--owner` during cre
   - **1 DO per shared resource (`<resource>:<id>`):** collaborative documents, trips, rooms (with a thin, repairable user→resource index; the resource DO remains the auth source of truth).
   - **1 singleton / regional DO:** public dashboards, shared caches, and bounded Alarm polling.
 - Keep cross-user relational apps (global leaderboards/ratings, Commons Account credential connectors) in `projects/commons/`, and heavy CPU/Python/media workloads on VPS/compute.
+- Follow [VPS & container resource defaults](../../../docs/vps-resource-defaults.md) for every design: prefer zero-VPS Workers/DOs first, keep containers minimal (`alpine`/`slim`/`scratch`, stripped tests/caches), lazy-import heavy optional dependencies, scale sporadic servers to zero, and cap local disk/storage with TTL+LRU or cold offload.
 
 ## Security and ingress invariants
 
