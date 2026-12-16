@@ -7,6 +7,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/parquet-go/parquet-go v0.33.1
 	golang.org/x/crypto v0.60.0
+	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.64.0
 )
 

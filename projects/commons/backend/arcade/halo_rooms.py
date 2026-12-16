@@ -106,9 +106,16 @@ class HaloRoom:
 class DedicatedServerClient:
     """HTTP control client for the internal headless `halo --server` container."""
 
-    def __init__(self, base_url: str | None = None, password: str | None = None, timeout: float = 6.0):
+    def __init__(
+        self,
+        base_url: str | None = None,
+        password: str | None = None,
+        wake_url: str | None = None,
+        timeout: float = 6.0,
+    ):
         self.base_url = (base_url if base_url is not None else os.environ.get("HALO_DEDICATED_URL", "")).strip().rstrip("/")
         self.password = password if password is not None else os.environ.get("HALO_DEDICATED_PASSWORD", "").strip()
+        self.wake_url = (wake_url if wake_url is not None else os.environ.get("HALO_DEDICATED_WAKE_URL", "")).strip()
         self.timeout = timeout
 
     @property
@@ -118,6 +125,29 @@ class DedicatedServerClient:
     def _client(self) -> httpx.Client:
         # Talk directly to the local/internal container without outbound egress proxy interference.
         return httpx.Client(base_url=self.base_url, timeout=self.timeout, trust_env=False)
+
+    def _wake_container(self) -> None:
+        if not self.wake_url:
+            return
+        with httpx.Client(timeout=15.0, trust_env=False) as wake_client:
+            resp = wake_client.post(self.wake_url, headers={"X-Wake-Token": self.password})
+            resp.raise_for_status()
+
+    def _ensure_awake(self, max_wait_s: float = 18.0) -> None:
+        """If the dedicated server is scaled to zero, wake it and wait until its invite is ready."""
+        if not self.wake_url:
+            return
+        st = self.status()
+        if st.get("online") and st.get("invite"):
+            return
+        self._wake_container()
+        deadline = time.monotonic() + max_wait_s
+        while time.monotonic() < deadline:
+            time.sleep(0.8)
+            st = self.status()
+            if st.get("online") and st.get("invite"):
+                return
+        raise RuntimeError("Halo dedicated server woke up but did not become ready in time")
 
     def _login(self, client: httpx.Client) -> str:
         resp = client.post("/api/login", json={"password": self.password}, headers={"Origin": self.base_url})
@@ -150,7 +180,7 @@ class DedicatedServerClient:
                     "invite": m.group(1).lower() if m else None,
                 }
         except (httpx.HTTPError, RuntimeError, ValueError):
-            return {"configured": True, "online": False}
+            return {"configured": True, "online": False, "standby": bool(self.wake_url)}
 
     def start_match(self, *, map_name: str, gametype: str, bots_count: int, bots_skill: str, bots_teams: str) -> dict[str, Any]:
         if not self.configured:
@@ -158,6 +188,7 @@ class DedicatedServerClient:
         entry = f"{map_name}:{GAMETYPE_SERVER_ENTRY[gametype]}"
         effective_bots = bots_count if gametype in {"slayer", "team_slayer"} else 0
         try:
+            self._ensure_awake()
             with self._client() as client:
                 csrf = self._login(client)
                 headers = {"Origin": self.base_url}

@@ -14,9 +14,12 @@ ciphertext for transfers, and plaintext only for the owner's own hot copies.
 
 ## Why Go for the CLI
 
-- rclone is Go, so the CLI imports rclone's Drive backend as a library. There is
-  no separate rclone install and no `rclone config`; the CLI writes and reads
-  its own remote configuration.
+- The Drive backend (`projects/fridge/internal/drive`) speaks the Drive v3 REST
+  API directly with `golang.org/x/oauth2`: path-addressed folders under the
+  freezer root like rclone, ranged reads, resumable uploads, Drive's
+  `sha256Checksum` (md5 when absent), and about 8 requests per second. There is
+  no rclone install; `fridge drive adopt --rclone-remote gdrive` imports an
+  existing rclone remote's client and token once.
 - `filippo.io/age`, `github.com/klauspost/compress/zstd` and
   `golang.org/x/crypto/chacha20poly1305` cover the format without cgo.
 - One static binary per OS and architecture. The Python `cold` tool broke on
@@ -107,7 +110,8 @@ block, and a sha256 per member's plaintext. A bad block fails only that block.
 ## Onboarding
 
 1. `/account#fridge` shows one install line per OS. It downloads the binary and
-   runs `fridge enroll`.
+   runs `fridge enroll`. Binaries are GitHub release assets with a `SHA256SUMS`
+   file, built by `.github/workflows/fridge-release.yml` on `fridge-v*` tags.
 2. `fridge enroll` creates the machine's age keypair, registers it, and opens the
    browser to an approval page showing the machine name and key fingerprint.
    Approval issues a node token stored hashed in `fridge_nodes`.
@@ -211,7 +215,17 @@ Approving an enrollment of a member who already has a node with Drive creates
 a `handoff` task eligible for that member's Drive nodes. The sealed handoff
 payload is an age envelope of JSON `{"drive_token": <oauth2 token>,
 "drive_client": {"id", "secret"}, "owner_identity": <age identity>}` and
-never reaches the server in plaintext.
+never reaches the server in plaintext. The `handoff` task's `params` is
+`{"to_node_id"}`; the sending node reads the target's key from `peers` in
+`GET /fridge/node/me`. The payload may also carry `drive_root` and
+`drive_root_folder_id` when the freezer is not the default `coldstore` folder.
+`GET /fridge/node/handoffs` answers a JSON list (a `{"handoffs": [...]}` object
+is also accepted).
+
+Node files live in `$FRIDGE_HOME` (default `~/.fridge`), all mode 0600:
+`machine.txt` (this machine's age key, the enrollment key), `identity.txt` (the
+owner identity), `drive.json` (OAuth client, token, freezer root) and
+`node.json` (server, node id, node token; created once, never rewritten).
 
 Node-side storage is a `remote.Remote` (`projects/fridge/internal/remote`):
 `Put`, `Open` (ranged `io.ReaderAt`), `Stat` (size and sha256), `List` by
@@ -247,8 +261,6 @@ it. The freezer layout matches `cold`: `_catalog/segments`, `_sealed/...`,
   through the relay.
 - Whether server-side Drive copies count toward the 750 GiB daily upload limit.
 - VPS disk size and monthly egress, which set the fridge and spool caps.
-- Release channel for the binaries: GitHub releases from this repository, built
-  by a workflow that runs only on tags.
 
 ## Phases
 
@@ -257,7 +269,7 @@ it. The freezer layout matches `cold`: `_catalog/segments`, `_sealed/...`,
    reads archives Go wrote. Delivered with `projects/fridge/testdata/cold`
    fixtures in the tests; the reverse direction was checked by hand with `cold`.
 2. **Catalog, Drive and enrollment.** Sealed catalog segments, `freeze` and
-   `thaw`, embedded rclone Drive backend, `fridge enroll`, `fridge_nodes`,
+   `thaw`, Drive v3 backend, `fridge enroll`, `fridge_nodes`,
    handoffs, `/account#fridge`, `fridge doctor`, and release binaries. Done when
    a fresh machine reaches a passing doctor with one approval click and reads
    the existing freezer.

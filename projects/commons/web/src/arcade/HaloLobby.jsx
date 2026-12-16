@@ -346,10 +346,12 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
           <h1>HALO: COMBAT EVOLVED</h1>
           <div className="halo-pill-row">
             <span className="halo-pill">
-              <span className={`halo-dot ${serverOnline ? 'ok' : ''}`} />
+              <span className={`halo-dot ${serverOnline ? 'ok' : serverInfo?.standby ? 'ice' : ''}`} />
               {serverOnline
                 ? `Dedicated Server Online (${serverInfo.tick_ms_avg ?? 0} ms tick)`
-                : 'Dedicated Server: Standby'}
+                : serverInfo?.standby
+                  ? 'Dedicated Server Ready (auto-wakes in ~4s)'
+                  : 'Dedicated Server: Standby'}
             </span>
             <span className="halo-pill">
               <span className="halo-dot ice" />
