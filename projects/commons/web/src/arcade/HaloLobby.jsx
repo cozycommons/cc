@@ -298,16 +298,6 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
   }, [pads.length]);
 
   useEffect(() => {
-    if (!room || !session) return;
-    const me = room.members.find((m) => m.user_id === session.user.id);
-    if (me && (me.local_players ?? 1) !== localPlayers) {
-      request(`halo/rooms/${encodeURIComponent(room.code)}/ready`, 'POST', { local_players: localPlayers })
-        .then((next) => setRoom((prev) => (prev ? { ...prev, ...next } : prev)))
-        .catch(() => {});
-    }
-  }, [localPlayers, room?.code, session, request]);
-
-  useEffect(() => {
     let cancelled = false;
     if (!supabase) { setSession(null); return undefined; }
     supabase.auth.getSession().then(({ data }) => {
@@ -335,6 +325,16 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
     if (!resp.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Request failed.');
     return payload;
   }, [api, supabase]);
+
+  useEffect(() => {
+    if (!room || !session) return;
+    const me = room.members.find((m) => m.user_id === session.user.id);
+    if (me && (me.local_players ?? 1) !== localPlayers) {
+      request(`halo/rooms/${encodeURIComponent(room.code)}/ready`, 'POST', { local_players: localPlayers })
+        .then((next) => setRoom((prev) => (prev ? { ...prev, ...next } : prev)))
+        .catch(() => {});
+    }
+  }, [localPlayers, room?.code, session, request]);
 
   // Load metadata & room list when on /arcade/halo
   useEffect(() => {
