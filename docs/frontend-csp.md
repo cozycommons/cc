@@ -33,7 +33,9 @@ normalized original URI before serving `index.html`. Named SPA fallback preserve
 that selection; cache headers and CSP are both retained on 200/304/error responses.
 
 Credential documents allow connections only to the exact configured API's
-`/account` and `/account/` subtree, and Supabase auth/storage. They omit analytics,
+`/account` and `/account/` subtree, the Cozy Fridge browser routes
+(`/fridge/nodes`, `/fridge/nodes/` and `/fridge/enrollments/`; never the node
+routes under `/fridge/node/` or `/fridge/enroll`), and Supabase auth/storage. They omit analytics,
 REST, realtime, gist, R2, external CSS/fonts, media and arbitrary HTTPS images.
 Their images allow local/data/blob images, the configured Supabase storage path,
 and Google account photos. Other custom profile photos render the existing
