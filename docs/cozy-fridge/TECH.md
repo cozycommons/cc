@@ -142,6 +142,41 @@ at-least-once rules, and authenticates each node with its own token.
   grantee (`fridge_key_grants`) and shares the Drive file with the grantee's
   Google account. Revoking deletes the key grant and the Drive share.
 
+## CLI and control-plane contract
+
+Every route is under `/fridge`, JSON in and out, on the Commons API. Node
+routes take `Authorization: Bearer fnode_<token>`; the server stores only its
+sha256 and maps it to one node and owner. Browser routes use the Commons
+session. Errors are `{"error": {"code": <enum>}}` with no free text.
+
+| Route | Caller | Body | Answer |
+| --- | --- | --- | --- |
+| `POST /fridge/enroll` | new machine, no auth, rate limited | `name` (label), `age_public_key`, `platform` (`windows`, `darwin`, `linux`) | `enrollment_id`, `poll_token`, `approve_url`, `fingerprint` |
+| `POST /fridge/enroll/{id}/poll` | new machine | `poll_token` | `state` (`pending`, `approved`, `denied`, `expired`); on the first approved poll only, `node_id` and `node_token` |
+| `GET /fridge/enrollments/{id}` | browser | | `name`, `platform`, `fingerprint`, `state` |
+| `POST /fridge/enrollments/{id}/approve` and `/deny` | browser | | `state` |
+| `GET /fridge/node/me` | node | | `node_id`, `owner_drive_ready` (bool), `peers` (`node_id`, `name`, `age_public_key`, `has_drive`, `last_seen_at`) |
+| `POST /fridge/node/heartbeat` | node | `has_drive`, `version` | `server_time` |
+| `POST /fridge/node/handoffs` | node holding Drive | `to_node_id`, `sealed_payload` (base64 age ciphertext to the target's key) | `handoff_id` |
+| `GET /fridge/node/handoffs` | target node | | list of `handoff_id`, `from_node_id`, `sealed_payload` |
+| `POST /fridge/node/handoffs/{id}/ack` | target node | | deletes the payload |
+| `POST /fridge/node/objects` | node | `sha256`, `kind`, `class`, `label`, `size`, `packed`, `wrapped_key` (base64 key header), `replica` (`drive_account_label`, `verified_sha256`) | `durable` (bool); idempotent on `sha256` |
+| `GET /fridge/node/objects?since=<cursor>` | node | | catalog mirror page and next cursor |
+| `POST /fridge/node/tasks/claim` | node | `kinds` | one task (`task_id`, `kind`, `sha256`, `lease_until`, `params`) or 204 |
+| `POST /fridge/node/tasks/{id}/heartbeat`, `/complete`, `/fail` | lease holder | `result` or `code` | 409 when the lease is lost |
+
+Approving an enrollment of a member who already has a node with Drive creates
+a `handoff` task eligible for that member's Drive nodes. The sealed handoff
+payload is an age envelope of JSON `{"drive_token": <oauth2 token>,
+"drive_client": {"id", "secret"}, "owner_identity": <age identity>}` and
+never reaches the server in plaintext.
+
+Node-side storage is a `remote.Remote` (`projects/fridge/internal/remote`):
+`Put`, `Open` (ranged `io.ReaderAt`), `Stat` (size and sha256), `List` by
+prefix. The Drive backend and a local directory backend for tests both satisfy
+it. The freezer layout matches `cold`: `_catalog/segments`, `_sealed/...`,
+`_tables/...`.
+
 ## Invariants
 
 1. The control plane is the source of truth; every tier holds copies. Nothing
