@@ -356,7 +356,7 @@ export default function SproutApp() {
           </section>
         ) : state ? (
           <main>
-            <Tabs value={tab} onValueChange={handleTabChange}>
+            <Tabs className="sp-workspace" value={tab} onValueChange={handleTabChange}>
               <TabsList className="sp-tabs-list" aria-label="Sprout sections">
                 <TabsTab className="sp-tab" value="speak">
                   Speak
@@ -389,7 +389,7 @@ export default function SproutApp() {
                 </TabsTab>
               </TabsList>
 
-              <div style={{ marginTop: 14 }}>
+              <div className="sp-tabs-body">
                 <TabsPanel value="speak">
                   <SpeakView
                     lane={lane}

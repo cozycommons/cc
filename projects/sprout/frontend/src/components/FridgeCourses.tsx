@@ -406,7 +406,10 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
       )}
 
       {activeMember && (
-        <div className="sp-phrase-row sp-stack" aria-label="Fridge lesson player">
+        <div
+          className={activeKind === "video" ? "sp-fridge-stage" : "sp-phrase-row sp-stack"}
+          aria-label="Fridge lesson player"
+        >
           <div className="sp-row sp-row--between">
             <strong>{activeMember.path}</strong>
             <span className={activeMember.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
