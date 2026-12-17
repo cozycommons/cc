@@ -571,6 +571,26 @@ body {
   overflow-y: auto;
 }
 
+.sp-fridge-video {
+  width: 100%;
+  max-height: 480px;
+  border-radius: 10px;
+  background: #000;
+  border: 1px solid var(--border);
+}
+
+.sp-fridge-audio {
+  width: 100%;
+}
+
+.sp-fridge-pdf {
+  width: 100%;
+  height: 560px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--well);
+}
+
 .sp-provenance {
   padding: 6px 2px;
   color: var(--muted-text);

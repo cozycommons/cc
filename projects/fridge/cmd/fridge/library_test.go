@@ -49,13 +49,13 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	os.MkdirAll(filepath.Join(src, "media"), 0o755)
 	os.WriteFile(filepath.Join(src, "media", "clip.webm"), []byte("webm-bytes"), 0o644)
 
-	doc, code, raw := runCLI(t, "freeze", src, "--ns", "test", "--name", "site", "--publish", "--kind", "site", "--entry", "index.html")
+	doc, code, raw := runCLI(t, "freeze", src, "--ns", "test", "--name", "site", "--publish", "--kind", "site", "--entry", "index.html", "--app", "sprout")
 	if code != 0 {
 		t.Fatalf("%d %s", code, raw)
 	}
 	lib := doc["library"].(map[string]any)
 	object := doc["object"].(map[string]any)
-	if lib["library_id"] != "lib-42" || lib["members"] != float64(2) || lib["label"] != "site" || published["object_sha256"] != object["content_sha256"] {
+	if lib["library_id"] != "lib-42" || lib["members"] != float64(2) || lib["label"] != "site" || lib["app"] != "sprout" || published["app"] != "sprout" || published["object_sha256"] != object["content_sha256"] {
 		t.Fatalf("%s / %v", raw, published)
 	}
 	replica := reported["replica"].(map[string]any)
@@ -75,6 +75,9 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	}
 
 	if _, code, raw := runCLI(t, "publish", "test/site", "--kind", "film"); code != 64 || !strings.Contains(raw, "bad_kind") {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if _, code, raw := runCLI(t, "publish", "test/site", "--app", "BAD!"); code != 64 || !strings.Contains(raw, "bad_app") {
 		t.Fatalf("%d %s", code, raw)
 	}
 	doc, code, raw = runCLI(t, "unpublish", "test/site")

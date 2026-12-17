@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 
 	"filippo.io/age"
@@ -21,8 +22,11 @@ var (
 	ErrTooMany      = errors.New("node: object has more than 20000 members")
 	ErrBadKind      = errors.New("node: kind must be media, site or game")
 	ErrBadEntry     = errors.New("node: entry is not a member of the object")
+	ErrBadApp       = errors.New("node: app slug must match [a-z][a-z0-9-]{0,29}")
 	ErrNotPublished = errors.New("node: object is not published from this machine")
 )
+
+var appSlugRE = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 
 var LibraryKinds = map[string]bool{"media": true, "site": true, "game": true}
 
@@ -81,6 +85,7 @@ type LibraryEntry struct {
 	Label        string          `json:"label"`
 	Kind         string          `json:"kind"`
 	Entry        string          `json:"entry"`
+	App          string          `json:"app,omitempty"`
 	Members      []LibraryMember `json:"members"`
 }
 
@@ -107,7 +112,7 @@ func DefaultLabel(name string) string {
 	return out
 }
 
-func BuildLibrary(o catalog.Object, members []catalog.Member, labelText, kind, entry string) (LibraryEntry, error) {
+func BuildLibrary(o catalog.Object, members []catalog.Member, labelText, kind, entry string, app ...string) (LibraryEntry, error) {
 	if labelText == "" {
 		labelText = DefaultLabel(o.Name)
 	}
@@ -120,10 +125,17 @@ func BuildLibrary(o catalog.Object, members []catalog.Member, labelText, kind, e
 	if !LibraryKinds[kind] {
 		return LibraryEntry{}, ErrBadKind
 	}
+	appSlug := ""
+	if len(app) > 0 {
+		appSlug = app[0]
+	}
+	if appSlug != "" && (len(appSlug) > 30 || !appSlugRE.MatchString(appSlug)) {
+		return LibraryEntry{}, ErrBadApp
+	}
 	if len(members) > MaxLibraryMembers {
 		return LibraryEntry{}, ErrTooMany
 	}
-	out := LibraryEntry{ObjectSHA256: o.ContentSHA256, Label: labelText, Kind: kind, Entry: entry, Members: make([]LibraryMember, len(members))}
+	out := LibraryEntry{ObjectSHA256: o.ContentSHA256, Label: labelText, Kind: kind, Entry: entry, App: appSlug, Members: make([]LibraryMember, len(members))}
 	if out.ObjectSHA256 == "" {
 		out.ObjectSHA256 = o.SHA256
 	}

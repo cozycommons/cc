@@ -14,8 +14,12 @@ from uuid import UUID
 GIB = 1 << 30
 TICKET_SECONDS = 12 * 3600
 TICKET_DOMAIN = b'cozy-fridge-ticket-v1\x00'
+TICKET_DOMAIN_V2 = b'cozy-fridge-ticket-v2\x00'
 TICKET_LAYOUT = struct.Struct('>16s16sQ')
+TICKET_ORIGIN_LEN = struct.Struct('>H')
 TICKET_PATTERN = r'[A-Za-z0-9_-]{96}'
+TICKET_V2_PATTERN = r'v2_[A-Za-z0-9_-]{96,512}'
+ORIGIN_PATTERN = re.compile(r'^https://[a-z0-9-]+(?:\.[a-z0-9-]+)+$|^http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$')
 INLINE_TYPES = re.compile(r'^(video/[a-z0-9.+-]+|audio/[a-z0-9.+-]+|image/(png|jpeg|gif|webp|avif)|application/pdf'
                           r'|text/plain|text/vtt)$')
 EMPTY_SHA256 = hashlib.sha256(b'').hexdigest()
@@ -66,13 +70,50 @@ def item_id(library_id: str, path: str) -> str:
     return hashlib.sha256(f'{library_id}\x00{path}'.encode()).hexdigest()[:32]
 
 
-def mint_ticket(secret: bytes, owner_user_id: str, library_id: str, expires_at: int) -> str:
-    payload = TICKET_LAYOUT.pack(UUID(owner_user_id).bytes, UUID(library_id).bytes, expires_at)
-    mac = hmac.new(secret, TICKET_DOMAIN + payload, hashlib.sha256).digest()
-    return base64.urlsafe_b64encode(payload + mac).decode().rstrip('=')
+def valid_origin(origin: str) -> bool:
+    return len(origin) <= 253 and bool(ORIGIN_PATTERN.fullmatch(origin))
 
 
-def open_ticket(secret: bytes, ticket: str) -> tuple[str, str, int] | None:
+def mint_ticket(secret: bytes, owner_user_id: str, library_id: str, expires_at: int, origin: str | None = None) -> str:
+    base = TICKET_LAYOUT.pack(UUID(owner_user_id).bytes, UUID(library_id).bytes, expires_at)
+    if origin is None:
+        mac = hmac.new(secret, TICKET_DOMAIN + base, hashlib.sha256).digest()
+        return base64.urlsafe_b64encode(base + mac).decode().rstrip('=')
+    if not valid_origin(origin):
+        raise ValueError('invalid ticket origin')
+    encoded_origin = origin.encode('ascii')
+    payload = base + TICKET_ORIGIN_LEN.pack(len(encoded_origin)) + encoded_origin
+    mac = hmac.new(secret, TICKET_DOMAIN_V2 + payload, hashlib.sha256).digest()
+    return 'v2_' + base64.urlsafe_b64encode(payload + mac).decode().rstrip('=')
+
+
+def open_ticket_with_origin(secret: bytes, ticket: str) -> tuple[str, str, int, str | None] | None:
+    if ticket.startswith('v2_'):
+        if not re.fullmatch(TICKET_V2_PATTERN, ticket):
+            return None
+        body = ticket[3:]
+        try:
+            raw = base64.urlsafe_b64decode(body + '=' * (-len(body) % 4))
+        except ValueError:
+            return None
+        min_size = TICKET_LAYOUT.size + TICKET_ORIGIN_LEN.size + 32
+        if len(raw) < min_size:
+            return None
+        payload, mac = raw[:-32], raw[-32:]
+        if not hmac.compare_digest(mac, hmac.new(secret, TICKET_DOMAIN_V2 + payload, hashlib.sha256).digest()):
+            return None
+        owner, library, expires_at = TICKET_LAYOUT.unpack(payload[:TICKET_LAYOUT.size])
+        (origin_len,) = TICKET_ORIGIN_LEN.unpack(payload[TICKET_LAYOUT.size:TICKET_LAYOUT.size + TICKET_ORIGIN_LEN.size])
+        origin_bytes = payload[TICKET_LAYOUT.size + TICKET_ORIGIN_LEN.size:]
+        if len(origin_bytes) != origin_len:
+            return None
+        try:
+            origin = origin_bytes.decode('ascii')
+        except UnicodeDecodeError:
+            return None
+        if not valid_origin(origin):
+            return None
+        return str(UUID(bytes=owner)), str(UUID(bytes=library)), expires_at, origin
     if not re.fullmatch(TICKET_PATTERN, ticket):
         return None
     raw = base64.urlsafe_b64decode(ticket)
@@ -80,7 +121,12 @@ def open_ticket(secret: bytes, ticket: str) -> tuple[str, str, int] | None:
     if not hmac.compare_digest(mac, hmac.new(secret, TICKET_DOMAIN + payload, hashlib.sha256).digest()):
         return None
     owner, library, expires_at = TICKET_LAYOUT.unpack(payload)
-    return str(UUID(bytes=owner)), str(UUID(bytes=library)), expires_at
+    return str(UUID(bytes=owner)), str(UUID(bytes=library)), expires_at, None
+
+
+def open_ticket(secret: bytes, ticket: str) -> tuple[str, str, int] | None:
+    opened = open_ticket_with_origin(secret, ticket)
+    return None if opened is None else opened[:3]
 
 
 def byte_range(header: str | None, size: int) -> tuple[int, int] | None | bool:

@@ -9,8 +9,10 @@ import {
   type PluginCourseSummary,
 } from "../../src/release";
 import {
+  fridgeApi,
   setAccountScope,
   sproutApi,
+  type FridgeLibraryItem,
   type Lane,
   type OpenBank,
   type PhrasePack,
@@ -31,6 +33,7 @@ export default function SproutApp() {
   const [openPackIds, setOpenPackIds] = useState<ReadonlySet<string>>(new Set());
   const [activeReleaseId, setActiveReleaseId] = useState<string | null>(null);
   const [pluginCourses, setPluginCourses] = useState<PluginCourseSummary[]>([]);
+  const [fridgeCourses, setFridgeCourses] = useState<FridgeLibraryItem[]>([]);
   const [pluginStatus, setPluginStatus] = useState<"unconfigured" | "connected" | "offline">("unconfigured");
   const [openBank, setOpenBank] = useState<OpenBank | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
@@ -45,14 +48,16 @@ export default function SproutApp() {
   } | null>(null);
 
   const loadAll = useCallback(async () => {
-    const [st, pk, bank, rel] = await Promise.all([
+    const [st, pk, bank, rel, fridgeList] = await Promise.all([
       sproutApi.state(),
       sproutApi.phrasePacks(),
       sproutApi.openBank(),
       sproutApi.release("live").catch(() => null),
+      fridgeApi.library(),
     ]);
     setState(st);
     setOpenBank(bank);
+    setFridgeCourses(fridgeList);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
     const savedIds = new Set(st.ear_cards.map((c) => c.source_id).filter(Boolean));
     const pluginUrl = st.prefs.local_plugin_url.trim();
@@ -251,6 +256,11 @@ export default function SproutApp() {
                   Release {activeReleaseId.slice(0, 8)}
                 </span>
               ) : null}
+              {fridgeCourses.length > 0 && (
+                <span className="sp-pill sp-pill--ok">
+                  Fridge · {fridgeCourses.length} {fridgeCourses.length === 1 ? "course" : "courses"}
+                </span>
+              )}
               <span className="sp-pill">
                 {state.stats.due_cards} due · {state.stats.personal_corpus_count} in lake
               </span>
@@ -347,7 +357,9 @@ export default function SproutApp() {
                 <TabsTab className="sp-tab" value="courses">
                   Courses{" "}
                   <span className="sp-tab-badge">
-                    {pluginCourses.length > 0 ? pluginCourses.length : "Soon"}
+                    {fridgeCourses.length + pluginCourses.length > 0
+                      ? fridgeCourses.length + pluginCourses.length
+                      : "Soon"}
                   </span>
                 </TabsTab>
                 <TabsTab className="sp-tab" value="library">
@@ -409,6 +421,7 @@ export default function SproutApp() {
 
                 <TabsPanel value="courses">
                   <CoursesView
+                    fridgeCourses={fridgeCourses}
                     pluginCourses={pluginCourses}
                     pluginStatus={pluginStatus}
                     onOpenRoadmap={() => handleTabChange("roadmap")}

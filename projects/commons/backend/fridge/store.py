@@ -9,7 +9,7 @@ ENROLLMENT_COLUMNS = 'id,name,platform,fingerprint,state,owner_user_id,node_id,e
 OBJECT_COLUMNS = ('sha256,kind,class,label,size,packed,wrapped_key,replicas_required,replicas_verified,'
                   'durable_at,pinned,revision')
 TASK_COLUMNS = 'id,kind,sha256,params,lease_until'
-LIBRARY_COLUMNS = 'id,label,kind,entry,member_count,bytes,published_at'
+LIBRARY_COLUMNS = 'id,label,kind,entry,app,member_count,bytes,published_at'
 MEMBER_COLUMNS = 'path,size,sha256,content_type'
 ITEM_COLUMNS = 'item_id,library_id,path,size,sha256,state,bytes_ready,pinned,task_id,last_access_at,expires_at'
 SETTINGS_DEFAULTS = {'auto_approve_tailnet': True, 'cache_ttl_hours': 168}
@@ -165,15 +165,17 @@ class Store:
                 .execute().data[0])
 
     def publish(self, owner_user_id: str, object_sha256: str, label: str, kind: str, entry: str,
-                members: list[dict]) -> str:
+                members: list[dict], app: str | None = None) -> str:
         return self.client.rpc('fridge_publish_library', {
             'p_owner_user_id': owner_user_id, 'p_object_sha256': object_sha256, 'p_label': label, 'p_kind': kind,
-            'p_entry': entry, 'p_members': members,
+            'p_entry': entry, 'p_members': members, 'p_app': app,
         }).execute().data
 
-    def library(self, owner_user_id: str) -> list[dict]:
-        return (self.table('library').select(LIBRARY_COLUMNS).eq('owner_user_id', owner_user_id)
-                .order('published_at').execute().data)
+    def library(self, owner_user_id: str, app: str | None = None) -> list[dict]:
+        query = self.table('library').select(LIBRARY_COLUMNS).eq('owner_user_id', owner_user_id)
+        if app is not None:
+            query = query.eq('app', app)
+        return query.order('published_at').execute().data
 
     def library_entry(self, owner_user_id: str, library_id: str) -> dict | None:
         rows = (self.table('library').select(LIBRARY_COLUMNS).eq('owner_user_id', owner_user_id)
