@@ -565,6 +565,60 @@ def _analyze_source_document(
     }
 
 
+def round_summary(doc: dict[str, Any], focus: str | None) -> dict[str, Any] | None:
+    count = len(doc.get("rounds") or [])
+    board = doc.get("scoreboard") or {}
+    if not count or not focus or not (board or "damage" in doc):
+        return None
+    team = {pid: p.get("team") for pid, p in doc["players"].items()}
+    mine = team.get(focus)
+    stats = board.get("stats", {}).get(focus, {})
+    winners = board.get("winners") or []
+    events = board.get("kills")
+    if events is None:
+        events = [
+            {"round": d.get("round"), "t": d.get("t"), "killer": d.get("puuid"), "victim": d.get("victim")}
+            for d in doc["damage"] if isinstance(d, dict) and d.get("killed")
+        ]
+    rounds: list[list[dict[str, Any]]] = [[] for _ in range(count)]
+    for event in events:
+        index = event.get("round")
+        if isinstance(index, int) and 0 <= index < count:
+            rounds[index].append(event)
+    timeline = []
+    kast = 0
+    complete = bool(board and mine) and all(e.get("assists") is not None and e.get("t") is not None for e in events)
+    for i, kills in enumerate(rounds):
+        kills.sort(key=lambda e: e.get("t") or 0)
+        duels = [e for e in kills if team.get(e["killer"]) and team.get(e["victim"]) and team[e["killer"]] != team[e["victim"]]]
+        first = duels[0] if duels else {}
+        k = sum(e["killer"] == focus for e in duels)
+        deaths = [e for e in kills if e["victim"] == focus]
+        assisted = any(focus in (e.get("assists") or []) for e in duels)
+        traded = complete and any(
+            e["victim"] == death["killer"] and e["killer"] != focus and team[e["killer"]] == mine
+            and 0 <= e["t"] - death["t"] <= 5000
+            for death in deaths for e in duels
+        )
+        kast += int(bool(k or assisted or not deaths or traded))
+        winner = winners[i] if i < len(winners) else None
+        timeline.append({
+            "won": winner == mine if winner and mine else None,
+            "k": k, "d": len(deaths), "fk": first.get("killer") == focus, "fd": first.get("victim") == focus,
+        })
+    hits = [stats.get(key) for key in ("headshots", "bodyshots", "legshots")]
+    total_hits = sum(hits) if None not in hits else 0
+    return {
+        "timeline": timeline,
+        "kills": stats.get("kills"), "deaths": stats.get("deaths"), "assists": stats.get("assists"),
+        "acs": stats["score"] / count if stats.get("score") is not None else None,
+        "adr": stats["damage"] / count if stats.get("damage") is not None else None,
+        "hs": 100 * hits[0] / total_hits if total_hits else None,
+        "kast": 100 * kast / count if complete else None,
+        "recorded_only": not board,
+    }
+
+
 def analyze_replay_document(
     doc: dict[str, Any],
     *,
@@ -814,6 +868,7 @@ def analyze_replay_document(
         "flashes_thrown": len(utility_grades),
         "enemies_blinded": enemies_blinded_total,
         "allies_blinded": allies_blinded_total,
+        "scoreboard": round_summary(doc, focus_puuid),
         "close_deaths": you_close[0],
         "flash_peeks": you_close[1],
         "lobby_close_deaths": sum(d for d, _ in lobby),

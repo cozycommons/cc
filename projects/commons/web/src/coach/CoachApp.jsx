@@ -59,18 +59,27 @@ import {
 import CoachCueOverlay from './CoachCueOverlay.jsx';
 import TapeMark from './TapeMark.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
+import { registerPageAgent } from '@/components/ui/agent';
+import { sightOffset } from './engine/study-analysis.js';
 import MechanicsCard from './MechanicsCard.jsx';
+import TapeToday, { TapeLab } from './TapeToday.jsx';
+import TapeReview from './TapeReview.jsx';
+import TapeWeek from './TapeWeek.jsx';
+import { comparisonText } from './tapeEvidence.js';
 import { headlinePills, matchTakeaway } from './matchSummary.js';
 import UsagePanel from './UsagePanel.jsx';
 import { installUsageCapture, recordUsage, usageWhere } from './usage.js';
 import { TapeFilmRoom, TapeSourceLinks } from './TapeFilmRoom.jsx';
+import '../design/commons-theme.css';
 import './coach.css';
+import './habit.css';
 
 const loadViewerChunk = () => import('./CoachViewer3D.jsx');
 const matchNotesApi = { addMatchNote, deleteMatchNote, listMatchNotes };
 const CoachViewer3D = lazyWithRecovery(loadViewerChunk);
 
-const TAB_ORDER = ['matches', 'queue', 'reels', 'trends', 'maps', 'playbooks'];
+const TAB_ORDER = ['today', 'review', 'week', 'lab'];
+const OWNER_PAGES = [...TAB_ORDER, 'matches', 'queue', 'reels', 'trends', 'maps', 'playbooks'];
 const BOOTSTRAP_CACHE_PREFIX = 'cozy-coach-bootstrap-v1:';
 
 function readBootstrapCache(userId, gameId) {
@@ -115,13 +124,7 @@ function formatShortDate(iso) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-const REEL_LENS = { off_head_height: 'aim' };
-
-function sightOffset(clip) {
-  const v = Number(clip.metrics_json?.sight_v_deg);
-  if (!Number.isFinite(v) || v === 0) return '';
-  return ` · crosshair ${Math.abs(v).toFixed(1)}° ${v < 0 ? 'low' : 'high'}`;
-}
+const REEL_LENS = { off_head_height: 'aim', missed_first_head: 'aim' };
 
 function clipVerb(clip) {
   const opp = clip.metrics_json?.opponent_agent || clip.metrics_json?.opponent_name || 'Enemy';
@@ -137,6 +140,7 @@ function CoachWorkspace({ token, userId }) {
   const navigate = useNavigate();
   const location = useLocation();
   useEffect(() => installUsageCapture(document), []);
+  useEffect(() => registerPageAgent(), []);
   useEffect(() => {
     recordUsage('view', usageWhere(location.search), usageWhere(location.search));
   }, [location.search]);
@@ -149,8 +153,9 @@ function CoachWorkspace({ token, userId }) {
   const isOwnerView = isSignedIn && !playerParam && !publicLibrary;
   const gameQuery = gameId === 'valorant' ? '' : `?game=${encodeURIComponent(gameId)}`;
   const publicLibraryHref = `/tape/public${gameQuery}`;
-  const rawTab = (searchParams.get('tab') || 'matches').toLowerCase();
-  const allowedTabs = isSourceGame ? ['matches'] : isOwnerView ? TAB_ORDER : ['matches', 'maps'];
+  const habitView = isOwnerView && !isSourceGame;
+  const rawTab = (searchParams.get('tab') || (habitView ? 'today' : 'matches')).toLowerCase();
+  const allowedTabs = isSourceGame ? ['matches'] : isOwnerView ? OWNER_PAGES : ['matches', 'maps'];
   const tab = allowedTabs.includes(rawTab) ? rawTab : 'matches';
 
   const cachedInit = useMemo(
@@ -167,6 +172,36 @@ function CoachWorkspace({ token, userId }) {
   const [insights, setInsights] = useState(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsError, setInsightsError] = useState('');
+
+  const [selectedHabit, setSelectedHabit] = useState(() => {
+    try { return localStorage.getItem('tape-habit:' + userId); } catch { return null; }
+  });
+  const marksKey = 'tape-review:' + userId;
+  const [marks, setMarks] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(marksKey));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+    } catch {}
+    return {};
+  });
+  function toggleMark(key, value) {
+    const next = { ...marks };
+    if (next[key] === value) delete next[key];
+    else next[key] = value;
+    setMarks(next);
+    try { localStorage.setItem(marksKey, JSON.stringify(next)); } catch {}
+  }
+  const week = insights?.week;
+  const habits = week?.habits || [];
+  const habit = habits.find(h => h.id === selectedHabit) || habits.find(h => h.id === week.focus[0]) || habits[0];
+  const reels = insights?.reels || [];
+  const habitReel = reels.find(r => r.tag === habit?.reel);
+  const latestClips = habitReel?.clips.filter(c => week.ids.includes(c.match_id));
+  const dailyReel = latestClips?.length
+    ? { ...habitReel, clips: latestClips.filter(c => c.match_id === latestClips[0].match_id) }
+    : null;
+  const reviewReel = reels.find(r => r.clips.length && r.tag === searchParams.get('reel')) || dailyReel || reels.find(r => r.clips.length && r.tag !== 'fall');
+  const showLibrary = tab === 'matches' || (tab === 'today' && !habit && Boolean(insights || insightsError));
 
   const [playbooks, setPlaybooks] = useState([]);
   const [playbooksLoaded, setPlaybooksLoaded] = useState(false);
@@ -240,12 +275,14 @@ function CoachWorkspace({ token, userId }) {
   }, [activeShare]);
 
   const setTab = useCallback(
-    (nextTab) => {
+    (nextTab, reel = null) => {
       pushedStudyRef.current = false;
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
           next.set('tab', nextTab);
+          next.delete('reel');
+          if (reel) next.set('reel', reel);
           for (const key of VIEWER_PARAM_KEYS) next.delete(key);
           return next;
         },
@@ -302,6 +339,7 @@ function CoachWorkspace({ token, userId }) {
           if (nextGame === 'valorant') next.delete('game');
           else next.set('game', nextGame);
           next.delete('tab');
+          next.delete('reel');
           for (const key of VIEWER_PARAM_KEYS) next.delete(key);
           return next;
         },
@@ -636,7 +674,7 @@ function CoachWorkspace({ token, userId }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId, userId, playerParam, isOwnerView]);
 
-  const showPublicPlayers = isOwnerView && bootstrapFresh && tab === 'matches' && !matches.length;
+  const showPublicPlayers = isOwnerView && bootstrapFresh && showLibrary && !matches.length;
   useEffect(() => {
     if (!showPublicPlayers) return undefined;
     let current = true;
@@ -705,8 +743,11 @@ function CoachWorkspace({ token, userId }) {
     await processUploadedFiles(files);
   }
 
-  async function handleAnalyzeQueued() {
-    const queued = matches.filter((m) => m.has_replay && m.analysis_status !== 'ready');
+  function handleAnalyzeQueued() {
+    return analyzeMatches(matches.filter((m) => m.has_replay && m.analysis_status !== 'ready'));
+  }
+
+  async function analyzeMatches(queued) {
     if (!queued.length) return;
     setAnalyzingAll(true);
     setBootError('');
@@ -1038,7 +1079,7 @@ function CoachWorkspace({ token, userId }) {
     });
   }
 
-  function openReelClip(clip, tag = null) {
+  function openReelClip(clip, tag, lens = REEL_LENS[tag]) {
     const mapKey = (clip.map_id || '').toLowerCase();
     const mapMeta = maps.find((m) => m.map_id === mapKey);
     if (!mapMeta) {
@@ -1051,7 +1092,7 @@ function CoachWorkspace({ token, userId }) {
       matchId: clip.match_id,
       initialClip: clip,
       initialMode: 'study',
-      initialLens: REEL_LENS[tag] || null,
+      initialLens: lens || null,
       replaySha256: matched?.replay_sha256 || null,
     });
   }
@@ -1067,8 +1108,8 @@ function CoachWorkspace({ token, userId }) {
   }
 
   function handleTouchStart(e) {
-    if (e.touches.length !== 1) return;
-    if (e.target.closest('.coach-clip-carousel, .coach-trends-table-wrap, .coach-tabs, input, textarea, select')) {
+    if (!habitView || e.touches.length !== 1) return;
+    if (e.target.closest('.loop-sheet, .loop-frame, .coach-clip-carousel, .coach-trends-table-wrap, .coach-tabs, input, textarea, select')) {
       swipeStartRef.current = null;
       return;
     }
@@ -1083,6 +1124,7 @@ function CoachWorkspace({ token, userId }) {
     const dy = e.changedTouches[0].clientY - start.y;
     if (Math.abs(dx) < 68 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     const idx = TAB_ORDER.indexOf(tab);
+    if (idx < 0) return;
     if (dx < 0 && idx < TAB_ORDER.length - 1) setTab(TAB_ORDER[idx + 1]);
     if (dx > 0 && idx > 0) setTab(TAB_ORDER[idx - 1]);
   }
@@ -1266,13 +1308,10 @@ function CoachWorkspace({ token, userId }) {
       ]
     : isOwnerView
       ? [
-          { id: 'matches', label: 'Matches', count: matches.length, icon: Play },
-          publicTab,
-          { id: 'queue', label: 'Before Queue', icon: Flame },
-          { id: 'reels', label: 'Reels', count: insights?.reels?.length || 0, icon: Film },
-          { id: 'trends', label: 'Trends', icon: TrendingUp },
-          { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
-          { id: 'playbooks', label: 'Playbooks', icon: BookOpen },
+          { id: 'today', label: 'Today' },
+          { id: 'review', label: 'Review' },
+          { id: 'week', label: 'Week' },
+          { id: 'lab', label: 'Lab' },
         ]
       : [
           { id: 'matches', label: 'Replays', count: matches.length, icon: Play },
@@ -1290,7 +1329,7 @@ function CoachWorkspace({ token, userId }) {
     isOwnerView && (editingHandle || (!handleBannerDismissed && bootstrapFresh && profile && !profile.handle));
 
   return (
-    <div className="coach-shell" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
+    <div className="commons-theme coach-shell" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
       <SiteHeader
         product="Tape"
         to="/tape"
@@ -1335,6 +1374,10 @@ function CoachWorkspace({ token, userId }) {
               <Share2 size={13} />
               <span>Share Profile</span>
             </button>
+            {habitView && <>
+              <Button variant="outline" size="sm" onClick={() => setTab('matches')}>Matches</Button>
+              <Link to={publicLibraryHref} className="coach-btn coach-btn-sm">Public replays</Link>
+            </>}
             <Link to={`/tape/cue?game=${encodeURIComponent(gameId)}`} className="coach-btn coach-btn-sm">
               <StickyNote size={14} />
               <span>Sticky Note</span>
@@ -1546,8 +1589,10 @@ function CoachWorkspace({ token, userId }) {
                 {label}
               </Link>
             ) : (
-              <button
+              <Button
                 key={id}
+                variant="outline"
+                aria-current={tab === id ? 'page' : undefined}
                 ref={(node) => {
                   tabRefs.current[id] = node;
                 }}
@@ -1555,10 +1600,10 @@ function CoachWorkspace({ token, userId }) {
                 className={tab === id ? 'coach-tab is-active' : 'coach-tab'}
                 onClick={() => setTab(id)}
               >
-                <Icon size={15} />
+                {Icon && <Icon size={15} />}
                 <span>{label}</span>
                 {typeof count === 'number' && (bootstrapFresh || count > 0) && <span className="coach-tab-badge">{count}</span>}
-              </button>
+              </Button>
             ))}
           </nav>
           <div className="coach-game-switcher" role="group" aria-label="Game">
@@ -1627,7 +1672,46 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {tab === 'matches' && (bootstrapFresh || matches.length > 0) && (
+        {TAB_ORDER.includes(tab) && tab !== 'lab' && insightsError && (
+          <div className="coach-alert coach-alert-error" role="alert">
+            {insightsError} <Button variant="outline" onClick={() => loadInsights()}>Retry</Button>
+          </div>
+        )}
+        {tab === 'today' && !showLibrary && !habit && <p role="status">Loading your habit…</p>}
+        {tab === 'today' && habit && (
+          <TapeToday habit={habit} week={week} reel={dailyReel} watch={() => setTab('review')}
+            library={() => setTab('matches')} choose={id => {
+              setSelectedHabit(id);
+              try {
+                if (id) localStorage.setItem('tape-habit:' + userId, id);
+                else localStorage.removeItem('tape-habit:' + userId);
+              } catch {}
+            }} />
+        )}
+        {tab === 'review' && reviewReel && bootLoading && <p role="status">Loading maps…</p>}
+        {tab === 'review' && reviewReel && !bootLoading && (
+          <TapeReview key={searchParams.get('reel') || 'daily'} Viewer={CoachViewer3D} reel={reviewReel}
+            token={token} maps={maps} matches={matches}
+            marks={marks} toggleMark={toggleMark} choose={() => setTab('reels')}
+            open={clip => openReelClip(clip, reviewReel.tag, 'aim')} />
+        )}
+        {tab === 'week' && week && (
+          <TapeWeek insights={insights} habit={habit} marks={marks}
+            analyzing={analyzingAll} analyze={analyzeMatches} open={clip => openReelClip(clip, habit?.reel, 'aim')} trends={() => setTab('trends')} />
+        )}
+        {tab === 'week' && !week && !insightsError && (
+          <div role="status">{!insights ? 'Loading games…' : 'Analyze a match to see your week.'}</div>
+        )}
+        {tab === 'lab' && bootLoading && <p role="status">Loading maps and matches…</p>}
+        {tab === 'lab' && !bootLoading && <TapeLab matches={matches} maps={maps} navigate={setTab} sandbox={openMapFlashLab} />}
+        {showLibrary && habitView && (
+          <div className="loop-actions loop-library">
+            <Button variant="outline" onClick={() => setTab('queue')}>Before Queue</Button>
+            <Button variant="outline" onClick={() => setTab('reels')}>Reels</Button>
+            <Button variant="outline" onClick={() => setTab('trends')}>Trends</Button>
+          </div>
+        )}
+        {showLibrary && (bootstrapFresh || matches.length > 0) && (
           <TapeFilmRoom
             matches={matches}
             maps={maps}
@@ -1636,7 +1720,7 @@ function CoachWorkspace({ token, userId }) {
             focus={sessionPulse?.topFocus || null}
             loading={bootLoading}
             watchLine={(m) => matchTakeaway(m).text}
-            hasMapsTab={tabsConfig.some((t) => t.id === 'maps')}
+            hasMapsTab={habitView || tabsConfig.some((t) => t.id === 'maps')}
             onMatchView={(m) => openMatchIn3D(m, 'round')}
             onStudy={(m) => openMatchIn3D(m, 'study')}
             onSandbox={(mapMeta) => openMapFlashLab(mapMeta)}
@@ -1975,7 +2059,7 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {tab === 'matches' && !isSourceGame && (
+        {showLibrary && !isSourceGame && (
           <div className={isOwnerView ? "coach-grid" : "coach-grid tape-public-library"}>
             <section className="coach-card">
               <div className="coach-section-head">
@@ -2103,7 +2187,7 @@ function CoachWorkspace({ token, userId }) {
                                 const tip = matchTakeaway(m);
                                 return <div className={`coach-match-takeaway is-${tip.tone}`}>{tip.text}</div>;
                               })()}
-                              <MechanicsCard mechanics={s.mechanics} />
+                              {!isOwnerView && s.mechanics && <MechanicsCard mechanics={s.mechanics} />}
                             </>
                           ) : (
                             <div className="coach-meta">
@@ -2313,7 +2397,7 @@ function CoachWorkspace({ token, userId }) {
                   </strong>
                   {insights?.before_queue?.duels && (
                     <small className="coach-meta">
-                      {insights.before_queue.duels.label}, {insights.before_queue.duels.games} games
+                      {comparisonText(insights.before_queue.duels.p, insights.before_queue.duels.you[1])}
                     </small>
                   )}
                 </div>
@@ -2324,7 +2408,7 @@ function CoachWorkspace({ token, userId }) {
                     <button
                       type="button"
                       className="coach-focus-btn"
-                      onClick={() => setTab(item.reel ? 'reels' : 'matches')}
+                      onClick={() => setTab(reels.some(r => r.tag === item.reel) ? 'review' : 'matches', item.reel)}
                     >
                       <div>
                         <strong>{item.title}</strong>
@@ -2362,20 +2446,20 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {tab === 'reels' && (
+        {(tab === 'reels' || (tab === 'review' && !reviewReel && !insightsError)) && (
           <section className="coach-card">
             <h2>
               <Film size={18} />
               Learning Reels
             </h2>
             {insightsError && <div className="coach-alert coach-alert-error">{insightsError}</div>}
-            {insightsLoading && !insights ? (
-              <div className="coach-skeleton-list">
+            {!insights && !insightsError ? (
+              <div className="coach-skeleton-list" role="status" aria-label="Loading reels">
                 <div className="coach-skeleton-line" />
                 <div className="coach-skeleton-line" />
               </div>
             ) : !(insights?.reels?.length) ? (
-              <p className="coach-muted">Upload and analyze a replay to build swipeable cross-match habit playlists.</p>
+              <p className="coach-muted">Analyze a replay to see clips here.</p>
             ) : (
               <div className="coach-stack">
                 {insights.reels.map((reel) => (
@@ -2386,12 +2470,15 @@ function CoachWorkspace({ token, userId }) {
                       </h3>
                       <span className="coach-meta">{reel.description}</span>
                     </div>
+                    {reel.tag !== 'fall' && <Button variant="outline" onClick={() => setTab('review', reel.tag)}>Watch reel</Button>}
                     <div className="coach-clip-carousel">
                       {reel.clips.slice(0, 12).map((clip) => {
                         const vis = getMapVisual(clip.map_id);
                         const mapMeta = maps.find((item) => item.map_id === (clip.map_id || '').toLowerCase());
                         const matched = matches.find((item) => item.match_id === clip.match_id);
                         const speed = Number(clip.metrics_json?.first_shot_speed_ms || 0);
+                        const offset = sightOffset(clip);
+                        const height = clip.metrics_json?.height_difference || (offset ? 'crosshair ' + offset : '–');
                         return (
                           <button
                             key={`${clip.match_id}-${clip.fight_id}`}
@@ -2416,7 +2503,7 @@ function CoachWorkspace({ token, userId }) {
                               </div>
                               <div className="coach-clip-meta">
                                 {clip.metrics_json?.weapon || 'Weapon'}
-                                {reel.tag === 'off_head_height' ? sightOffset(clip) : speed > 0 ? ` · ${speed} m/s` : ''}
+                                {reel.tag === 'off_head_height' ? ' · ' + height : speed > 0 ? ` · ${speed} m/s` : ''}
                               </div>
                             </div>
                             <Play size={14} />
@@ -2470,19 +2557,19 @@ function CoachWorkspace({ token, userId }) {
                           </td>
                           <td>{t.agent || '—'}</td>
                           <td>
-                            {t.kills} / {t.deaths}
+                            {t.kills ?? '–'} / {t.deaths ?? '–'}
                           </td>
                           <td>
-                            {t.duels_you
-                              ? `${t.duels_you[0]}/${t.duels_you[1]} (${Math.round((100 * t.duels_lobby[0]) / Math.max(1, t.duels_lobby[1]))}%)`
+                            {t.duels_you?.[1] && t.duels_lobby?.[1]
+                              ? `${t.duels_you[0]}/${t.duels_you[1]} (${Math.round((100 * t.duels_lobby[0]) / t.duels_lobby[1])}%) · ${comparisonText(t.duels_p, t.duels_you[1])}`
                               : '—'}
                           </td>
                           <td>
                             {t.mechanics?.kill_time
-                              ? `${Math.round(t.mechanics.kill_time.you)} ms (${Math.round(t.mechanics.kill_time.lobby)})`
+                              ? `${Math.round(t.mechanics.kill_time.you)} ms (${Math.round(t.mechanics.kill_time.lobby)}) · ${comparisonText(t.mechanics.kill_time.p, t.mechanics.kill_time.n)}`
                               : '—'}
                           </td>
-                          <td>{t.headshot_pct}%</td>
+                          <td>{t.headshot_pct == null ? '–' : t.headshot_pct + '%'}</td>
                           <td>
                             {t.flashes_thrown} ({t.enemies_blinded})
                           </td>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { pText } from './tapeEvidence.js';
 
 const EVIDENCE = { solid: 'Solid', leaning: 'Leaning', 'early call': 'Early call' };
 const BETTER = { lower: 'lower is better', higher: 'higher is better', zero: '0 is the head' };
@@ -12,11 +13,6 @@ function fmt(value, unit) {
   return `${Number(value).toFixed(digits)}${unit === 'ms' ? ' ms' : unit}`;
 }
 
-function pText(p) {
-  if (p == null) return 'too few to test';
-  return p < 0.01 ? 'p < 0.01' : `p ${p.toFixed(2)}`;
-}
-
 export function MechanicsRow({ metric }) {
   const [lo, mid, hi] = metric.lobby;
   const tip = `You ${fmt(metric.you, metric.unit)} over ${metric.n} duels · lobby median ${fmt(mid, metric.unit)}, middle half ${fmt(lo, metric.unit)} to ${fmt(hi, metric.unit)} over ${metric.lobby_n} · ${BETTER[metric.better]}`;
@@ -25,7 +21,7 @@ export function MechanicsRow({ metric }) {
       <div className="coach-mech-name">
         <strong>{metric.label}</strong>
         <span>
-          You <b>{fmt(metric.you, metric.unit)}</b> · lobby {fmt(mid, metric.unit)} · {BETTER[metric.better]}
+          You <b>{fmt(metric.you, metric.unit)}</b> · lobby {fmt(mid, metric.unit)} · {BETTER[metric.better]} · n = {metric.n}
         </span>
       </div>
       <div className="coach-mech-strip" aria-label={tip}>
@@ -48,10 +44,11 @@ export function MechanicsRow({ metric }) {
 }
 
 function share([k, n]) {
-  return n ? Math.round((100 * k) / n) : 0;
+  return Math.round((100 * k) / n);
 }
 
 export function RateRow({ rate }) {
+  if (!rate.you?.[1] || !rate.lobby?.[1]) return <p>{rate.label} · –</p>;
   const you = share(rate.you);
   const lobby = share(rate.lobby);
   const tip = `You ${rate.you[0]} of ${rate.you[1]} duels · lobby ${rate.lobby[0]} of ${rate.lobby[1]} · higher is better`;
@@ -60,7 +57,7 @@ export function RateRow({ rate }) {
       <div className="coach-mech-name">
         <strong>{rate.label}</strong>
         <span>
-          You <b>{rate.you[0]}/{rate.you[1]} ({you}%)</b> · lobby {lobby}%
+          You <b>{rate.you[0]}/{rate.you[1]} ({you}%)</b> · lobby {lobby}% · n = {rate.you[1]}
         </span>
       </div>
       <div className="coach-mech-strip" aria-label={tip}>
@@ -79,14 +76,13 @@ export function RateRow({ rate }) {
 export default function MechanicsCard({ mechanics }) {
   if (!mechanics?.metrics?.length) return null;
   const [won, total] = mechanics.duels.you;
-  const [lobbyWon, lobbyTotal] = mechanics.duels.lobby;
+  const [, lobbyTotal] = mechanics.duels.lobby;
   const youMove = mechanics.movement?.you || {};
-  const lobbyMove = mechanics.movement?.lobby || {};
-  const pct = (x) => `${Math.round((x || 0) * 100)}%`;
+  const pct = x => Number.isFinite(x) ? Math.round(x * 100) + '%' : '–';
   return (
     <details className="coach-mech">
       <summary>
-        Mechanics vs your lobby · duels won {won}/{total} vs {Math.round((100 * lobbyWon) / Math.max(1, lobbyTotal))}%
+        Mechanics vs your lobby · duels won {total && lobbyTotal ? `${won}/${total} vs ${share(mechanics.duels.lobby)}% · n = ${total}` : '–'}
         <span className={`coach-mech-chip is-${mechanics.duels.evidence.replace(' ', '-')}`}>
           {EVIDENCE[mechanics.duels.evidence]}
           <small>{pText(mechanics.duels.p)}</small>
@@ -106,8 +102,7 @@ export default function MechanicsCard({ mechanics }) {
       ))}
       {youMove.run != null && (
         <p className="coach-mech-move">
-          Alive time running / walking / still: you {pct(youMove.run)} / {pct(youMove.walk)} / {pct(youMove.still)}, lobby{' '}
-          {pct(lobbyMove.run)} / {pct(lobbyMove.walk)} / {pct(lobbyMove.still)}.
+          Alive time running / walking / still: you {pct(youMove.run)} / {pct(youMove.walk)} / {pct(youMove.still)}.
         </p>
       )}
       <p className="coach-mech-note">

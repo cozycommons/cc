@@ -84,7 +84,7 @@ def test_off_head_height_fights_join_their_reel():
     mechanics.tag_off_head_height(fights, sightings)
 
     assert out["sightings"][0]["t"] == 3600.0
-    assert fights[0]["reel_tags"] == ["kill", "off_head_height"] and fights[0]["metrics_json"]["sight_v_deg"] == -2.5
+    assert fights[0]["reel_tags"] == ["kill", "off_head_height", "missed_first_head"] and fights[0]["metrics_json"]["sight_v_deg"] == -2.5
     assert fights[1]["reel_tags"] == ["kill"] and fights[2]["reel_tags"] == ["death"]
 
 
@@ -112,3 +112,20 @@ def test_agent_analyze_passes_the_map_collision_resolver(monkeypatch):
     agent_tools.analyze_match(object(), SimpleNamespace(id="u1"), "m1", "valorant")
 
     assert seen["path"] == Path("assets/valorant/lotus")
+
+
+def test_high_ground_is_labeled_and_excluded_from_head_height():
+    doc = _doc()
+    for row in doc["tracks"]["foe"]:
+        row[3] += 250
+    result = mechanics.duel_mechanics(doc, OpenMesh(), "me")
+    assert "head_height" not in {r["key"] for r in result["rates"]}
+    fight = {"t_ms": 3600, "metrics_json": {"t_in_round_ms": 3100}}
+    mechanics.tag_off_head_height([fight], result["sightings"])
+    assert fight["metrics_json"]["height_difference"] == "above you"
+    assert fight["metrics_json"]["sight_in_round_ms"] == result["sightings"][0]["t_sight"] - 500
+    assert "off_head_height" in fight["reel_tags"]
+    for row in doc["tracks"]["me"]:
+        row[5] = 25
+    result = mechanics.duel_mechanics(doc, OpenMesh(), "me")
+    assert next(r for r in result["rates"] if r["key"] == "head_height")["you"] == [0, 1]

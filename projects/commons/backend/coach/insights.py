@@ -10,6 +10,7 @@ Follows a strict two-query design over existing Postgres tables (no new tables):
 from __future__ import annotations
 
 import math
+import statistics
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -25,6 +26,7 @@ REEL_LABELS: dict[str, tuple[str, str]] = {
         "Crosshair Off Head Height",
         "Fights where your crosshair was above or below their head when they appeared. Opens at that moment.",
     ),
+    "missed_first_head": ("First shot off the head", "Fights where the first bullet missed their head."),
     "moving_shot": ("Moving Shots", "Fights where you fired above accurate stop-to-shoot speed."),
     "untraded_death": ("Untraded Deaths", "Deaths where no teammate traded within 4 seconds."),
     "flash_fight": ("Flash Fights", "Duels inside a recent flash window."),
@@ -61,7 +63,7 @@ def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, Any] | None:
         "title": (
             f"Flash, then wait for the pop: {you} of {you_n} close deaths came within 2 s of your own flash "
             f"before you fired, vs {lobby} of {lobby_n} for other flash players in your lobbies "
-            f"({_evidence_label(p)}, p = {p:.3f})"
+            f"({_evidence_label(p)}, p = {p:.3f}, n = {you_n})"
         ),
         "action": "Throw from cover and stay there until your gun is back up and the flash pops, then swing. Or flash for the teammate next to you and swing second.",
     }
@@ -94,54 +96,60 @@ def _worse(you: float, lobby: float, better: str) -> bool | None:
     return you < lobby if better == "higher" else you > lobby
 
 
-def mechanics_focus(trends: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def mechanics_focus(trends: list[dict[str, Any]], *, include_all: bool = False) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    fixes = {m.key: m.fix for m in mechanics.METRICS}
+    metrics = {m.key: m for m in mechanics.METRICS}
     for key, title in MECHANIC_TITLES.items():
         games = [t["mechanics"][key] for t in trends if key in (t.get("mechanics") or {})]
         verdicts = [_worse(g["you"], g["lobby"], g["better"]) for g in games]
         worse = sum(1 for v in verdicts if v is True)
         better = sum(1 for v in verdicts if v is False)
-        if worse + better < MIN_FOCUS_GAMES or worse <= better:
+        if not games or (not include_all and (worse + better < MIN_FOCUS_GAMES or worse <= better)):
             continue
         p = _sign_test(worse, better)
-        if p >= FOCUS_P:
+        if not include_all and p >= FOCUS_P:
             continue
+        metric = metrics[key]
         unit = games[0]["unit"]
-        you = sorted(g["you"] for g in games)[len(games) // 2]
-        lobby = sorted(g["lobby"] for g in games)[len(games) // 2]
+        you = statistics.median(g["you"] for g in games)
+        lobby = statistics.median(g["lobby"] for g in games)
         items.append({
             "id": f"mech-{key}",
             "title": (
                 f"{title}: worse than your lobby in {worse} of {worse + better} games "
-                f"(you {you:g}{unit}, lobby {lobby:g}{unit}; {_evidence_label(p)}, p = {p:.3f})"
+                f"(you {you:g}{unit}, lobby {lobby:g}{unit}, {_evidence_label(p)}, p = {p:.3f}, n = {worse + better})"
             ),
-            "action": fixes[key],
+            "action": metric.fix,
+            "reel": f"mech-{key}",
+            "label": metric.label, "unit": unit, "you": you, "lobby": lobby,
+            "n": worse + better, "worse": worse, "domain": metric.domain,
             "p": p,
         })
     return items
 
 
-def rate_focus(trends: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def rate_focus(trends: list[dict[str, Any]], *, include_all: bool = False) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for rate in mechanics.RATES:
         games = [t["rates"][rate.key] for t in trends if rate.key in (t.get("rates") or {})]
-        if len(games) < MIN_FOCUS_GAMES:
+        if not include_all and len(games) < MIN_FOCUS_GAMES:
             continue
         k, n = sum(g["you"][0] for g in games), sum(g["you"][1] for g in games)
         lk, ln = sum(g["lobby"][0] for g in games), sum(g["lobby"][1] for g in games)
-        if not n or not ln or k / n >= lk / ln:
+        if not n or not ln or (not include_all and k / n >= lk / ln):
             continue
         p = _fisher(k, n, lk, ln)
-        if p >= FOCUS_P:
+        if not include_all and p >= FOCUS_P:
             continue
         items.append({
             "id": f"rate-{rate.key}",
             "title": (
                 f"{rate.label}: you {k}/{n} ({round(100 * k / n)}%) vs lobby {round(100 * lk / ln)}% "
-                f"over {len(games)} games ({_evidence_label(p)}, p = {p:.3f})"
+                f"over {len(games)} games ({_evidence_label(p)}, p = {p:.3f}, n = {n})"
             ),
             "action": rate.fix,
+            "label": rate.label, "unit": "%", "you": 100 * k / n, "lobby": 100 * lk / ln,
+            "n": n, "lobby_n": ln, "games": len(games), "domain": (0, 100),
             "p": p,
             **({"reel": rate.reel} if rate.reel else {}),
         })
@@ -160,6 +168,35 @@ def duels_vs_lobby(trends: list[dict[str, Any]]) -> dict[str, Any] | None:
         return None
     p = _fisher(won, total, lobby_won, lobby_total)
     return {"you": [won, total], "lobby": [lobby_won, lobby_total], "games": len(rows), "p": round(p, 4), "label": _evidence_label(p)}
+
+
+def week_summary(trends: list[dict[str, Any]]) -> dict[str, Any]:
+    ranked = [t for t in trends if t["mode"].lower() in {"competitive", "ranked"}]
+    games = (ranked or trends)[-7:]
+    playable = [g for g in games if g["has_replay"]]
+    habits = rate_focus(playable, include_all=True) + mechanics_focus(playable, include_all=True)
+    focus = rate_focus(playable) + mechanics_focus(playable)
+    focus.sort(key=lambda item: (item["p"] >= 0.05, -abs(item["you"] - item["lobby"]) / item["domain"][1]))
+    shots = [t["height_shots"] for t in playable if t.get("height_shots")]
+    on, off = ([sum(s[key][i] for s in shots) for i in range(2)] for key in ("on", "off"))
+    evidence = None
+    if on[1] and off[1]:
+        evidence = {"on": on, "off": off, "p": _fisher(*on, *off)}
+    takeaways = sorted((item for item in habits if item["n"]), key=lambda item: item["p"])
+    for name, pairs in (
+        ("Opening duels", [(sum(r["fk"] for r in b["timeline"]), sum(r["fd"] for r in b["timeline"]))
+                            for g in games if (b := g.get("scoreboard"))]),
+        ("Rounds", [(sum(r["won"] is True for r in b["timeline"]), sum(r["won"] is False for r in b["timeline"]))
+                    for g in games if (b := g.get("scoreboard"))]),
+    ):
+        won, lost = sum(a for a, _ in pairs), sum(b for _, b in pairs)
+        if won + lost:
+            takeaways.append({"id": name, "label": name, "won": won, "lost": lost, "n": won + lost, "p": _sign_test(won, lost)})
+    return {
+        "ids": [g["match_id"] for g in games], "ranked": bool(ranked), "habits": habits,
+        "focus": [item["id"] for item in focus], "height_shots": evidence,
+        "takeaways": takeaways,
+    }
 
 
 def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[str, Any]:
@@ -215,10 +252,13 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
             "match_id": mid,
             "map_id": row.get("map_id") or s.get("map_id") or "",
             "agent": row.get("agent") or s.get("focus_agent") or "",
+            "mode": row.get("mode") or "",
+            "scoreboard": s.get("scoreboard"),
+            "height_shots": (s.get("mechanics") or {}).get("height_shots"),
             "played_at": row.get("played_at") or "",
-            "kills": int(s.get("kills") or 0),
-            "deaths": int(s.get("deaths") or 0),
-            "headshot_pct": float(s.get("headshot_pct") or 0.0),
+            "kills": s.get("kills"),
+            "deaths": s.get("deaths"),
+            "headshot_pct": s.get("headshot_pct"),
             "moving_shot_pct": float(s.get("moving_shot_pct") or 0.0),
             "flashes_thrown": int(s.get("flashes_thrown") or 0),
             "enemies_blinded": int(s.get("enemies_blinded") or 0),
@@ -226,14 +266,16 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
             "flash_peeks": int(s.get("flash_peeks") or 0),
             "lobby_close_deaths": int(s.get("lobby_close_deaths") or 0),
             "lobby_flash_peeks": int(s.get("lobby_flash_peeks") or 0),
+            "duels_p": ((s.get("mechanics") or {}).get("duels") or {}).get("p"),
             "duels_you": ((s.get("mechanics") or {}).get("duels") or {}).get("you"),
             "duels_lobby": ((s.get("mechanics") or {}).get("duels") or {}).get("lobby"),
             "mechanics": {
-                m["key"]: {"you": m["you"], "lobby": m["lobby"][1], "better": m["better"], "unit": m["unit"]}
+                m["key"]: {"you": m["you"], "lobby": m["lobby"][1], "better": m["better"],
+                           "unit": m["unit"], "p": m.get("p"), "n": m.get("n")}
                 for m in (s.get("mechanics") or {}).get("metrics") or []
             },
             "rates": {
-                r["key"]: {"you": r["you"], "lobby": r["lobby"]}
+                r["key"]: {"you": r["you"], "lobby": r["lobby"], "p": r.get("p")}
                 for r in (s.get("mechanics") or {}).get("rates") or []
             },
             "has_replay": bool(row.get("has_replay")),
@@ -242,6 +284,11 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
     trends.reverse()
 
     # 2. Playable Reels query: one .in_() query strictly over retained replays, sorted by match recency.
+    week = week_summary(trends)
+    reel_labels = dict(REEL_LABELS)
+    for item in week["habits"]:
+        if item["id"].startswith("mech-"):
+            reel_labels[item["reel"]] = (item["label"], item["action"])
     reel_buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
     reel_counts: dict[str, int] = defaultdict(int)
     if playable_ids:
@@ -278,8 +325,14 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
                 "metrics_json": fight.get("metrics_json") or {},
                 "reel_tags": fight.get("reel_tags") or [],
             }
-            for tag in fight.get("reel_tags") or []:
-                if tag not in REEL_LABELS:
+            duel = clip["metrics_json"].get("duel") or {}
+            tags = list(clip["reel_tags"])
+            for item in week["habits"]:
+                key = item["id"].removeprefix("mech-")
+                if key in duel and duel[key] > item["lobby"]:
+                    tags.append(item["reel"])
+            for tag in tags:
+                if tag not in reel_labels:
                     continue
                 if tag == "headshot" and clip["category"] != "kill":
                     continue
@@ -288,7 +341,7 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
                     reel_buckets[tag].append(clip)
 
     reels = []
-    for tag, (title, description) in REEL_LABELS.items():
+    for tag, (title, description) in reel_labels.items():
         clips = reel_buckets.get(tag, [])
         if not clips:
             continue
@@ -315,6 +368,7 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
     return {
         "game_id": game_id,
         "trends": trends,
+        "week": week,
         "reels": reels,
         "before_queue": {
             "analyzed_matches": len(trends),

@@ -1,4 +1,5 @@
 import React from 'react';
+import { comparisonText } from './tapeEvidence.js';
 import { formatMapTitle } from './coachMaps.js';
 
 function share([won, total]) {
@@ -6,7 +7,7 @@ function share([won, total]) {
 }
 
 export default function CoachTrendChart({ trends = [] }) {
-  const recent = (Array.isArray(trends) ? trends : []).filter((t) => t.duels_you && t.duels_lobby).slice(-12);
+  const recent = (Array.isArray(trends) ? trends : []).filter((t) => t.duels_you?.[1] && t.duels_lobby?.[1]).slice(-12);
   if (recent.length < 2) return null;
 
   const width = 500;
@@ -52,16 +53,17 @@ export default function CoachTrendChart({ trends = [] }) {
           const cx = xAt(i);
           const you = share(t.duels_you);
           const lobby = share(t.duels_lobby);
+          const proof = comparisonText(t.duels_p, t.duels_you[1]);
           const showLabel =
             recent.length <= 6 || i === recent.length - 1 || (i % labelStep === 0 && recent.length - 1 - i > labelStep / 2);
           const anchor = i === recent.length - 1 ? 'end' : i === 0 ? 'start' : 'middle';
           return (
             <g key={t.match_id || i}>
               <circle cx={cx} cy={yAt(lobby)} r="4" fill="#faf6ee" stroke="#b76845" strokeWidth="2">
-                <title>{`${formatMapTitle(t.map_id)} · lobby ${lobby}% of ${t.duels_lobby[1]} duels`}</title>
+                <title>{`${formatMapTitle(t.map_id)} · lobby ${lobby}% of ${t.duels_lobby[1]} duels · ${proof}`}</title>
               </circle>
               <circle cx={cx} cy={yAt(you)} r="4.5" fill="#faf6ee" stroke="#546b47" strokeWidth="2.4">
-                <title>{`${formatMapTitle(t.map_id)} · you ${t.duels_you[0]} of ${t.duels_you[1]} duels (${you}%)`}</title>
+                <title>{`${formatMapTitle(t.map_id)} · you ${t.duels_you[0]} of ${t.duels_you[1]} duels (${you}%) · ${proof}`}</title>
               </circle>
               {showLabel && (
                 <text x={cx} y={height - 10} textAnchor={anchor} fontSize="12.5" fill="#6d5e52">
