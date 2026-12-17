@@ -373,7 +373,11 @@ export default function SproutApp() {
                 <TabsTab className="sp-tab" value="roadmap">
                   Roadmap{" "}
                   <span className="sp-tab-badge">
-                    {pluginCourses.length > 0 ? pluginCourses.length : "Soon"}
+                    {fridgeCourses.some((c) => c.label === "sprout-catalog")
+                      ? "Live"
+                      : pluginCourses.length > 0
+                        ? pluginCourses.length
+                        : "Soon"}
                   </span>
                 </TabsTab>
                 <TabsTab className="sp-tab" value="courses">
@@ -433,6 +437,8 @@ export default function SproutApp() {
 
                 <TabsPanel value="roadmap">
                   <RoadmapView
+                    fridgeCourses={fridgeCourses}
+                    userId={userId}
                     localPluginUrl={state.prefs.local_plugin_url}
                     pluginStatus={pluginStatus}
                     pluginCourses={pluginCourses}
@@ -444,6 +450,7 @@ export default function SproutApp() {
                 <TabsPanel value="courses">
                   <CoursesView
                     fridgeCourses={fridgeCourses}
+                    userId={userId}
                     pluginCourses={pluginCourses}
                     pluginStatus={pluginStatus}
                     onOpenRoadmap={() => handleTabChange("roadmap")}

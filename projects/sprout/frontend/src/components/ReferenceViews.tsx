@@ -4,10 +4,15 @@ import { BookOpen, Compass, ExternalLink, Film, Link2, Plug, Sparkles } from "lu
 import type { PluginCourseSummary } from "../../../src/release";
 import type { FridgeLibraryItem } from "../api";
 import { FridgeCourses } from "./FridgeCourses";
+import { FridgeCourseStudio } from "./FridgeCourseStudio";
+
+const CATALOG_PACK_RE = /^(sprout-catalog|sprout-canto-mando-|sprout-cantonese-)/;
 
 type PluginStatus = "unconfigured" | "connected" | "offline";
 
 interface RoadmapViewProps {
+  fridgeCourses?: FridgeLibraryItem[];
+  userId?: string | null;
   localPluginUrl: string;
   pluginStatus: PluginStatus;
   pluginCourses: PluginCourseSummary[];
@@ -59,6 +64,8 @@ const ROADMAP_STOPS = [
 ];
 
 export function RoadmapView({
+  fridgeCourses = [],
+  userId = null,
   localPluginUrl,
   pluginStatus,
   pluginCourses,
@@ -94,8 +101,13 @@ export function RoadmapView({
     }
   }
 
+  const hasFridgeCatalog = fridgeCourses.some((item) => item.label === "sprout-catalog");
+
   return (
     <div className="sp-stack">
+      {hasFridgeCatalog && (
+        <FridgeCourseStudio fridgeItems={fridgeCourses} userId={userId} initialMode="roadmap" />
+      )}
       {pluginCourses.length > 0 && (
         <section className="sp-card sp-stack" aria-labelledby="connected-roadmap-heading">
           <div className="sp-row sp-row--between">
@@ -222,6 +234,7 @@ export function RoadmapView({
 
 interface CoursesViewProps {
   fridgeCourses?: FridgeLibraryItem[];
+  userId?: string | null;
   pluginCourses: PluginCourseSummary[];
   pluginStatus: PluginStatus;
   onOpenRoadmap: () => void;
@@ -254,6 +267,7 @@ const COURSE_SLOTS = [
 
 export function CoursesView({
   fridgeCourses = [],
+  userId = null,
   pluginCourses,
   pluginStatus,
   onOpenRoadmap,
@@ -261,11 +275,18 @@ export function CoursesView({
 }: CoursesViewProps) {
   const [selectedId, setSelectedId] = useState(COURSE_SLOTS[0].id);
   const selected = COURSE_SLOTS.find((c) => c.id === selectedId) ?? COURSE_SLOTS[0];
+  const hasFridgeCatalog = fridgeCourses.some((item) => item.label === "sprout-catalog");
+  const extraFridgeItems = hasFridgeCatalog
+    ? fridgeCourses.filter((item) => !CATALOG_PACK_RE.test(item.label))
+    : fridgeCourses;
 
   if (fridgeCourses.length > 0 || pluginCourses.length > 0) {
     return (
       <div className="sp-stack">
-        {fridgeCourses.length > 0 && <FridgeCourses items={fridgeCourses} />}
+        {hasFridgeCatalog && (
+          <FridgeCourseStudio fridgeItems={fridgeCourses} userId={userId} initialMode="courses" />
+        )}
+        {extraFridgeItems.length > 0 && <FridgeCourses items={extraFridgeItems} />}
         {pluginCourses.length > 0 && (
           <section className="sp-card sp-stack" aria-labelledby="courses-heading">
             <div className="sp-row sp-row--between">
