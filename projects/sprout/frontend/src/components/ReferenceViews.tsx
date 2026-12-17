@@ -6,13 +6,15 @@ import type { FridgeLibraryItem } from "../api";
 import { FridgeCourses } from "./FridgeCourses";
 import { FridgeCourseStudio } from "./FridgeCourseStudio";
 
-const CATALOG_PACK_RE = /^(sprout-catalog|sprout-canto-mando-|sprout-cantonese-)/;
+const CATALOG_PACK_RE = /^(sprout-catalog|sprout-pdfs|sprout-canto-mando-|sprout-cantonese-)/;
 
 type PluginStatus = "unconfigured" | "connected" | "offline";
 
 interface RoadmapViewProps {
   fridgeCourses?: FridgeLibraryItem[];
   userId?: string | null;
+  completedLessons?: string[];
+  onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   localPluginUrl: string;
   pluginStatus: PluginStatus;
   pluginCourses: PluginCourseSummary[];
@@ -66,6 +68,8 @@ const ROADMAP_STOPS = [
 export function RoadmapView({
   fridgeCourses = [],
   userId = null,
+  completedLessons,
+  onToggleLessonDone,
   localPluginUrl,
   pluginStatus,
   pluginCourses,
@@ -106,7 +110,13 @@ export function RoadmapView({
   return (
     <div className="sp-stack">
       {hasFridgeCatalog && (
-        <FridgeCourseStudio fridgeItems={fridgeCourses} userId={userId} initialMode="roadmap" />
+        <FridgeCourseStudio
+          fridgeItems={fridgeCourses}
+          userId={userId}
+          completedLessons={completedLessons}
+          onToggleLessonDone={onToggleLessonDone}
+          initialMode="roadmap"
+        />
       )}
       {pluginCourses.length > 0 && (
         <section className="sp-card sp-stack" aria-labelledby="connected-roadmap-heading">
@@ -235,6 +245,8 @@ export function RoadmapView({
 interface CoursesViewProps {
   fridgeCourses?: FridgeLibraryItem[];
   userId?: string | null;
+  completedLessons?: string[];
+  onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   pluginCourses: PluginCourseSummary[];
   pluginStatus: PluginStatus;
   onOpenRoadmap: () => void;
@@ -268,6 +280,8 @@ const COURSE_SLOTS = [
 export function CoursesView({
   fridgeCourses = [],
   userId = null,
+  completedLessons,
+  onToggleLessonDone,
   pluginCourses,
   pluginStatus,
   onOpenRoadmap,
@@ -284,7 +298,13 @@ export function CoursesView({
     return (
       <div className="sp-stack">
         {hasFridgeCatalog && (
-          <FridgeCourseStudio fridgeItems={fridgeCourses} userId={userId} initialMode="courses" />
+          <FridgeCourseStudio
+            fridgeItems={fridgeCourses}
+            userId={userId}
+            completedLessons={completedLessons}
+            onToggleLessonDone={onToggleLessonDone}
+            initialMode="courses"
+          />
         )}
         {extraFridgeItems.length > 0 && <FridgeCourses items={extraFridgeItems} />}
         {pluginCourses.length > 0 && (

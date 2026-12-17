@@ -59,6 +59,7 @@ export interface SproutState {
   level_profiles: Record<string, LevelProfile>;
   ear_cards: EarCard[];
   tutor_sessions: TutorSession[];
+  completed_lessons?: string[];
   stats: {
     total_cards: number;
     due_cards: number;
@@ -66,6 +67,7 @@ export interface SproutState {
     total_reviews: number;
     personal_corpus_count: number;
     open_phrase_packs: number;
+    completed_lessons?: number;
   };
 }
 
@@ -331,6 +333,11 @@ export const sproutApi = {
       body: JSON.stringify(input),
     }),
   brief: () => api<TutorBrief>("/api/sprout/brief"),
+  setCourseProgress: (lesson_id: string, course_id: string, completed: boolean) =>
+    api<{ lesson_id: string; course_id: string; completed: boolean; completed_lessons: string[] }>(
+      "/api/sprout/course-progress",
+      { method: "POST", body: JSON.stringify({ lesson_id, course_id, completed }) },
+    ),
 };
 
 export interface FridgeLibraryItem {

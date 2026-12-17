@@ -242,6 +242,19 @@ export default function SproutApp() {
     await loadAll();
   }
 
+  async function handleToggleLessonDone(lessonId: string, courseId: string, completed: boolean) {
+    const res = await sproutApi.setCourseProgress(lessonId, courseId, completed);
+    setState((prev) =>
+      prev
+        ? {
+            ...prev,
+            completed_lessons: res.completed_lessons,
+            stats: { ...prev.stats, completed_lessons: res.completed_lessons.length },
+          }
+        : prev,
+    );
+  }
+
   return (
     <div className="sp-page">
       <div className="sp-shell">
@@ -439,6 +452,8 @@ export default function SproutApp() {
                   <RoadmapView
                     fridgeCourses={fridgeCourses}
                     userId={userId}
+                    completedLessons={state.completed_lessons}
+                    onToggleLessonDone={handleToggleLessonDone}
                     localPluginUrl={state.prefs.local_plugin_url}
                     pluginStatus={pluginStatus}
                     pluginCourses={pluginCourses}
@@ -451,6 +466,8 @@ export default function SproutApp() {
                   <CoursesView
                     fridgeCourses={fridgeCourses}
                     userId={userId}
+                    completedLessons={state.completed_lessons}
+                    onToggleLessonDone={handleToggleLessonDone}
                     pluginCourses={pluginCourses}
                     pluginStatus={pluginStatus}
                     onOpenRoadmap={() => handleTabChange("roadmap")}
