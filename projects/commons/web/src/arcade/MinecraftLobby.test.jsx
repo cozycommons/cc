@@ -88,7 +88,7 @@ describe('MinecraftLobby', () => {
     fireEvent.click(screen.getByRole('button', { name: /Verify & Allowlist/i }));
 
     expect(await screen.findByText(/Allowlisted as/i)).toBeTruthy();
-    expect(screen.getByText('Notch')).toBeTruthy();
+    expect(screen.getAllByText('Notch').length).toBeGreaterThanOrEqual(2);
 
     fireEvent.click(screen.getByRole('button', { name: /Wake Server/i }));
     await waitFor(() => {
