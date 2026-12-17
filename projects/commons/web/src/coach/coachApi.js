@@ -40,6 +40,22 @@ async function publicCoachFetch(path, options = {}) {
   return response.json();
 }
 
+export function getTapeEnrollment(token, id) {
+  return coachFetch(token, `/coach/devices/enrollments/${encodeURIComponent(id)}`);
+}
+
+export function decideTapeEnrollment(token, id, action) {
+  return coachFetch(token, `/coach/devices/enrollments/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+}
+
+export function getTapeDevices(token) {
+  return coachFetch(token, '/coach/devices');
+}
+
+export function revokeTapeDevice(token, id) {
+  return coachFetch(token, `/coach/devices/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
+}
+
 export function getCoachBootstrap(token, gameId = 'valorant') {
   return coachFetch(token, `/coach/bootstrap?game_id=${encodeURIComponent(gameId)}`);
 }

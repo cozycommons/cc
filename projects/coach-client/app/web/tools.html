@@ -168,6 +168,12 @@
       <div id="lineups"></div>
     </section>
     <section>
+      <h2>Tape uploads</h2>
+      <p class="muted">New Competitive, Premier and Deathmatch replays appear in your public Tape library.</p>
+      <div class="actions"><button id="tapeConnect" class="primary">Connect to Tape</button></div>
+      <p id="tapeStatus" class="muted" role="status"></p>
+    </section>
+    <section>
       <h2>Replays</h2>
       <div class="muted" style="font-size:12px;margin-bottom:6px">Download a match in the Valorant client (Career → match → Download replay). Importing one unlocks flash, aim-height, moving-shot, spray and rotation coaching for that match.</div>
       <div class="actions" style="margin-bottom:6px"><button id="importReplays" class="primary">Import new replays</button></div>
@@ -949,6 +955,36 @@ function evButton(e, label) {
   };
   return b;
 }
+
+let tapePoll = null;
+function showTape(tape) {
+  clearTimeout(tapePoll);
+  const connecting = tape.user_code != null;
+  const button = $("#tapeConnect");
+  button.disabled = false;
+  button.textContent = connecting ? "Cancel" : tape.connected ? "Disconnect" : "Connect to Tape";
+  const state = connecting
+    ? (tape.user_code ? `Check this code in your browser: ${tape.user_code}` : "Opening Tape…")
+    : tape.connected ? "Connected" : "Disconnected";
+  $("#tapeStatus").textContent = [state, `${tape.uploaded} uploaded`, tape.pending.length && `Pending: ${tape.pending.join(", ")}`, tape.last_error].filter(Boolean).join(" · ");
+  button.onclick = async () => {
+    button.disabled = true;
+    clearTimeout(tapePoll);
+    try {
+      const action = connecting || tape.connected ? "disconnect" : "connect";
+      showTape(await api("/api/tape/" + action, { method: "POST", body: "{}" }));
+    } catch (err) {
+      $("#tapeStatus").textContent = err.message;
+      button.disabled = false;
+    }
+  };
+  if (connecting || tape.connected) tapePoll = setTimeout(refreshTape, connecting ? 1000 : 15000);
+}
+async function refreshTape() {
+  try { showTape(await api("/api/tape/status")); }
+  catch { tapePoll = setTimeout(refreshTape, 15000); }
+}
+refreshTape();
 
 let replayPoll = null;
 async function loadReplays() {

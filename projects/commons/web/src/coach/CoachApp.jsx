@@ -57,6 +57,7 @@ import {
   saveLocalNodeUrl,
 } from './engine/coachBridge.js';
 import CoachCueOverlay from './CoachCueOverlay.jsx';
+import { ConnectedPCs, TapeConnect } from './TapeDevices.jsx';
 import TapeMark from './TapeMark.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
 import { registerPageAgent } from '@/components/ui/agent';
@@ -1703,7 +1704,12 @@ function CoachWorkspace({ token, userId }) {
           <div role="status">{!insights ? 'Loading games…' : 'Analyze a match to see your week.'}</div>
         )}
         {tab === 'lab' && bootLoading && <p role="status">Loading maps and matches…</p>}
-        {tab === 'lab' && !bootLoading && <TapeLab matches={matches} maps={maps} navigate={setTab} sandbox={openMapFlashLab} />}
+        {tab === 'lab' && !bootLoading && (
+          <>
+            <TapeLab matches={matches} maps={maps} navigate={setTab} sandbox={openMapFlashLab} />
+            <ConnectedPCs token={token} />
+          </>
+        )}
         {showLibrary && habitView && (
           <div className="loop-actions loop-library">
             <Button variant="outline" onClick={() => setTab('queue')}>Before Queue</Button>
@@ -2976,6 +2982,17 @@ function AuthenticatedCoachApp() {
 
   return (
     <Routes>
+      <Route
+        path="connect"
+        element={
+          <div className="commons-theme coach-shell">
+            <SiteHeader product="Tape" to="/tape" icon={<TapeMark />} />
+            <main className="coach-container">
+              <TapeConnect key={JSON.stringify([activeUserId, location.search])} token={session?.access_token} signInHref={signInHref} />
+            </main>
+          </div>
+        }
+      />
       <Route
         path="cue"
         element={

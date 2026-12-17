@@ -17,7 +17,7 @@ SPEC.loader.exec_module(start)
 NON_EGRESS = {
     'cozycommons.dev': {'arcade/agent_tools.py', 'bikes/routes.py', 'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
                        'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py', 'spotify/routes.py',
-                       'trips/agent_tools.py', 'floor_planner/agent_tools.py', 'cc_mcp/commons_tools.py', 'fridge/routes.py'},
+                       'trips/agent_tools.py', 'floor_planner/agent_tools.py', 'cc_mcp/commons_tools.py', 'fridge/routes.py', 'fridge/agent_tools.py', 'coach/devices.py'},
     'github.com': {'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
                    'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py'},
     'partiful.com': {'partiful/partiful_client.py'},
@@ -59,7 +59,7 @@ def test_api_literal_hosts_are_inventoried():
         if rel.parts[0] == 'app_runtime':
             continue  # Hosted Apps manager runs separately from main:app.
         for host in literal_hosts(path.read_text()):
-            if host not in allowed and str(rel) not in NON_EGRESS.get(host, set()):
+            if host not in allowed and rel.as_posix() not in NON_EGRESS.get(host, set()):
                 unknown.append(f'{rel}: {host}')
     assert not unknown, 'Uninventoried API hosts (review hosts.txt and docs/api-egress.md): ' + ', '.join(unknown)
 
