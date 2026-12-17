@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ExternalLink,
+  FileText,
   Film,
   Headphones,
   HelpCircle,
@@ -13,6 +15,7 @@ import {
   Play,
   Snowflake,
   Trophy,
+  X,
 } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
 
@@ -26,6 +29,15 @@ export interface CatalogVideo {
   thumbPath: string;
 }
 
+export interface CatalogPdf {
+  id: string;
+  title: string;
+  kind?: string;
+  pages?: number;
+  bytes: number;
+  fridgePath: string;
+}
+
 export interface CatalogLesson {
   id: string;
   title: string;
@@ -36,6 +48,7 @@ export interface CatalogLesson {
   sourceModule?: string;
   available?: boolean;
   videos: CatalogVideo[];
+  pdfs?: CatalogPdf[];
 }
 
 export interface CatalogCourse {
@@ -43,6 +56,7 @@ export interface CatalogCourse {
   rank: number;
   title: string;
   fridgeLabel: string;
+  pdfLabel?: string;
   lessons: CatalogLesson[];
 }
 
@@ -284,12 +298,16 @@ function saveDoneSet(userId: string | null, set: Set<string>): void {
 interface FridgeCourseStudioProps {
   fridgeItems: FridgeLibraryItem[];
   userId: string | null;
+  completedLessons?: string[];
+  onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   initialMode?: "courses" | "roadmap";
 }
 
 export function FridgeCourseStudio({
   fridgeItems,
   userId,
+  completedLessons,
+  onToggleLessonDone,
   initialMode = "courses",
 }: FridgeCourseStudioProps) {
   const catalogLib = useMemo(
@@ -305,7 +323,9 @@ export function FridgeCourseStudio({
   const [catalogBaseUrl, setCatalogBaseUrl] = useState<string>("");
   const [catalogStatus, setCatalogStatus] = useState<"idle" | "loading" | "thawing" | "ready" | "error">("idle");
   const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [doneIds, setDoneIds] = useState<Set<string>>(() => loadDoneSet(userId));
+  const [doneIds, setDoneIds] = useState<Set<string>>(() =>
+    completedLessons !== undefined ? new Set(completedLessons) : loadDoneSet(userId),
+  );
 
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [selectedStopIndex, setSelectedStopIndex] = useState<number | null>(null);
@@ -316,13 +336,21 @@ export function FridgeCourseStudio({
   const [playerMember, setPlayerMember] = useState<FridgeMember | undefined>(undefined);
   const [playerAttempt, setPlayerAttempt] = useState(0);
 
+  const [activePdf, setActivePdf] = useState<CatalogPdf | null>(null);
+  const [pdfPhase, setPdfPhase] = useState<"idle" | "opening" | "thawing" | "ready" | "failed">("idle");
+  const [pdfSrc, setPdfSrc] = useState<string>("");
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfMember, setPdfMember] = useState<FridgeMember | undefined>(undefined);
+  const [pdfAttempt, setPdfAttempt] = useState(0);
+
   const ticketsRef = useRef<Map<string, FridgeTicket>>(new Map());
   const warmedThumbsRef = useRef<Set<string>>(new Set());
   const pollsRef = useRef(0);
+  const pdfPollsRef = useRef(0);
 
   useEffect(() => {
-    setDoneIds(loadDoneSet(userId));
-  }, [userId]);
+    setDoneIds(completedLessons !== undefined ? new Set(completedLessons) : loadDoneSet(userId));
+  }, [userId, completedLessons]);
 
   const getTicket = useCallback(async (libraryId: string): Promise<string> => {
     const held = ticketsRef.current.get(libraryId);
@@ -432,16 +460,21 @@ export function FridgeCourseStudio({
   }, [catalogLib, catalogStatus, activeStop, catalog]);
 
   const toggleDone = useCallback(
-    (lessonId: string) => {
-      setDoneIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(lessonId)) next.delete(lessonId);
-        else next.add(lessonId);
-        saveDoneSet(userId, next);
-        return next;
-      });
+    (lessonId: string, courseId?: string) => {
+      const nextCompleted = !doneIds.has(lessonId);
+      const next = new Set(doneIds);
+      if (nextCompleted) next.add(lessonId);
+      else next.delete(lessonId);
+      saveDoneSet(userId, next);
+      setDoneIds(next);
+      const targetCourseId = courseId ?? selectedCourseId ?? "sprout";
+      if (onToggleLessonDone) {
+        void Promise.resolve(onToggleLessonDone(lessonId, targetCourseId, nextCompleted)).catch(() => {
+          // Local storage retains the toggle if the DO sync fails transiently.
+        });
+      }
     },
-    [userId],
+    [doneIds, userId, selectedCourseId, onToggleLessonDone],
   );
 
   const fetchMemberState = useCallback(async (libraryId: string, targetPath: string): Promise<FridgeMember | undefined> => {
@@ -468,6 +501,24 @@ export function FridgeCourseStudio({
     },
     [],
   );
+
+  const openLessonPdf = useCallback((pdf: CatalogPdf) => {
+    pdfPollsRef.current = 0;
+    setPdfAttempt(0);
+    setPdfError(null);
+    setPdfSrc("");
+    setPdfMember(undefined);
+    setActivePdf(pdf);
+    setPdfPhase("opening");
+  }, []);
+
+  const closeLessonPdf = useCallback(() => {
+    setActivePdf(null);
+    setPdfPhase("idle");
+    setPdfSrc("");
+    setPdfError(null);
+    setPdfMember(undefined);
+  }, []);
 
   useEffect(() => {
     if (playerPhase !== "opening" || !activeModel || !activeLesson) return;
@@ -547,6 +598,77 @@ export function FridgeCourseStudio({
     return () => clearTimeout(timer);
   }, [playerPhase, playerAttempt, activeModel, activeLesson, libsByLabel, fetchMemberState]);
 
+  useEffect(() => {
+    if (pdfPhase !== "opening" || !activeModel || !activePdf) return;
+    const pdfLabel = activeModel.course.pdfLabel || "sprout-pdfs";
+    const pdfLib = libsByLabel.get(pdfLabel);
+    if (!pdfLib) {
+      setPdfPhase("failed");
+      setPdfError(`PDF pack "${pdfLabel}" is not published in Fridge yet.`);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const [baseUrl, member] = await Promise.all([
+          getTicket(pdfLib.library_id),
+          fetchMemberState(pdfLib.library_id, activePdf.fridgePath),
+        ]);
+        if (cancelled) return;
+        const url = safeMemberUrl(baseUrl, activePdf.fridgePath);
+        if (!url) throw new Error("Invalid PDF path");
+        setPdfSrc(url);
+        setPdfMember(member);
+        if (!member || member.state === "cold") {
+          await fridgeApi.warm(pdfLib.library_id, [activePdf.fridgePath]);
+          if (cancelled) return;
+          const refreshed = await fetchMemberState(pdfLib.library_id, activePdf.fridgePath);
+          if (!cancelled) setPdfMember(refreshed);
+          if (!cancelled) setPdfPhase(refreshed && READY_STATES.has(refreshed.state) ? "ready" : "thawing");
+        } else {
+          setPdfPhase(READY_STATES.has(member.state) ? "ready" : "thawing");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setPdfPhase("failed");
+          setPdfError(err instanceof Error ? err.message : "Could not open lesson PDF");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfPhase, activeModel, activePdf, libsByLabel, getTicket, fetchMemberState]);
+
+  useEffect(() => {
+    if (pdfPhase !== "thawing" || !activeModel || !activePdf) return;
+    const pdfLabel = activeModel.course.pdfLabel || "sprout-pdfs";
+    const pdfLib = libsByLabel.get(pdfLabel);
+    if (!pdfLib) return;
+
+    const timer = setTimeout(async () => {
+      pdfPollsRef.current += 1;
+      if (pdfPollsRef.current > MAX_POLLS) {
+        setPdfPhase("failed");
+        setPdfError("PDF thaw timed out. Make sure one of your machines running fridge serve is online.");
+        return;
+      }
+      try {
+        const refreshed = await fetchMemberState(pdfLib.library_id, activePdf.fridgePath);
+        setPdfMember(refreshed);
+        if (refreshed && READY_STATES.has(refreshed.state)) {
+          setPdfPhase("ready");
+          return;
+        }
+      } catch {
+        // Retry on next poll tick.
+      }
+      setPdfAttempt((n) => n + 1);
+    }, POLL_MS);
+    return () => clearTimeout(timer);
+  }, [pdfPhase, pdfAttempt, activeModel, activePdf, libsByLabel, fetchMemberState]);
+
   if (!catalogLib) return null;
 
   if (catalogStatus === "loading" || catalogStatus === "thawing") {
@@ -601,6 +723,7 @@ export function FridgeCourseStudio({
               setActiveLessonId(null);
               setPlayerPhase("idle");
               setPlayerSrc("");
+              closeLessonPdf();
             }}
           >
             <ArrowLeft size={15} aria-hidden="true" />
@@ -635,13 +758,29 @@ export function FridgeCourseStudio({
                   </span>
                   <Button
                     className="sp-btn--sm"
-                    onClick={() => toggleDone(activeLesson.id)}
+                    onClick={() => toggleDone(activeLesson.id, activeModel.course.id)}
                   >
                     <Check size={14} aria-hidden="true" />
                     {doneIds.has(activeLesson.id) ? "Completed" : "Mark done"}
                   </Button>
                 </div>
               </div>
+
+              {activeLesson.pdfs && activeLesson.pdfs.length > 0 && (
+                <div className="sp-row">
+                  {activeLesson.pdfs.map((pdf) => (
+                    <Button
+                      key={pdf.id}
+                      className="sp-btn--sm"
+                      onClick={() => openLessonPdf(pdf)}
+                    >
+                      <FileText size={14} aria-hidden="true" />
+                      {pdf.title}
+                      {pdf.pages ? ` (${pdf.pages}p)` : ""}
+                    </Button>
+                  ))}
+                </div>
+              )}
 
               {playerPhase === "opening" && (
                 <p role="status" className="sp-muted" style={{ margin: 0 }}>
@@ -685,7 +824,7 @@ export function FridgeCourseStudio({
                     className="sp-btn--sm"
                     disabled={activeLessonIdx >= activeStop.lessons.length - 1}
                     onClick={() => {
-                      if (!doneIds.has(activeLesson.id)) toggleDone(activeLesson.id);
+                      if (!doneIds.has(activeLesson.id)) toggleDone(activeLesson.id, activeModel.course.id);
                       openLessonVideo(activeStop.lessons[activeLessonIdx + 1]);
                     }}
                   >
@@ -693,6 +832,62 @@ export function FridgeCourseStudio({
                     <ArrowRight size={14} aria-hidden="true" />
                   </Button>
                 </div>
+              )}
+            </div>
+          )}
+
+          {activePdf && (
+            <div className="sp-phrase-row sp-stack" data-testid="sprout-studio-pdf-panel" aria-label="Lesson PDF guide">
+              <div className="sp-row sp-row--between">
+                <div className="sp-row">
+                  <FileText size={16} aria-hidden="true" />
+                  <strong>{activePdf.title}</strong>
+                  {activePdf.pages ? <span className="sp-pill">{activePdf.pages} pages</span> : null}
+                  <span className={pdfMember?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
+                    {stateLabel(pdfMember)}
+                  </span>
+                </div>
+                <div className="sp-row">
+                  {pdfPhase === "ready" && pdfSrc && (
+                    <a
+                      className="sp-btn sp-btn--sm"
+                      href={pdfSrc}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ExternalLink size={14} aria-hidden="true" />
+                      Open PDF
+                    </a>
+                  )}
+                  <Button className="sp-btn--ghost sp-btn--sm" onClick={closeLessonPdf}>
+                    <X size={14} aria-hidden="true" />
+                    Close
+                  </Button>
+                </div>
+              </div>
+              {pdfPhase === "opening" && (
+                <p role="status" className="sp-muted" style={{ margin: 0 }}>
+                  Opening lesson PDF from Cozy Fridge…
+                </p>
+              )}
+              {pdfPhase === "thawing" && (
+                <p role="status" className="sp-muted" style={{ margin: 0 }}>
+                  Thawing PDF from Google Drive into the VPS hot cache: {stateLabel(pdfMember)}. Checking every few seconds…
+                </p>
+              )}
+              {pdfPhase === "failed" && pdfError && (
+                <div className="sp-alert" role="alert">
+                  {pdfError}
+                </div>
+              )}
+              {pdfPhase === "ready" && pdfSrc && (
+                <iframe
+                  key={`${activePdf.id}#${pdfAttempt}`}
+                  className="sp-fridge-pdf"
+                  src={pdfSrc}
+                  title={activePdf.title}
+                  data-testid="sprout-studio-pdf"
+                />
               )}
             </div>
           )}
@@ -720,7 +915,7 @@ export function FridgeCourseStudio({
                       type="button"
                       className="desk-part-dot"
                       aria-label={isDone ? `Mark ${lesson.title} incomplete` : `Mark ${lesson.title} done`}
-                      onClick={() => toggleDone(lesson.id)}
+                      onClick={() => toggleDone(lesson.id, activeModel.course.id)}
                     >
                       {isDone ? (
                         <Check size={16} aria-hidden="true" />
@@ -764,6 +959,17 @@ export function FridgeCourseStudio({
                     </div>
 
                     <div className="sp-row">
+                      {lesson.pdfs && lesson.pdfs.map((pdf) => (
+                        <Button
+                          key={pdf.id}
+                          className={activePdf?.id === pdf.id ? "sp-btn--primary sp-btn--sm" : "sp-btn--sm"}
+                          aria-label={`Open PDF ${pdf.title}`}
+                          onClick={() => openLessonPdf(pdf)}
+                        >
+                          <FileText size={14} aria-hidden="true" />
+                          {pdf.pages ? `${pdf.pages}p PDF` : "PDF"}
+                        </Button>
+                      ))}
                       {hasVideo ? (
                         <Button
                           className={isCurrent ? "sp-btn--primary sp-btn--sm" : "sp-btn--sm"}
@@ -776,7 +982,7 @@ export function FridgeCourseStudio({
                       ) : (
                         <Button
                           className="sp-btn--sm"
-                          onClick={() => toggleDone(lesson.id)}
+                          onClick={() => toggleDone(lesson.id, activeModel.course.id)}
                         >
                           {isDone ? "Done" : "Mark done"}
                         </Button>
@@ -796,6 +1002,7 @@ export function FridgeCourseStudio({
                 setActiveLessonId(null);
                 setPlayerPhase("idle");
                 setPlayerSrc("");
+                closeLessonPdf();
               }}
             >
               <ArrowLeft size={15} aria-hidden="true" />
@@ -809,6 +1016,7 @@ export function FridgeCourseStudio({
                 setActiveLessonId(null);
                 setPlayerPhase("idle");
                 setPlayerSrc("");
+                closeLessonPdf();
               }}
             >
               Next stop

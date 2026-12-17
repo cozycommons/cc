@@ -6,6 +6,7 @@ from cc_mcp.cozy_apps import CATALOG, app_provider
 from coach.agent_tools import provider as coach
 from espn.agent_tools import provider as espn
 from floor_planner.agent_tools import provider as floor_planner
+from fridge.agent_tools import provider as fridge
 from ig_logger.sinks.beli.agent_tools import provider as beli
 from partiful.agent_tools import provider as partiful
 from resy.agent_tools import provider as resy
@@ -16,4 +17,4 @@ from vital_mcp.agent_tools import provider as vital
 from workout_mcp.agent_tools import provider as workout
 
 APP_PROVIDERS = tuple(app_provider(app, actions) for app, actions in CATALOG.items())
-PROVIDERS = (commons, chat, trips, floor_planner, arcade, coach, beli, resy, partiful, espn, spotify, workout, vital, sprout, *APP_PROVIDERS)
+PROVIDERS = (commons, chat, trips, floor_planner, arcade, coach, fridge, beli, resy, partiful, espn, spotify, workout, vital, sprout, *APP_PROVIDERS)
