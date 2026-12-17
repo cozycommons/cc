@@ -40,6 +40,42 @@ describe('CoachApp', () => {
     mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
   });
 
+  it.each(['Approve', 'Deny'])('lets the owner choose %s for the PC shown in Tape Client', async action => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'session', user: { id: 'owner' } } } });
+    const requests = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true, json: async () => ({ name: 'Desk', platform: 'windows', user_code: 'ABCD-1234', state: 'pending' }),
+    }).mockResolvedValueOnce({ ok: true, json: async () => ({ state: action === 'Approve' ? 'approved' : 'denied' }) });
+    render(
+      <MemoryRouter initialEntries={['/tape/connect?enrollment=test-id']}>
+        <Routes><Route path="/tape/*" element={<CoachApp />} /></Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Desk')).toBeVisible();
+    expect(screen.getByText(/Windows/)).toBeVisible();
+    expect(screen.getByText('ABCD-1234')).toBeVisible();
+    const controls = JSON.stringify(await getPageAgent().snapshot());
+    expect(controls).toContain('Approve');
+    expect(controls).not.toContain('ABCD-1234');
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    expect(await screen.findByText(action === 'Approve' ? /Approved\./ : /Connection denied/)).toBeVisible();
+    expect(requests).toHaveBeenLastCalledWith(expect.stringContaining('/coach/devices/enrollments/test-id/' + action.toLowerCase()),
+      expect.objectContaining({ method: 'POST', headers: { Authorization: 'Bearer session' } }));
+  });
+
+  it('confirms revocation from Lab and removes the PC', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'session', user: { id: 'owner' } } } });
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => ({
+      ok: true, json: async () => String(url).endsWith('/devices')
+        ? { devices: [{ id: 'pc', name: 'Desk', platform: 'windows' }] }
+        : { maps: [], matches: [], profile: {} },
+    }));
+    render(<MemoryRouter initialEntries={['/tape?tab=lab']}><CoachApp /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke Desk' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }));
+    expect(await screen.findByText(/No connected PCs/)).toBeVisible();
+    expect(requests).toHaveBeenCalledWith(expect.stringContaining('/coach/devices/pc/revoke'), expect.objectContaining({ method: 'POST' }));
+  });
+
   it('shows public recordings to Commons guests without sending their anonymous token to owner routes', async () => {
     mockGetSession.mockResolvedValue({ data: { session: { access_token: 'guest', user: { id: 'guest', is_anonymous: true } } } });
     const requests = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
