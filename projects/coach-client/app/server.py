@@ -50,6 +50,8 @@ import swing
 import trends
 from coach import attackers_by_round, coach
 from map_cover import cover
+from tape_device import NoRedirect, TapeDevice
+from tape_uploads import TapeUploads, match_file
 from tape_local import safe_child, source_asset, viewer_file
 from replay_coach import replay_findings
 
@@ -124,11 +126,6 @@ def api_key() -> str:
     if not key:
         raise ApiError(400, f"No HenrikDev key. Set HENRIK_API_KEY or write it to {key_file}.")
     return key
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
-        return None
 
 
 def api_segment(value: str) -> str:
@@ -547,7 +544,7 @@ def all_events(map_name: str) -> list[Json]:
 
 def fetch_match(match_id: str) -> Json:
     """The HenrikDev match for a replay, cached with the synced matches (so it joins the heatmap too)."""
-    path = local_path(DATA / "matches", f"{match_id}.json")
+    path = match_file(DATA, match_id)
     if path.exists():
         return read_json(path, {})
     accounts = load_accounts()
@@ -557,8 +554,9 @@ def fetch_match(match_id: str) -> Json:
             match = henrik(f"/valorant/v4/match/{api_segment(region)}/{api_segment(match_id)}")["data"]
         except ApiError:
             continue
+        folder = "deathmatch" if practice.queue_id(match) == "deathmatch" else "matches"
         with MATCH_WRITE_LOCK:
-            write_json(path, match)
+            write_json(local_path(DATA / folder, f"{match_id}.json"), match)
         return match
     raise ApiError(404, f"HenrikDev has no match {match_id}")
 
@@ -668,6 +666,7 @@ class ReplayJobs:
         self.unsupported: dict[str, tuple[str, float]] = {}
         self.parser_attempts: dict[str, float] = {}
         self.aim_pending = threading.Event()
+        self.waiting_for_match: dict[str, tuple[float, int]] = {}
 
     def restore_recovery(self) -> None:
         saved = read_json(DATA / "replay-recovery.json", {})
@@ -727,7 +726,14 @@ class ReplayJobs:
                     self.defer_import(vrf)
                     continue
                 self.import_one(vrf)
-            except Exception as err:  # noqa: BLE001 - one bad replay must not stop the queue; the error is shown in the UI
+            except ApiError as err:
+                if err.status == 404:
+                    _, delay = self.waiting_for_match.get(vrf.stem, (0, 30))
+                    due = time.monotonic() + delay if delay <= 240 else math.inf
+                    self.waiting_for_match[vrf.stem] = (due, delay * 2)
+                self.errors[vrf.stem] = str(err)[:300]
+            except Exception as err:
+                self.waiting_for_match.pop(vrf.stem, None)
                 self.errors[vrf.stem] = str(err)[:300]
             finally:
                 with self.lock:
@@ -779,6 +785,7 @@ class ReplayJobs:
                 raise
         if self.unsupported.pop(vrf.stem, None) is not None:
             self.save_recovery()
+        self.waiting_for_match.pop(vrf.stem, None)
         self.errors.pop(vrf.stem, None)
         if WINDOWS:
             self.aim_pending.set()
@@ -788,6 +795,8 @@ class ReplayJobs:
 
 
 JOBS = ReplayJobs()
+TAPE = TapeDevice(DATA)
+UPLOADS = TapeUploads(DATA, TAPE)
 AIM = aim.Refresher(DATA, ROOT / "geometry" / "crosshair.py")
 
 
@@ -1146,6 +1155,10 @@ class ReplayWatcher:
             if failed is not None:
                 if time.time() - failed[1] >= PARSER_RETRY_SECONDS:
                     self.jobs.submit([path])
+            elif waiting := self.jobs.waiting_for_match.get(path.stem):
+                retry = TAPE.path.is_file() and time.monotonic() >= waiting[0]
+                if retry or match_file(DATA, path.stem).is_file():
+                    self.jobs.submit([path])
             elif self.submitted.get(path) != stamp:
                 self.jobs.submit([path], sync=True)
                 self.submitted[path] = stamp
@@ -1186,6 +1199,7 @@ def replays_status() -> Json:
     ]
     return {
         "files": files,
+        "tape": UPLOADS.status(),
         "status": JOBS.status,
         "parser_ready": (VRF_CLI / "CliReader.dll").exists(),
         "imported": len(imported),
@@ -2781,6 +2795,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(path, ctype, encoding, revalidate=True)
             if method == "GET" and url.path == "/api/replays":
                 return self.send_json(200, replays_status())
+            if method == "GET" and url.path == "/api/tape/status":
+                return self.send_json(200, UPLOADS.status())
+            if method == "POST" and url.path in ("/api/tape/connect", "/api/tape/disconnect"):
+                host = self.headers.get("Host", "")
+                if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"} or (
+                    self.headers.get("Origin") != f"http://{host}" or self.headers.get_content_type() != "application/json"
+                ):
+                    raise ApiError(403, "Open Tools on this PC.")
+                if url.path == "/api/tape/connect":
+                    TAPE.connect()
+                else:
+                    TAPE.disconnect()
+                return self.send_json(200, UPLOADS.status())
             if method == "POST" and url.path == "/api/replays/import":
                 return self.send_json(202, import_replays(self.body().get("match_ids")))
             if method == "POST" and url.path == "/api/sync":
@@ -2922,6 +2949,7 @@ def main() -> None:
             threading.Thread(target=ReplayWatcher(JOBS).run, daemon=True).start()
         else:
             AIM.kick()
+        threading.Thread(target=UPLOADS.run, args=(replay_files, JOBS.submit, games_running), daemon=True).start()
         http.serve_forever()
 
 
