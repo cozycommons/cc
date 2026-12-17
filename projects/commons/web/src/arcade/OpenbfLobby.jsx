@@ -207,6 +207,19 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
     navigateTo(`${next.launch_url}${hash}`);
   });
 
+  const joinInBrowser = () => run(async () => {
+    if (!room?.relay?.url || !room?.relay?.ticket) return;
+    const next = await request('sessions', 'POST', { game: 'openbf' });
+    if (!next?.launch_url) return;
+    const sep = next.launch_url.includes('?') ? '&' : '?';
+    const hashParams = new URLSearchParams();
+    if (next.profile_token) hashParams.set('profile', next.profile_token);
+    hashParams.set('relay', room.relay.url);
+    hashParams.set('relay_ticket', room.relay.ticket);
+    hashParams.set('role', room.is_host ? 'host' : 'guest');
+    navigateTo(`${next.launch_url}${sep}room=${encodeURIComponent(room.code)}#${hashParams.toString()}`);
+  });
+
   async function copyText(text, done) {
     try {
       await navigator.clipboard.writeText(text);
@@ -328,6 +341,11 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
                 {!room.is_host && room.status === 'waiting' && (
                   <button type="button" className="halo-btn halo-btn-primary" onClick={toggleReady} disabled={busy}>
                     {me?.ready ? 'Unready' : 'Ready Up'}
+                  </button>
+                )}
+                {!room.is_host && room.relay?.url && room.relay?.ticket && (
+                  <button type="button" className="halo-btn halo-btn-primary" onClick={joinInBrowser} disabled={busy}>
+                    Join in Browser →
                   </button>
                 )}
                 {room.relay && (
