@@ -294,7 +294,7 @@ def load(data: Path) -> Json:
 
 
 if __name__ == "__main__":
-    out = write(Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).resolve().parent / "data")))
+    out = write(Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).resolve().parent / "data")))
     print(out["matches"], "matches,", out["seconds"], "s; opening winner's team takes the round", out["opening_round_won"])
     for k, v in out["rates"].items():
         trend = " ".join(f"{x['value']:.3f}" if x["value"] is not None else "-" for x in v["by_rank"].values())

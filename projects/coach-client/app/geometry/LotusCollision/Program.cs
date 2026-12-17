@@ -41,7 +41,7 @@ var build = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Jo
         var info = new FileInfo(path);
         return $"{info.Name}:{info.Length}:{info.LastWriteTimeUtc.Ticks}";
     })))));
-var dataRoot = Environment.GetEnvironmentVariable("TAPE_STUDIO_DATA") ?? throw new InvalidOperationException("Set TAPE_STUDIO_DATA locally.");
+var dataRoot = Environment.GetEnvironmentVariable("TAPE_CLIENT_DATA") ?? throw new InvalidOperationException("Set TAPE_CLIENT_DATA locally.");
 var output = Path.Combine(dataRoot, "geometry");
 Directory.CreateDirectory(output);
 using var provider = new DefaultFileProvider(args[0], SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_Valorant), StringComparer.OrdinalIgnoreCase);

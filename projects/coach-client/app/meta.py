@@ -965,6 +965,6 @@ def compare(matches: list[Json], my_puuids: set[str], baseline: Json, map_name: 
 
 
 if __name__ == "__main__":
-    root = Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).resolve().parent / "data")) / "meta"
+    root = Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).resolve().parent / "data")) / "meta"
     b = write_baseline(root)
     print(f"{b['matches']} matches by lobby rank: {b['matches_by_rank']}")

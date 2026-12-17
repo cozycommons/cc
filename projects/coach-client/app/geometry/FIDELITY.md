@@ -1,6 +1,6 @@
 # Check a recorded floor
 
-Run from `projects/coach-client/studio` against an imported replay and its private map directory.
+Run from `projects/coach-client/app` against an imported replay and its private map directory.
 
 ```sh
 uv run --no-project --python 3.12 --with "numpy>=1.24,<2" --with "embreex>=2.17,<3" python -m geometry.fidelity "<recording>.json.gz" --geometry "<data>/geometry"

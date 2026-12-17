@@ -164,7 +164,7 @@ class Refresher:
             self.status = "running"
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
             try:
-                done = subprocess.run(cmd, cwd=self.script.parent, env={**os.environ, "TAPE_STUDIO_DATA": str(self.data)},
+                done = subprocess.run(cmd, cwd=self.script.parent, env={**os.environ, "TAPE_CLIENT_DATA": str(self.data)},
                                       capture_output=True, text=True, timeout=1800, creationflags=flags)
                 self.status = "idle" if done.returncode == 0 else f"failed: {done.stderr.strip()[-300:]}"
             except (OSError, subprocess.TimeoutExpired) as err:

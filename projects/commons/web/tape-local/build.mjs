@@ -12,7 +12,7 @@ await build({
     alias: [{ find: /^\.\/(?:engine\/)?coachBridge\.js$/, replacement: path('bridge.js') }],
   },
   build: {
-    outDir: path('../../../coach-client/studio/web/viewer'),
+    outDir: path('../../../coach-client/app/web/viewer'),
     emptyOutDir: true,
   },
 });

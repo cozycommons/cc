@@ -38,7 +38,7 @@ class Score(TypedDict):
 
 
 def default_root() -> Path:
-    return Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).resolve().parents[1] / "data")) / "highrise-ref"
+    return Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).resolve().parents[1] / "data")) / "highrise-ref"
 
 
 def camera_arg(pose: Pose) -> str:

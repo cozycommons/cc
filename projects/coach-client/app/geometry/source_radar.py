@@ -64,5 +64,5 @@ if __name__ == "__main__":
     parser.add_argument("map")
     parser.add_argument("--game-dir", type=Path, default=GAME_DIR)
     args = parser.parse_args()
-    data = Path(os.environ.get("TAPE_STUDIO_DATA") or Path(__file__).resolve().parents[1] / "data")
+    data = Path(os.environ.get("TAPE_CLIENT_DATA") or Path(__file__).resolve().parents[1] / "data")
     print(export_radar(args.map, args.game_dir, data / "geometry/csgo/radar"))

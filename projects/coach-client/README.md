@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `client.py` | Convert a VALORANT recording, inspect the result or upload one file | Local reads and an optional, single-use upload URL |
 | `tape_local.py` | Play CS:GO and CS2 rounds in Tape or an embedded player | Read-only HTTP on loopback port 8765 by default |
-| [Studio](studio/README.md) | Review matches, compare throws, build a playbook, name places or refresh analysis | Local read/write application on loopback port 8777 by default |
+| [Tape Client](app/README.md) | Review matches, compare throws, build a playbook, name places or refresh analysis | Local read/write application on loopback port 8777 by default |
 
 Run these commands from the repository root. Keep real recordings, player identities, keys, maps and exported assets in a private data directory outside the checkout.
 
@@ -50,7 +50,7 @@ Browser requests are allowed from `https://cozycommons.dev` and loopback origins
 
 Open **Tape** (`https://cozycommons.dev/tape?game=csgo` or `?game=cs2`), enter your node URL (`http://127.0.0.1:8765` or `http://<tailnet-host>:8765`), and click **Connect Node**.
 
-Set `TAPE_STUDIO_DATA` or pass `--data-dir` to point to your existing data. The expected layout is `viewer-rounds/<id>.json` and `geometry/<game>/<map>.glb`. The node also serves the locally built player at `/watch3d?game=csgo&replay=<id>&embed=1`. Build it using the [Studio instructions](studio/README.md). The [round contract](studio/replay-round.md) covers coordinates and playback controls.
+Set `TAPE_CLIENT_DATA` or pass `--data-dir` to point to your existing data. The expected layout is `viewer-rounds/<id>.json` and `geometry/<game>/<map>.glb`. The node also serves the locally built player at `/watch3d?game=csgo&replay=<id>&embed=1`. Build it using the [Tape Client instructions](app/README.md). The [round contract](app/replay-round.md) covers coordinates and playback controls.
 
 ## Check the client
 

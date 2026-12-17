@@ -108,7 +108,7 @@ def measure(data: Path) -> Json:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="How far simulated KAY/O flash pops land from recorded ones")
-    parser.add_argument("--data", type=Path, default=Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).resolve().parent / "data")))
+    parser.add_argument("--data", type=Path, default=Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).resolve().parent / "data")))
     print(json.dumps(measure(parser.parse_args().data), indent=2))
 
 

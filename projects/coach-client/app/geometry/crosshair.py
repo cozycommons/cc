@@ -16,7 +16,7 @@ nobody runs it by hand. It rewrites a file only when VERSION, the mesh build or 
 
 Run: uv run --no-project --python 3.12 --with "embreex>=2.17,<3" --with "numpy>=1.24,<2" python -I geometry/crosshair.py [match_id ...]
 (embreex 2.17 is built against numpy 1.x)
-(TAPE_STUDIO_DATA points at the data folder; no ids means every replay that needs it)
+(TAPE_CLIENT_DATA points at the data folder; no ids means every replay that needs it)
 """
 from __future__ import annotations
 
@@ -161,4 +161,4 @@ def run(data: Path, ids: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    run(Path(os.environ["TAPE_STUDIO_DATA"]), sys.argv[1:])
+    run(Path(os.environ["TAPE_CLIENT_DATA"]), sys.argv[1:])

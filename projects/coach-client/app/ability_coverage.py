@@ -71,5 +71,5 @@ def audit(data: Path) -> Json:
 
 
 if __name__ == "__main__":
-    root = Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).parent / "data"))
+    root = Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).parent / "data"))
     print(json.dumps(audit(root), indent=2, sort_keys=True))

@@ -44,7 +44,7 @@ def offsets(triangles: np.ndarray, points: np.ndarray) -> list[float]:
 
 
 def main() -> None:
-    data = Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).resolve().parents[1] / "data"))
+    data = Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).resolve().parents[1] / "data"))
     for name in ("Bind", "Lotus", "Abyss", "Summit"):
         points = [p for doc in replay_ingest.load_replays(data, name)
                   for rows in doc["tracks"].values() for p in map3d.grounded(rows)]
