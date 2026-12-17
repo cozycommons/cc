@@ -30,7 +30,7 @@
       "binding": "SPROUT",
       "project_dir": "projects/sprout",
       "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
-      "visibility": "private"
+      "visibility": "public"
     }
   ]
 }

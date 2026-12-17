@@ -39,6 +39,7 @@ export default function SproutApp() {
   const [userId, setUserId] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("speak");
   const [loading, setLoading] = useState(true);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [tonePhrase, setTonePhrase] = useState<{
@@ -103,7 +104,13 @@ export default function SproutApp() {
         }
         await loadAll();
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "Could not load Sprout");
+        if (!active) return;
+        const status = err && typeof err === "object" && "status" in err ? Number(err.status) : 0;
+        if (status === 401) {
+          setNeedsSignIn(true);
+        } else {
+          setError(err instanceof Error ? err.message : "Could not load Sprout");
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -314,6 +321,21 @@ export default function SproutApp() {
             </div>
           )}
         </section>
+
+        {needsSignIn && (
+          <section className="sp-card sp-stack" aria-label="Sign in to Sprout">
+            <p className="sp-eyebrow">COZY COMMONS ACCOUNT</p>
+            <h2 style={{ margin: 0 }}>Sign in to open your Sprout workspace</h2>
+            <p className="sp-muted" style={{ margin: 0 }}>
+              Every signed-in Cozy Commons member gets a private Sprout database and access to their own Fridge courses.
+            </p>
+            <div className="sp-row">
+              <a className="sp-btn sp-btn--primary" href="/_commons/login">
+                Sign in with Cozy Commons
+              </a>
+            </div>
+          </section>
+        )}
 
         {error && (
           <div className="sp-alert" role="alert">
