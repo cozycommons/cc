@@ -307,6 +307,24 @@ describe('CoachApp', () => {
             ],
             reels: [
               {
+                tag: 'off_head_height',
+                title: 'Crosshair Off Head Height',
+                description: 'Fights where your crosshair was above or below their head when they appeared.',
+                count: 1,
+                clips: [
+                  {
+                    match_id: 'm-1',
+                    map_id: 'bind',
+                    fight_id: 'f-2',
+                    round_num: 5,
+                    t_ms: 52000,
+                    category: 'death',
+                    metrics_json: { weapon: 'Vandal', opponent_agent: 'Sova', sight_v_deg: -2.46 },
+                    reel_tags: ['off_head_height'],
+                  },
+                ],
+              },
+              {
                 tag: 'moving_shot',
                 title: 'Moving Shots',
                 description: 'Fights where you fired above accurate stop-to-shoot speed.',
@@ -375,6 +393,7 @@ describe('CoachApp', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Reels/i }));
     expect(await screen.findByText(/Moving Shots \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Vandal · crosshair 2.5° low')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
     expect(await screen.findByText('18 / 12')).toBeInTheDocument();

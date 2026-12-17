@@ -307,6 +307,7 @@ class CoachReplayStore:
         if collision is not None:
             duels = mechanics.run_isolated(doc, collision, focus)
             if duels is not None:
+                mechanics.tag_off_head_height(result["fights"], duels.pop("sightings"))
                 summary["mechanics"] = duels
         return store.save_match_analysis(
             uid,

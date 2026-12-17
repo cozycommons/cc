@@ -72,6 +72,22 @@ def test_duel_mechanics_counts_first_shot_checks():
     assert set(rates) == {"head_height", "first_head"}
 
 
+def test_off_head_height_fights_join_their_reel():
+    out = mechanics.duel_mechanics(_doc(), OpenMesh(), "me")
+    sightings = [{**s, "v": -2.5} for s in out["sightings"]] + [{"t": 9999.0, "t_sight": 9000.0, "v": 0.4}]
+    fights = [
+        {"t_ms": 3600, "reel_tags": ["kill"], "metrics_json": {}},
+        {"t_ms": 9999, "reel_tags": ["kill"], "metrics_json": {}},
+        {"t_ms": 5000, "reel_tags": ["death"], "metrics_json": {}},
+    ]
+
+    mechanics.tag_off_head_height(fights, sightings)
+
+    assert out["sightings"][0]["t"] == 3600.0
+    assert fights[0]["reel_tags"] == ["kill", "off_head_height"] and fights[0]["metrics_json"]["sight_v_deg"] == -2.5
+    assert fights[1]["reel_tags"] == ["kill"] and fights[2]["reel_tags"] == ["death"]
+
+
 def test_duel_mechanics_needs_the_focus_player_in_a_duel():
     assert mechanics.duel_mechanics(_doc(), OpenMesh(), "nobody") is None
 

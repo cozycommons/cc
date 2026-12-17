@@ -21,6 +21,10 @@ MAX_TREND_MATCHES = 50
 MAX_REEL_MATCHES = 20
 
 REEL_LABELS: dict[str, tuple[str, str]] = {
+    mechanics.OFF_HEAD_HEIGHT_TAG: (
+        "Crosshair Off Head Height",
+        "Fights where your crosshair was above or below their head when they appeared. Opens at that moment.",
+    ),
     "moving_shot": ("Moving Shots", "Fights where you fired above accurate stop-to-shoot speed."),
     "untraded_death": ("Untraded Deaths", "Deaths where no teammate traded within 4 seconds."),
     "flash_fight": ("Flash Fights", "Duels inside a recent flash window."),
@@ -139,6 +143,7 @@ def rate_focus(trends: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ),
             "action": rate.fix,
             "p": p,
+            **({"reel": rate.reel} if rate.reel else {}),
         })
     return items
 

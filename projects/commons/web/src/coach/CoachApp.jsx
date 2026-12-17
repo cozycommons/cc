@@ -115,6 +115,14 @@ function formatShortDate(iso) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+const REEL_LENS = { off_head_height: 'aim' };
+
+function sightOffset(clip) {
+  const v = Number(clip.metrics_json?.sight_v_deg);
+  if (!Number.isFinite(v) || v === 0) return '';
+  return ` · crosshair ${Math.abs(v).toFixed(1)}° ${v < 0 ? 'low' : 'high'}`;
+}
+
 function clipVerb(clip) {
   const opp = clip.metrics_json?.opponent_agent || clip.metrics_json?.opponent_name || 'Enemy';
   if (clip.category === 'fall') return 'Fell off map';
@@ -978,6 +986,7 @@ function CoachWorkspace({ token, userId }) {
     initialClip = null,
     initialMode = 'round',
     initialThrowId = null,
+    initialLens = null,
     replaySha256 = null,
   }) {
     if (isCloudMatch) {
@@ -987,7 +996,7 @@ function CoachWorkspace({ token, userId }) {
     }
     dismissedStudyRef.current = null;
     pushedStudyRef.current = true;
-    setViewerTarget({ mapMeta, matchId, isCloudMatch, initialClip, initialMode, initialThrowId });
+    setViewerTarget({ mapMeta, matchId, isCloudMatch, initialClip, initialMode, initialThrowId, initialLens });
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -1002,7 +1011,8 @@ function CoachWorkspace({ token, userId }) {
         next.delete('round');
         next.delete('t');
         next.delete('clip');
-        next.delete('lens');
+        if (initialLens) next.set('lens', initialLens);
+        else next.delete('lens');
         if (initialThrowId) next.set('throw', initialThrowId);
         else next.delete('throw');
         return next;
@@ -1028,7 +1038,7 @@ function CoachWorkspace({ token, userId }) {
     });
   }
 
-  function openReelClip(clip) {
+  function openReelClip(clip, tag = null) {
     const mapKey = (clip.map_id || '').toLowerCase();
     const mapMeta = maps.find((m) => m.map_id === mapKey);
     if (!mapMeta) {
@@ -1041,6 +1051,7 @@ function CoachWorkspace({ token, userId }) {
       matchId: clip.match_id,
       initialClip: clip,
       initialMode: 'study',
+      initialLens: REEL_LENS[tag] || null,
       replaySha256: matched?.replay_sha256 || null,
     });
   }
@@ -2387,7 +2398,7 @@ function CoachWorkspace({ token, userId }) {
                             type="button"
                             className="coach-clip-item"
                             onMouseEnter={() => mapMeta && warm3D(mapMeta, clip.match_id, matched?.replay_sha256)}
-                            onClick={() => openReelClip(clip)}
+                            onClick={() => openReelClip(clip, reel.tag)}
                           >
                             {vis?.minimap && (
                               <img
@@ -2405,7 +2416,7 @@ function CoachWorkspace({ token, userId }) {
                               </div>
                               <div className="coach-clip-meta">
                                 {clip.metrics_json?.weapon || 'Weapon'}
-                                {speed > 0 ? ` · ${speed} m/s` : ''}
+                                {reel.tag === 'off_head_height' ? sightOffset(clip) : speed > 0 ? ` · ${speed} m/s` : ''}
                               </div>
                             </div>
                             <Play size={14} />

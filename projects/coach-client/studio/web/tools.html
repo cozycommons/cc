@@ -172,6 +172,7 @@
       <div class="muted" style="font-size:12px;margin-bottom:6px">Download a match in the Valorant client (Career → match → Download replay). Importing one unlocks flash, aim-height, moving-shot, spray and rotation coaching for that match.</div>
       <div class="actions" style="margin-bottom:6px"><button id="importReplays" class="primary">Import new replays</button></div>
       <div id="replayStatus" class="muted" style="font-size:12px"></div>
+      <div id="missingReplays" class="muted" hidden></div>
       <div id="replays"></div>
     </section>
     <section>
@@ -955,6 +956,11 @@ async function loadReplays() {
   const busy = r.status !== "idle";
   $("#replayStatus").textContent = !r.parser_ready ? "Replay parser not installed on the server." : busy ? `Working: ${r.status}` : `${r.imported} imported`;
   $("#importReplays").disabled = busy || !r.parser_ready || !r.files.some((f) => !f.imported);
+  const missing = r.missing || [];
+  $("#missingReplays").hidden = !missing.length;
+  $("#missingReplays").textContent = missing.length
+    ? `No replay yet for ${missing.length} ranked game${missing.length > 1 ? "s" : ""} this week (${missing.map((m) => `${m.map || "?"} ${(m.started_at || "").slice(5, 10)}`).join(", ")}). Download them in VALORANT and they import on their own.`
+    : "";
   const el = $("#replays");
   el.innerHTML = r.files.length ? "" : `<div class="muted">No replay files found on the PC.</div>`;
   for (const f of r.files) {

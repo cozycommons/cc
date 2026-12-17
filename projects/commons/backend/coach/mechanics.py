@@ -51,6 +51,7 @@ METRICS: tuple[Metric, ...] = (
 
 
 HEAD_HEIGHT_DEG = 1.0
+OFF_HEAD_HEIGHT_TAG = "off_head_height"
 
 
 @dataclass(frozen=True)
@@ -58,10 +59,16 @@ class Rate:
     key: str
     label: str
     fix: str
+    reel: str | None = None
 
 
 RATES: tuple[Rate, ...] = (
-    Rate("head_height", "Crosshair at head height when they appear", "Walk the next corner with your crosshair at head height, not on the floor."),
+    Rate(
+        "head_height",
+        "Crosshair at head height when they appear",
+        "Walk the next corner with your crosshair at head height, not on the floor.",
+        OFF_HEAD_HEIGHT_TAG,
+    ),
     Rate("first_head", "First shot hits the head", "Stop fully and make the first bullet the head."),
 )
 
@@ -143,6 +150,7 @@ def _duel_side(
     a0, h0, v0 = hit
     row: dict[str, float] = {
         "won": float(won), "h": abs(h0), "v": v0, "peek_speed": a0[6] / 100.0, "head_height": float(abs(v0) <= HEAD_HEIGHT_DEG),
+        "t_sight": float(t_sight),
     }
     fired = [s for s in shots if t_sight - 200 <= int(s["t"]) <= t_kill]
     if not fired:
@@ -167,6 +175,16 @@ def _duel_side(
     if won:
         row["kill_time"] = float(t_kill - t_first)
     return row
+
+
+def tag_off_head_height(fights: list[dict[str, Any]], sightings: list[dict[str, float]]) -> None:
+    by_time = {int(s["t"]): s for s in sightings}
+    for fight in fights:
+        seen = by_time.get(int(fight.get("t_ms") or 0))
+        if seen is None or abs(seen["v"]) <= HEAD_HEIGHT_DEG:
+            continue
+        fight.setdefault("reel_tags", []).append(OFF_HEAD_HEIGHT_TAG)
+        fight.setdefault("metrics_json", {})["sight_v_deg"] = seen["v"]
 
 
 def _reversals(me: Track, start: int, end: int) -> int:
@@ -273,6 +291,7 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
             parts[(str(ev["puuid"]), str(ev["victim"]))].setdefault(int(ev.get("t") or 0), str(ev.get("part") or "body"))
     you: list[dict[str, float]] = []
     lobby: list[dict[str, float]] = []
+    sightings: list[dict[str, float]] = []
     for ev in doc.get("damage") or []:
         if not isinstance(ev, dict) or not ev.get("killed"):
             continue
@@ -283,6 +302,8 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
             row = _duel_side(mesh, tracks[who], tracks[foe], shots[who], t, who == killer, parts[(who, foe)])
             if row is not None:
                 (you if who == focus_puuid else lobby).append(row)
+                if who == focus_puuid:
+                    sightings.append({"t": float(t), "t_sight": row["t_sight"], "v": round(row["v"], 2)})
     if not you or not lobby:
         return None
     metrics = []
@@ -316,6 +337,7 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
     return {
         "metrics": metrics,
         "rates": rates,
+        "sightings": sightings,
         "duels": {"you": [won_you, len(you)], "lobby": [won_lobby, len(lobby)], "p": round(p_won, 4), "evidence": evidence_label(p_won)},
         "movement": {"you": _movement(tracks, doc.get("rounds") or [], {focus_puuid}), "lobby": _movement(tracks, doc.get("rounds") or [], others)},
     }
