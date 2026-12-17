@@ -565,7 +565,7 @@ def _analyze_source_document(
     }
 
 
-def round_summary(doc: dict[str, Any], focus: str) -> dict[str, Any] | None:
+def round_summary(doc: dict[str, Any], focus: str | None) -> dict[str, Any] | None:
     count = len(doc.get("rounds") or [])
     board = doc.get("scoreboard") or {}
     if not count or not focus or not (board or "damage" in doc):

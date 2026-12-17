@@ -444,3 +444,18 @@ def test_old_replay_keeps_observed_rounds_without_guessing_assists_or_wins():
     assert not board["timeline"][1]["fd"]
     assert board["timeline"][0]["won"] is None
     assert board["kast"] is board["assists"] is board["acs"] is board["adr"] is None
+
+
+def test_week_uses_seven_ranked_games_and_only_compares_retained_replays():
+    games = [
+        {"match_id": str(i), "mode": "competitive", "has_replay": i != 2,
+         "rates": {"head_height": {"you": [2, 10], "lobby": [60, 100]}},
+         "height_shots": {"on": [3, 10], "off": [1, 10]}}
+        for i in range(8)
+    ]
+    week = insights.week_summary([*games, {**games[0], "mode": "unrated"}])
+    assert week["ids"] == list("1234567")
+    assert week["focus"] == ["rate-head_height"]
+    assert week["habits"][0]["n"] == 60
+    assert week["height_shots"]["on"] == [18, 60]
+    assert week["takeaways"][0]["p"] < 0.05

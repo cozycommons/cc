@@ -51,6 +51,7 @@ METRICS: tuple[Metric, ...] = (
 
 
 HEAD_HEIGHT_DEG = 1.0
+LARGE_OFFSET_DEG = 3.0
 OFF_HEAD_HEIGHT_TAG = "off_head_height"
 
 
@@ -69,7 +70,7 @@ RATES: tuple[Rate, ...] = (
         "Walk the next corner with your crosshair at head height, not on the floor.",
         OFF_HEAD_HEIGHT_TAG,
     ),
-    Rate("first_head", "First shot hits the head", "Stop fully and make the first bullet the head."),
+    Rate("first_head", "First shot hits the head", "Stop fully and make the first bullet the head.", "missed_first_head"),
 )
 
 
@@ -152,6 +153,10 @@ def _duel_side(
         "won": float(won), "h": abs(h0), "v": v0, "peek_speed": a0[6] / 100.0, "head_height": float(abs(v0) <= HEAD_HEIGHT_DEG),
         "t_sight": float(t_sight),
     }
+    elevation = a0[5] - v0
+    if abs(v0) >= LARGE_OFFSET_DEG and elevation * v0 < 0 and abs(elevation) >= abs(v0) / 2:
+        row["elevation"] = elevation
+        del row["head_height"]
     fired = [s for s in shots if t_sight - 200 <= int(s["t"]) <= t_kill]
     if not fired:
         return row
@@ -181,10 +186,18 @@ def tag_off_head_height(fights: list[dict[str, Any]], sightings: list[dict[str, 
     by_time = {int(s["t"]): s for s in sightings}
     for fight in fights:
         seen = by_time.get(int(fight.get("t_ms") or 0))
-        if seen is None or abs(seen["v"]) <= HEAD_HEIGHT_DEG:
+        if seen is None:
             continue
-        fight.setdefault("reel_tags", []).append(OFF_HEAD_HEIGHT_TAG)
-        fight.setdefault("metrics_json", {})["sight_v_deg"] = seen["v"]
+        metrics = fight.setdefault("metrics_json", {})
+        metrics["sight_v_deg"] = seen["v"]
+        metrics["sight_in_round_ms"] = metrics.get("t_in_round_ms", 0) - int(seen["t"] - seen["t_sight"])
+        if "elevation" in seen:
+            metrics["height_difference"] = "above you" if seen["elevation"] > 0 else "below you"
+        if abs(seen["v"]) > HEAD_HEIGHT_DEG:
+            fight.setdefault("reel_tags", []).append(OFF_HEAD_HEIGHT_TAG)
+        if seen.get("first_head") == 0:
+            fight.setdefault("reel_tags", []).append("missed_first_head")
+        metrics["duel"] = {m.key: round(seen[m.key], 2) for m in METRICS if m.key in seen}
 
 
 def _reversals(me: Track, start: int, end: int) -> int:
@@ -303,7 +316,7 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
             if row is not None:
                 (you if who == focus_puuid else lobby).append(row)
                 if who == focus_puuid:
-                    sightings.append({"t": float(t), "t_sight": row["t_sight"], "v": round(row["v"], 2)})
+                    sightings.append({**row, "t": float(t), "v": round(row["v"], 2)})
     if not you or not lobby:
         return None
     metrics = []
@@ -330,6 +343,10 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
             "key": r.key, "label": r.label, "fix": r.fix, "you": [k_you, len(ys)], "lobby": [k_lobby, len(ls)],
             "p": round(p, 4), "evidence": evidence_label(p),
         })
+    height_shots = {}
+    for name, value in (("on", 1), ("off", 0)):
+        shots_at_height = [r for r in you + lobby if r.get("head_height") == value and "first_head" in r]
+        height_shots[name] = [int(sum(r["first_head"] for r in shots_at_height)), len(shots_at_height)]
     won_you = int(sum(r["won"] for r in you))
     won_lobby = int(sum(r["won"] for r in lobby))
     p_won = _fisher(won_you, len(you), won_lobby, len(lobby))
@@ -338,6 +355,7 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
         "metrics": metrics,
         "rates": rates,
         "sightings": sightings,
+        "height_shots": height_shots,
         "duels": {"you": [won_you, len(you)], "lobby": [won_lobby, len(lobby)], "p": round(p_won, 4), "evidence": evidence_label(p_won)},
         "movement": {"you": _movement(tracks, doc.get("rounds") or [], {focus_puuid}), "lobby": _movement(tracks, doc.get("rounds") or [], others)},
     }
