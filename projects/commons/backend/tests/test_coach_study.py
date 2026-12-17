@@ -415,3 +415,32 @@ def test_cs2_cloud_upload_analyze_public_and_shared_roundtrip(tmp_path):
     shared_replay = client.get(f"/coach/shared/{share_token}/replay")
     assert shared_replay.status_code == 200
     assert json.loads(shared_replay.content)["id"] == "de_mirage-r12"
+
+
+def test_week_uses_the_match_score_and_a_five_second_same_round_trade():
+    doc = _sample_replay()
+    doc["rounds"] = [{}] * 6
+    doc["scoreboard"] = {
+        "winners": ["Red", "Blue"] * 3,
+        "stats": {"p-me": {"score": 1200, "damage": 750, "assists": 1, "headshots": 2, "bodyshots": 7, "legshots": 1}},
+        "kills": [
+            *[{"round": i, "t": 100, "killer": "p-foe", "victim": "p-me", "assists": []} for i in range(4)],
+            {"round": 0, "t": 5100, "killer": "p-ally", "victim": "p-foe", "assists": []},
+            {"round": 1, "t": 5101, "killer": "p-ally", "victim": "p-foe", "assists": []},
+            {"round": 2, "t": 6000, "killer": "p-ally", "victim": "p-foe", "assists": ["p-me"]},
+            {"round": 4, "t": 101, "killer": "p-me", "victim": "p-foe", "assists": []},
+        ],
+    }
+    board = study.round_summary(doc, "p-me")
+    assert board["kast"] == 100 * 4 / 6
+    assert (board["acs"], board["adr"], board["hs"], board["assists"]) == (200, 125, 20, 1)
+    assert board["timeline"][0] == {"won": False, "k": 0, "d": 1, "fk": False, "fd": True}
+    assert board["timeline"][4]["fk"]
+
+
+def test_old_replay_keeps_observed_rounds_without_guessing_assists_or_wins():
+    board = study.analyze_replay_document(_sample_replay(), focus_handle="Matt#NA1")["summary"]["scoreboard"]
+    assert board["timeline"][0]["fk"] and board["timeline"][1]["d"] == 1
+    assert not board["timeline"][1]["fd"]
+    assert board["timeline"][0]["won"] is None
+    assert board["kast"] is board["assists"] is board["acs"] is board["adr"] is None
