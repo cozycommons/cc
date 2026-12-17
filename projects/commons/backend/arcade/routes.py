@@ -118,6 +118,7 @@ class LaunchRequest(BaseModel):
     room: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}$")
     # Optional pinned package digest (for launching a warmed friend mod / PR preview recipe).
     version: str | None = Field(default=None, pattern=DIGEST.pattern)
+    rejoin: bool = False
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -175,6 +176,28 @@ def get_runs(game: str | None = None, user=Depends(current_user), state=Depends(
     # A run that was started but never recorded (quit, reload, Retry) is not history.
     return state.runs(str(user.id), game, finished_only=True)
 
+BOARD_GAMES = ("sprint", "marathon", "battle")
+BOARD_SIZE = 10
+RIVALS_SHOWN = 20
+
+
+def with_avatar(row: dict) -> dict:
+    return {**row, "avatar": row.get("avatar") or wire.DEFAULT_AVATAR}
+
+
+@router.get("/leaderboards")
+def get_leaderboards(scope: Literal["everyone", "friends"] = "everyone", user=Depends(current_user),
+                     state=Depends(store)):
+    friends = scope == "friends"
+    return {"scope": scope, "size": BOARD_SIZE, "boards": {
+        game: [with_avatar(row) for row in state.leaderboard(game, str(user.id), friends, BOARD_SIZE)]
+        for game in BOARD_GAMES}}
+
+
+@router.get("/head-to-head")
+def get_head_to_head(user=Depends(current_user), state=Depends(store)):
+    return {"rivals": [with_avatar(row) for row in state.rivals(str(user.id), RIVALS_SHOWN)]}
+
 def controls_for(xml: str) -> dict[str, int]:
     root = wire.parse_xml(xml)
     actions = ["left", "right", "hard", "soft", "cw", "ccw", "hold"]
@@ -222,18 +245,32 @@ SHELL_HUB = "rstris"
 ROOMS_SOCKET = {"host": "arcade-rooms.invalid", "port": 443}
 
 
+def battle_standing(state, user_id: str) -> dict:
+    standing = state.standing(user_id, "battle") or {}
+    if standing.get("rank") is None or standing.get("half_stars") is None:
+        return dict(wire.FIRST_BATTLE)
+    return {"rank": standing["rank"], "half_stars": standing["half_stars"]}
+
+
+def with_player(payload: dict, state, user_id: str, profile: dict) -> dict:
+    player = {"avatar": profile.get("avatar") or wire.DEFAULT_AVATAR, **battle_standing(state, user_id)}
+    if name := state.display_name(user_id):
+        player["name"] = name
+    return {**payload, "player": player}
+
+
 def with_rooms(request: Request, payload: dict, state, user_id: str, profile: dict,
                choice: LaunchRequest) -> dict:
-    """Signed-in launches learn the rooms address while the relay is on, with what the
-    movie shows the other member (the relay carries no names) and the cabinet a
-    challenge link reopens. The frame turns these into flashvars."""
+    """Signed-in launches learn the rooms address while the relay is on, and the
+    cabinet a challenge link reopens. The frame turns these into flashvars."""
+    payload = with_player(payload, state, user_id, profile)
     if request is None or not getattr(request.app.state, "arcade_rooms", None):
         return payload
-    rooms = {**ROOMS_SOCKET, "game": choice.game, "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
-    if name := state.display_name(user_id):
-        rooms["name"] = name
+    rooms = {**ROOMS_SOCKET, "game": choice.game}
     if choice.room:
         rooms["room"] = choice.room
+        if choice.rejoin:
+            rooms["rejoin"] = True
     return {**payload, "rooms": rooms}
 
 
@@ -252,7 +289,7 @@ def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> d
     game = {"entry": bundle.shell.entry, "title": "Blocks and Friends", "callbacks": {}}
     # Keep the existing pad bindings, but the shell owns physical keys and FPS.
     payload = launch_payload(bundle, mode, game, 0, session, profile, trusted, origin)
-    return {**payload, "game": wire.SHELL, "shell_mode": mode,
+    return {**payload, "game": wire.SHELL, "shell_mode": mode, "bridge": bundle.practice_player is not None,
             "input": {**payload["input"], "keys": {}}}
 
 
@@ -603,7 +640,7 @@ def frame(request: Request):
     # keeps the socket proxy working where 'self' does not match ws(s) schemes.
     rooms = " " + rooms_stream_url(request) if getattr(request.app.state, "arcade_rooms", None) else ""
     policy = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
-              f"connect-src 'self'{rooms}; img-src 'self' data: blob:; media-src 'self' blob:; "
+              f"connect-src 'self'{rooms}; img-src 'self' data: blob:; media-src 'self' blob: data:; "
               "object-src 'none'; base-uri 'none'; form-action 'none'; "
               "frame-ancestors " + " ".join(origins))
     return FileResponse(Path(__file__).with_name("frame.html"), headers={

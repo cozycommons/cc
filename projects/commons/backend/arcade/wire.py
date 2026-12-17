@@ -34,6 +34,7 @@ METRICS = {"Score": "score", "TimeInMS": "elapsed_ms", "LinesCleared": "lines",
 OUTCOMES = {"WonGame": "won", "WonByKO": "won_by_ko", "TiedGame": "tied"}
 # A Battle record's MatchType (absent in records from before the movie sent it).
 MATCH_TYPES = {"timed", "last-one-standing"}
+OPPONENT_NAME_LIMIT = 64
 # Battle's standing for a player with no saved Battle: rank 1, two stars.
 FIRST_BATTLE = {"rank": 1, "half_stars": 4}
 SHELL = "blocks-shell"
@@ -125,6 +126,9 @@ def metrics_and_record(root: ET.Element) -> tuple[dict, str]:
             metrics[OUTCOMES[child.tag]] = child.text == "true"
     if (match_type := root.findtext("MatchType")) in MATCH_TYPES:
         metrics["match_type"] = match_type
+    opponent = (root.findtext("Opponent") or "").strip()
+    if opponent and len(opponent) <= OPPONENT_NAME_LIMIT and opponent.isprintable():
+        metrics["opponent"] = opponent
     return metrics, ET.tostring(root, encoding="unicode")
 
 
