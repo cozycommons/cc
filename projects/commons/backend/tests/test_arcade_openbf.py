@@ -11,6 +11,8 @@ from starlette.websockets import WebSocketDisconnect
 from arcade.openbf_relay import OpenbfRelay, Peer, RelayLimits
 from arcade.openbf_relay import router as relay_router
 from arcade.openbf_rooms import (
+    MAPS,
+    ROOM_CODE_RE,
     OpenbfRoomHub,
     RelaySeat,
     _store,
@@ -185,7 +187,7 @@ def test_openbf_room_lifecycle_rejects_campaign_and_xl_and_bans(openbf):
     assert alice.post("/arcade/openbf/rooms", json={"mode": "campaign"}).status_code == 400
     xl = alice.post("/arcade/openbf/rooms", json={"mode": "xl"})
     assert xl.status_code == 400 and "single-player" in xl.json()["detail"]
-    assert alice.post("/arcade/openbf/rooms", json={"map": "hot1", "era": "cw"}).status_code == 400
+    assert alice.post("/arcade/openbf/rooms", json={"map": "bf2_hot1", "era": "cw"}).status_code == 400
 
     created = alice.post("/arcade/openbf/rooms", json={"map": "tat2", "era": "gcw", "mode": "con", "bots": 12, "build_id": "web-0.4.1"})
     assert created.status_code == 200
@@ -198,7 +200,7 @@ def test_openbf_room_lifecycle_rejects_campaign_and_xl_and_bans(openbf):
     assert bob["is_host"] is False and bob["relay"]["peer_id"] == 1
     assert bob["relay"]["url"].endswith(f"/arcade/relay/{code}")
     assert verify_relay_ticket(bob["relay"]["ticket"])["user_id"] == "bob"
-    assert env.as_user("bob").patch(f"/arcade/openbf/rooms/{code}", json={"map": "end1"}).status_code == 403
+    assert env.as_user("bob").patch(f"/arcade/openbf/rooms/{code}", json={"map": "bf2_end1"}).status_code == 403
     assert env.as_user("bob").post(f"/arcade/openbf/rooms/{code}/ready", json={"ready": True}).json()["members"][1]["ready"]
 
     env.as_user("cara").get(f"/arcade/openbf/rooms/{code}")
@@ -213,12 +215,74 @@ def test_openbf_room_lifecycle_rejects_campaign_and_xl_and_bans(openbf):
     assert env.as_user("bob").get(f"/arcade/openbf/rooms/{code}").status_code == 404
 
 
+BF1_MAPS = {
+    "tat1", "bf1_tat2", "bf1_bes1", "bf1_bes2", "bf1_end1", "bf1_geo1", "bf1_hot1", "bf1_kam1",
+    "bf1_kas1", "bf1_kas2", "bf1_nab1", "bf1_nab2", "bf1_rhn1", "bf1_rhn2", "bf1_yav1", "bf1_yav2",
+}
+BF2_MAPS = {
+    "tat2", "bf2_cor1", "bf2_dag1", "bf2_dea1", "bf2_end1", "bf2_fel1", "bf2_geo1", "bf2_hot1",
+    "bf2_kam1", "bf2_kas2", "bf2_mus1", "bf2_myg1", "bf2_nab2", "bf2_pol1", "bf2_spa1", "bf2_spa3",
+    "bf2_spa6", "bf2_spa7", "bf2_spa8", "bf2_spa9", "bf2_tan1", "bf2_tat3", "bf2_uta1", "bf2_yav1",
+}
+
+
+def test_openbf_meta_lists_every_stock_bf1_and_bf2_map_with_valid_modes(openbf):
+    meta = openbf().client.get("/arcade/openbf/meta").json()
+    by_id = {m["id"]: m for m in meta["maps"]}
+    assert len(meta["maps"]) == 40
+    assert {k for k, m in by_id.items() if m["game"] == "bf1"} == BF1_MAPS
+    assert {k for k, m in by_id.items() if m["game"] == "bf2"} == BF2_MAPS
+    assert by_id["bf2_spa1"]["modes"] == ["ass", "1flag"]
+    assert by_id["tat2"]["mode_eras"]["eli"] == ["gcw"]
+    assert by_id["tat2"]["mode_eras"]["con"] == ["gcw", "cw"]
+    assert by_id["tat2"]["modes"][0] == "con"
+    assert by_id["bf1_bes2"]["modes"] == ["con"] and by_id["bf1_bes2"]["eras"] == ["cw", "gcw"]
+    assert by_id["bf2_kas2"]["mode_eras"]["hunt"] == ["cw"]
+    assert by_id["bf1_geo1"]["eras"] == ["cw"]
+    assert [g["id"] for g in meta["games"]] == ["bf2", "bf1"]
+
+
+@pytest.mark.parametrize("map_name", ["bf2_kas2", "bf1_bes2", "bf2_spa1", "tat1", "tat2"])
+def test_openbf_room_on_underscored_map_gets_hyphenated_code_and_relay_ticket(openbf, map_name):
+    env = openbf()
+    entry = MAPS[map_name]
+    mode = next(iter(entry.mode_eras))
+    era = entry.mode_eras[mode][0]
+    created = env.as_user("alice").post("/arcade/openbf/rooms", json={"map": map_name, "mode": mode, "era": era})
+    assert created.status_code == 200, created.text
+    room = created.json()
+    assert ROOM_CODE_RE.fullmatch(room["code"])
+    assert room["code"].startswith(map_name.replace("_", "-") + "-")
+    assert room["settings"]["map"] == map_name and room["settings"]["game"] == entry.game
+
+    joined = env.as_user("bob").get(f"/arcade/openbf/rooms/{room['code']}")
+    assert joined.status_code == 200
+    assert verify_relay_ticket(joined.json()["relay"]["ticket"])["room"] == room["code"]
+
+
+@pytest.mark.parametrize("body", [
+    {"map": "bf2_spa1", "mode": "con", "era": "gcw"},
+    {"map": "bf2_spa1", "mode": "ass", "era": "cw"},
+    {"map": "bf1_bes2", "mode": "eli", "era": "gcw"},
+    {"map": "tat2", "mode": "eli", "era": "cw"},
+    {"map": "bf2_kas2", "mode": "hunt", "era": "gcw"},
+    {"map": "bf1_hot1", "mode": "con", "era": "cw"},
+    {"map": "kas2", "mode": "con", "era": "gcw"},
+])
+def test_openbf_rejects_impossible_map_mode_era_combos(openbf, body):
+    env = openbf()
+    alice = env.as_user("alice")
+    assert alice.post("/arcade/openbf/rooms", json=body).status_code == 400
+    code = alice.post("/arcade/openbf/rooms", json={}).json()["code"]
+    assert alice.patch(f"/arcade/openbf/rooms/{code}", json=body).status_code == 400
+
+
 def test_openbf_room_caps_players_and_rooms_and_closes_after_host_grace():
     now = {"t": 1000.0}
     hub = OpenbfRoomHub(max_rooms=2, max_players=2, host_grace_s=30, clock=lambda: now["t"])
     from arcade.openbf_rooms import OpenbfSettings
     code = hub.create(user_id="alice", name="Alice", settings=OpenbfSettings())["code"]
-    hub.create(user_id="bob", name="Bob", settings=OpenbfSettings(map_name="hot1"))
+    hub.create(user_id="bob", name="Bob", settings=OpenbfSettings(map_name="bf2_hot1"))
     with pytest.raises(Exception) as busy:
         hub.create(user_id="cara", name="Cara", settings=OpenbfSettings())
     assert busy.value.status_code == 429

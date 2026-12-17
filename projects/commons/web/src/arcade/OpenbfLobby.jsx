@@ -8,22 +8,43 @@ const PROTOCOL = 13;
 const BOT_COUNTS = [0, 4, 8, 12, 16, 24, 32];
 const DEFAULT_META = {
   protocol: PROTOCOL,
-  maps: [{ id: 'tat2', label: 'Tatooine: Mos Eisley', eras: ['cw', 'gcw'] }],
+  games: [{ id: 'bf2', label: 'Battlefront II' }, { id: 'bf1', label: 'Battlefront I' }],
+  maps: [{ id: 'tat2', label: 'Tatooine: Mos Eisley', game: 'bf2', eras: ['cw', 'gcw'], modes: ['con'], mode_eras: { con: ['gcw', 'cw'] } }],
   eras: [{ id: 'cw', label: 'Clone Wars' }, { id: 'gcw', label: 'Galactic Civil War' }],
   modes: [{ id: 'con', label: 'Conquest' }],
   difficulties: ['easy', 'normal', 'hard', 'elite'],
   max_players: 8,
 };
 const DEFAULT_DRAFT = { map: 'tat2', era: 'gcw', mode: 'con', bots: 16, difficulty: 'normal', cheats: false, awards: true };
+const DEFAULT_GAMES = DEFAULT_META.games;
 
-function mapsForEra(meta, era) {
-  return meta.maps.filter((m) => m.eras.includes(era));
+function mapGroups(meta) {
+  const games = meta.games || DEFAULT_GAMES;
+  return games
+    .map((game) => ({
+      ...game,
+      maps: meta.maps.filter((m) => (m.game || 'bf2') === game.id).sort((a, b) => a.label.localeCompare(b.label)),
+    }))
+    .filter((group) => group.maps.length > 0);
 }
 
-function withEra(meta, settings, era) {
-  const maps = mapsForEra(meta, era);
-  const map = maps.some((m) => m.id === settings.map) ? settings.map : maps[0]?.id;
-  return { era, map };
+function modesFor(meta, mapId) {
+  const map = meta.maps.find((m) => m.id === mapId);
+  return map?.modes || meta.modes.map((m) => m.id);
+}
+
+function erasFor(meta, mapId, mode) {
+  const map = meta.maps.find((m) => m.id === mapId);
+  return map?.mode_eras?.[mode] || map?.eras || meta.eras.map((e) => e.id);
+}
+
+function snapSettings(meta, settings, patch) {
+  const next = { ...settings, ...patch };
+  const modes = modesFor(meta, next.map);
+  const mode = modes.includes(next.mode) ? next.mode : modes[0];
+  const eras = erasFor(meta, next.map, mode);
+  const era = eras.includes(next.era) ? next.era : eras[0];
+  return { map: next.map, mode, era };
 }
 
 function capitalized(word) {
@@ -31,21 +52,28 @@ function capitalized(word) {
 }
 
 function SettingsFields({ meta, settings, disabled, onChange }) {
+  const change = (patch) => onChange(snapSettings(meta, settings, patch));
+  const modeLabel = (id) => meta.modes.find((m) => m.id === id)?.label || id;
+  const eraLabel = (id) => meta.eras.find((e) => e.id === id)?.label || id;
   return (
     <div className="halo-fields">
-      <label>Era
-        <select className="halo-select" value={settings.era} disabled={disabled} onChange={(e) => onChange(withEra(meta, settings, e.target.value))}>
-          {meta.eras.map((era) => <option key={era.id} value={era.id}>{era.label}</option>)}
-        </select>
-      </label>
       <label>Map
-        <select className="halo-select" value={settings.map} disabled={disabled} onChange={(e) => onChange({ map: e.target.value })}>
-          {mapsForEra(meta, settings.era).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        <select className="halo-select" value={settings.map} disabled={disabled} onChange={(e) => change({ map: e.target.value })}>
+          {mapGroups(meta).map((group) => (
+            <optgroup key={group.id} label={group.label}>
+              {group.maps.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </optgroup>
+          ))}
         </select>
       </label>
       <label>Mode
-        <select className="halo-select" value={settings.mode} disabled={disabled} onChange={(e) => onChange({ mode: e.target.value })}>
-          {meta.modes.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        <select className="halo-select" value={settings.mode} disabled={disabled} onChange={(e) => change({ mode: e.target.value })}>
+          {modesFor(meta, settings.map).map((id) => <option key={id} value={id}>{modeLabel(id)}</option>)}
+        </select>
+      </label>
+      <label>Era
+        <select className="halo-select" value={settings.era} disabled={disabled} onChange={(e) => change({ era: e.target.value })}>
+          {erasFor(meta, settings.map, settings.mode).map((id) => <option key={id} value={id}>{eraLabel(id)}</option>)}
         </select>
       </label>
       <label>AI Bots
@@ -187,7 +215,7 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
   const startMatch = () => run(async () => {
     const next = await request(roomPath('/start'), 'POST');
     setRoom((prev) => ({ ...prev, ...next }));
-    setToast('Match started. The host app tells everyone connected to the relay.');
+    setToast('Match started. The host tells everyone connected to the relay.');
   });
 
   const kick = (userId, ban) => run(async () => {
@@ -207,7 +235,7 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
     navigateTo(`${next.launch_url}${hash}`);
   });
 
-  const joinInBrowser = () => run(async () => {
+  const playInBrowser = () => run(async () => {
     if (!room?.relay?.url || !room?.relay?.ticket) return;
     const next = await request('sessions', 'POST', { game: 'openbf' });
     if (!next?.launch_url) return;
@@ -259,7 +287,7 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
           <span className="halo-eyebrow">Cozy Commons · Xbox Games · WebGPU</span>
           <h1>STAR WARS: BATTLEFRONT (openbf)</h1>
           <div className="halo-pill-row">
-            <span className="halo-pill"><span className="halo-dot ice" />One player hosts from the desktop app</span>
+            <span className="halo-pill"><span className="halo-dot ice" />Host or join in the browser, or from the desktop app</span>
             <span className="halo-pill"><span className="halo-dot ok" />Up to {meta.max_players} players · Protocol {meta.protocol}</span>
           </div>
         </section>
@@ -279,7 +307,7 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
           <div className="halo-grid">
             <section className="halo-card halo-card-live">
               <h2>Host a Room</h2>
-              <p>Pick the battle here, then start the match from the desktop app. Campaign and XL stay single-player.</p>
+              <p>Pick any Battlefront I or II battle, then host it in the browser or from the desktop app with the relay ticket. Campaign and XL stay single-player.</p>
               <SettingsFields meta={meta} settings={draft} disabled={busy} onChange={(patch) => setDraft({ ...draft, ...patch })} />
               <div className="halo-lobby-actions">
                 <button type="button" className="halo-btn halo-btn-primary" onClick={createRoom} disabled={busy}>
@@ -343,9 +371,9 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
                     {me?.ready ? 'Unready' : 'Ready Up'}
                   </button>
                 )}
-                {!room.is_host && room.relay?.url && room.relay?.ticket && (
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={joinInBrowser} disabled={busy}>
-                    Join in Browser →
+                {room.relay?.url && room.relay?.ticket && (
+                  <button type="button" className="halo-btn halo-btn-primary" onClick={playInBrowser} disabled={busy}>
+                    {room.is_host ? 'Host in Browser →' : 'Join in Browser →'}
                   </button>
                 )}
                 {room.relay && (

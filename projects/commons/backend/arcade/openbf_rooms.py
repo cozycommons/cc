@@ -35,25 +35,63 @@ ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
 BUILD_ID_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
 RELAY_TICKET_RE = re.compile(r"^or\.[A-Za-z0-9_-]{16,400}\.[A-Za-z0-9_-]{22}$")
 
-BOTH_ERAS = frozenset({"cw", "gcw"})
-MAPS: dict[str, tuple[str, frozenset[str]]] = {
-    "bes1": ("Bespin: Platforms", BOTH_ERAS),
-    "bes2": ("Bespin: Cloud City", BOTH_ERAS),
-    "end1": ("Endor: Bunker", frozenset({"gcw"})),
-    "geo1": ("Geonosis: Spire", frozenset({"cw"})),
-    "hot1": ("Hoth: Echo Base", frozenset({"gcw"})),
-    "kam1": ("Kamino: Tipoca City", frozenset({"cw"})),
-    "kas1": ("Kashyyyk: Islands", BOTH_ERAS),
-    "kas2": ("Kashyyyk: Docks", BOTH_ERAS),
-    "nab1": ("Naboo: Plains", BOTH_ERAS),
-    "nab2": ("Naboo: Theed", BOTH_ERAS),
-    "rhn1": ("Rhen Var: Harbor", BOTH_ERAS),
-    "rhn2": ("Rhen Var: Citadel", BOTH_ERAS),
-    "tat1": ("Tatooine: Dune Sea", BOTH_ERAS),
-    "tat2": ("Tatooine: Mos Eisley", BOTH_ERAS),
-    "yav1": ("Yavin 4: Temple", BOTH_ERAS),
-    "yav2": ("Yavin 4: Arena", BOTH_ERAS),
+@dataclass(frozen=True)
+class OpenbfMap:
+    label: str
+    game: str
+    mode_eras: dict[str, tuple[str, ...]]
+
+    @property
+    def eras(self) -> tuple[str, ...]:
+        return tuple(era for era in ("gcw", "cw") if any(era in eras for eras in self.mode_eras.values()))
+
+
+BOTH = ("gcw", "cw")
+GCW = ("gcw",)
+CW = ("cw",)
+MAPS: dict[str, OpenbfMap] = {
+    "tat1": OpenbfMap("Tatooine: Dune Sea", "bf1", {"con": BOTH, "hunt": GCW}),
+    "bf1_tat2": OpenbfMap("Tatooine: Mos Eisley", "bf1", {"con": BOTH, "hunt": GCW}),
+    "bf1_bes1": OpenbfMap("Bespin: Platforms", "bf1", {"con": BOTH}),
+    "bf1_bes2": OpenbfMap("Bespin: Cloud City", "bf1", {"con": BOTH}),
+    "bf1_end1": OpenbfMap("Endor: Bunker", "bf1", {"con": GCW, "hunt": GCW}),
+    "bf1_geo1": OpenbfMap("Geonosis: Spire", "bf1", {"con": CW, "hunt": CW}),
+    "bf1_hot1": OpenbfMap("Hoth: Echo Base", "bf1", {"con": GCW}),
+    "bf1_kam1": OpenbfMap("Kamino: Tipoca City", "bf1", {"con": CW}),
+    "bf1_kas1": OpenbfMap("Kashyyyk: Islands", "bf1", {"con": BOTH, "hunt": CW}),
+    "bf1_kas2": OpenbfMap("Kashyyyk: Docks", "bf1", {"con": BOTH, "hunt": CW}),
+    "bf1_nab1": OpenbfMap("Naboo: Plains", "bf1", {"con": BOTH, "hunt": CW}),
+    "bf1_nab2": OpenbfMap("Naboo: Theed", "bf1", {"con": BOTH, "hunt": CW}),
+    "bf1_rhn1": OpenbfMap("Rhen Var: Harbor", "bf1", {"con": BOTH}),
+    "bf1_rhn2": OpenbfMap("Rhen Var: Citadel", "bf1", {"con": BOTH}),
+    "bf1_yav1": OpenbfMap("Yavin 4: Temple", "bf1", {"con": BOTH}),
+    "bf1_yav2": OpenbfMap("Yavin 4: Arena", "bf1", {"con": BOTH}),
+    "tat2": OpenbfMap("Tatooine: Mos Eisley", "bf2", {"con": BOTH, "ctf": BOTH, "eli": GCW, "hunt": GCW}),
+    "bf2_cor1": OpenbfMap("Coruscant: Jedi Temple", "bf2", {"con": BOTH, "ctf": BOTH, "eli": GCW}),
+    "bf2_dag1": OpenbfMap("Dagobah: Swamp", "bf2", {"con": BOTH, "ctf": BOTH}),
+    "bf2_dea1": OpenbfMap("Death Star: Interior", "bf2", {"con": BOTH, "1flag": BOTH}),
+    "bf2_end1": OpenbfMap("Endor: Bunker", "bf2", {"con": GCW, "1flag": GCW, "hunt": GCW}),
+    "bf2_fel1": OpenbfMap("Felucia: Marshland", "bf2", {"con": BOTH, "1flag": BOTH}),
+    "bf2_geo1": OpenbfMap("Geonosis: Dust Plains", "bf2", {"con": CW, "ctf": CW, "hunt": CW}),
+    "bf2_hot1": OpenbfMap("Hoth: Echo Base", "bf2", {"con": GCW, "1flag": GCW, "hunt": GCW}),
+    "bf2_kam1": OpenbfMap("Kamino: Tipoca City", "bf2", {"con": BOTH, "1flag": BOTH}),
+    "bf2_kas2": OpenbfMap("Kashyyyk: Docks", "bf2", {"con": BOTH, "ctf": BOTH, "hunt": CW}),
+    "bf2_mus1": OpenbfMap("Mustafar: Refinery", "bf2", {"con": BOTH, "ctf": BOTH}),
+    "bf2_myg1": OpenbfMap("Mygeeto: War-Torn City", "bf2", {"con": BOTH, "ctf": BOTH}),
+    "bf2_nab2": OpenbfMap("Naboo: Theed", "bf2", {"con": BOTH, "ctf": BOTH, "hunt": CW}),
+    "bf2_pol1": OpenbfMap("Polis Massa: Medical Facility", "bf2", {"con": BOTH, "ctf": BOTH}),
+    "bf2_tan1": OpenbfMap("Tantive IV: Interior", "bf2", {"con": BOTH, "1flag": BOTH}),
+    "bf2_tat3": OpenbfMap("Tatooine: Jabba's Palace", "bf2", {"con": BOTH, "1flag": BOTH}),
+    "bf2_uta1": OpenbfMap("Utapau: Sinkhole", "bf2", {"con": BOTH, "1flag": BOTH}),
+    "bf2_yav1": OpenbfMap("Yavin 4: Temple", "bf2", {"con": BOTH, "1flag": BOTH}),
+    "bf2_spa1": OpenbfMap("Space Yavin", "bf2", {"ass": GCW, "1flag": GCW}),
+    "bf2_spa3": OpenbfMap("Space Kashyyyk", "bf2", {"ass": CW, "1flag": CW}),
+    "bf2_spa6": OpenbfMap("Space Mygeeto", "bf2", {"ass": CW, "1flag": CW}),
+    "bf2_spa7": OpenbfMap("Space Felucia", "bf2", {"ass": CW, "1flag": CW}),
+    "bf2_spa8": OpenbfMap("Space Hoth", "bf2", {"ass": GCW, "1flag": GCW}),
+    "bf2_spa9": OpenbfMap("Space Tatooine", "bf2", {"ass": GCW, "1flag": GCW}),
 }
+GAMES = {"bf2": "Battlefront II", "bf1": "Battlefront I"}
 ERAS = {"cw": "Clone Wars", "gcw": "Galactic Civil War"}
 MODES = {
     "con": "Conquest",
@@ -195,8 +233,13 @@ def validate_settings(settings: OpenbfSettings) -> None:
         raise HTTPException(400, "Unknown openbf era.")
     if settings.map_name not in MAPS:
         raise HTTPException(400, "Unknown openbf map.")
-    if settings.era not in MAPS[settings.map_name][1]:
-        raise HTTPException(400, f"{MAPS[settings.map_name][0]} has no {ERAS[settings.era]} battle.")
+    entry = MAPS[settings.map_name]
+    if settings.mode not in entry.mode_eras:
+        raise HTTPException(400, f"{entry.label} ({GAMES[entry.game]}) has no {MODES[settings.mode]} mode.")
+    if settings.era not in entry.mode_eras[settings.mode]:
+        raise HTTPException(
+            400, f"{entry.label} ({GAMES[entry.game]}) has no {ERAS[settings.era]} {MODES[settings.mode]} battle.",
+        )
     if settings.difficulty not in DIFFICULTIES:
         raise HTTPException(400, "Unknown difficulty.")
     if not 0 <= settings.bots <= MAX_BOTS:
@@ -268,7 +311,8 @@ class OpenbfRoomHub:
             "member_count": len(members),
             "settings": {
                 "map": s.map_name,
-                "map_label": MAPS[s.map_name][0],
+                "map_label": MAPS[s.map_name].label,
+                "game": MAPS[s.map_name].game,
                 "era": s.era,
                 "era_label": ERAS[s.era],
                 "mode": s.mode,
@@ -307,9 +351,10 @@ class OpenbfRoomHub:
         if len(self.rooms) >= self.max_rooms:
             raise HTTPException(429, "All Battlefront rooms are busy right now. Try again soon.")
         now = self.clock()
-        code = f"{settings.map_name}-{secrets.token_hex(3)}"
+        slug = settings.map_name.replace("_", "-")
+        code = f"{slug}-{secrets.token_hex(3)}"
         while code in self.rooms:
-            code = f"{settings.map_name}-{secrets.token_hex(3)}"
+            code = f"{slug}-{secrets.token_hex(3)}"
         room = OpenbfRoom(code=code, host_user_id=user_id, settings=settings, created_at=now)
         room.members[user_id] = OpenbfMember(
             user_id=user_id, name=name, peer_id=HOST_PEER_ID, ready=True, joined_at=now, last_seen_at=now,
@@ -514,7 +559,18 @@ async def openbf_meta(_user=Depends(current_user), hub: OpenbfRoomHub = Depends(
     return {
         "game": GAME_ID,
         "protocol": PROTOCOL,
-        "maps": [{"id": key, "label": label, "eras": sorted(eras)} for key, (label, eras) in MAPS.items()],
+        "games": [{"id": key, "label": label} for key, label in GAMES.items()],
+        "maps": [
+            {
+                "id": key,
+                "label": entry.label,
+                "game": entry.game,
+                "eras": sorted(entry.eras),
+                "modes": list(entry.mode_eras),
+                "mode_eras": {mode: list(eras) for mode, eras in entry.mode_eras.items()},
+            }
+            for key, entry in MAPS.items()
+        ],
         "eras": [{"id": key, "label": label} for key, label in ERAS.items()],
         "modes": [{"id": key, "label": label} for key, label in MODES.items()],
         "difficulties": list(DIFFICULTIES),
