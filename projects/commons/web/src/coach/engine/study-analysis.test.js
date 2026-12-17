@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { flashPerspectives, analyze, correction, measure, timeline } from "./study-analysis.js";
+import { flashPerspectives, analyze, correction, measure, sightOffset, timeline } from "./study-analysis.js";
 
 const fight = { me:"me", enemy:"them", kind:"death", t:11, enemy_saw:{ you_t:10 } };
 const row = (t,x,y,yaw,speed) => [t,x,y,100,yaw,0,0,speed];
@@ -58,4 +58,15 @@ test("flash POV retains unblinded opponents, excludes allies, dead and missing t
   assert.equal(options[0].hit.seconds,1.8);
   assert.equal(options[1].hit,undefined);
   assert.deepEqual(flashPerspectives({},undefined),[]);
+});
+
+
+test("a measured first sight takes precedence over the estimated exchange", () => {
+  const clip = {metrics_json:{sight_in_round_ms:10000}};
+  const duel = analyze(round, {...fight, enemy_saw:{you_t:10.4}}, clip);
+  assert.equal(duel.contact, 10);
+  assert.equal(sightOffset(clip, {y:-3.6,elevation:0.2}), "3.6° low");
+  assert.equal(sightOffset(clip, {y:-14,elevation:12}), "above you");
+  assert.equal(sightOffset(clip, {y:11,elevation:-9}), "below you");
+  assert.equal(sightOffset(clip, {y:11,elevation:9}), "11.0° high");
 });

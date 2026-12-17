@@ -4443,6 +4443,7 @@ export function runViewer(game, opening = null, options = {}) {
   let firstFramePending = false;
   function showError(e) {
     const detail = e?.message || String(e || 'Unknown error');
+    if (options.playlist) return options.playlist()?.onError(detail);
     if (opening && !R) {
       opening.fail?.("Could not open 3D view", detail);
     } else {
@@ -4719,10 +4720,12 @@ export function runViewer(game, opening = null, options = {}) {
     if (!flashVisual) flashVisual = createFlashVisual(THREE, fx, setW);
     studyInstance = createStudy({
       qs, stage, hostEl, signal: lifecycle.signal, onBack: options.onBack, onToggleFullTools: options.onToggleFullTools, onShare: options.onShare,
+      playlist: options.playlist, initialClip: options.initialClip,
       visual: createStudyScene({scene, camera, W, controls, walls: () => map.walls}),
       async load(n) {
         await loadRound(n);
         if (qs.has("trial")) opening?.advance(4,"Preparing the flash comparison","Checking the flight and player viewpoints");
+        if (disposed) return;
         const current = R;
         if (n + 1 < R.rounds.length && !navigator.connection?.saveData) {
           map.details.then(() => {
@@ -5237,6 +5240,7 @@ export function runViewer(game, opening = null, options = {}) {
     hostEl.querySelector("#fs-shell")?.remove();
     hostEl.classList.remove("study", "moments", "guided", "gotv", "embed", "embed-roster", "reference", "focus-clean", "coach-open", "map-only", "quiz-hidden", "drawer-open", "expanded");
   }
+  dispose.reviewClip = () => study?.reviewClip();
   dispose.dispose = dispose;
   dispose.setViewerMode = setViewerMode;
   dispose.getShareState = () => {

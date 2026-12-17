@@ -2,7 +2,7 @@ import { coachFetch } from "./coachBridge.js";
 import { makeCoverage } from "./coverage.js";
 import { throwLesson } from "./throw-lesson.js";
 import { comparison as createComparison } from "./what-if.js";
-import { flashPerspectives, analyze, correction, fights, nearest, timeline, wrap } from "./study-analysis.js";
+import { flashPerspectives, analyze, correction, fights, nearest, sightOffset, timeline, wrap } from "./study-analysis.js";
 
 const paths = {
   play:"M7 4v16l13-8z", pause:"M8 5v14M16 5v14", prev:"M5 5v14M19 5L9 12l10 7z",
@@ -26,6 +26,13 @@ export function createStudy(api) {
   let predicting = false, guess = null, hold = 0.5;
   let compared, comparison, pending = 0, loading = false, notice = "", lastPlaying, lastNote, lastGraph;
   let active = true;
+  let currentClip, phase, freezeTimer;
+  const playlist = api.playlist;
+  function clearFreeze() {
+    clearTimeout(freezeTimer);
+    phase = null;
+  }
+  api.signal.addEventListener("abort", clearFreeze);
   const { visual, qs, stage, hostEl, signal } = api;
   const stageHomeParent = stage.parentElement;
   const stageHomeNext = stage.nextSibling;
@@ -373,7 +380,7 @@ export function createStudy(api) {
     sync();
     if (guide && mode==="utility" && !$("alt").hidden) $("alt").click();
   }
-  function select(index, t, preservePlaying = false) {
+  function select(index, t, preservePlaying = false, clip = null) {
     exitCoverage();savedHold=0;
     exitTeaching();
     guide=null;
@@ -394,8 +401,10 @@ export function createStudy(api) {
       duel = { me:isolated.player, flash:isolated, from:Math.max(r.start,isolated.t-1),
         to:Math.min(r.end,(isolated.pop?.[0]??isolated.t+2)+(qs.has("book")?2.6:2)), marks,
         trace:[], shots:[], start:isolated.t, t:isolated.t };
-    } else if (f) duel = analyze(r,f);
-    else {
+    } else if (f) {
+      duel = analyze(r, f, clip);
+      if (duel.at) duel.offset = sightOffset(clip, duel.at);
+    } else {
       const flash = r.flashes.find(a=>a.player===me);
       duel = { me, from:r.start, to:r.end, flash, marks:[],
         trace:[], shots:[], start:r.start, t:r.end };
@@ -428,14 +437,15 @@ export function createStudy(api) {
       $("marks").append(b);
     }
   }
-  async function open(n, t, last=false, requested=null, fightAt=null) {
+  async function open(n, t, last=false, requested=null, fightAt=null, clip=null) {
     if (loading) return;
     loading = true;
     pending++;
     api.play(false);
     main.inert = true;
     try {
-      r = await api.load(n);
+      if (!playlist || r?.round !== n) r = await api.load(n);
+      if (signal.aborted) return;
       const all = fights(r);
       $("fight").replaceChildren(...all.map((a,i)=>new Option((i+1)+" / "+all.length+" · "+a.enemy_agent,i)));
       if (!all.length) $("fight").add(new Option("Full round",0));
@@ -444,11 +454,54 @@ export function createStudy(api) {
       const targetT = fightAt ?? t;
       const index = targetT != null && all.length ? all.reduce((best,f,i)=>Math.abs(targetT-f.t)<Math.abs(targetT-all[best].t)?i:best,0)
         : last ? (all.length || $("fight").length)-1 : 0;
-      select(Number.isInteger(requested) && requested>=0 && requested<$("fight").length ? requested : index,t);
+      if (playlist && (!all[index] || targetT == null || Math.abs(targetT - all[index].t) > .03)) {
+        throw Error("No tracked duel at this time. Choose another clip.");
+      }
+      select(Number.isInteger(requested) && requested>=0 && requested<$("fight").length ? requested : index,t,false,clip);
     } finally {
       main.inert = loading = false;
     }
   }
+  async function reviewClip() {
+    if (loading || signal.aborted) return;
+    while (!signal.aborted && playlist() && playlist() !== currentClip) {
+      clearFreeze();
+      currentClip = playlist();
+      const { clip, onSight, onError } = currentClip;
+      try {
+        await open(clip.round_num, null, false, null, clip.metrics_json.t_in_round_ms / 1000, clip);
+      } catch (error) {
+        if (!signal.aborted && currentClip === playlist()) onError(error.message);
+        continue;
+      }
+      if (signal.aborted || currentClip !== playlist()) continue;
+      const anchor = duel.contact ?? duel.t;
+      duel.from = Math.max(r.start, anchor - 2);
+      duel.to = Math.min(r.end, Math.max(duel.t + .25, anchor + 1));
+      phase = duel.at ? "approach" : "result";
+      onSight(duel.offset || "No clear sight");
+      jump(duel.from, true);
+    }
+  }
+
+  function updatePlaylist(t, playing) {
+    if (!phase || currentClip !== playlist()) return;
+    if (phase === "approach" && t >= duel.contact) {
+      phase = "freeze";
+      freezeTimer = setTimeout(() => {
+        if (currentClip !== playlist()) return;
+        phase = "result";
+        api.play(true);
+      }, 2000);
+    } else if (phase === "result" && !playing && t >= duel.to) {
+      phase = "done";
+      currentClip.onEnd();
+    }
+    put("view", phase === "freeze" ? "Frozen at first sight" : phase === "approach" ? "Approach"
+      : t >= duel.t ? (duel.kind === "kill" ? "Kill" : "Death") : "Result");
+    main.style.setProperty("--clip-progress", String((t - duel.from) / Math.max(.01, duel.to - duel.from)));
+  }
+
   function navigate(step) {
     const i = $("fight").selectedIndex + step;
     const count = fights(r).length || $("fight").length;
@@ -522,7 +575,7 @@ export function createStudy(api) {
   $("volume").onclick = () => { audio.click(); $("volume").setAttribute("aria-pressed",audio.getAttribute("aria-pressed")); };
   $("replay").onclick = () => jump(tucked ? (selectedOpponent()?duel.flash.t-.35:tucked.pose[0]-1) : mode==="utility" ? duel.flash.t-.35 : mode==="movement" ? duel.start-2.5 : mode==="aim" ? duel.start-.5 : duel.from, true);
   document.addEventListener("keydown",e=>{
-    if (!active || !duel || loading || e.altKey || e.ctrlKey || e.metaKey || e.target.matches("input,select,textarea")) return;
+    if (playlist || !active || !duel || loading || e.altKey || e.ctrlKey || e.metaKey || e.target.matches("input,select,textarea")) return;
     if (e.key === "Escape" && main.classList.contains("expanded")) {
       e.preventDefault();
       main.classList.remove("expanded");
@@ -686,6 +739,8 @@ export function createStudy(api) {
           "Your view turned "+direction(delta.turn)+". The bearing to "+name+" shifted "+direction(delta.shift)+". Both players affect that angle." :
           "The view changed too much to isolate a small correction."];
       }
+      if (duel.offset?.endsWith(" you")) return ["First sight", name + " was " + duel.offset,
+        "The change in elevation accounts for the gap. Check the angle before adjusting your aim."];
       return ["Estimated first sight · static map",Math.abs(at.x)<.3 ? "Centered horizontally" : "You held "+direction(at.x),
         "Your aim was "+Math.abs(at.y).toFixed(1)+"° "+(at.y<0?"low":"high")+" relative to "+name+"’s head. Step to Shot to see how the gap changed."];
     }
@@ -741,7 +796,7 @@ export function createStudy(api) {
     get trialAudio(){return $("listen").value==="trial";},
     get trial(){return pair.trial;},
     get hiddenPlayer(){return predicting ? duel.enemy : null;},
-    get begin(){return duel?.from ?? 0;}, get end(){return stopAt ?? duel?.to ?? Infinity;}, get loop(){return stopAt==null && looping;},
+    get begin(){return duel?.from ?? 0;}, get end(){return phase === "approach" ? duel.contact : stopAt ?? duel?.to ?? Infinity;}, get loop(){return stopAt==null && looping;},
     getShareState() {
       return {
         round: r?.round ?? 0,
@@ -799,7 +854,9 @@ export function createStudy(api) {
         stageHomeParent.insertBefore(stage, stageHomeNext);
       }
     },
+    reviewClip,
     async start() {
+      if (playlist) return reviewClip();
       const t = qs.has("t") ? Number(qs.get("t")) : null;
       const fightAt = qs.has("fightAt") ? Number(qs.get("fightAt")) : null;
       await open(
@@ -808,6 +865,7 @@ export function createStudy(api) {
         false,
         qs.has("clip")?Number(qs.get("clip")):null,
         Number.isFinite(fightAt)?fightAt:null,
+        api.initialClip,
       );
       if (qs.has("flashIndex")) {
         const flash = r.flashes[Number(qs.get("flashIndex"))];
@@ -863,6 +921,7 @@ export function createStudy(api) {
     },
     update(t,playing) {
       if (!active || !duel || loading) return;
+      if (playlist) return updatePlaylist(t, playing);
       if (stopAt!=null && !playing) cancelStep();
       visual.update({round:r, mode,t,me:duel.me,enemy:duel.enemy,contact:duel.contact,flash:duel.flash,alternative:alt,preview});
       if (visual.comparison !== compared) {
@@ -929,6 +988,39 @@ export function createStudy(api) {
       ctx.restore();
     },
     annotate(ctx,t,w,h,project,scale) {
+      if (playlist) {
+        if (phase !== "freeze" && !(phase === "approach" && t >= duel.contact)) return;
+        const row = nearest(r.tracks[duel.enemy], t);
+        const head = row && project([row[1], row[2], row[3] + 76]);
+        if (!head) return;
+        const colors = getComputedStyle(main);
+        const x = w / 2, y = h / 2;
+        ctx.save();
+        ctx.shadowColor = colors.getPropertyValue("--bg");
+        ctx.shadowBlur = 4;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = colors.getPropertyValue("--text");
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(Math.min(head.x, x) - 56, head.y);
+        ctx.lineTo(Math.max(head.x, x) + 56, head.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = colors.getPropertyValue("--accent");
+        ctx.beginPath();
+        ctx.moveTo(x - 10, y); ctx.lineTo(x + 10, y);
+        ctx.moveTo(x, y - 10); ctx.lineTo(x, y + 10);
+        ctx.moveTo(x + 18, y); ctx.lineTo(x + 18, head.y);
+        ctx.stroke();
+        const label = duel.offset;
+        const labelY = Math.max(14, Math.min(h - 14, (head.y + y) / 2));
+        ctx.fillStyle = colors.getPropertyValue("--bg");
+        ctx.fillRect(x + 24, labelY - 12, 88, 24);
+        ctx.fillStyle = colors.getPropertyValue("--text");
+        ctx.fillText(label, x + 68, labelY);
+        ctx.restore();
+        return;
+      }
       if(teaching.active){teaching.annotate(ctx,t,w,h,project);return;}
       if (reviewStep(t) && review.pid) {
         const row=nearest(r.tracks[review.pid],t);
