@@ -1174,7 +1174,7 @@ def finalize_device_upload(
     assets = _assets(request)
     tasks.add_task(
         _replays(request).analyze_match, device.user_id, game, result["match_id"],
-        lambda map_id: flash_service.collision_path(assets, game, map_id),
+        lambda map_id: flash_service.collision_path(assets, game, map_id) if map_id else None,
     )
     return {"match_id": result["match_id"], "analysis_status": result["analysis_status"]}
 
