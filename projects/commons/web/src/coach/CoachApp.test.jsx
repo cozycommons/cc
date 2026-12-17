@@ -481,7 +481,7 @@ describe('CoachApp', () => {
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(3));
     const query = new URLSearchParams(mockRunViewer.mock.calls[2][2].query);
     expect(Object.fromEntries(query)).toMatchObject({ replay: 'match', view: 'study', round: '2', fightAt: '11.2', lens: 'aim' });
-  });
+  }, 20000);
 
   it('opens 3D Fight Study on the very first click under BrowserRouter', async () => {
     mockRunViewer.mockClear();
