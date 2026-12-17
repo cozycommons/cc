@@ -209,15 +209,15 @@ it('picks a game from the catalog and launches that game with its own controls a
  expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
 });
 
-it('shows a Battle run’s match type, and none for an older record',async()=>{
+it('shows a Battle run’s opponent and match type, and none for an older record',async()=>{
  shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0,60]}]};
  const base=fetch.getMockImplementation();
  fetch.mockImplementation(async(url,options={})=>url.split('?')[0].endsWith('/runs')?{ok:true,json:async()=>[
-  {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing'}},
+  {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing',opponent:'Grace H.'}},
   {id:'r3',game:'battle',started_at:1.5,complete:true,metrics:{tied:true,kos:0,match_type:'timed'}},
   {id:'r2',game:'battle',started_at:1,complete:true,metrics:{won:false,kos:1}}]}:base(url,options));
  renderArcade('/arcade?game=battle');
- await screen.findByText('Last one standing · 2 KOs');
+ await screen.findByText('vs Grace H. · Last one standing · 2 KOs');
  expect(screen.getByText('Won')).toBeInTheDocument();
  expect(screen.getByText('1 KO')).toBeInTheDocument();
  expect(screen.getByText('Lost')).toBeInTheDocument();
@@ -639,6 +639,21 @@ it('puts one Tetris Friends card alongside the classics and launches the hub in 
  expect(JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/sessions'))[1].body)).toEqual({game: 'rstris'});
 });
 
+it('relaunches Battle into a held room seat and asks the movie to rejoin it', async () => {
+ shared.bundle = {installed: true, games: shellGames};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/rooms/held')
+  ? {ok: true, json: async () => ({room: 'abcdefghijkl.' + 'x'.repeat(24)})}
+  : url.endsWith('/sessions')
+   ? {ok: true, json: async () => ({id: 'shell-rejoin', game: 'blocks-shell', shell_mode: 'battle', title: 'Blocks and Friends'})}
+   : base(url, options));
+ renderArcade();
+ await screen.findByTitle('Blocks and Friends game');
+ const launches = fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'));
+ expect(launches).toHaveLength(1);
+ expect(JSON.parse(launches[0][1].body)).toEqual({game: 'battle', room: 'abcdefghijkl.' + 'x'.repeat(24), rejoin: true});
+});
+
 it.each([['Sprint','sprint'], ['Marathon','marathon'], ['Battle','battle'], ['Practice','shell-practice']])(
  'starts %s directly from the guest hub', async (name, id) => {
   shared.session = null;
@@ -678,6 +693,15 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
  expect(container.querySelector('.arcade-bar .portal-stick')).toBeInTheDocument();
  expect(container.querySelector('.arcade-layout')).toHaveAttribute('data-centered', 'true');
  expect(container.querySelector('.arcade-side')).toBeNull();
+ const shellMode = (mode, origin = 'http://localhost:8000') => fireEvent(window, new MessageEvent('message',
+  {origin, source: iframe.contentWindow, data: {type: 'arcade-shell-mode', mode}}));
+ shellMode('marathon');
+ expect(screen.getByRole('button', {name: /^Marathon/})).toHaveClass('active');
+ shellMode('practice', 'http://evil.test');
+ shellMode('settings');
+ expect(screen.getByRole('button', {name: /^Marathon/})).toHaveClass('active');
+ shellMode('room');
+ expect(screen.getByRole('button', {name: /^2P Room/})).toHaveClass('active');
  const postMessage = vi.fn();
  Object.defineProperty(iframe, 'contentWindow', {value: {postMessage, focus: vi.fn()}, configurable: true});
  fireEvent.click(screen.getByRole('button', {name: /Battle/}));
@@ -687,4 +711,30 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
  expect(container.querySelector('main.arcade')).toHaveAttribute('data-theme', 'light');
  fireEvent.click(screen.getByRole('button', {name: 'Dark'}));
  expect(container.querySelector('main.arcade')).toHaveAttribute('data-theme', 'dark');
+});
+
+it('shows leaderboards and head-to-head on the Tetris Friends lobby for a signed-in player only', async () => {
+ shared.bundle = {installed: true, games: shellGames};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.includes('/arcade/leaderboards')
+  ? {ok: true, json: async () => ({scope: 'everyone', size: 10, boards: {sprint: [], marathon: [], battle: []}})}
+  : url.endsWith('/arcade/head-to-head') ? {ok: true, json: async () => ({rivals: []})} : base(url, options));
+ renderArcade('/arcade?game=rstris');
+ for (const mode of ['Sprint', 'Marathon', 'Battle']) {
+  expect(await screen.findByRole('region', {name: mode + ' leaderboard'})).toBeVisible();
+ }
+ expect(await screen.findByRole('region', {name: 'Head-to-head'})).toBeVisible();
+ cleanup();
+ renderArcade('/arcade?game=marathon');
+ expect(await screen.findByRole('region', {name: 'Marathon leaderboard'})).toBeVisible();
+ expect(screen.queryByRole('region', {name: 'Sprint leaderboard'})).toBeNull();
+ cleanup();
+ shared.session = null;
+ fetch.mockClear();
+ fetch.mockImplementation(async url => ({ok: true, json: async () => url.endsWith('/guest/catalog')
+  ? {installed: true, games: shellGames} : {}}));
+ renderArcade('/arcade?game=rstris');
+ await screen.findByRole('button', {name: 'Play Sprint'});
+ expect(screen.queryByRole('region', {name: /leaderboard/})).toBeNull();
+ expect(fetch.mock.calls.some(([url]) => url.includes('leaderboards'))).toBe(false);
 });

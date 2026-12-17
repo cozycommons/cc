@@ -351,6 +351,11 @@ def test_battle_record_is_summarised_and_signals_the_finished_run():
     ("", {}),  # an older record
     ("<MatchType>sudden</MatchType>", {}),
     ("<BattleGameRecord><MatchType>timed</MatchType></BattleGameRecord>", {}),  # only a direct child counts
+    ("<MatchType>timed</MatchType><Opponent> Grace H. </Opponent>", {"match_type": "timed", "opponent": "Grace H."}),
+    ("<Opponent></Opponent>", {}),
+    (f"<Opponent>{'x' * 65}</Opponent>", {}),
+    ("<Opponent>a&#10;b</Opponent>", {}),
+    ("<BattleGameRecord><Opponent>Grace</Opponent></BattleGameRecord>", {}),
 ])
 def test_battle_record_keeps_its_match_type_and_duration(fields, expected):
     root = wire.parse_xml(f"<CreateBattleBucketGameRecordRQ><WonGame>true</WonGame>{fields}</CreateBattleBucketGameRecordRQ>")
@@ -675,6 +680,44 @@ def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path)
         assert client.post("/arcade/" + path, json={"game": wire.SHELL}).status_code == 404
 
 
+def test_shell_launch_carries_the_player_and_offers_the_no_eval_bridge_for_the_verified_ruffle(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from arcade.package_store import unpack
+    from tests.test_arcade_package import package_bytes
+
+    shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
+    stock = unpack(package_bytes(games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "stock")
+    bridged = unpack(package_bytes(movie=b"other", games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "bridged")
+    runtime = b"before;" + practice.STOCK + b";after"
+    (bridged.root / "player" / "ruffle.js").write_bytes(runtime)
+    monkeypatch.setattr(practice, "RUFFLE_DIGEST", sha256(runtime).hexdigest())
+    state = Profiles()
+    state.names = {"alice": "Alice B."}
+    current = {"bundle": stock}
+    app = FastAPI()
+    app.dependency_overrides.update({current_user: lambda: SimpleNamespace(id="alice"),
+                                     package: lambda: current["bundle"], store: lambda: state})
+    app.include_router(router, prefix="/arcade")
+    app.state.arcade_packages = SimpleNamespace(current=lambda: current["bundle"],
+                                                version={stock.digest: stock, bridged.digest: bridged}.get)
+    client = TestClient(app)
+
+    payload = client.post("/arcade/sessions", json={"game": "sprint"}).json()
+    assert payload["bridge"] is False
+    assert payload["player"] == {"name": "Alice B.", "avatar": wire.DEFAULT_AVATAR, **wire.FIRST_BATTLE}
+    assert "rooms" not in payload
+    assert client.get(payload["root"] + "/player/" + practice.PLAYER).status_code == 404
+
+    current["bundle"] = bridged
+    state.standings = {"battle": {"rank": 6, "half_stars": 3}}
+    payload = client.post("/arcade/sessions", json={"game": "marathon"}).json()
+    assert payload["bridge"] is True and payload["player"] | {"name": None} == {"name": None, "avatar": wire.DEFAULT_AVATAR, "rank": 6, "half_stars": 3}
+    assert client.get(payload["root"] + "/player/" + practice.PLAYER).content == b"before;" + practice.LOOKUP + b";after"
+    assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()["bridge"] is True
+    assert "player" not in client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()
+
+
 def test_shell_catalog_keeps_verified_hosted_practice_on_its_own_version(tmp_path, monkeypatch):
     from hashlib import sha256
 
@@ -853,3 +896,29 @@ def test_custom_in_game_nickname_overrides_commons_display_name():
         Settings(avatar="0.gif")
     with pytest.raises(Exception):
         Settings(avatar="../19.gif")
+
+
+def test_leaderboards_and_head_to_head_are_per_signed_in_player():
+    calls = []
+
+    class Boards(Profiles):
+        def leaderboard(self, game, user_id, friends, limit):
+            calls.append((game, user_id, friends, limit))
+            return [{"place": 1, "me": True, "name": "Ada", "avatar": None, "best_time_ms": 61230}]
+
+        def rivals(self, user_id, limit):
+            return [{"name": "Grace", "avatar": "12.gif", "wins": 2, "losses": 1, "draws": 0,
+                     "last_played_at": "2026-12-16T05:00:00+00:00"}]
+
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides.update({store: Boards})
+    client = TestClient(app)
+    assert client.get("/arcade/leaderboards").status_code == 401
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="ada")
+    boards = client.get("/arcade/leaderboards?scope=friends").json()
+    assert boards["scope"] == "friends" and set(boards["boards"]) == {"sprint", "marathon", "battle"}
+    assert boards["boards"]["sprint"][0]["avatar"] == wire.DEFAULT_AVATAR
+    assert calls == [(game, "ada", True, boards["size"]) for game in ("sprint", "marathon", "battle")]
+    assert client.get("/arcade/leaderboards?scope=world").status_code == 422
+    assert client.get("/arcade/head-to-head").json()["rivals"][0]["avatar"] == "12.gif"

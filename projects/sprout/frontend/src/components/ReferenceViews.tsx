@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { BookOpen, Compass, ExternalLink, Film, Link2, Plug, Sparkles } from "lucide-react";
 import type { PluginCourseSummary } from "../../../src/release";
+import type { FridgeLibraryItem } from "../api";
+import { FridgeCourses } from "./FridgeCourses";
 
 type PluginStatus = "unconfigured" | "connected" | "offline";
 
@@ -219,6 +221,7 @@ export function RoadmapView({
 }
 
 interface CoursesViewProps {
+  fridgeCourses?: FridgeLibraryItem[];
   pluginCourses: PluginCourseSummary[];
   pluginStatus: PluginStatus;
   onOpenRoadmap: () => void;
@@ -250,6 +253,7 @@ const COURSE_SLOTS = [
 ];
 
 export function CoursesView({
+  fridgeCourses = [],
   pluginCourses,
   pluginStatus,
   onOpenRoadmap,
@@ -258,50 +262,55 @@ export function CoursesView({
   const [selectedId, setSelectedId] = useState(COURSE_SLOTS[0].id);
   const selected = COURSE_SLOTS.find((c) => c.id === selectedId) ?? COURSE_SLOTS[0];
 
-  if (pluginCourses.length > 0) {
+  if (fridgeCourses.length > 0 || pluginCourses.length > 0) {
     return (
-      <section className="sp-card sp-stack" aria-labelledby="courses-heading">
-        <div className="sp-row sp-row--between">
-          <div>
-            <p className="sp-eyebrow">VIDEO COURSES · LOCAL PLUGIN LIVE</p>
-            <h2 id="courses-heading">Course Library ({pluginCourses.length})</h2>
-          </div>
-          <span className="sp-pill sp-pill--ok">Connected</span>
-        </div>
-
-        <p className="sp-muted" style={{ margin: 0 }}>
-          Loaded directly from your private local Sprout server over HTTPS. Videos and transcripts stay on your machine and never touch Cozy Commons.
-        </p>
-
-        <div className="sp-grid-2">
-          {pluginCourses.map((course) => (
-            <article key={course.id} className="sp-phrase-row sp-stack">
-              <div className="sp-row sp-row--between">
-                <strong>{course.title}</strong>
-                <span className="sp-pill">{course.lesson_count} lessons</span>
+      <div className="sp-stack">
+        {fridgeCourses.length > 0 && <FridgeCourses items={fridgeCourses} />}
+        {pluginCourses.length > 0 && (
+          <section className="sp-card sp-stack" aria-labelledby="courses-heading">
+            <div className="sp-row sp-row--between">
+              <div>
+                <p className="sp-eyebrow">VIDEO COURSES · LOCAL PLUGIN LIVE</p>
+                <h2 id="courses-heading">Course Library ({pluginCourses.length})</h2>
               </div>
-              <div className="sp-row">
-                <a
-                  className="sp-back"
-                  href={course.roadmap_url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Open course roadmap
-                  <ExternalLink size={14} aria-hidden="true" />
-                </a>
-              </div>
-            </article>
-          ))}
-        </div>
+              <span className="sp-pill sp-pill--ok">Connected</span>
+            </div>
 
-        <div className="sp-row">
-          <Button className="sp-btn--primary" onClick={onJumpSpeak}>
-            Practice connected Phrase Packs
-          </Button>
-          <Button onClick={onOpenRoadmap}>Plugin settings</Button>
-        </div>
-      </section>
+            <p className="sp-muted" style={{ margin: 0 }}>
+              Loaded directly from your private local Sprout server over HTTPS. Videos and transcripts stay on your machine and never touch Cozy Commons.
+            </p>
+
+            <div className="sp-grid-2">
+              {pluginCourses.map((course) => (
+                <article key={course.id} className="sp-phrase-row sp-stack">
+                  <div className="sp-row sp-row--between">
+                    <strong>{course.title}</strong>
+                    <span className="sp-pill">{course.lesson_count} lessons</span>
+                  </div>
+                  <div className="sp-row">
+                    <a
+                      className="sp-back"
+                      href={course.roadmap_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open course roadmap
+                      <ExternalLink size={14} aria-hidden="true" />
+                    </a>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            <div className="sp-row">
+              <Button className="sp-btn--primary" onClick={onJumpSpeak}>
+                Practice connected Phrase Packs
+              </Button>
+              <Button onClick={onOpenRoadmap}>Plugin settings</Button>
+            </div>
+          </section>
+        )}
+      </div>
     );
   }
 
@@ -318,7 +327,7 @@ export function CoursesView({
       </div>
 
       <p className="sp-muted" style={{ margin: 0 }}>
-        No purchased or copyrighted video courses are stored in Cozy Commons. These slots preserve the Sprout Course Library and Stop-Bridge layout so your private local course server can plug back in cleanly.
+        No purchased or copyrighted video courses are stored in Cozy Commons. Publish a personal course archive with <code>fridge freeze &lt;folder&gt; --ns sprout/courses --publish --app sprout</code> to stream it here from your Drive via the VPS hot cache, or connect a local plugin server.
       </p>
 
       <div className="sp-grid-2">

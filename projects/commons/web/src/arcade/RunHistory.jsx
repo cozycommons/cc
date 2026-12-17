@@ -23,7 +23,7 @@ function result(run) {
   if (run.game === 'marathon') return {value: `${(m.score ?? 0).toLocaleString()} pts`,
     detail: `Level ${m.level ?? 1} · ${m.lines ?? 0} lines`};
   if (run.game === 'battle') return {value: m.won ? 'Won' : m.tied ? 'Tied' : 'Lost',
-    detail: [MATCH_TYPES[m.match_type], m.kos != null && `${m.kos} KO${m.kos === 1 ? '' : 's'}`, m.rank != null && `Rank ${m.rank}`].filter(Boolean).join(' · ')};
+    detail: [m.opponent && `vs ${m.opponent}`, MATCH_TYPES[m.match_type], m.kos != null && `${m.kos} KO${m.kos === 1 ? '' : 's'}`, m.rank != null && `Rank ${m.rank}`].filter(Boolean).join(' · ')};
   return {value: 'Finished', detail: ''};
 }
 

@@ -332,3 +332,71 @@ export const sproutApi = {
     }),
   brief: () => api<TutorBrief>("/api/sprout/brief"),
 };
+
+export interface FridgeLibraryItem {
+  library_id: string;
+  label: string;
+  kind: "media" | "site" | "game";
+  entry: string;
+  app: string | null;
+  member_count: number;
+  bytes: number;
+  published_at: string;
+}
+
+export interface FridgeMember {
+  path: string;
+  size: number;
+  content_type: string;
+  state: "cold" | "queued" | "filling" | "hot";
+  bytes_ready?: number;
+  pinned: boolean;
+}
+
+export interface FridgeTicket {
+  base_url: string;
+  expires_at: string;
+  content_origin_isolated?: boolean;
+}
+
+async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const code =
+      payload && typeof payload === "object" && "error" in payload && payload.error && typeof payload.error === "object" && "code" in payload.error && typeof payload.error.code === "string"
+        ? payload.error.code
+        : "";
+    throw Object.assign(new Error(code || `Fridge request failed (${response.status})`), { code, status: response.status });
+  }
+  return payload as T;
+}
+
+export const fridgeApi = {
+  library: async (): Promise<FridgeLibraryItem[]> => {
+    try {
+      const data = await fridgeRequest<{ items?: FridgeLibraryItem[] }>("/_commons/fridge/library");
+      return Array.isArray(data.items) ? data.items : [];
+    } catch {
+      return [];
+    }
+  },
+  members: (libraryId: string, cursor?: string) =>
+    fridgeRequest<{ members: FridgeMember[]; next: string | null }>(
+      `/_commons/fridge/library/${encodeURIComponent(libraryId)}/members${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    ),
+  warm: (libraryId: string, paths: string[]) =>
+    fridgeRequest<{ items: { path: string; state: string }[] }>(
+      `/_commons/fridge/library/${encodeURIComponent(libraryId)}/warm`,
+      { method: "POST", body: JSON.stringify({ paths }) },
+    ),
+  ticket: (libraryId: string) =>
+    fridgeRequest<FridgeTicket>(`/_commons/fridge/library/${encodeURIComponent(libraryId)}/ticket`, {
+      method: "POST",
+      body: "{}",
+    }),
+};

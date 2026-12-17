@@ -1,6 +1,8 @@
 import base64
 import binascii
 import hashlib
+import hmac
+import os
 import re
 import secrets
 import time
@@ -443,11 +445,16 @@ class Member(Strict):
         return checked_member_path(value)
 
 
+APP_SLUG_RE = re.compile(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')
+AppSlug = Annotated[str, StringConstraints(min_length=1, max_length=30, pattern=r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')]
+
+
 class Publish(Strict):
     object_sha256: Sha256
     label: Label
     kind: Literal['media', 'site', 'game']
     entry: str = Field(max_length=1024)
+    app: AppSlug | None = None
     members: list[Member] = Field(min_length=1, max_length=MAX_MEMBERS)
 
     @model_validator(mode='after')
@@ -511,16 +518,33 @@ def open_members(fridge: Store, config: CacheConfig, owner_user_id: str, library
     return answer['items']
 
 
-def owned_library(fridge: Store, owner_user_id: str, library_id: UUID) -> dict:
+def app_caller_scope(request: Request) -> tuple[str | None, str | None]:
+    callers = request.headers.getlist('x-commons-apps-caller')
+    if not callers:
+        return None, None
+    secret = os.environ.get('APPS_MANAGER_CALLER_SECRET', '')
+    if not secret or len(callers) != 1 or not hmac.compare_digest(callers[0].encode(), secret.encode()):
+        raise FridgeError(403, 'forbidden')
+    slugs = request.headers.getlist('x-commons-app-slug')
+    origins = request.headers.getlist('x-commons-app-origin')
+    if len(slugs) != 1 or len(slugs[0]) > 30 or not APP_SLUG_RE.fullmatch(slugs[0]):
+        raise FridgeError(422, 'invalid_request')
+    if len(origins) != 1 or not cache.valid_origin(origins[0]):
+        raise FridgeError(422, 'invalid_request')
+    return slugs[0], origins[0]
+
+
+def owned_library(fridge: Store, owner_user_id: str, library_id: UUID, required_app: str | None = None) -> dict:
     entry = fridge.library_entry(owner_user_id, str(library_id))
-    if not entry:
+    if not entry or (required_app is not None and entry.get('app') != required_app):
         raise FridgeError(404, 'not_found')
     return entry
 
 
 def library_view(entry: dict) -> dict:
     return {'library_id': entry['id'], 'label': entry['label'], 'kind': entry['kind'], 'entry': entry['entry'],
-            'member_count': entry['member_count'], 'bytes': entry['bytes'], 'published_at': entry['published_at']}
+            'app': entry.get('app'), 'member_count': entry['member_count'], 'bytes': entry['bytes'],
+            'published_at': entry['published_at']}
 
 
 def item_view(item: dict) -> dict:
@@ -557,7 +581,7 @@ async def publish(request: Request, node=Depends(current_node), fridge: Store = 
         raise FridgeError(413, 'too_large')
     form = await body(request, Publish)
     outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
-                             [member.model_dump() for member in form.members])
+                             [member.model_dump() for member in form.members], form.app)
     if outcome == 'not_found':
         raise FridgeError(404, 'not_found')
     if outcome == 'invalid_request':
@@ -574,14 +598,18 @@ def unpublish(library_id: UUID, request: Request, node=Depends(current_node), fr
 
 
 @router.get('/library')
-def library(user=Depends(current_user), fridge: Store = Depends(store)):
-    return {'items': [library_view(entry) for entry in fridge.library(str(user.id))]}
+def library(request: Request, app: Annotated[AppSlug | None, Query()] = None,
+            user=Depends(current_user), fridge: Store = Depends(store)):
+    app_slug, _ = app_caller_scope(request)
+    scope = app_slug if app_slug is not None else app
+    return {'items': [library_view(entry) for entry in fridge.library(str(user.id), scope)]}
 
 
 @router.get('/library/{library_id}/members')
-def library_members(library_id: UUID, cursor: Annotated[str | None, Query(max_length=1024)] = None,
+def library_members(library_id: UUID, request: Request, cursor: Annotated[str | None, Query(max_length=1024)] = None,
                     user=Depends(current_user), fridge: Store = Depends(store)):
-    owned_library(fridge, str(user.id), library_id)
+    app_slug, _ = app_caller_scope(request)
+    owned_library(fridge, str(user.id), library_id, app_slug)
     page = fridge.members(str(library_id), cursor, MEMBER_PAGE)
     items = {item['path']: item for item in fridge.items_between(str(library_id), page[0]['path'], page[-1]['path'])} if page else {}
     return {
@@ -598,19 +626,22 @@ def ticket(library_id: UUID, request: Request, user=Depends(current_user), fridg
     config = cache_config(request)
     if config.ticket_secret is None:
         raise FridgeError(503, 'unavailable')
-    owned_library(fridge, str(user.id), library_id)
+    app_slug, app_origin = app_caller_scope(request)
+    owned_library(fridge, str(user.id), library_id, app_slug)
     expires_at = int(time.time()) + cache.TICKET_SECONDS
-    minted = cache.mint_ticket(config.ticket_secret, str(user.id), str(library_id), expires_at)
+    minted = cache.mint_ticket(config.ticket_secret, str(user.id), str(library_id), expires_at, origin=app_origin)
     base = config.content_origin or str(request.base_url).rstrip('/')
     return {'base_url': f'{base}/fridge/c/{minted}/',
-            'expires_at': datetime.fromtimestamp(expires_at, timezone.utc).isoformat()}
+            'expires_at': datetime.fromtimestamp(expires_at, timezone.utc).isoformat(),
+            'content_origin_isolated': config.content_origin is not None}
 
 
 @router.post('/library/{library_id}/warm')
 async def warm(library_id: UUID, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
     form = await body(request, Warm)
     config = cache_config(request)
-    owned_library(fridge, str(user.id), library_id)
+    app_slug, _ = app_caller_scope(request)
+    owned_library(fridge, str(user.id), library_id, app_slug)
     opened = open_members(fridge, config, str(user.id), str(library_id), list(dict.fromkeys(form.paths)))
     return {'items': [{'path': item['path'], 'state': item['state']} for item in opened]}
 
@@ -762,41 +793,75 @@ def stream(fridge: Store, config: CacheConfig, row: dict, start: int, end: int):
             position += len(block)
 
 
+def ticket_cors_headers(allowed_origin: str | None) -> dict[str, str]:
+    if not allowed_origin:
+        return {}
+    return {
+        'Access-Control-Allow-Origin': allowed_origin,
+        'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, ETag',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+        'Vary': 'Origin',
+    }
+
+
 def content_response(ticket: str, member_path: str, request: Request, fridge: Store) -> Response:
     config = cache_config(request)
     if config.ticket_secret is None:
         raise FridgeError(404, 'not_found')
-    opened = cache.open_ticket(config.ticket_secret, ticket)
+    opened = cache.open_ticket_with_origin(config.ticket_secret, ticket)
     if opened is None:
         raise FridgeError(403, 'forbidden')
-    owner_user_id, library_id, expires_at = opened
+    owner_user_id, library_id, expires_at, allowed_origin = opened
+    cors = ticket_cors_headers(allowed_origin)
     if expires_at <= time.time():
-        raise FridgeError(410, 'expired')
+        raise FridgeError(410, 'expired', headers=cors)
     if not fridge.library_entry(owner_user_id, library_id):
-        raise FridgeError(404, 'not_found')
+        raise FridgeError(404, 'not_found', headers=cors)
     member = fridge.member(library_id, member_path)
     if not member:
-        raise FridgeError(404, 'not_found')
+        raise FridgeError(404, 'not_found', headers=cors)
     maybe_sweep(fridge, config)
     try:
         open_members(fridge, config, owner_user_id, library_id, [member_path])
     except StoreRefusal as refusal:
-        raise FridgeError(REFUSALS.get(refusal.code, 409), refusal.code) from None
+        raise FridgeError(REFUSALS.get(refusal.code, 409), refusal.code, headers=cors) from None
     size = member['size']
-    headers = {**CONTENT_HEADERS, 'ETag': f'"{member["sha256"]}"', 'Accept-Ranges': 'bytes',
+    headers = {**CONTENT_HEADERS, **cors, 'ETag': f'"{member["sha256"]}"', 'Accept-Ranges': 'bytes',
                **cache.disposition_headers(member['content_type'], member_path, config.content_origin is not None)}
     wanted = cache.byte_range(request.headers.get('range'), size)
     if wanted is False:
-        raise FridgeError(416, 'invalid_request', headers={'Content-Range': f'bytes */{size}'})
+        raise FridgeError(416, 'invalid_request', headers={**cors, 'Content-Range': f'bytes */{size}'})
     if size == 0:
         return Response(b'', status_code=200, headers=headers)
     start, end = wanted or (0, size - 1)
-    row = wait_for(fridge, cache.item_id(library_id, member_path), start)
+    try:
+        row = wait_for(fridge, cache.item_id(library_id, member_path), start)
+    except FridgeError as error:
+        error.headers = {**cors, **error.headers}
+        raise
     headers['Content-Length'] = str(end - start + 1)
     if wanted:
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
     return StreamingResponse(stream(fridge, config, row, start, end), status_code=206 if wanted else 200,
                              headers=headers)
+
+
+@router.options('/c/{ticket}/{member_path:path}')
+def content_options(ticket: str, member_path: str, request: Request):
+    config = cache_config(request)
+    if config.ticket_secret is None:
+        return Response(status_code=404, headers=CONTENT_HEADERS)
+    opened = cache.open_ticket_with_origin(config.ticket_secret, ticket)
+    if opened is None or opened[3] is None or opened[2] <= time.time():
+        return Response(status_code=403, headers=CONTENT_HEADERS)
+    headers = {
+        **CONTENT_HEADERS,
+        **ticket_cors_headers(opened[3]),
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Headers': 'Range',
+        'Access-Control-Max-Age': '600',
+    }
+    return Response(status_code=204, headers=headers)
 
 
 @router.get('/c/{ticket}/{member_path:path}')

@@ -392,4 +392,235 @@ describe("Sprout frontend", () => {
       root.unmount();
     });
   });
+
+  test("loads app-scoped Fridge courses, warms cold lessons, and plays with matching VTT subtitles", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let members = [
+      { path: "unit1/lesson1.mp4", size: 200_000_000, content_type: "video/mp4", state: "cold", bytes_ready: 0, pinned: false },
+      { path: "unit1/lesson1.vtt", size: 1200, content_type: "text/vtt", state: "cold", bytes_ready: 0, pinned: false },
+    ];
+    const warmed: string[][] = [];
+    const ticketBase = "https://api.cozycommons.dev/fridge/c/v2_ticket_abc/";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "u1", role: "owner" });
+        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
+        if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url.endsWith("/_commons/fridge/library")) {
+          return Response.json({
+            items: [
+              {
+                library_id: "lib-canto-1",
+                label: "canto-101",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 2,
+                bytes: 200_001_200,
+                published_at: "2026-12-16T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-canto-1/members")) {
+          return Response.json({ members, next: null });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-canto-1/ticket")) {
+          return Response.json({ base_url: ticketBase, expires_at: "2099-01-01T00:00:00Z" });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-canto-1/warm")) {
+          const body = JSON.parse(String(init?.body || "{}")) as { paths: string[] };
+          warmed.push(body.paths);
+          members = members.map((m) => (body.paths.includes(m.path) ? { ...m, state: "queued" } : m));
+          return Response.json({ items: body.paths.map((p) => ({ path: p, state: "queued" })) });
+        }
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<SproutApp />);
+    });
+
+    expect(container.textContent).toContain("Fridge · 1 course");
+    const coursesTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Courses"),
+    ) as HTMLElement | undefined;
+    expect(coursesTab).toBeTruthy();
+    await act(async () => {
+      coursesTab?.click();
+    });
+
+    expect(container.textContent).toContain("Your Fridge Courses (1)");
+    expect(container.textContent).toContain("canto-101");
+
+    const playBtn = container.querySelector('button[aria-label="Play unit1/lesson1.mp4"]') as HTMLButtonElement | null;
+    expect(playBtn).toBeTruthy();
+    await act(async () => {
+      playBtn?.click();
+    });
+
+    expect(warmed).toEqual([["unit1/lesson1.mp4", "unit1/lesson1.vtt"]]);
+    expect(container.textContent).toContain("Thawing from your freezer");
+
+    members = members.map((m) => ({
+      ...m,
+      state: "filling",
+      bytes_ready: Math.floor(m.size / 2),
+    }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+
+    const video = container.querySelector('[data-testid="sprout-fridge-video"]') as HTMLVideoElement | null;
+    expect(video).toBeTruthy();
+    expect(video?.getAttribute("src")).toBe(`${ticketBase}unit1/lesson1.mp4`);
+    const track = video?.querySelector("track");
+    expect(track?.getAttribute("src")).toBe(`${ticketBase}unit1/lesson1.vtt`);
+    expect(container.textContent).toContain("Thawing (50%)");
+
+    await act(async () => {
+      root.unmount();
+    });
+    vi.useRealTimers();
+  });
+
+  test("launches interactive HTML Fridge courses only on an isolated content origin", async () => {
+    let isolated = false;
+    const warmed: string[][] = [];
+    let members = [
+      { path: "index.html", size: 4200, content_type: "text/html", state: "cold", bytes_ready: 0, pinned: false },
+      { path: "assets/app.js", size: 12000, content_type: "application/javascript", state: "cold", bytes_ready: 0, pinned: false },
+    ];
+    const openedTabs: Array<{ opener: unknown; location: { href: string }; closed: boolean; close: () => void }> = [];
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => {
+      const tab = {
+        opener: window,
+        location: { href: "" },
+        closed: false,
+        close() {
+          this.closed = true;
+        },
+      };
+      openedTabs.push(tab);
+      return tab as unknown as Window;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "u1", role: "owner" });
+        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
+        if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url.endsWith("/_commons/fridge/library")) {
+          return Response.json({
+            items: [
+              {
+                library_id: "lib-site-1",
+                label: "tone-trainer-web",
+                kind: "site",
+                entry: "index.html",
+                app: "sprout",
+                member_count: 2,
+                bytes: 16200,
+                published_at: "2026-12-16T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-site-1/members")) {
+          return Response.json({ members, next: null });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-site-1/ticket")) {
+          return Response.json({
+            base_url: isolated
+              ? "https://files.cozycommons.dev/fridge/c/v2_site_tok/"
+              : "https://api.cozycommons.dev/fridge/c/v2_site_tok/",
+            expires_at: "2099-01-01T00:00:00Z",
+            content_origin_isolated: isolated,
+          });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-site-1/warm")) {
+          const body = JSON.parse(String(init?.body || "{}")) as { paths: string[] };
+          warmed.push(body.paths);
+          members = members.map((m) => (body.paths.includes(m.path) ? { ...m, state: "queued" } : m));
+          return Response.json({ items: body.paths.map((p) => ({ path: p, state: "queued" })) });
+        }
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<SproutApp />);
+    });
+
+    const coursesTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Courses"),
+    ) as HTMLElement | undefined;
+    await act(async () => {
+      coursesTab?.click();
+    });
+
+    expect(container.textContent).toContain("Interactive site");
+    const openBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Open interactive course"),
+    ) as HTMLButtonElement | undefined;
+    expect(openBtn).toBeTruthy();
+
+    // Without isolated content origin: closes tab and shows notice.
+    await act(async () => {
+      openBtn?.click();
+    });
+    expect(openedTabs).toHaveLength(1);
+    expect(openedTabs[0].opener).toBeNull();
+    expect(openedTabs[0].closed).toBe(true);
+    expect(container.textContent).toContain("FRIDGE_CONTENT_ORIGIN");
+
+    // Remount with isolated content origin enabled: warms entry and opens files.cozycommons.dev.
+    isolated = true;
+    await act(async () => {
+      root.unmount();
+    });
+    const root2 = createRoot(container);
+    await act(async () => {
+      root2.render(<SproutApp />);
+    });
+    const coursesTab2 = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Courses"),
+    ) as HTMLElement | undefined;
+    await act(async () => {
+      coursesTab2?.click();
+    });
+    const openBtn2 = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Open interactive course"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      openBtn2?.click();
+    });
+
+    expect(warmed).toEqual([["index.html"]]);
+    expect(openedTabs).toHaveLength(2);
+    expect(openedTabs[1].opener).toBeNull();
+    expect(openedTabs[1].closed).toBe(false);
+    expect(openedTabs[1].location.href).toBe("https://files.cozycommons.dev/fridge/c/v2_site_tok/index.html");
+
+    openSpy.mockRestore();
+    await act(async () => {
+      root2.unmount();
+    });
+  });
 });

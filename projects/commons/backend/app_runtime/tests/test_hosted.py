@@ -1439,3 +1439,50 @@ def test_directory_revision_tracks_visible_changes_without_disclosing_private_ro
     record["members"][OTHER] = "member"
     api.store.put(record)
     assert "Open Trip" in client.get("/").text
+
+
+def test_commons_fridge_bridge_scopes_requests_to_verified_app_and_user(edge, monkeypatch):
+    client, api = edge
+    seen = []
+
+    def fake_upstream(method, url, headers, payload):
+        seen.append((method, url, dict(headers), payload))
+        return 200, json.dumps({"ok": True, "url": url}).encode()
+
+    monkeypatch.setattr(api, "_fridge_upstream", fake_upstream)
+    app_host = "trip.example.test"
+    edge_headers = {"X-Commons-Edge-Auth": EDGE_SECRET, "X-Commons-Edge-Host": app_host}
+    # Without session, refused
+    assert client.get("/_commons/fridge/library", headers=edge_headers).status_code == 401
+
+    session = api.hosted_auth.new_session(app_host, "owner-token")
+    client.cookies.set(SESSION, session, domain=api.settings.portal, path="/")
+
+    # Cross-app origin refused
+    bad_origin = {**edge_headers, "Origin": "https://other.example.test"}
+    assert client.get("/_commons/fridge/library", headers=bad_origin).status_code == 403
+
+    # Valid GET library from same app
+    good_get = {**edge_headers, "Sec-Fetch-Site": "same-origin"}
+    resp = client.get("/_commons/fridge/library", headers=good_get)
+    assert resp.status_code == 200 and resp.json()["ok"] is True
+    method, url, hdrs, payload = seen[-1]
+    assert method == "GET" and url == "https://api.example.test/fridge/library"
+    assert hdrs["Authorization"] == "Bearer owner-token"
+    assert hdrs["X-Commons-Apps-Caller"] == CALLER
+    assert hdrs["X-Commons-App-Slug"] == "trip"
+    assert hdrs["X-Commons-App-Origin"] == "https://trip.example.test"
+    assert payload is None
+
+    # POST ticket requires exact app origin
+    lib_id = "11111111-1111-4111-8111-111111111111"
+    assert client.post(f"/_commons/fridge/library/{lib_id}/ticket", headers=good_get).status_code == 403
+    good_post = {**edge_headers, "Origin": f"https://{app_host}", "Sec-Fetch-Site": "same-origin"}
+    tresp = client.post(f"/_commons/fridge/library/{lib_id}/ticket", headers=good_post, json={})
+    assert tresp.status_code == 200
+    assert seen[-1][0] == "POST" and seen[-1][1].endswith(f"/fridge/library/{lib_id}/ticket")
+
+    # Unauthorized user on private app refused
+    other_session = api.hosted_auth.new_session(app_host, "other-token")
+    client.cookies.set(SESSION, other_session, domain=api.settings.portal, path="/")
+    assert client.get("/_commons/fridge/library", headers=good_get).status_code == 403
