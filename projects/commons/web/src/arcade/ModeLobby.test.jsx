@@ -75,4 +75,16 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.getByText('W A S D')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Host Co-op/i })).toBeNull();
   });
+
+  it('badges openbf as WebGPU without Co-op and links its own lobby', async () => {
+    const openbf = { id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false };
+    renderLobby({ games: [openbf], hub: rstrisHubFor([openbf]) });
+    const spotlight = screen.getByRole('heading', { name: openbf.title }).closest('section');
+    expect(within(spotlight).queryByText(/Co-op/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Game info' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Xbox · WebGPU/)).toBeTruthy();
+    expect(within(dialog).queryByText(/Co-op/)).toBeNull();
+    expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/openbf');
+  });
 });

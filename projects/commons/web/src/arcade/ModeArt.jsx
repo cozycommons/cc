@@ -132,6 +132,31 @@ function HaloRing() {
   </>;
 }
 
+function TwinSunFront() {
+  return <>
+    <path fill="#2a1f4a" d="M0 18h64v10H0z"/>
+    <path fill="#e9e4ff" d="M3 3h1v1H3zm9 6h1v1h-1zm8-5h1v1h-1zm9 9h1v1h-1zM5 14h1v1H5zm56-11h1v1h-1zm-4 10h1v1h-1zM34 2h1v1h-1z"/>
+    <path fill="#9fe7ff" d="M16 12h1v1h-1zm23-8h1v1h-1z"/>
+    <path fill="#ff8a3d" d="M45 7h5v1h1v4h-1v1h-5v-1h-1V8h1z"/>
+    <path fill="#ffc861" d="M46 8h3v1h1v2h-1v1h-3v-1h-1V9h1z"/>
+    <path fill="#fff0b3" d="M53 12h3v1h1v2h-1v1h-3v-1h-1v-2h1z"/>
+    <path fill="#3a4766" d="M6 8h15v1h4v2h-4v1H6l-2-1V9z"/>
+    <path fill="#8ea3c7" d="M7 8h13v1H7zm1 2h11v1H8z"/>
+    <path fill="#c9d6ee" d="M11 6h4v2h-4z"/>
+    <path fill="#6ff0ff" d="M3 9h1v2H3z"/>
+    <path fill="#3a4766" d="M27 14h9v1h2v1h-2v1h-9l-1-1v-1z"/>
+    <path fill="#8ea3c7" d="M28 15h7v1h-7z"/>
+    <path fill="#6ff0ff" d="M25 15h1v1h-1z"/>
+    <path fill="#c4884d" d="M0 27h10v-2h9v1h8v-2h12v2h9v-1h16v15H0z"/>
+    <path fill="#e2ad6b" d="M0 27h10v-2h9v1h8v-2h12v2h9v-1h16v2H47v1h-9v-2H28v2h-9v-1h-9v2H0z"/>
+    <path fill="#8d5a34" d="M0 33h64v7H0z"/>
+    <path fill="none" stroke="#5de4ff" strokeOpacity=".55" strokeWidth=".5" d="M0 30.5h64M0 35.5h64M32 27v13M22 27l-8 13M42 27l8 13M12 27L0 37M52 27l12 10"/>
+    <path fill="#20304d" d="M31 19h2v8h-2z"/>
+    <path fill="#5de4ff" d="M30 18h4v1h-4zm-1 2h1v1h-1zm5 0h1v1h-1z"/>
+    <path fill="#ff5d6e" d="M33 20h3v2h-3z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -142,6 +167,7 @@ const SCENES = {
   coop: {Scene: CoopArena, background: '#255a58'},
   wasm: {Scene: WasmCore, background: '#273654'},
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
+  openbf: {Scene: TwinSunFront, background: '#120d24'},
   web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
 };
 
