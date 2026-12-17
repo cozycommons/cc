@@ -1176,7 +1176,7 @@ def finalize_device_upload(
         _replays(request).analyze_match, device.user_id, game, result["match_id"],
         lambda map_id: flash_service.collision_path(assets, game, map_id),
     )
-    return result
+    return {"match_id": result["match_id"], "analysis_status": result["analysis_status"]}
 
 
 def _finalize_upload(request: Request, upload_id: str, payload: FinalizeUploadRequest, user_id: str):

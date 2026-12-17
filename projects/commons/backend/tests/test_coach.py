@@ -330,7 +330,7 @@ def test_map_asset_store_publish_lru_and_private_stream(tmp_path: Path, monkeypa
 
 
 @pytest.fixture
-def tape_devices(monkeypatch, tmp_path):
+def tape_devices(tmp_path):
     from coach import devices
 
     devices.attempts.cache_clear()
@@ -351,7 +351,7 @@ def tape_devices(monkeypatch, tmp_path):
     return client, db, owner, info
 
 
-def test_device_enrollment_upload_and_revocation(tape_devices, monkeypatch):
+def test_device_enrollment_upload_and_revocation(tape_devices):
     client, db, owner, info = tape_devices
     session = {"Authorization": "Bearer session"}
     other = {"Authorization": "Bearer second"}
@@ -373,19 +373,26 @@ def test_device_enrollment_upload_and_revocation(tape_devices, monkeypatch):
     device = {"Authorization": f"Bearer {token}"}
     for path in ("devices", "profile", "matches", view):
         assert client.get(path, headers=device).status_code == 401
-    blob = gzip.compress(b'{"match_id":"demo","rounds":[1]}')
+    blob = gzip.compress(json.dumps({
+        "match_id": "demo", "map": "Bind", "rounds": [{"start": 0, "buy_end": 1000}],
+        "players": {"me": {"agent": "Jett", "team": "Blue", "tracked": True}, "foe": {"team": "Red"}},
+        "damage": [{"puuid": "me", "victim": "foe", "killed": True, "part": "head", "t": 2000, "round": 0}],
+        "scoreboard": {"stats": {"me": {"kills": 1, "score": 250}}, "winners": ["Blue"]},
+    }).encode())
     payload = {"match_id": "demo", "expected_bytes": len(blob), "expected_sha256": hashlib.sha256(blob).hexdigest()}
     assert client.post("uploads/begin", headers=device, json=payload).status_code == 401
     begin = "device/uploads/begin"
     upload = client.post(begin, headers=device, json=payload).json()["upload_id"]
     db.objects[f"uploads/{owner}/{upload}.json.gz"] = blob
-    analyzed = []
-    monkeypatch.setattr(replays.CoachReplayStore, "analyze_match",
-                        lambda self, uid, game, mid, collision: analyzed.append((uid, game, mid)))
     finalize = f"device/uploads/{upload}/finalize"
-    assert client.post(finalize, headers=device, json={"mode": "competitive"}).status_code == 200
-    assert analyzed == [(owner, "valorant", "demo")]
-    assert db.tables["coach_matches"][0]["user_id"] == owner
+    response = client.post(finalize, headers=device, json={"mode": "competitive"})
+    assert response.status_code == 200
+    assert "evicted_match_ids" not in response.json()
+    stored = db.tables["coach_matches"][0]
+    assert stored["user_id"] == owner
+    assert stored["analysis_status"] == "ready"
+    assert stored["study_summary_json"]["scoreboard"]["acs"] == 250
+    assert "headshot" in db.tables["coach_fights"][0]["reel_tags"]
     assert client.get("devices", headers=other).json()["devices"] == []
     pc = client.get("devices", headers=session).json()["devices"][0]
     assert set(pc) == {"id", "name", "platform", "last_seen_at"} and pc["last_seen_at"]
