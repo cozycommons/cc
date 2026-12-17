@@ -78,7 +78,7 @@ class Client:
                 return None
             if self.before_get is not None:
                 self.before_get()
-            req = urllib.request.Request(url, headers={"Authorization": api_key(), "User-Agent": "tape-studio"})
+            req = urllib.request.Request(url, headers={"Authorization": api_key(), "User-Agent": "tape-client"})
             try:
                 with urllib.request.urlopen(req, timeout=90) as resp:
                     return json.load(resp)

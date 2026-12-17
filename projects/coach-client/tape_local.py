@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Iterable
 from urllib.parse import parse_qs, urlsplit
 
-VIEWER = Path(__file__).resolve().parent / "studio" / "web" / "viewer"
+VIEWER = Path(__file__).resolve().parent / "app" / "web" / "viewer"
 VIEWER_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 ROUND_ROUTE_RE = re.compile(r"^/api/viewer-rounds/([A-Za-z0-9_-]+)$")
@@ -46,7 +46,7 @@ MIME_BY_SUFFIX = {
 
 
 def default_data_dir() -> Path:
-    if data := os.environ.get("TAPE_STUDIO_DATA"):
+    if data := os.environ.get("TAPE_CLIENT_DATA"):
         return Path(data)
     if os.name == "nt":
         local_app = os.environ.get("LOCALAPPDATA")

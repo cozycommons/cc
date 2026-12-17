@@ -7,7 +7,7 @@ define a separate repository or make a feature WSL-specific.
 ## Layout
 
 - Tape at https://cozycommons.dev/tape shares Commons accounts and hosting. Its React player lives in `projects/commons/web/src/coach` and its analysis engines in `projects/commons/backend/coach`.
-- `projects/coach-client` contains the replay importer, read-only Source node and local Studio. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. See `docs/tape-architecture.md`.
+- `projects/coach-client` contains the replay importer, read-only Source node and the Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. See `docs/tape-architecture.md`.
 
 - `projects/commons/web/`: Vite + React Cozy Commons home, Dice at `/dice`, and Cozy Trips at `/trips`.
 - `projects/commons/backend/`: FastAPI shared API with Dice routes under `/dice`, Trips under `/trips`, and other project integrations.

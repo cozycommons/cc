@@ -1,6 +1,6 @@
 # Replay viewer round
 
-Save one JSON round to `<TAPE_STUDIO_DATA>\viewer-rounds\<id>.json`
+Save one JSON round to `<TAPE_CLIENT_DATA>\viewer-rounds\<id>.json`
 and open `/watch3d?game=cs2&replay=<id>`, or `game=csgo` for a CS:GO round. Use letters, digits, underscores
 and hyphens for the file ID. Example with a shot at 0.1 seconds:
 

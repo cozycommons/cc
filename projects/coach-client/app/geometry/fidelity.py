@@ -148,7 +148,7 @@ def main() -> None:
     parser.add_argument("replay", type=Path, help="Imported replay .json.gz")
     parser.add_argument("--geometry", type=Path)
     args = parser.parse_args()
-    folder = args.geometry or Path(os.environ["TAPE_STUDIO_DATA"]) / "geometry"
+    folder = args.geometry or Path(os.environ["TAPE_CLIENT_DATA"]) / "geometry"
     with gzip.open(args.replay) as stream:
         report = audit(folder, json.load(stream))
     print(json.dumps(report, indent=2))

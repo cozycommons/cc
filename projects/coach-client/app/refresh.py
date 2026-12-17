@@ -33,7 +33,7 @@ def crosshair(data: Path) -> None:
     cmd = aim.Refresher(data, ROOT / "geometry" / "crosshair.py").command()
     if cmd is None:
         raise RuntimeError("uv not found")
-    done = subprocess.run(cmd, cwd=ROOT / "geometry", env={**os.environ, "TAPE_STUDIO_DATA": str(data)},
+    done = subprocess.run(cmd, cwd=ROOT / "geometry", env={**os.environ, "TAPE_CLIENT_DATA": str(data)},
                           capture_output=True, text=True, timeout=3600, creationflags=BELOW_NORMAL)
     if done.returncode:
         raise RuntimeError(f"crosshair.py exited {done.returncode}: {done.stderr.strip()[-500:]}")
@@ -58,4 +58,4 @@ def refresh(data: Path, steps: list[tuple[str, Callable[[Path], object]]] = STEP
 
 
 if __name__ == "__main__":
-    sys.exit(1 if refresh(Path(os.environ.get("TAPE_STUDIO_DATA", ROOT / "data"))) else 0)
+    sys.exit(1 if refresh(Path(os.environ.get("TAPE_CLIENT_DATA", ROOT / "data"))) else 0)

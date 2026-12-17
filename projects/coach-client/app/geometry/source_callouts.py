@@ -616,7 +616,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
     here = Path(__file__).resolve().parent
-    data_dir = Path(os.environ.get("TAPE_STUDIO_DATA") or Path(__file__).resolve().parents[1] / "data")
+    data_dir = Path(os.environ.get("TAPE_CLIENT_DATA") or Path(__file__).resolve().parents[1] / "data")
     places = json.loads(args.places.read_text(encoding="utf-8"))
     m = measure(args.bsp, data_dir / "geometry" / "csgo" / f"{args.bsp.stem}.glb", args.kills, places["bombsites"])
     if places.get("nav_sha256") != m["nav_sha256"]:

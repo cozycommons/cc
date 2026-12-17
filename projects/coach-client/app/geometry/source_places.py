@@ -204,7 +204,7 @@ def main() -> None:
     ap.add_argument("--places", type=Path, required=True, help="csgo-bots maps/<map>/places.json")
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
-    data_dir = Path(os.environ.get("TAPE_STUDIO_DATA") or Path(__file__).resolve().parents[1] / "data")
+    data_dir = Path(os.environ.get("TAPE_CLIENT_DATA") or Path(__file__).resolve().parents[1] / "data")
     out = args.out or data_dir / "geometry" / "csgo" / f"{args.bsp.stem}.places.json"
     # The names the game itself knows; only these can be written into a nav mesh.
     known = args.bsp.resolve().parent.parent / "NavPlace.db"

@@ -56,7 +56,7 @@ from replay_coach import replay_findings
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 VIEWER = WEB / "viewer"
-DATA = Path(os.environ.get("TAPE_STUDIO_DATA", ROOT / "data"))
+DATA = Path(os.environ.get("TAPE_CLIENT_DATA", ROOT / "data"))
 REF_POSES = ROOT / "geometry" / "highrise_ref_poses.json"
 GEOMETRY = ROOT / "geometry"
 HOME = Path.home()
@@ -140,7 +140,7 @@ def api_segment(value: str) -> str:
 def http_json(url: str, retries_429: int = 0) -> Json:
     if url != MAPS_URL and not url.startswith(HENRIK + "/valorant/"):
         raise ApiError(400, "Unknown data service")
-    req = urllib.request.Request(url, headers={"User-Agent": "tape-studio"})
+    req = urllib.request.Request(url, headers={"User-Agent": "tape-client"})
     if url != MAPS_URL:
         req.add_unredirected_header("Authorization", api_key())
     client = urllib.request.build_opener(NoRedirect())
@@ -1092,7 +1092,7 @@ def queue_coaching_worker() -> None:
                 previous = inputs
             if previous != inputs and not games_running():
                 subprocess.run([sys.executable, str(ROOT / "server.py"), "--refresh-coaching"],
-                               cwd=ROOT, env={**os.environ, "TAPE_STUDIO_DATA": str(DATA.resolve())},
+                               cwd=ROOT, env={**os.environ, "TAPE_CLIENT_DATA": str(DATA.resolve())},
                                check=True, timeout=900, creationflags=WINDOWS_BACKGROUND)
                 previous = inputs
         except (OSError, subprocess.SubprocessError) as err:
@@ -2911,7 +2911,7 @@ def main() -> None:
     port = int(os.environ.get("PORT", "8777"))
     host = os.environ.get("HOST", "127.0.0.1")
     (DATA / "matches").mkdir(parents=True, exist_ok=True)
-    print(f"Tape Studio on http://{host}:{port}")
+    print(f"Tape Client on http://{host}:{port}")
     with ReplayServer((host, port), Handler) as http:
         threading.Thread(target=queue_coaching_worker, daemon=True).start()
         if WINDOWS:

@@ -583,7 +583,7 @@ def load(data: Path) -> Json:
 
 
 if __name__ == "__main__":
-    out = write(Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).resolve().parent / "data")))
+    out = write(Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).resolve().parent / "data")))
     print(json.dumps({k: out[k] for k in ("matches", "seconds", "held_out")}, indent=1))
     for k, v in out["habits"].items():
         print(k, json.dumps({x: v.get(x) for x in ("rank_rho", "low_ranks", "high_ranks", "events", "mean_swing", "won_with", "won_without")}))

@@ -28,7 +28,7 @@ if (args.Length is < 2 or > 3) {
     return;
 }
 if (Valorant()) throw new Exception("Close VALORANT before reading archives.");
-var dataRoot = Environment.GetEnvironmentVariable("TAPE_STUDIO_DATA") ?? throw new InvalidOperationException("Set TAPE_STUDIO_DATA locally.");
+var dataRoot = Environment.GetEnvironmentVariable("TAPE_CLIENT_DATA") ?? throw new InvalidOperationException("Set TAPE_CLIENT_DATA locally.");
 var output = Path.Combine(dataRoot, "geometry");
 Directory.CreateDirectory(output);
 // IoStore index identity changes with the installed build, even if a patch label is absent.

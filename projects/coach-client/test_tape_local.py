@@ -76,7 +76,7 @@ class TapeLocalNodeTest(unittest.TestCase):
         req = Request(f"http://127.0.0.1:{self.port}{path}", headers={"Origin": origin})
         return urlopen(req)
 
-    def test_viewer_uses_the_built_bundle_without_exposing_studio(self):
+    def test_viewer_uses_the_built_bundle_without_exposing_the_app(self):
         viewer = self.data / "viewer"
         (viewer / "assets").mkdir(parents=True)
         (viewer / "index.html").write_bytes(b"film")

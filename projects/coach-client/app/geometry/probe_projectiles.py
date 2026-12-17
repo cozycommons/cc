@@ -134,7 +134,7 @@ def main() -> None:
 
     local = Path(os.environ["LOCALAPPDATA"])
     lab = local / "cozy-coach"
-    data = Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).resolve().parents[1] / "data"))
+    data = Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).resolve().parents[1] / "data"))
     demos = local / "VALORANT" / "Saved" / "Demos"
     maps = Counter()
     replay = None

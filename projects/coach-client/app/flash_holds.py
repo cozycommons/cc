@@ -81,7 +81,7 @@ def build(coverage_rows: list[Json], floors: FloorHeights, callouts: list[tuple[
 def main() -> None:
     parser = argparse.ArgumentParser(description="Weighted defender holds per site from the Immortal+ corpus")
     parser.add_argument("maps", nargs="+")
-    parser.add_argument("--data", type=Path, default=Path(os.environ.get("TAPE_STUDIO_DATA", Path(__file__).resolve().parent / "data")))
+    parser.add_argument("--data", type=Path, default=Path(os.environ.get("TAPE_CLIENT_DATA", Path(__file__).resolve().parent / "data")))
     args = parser.parse_args()
     flash_sim.HOLDS_DIR.mkdir(exist_ok=True)
     callouts = meta.world_callouts(json.loads((args.data / "maps.json").read_text(encoding="utf-8")))

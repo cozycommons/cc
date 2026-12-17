@@ -27,7 +27,7 @@ is skipped and counted. Stdlib only. The GLB is a derived game asset: keep it un
 never in git.
 
 Run: python -I geometry/source_bsp.py "<...>/csgo/maps/de_highrise.bsp"
-(writes %LOCALAPPDATA%\\kayo-lab\\data\\geometry\\csgo\\<map>.glb, or --out <file>; TAPE_STUDIO_DATA moves the data folder)
+(writes %LOCALAPPDATA%\\kayo-lab\\data\\geometry\\csgo\\<map>.glb, or --out <file>; TAPE_CLIENT_DATA moves the data folder)
 """
 from __future__ import annotations
 
@@ -1225,7 +1225,7 @@ def main() -> None:
     ap.add_argument("--png-only", action="store_true", help="keep all textures as stdlib PNG instead of WebP for opaque surfaces")
     ap.add_argument("--texture-px", type=int, help="texture size cap; 0 for flat colours (default: 512 for lightmapped world surfaces, 512 props with WebP else 256; sky at least 512)")
     args = ap.parse_args()
-    data_dir = Path(os.environ.get("TAPE_STUDIO_DATA") or Path(__file__).resolve().parents[1] / "data")
+    data_dir = Path(os.environ.get("TAPE_CLIENT_DATA") or Path(__file__).resolve().parents[1] / "data")
     out = args.out or data_dir / "geometry" / "csgo" / f"{args.bsp.stem}.glb"
     data = args.bsp.read_bytes()
     read = game_reader(Bsp(data), args.game_dir or args.bsp.resolve().parent.parent)
