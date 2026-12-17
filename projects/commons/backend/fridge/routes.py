@@ -632,7 +632,8 @@ def ticket(library_id: UUID, request: Request, user=Depends(current_user), fridg
     minted = cache.mint_ticket(config.ticket_secret, str(user.id), str(library_id), expires_at, origin=app_origin)
     base = config.content_origin or str(request.base_url).rstrip('/')
     return {'base_url': f'{base}/fridge/c/{minted}/',
-            'expires_at': datetime.fromtimestamp(expires_at, timezone.utc).isoformat()}
+            'expires_at': datetime.fromtimestamp(expires_at, timezone.utc).isoformat(),
+            'content_origin_isolated': config.content_origin is not None}
 
 
 @router.post('/library/{library_id}/warm')

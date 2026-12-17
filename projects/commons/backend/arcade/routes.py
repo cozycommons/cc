@@ -32,6 +32,7 @@ from .shares import (
     shared_web_shares,
 )
 from .ephemeral_cache import EphemeralAssetCache, shared_ephemeral_cache
+from .fridge_maps import list_fridge_maps, serve_fridge_map
 from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
@@ -969,19 +970,47 @@ def sweep_ephemeral_cache(
     return JSONResponse(report, headers={"Cache-Control": "no-store"})
 
 
-def _serve_web_bundle_maps_manifest(game_id: str, cache: EphemeralAssetCache) -> JSONResponse:
+def _serve_web_bundle_maps_manifest(
+    game_id: str,
+    cache: EphemeralAssetCache,
+    *,
+    request: Request | None = None,
+    owner_user_id: str | None = None,
+) -> JSONResponse:
     files_map = cache.game_maps(game_id)
+    fridge_assets = list_fridge_maps(request, owner_user_id, game_id)
     items = []
     mp_files: list[str] = []
     mp_bytes = 0
     camp_files: list[str] = []
     camp_bytes = 0
     total_bytes = 0
+    seen_names: set[str] = set()
     for name, path in files_map.items():
         size = path.stat().st_size
         total_bytes += size
+        seen_names.add(name)
         category = _classify_map(name)
         items.append({"name": name, "size": size, "category": category, "url": f"data/maps/{name}"})
+        if category in {"core", "multiplayer"}:
+            mp_files.append(name)
+            mp_bytes += size
+        elif category == "campaign":
+            camp_files.append(name)
+            camp_bytes += size
+    for name, asset in sorted(fridge_assets.items()):
+        if name in seen_names:
+            continue
+        size = asset.size
+        category = _classify_map(name)
+        items.append({
+            "name": name,
+            "size": size,
+            "category": category,
+            "url": f"data/maps/{name}",
+            "source": "fridge",
+            "state": asset.state,
+        })
         if category in {"core", "multiplayer"}:
             mp_files.append(name)
             mp_bytes += size
@@ -992,6 +1021,7 @@ def _serve_web_bundle_maps_manifest(game_id: str, cache: EphemeralAssetCache) ->
         {
             "available": bool(items),
             "ephemeral": True,
+            "fridge_available": bool(fridge_assets),
             "game": game_id,
             "cache": {
                 "ttl_seconds": cache.ttl_seconds,
@@ -1008,14 +1038,25 @@ def _serve_web_bundle_maps_manifest(game_id: str, cache: EphemeralAssetCache) ->
     )
 
 
-def _serve_web_bundle_map_file(game_id: str, filename: str, cache: EphemeralAssetCache) -> FileResponse:
+def _serve_web_bundle_map_file(
+    game_id: str,
+    filename: str,
+    cache: EphemeralAssetCache,
+    *,
+    request: Request | None = None,
+    owner_user_id: str | None = None,
+) -> Response:
     if not _EPHEMERAL_MAP_RE.fullmatch(filename):
         raise HTTPException(404)
     path = cache.game_maps(game_id).get(filename)
-    if path is None:
-        raise HTTPException(404)
-    cache.touch(game_id, filename)
-    return FileResponse(path, media_type="application/octet-stream", headers={**WEB_BUNDLE_HEADERS, "X-Content-Type-Options": "nosniff"})
+    if path is not None:
+        cache.touch(game_id, filename)
+        return FileResponse(path, media_type="application/octet-stream", headers={**WEB_BUNDLE_HEADERS, "X-Content-Type-Options": "nosniff"})
+    if request is not None and owner_user_id:
+        fridge_resp = serve_fridge_map(request, owner_user_id, game_id, filename, dict(WEB_BUNDLE_HEADERS))
+        if fridge_resp is not None:
+            return fridge_resp
+    raise HTTPException(404)
 
 
 def _serve_web_bundle_get_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
@@ -1185,24 +1226,26 @@ def member_web_launch_redirect(ticket: str):
 @router.get("/w/{ticket}/data/maps.json")
 def member_web_launch_maps_manifest(
     ticket: str,
+    request: Request,
     cache: EphemeralAssetCache = Depends(ephemeral_cache),
 ):
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
-    return _serve_web_bundle_maps_manifest(claims["game"], cache)
+    return _serve_web_bundle_maps_manifest(claims["game"], cache, request=request, owner_user_id=claims["user_id"])
 
 
 @router.get("/w/{ticket}/data/maps/{filename}")
 def member_web_launch_map_file(
     ticket: str,
     filename: str,
+    request: Request,
     cache: EphemeralAssetCache = Depends(ephemeral_cache),
 ):
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
-    return _serve_web_bundle_map_file(claims["game"], filename, cache)
+    return _serve_web_bundle_map_file(claims["game"], filename, cache, request=request, owner_user_id=claims["user_id"])
 
 
 @router.get("/w/{ticket}/profile")
