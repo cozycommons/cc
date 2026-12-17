@@ -623,4 +623,24 @@ describe("Sprout frontend", () => {
       root2.unmount();
     });
   });
+
+  test("prompts signed-out visitors to sign in via /_commons/login on 401", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ detail: "Authentication required" }, { status: 401 })),
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<SproutApp />);
+    });
+
+    const link = container.querySelector('a[href="/_commons/login"]');
+    expect(link).toBeTruthy();
+    expect(link?.textContent).toContain("Sign in with Cozy Commons");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

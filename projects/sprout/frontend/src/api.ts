@@ -181,7 +181,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       payload && typeof payload === "object" && "detail" in payload && typeof payload.detail === "string"
         ? payload.detail
         : `Request failed (${response.status})`;
-    throw new Error(detail);
+    throw Object.assign(new Error(detail), { status: response.status });
   }
   return payload as T;
 }
