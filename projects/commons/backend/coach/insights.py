@@ -63,7 +63,7 @@ def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, Any] | None:
         "title": (
             f"Flash, then wait for the pop: {you} of {you_n} close deaths came within 2 s of your own flash "
             f"before you fired, vs {lobby} of {lobby_n} for other flash players in your lobbies "
-            f"({_evidence_label(p)}, p = {p:.3f})"
+            f"({_evidence_label(p)}, p = {p:.3f}, n = {you_n})"
         ),
         "action": "Throw from cover and stay there until your gun is back up and the flash pops, then swing. Or flash for the teammate next to you and swing second.",
     }
@@ -117,7 +117,7 @@ def mechanics_focus(trends: list[dict[str, Any]], *, include_all: bool = False) 
             "id": f"mech-{key}",
             "title": (
                 f"{title}: worse than your lobby in {worse} of {worse + better} games "
-                f"(you {you:g}{unit}, lobby {lobby:g}{unit}; {_evidence_label(p)}, p = {p:.3f})"
+                f"(you {you:g}{unit}, lobby {lobby:g}{unit}, {_evidence_label(p)}, p = {p:.3f}, n = {worse + better})"
             ),
             "action": metric.fix,
             "reel": f"mech-{key}",
@@ -145,7 +145,7 @@ def rate_focus(trends: list[dict[str, Any]], *, include_all: bool = False) -> li
             "id": f"rate-{rate.key}",
             "title": (
                 f"{rate.label}: you {k}/{n} ({round(100 * k / n)}%) vs lobby {round(100 * lk / ln)}% "
-                f"over {len(games)} games ({_evidence_label(p)}, p = {p:.3f})"
+                f"over {len(games)} games ({_evidence_label(p)}, p = {p:.3f}, n = {n})"
             ),
             "action": rate.fix,
             "label": rate.label, "unit": "%", "you": 100 * k / n, "lobby": 100 * lk / ln,

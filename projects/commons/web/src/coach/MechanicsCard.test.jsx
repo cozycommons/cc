@@ -22,7 +22,7 @@ describe('MechanicsCard', () => {
     expect(screen.getByText('Crosshair off sideways at first sight')).toBeTruthy();
     expect(screen.getByText('6.71°')).toBeTruthy();
     expect(screen.getByText('411 ms')).toBeTruthy();
-    expect(screen.getByText('too few to test')).toBeTruthy();
+    expect(screen.getByText('p = –')).toBeTruthy();
     expect(screen.getByText(/you 41% \/ 28% \/ 31%/)).toBeTruthy();
     expect(screen.getByText('Crosshair at head height when they appear')).toBeTruthy();
     expect(screen.getByText('4/9 (44%)')).toBeTruthy();
