@@ -264,7 +264,7 @@ def test_analyze_match_route_persists_fights_and_grades(tmp_path):
         "has_replay": False,
         "replay_pinned": False,
         "analysis_status": "ready",
-        "study_summary_json": {"kills": 5, "deaths": 5, "headshot_pct": 10.0, "moving_shot_pct": 5.0},
+        "study_summary_json": {},
     })
 
     ins_res = client.get("/coach/insights?game_id=valorant")
@@ -272,6 +272,10 @@ def test_analyze_match_route_persists_fights_and_grades(tmp_path):
     ins = ins_res.json()
     # Trends include undated first (nulls last in DESC -> oldest after reverse), then dated chronological
     assert [t["match_id"] for t in ins["trends"]] == ["m-undated", "m-old-expired", "m-study-42"]
+    undated, expired, latest = ins["trends"]
+    assert undated["kills"] is undated["deaths"] is undated["headshot_pct"] is None
+    assert not expired["has_replay"] and expired["kills"] == 14
+    assert latest["has_replay"]
     # Reels strictly exclude expired replays (has_replay=False)
     reel_match_ids = {clip["match_id"] for reel in ins["reels"] for clip in reel["clips"]}
     assert reel_match_ids == {"m-study-42"}
@@ -436,6 +440,19 @@ def test_week_uses_the_match_score_and_a_five_second_same_round_trade():
     assert (board["acs"], board["adr"], board["hs"], board["assists"]) == (200, 125, 20, 1)
     assert board["timeline"][0] == {"won": False, "k": 0, "d": 1, "fk": False, "fd": True}
     assert board["timeline"][4]["fk"]
+
+
+def test_kast_trade_cannot_cross_rounds_or_precede_death():
+    doc = _sample_replay()
+    doc["rounds"] = [{}, {}]
+    doc["scoreboard"] = {
+        "kills": [
+            {"round": 0, "t": 100, "killer": "p-foe", "victim": "p-me", "assists": []},
+            {"round": 1, "t": 101, "killer": "p-ally", "victim": "p-foe", "assists": []},
+            {"round": 1, "t": 102, "killer": "p-foe", "victim": "p-me", "assists": []},
+        ],
+    }
+    assert study.round_summary(doc, "p-me")["kast"] == 0
 
 
 def test_old_replay_keeps_observed_rounds_without_guessing_assists_or_wins():

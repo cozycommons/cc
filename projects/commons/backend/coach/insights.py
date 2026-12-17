@@ -256,9 +256,9 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
             "scoreboard": s.get("scoreboard"),
             "height_shots": (s.get("mechanics") or {}).get("height_shots"),
             "played_at": row.get("played_at") or "",
-            "kills": int(s.get("kills") or 0),
-            "deaths": int(s.get("deaths") or 0),
-            "headshot_pct": float(s.get("headshot_pct") or 0.0),
+            "kills": s.get("kills"),
+            "deaths": s.get("deaths"),
+            "headshot_pct": s.get("headshot_pct"),
             "moving_shot_pct": float(s.get("moving_shot_pct") or 0.0),
             "flashes_thrown": int(s.get("flashes_thrown") or 0),
             "enemies_blinded": int(s.get("enemies_blinded") or 0),
@@ -266,14 +266,16 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
             "flash_peeks": int(s.get("flash_peeks") or 0),
             "lobby_close_deaths": int(s.get("lobby_close_deaths") or 0),
             "lobby_flash_peeks": int(s.get("lobby_flash_peeks") or 0),
+            "duels_p": ((s.get("mechanics") or {}).get("duels") or {}).get("p"),
             "duels_you": ((s.get("mechanics") or {}).get("duels") or {}).get("you"),
             "duels_lobby": ((s.get("mechanics") or {}).get("duels") or {}).get("lobby"),
             "mechanics": {
-                m["key"]: {"you": m["you"], "lobby": m["lobby"][1], "better": m["better"], "unit": m["unit"]}
+                m["key"]: {"you": m["you"], "lobby": m["lobby"][1], "better": m["better"],
+                           "unit": m["unit"], "p": m.get("p"), "n": m.get("n")}
                 for m in (s.get("mechanics") or {}).get("metrics") or []
             },
             "rates": {
-                r["key"]: {"you": r["you"], "lobby": r["lobby"]}
+                r["key"]: {"you": r["you"], "lobby": r["lobby"], "p": r.get("p")}
                 for r in (s.get("mechanics") or {}).get("rates") or []
             },
             "has_replay": bool(row.get("has_replay")),
