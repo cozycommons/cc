@@ -89,6 +89,14 @@ class FakeQuery:
         self.filters.append(("in", col, list(values)))
         return self
 
+    def gt(self, col: str, val):
+        self.filters.append(("gt", col, val))
+        return self
+
+    def lt(self, col: str, val):
+        self.filters.append(("lt", col, val))
+        return self
+
     def gte(self, col: str, val):
         self.filters.append(("gte", col, val))
         return self
@@ -125,6 +133,10 @@ class FakeQuery:
             if op == "in" and row.get(k) not in v:
                 return False
             if op == "suffix" and not str(row.get(k)).endswith(str(v)):
+                return False
+            if op == "gt" and row[k] <= v:
+                return False
+            if op == "lt" and row[k] >= v:
                 return False
             if op == "gte":
                 rv = row.get(k)
@@ -315,6 +327,95 @@ def test_map_asset_store_publish_lru_and_private_stream(tmp_path: Path, monkeypa
     lotus_reopened, _, _ = store.resolve_map_file("valorant", "lotus", lotus_sha, "Lotus.tex.bin")
     assert lotus_reopened.is_file()
     assert lotus_reopened.parent.parent not in store._retired
+
+
+@pytest.fixture
+def tape_devices(monkeypatch, tmp_path):
+    from coach import devices
+
+    devices.attempts.cache_clear()
+    app = FastAPI()
+    db = FakeSupabase()
+    owner = str(uuid4())
+    db.auth = SimpleNamespace(get_user=lambda token: SimpleNamespace(
+        user=SimpleNamespace(id=owner if token == "session" else "other") if token in ("session", "second") else None,
+    ))
+    app.state.coach_supabase = app.state.mcp_supabase = db
+    app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "cache")
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app, base_url="https://testserver/coach/")
+    response = client.post("devices/enroll", json={"name": "Study PC", "platform": "windows"})
+    assert response.status_code == 201
+    info = response.json()
+    assert info["poll_secret"] not in str(db.tables)
+    return client, db, owner, info
+
+
+def test_device_enrollment_upload_and_revocation(tape_devices, monkeypatch):
+    client, db, owner, info = tape_devices
+    session = {"Authorization": "Bearer session"}
+    other = {"Authorization": "Bearer second"}
+    eid = info["enrollment_id"]
+    view = f"devices/enrollments/{eid}"
+    poll = f"devices/enroll/{eid}/poll"
+    secret = {"poll_secret": info["poll_secret"]}
+    assert client.post(poll, json=secret).json() == {"state": "pending"}
+    assert client.get(view).status_code == 401
+    assert client.get(view, headers=session).json()["user_code"] == info["user_code"]
+    assert client.post(view + "/approve").status_code == 401
+    assert client.post(view + "/approve", headers=session).status_code == 200
+    assert client.post(view + "/approve", headers=other).status_code == 409
+    assert client.get(view, headers=other).status_code == 404
+    assert client.post(poll, json={"poll_secret": "wrong"}).status_code == 401
+    token = client.post(poll, json=secret).json()["device_token"]
+    assert token not in str(db.tables)
+    assert client.post(poll, json=secret).status_code == 401
+    device = {"Authorization": f"Bearer {token}"}
+    for path in ("devices", "profile", "matches", view):
+        assert client.get(path, headers=device).status_code == 401
+    blob = gzip.compress(b'{"match_id":"demo","rounds":[1]}')
+    payload = {"match_id": "demo", "expected_bytes": len(blob), "expected_sha256": hashlib.sha256(blob).hexdigest()}
+    assert client.post("uploads/begin", headers=device, json=payload).status_code == 401
+    begin = "device/uploads/begin"
+    upload = client.post(begin, headers=device, json=payload).json()["upload_id"]
+    db.objects[f"uploads/{owner}/{upload}.json.gz"] = blob
+    analyzed = []
+    monkeypatch.setattr(replays.CoachReplayStore, "analyze_match",
+                        lambda self, uid, game, mid, collision: analyzed.append((uid, game, mid)))
+    finalize = f"device/uploads/{upload}/finalize"
+    assert client.post(finalize, headers=device, json={"mode": "competitive"}).status_code == 200
+    assert analyzed == [(owner, "valorant", "demo")]
+    assert db.tables["coach_matches"][0]["user_id"] == owner
+    assert client.get("devices", headers=other).json()["devices"] == []
+    pc = client.get("devices", headers=session).json()["devices"][0]
+    assert set(pc) == {"id", "name", "platform", "last_seen_at"} and pc["last_seen_at"]
+    revoke = f"devices/{eid}/revoke"
+    assert client.post(revoke, headers=device).status_code == 401
+    assert client.post(revoke, headers=other).status_code == 404
+    assert client.post(revoke, headers=session).status_code == 200
+    assert client.post(begin, headers=device, json=payload).status_code == 401
+    assert client.post(finalize, headers=device, json={}).status_code == 401
+
+
+@pytest.mark.parametrize("decision", ["deny", "expire", "expire_after_approval"])
+def test_device_cannot_claim_denied_or_expired_enrollment(tape_devices, decision):
+    client, db, _, info = tape_devices
+    session = {"Authorization": "Bearer session"}
+    eid = info["enrollment_id"]
+    view = f"devices/enrollments/{eid}"
+    if decision == "deny":
+        assert client.post(view + "/deny", headers=session).status_code == 200
+    else:
+        if decision == "expire_after_approval":
+            assert client.post(view + "/approve", headers=session).status_code == 200
+        db.tables["coach_devices"][0]["expires_at"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    assert client.post(view + "/approve", headers=session).status_code == 409
+    result = client.post(f"devices/enroll/{eid}/poll", json={"poll_secret": info["poll_secret"]})
+    assert result.json() == {"state": "denied" if decision == "deny" else "expired"}
+    for credential in [info["poll_secret"], "tape_unknown"]:
+        response = client.post("device/uploads/begin", headers={"Authorization": f"Bearer {credential}"},
+                               json={"match_id": "demo", "expected_bytes": 3, "expected_sha256": "a" * 64})
+        assert response.status_code == 401
 
 
 def test_replay_presigned_upload_isolation_and_ephemeral_retention():
