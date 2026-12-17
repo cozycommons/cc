@@ -356,6 +356,7 @@ export interface FridgeMember {
 export interface FridgeTicket {
   base_url: string;
   expires_at: string;
+  content_origin_isolated?: boolean;
 }
 
 async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {

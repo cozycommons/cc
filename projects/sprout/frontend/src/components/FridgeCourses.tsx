@@ -1,11 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Film, Snowflake } from "lucide-react";
+import { ExternalLink, Film, Globe, Snowflake } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
 
 const READY_STATES = new Set(["filling", "hot"]);
 const POLL_MS = 4000;
 const MAX_POLLS = 30;
+const MAX_WARM_BATCH = 200;
+const NO_CONTENT_ORIGIN_MSG =
+  "Interactive HTML courses and games need an isolated content origin (files.cozycommons.dev / FRIDGE_CONTENT_ORIGIN) enabled on the server.";
+
+function isIsolatedContentOrigin(ticket: FridgeTicket): boolean {
+  if (typeof ticket.content_origin_isolated === "boolean") {
+    return ticket.content_origin_isolated;
+  }
+  try {
+    const host = new URL(ticket.base_url).hostname.toLowerCase();
+    return !host.startsWith("api.");
+  } catch {
+    return false;
+  }
+}
+
+function courseKindLabel(kind: FridgeLibraryItem["kind"]): string {
+  if (kind === "site") return "Interactive site";
+  if (kind === "game") return "Interactive game";
+  return "Media";
+}
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
@@ -86,6 +107,8 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
   const [subtitleSrc, setSubtitleSrc] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [siteStatus, setSiteStatus] = useState<string | null>(null);
+  const [warmingSite, setWarmingSite] = useState(false);
   const ticketsRef = useRef<Map<string, FridgeTicket>>(new Map());
   const pollsRef = useRef(0);
 
@@ -97,14 +120,14 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
 
   const activeCourse = items.find((it) => it.library_id === selectedId) ?? items[0] ?? null;
 
-  const getTicket = useCallback(async (libraryId: string): Promise<string> => {
+  const getTicket = useCallback(async (libraryId: string): Promise<FridgeTicket> => {
     const held = ticketsRef.current.get(libraryId);
     if (held && Date.parse(held.expires_at) - Date.now() > 60_000) {
-      return held.base_url;
+      return held;
     }
     const issued = await fridgeApi.ticket(libraryId);
     ticketsRef.current.set(libraryId, issued);
-    return issued.base_url;
+    return issued;
   }, []);
 
   const loadMembers = useCallback(async (libraryId: string, cursor?: string) => {
@@ -127,6 +150,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
     setPhase("idle");
     setSrc("");
     setSubtitleSrc(null);
+    setSiteStatus(null);
     setMembers([]);
     setNextCursor(null);
     void loadMembers(activeCourse.library_id);
@@ -177,8 +201,8 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
     let cancelled = false;
     (async () => {
       try {
-        const base = await getTicket(activeCourse.library_id);
-        const mediaUrl = safeMemberUrl(base, activeMember.path);
+        const ticket = await getTicket(activeCourse.library_id);
+        const mediaUrl = safeMemberUrl(ticket.base_url, activeMember.path);
         if (cancelled) return;
         if (!mediaUrl) {
           setPhase("failed");
@@ -189,7 +213,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
         const toWarm: string[] = [];
         if (activeMember.state === "cold") toWarm.push(activeMember.path);
         if (activeSubtitle) {
-          const subUrl = safeMemberUrl(base, activeSubtitle.path);
+          const subUrl = safeMemberUrl(ticket.base_url, activeSubtitle.path);
           if (subUrl) setSubtitleSrc(subUrl);
           if (activeSubtitle.state === "cold") toWarm.push(activeSubtitle.path);
         }
@@ -233,6 +257,67 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
     }
   }, [phase, activeMember]);
 
+  const isInteractiveCourse = activeCourse ? activeCourse.kind === "site" || activeCourse.kind === "game" : false;
+  const siteEntryPath = useMemo(() => {
+    if (!activeCourse || !isInteractiveCourse) return "";
+    if (activeCourse.entry) return activeCourse.entry;
+    return members.find((m) => m.path.toLowerCase() === "index.html" || m.path.toLowerCase().endsWith("/index.html"))?.path ?? "";
+  }, [activeCourse, isInteractiveCourse, members]);
+
+  const coldSiteMembers = useMemo(
+    () => (isInteractiveCourse ? members.filter((m) => m.state === "cold") : []),
+    [isInteractiveCourse, members],
+  );
+
+  const warmSiteFiles = useCallback(async () => {
+    if (!activeCourse || coldSiteMembers.length === 0) return;
+    setWarmingSite(true);
+    setError(null);
+    setSiteStatus(null);
+    try {
+      const batch = coldSiteMembers.slice(0, MAX_WARM_BATCH).map((m) => m.path);
+      await fridgeApi.warm(activeCourse.library_id, batch);
+      await refreshMembers();
+      setSiteStatus(`Queued ${batch.length} course ${batch.length === 1 ? "file" : "files"} to thaw into the VPS hot cache.`);
+    } catch (err) {
+      setError(friendlyFridgeError(err));
+    } finally {
+      setWarmingSite(false);
+    }
+  }, [activeCourse, coldSiteMembers, refreshMembers]);
+
+  const openInteractiveCourse = useCallback(async () => {
+    if (!activeCourse || !siteEntryPath) return;
+    setError(null);
+    setSiteStatus(null);
+    const opened = window.open("", "_blank");
+    if (opened) opened.opener = null;
+    try {
+      const ticket = await getTicket(activeCourse.library_id);
+      if (!isIsolatedContentOrigin(ticket)) {
+        opened?.close();
+        setSiteStatus(NO_CONTENT_ORIGIN_MSG);
+        return;
+      }
+      const entryUrl = safeMemberUrl(ticket.base_url, siteEntryPath);
+      if (!entryUrl) {
+        opened?.close();
+        setError("This course entry path cannot be opened safely.");
+        return;
+      }
+      const entryMember = members.find((m) => m.path === siteEntryPath);
+      if (entryMember?.state === "cold") {
+        await fridgeApi.warm(activeCourse.library_id, [siteEntryPath]);
+        await refreshMembers();
+      }
+      if (opened) opened.location.href = entryUrl;
+      else window.open(entryUrl, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      opened?.close();
+      setError(friendlyFridgeError(err));
+    }
+  }, [activeCourse, siteEntryPath, getTicket, members, refreshMembers]);
+
   if (!activeCourse) return null;
 
   const lessonIdx = activeMember ? playableLessons.findIndex((m) => m.path === activeMember.path) : -1;
@@ -265,12 +350,16 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
             onClick={() => setSelectedId(course.library_id)}
           >
             <span className="sp-stop-num">
-              <Film size={16} aria-hidden="true" />
+              {course.kind === "site" || course.kind === "game" ? (
+                <Globe size={16} aria-hidden="true" />
+              ) : (
+                <Film size={16} aria-hidden="true" />
+              )}
             </span>
             <div>
               <strong>{course.label}</strong>
               <div className="sp-muted" style={{ marginTop: 2 }}>
-                {course.member_count} {course.member_count === 1 ? "file" : "files"} · {formatBytes(course.bytes)}
+                {courseKindLabel(course.kind)} · {course.member_count} {course.member_count === 1 ? "file" : "files"} · {formatBytes(course.bytes)}
               </div>
             </div>
           </Button>
@@ -280,6 +369,39 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
       {error && (
         <div className="sp-alert" role="alert">
           {error}
+        </div>
+      )}
+
+      {isInteractiveCourse && (
+        <div className="sp-phrase-row sp-stack" aria-label="Interactive course launch">
+          <div className="sp-row sp-row--between">
+            <div>
+              <strong>{activeCourse.label}</strong>
+              <div className="sp-muted" style={{ marginTop: 2 }}>
+                Entry: {siteEntryPath || "index.html"} · opens on the isolated content origin without Commons cookies
+              </div>
+            </div>
+            <div className="sp-row">
+              {coldSiteMembers.length > 0 && (
+                <Button disabled={warmingSite} onClick={() => void warmSiteFiles()}>
+                  {warmingSite ? "Warming…" : `Warm files (${Math.min(coldSiteMembers.length, MAX_WARM_BATCH)})`}
+                </Button>
+              )}
+              <Button
+                className="sp-btn--primary"
+                disabled={!siteEntryPath}
+                onClick={() => void openInteractiveCourse()}
+              >
+                <ExternalLink size={14} aria-hidden="true" />
+                Open interactive course
+              </Button>
+            </div>
+          </div>
+          {siteStatus && (
+            <p role="status" className="sp-muted" style={{ margin: 0 }}>
+              {siteStatus}
+            </p>
+          )}
         </div>
       )}
 
