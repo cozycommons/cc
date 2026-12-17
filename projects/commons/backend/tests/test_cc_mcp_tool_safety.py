@@ -313,6 +313,20 @@ FIXTURES = {
             'coach_update_cues': 'writes only the signed-in user’s own cues',
         },
     ),
+    'fridge': Fixture(
+        args=lambda db: {
+            'fridge_list_library': {},
+            'fridge_cache_status': {},
+            'fridge_nodes_status': {},
+            'fridge_settings': {},
+        },
+        no_resource={
+            'fridge_list_library': 'reads only the signed-in user’s own published Fridge libraries',
+            'fridge_cache_status': 'reads only the signed-in user’s own VPS hot-cache items and usage',
+            'fridge_nodes_status': 'reads only the signed-in user’s own enrolled Fridge nodes',
+            'fridge_settings': 'reads only the signed-in user’s own Fridge settings',
+        },
+    ),
     'trips': Fixture(
         args=lambda db: {'get_trip_overview': {'trip_id': db.row['id']}, 'add_expense': expense_args(db),
                          'record_repayment': repayment_args(db)},

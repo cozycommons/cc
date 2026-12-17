@@ -98,3 +98,9 @@ export const TutorSessionInput = z.strictObject({
   ingest_lines: z.boolean().default(true),
   add_to_review: z.boolean().default(false),
 });
+
+export const CourseProgressInput = z.strictObject({
+  lesson_id: z.string().trim().min(1).max(128),
+  course_id: z.string().trim().min(1).max(128),
+  completed: z.boolean(),
+});

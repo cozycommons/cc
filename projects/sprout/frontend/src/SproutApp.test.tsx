@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
+import { registerSproutTools } from "./webmcp";
 import { parseChatGptExportClientSide } from "./exportParser";
 import { extractReleaseCourses, resolvePluginPath } from "../../src/release";
 
@@ -644,19 +645,22 @@ describe("Sprout frontend", () => {
     });
   });
 
-  test("renders Sprout Course Library, winding SVG roadmap, thumbnails, and Fridge video player from sprout-catalog", async () => {
+  test("renders Sprout Course Library, winding SVG roadmap, thumbnails, PDFs, DO progress sync, and Fridge video player from sprout-catalog", async () => {
     const catalogBase = "https://api.cozycommons.dev/fridge/c/v2_cat_tok/";
     const videoBase = "https://api.cozycommons.dev/fridge/c/v2_vid_tok/";
+    const pdfBase = "https://api.cozycommons.dev/fridge/c/v2_pdf_tok/";
     const warmed: Array<{ lib: string; paths: string[] }> = [];
+    const progressCalls: Array<{ lesson_id: string; course_id: string; completed: boolean }> = [];
 
     const mockCatalog = {
-      version: 1,
+      version: 2,
       courses: [
         {
           id: "course-foundations",
           rank: 0,
           title: "The Canto to Mando Blueprint - Foundations",
           fridgeLabel: "sprout-canto-mando-foundations",
+          pdfLabel: "sprout-pdfs",
           lessons: [
             {
               id: "l-1",
@@ -676,6 +680,16 @@ describe("Sprout frontend", () => {
                   thumbPath: "thumbs/aaaa1111.jpg",
                 },
               ],
+              pdfs: [
+                {
+                  id: "pdf-1",
+                  title: "Week 1 Guide",
+                  kind: "guide",
+                  pages: 9,
+                  bytes: 2_100_000,
+                  fridgePath: "pdfs/pdf-1.pdf",
+                },
+              ],
             },
             {
               id: "l-2",
@@ -685,6 +699,7 @@ describe("Sprout frontend", () => {
               sourceModule: "Chapter 2: Tones",
               available: true,
               videos: [],
+              pdfs: [],
             },
           ],
         },
@@ -698,10 +713,22 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "u-studio", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, completed_lessons: [] });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url.endsWith("/api/sprout/course-progress")) {
+          const body = JSON.parse(String(init?.body || "{}")) as {
+            lesson_id: string;
+            course_id: string;
+            completed: boolean;
+          };
+          progressCalls.push(body);
+          return Response.json({
+            ...body,
+            completed_lessons: body.completed ? [body.lesson_id] : [],
+          });
+        }
         if (url.endsWith("/_commons/fridge/library")) {
           return Response.json({
             items: [
@@ -725,6 +752,16 @@ describe("Sprout frontend", () => {
                 bytes: 3_500_000_000,
                 published_at: "2026-12-17T00:05:00Z",
               },
+              {
+                library_id: "lib-pdfs",
+                label: "sprout-pdfs",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 52,
+                bytes: 56_000_000,
+                published_at: "2026-12-17T00:10:00Z",
+              },
             ],
           });
         }
@@ -746,6 +783,24 @@ describe("Sprout frontend", () => {
                 content_type: "video/mp4",
                 state: "hot",
                 bytes_ready: 47_000_000,
+                pinned: false,
+              },
+            ],
+            next: null,
+          });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-pdfs/ticket")) {
+          return Response.json({ base_url: pdfBase, expires_at: "2099-01-01T00:00:00Z" });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-pdfs/members")) {
+          return Response.json({
+            members: [
+              {
+                path: "pdfs/pdf-1.pdf",
+                size: 2_100_000,
+                content_type: "application/pdf",
+                state: "hot",
+                bytes_ready: 2_100_000,
                 pinned: false,
               },
             ],
@@ -778,6 +833,7 @@ describe("Sprout frontend", () => {
     expect(container.querySelector('[data-testid="sprout-course-library"]')).toBeTruthy();
     expect(container.textContent).toContain("The Canto to Mando Blueprint - Foundations");
     expect(container.textContent).toContain("In Fridge");
+    expect(container.textContent).not.toContain("Your Fridge Courses");
 
     // Click course card -> View 2: Winding SVG Roadmap
     const courseCard = container.querySelector("button.desk-library-card") as HTMLButtonElement | null;
@@ -790,7 +846,7 @@ describe("Sprout frontend", () => {
     expect(container.textContent).toContain("Chapter 1: Mindset");
     expect(container.textContent).toContain("WEEK");
 
-    // Click first stop -> View 3: Module Stop View with 108px Thumbnail
+    // Click first stop -> View 3: Module Stop View with 108px Thumbnail & PDF button
     const firstStop = container.querySelector("button.desk-stop") as HTMLButtonElement | null;
     expect(firstStop).toBeTruthy();
     await act(async () => {
@@ -813,8 +869,94 @@ describe("Sprout frontend", () => {
     expect(videoEl).toBeTruthy();
     expect(videoEl?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
 
+    // Click PDF -> Inline PDF viewer loads from sprout-pdfs in Fridge
+    const pdfBtn = container.querySelector('button[aria-label="Open PDF Week 1 Guide"]') as HTMLButtonElement | null;
+    expect(pdfBtn).toBeTruthy();
+    await act(async () => {
+      pdfBtn?.click();
+    });
+    const pdfFrame = container.querySelector('[data-testid="sprout-studio-pdf"]') as HTMLIFrameElement | null;
+    expect(pdfFrame).toBeTruthy();
+    expect(pdfFrame?.getAttribute("src")).toBe(`${pdfBase}pdfs/pdf-1.pdf`);
+
+    // Toggle done -> persists into per-user Durable Object via /api/sprout/course-progress
+    const doneBtn = container.querySelector('button[aria-label="Mark The Best Decision of Your Life done"]') as HTMLButtonElement | null;
+    expect(doneBtn).toBeTruthy();
+    await act(async () => {
+      doneBtn?.click();
+    });
+    expect(progressCalls).toEqual([{ lesson_id: "l-1", course_id: "course-foundations", completed: true }]);
+
     await act(async () => {
       root.unmount();
     });
+  });
+
+  test("registers WebMCP Fridge tools on document.modelContext and gates warm behind confirmation", async () => {
+    const tools = new Map<string, { execute: (input: Record<string, unknown>) => Promise<unknown> }>();
+    const doc = document as Document & {
+      modelContext?: { registerTool: (tool: { name: string; execute: (input: Record<string, unknown>) => Promise<unknown> }) => Promise<void> };
+    };
+    doc.modelContext = {
+      async registerTool(tool) {
+        tools.set(tool.name, tool);
+      },
+    };
+    const libUuid = "10000000-0000-4000-8000-000000000001";
+    const warmed: string[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/_commons/fridge/library")) {
+          return Response.json({
+            items: [{ library_id: libUuid, label: "sprout-pdfs", kind: "media", entry: "", app: "sprout", member_count: 52, bytes: 5000, published_at: "2026-12-17T00:00:00Z" }],
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${libUuid}/members`)) {
+          return Response.json({ members: [{ path: "pdfs/a.pdf", size: 100, content_type: "application/pdf", state: "cold", bytes_ready: 0, pinned: false }], next: null });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${libUuid}/warm`)) {
+          const body = JSON.parse(String(init?.body || "{}")) as { paths: string[] };
+          warmed.push(body.paths);
+          return Response.json({ items: body.paths.map((p) => ({ path: p, state: "queued" })) });
+        }
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const unregister = registerSproutTools();
+    try {
+      expect(tools.has("sprout_fridge_library")).toBe(true);
+      expect(tools.has("sprout_fridge_members")).toBe(true);
+      expect(tools.has("sprout_fridge_warm")).toBe(true);
+
+      const libRes = (await tools.get("sprout_fridge_library")?.execute({})) as { items: Array<{ label: string }> };
+      expect(libRes.items[0]?.label).toBe("sprout-pdfs");
+
+      const memRes = (await tools.get("sprout_fridge_members")?.execute({ library_id: libUuid })) as {
+        members: Array<{ path: string }>;
+      };
+      expect(memRes.members[0]?.path).toBe("pdfs/a.pdf");
+
+      // Declined confirmation -> no warm call
+      const declined = await tools.get("sprout_fridge_warm")?.execute({ library_id: libUuid, paths: ["pdfs/a.pdf"] });
+      expect(declined).toEqual({ cancelled: true });
+      expect(warmed).toEqual([]);
+
+      // Approved confirmation -> warms path
+      await tools.get("sprout_fridge_warm")?.execute({ library_id: libUuid, paths: ["pdfs/a.pdf"] });
+      expect(warmed).toEqual([["pdfs/a.pdf"]]);
+
+      // Rejects traversal path
+      await expect(
+        tools.get("sprout_fridge_warm")?.execute({ library_id: libUuid, paths: ["../secret.txt"] }),
+      ).rejects.toThrow("safe relative member paths");
+    } finally {
+      unregister();
+      confirmSpy.mockRestore();
+      delete doc.modelContext;
+    }
   });
 });

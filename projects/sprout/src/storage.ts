@@ -63,6 +63,11 @@ export const sproutSchemaStatements = [
     extracted_count INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS course_progress (
+    lesson_id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL,
+    completed_at TEXT NOT NULL
+  )`,
 ];
 
 export const sproutIndexes = [
@@ -70,6 +75,7 @@ export const sproutIndexes = [
   "CREATE INDEX IF NOT EXISTS ear_cards_due_idx ON ear_cards(due_at)",
   "CREATE INDEX IF NOT EXISTS user_corpus_lang_created_idx ON user_corpus(language, created_at DESC)",
   "CREATE INDEX IF NOT EXISTS tutor_sessions_created_idx ON tutor_sessions(created_at DESC)",
+  "CREATE INDEX IF NOT EXISTS course_progress_course_idx ON course_progress(course_id)",
 ];
 
 export type SqlValue = string | number | null;
@@ -98,6 +104,7 @@ const EXPORT_TABLES = [
   "review_logs",
   "user_corpus",
   "tutor_sessions",
+  "course_progress",
 ] as const;
 
 type ExportTable = (typeof EXPORT_TABLES)[number];
@@ -147,6 +154,7 @@ export async function migrationRequest(
     review_logs: ["id", "card_id", "rating", "reviewed_at"],
     user_corpus: ["id", "language", "text", "reading", "english", "source_label", "notes", "tags", "created_at"],
     tutor_sessions: ["id", "lane", "title", "raw_notes", "extracted_count", "created_at"],
+    course_progress: ["lesson_id", "course_id", "completed_at"],
   };
 
   try {
