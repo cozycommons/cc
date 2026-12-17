@@ -183,7 +183,7 @@ func publishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref 
 	if err != nil {
 		return nil, err
 	}
-	entry, err := node.BuildLibrary(*o, members, a.one("label", ""), a.one("kind", ""), a.one("entry", ""))
+	entry, err := node.BuildLibrary(*o, members, a.one("label", ""), a.one("kind", ""), a.one("entry", ""), a.one("app", ""))
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,11 @@ func publishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref 
 	if err := f.Catalog.SetState(libraryKey(o.ID), id); err != nil {
 		return nil, err
 	}
-	return map[string]any{"library_id": id, "object_sha256": entry.ObjectSHA256, "label": entry.Label, "kind": entry.Kind, "entry": entry.Entry, "members": len(entry.Members)}, nil
+	out := map[string]any{"library_id": id, "object_sha256": entry.ObjectSHA256, "label": entry.Label, "kind": entry.Kind, "entry": entry.Entry, "members": len(entry.Members)}
+	if entry.App != "" {
+		out["app"] = entry.App
+	}
+	return out, nil
 }
 
 func unpublishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref string) (any, error) {

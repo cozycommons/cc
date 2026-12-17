@@ -385,6 +385,26 @@
 .portal-related{grid-template-columns:repeat(3,minmax(0,1fr));text-align:center}
 .portal-related .portal-cover{margin:0 auto 6px;max-width:164px}
 .portal-coop-list{padding:0}
+.portal-scope{display:flex;gap:4px;margin-left:auto}
+.arcade-portal .portal-scope button{padding:2px 9px;border:1px solid #8bb6d7;border-radius:4px;background:linear-gradient(white,#e4eef6);color:#145687;font:bold 12px/1.4 Arial,sans-serif;text-shadow:none;cursor:pointer}
+.arcade-portal .portal-scope button[aria-pressed=true]{background:linear-gradient(#ffdd69,#ffbe40);border-color:#bd770f;color:#452908}
+.portal-boards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;padding:12px}
+.portal-board{min-width:0;border:1px solid #c6d6e3;border-radius:5px;background:linear-gradient(#f5f9fc,white 40px)}
+.portal-board h3{margin:0;padding:6px 9px;border-bottom:1px solid #d4e0ea;color:#123e63;font:bold 14px/1.3 Arial,sans-serif}
+.portal-board h3 small{margin-left:4px;color:#536c81;font-weight:normal;font-size:12px}
+.portal-board>p{margin:0;padding:9px;color:#536c81;font-size:13px}
+.portal-board ol,.portal-rivals{display:grid;margin:0;padding:4px 0;list-style:none}
+.portal-board li,.portal-rivals li{display:grid;grid-template-columns:22px 24px minmax(0,1fr) auto;align-items:center;gap:7px;padding:3px 9px;font-size:13px}
+.portal-rivals li{grid-template-columns:24px minmax(0,1fr) auto auto;padding:6px 12px;border-bottom:1px solid #dce6ef}
+.portal-rivals li:last-child{border:0}
+.portal-board li[data-gap]{margin-top:6px;padding-top:7px;border-top:1px dashed #a4bacd}
+.portal-board li[data-me]{background:#fff5d4;box-shadow:inset 3px 0 #da8b15;font-weight:bold}
+.portal-board-place{color:#536c81;font-variant-numeric:tabular-nums;text-align:right}
+.portal-board-avatar{width:24px;height:24px;border:1px solid #9caebe;border-radius:3px;background:#dbe8f2;image-rendering:pixelated}
+.portal-board-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.portal-board strong,.portal-rivals strong{color:#075496;font-variant-numeric:tabular-nums}
+.portal-board strong small{color:#536c81;font-weight:normal}
+.portal-rivals time{color:#536c81;font-size:12px}
 .portal-coop-list li{display:flex;justify-content:space-between;align-items:center;gap:6px}
 .portal-coop-list a{white-space:nowrap}
 .arcade .portal-host{margin-top:10px}

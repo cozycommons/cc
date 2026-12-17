@@ -59,8 +59,8 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
                             search objects (or member file paths with --path)
   fridge stats              counts and sizes per kind and namespace
   fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB]
-                [--publish [--label L] [--kind media|site|game] [--entry PATH]]
-  fridge publish REF [--label L] [--kind media|site|game] [--entry PATH]
+                [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]]
+  fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]
   fridge unpublish REF
   fridge thaw REF DEST [--member PATH]
   fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
@@ -110,6 +110,7 @@ var codes = []struct {
 	{node.ErrTooMany, "too_many_members", 64},
 	{node.ErrBadKind, "bad_kind", 64},
 	{node.ErrBadEntry, "bad_entry", 64},
+	{node.ErrBadApp, "bad_app", 64},
 	{node.ErrNotPublished, "not_published", 2},
 	{tailnet.ErrAbsent, "tailnet_unavailable", 6},
 	{service.ErrUnsupported, "unsupported_platform", 1},
@@ -600,7 +601,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	case "freeze":
 		rest, publish := withoutFlag(args[1:], "--publish")
-		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "block-size")
+		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "block-size")
 		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" {
 			return nil, errUsage
 		}
@@ -626,7 +627,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			return map[string]any{"object": s, "library": lib}, nil
 		})
 	case "publish":
-		a, err := parseArgs(args[1:], "label", "kind", "entry")
+		a, err := parseArgs(args[1:], "label", "kind", "entry", "app")
 		if err != nil || len(a.pos) != 1 {
 			return nil, errUsage
 		}
