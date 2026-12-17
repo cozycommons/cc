@@ -643,4 +643,178 @@ describe("Sprout frontend", () => {
       root.unmount();
     });
   });
+
+  test("renders Sprout Course Library, winding SVG roadmap, thumbnails, and Fridge video player from sprout-catalog", async () => {
+    const catalogBase = "https://api.cozycommons.dev/fridge/c/v2_cat_tok/";
+    const videoBase = "https://api.cozycommons.dev/fridge/c/v2_vid_tok/";
+    const warmed: Array<{ lib: string; paths: string[] }> = [];
+
+    const mockCatalog = {
+      version: 1,
+      courses: [
+        {
+          id: "course-foundations",
+          rank: 0,
+          title: "The Canto to Mando Blueprint - Foundations",
+          fridgeLabel: "sprout-canto-mando-foundations",
+          lessons: [
+            {
+              id: "l-1",
+              title: "The Best Decision of Your Life",
+              order: 1,
+              week: 0,
+              sourceModule: "Chapter 1: Mindset",
+              available: true,
+              videos: [
+                {
+                  id: "v-1",
+                  mediaId: "aaaa1111",
+                  title: "The Best Decision of Your Life",
+                  seconds: 240,
+                  bytes: 47_000_000,
+                  fridgePath: "videos/aaaa1111.mp4",
+                  thumbPath: "thumbs/aaaa1111.jpg",
+                },
+              ],
+            },
+            {
+              id: "l-2",
+              title: "Four Tones Overview",
+              order: 2,
+              week: 1,
+              sourceModule: "Chapter 2: Tones",
+              available: true,
+              videos: [],
+            },
+          ],
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "u-studio", role: "owner" });
+        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
+        if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url.endsWith("/_commons/fridge/library")) {
+          return Response.json({
+            items: [
+              {
+                library_id: "lib-catalog",
+                label: "sprout-catalog",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 261,
+                bytes: 3_000_000,
+                published_at: "2026-12-17T00:00:00Z",
+              },
+              {
+                library_id: "lib-foundations",
+                label: "sprout-canto-mando-foundations",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 132,
+                bytes: 3_500_000_000,
+                published_at: "2026-12-17T00:05:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-catalog/ticket")) {
+          return Response.json({ base_url: catalogBase, expires_at: "2099-01-01T00:00:00Z" });
+        }
+        if (url === `${catalogBase}catalog.json`) {
+          return Response.json(mockCatalog);
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-foundations/ticket")) {
+          return Response.json({ base_url: videoBase, expires_at: "2099-01-01T00:00:00Z" });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-foundations/members")) {
+          return Response.json({
+            members: [
+              {
+                path: "videos/aaaa1111.mp4",
+                size: 47_000_000,
+                content_type: "video/mp4",
+                state: "hot",
+                bytes_ready: 47_000_000,
+                pinned: false,
+              },
+            ],
+            next: null,
+          });
+        }
+        if (url.includes("/_commons/fridge/library/") && url.endsWith("/warm")) {
+          const lib = url.split("/").slice(-2, -1)[0];
+          const body = JSON.parse(String(init?.body || "{}")) as { paths: string[] };
+          warmed.push({ lib, paths: body.paths });
+          return Response.json({ items: body.paths.map((p) => ({ path: p, state: "queued" })) });
+        }
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<SproutApp />);
+    });
+
+    const coursesTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Courses"),
+    ) as HTMLElement | undefined;
+    await act(async () => {
+      coursesTab?.click();
+    });
+
+    // View 1: Course Library grid
+    expect(container.querySelector('[data-testid="sprout-course-library"]')).toBeTruthy();
+    expect(container.textContent).toContain("The Canto to Mando Blueprint - Foundations");
+    expect(container.textContent).toContain("In Fridge");
+
+    // Click course card -> View 2: Winding SVG Roadmap
+    const courseCard = container.querySelector("button.desk-library-card") as HTMLButtonElement | null;
+    expect(courseCard).toBeTruthy();
+    await act(async () => {
+      courseCard?.click();
+    });
+
+    expect(container.querySelector('[data-testid="sprout-roadmap-view"]')).toBeTruthy();
+    expect(container.textContent).toContain("Chapter 1: Mindset");
+    expect(container.textContent).toContain("WEEK");
+
+    // Click first stop -> View 3: Module Stop View with 108px Thumbnail
+    const firstStop = container.querySelector("button.desk-stop") as HTMLButtonElement | null;
+    expect(firstStop).toBeTruthy();
+    await act(async () => {
+      firstStop?.click();
+    });
+
+    expect(container.querySelector('[data-testid="sprout-module-view"]')).toBeTruthy();
+    const thumbImg = container.querySelector(".desk-part-thumb img") as HTMLImageElement | null;
+    expect(thumbImg?.getAttribute("src")).toBe(`${catalogBase}thumbs/aaaa1111.jpg`);
+    expect(warmed.some((w) => w.lib === "lib-catalog" && w.paths.includes("thumbs/aaaa1111.jpg"))).toBe(true);
+
+    // Click Watch -> Dark Media Stage video player streams from Fridge video pack
+    const watchBtn = container.querySelector('button[aria-label="Watch The Best Decision of Your Life"]') as HTMLButtonElement | null;
+    expect(watchBtn).toBeTruthy();
+    await act(async () => {
+      watchBtn?.click();
+    });
+
+    const videoEl = container.querySelector('[data-testid="sprout-studio-video"]') as HTMLVideoElement | null;
+    expect(videoEl).toBeTruthy();
+    expect(videoEl?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
