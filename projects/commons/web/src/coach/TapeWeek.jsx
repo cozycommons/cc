@@ -4,10 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatMapTitle } from './coachMaps.js';
 import { ReviewMarks } from './TapeReview.jsx';
-
-export function evidence(p) {
-  return p < 0.05 ? 'solid' : p < 0.25 ? 'leaning' : 'early call';
-}
+import { comparisonText, evidence, sample } from './tapeEvidence.js';
 
 export function valueOf(value, unit = '') {
   if (!Number.isFinite(value)) return '–';
@@ -28,7 +25,8 @@ function gameStats(game) {
     kills: board?.kills ?? game.kills, deaths: board?.deaths ?? game.deaths,
     assists: board?.assists, acs: board?.acs, kast: board?.kast, adr: board?.adr,
     hs: board?.hs ?? (!board || board.recorded_only ? game.headshot_pct : null),
-    fk: rounds?.filter(r => r.fk).length, fd: rounds?.filter(r => r.fd).length,
+    fk: rounds?.length ? rounds.filter(r => r.fk).length : null,
+    fd: rounds?.length ? rounds.filter(r => r.fd).length : null,
     result: scored ? `${wins > losses ? 'W' : wins < losses ? 'L' : 'D'} ${wins}-${losses}` : '–',
   };
 }
@@ -50,13 +48,13 @@ function comparison(game, habit) {
   if (habit.id.startsWith('mech-')) return game.mechanics?.[habit.id.slice(5)];
   const rate = game.rates?.[habit.id.slice(5)];
   if (!rate?.you[1] || !rate?.lobby[1]) return null;
-  return { you: 100 * rate.you[0] / rate.you[1], lobby: 100 * rate.lobby[0] / rate.lobby[1] };
+  return { p: rate.p, n: rate.you[1], you: 100 * rate.you[0] / rate.you[1], lobby: 100 * rate.lobby[0] / rate.lobby[1] };
 }
 
 function HabitCell({ game, habit }) {
   if (game && !game.has_replay) return 'no replay';
   const pair = comparison(game, habit);
-  if (!pair) return '–';
+  if (!Number.isFinite(pair?.you) || !Number.isFinite(pair.lobby) || !pair.n || !Number.isFinite(pair.p)) return '–';
   const max = Math.max(habit.domain[1], pair.you, pair.lobby);
   return (
     <span className="loop-pair">
@@ -65,13 +63,15 @@ function HabitCell({ game, habit }) {
         <rect x={114 * pair.lobby / max + 2} y="1" width="2" height="14" fill="var(--muted-foreground)" />
         <circle cx={114 * pair.you / max + 3} cy="8" r="4" fill="var(--coach-terra)" />
       </svg>
-      <b>{valueOf(pair.you, habit.unit)}</b> vs {valueOf(pair.lobby, habit.unit)}
+      <span><b>{valueOf(pair.you, habit.unit)}</b> vs {valueOf(pair.lobby, habit.unit)}
+        <small>{comparisonText(pair.p, pair.n)}</small>
+      </span>
     </span>
   );
 }
 
 function Stats({ row, habit, game }) {
-  const delta = row.kills - row.deaths;
+  const delta = row.kills == null || row.deaths == null ? NaN : row.kills - row.deaths;
   return (
     <>
       <td data-result={game && row.result[0]}>{row.result}</td>
@@ -89,9 +89,9 @@ function Rounds({ game }) {
   const rounds = game.scoreboard?.timeline;
   return (
     <div className="loop-rounds">
-      <span>{dateOf(game)} {formatMapTitle(game.map_id)} · {game.agent}</span>
+      <span>{dateOf(game)} {formatMapTitle(game.map_id)} · {game.agent || '–'}</span>
       <div>
-        {!rounds?.length && 'Round details unavailable'}
+        {!rounds?.length && (game.has_replay ? 'Round details unavailable' : 'no replay')}
         {rounds?.map((r, i) => {
           const result = r.won == null ? 'unknown' : r.won ? 'won' : 'lost';
           const title = [`Round ${i + 1} · ${result}`, `${r.k} kill${r.k === 1 ? '' : 's'}`,
@@ -117,7 +117,7 @@ function Takeaway({ item }) {
         : `${valueOf(item.you, item.unit)} vs lobby ${valueOf(item.lobby, item.unit)}`}</p>
       <small title={item.won != null ? 'Two-sided test against a 50% win rate'
         : item.games ? 'Fisher’s exact test against lobby fights' : 'Sign test across games without ties'}>
-        {item.p < 0.001 ? 'p < 0.001' : `p = ${item.p.toFixed(3)}`} · n = {item.n} {item.games ? 'fights' : item.won != null ? '' : 'games'}
+        {sample(item.p, item.n)} {item.games ? 'fights' : item.won != null ? '' : 'games'}
       </small>{' '}<Badge variant="outline">{evidence(item.p)}</Badge>
     </article>
   );
@@ -138,7 +138,7 @@ export default function TapeWeek({ insights, habit, marks, open, trends, analyzi
         <h2>Retro · last {games.length} {week.ranked ? 'ranked' : 'analyzed'} · {dateOf(games[0])} – {dateOf(games.at(-1))}</h2>
         <Button variant="outline" size="sm" onClick={trends}>Trends</Button>
       </div>
-      <h3>{total.result} · {valueOf(total.acs)} ACS · {total.deaths ? (total.kills / total.deaths).toFixed(2) : '–'} K/D · {valueOf(total.kast, '%')} KAST</h3>
+      <h3>{total.result} · {valueOf(total.acs)} ACS · {total.deaths && total.kills != null ? (total.kills / total.deaths).toFixed(2) : '–'} K/D · {valueOf(total.kast, '%')} KAST</h3>
       <div className="loop-sheet" role="region" aria-label="Game statistics" tabIndex={0}>
         <table>
           <thead><tr>{['Date', 'Map', 'Agent', 'Result', 'ACS', 'K', 'D', 'A', '+/−', 'KAST', 'ADR', 'HS%', 'FK', 'FD',
@@ -153,7 +153,7 @@ export default function TapeWeek({ insights, habit, marks, open, trends, analyzi
         </table>
       </div>
       {games.some(g => !g.scoreboard || g.scoreboard.recorded_only) && (
-        <small>Older imports show recorded hits and kills only. Reimport from match data for complete stats.</small>
+        <small>Dashes mark stats missing from the recording.</small>
       )}
       {!!missing.length && (
         <div className="loop-actions">

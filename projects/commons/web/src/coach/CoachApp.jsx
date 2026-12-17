@@ -65,6 +65,7 @@ import MechanicsCard from './MechanicsCard.jsx';
 import TapeToday, { TapeLab } from './TapeToday.jsx';
 import TapeReview from './TapeReview.jsx';
 import TapeWeek from './TapeWeek.jsx';
+import { comparisonText } from './tapeEvidence.js';
 import { headlinePills, matchTakeaway } from './matchSummary.js';
 import UsagePanel from './UsagePanel.jsx';
 import { installUsageCapture, recordUsage, usageWhere } from './usage.js';
@@ -175,7 +176,21 @@ function CoachWorkspace({ token, userId }) {
   const [selectedHabit, setSelectedHabit] = useState(() => {
     try { return localStorage.getItem('tape-habit:' + userId); } catch { return null; }
   });
-  const [marks, setMarks] = useState({});
+  const marksKey = 'tape-review:' + userId;
+  const [marks, setMarks] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(marksKey));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+    } catch {}
+    return {};
+  });
+  function toggleMark(key, value) {
+    const next = { ...marks };
+    if (next[key] === value) delete next[key];
+    else next[key] = value;
+    setMarks(next);
+    try { localStorage.setItem(marksKey, JSON.stringify(next)); } catch {}
+  }
   const week = insights?.week;
   const habits = week?.habits || [];
   const habit = habits.find(h => h.id === selectedHabit) || habits.find(h => h.id === week.focus[0]) || habits[0];
@@ -185,8 +200,8 @@ function CoachWorkspace({ token, userId }) {
   const dailyReel = latestClips?.length
     ? { ...habitReel, clips: latestClips.filter(c => c.match_id === latestClips[0].match_id) }
     : null;
-  const reviewReel = reels.find(r => r.tag === searchParams.get('reel')) || dailyReel || reels.find(r => r.tag !== 'fall');
-  const showLibrary = tab === 'matches' || (tab === 'today' && !habit && Boolean(insights || insightsError || !matches.length));
+  const reviewReel = reels.find(r => r.clips.length && r.tag === searchParams.get('reel')) || dailyReel || reels.find(r => r.clips.length && r.tag !== 'fall');
+  const showLibrary = tab === 'matches' || (tab === 'today' && !habit && Boolean(insights || insightsError));
 
   const [playbooks, setPlaybooks] = useState([]);
   const [playbooksLoaded, setPlaybooksLoaded] = useState(false);
@@ -1664,7 +1679,7 @@ function CoachWorkspace({ token, userId }) {
         )}
         {tab === 'today' && !showLibrary && !habit && <p role="status">Loading your habit…</p>}
         {tab === 'today' && habit && (
-          <TapeToday key={habit.id} habit={habit} week={week} reel={dailyReel} watch={() => setTab('review')}
+          <TapeToday habit={habit} week={week} reel={dailyReel} watch={() => setTab('review')}
             library={() => setTab('matches')} choose={id => {
               setSelectedHabit(id);
               try {
@@ -1673,10 +1688,11 @@ function CoachWorkspace({ token, userId }) {
               } catch {}
             }} />
         )}
-        {tab === 'review' && reviewReel && (
+        {tab === 'review' && reviewReel && bootLoading && <p role="status">Loading maps…</p>}
+        {tab === 'review' && reviewReel && !bootLoading && (
           <TapeReview key={searchParams.get('reel') || 'daily'} Viewer={CoachViewer3D} reel={reviewReel}
             token={token} maps={maps} matches={matches}
-            marks={marks} setMarks={setMarks} choose={() => setTab('reels')}
+            marks={marks} toggleMark={toggleMark} choose={() => setTab('reels')}
             open={clip => openReelClip(clip, reviewReel.tag, 'aim')} />
         )}
         {tab === 'week' && week && (
@@ -1684,9 +1700,10 @@ function CoachWorkspace({ token, userId }) {
             analyzing={analyzingAll} analyze={analyzeMatches} open={clip => openReelClip(clip, habit?.reel, 'aim')} trends={() => setTab('trends')} />
         )}
         {tab === 'week' && !week && !insightsError && (
-          <div role="status">{insightsLoading ? 'Loading games…' : 'Analyze a match to see your week.'}</div>
+          <div role="status">{!insights ? 'Loading games…' : 'Analyze a match to see your week.'}</div>
         )}
-        {tab === 'lab' && <TapeLab matches={matches} maps={maps} navigate={setTab} sandbox={openMapFlashLab} />}
+        {tab === 'lab' && bootLoading && <p role="status">Loading maps and matches…</p>}
+        {tab === 'lab' && !bootLoading && <TapeLab matches={matches} maps={maps} navigate={setTab} sandbox={openMapFlashLab} />}
         {showLibrary && habitView && (
           <div className="loop-actions loop-library">
             <Button variant="outline" onClick={() => setTab('queue')}>Before Queue</Button>
@@ -2380,7 +2397,7 @@ function CoachWorkspace({ token, userId }) {
                   </strong>
                   {insights?.before_queue?.duels && (
                     <small className="coach-meta">
-                      {insights.before_queue.duels.label}, {insights.before_queue.duels.games} games
+                      {comparisonText(insights.before_queue.duels.p, insights.before_queue.duels.you[1])}
                     </small>
                   )}
                 </div>
@@ -2429,20 +2446,20 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {(tab === 'reels' || (tab === 'review' && !reviewReel)) && (
+        {(tab === 'reels' || (tab === 'review' && !reviewReel && !insightsError)) && (
           <section className="coach-card">
             <h2>
               <Film size={18} />
               Learning Reels
             </h2>
             {insightsError && <div className="coach-alert coach-alert-error">{insightsError}</div>}
-            {insightsLoading && !insights ? (
-              <div className="coach-skeleton-list">
+            {!insights && !insightsError ? (
+              <div className="coach-skeleton-list" role="status" aria-label="Loading reels">
                 <div className="coach-skeleton-line" />
                 <div className="coach-skeleton-line" />
               </div>
             ) : !(insights?.reels?.length) ? (
-              <p className="coach-muted">Upload and analyze a replay to build swipeable cross-match habit playlists.</p>
+              <p className="coach-muted">Analyze a replay to see clips here.</p>
             ) : (
               <div className="coach-stack">
                 {insights.reels.map((reel) => (
@@ -2460,6 +2477,8 @@ function CoachWorkspace({ token, userId }) {
                         const mapMeta = maps.find((item) => item.map_id === (clip.map_id || '').toLowerCase());
                         const matched = matches.find((item) => item.match_id === clip.match_id);
                         const speed = Number(clip.metrics_json?.first_shot_speed_ms || 0);
+                        const offset = sightOffset(clip);
+                        const height = clip.metrics_json?.height_difference || (offset ? 'crosshair ' + offset : '–');
                         return (
                           <button
                             key={`${clip.match_id}-${clip.fight_id}`}
@@ -2484,7 +2503,7 @@ function CoachWorkspace({ token, userId }) {
                               </div>
                               <div className="coach-clip-meta">
                                 {clip.metrics_json?.weapon || 'Weapon'}
-                                {reel.tag === 'off_head_height' ? ' · ' + (clip.metrics_json?.height_difference || 'crosshair ' + sightOffset(clip)) : speed > 0 ? ` · ${speed} m/s` : ''}
+                                {reel.tag === 'off_head_height' ? ' · ' + height : speed > 0 ? ` · ${speed} m/s` : ''}
                               </div>
                             </div>
                             <Play size={14} />
@@ -2538,19 +2557,19 @@ function CoachWorkspace({ token, userId }) {
                           </td>
                           <td>{t.agent || '—'}</td>
                           <td>
-                            {t.kills} / {t.deaths}
+                            {t.kills ?? '–'} / {t.deaths ?? '–'}
                           </td>
                           <td>
-                            {t.duels_you
-                              ? `${t.duels_you[0]}/${t.duels_you[1]} (${Math.round((100 * t.duels_lobby[0]) / Math.max(1, t.duels_lobby[1]))}%)`
+                            {t.duels_you?.[1] && t.duels_lobby?.[1]
+                              ? `${t.duels_you[0]}/${t.duels_you[1]} (${Math.round((100 * t.duels_lobby[0]) / t.duels_lobby[1])}%) · ${comparisonText(t.duels_p, t.duels_you[1])}`
                               : '—'}
                           </td>
                           <td>
                             {t.mechanics?.kill_time
-                              ? `${Math.round(t.mechanics.kill_time.you)} ms (${Math.round(t.mechanics.kill_time.lobby)})`
+                              ? `${Math.round(t.mechanics.kill_time.you)} ms (${Math.round(t.mechanics.kill_time.lobby)}) · ${comparisonText(t.mechanics.kill_time.p, t.mechanics.kill_time.n)}`
                               : '—'}
                           </td>
-                          <td>{t.headshot_pct}%</td>
+                          <td>{t.headshot_pct == null ? '–' : t.headshot_pct + '%'}</td>
                           <td>
                             {t.flashes_thrown} ({t.enemies_blinded})
                           </td>

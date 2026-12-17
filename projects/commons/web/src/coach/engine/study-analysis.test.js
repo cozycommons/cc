@@ -70,3 +70,10 @@ test("a measured first sight takes precedence over the estimated exchange", () =
   assert.equal(sightOffset(clip, {y:11,elevation:-9}), "below you");
   assert.equal(sightOffset(clip, {y:11,elevation:9}), "11.0° high");
 });
+
+test("the recorded elevation label wins over an apparent low crosshair", () => {
+  const clip = {metrics_json:{height_difference:"above you", sight_v_deg:-14}};
+  assert.equal(sightOffset(clip), "above you");
+  assert.equal(sightOffset(clip, {y:-14,elevation:0}), "above you");
+  assert.equal(sightOffset({}), "");
+});

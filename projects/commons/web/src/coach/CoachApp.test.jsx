@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import CoachApp from './CoachApp.jsx';
 import { getPageAgent } from '@/components/ui/agent';
 
@@ -36,6 +36,7 @@ describe('CoachApp', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
+    localStorage.removeItem('tape-review:player');
     mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
   });
 
@@ -419,12 +420,12 @@ describe('CoachApp', () => {
     const game = {
       match_id: 'match', map_id: 'bind', agent: 'Jett', has_replay: true, analysis_status: 'ready',
       played_at: '2026-12-10T11:00:00Z', kills: 2, deaths: 1, headshot_pct: 50,
-      rates: { head_height: { you: [38, 100], lobby: [47, 100] } },
+      rates: { head_height: { you: [38, 100], lobby: [47, 100], p: 0.12 } },
       scoreboard: { acs: 239, adr: 148, assists: 2, kast: 100, hs: 50,
         timeline: [{ won: true, k: 2, d: 1, fk: true, fd: false }] },
     };
     const insights = {
-      trends: [{ ...game, match_id: 'expired', has_replay: false }, game],
+      trends: [{ match_id: 'expired', map_id: 'ascent', has_replay: false }, game],
       week: { focus: [habit.id], habits: [habit], ids: ['expired', 'match'], ranked: true,
         takeaways: [{ id: 'Rounds', label: 'Rounds', won: 2, lost: 0, n: 2, p: 0.5 }] },
       reels: [{ tag: habit.reel, title: 'Crosshair off head height', clips }],
@@ -434,7 +435,7 @@ describe('CoachApp', () => {
         profile: { handle: 'Player' }, maps: [{ map_id: 'bind', display_name: 'Bind' }], matches: [game],
       },
     }));
-    render(<MemoryRouter initialEntries={['/tape']}><CoachApp /></MemoryRouter>);
+    const view = render(<MemoryRouter initialEntries={['/tape']}><CoachApp /></MemoryRouter>);
     expect(await screen.findByText(habit.label)).toBeVisible();
     expect(screen.getByText(/lobby 47% · goal 50%/)).toBeVisible();
     expect(JSON.stringify(await getPageAgent().snapshot())).toContain('Watch your 2 clips');
@@ -445,6 +446,9 @@ describe('CoachApp', () => {
     fireEvent.keyDown(document, { key: 'l' });
     expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
     const first = playlist();
+    fireEvent.keyDown(screen.getByRole('button', { name: /next/ }), { key: ' ' });
+    fireEvent.keyDown(document, { key: 'ArrowRight', ctrlKey: true });
+    expect(playlist()).toBe(first);
     fireEvent.keyDown(document, { key: ' ' });
     expect(playlist()).not.toBe(first);
     expect(playlist().clip).toEqual(clips[0]);
@@ -452,18 +456,26 @@ describe('CoachApp', () => {
     expect(playlist().clip).toEqual(clips[1]);
     act(() => playlist().onSight('above you'));
     expect(screen.getByRole('button', { name: /L yep, low/ })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'l' });
+    expect(screen.getByRole('button', { name: /R3 · Vandal vs Sova above you/ })).toBeVisible();
     fireEvent.keyDown(document, { key: '?' });
     act(() => playlist().onEnd());
     expect(screen.getByText('Reel complete')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Week' }));
-    expect(screen.getByText('no replay')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Watch again' })).toHaveFocus();
+    view.unmount();
+    render(<MemoryRouter initialEntries={['/tape?tab=week']}><CoachApp /></MemoryRouter>);
+    const expired = await screen.findByRole('row', { name: /Ascent.*no replay/ });
+    expect(within(expired).getAllByRole('cell').slice(3, -1).every(cell => cell.textContent === '–')).toBe(true);
+    expect(screen.getByText(/– K.D/)).toBeVisible();
+    expect(screen.getAllByText('p = 0.12 · n = 100 · leaning')).toHaveLength(2);
     expect(screen.getByText('2 games')).toBeVisible();
     expect(screen.getByText('leaning')).toBeVisible();
     expect(screen.getByText('early call')).toBeVisible();
-    expect(screen.getAllByRole('img', { name: /Round 1 · won · 2 kills · you died · first kill/ })).toHaveLength(2);
+    expect(screen.getAllByRole('img', { name: /Round 1 · won · 2 kills · you died · first kill/ })).toHaveLength(1);
     expect(screen.getByRole('button', { name: /Bind · R3 · Vandal vs Sova/ })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(3));
@@ -721,7 +733,7 @@ describe('CoachApp', () => {
           json: async () => ({
             game_id: 'valorant',
             trends: [
-              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', kills: 10, deaths: 10, headshot_pct: 22, moving_shot_pct: 26, flashes_thrown: 5, enemies_blinded: 2, duels_you: [8, 20], duels_lobby: [110, 200] },
+              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', kills: 10, deaths: 10, headshot_pct: 22, moving_shot_pct: 26, flashes_thrown: 5, enemies_blinded: 2, duels_you: [8, 20], duels_lobby: [110, 200], duels_p: 0.25 },
               { match_id: 'm-2', map_id: 'abyss', agent: 'KAY/O', kills: 14, deaths: 9, headshot_pct: 29, moving_shot_pct: 17, flashes_thrown: 8, enemies_blinded: 5, duels_you: [12, 22], duels_lobby: [100, 210] },
             ],
             reels: [],
@@ -750,7 +762,7 @@ describe('CoachApp', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
     expect(await screen.findByLabelText(/Duels won per game/i)).toBeInTheDocument();
-    expect(screen.getByText('8/20 (55%)')).toBeInTheDocument();
+    expect(screen.getByText('8/20 (55%) · p = 0.25 · n = 20 · early call')).toBeInTheDocument();
   });
 
   it('opens a shared /coach/share/:token replay without requiring sign-in', async () => {
