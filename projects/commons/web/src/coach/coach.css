@@ -2,19 +2,19 @@
 
 .coach-shell,
 .coach-cue-page {
-  --coach-bg: var(--cc-bg, #f2eadb);
-  --coach-surface: var(--cc-surface, #faf6ee);
-  --coach-raised: #fffcf6;
-  --coach-tint: #ebe2d2;
-  --coach-ink: var(--cc-ink, #3d2f29);
-  --coach-muted: var(--cc-muted, #6d5e52);
-  --coach-line: var(--cc-border, #d8cab7);
-  --coach-walnut: #694b36;
-  --coach-moss: #69755a;
-  --coach-moss-deep: #465243;
-  --coach-terra: var(--cc-accent, #b76845);
-  --coach-gold: #efc477;
-  --coach-danger: #b5453b;
+  --coach-bg: var(--background, var(--surface-canvas));
+  --coach-surface: var(--card, var(--surface-raised));
+  --coach-raised: var(--card, var(--surface-raised));
+  --coach-tint: var(--muted, var(--surface-recessed));
+  --coach-ink: var(--foreground, var(--ink));
+  --coach-muted: var(--muted-foreground, var(--ink-soft));
+  --coach-line: var(--border, var(--line));
+  --coach-walnut: var(--chart-3, var(--walnut));
+  --coach-moss: var(--chart-1, var(--moss));
+  --coach-moss-deep: var(--primary, var(--moss-dark));
+  --coach-terra: var(--chart-2, var(--clay));
+  --coach-gold: var(--butter);
+  --coach-danger: var(--destructive, var(--clay));
 
   min-height: 100svh;
   background: var(--coach-bg);
@@ -504,9 +504,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: var(--coach-tint);
-  color: #5b4d40;
-  border: 1.5px solid #d5c6b1;
+  background: var(--coach-raised);
+  color: var(--coach-ink);
+  border: 1.5px solid var(--coach-line);
   border-radius: 999px;
   padding: 7px 14px;
   font: inherit;
@@ -528,10 +528,9 @@
 }
 
 .coach-tab.is-active {
-  background: var(--coach-moss);
-  border-color: var(--coach-moss-deep);
-  color: #faf6ee;
-  box-shadow: 0 2px 0 var(--coach-moss-deep);
+  background: var(--coach-ink);
+  border-color: var(--coach-ink);
+  color: var(--coach-raised);
 }
 
 .coach-tab-badge {
@@ -1195,7 +1194,7 @@
 
 .coach-game-pill.is-active {
   background: var(--coach-walnut);
-  color: #fbf7f0;
+  color: var(--coach-raised);
 }
 
 .coach-node-form {

@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CoachApp from './CoachApp.jsx';
+import { getPageAgent } from '@/components/ui/agent';
 
 const mockRunViewer = vi.fn(() => vi.fn());
 vi.mock('./engine/replay-core.js', () => ({
@@ -391,15 +392,83 @@ describe('CoachApp', () => {
     fireEvent.click(screen.getByRole('button', { name: /Before Queue/i }));
     expect(await screen.findByText(/Stop before firing \(24.5% moving shots\)/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Reels/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Watch Learning Reels/i }));
     expect(await screen.findByText(/Moving Shots \(1\)/i)).toBeInTheDocument();
     expect(screen.getByText('Vandal · crosshair 2.5° low')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
     fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
     expect(await screen.findByText('18 / 12')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /3D Maps/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lab' }));
+    fireEvent.click(screen.getByRole('button', { name: /Map study/i }));
     expect(await screen.findByText('Bind')).toBeInTheDocument();
+  });
+
+  it('takes one habit through Review, sends a doubtful clip to Week and opens its aim lens', async () => {
+    mockRunViewer.mockClear();
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'token', user: { id: 'player' } } } });
+    const habit = {
+      id: 'rate-head_height', label: 'Crosshair at head height when they appear', unit: '%', domain: [0, 100],
+      you: 38, lobby: 47, n: 100, p: 0.12, games: 3, reel: 'off_head_height',
+    };
+    const clips = [1, 2].map(i => ({
+      match_id: 'match', map_id: 'bind', fight_id: 'f' + i, round_num: i,
+      metrics_json: { weapon: 'Vandal', opponent_agent: 'Sova', t_in_round_ms: 11000 + i * 100, sight_v_deg: -3.6 },
+    }));
+    const game = {
+      match_id: 'match', map_id: 'bind', agent: 'Jett', has_replay: true, analysis_status: 'ready',
+      played_at: '2026-12-10T11:00:00Z', kills: 2, deaths: 1, headshot_pct: 50,
+      rates: { head_height: { you: [38, 100], lobby: [47, 100] } },
+      scoreboard: { acs: 239, adr: 148, assists: 2, kast: 100, hs: 50,
+        timeline: [{ won: true, k: 2, d: 1, fk: true, fd: false }] },
+    };
+    const insights = {
+      trends: [{ ...game, match_id: 'expired', has_replay: false }, game],
+      week: { focus: [habit.id], habits: [habit], ids: ['expired', 'match'], ranked: true,
+        takeaways: [{ id: 'Rounds', label: 'Rounds', won: 2, lost: 0, n: 2, p: 0.5 }] },
+      reels: [{ tag: habit.reel, title: 'Crosshair off head height', clips }],
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url => ({
+      ok: true, json: async () => String(url).includes('insights') ? insights : {
+        profile: { handle: 'Player' }, maps: [{ map_id: 'bind', display_name: 'Bind' }], matches: [game],
+      },
+    }));
+    render(<MemoryRouter initialEntries={['/tape']}><CoachApp /></MemoryRouter>);
+    expect(await screen.findByText(habit.label)).toBeVisible();
+    expect(screen.getByText(/lobby 47% · goal 50%/)).toBeVisible();
+    expect(JSON.stringify(await getPageAgent().snapshot())).toContain('Watch your 2 clips');
+    fireEvent.click(screen.getByRole('button', { name: /Watch your 2 clips/ }));
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(1));
+    const { playlist } = mockRunViewer.mock.calls[0][2];
+    act(() => playlist().onSight('3.6° low'));
+    fireEvent.keyDown(document, { key: 'l' });
+    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    const first = playlist();
+    fireEvent.keyDown(document, { key: ' ' });
+    expect(playlist()).not.toBe(first);
+    expect(playlist().clip).toEqual(clips[0]);
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(playlist().clip).toEqual(clips[1]);
+    act(() => playlist().onSight('above you'));
+    expect(screen.getByRole('button', { name: /L yep, low/ })).toBeDisabled();
+    fireEvent.keyDown(document, { key: '?' });
+    act(() => playlist().onEnd());
+    expect(screen.getByText('Reel complete')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Week' }));
+    expect(screen.getByText('no replay')).toBeVisible();
+    expect(screen.getByText('2 games')).toBeVisible();
+    expect(screen.getByText('leaning')).toBeVisible();
+    expect(screen.getByText('early call')).toBeVisible();
+    expect(screen.getAllByRole('img', { name: /Round 1 · won · 2 kills · you died · first kill/ })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: /Bind · R3 · Vandal vs Sova/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(2));
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(3));
+    const query = new URLSearchParams(mockRunViewer.mock.calls[2][2].query);
+    expect(Object.fromEntries(query)).toMatchObject({ replay: 'match', view: 'study', round: '2', fightAt: '11.2', lens: 'aim' });
   });
 
   it('opens 3D Fight Study on the very first click under BrowserRouter', async () => {
