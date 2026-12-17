@@ -157,6 +157,25 @@ function TwinSunFront() {
   </>;
 }
 
+function MinecraftBeta() {
+  return <>
+    {/* Pixel sky & distant clouds */}
+    <path fill="#7ec2f5" d="M0 0h64v26H0z"/>
+    <path fill="#ebf7ff" d="M6 5h12v3H6zm36 3h16v3H42zm-18 6h10v2H24z"/>
+    {/* Rolling blocky grass hills */}
+    <path fill="#458a3b" d="M0 24h64v16H0z"/>
+    <path fill="#5eb348" d="M0 24h22v4H0zm22 2h20v4H22zm20-4h22v6H42z"/>
+    {/* Center voxel grass/dirt block */}
+    <path fill="#20301c" d="M21 10h22v22H21z"/>
+    <path fill="#7c5333" d="M22 17h20v14H22z"/>
+    <path fill="#634024" d="M24 20h3v3h-3zm11 2h4v3h-4zm-7 5h4v3h-4zm10 1h3v2h-3z"/>
+    <path fill="#966a45" d="M29 19h3v2h-3zm-5 6h3v2h-3zm11-4h3v2h-3z"/>
+    <path fill="#5db643" d="M22 11h20v6H22z"/>
+    <path fill="#7fe05e" d="M22 11h20v2H22z"/>
+    <path fill="#479434" d="M22 16h4v3h-4zm7 0h5v4h-5zm9 0h4v3h-4z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -169,6 +188,7 @@ const SCENES = {
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
   openbf: {Scene: TwinSunFront, background: '#120d24'},
   web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
+  'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
