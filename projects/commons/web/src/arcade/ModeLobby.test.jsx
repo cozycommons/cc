@@ -75,4 +75,11 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.getByText('W A S D')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Host Co-op/i })).toBeNull();
   });
+
+  it('includes TimeSplitters 2 in the Xbox spotlight picker linking to /arcade/ts2', () => {
+    renderLobby();
+    fireEvent.click(screen.getByRole('button', { name: 'TimeSplitters 2' }));
+    expect(screen.getByRole('heading', { name: 'TimeSplitters 2' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Open System Link Lobby/i }).getAttribute('href')).toBe('/arcade/ts2');
+  });
 });

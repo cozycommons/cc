@@ -12,15 +12,31 @@ function resolveThumb(game) {
 
 function modeLink(id) {
   if (id === 'halo-ce') return '/arcade/halo';
+  if (id === 'timesplitters2') return '/arcade/ts2';
   return '/arcade?game=' + encodeURIComponent(id);
 }
 
+const LOBBY_PATHS = {
+  'halo-ce': '/arcade/halo',
+  timesplitters2: '/arcade/ts2',
+};
+
+const NATIVE_XBOX_GAMES = [
+  {
+    id: 'timesplitters2',
+    title: 'TimeSplitters 2',
+    kind: 'native_syslink',
+    coop: true,
+    group: 'Xbox Games',
+  },
+];
+
 function isClassic(game) {
-  return game?.kind === 'flash' || game?.kind === 'wasm' || game?.kind === 'web_bundle' || game?.group === 'Classic Games';
+  return game?.kind === 'flash' || game?.kind === 'wasm' || game?.kind === 'web_bundle' || game?.kind === 'native_syslink' || game?.group === 'Classic Games';
 }
 
 function isXbox(game) {
-  return game?.kind === 'web_bundle';
+  return game?.kind === 'web_bundle' || game?.kind === 'native_syslink';
 }
 
 function BlockBoard() {
@@ -65,9 +81,17 @@ const CLASSICS = {
   },
   'halo-ce': {
     genre: 'Xbox · FPS', by: 'Bungie · OpenCE', site: 'WebGL 2', year: 2001,
+    renderer: 'WebGL 2',
     summary: 'Multiplayer System Link with friends and the full 10-mission Campaign in your browser with cloud saves.',
     highlights: ['System Link multiplayer', '10-mission Campaign', 'Cloud saves'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', 'Interact / Use': 'E / Tab', Reload: 'R', Grenade: 'G / Right click', Melee: 'F', Pause: 'Esc'},
+  },
+  timesplitters2: {
+    genre: 'Xbox · FPS', by: 'Free Radical · split2-recomp', site: 'Native · Cozy Link', year: 2002,
+    renderer: 'Native · System Link',
+    summary: 'Native Windows & Apple Silicon Mac port with 4-player split-screen, AI bots, and zero-port-forwarding System Link rooms.',
+    highlights: ['System Link via Cozy Link', '4P split-screen + bots', 'Bring your own Xbox disc'],
+    controls: {Move: 'Left stick / WASD', 'Aim & fire': 'Right stick / Mouse', Reload: 'X / R', 'Switch weapon': 'Y / Q', Crouch: 'L3 / C', Pause: 'Start / Esc'},
   },
 };
 const MODES = {
@@ -127,11 +151,15 @@ function GameCard({game, modeCount, onLaunch, launching}) {
 const GUEST_SPOTLIGHT = {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true};
 
 function SpotlightActions({game, guest, signInHref, onPlay, launching}) {
-  return guest
-    ? <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>
-    : <button type="button" className="portal-spot-play" disabled={launching} onClick={() => onPlay(game.id)}>
-      <Play size={16} aria-hidden="true" />{launching ? 'Starting…' : 'Play now'}
-    </button>;
+  if (guest) {
+    return <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>;
+  }
+  if (game.kind === 'native_syslink') {
+    return <Link className="portal-spot-play" to={modeLink(game.id)}><Users size={16} aria-hidden="true" />Open System Link Lobby</Link>;
+  }
+  return <button type="button" className="portal-spot-play" disabled={launching} onClick={() => onPlay(game.id)}>
+    <Play size={16} aria-hidden="true" />{launching ? 'Starting…' : 'Play now'}
+  </button>;
 }
 
 function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
@@ -152,8 +180,8 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
       <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
       <div className="portal-spot-actions">
         {actions}
-        {!guest && game.id === 'halo-ce' && (
-          <Link className="portal-spot-more" to="/arcade/halo">
+        {!guest && game.kind !== 'native_syslink' && LOBBY_PATHS[game.id] && (
+          <Link className="portal-spot-more" to={LOBBY_PATHS[game.id]}>
             <Users size={16} aria-hidden="true" />Multiplayer Lobby
           </Link>
         )}
@@ -171,7 +199,7 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
       <DialogContent className="portal-spot-dialog max-w-3xl p-0 gap-0 border-0 bg-transparent shadow-none">
         <div className="portal-spot-dialog-art"><Cover game={game} /></div>
         <div className="portal-spot-dialog-body">
-          <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Xbox · WebGL 2</p>
+          <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Xbox · {info?.renderer || 'WebGL 2'}</p>
           <DialogTitle className="portal-spot-dialog-title">{game.title}</DialogTitle>
           {info && <p className="portal-spot-byline">{info.by} · {info.year}</p>}
           <DialogDescription className="portal-spot-dialog-summary">{info?.summary || game.description}</DialogDescription>
@@ -266,8 +294,15 @@ export default function ModeLobby({
 }) {
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
-  const xboxGames = games.filter(game => isXbox(game));
-  const spotlight = xboxGames.length ? xboxGames : guest && canSignIn ? [GUEST_SPOTLIGHT] : [];
+  const xboxGames = [
+    ...games.filter(game => isXbox(game)),
+    ...NATIVE_XBOX_GAMES.filter(native => !games.some(g => g.id === native.id)),
+  ];
+  const spotlight = games.some(game => isXbox(game))
+    ? xboxGames
+    : guest && canSignIn
+      ? [GUEST_SPOTLIGHT, ...NATIVE_XBOX_GAMES]
+      : games.length ? NATIVE_XBOX_GAMES : [];
   const classicCatalog = hub
     ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
     : games.filter(game => !isXbox(game));
