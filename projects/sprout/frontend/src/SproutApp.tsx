@@ -20,7 +20,7 @@ import { CoursesView, LibraryView, RoadmapView } from "./components/ReferenceVie
 import { ReviewView } from "./components/ReviewView";
 import { SpeakView } from "./components/SpeakView";
 import { ToneMirrorView } from "./components/ToneMirrorView";
-import { loadFridgePacks, warmFridgePackAudio } from "./fridgeData";
+import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
 import { findCatalogLibrary } from "./roadmapModel";
 
 type TabKey = "speak" | "review" | "tone" | "corpus" | "roadmap" | "courses" | "library";
@@ -69,6 +69,11 @@ export default function SproutApp() {
     setFridgeItems(fridgeList);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
     const savedIds = new Set(st.ear_cards.map((c) => c.source_id).filter(Boolean));
+
+    const fridgeCatalogLib = findCatalogLibrary(fridgeList);
+    if (fridgeCatalogLib) {
+      warmFridgeCatalog(fridgeCatalogLib.library_id);
+    }
 
     const fridgePacksLib = fridgeList.find((it) => it.label === "sprout-packs") ?? null;
     if (fridgePacksLib) {
@@ -269,6 +274,64 @@ export default function SproutApp() {
     );
   }
 
+  if (needsSignIn) {
+    return (
+      <div className="sp-page sp-auth-page">
+        <main className="sp-auth-shell" aria-label="Sign in to Sprout">
+          <section className="sp-auth-card">
+            <div className="sp-auth-brand">
+              <img
+                src="/sprout.svg"
+                alt=""
+                width={56}
+                height={56}
+                className="sp-auth-logo"
+              />
+              <div>
+                <div className="sp-auth-title-row">
+                  <h1>Sprout</h1>
+                  <span className="sp-auth-badge">Canto → Mando</span>
+                </div>
+                <p className="sp-auth-sub">Hong Kong Cantonese &amp; Taiwan Mandarin studio</p>
+              </div>
+            </div>
+
+            <p className="sp-auth-lead">
+              Sign in with your Cozy Commons account to open your course roadmap, ear-first phrase packs, tone mirror, and private Fridge library.
+            </p>
+
+            <ul className="sp-auth-features">
+              <li>
+                <strong>Course Roadmap &amp; Step Path</strong>
+                <span>Visual stops, progress rings, and on-demand video &amp; PDFs</span>
+              </li>
+              <li>
+                <strong>Ear-first Speak &amp; Tone Mirror</strong>
+                <span>HK Cantonese ↔ Taiwan Mandarin bridges with pitch contour feedback</span>
+              </li>
+              <li>
+                <strong>Private Cozy Fridge Sync</strong>
+                <span>Your own Durable Object review queue and personal corpus lake</span>
+              </li>
+            </ul>
+
+            <a className="sp-auth-cta" href="/_commons/login">
+              <span>Sign in with Cozy Commons</span>
+              <span aria-hidden="true">→</span>
+            </a>
+
+            <div className="sp-auth-foot">
+              <a className="sp-back" href="https://cozycommons.dev">
+                <ArrowLeft size={15} aria-hidden="true" />
+                Back to Cozy Commons
+              </a>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="sp-page">
       <div className="sp-shell">
@@ -346,21 +409,6 @@ export default function SproutApp() {
             </div>
           )}
         </section>
-
-        {needsSignIn && (
-          <section className="sp-card sp-stack" aria-label="Sign in to Sprout">
-            <p className="sp-eyebrow">COZY COMMONS ACCOUNT</p>
-            <h2 style={{ margin: 0 }}>Sign in to open your Sprout workspace</h2>
-            <p className="sp-muted" style={{ margin: 0 }}>
-              Every signed-in Cozy Commons member gets a private Sprout database and access to their own Fridge courses.
-            </p>
-            <div className="sp-row">
-              <a className="sp-btn sp-btn--primary" href="/_commons/login">
-                Sign in with Cozy Commons
-              </a>
-            </div>
-          </section>
-        )}
 
         {error && (
           <div className="sp-alert" role="alert">

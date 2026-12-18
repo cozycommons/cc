@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Button } from "@ui-sdk/react/button";
 import { ExternalLink, FileText, Film, Play, Snowflake, X } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
+import { loadFridgeCatalog } from "../fridgeData";
 import {
   buildCourseModel,
   findCatalogLibrary,
@@ -505,6 +506,8 @@ export function FridgeCourseStudio({
   const [catalogBaseUrl, setCatalogBaseUrl] = useState<string>("");
   const [catalogStatus, setCatalogStatus] = useState<"idle" | "loading" | "thawing" | "ready" | "error">("idle");
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogRetryTick, setCatalogRetryTick] = useState(0);
+  const catalogLibId = catalogLib?.library_id ?? null;
   const [doneIds, setDoneIds] = useState<Set<string>>(() =>
     completedLessons !== undefined ? new Set(completedLessons) : loadDoneSet(userId),
   );
@@ -552,45 +555,33 @@ export function FridgeCourseStudio({
     return issued.base_url;
   }, []);
 
-  // Fetch catalog.json from sprout-catalog in Fridge (thawing on demand if cold).
+  // Fetch catalog.json from sprout-catalog in Fridge (cached across tab switches, auto-warms if cold).
   useEffect(() => {
-    if (!catalogLib) {
+    if (!catalogLibId) {
       setCatalog(null);
       setCatalogStatus("idle");
       return;
     }
+    const controller = new AbortController();
     let cancelled = false;
     (async () => {
       setCatalogStatus("loading");
       setCatalogError(null);
       try {
-        const baseUrl = await getTicket(catalogLib.library_id);
+        const { catalog: parsed, baseUrl } = await loadFridgeCatalog(catalogLibId, {
+          forceRefresh: catalogRetryTick > 0,
+          signal: controller.signal,
+          onThawing: () => {
+            if (!cancelled) setCatalogStatus("thawing");
+          },
+        });
         if (cancelled) return;
         setCatalogBaseUrl(baseUrl);
-        const catUrl = safeMemberUrl(baseUrl, "catalog.json");
-        if (!catUrl) throw new Error("Invalid catalog path");
-
-        for (let attempt = 0; attempt < 15; attempt++) {
-          if (cancelled) return;
-          const resp = await fetch(catUrl, { mode: "cors", credentials: "omit" });
-          if (resp.ok) {
-            const parsed = (await resp.json()) as SproutFridgeCatalog;
-            if (cancelled) return;
-            setCatalog(parsed);
-            setCatalogStatus("ready");
-            if (initialMode === "roadmap" && parsed.courses.length > 0) {
-              setSelectedCourseId((prev) => prev ?? parsed.courses[0].id);
-            }
-            return;
-          }
-          if (resp.status === 503) {
-            setCatalogStatus("thawing");
-            await new Promise((resolve) => setTimeout(resolve, 2500));
-            continue;
-          }
-          throw new Error(`Could not load Sprout catalog (${resp.status})`);
+        setCatalog(parsed);
+        setCatalogStatus("ready");
+        if (initialMode === "roadmap" && parsed.courses.length > 0) {
+          setSelectedCourseId((prev) => prev ?? parsed.courses[0].id);
         }
-        throw new Error("Timed out thawing Sprout catalog from Fridge.");
       } catch (err) {
         if (!cancelled) {
           setCatalogStatus("error");
@@ -600,8 +591,9 @@ export function FridgeCourseStudio({
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [catalogLib, getTicket, initialMode]);
+  }, [catalogLibId, catalogRetryTick, initialMode]);
 
   const models = useMemo(
     () => (catalog ? catalog.courses.map((c) => buildCourseModel(c, doneIds)) : []),
@@ -892,11 +884,24 @@ export function FridgeCourseStudio({
   if (catalogStatus === "error" || !catalog) {
     return (
       <section className="sp-card sp-stack">
-        <p className="sp-eyebrow">COURSES · COZY FRIDGE</p>
-        <h2>Could not load Sprout catalog</h2>
+        <div className="sp-row sp-row--between">
+          <div>
+            <p className="sp-eyebrow">COURSES · COZY FRIDGE</p>
+            <h2 style={{ margin: 0 }}>Could not load Sprout catalog</h2>
+          </div>
+          <Button
+            className="sp-btn--primary sp-btn--sm"
+            onClick={() => setCatalogRetryTick((n) => n + 1)}
+          >
+            Retry
+          </Button>
+        </div>
         <div className="sp-alert" role="alert">
           {catalogError || "Catalog unavailable"}
         </div>
+        <p className="sp-muted" style={{ margin: 0 }}>
+          If your course archive was cold in Google Drive, make sure a machine running <code>fridge serve</code> is online and click Retry.
+        </p>
       </section>
     );
   }

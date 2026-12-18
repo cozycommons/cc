@@ -1,4 +1,5 @@
 import { fridgeApi, type FridgeLibraryItem, type FridgeTicket, type Lane, type PhrasePack } from "./api";
+import type { SproutFridgeCatalog } from "./roadmapModel";
 
 export interface FridgePackItemRaw {
   id: string;
@@ -53,12 +54,16 @@ export interface FridgeCorpusHit {
 
 const ticketCache = new Map<string, FridgeTicket>();
 const corpusCache = new Map<string, FridgeCorpusRow[]>();
+const catalogCache = new Map<string, { catalog: SproutFridgeCatalog; baseUrl: string }>();
 const warmedPacks = new Set<string>();
+const warmedCatalogs = new Set<string>();
 
 export function clearFridgeDataCache(): void {
   ticketCache.clear();
   corpusCache.clear();
+  catalogCache.clear();
   warmedPacks.clear();
+  warmedCatalogs.clear();
 }
 
 export function safeFridgeMemberUrl(baseUrl: string, memberPath: string | undefined): string | undefined {
@@ -71,10 +76,12 @@ export function safeFridgeMemberUrl(baseUrl: string, memberPath: string | undefi
   return normalizedBase + parts.map((seg) => encodeURIComponent(seg)).join("/");
 }
 
-async function getTicket(libraryId: string): Promise<FridgeTicket> {
-  const held = ticketCache.get(libraryId);
-  if (held && Date.parse(held.expires_at) - Date.now() > 60_000) {
-    return held;
+async function getTicket(libraryId: string, forceRefresh = false): Promise<FridgeTicket> {
+  if (!forceRefresh) {
+    const held = ticketCache.get(libraryId);
+    if (held && Date.parse(held.expires_at) - Date.now() > 60_000) {
+      return held;
+    }
   }
   const issued = await fridgeApi.ticket(libraryId);
   ticketCache.set(libraryId, issued);
@@ -91,27 +98,49 @@ export async function fetchFridgeJson<T>(
     signal?: AbortSignal;
   },
 ): Promise<{ data: T; baseUrl: string }> {
-  const maxAttempts = options?.maxAttempts ?? 12;
-  const pollMs = options?.pollMs ?? 2000;
-  const ticket = await getTicket(libraryId);
-  const url = safeFridgeMemberUrl(ticket.base_url, memberPath);
+  const maxAttempts = options?.maxAttempts ?? 18;
+  const pollMs = options?.pollMs ?? 2200;
+  let ticket = await getTicket(libraryId);
+  let url = safeFridgeMemberUrl(ticket.base_url, memberPath);
   if (!url) throw new Error(`Invalid Fridge member path: ${memberPath}`);
 
   let warmed = false;
+  let lastError: string | null = null;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (options?.signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
-    const resp = await fetch(url, {
-      mode: "cors",
-      credentials: "omit",
-      signal: options?.signal,
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(url, {
+        mode: "cors",
+        credentials: "omit",
+        signal: options?.signal,
+      });
+    } catch (err) {
+      if (options?.signal?.aborted) throw err;
+      lastError = err instanceof Error ? err.message : "Network error while reading Fridge";
+      options?.onThawing?.();
+      if (!warmed) {
+        warmed = true;
+        await fridgeApi.warm(libraryId, [memberPath]).catch(() => undefined);
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      continue;
+    }
+
     if (resp.ok) {
       const data = (await resp.json()) as T;
       return { data, baseUrl: ticket.base_url };
     }
-    if (resp.status === 503) {
+    if (resp.status === 410 && attempt < maxAttempts - 1) {
+      ticket = await getTicket(libraryId, true);
+      url = safeFridgeMemberUrl(ticket.base_url, memberPath);
+      if (!url) throw new Error(`Invalid Fridge member path: ${memberPath}`);
+      continue;
+    }
+    if (resp.status === 503 || resp.status === 502 || resp.status === 504 || resp.status === 409) {
+      lastError = `Fridge returned ${resp.status} while thawing ${memberPath}`;
       options?.onThawing?.();
       if (!warmed) {
         warmed = true;
@@ -122,7 +151,38 @@ export async function fetchFridgeJson<T>(
     }
     throw new Error(`Could not load ${memberPath} from Fridge (${resp.status})`);
   }
-  throw new Error(`Timed out thawing ${memberPath} from Fridge.`);
+  throw new Error(lastError || `Timed out thawing ${memberPath} from Fridge.`);
+}
+
+export function warmFridgeCatalog(libraryId: string): void {
+  if (!libraryId || warmedCatalogs.has(libraryId)) return;
+  warmedCatalogs.add(libraryId);
+  void fridgeApi.warm(libraryId, ["catalog.json"]).catch(() => {
+    warmedCatalogs.delete(libraryId);
+  });
+}
+
+export async function loadFridgeCatalog(
+  libraryId: string,
+  options?: {
+    forceRefresh?: boolean;
+    onThawing?: () => void;
+    signal?: AbortSignal;
+  },
+): Promise<{ catalog: SproutFridgeCatalog; baseUrl: string }> {
+  if (!options?.forceRefresh) {
+    const cached = catalogCache.get(libraryId);
+    if (cached) return cached;
+  }
+  const { data, baseUrl } = await fetchFridgeJson<SproutFridgeCatalog>(libraryId, "catalog.json", {
+    maxAttempts: 20,
+    pollMs: 2500,
+    onThawing: options?.onThawing,
+    signal: options?.signal,
+  });
+  const entry = { catalog: data, baseUrl };
+  catalogCache.set(libraryId, entry);
+  return entry;
 }
 
 export interface LoadedFridgePacks {
