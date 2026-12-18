@@ -884,6 +884,34 @@ def test_public_replays_and_player_names_do_not_cross_owners() -> None:
     assert client.get(f"/coach/public/matches/{original}/replay").status_code == 404
 
 
+def test_stats_writes_do_not_undo_a_concurrent_visibility_change() -> None:
+    db = FakeSupabase()
+    owner = str(uuid4())
+    store = routes.CoachStore(db)
+    raw = gzip.compress(json.dumps({"map": "Bind"}).encode())
+    replays_store = replays.CoachReplayStore(db)
+    begun = replays_store.begin_upload(
+        owner, "valorant", "m1", expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)
+    )
+    db.objects[f"uploads/{owner}/{begun['upload_id']}.json.gz"] = raw
+    replays_store.finalize_upload(owner, begun["upload_id"])
+    store.set_match_visibility(owner, "valorant", "m1", public=True)
+    attempts = []
+
+    def add_note_while_owner_hides(stats: dict) -> str:
+        if not attempts:
+            store.set_match_visibility(owner, "valorant", "m1", public=False)
+        attempts.append(dict(stats))
+        stats["review_notes"] = [*(stats.get("review_notes") or []), {"id": "note-1"}]
+        return "added"
+
+    assert store._change_stats(owner, "valorant", "m1", add_note_while_owner_hides) == "added"
+    stats = db.tables["coach_matches"][0]["stats_json"]
+    assert stats["visibility"] == "private"
+    assert stats["review_notes"] == [{"id": "note-1"}]
+    assert [a["visibility"] for a in attempts] == ["public", "private"]
+
+
 def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
     db = FakeSupabase()
     app = FastAPI()
