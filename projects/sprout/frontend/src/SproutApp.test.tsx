@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
 import { registerSproutTools } from "./webmcp";
-import { buildCourseModel, findCatalogLibrary, roadLayout, roadRows, structureCourse } from "./roadmapModel";
+import { findCatalogLibrary } from "./roadmapModel";
+import { asCourse, courseModel, roadLayout, roadRows, structure } from "./original/courses";
 import { parseChatGptExportClientSide } from "./exportParser";
 import { clearFridgeDataCache, safeFridgeMemberUrl, searchFridgeCorpus } from "./fridgeData";
 
@@ -960,6 +961,13 @@ describe("Sprout frontend", () => {
       }),
     );
 
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
     const root = createRoot(container);
     await act(async () => {
       root.render(<SproutApp />);
@@ -972,99 +980,77 @@ describe("Sprout frontend", () => {
       coursesTab?.click();
     });
 
-    // View 1: Course Library grid
-    expect(container.querySelector('[data-testid="sprout-course-library"]')).toBeTruthy();
+    const clickLink = async (selector: string) => {
+      const link = container.querySelector(selector) as HTMLAnchorElement | null;
+      expect(link).toBeTruthy();
+      await act(async () => {
+        link?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+      });
+    };
+
+    expect(container.querySelector('[data-testid="sprout-original-courses"]')).toBeTruthy();
+    expect(container.textContent).toContain("Course library");
     expect(container.textContent).toContain("The Canto to Mando Blueprint - Foundations");
-    expect(container.textContent).toContain("In Fridge");
     expect(container.textContent).not.toContain("Your Fridge Courses");
+    expect(container.textContent).not.toContain("Step path");
 
-    // Click course card -> View 2: Winding SVG Roadmap
-    const courseCard = container.querySelector("button.desk-library-card") as HTMLButtonElement | null;
-    expect(courseCard).toBeTruthy();
-    await act(async () => {
-      courseCard?.click();
-    });
-
-    expect(container.querySelector('[data-testid="sprout-roadmap-view"]')).toBeTruthy();
+    await clickLink('a.desk-library-card[href="#/roadmap/course-foundations"]');
+    expect(container.querySelector('[data-testid="sprout-original-roadmap"]')).toBeTruthy();
+    expect(container.textContent).toContain("COURSE ROADMAP");
     expect(container.textContent).toContain("Chapter 1: Mindset");
     expect(container.textContent).toContain("WEEK");
     expect(container.textContent).toContain("CONTINUE");
     expect(container.querySelector(".desk-road-row")).toBeTruthy();
-    expect(container.querySelector(".desk-road-cell.is-dip")).toBeTruthy();
 
-    // Toggle to original phone Step Path view and expand a stop popover
-    const stepPathBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Step path",
-    ) as HTMLButtonElement | undefined;
-    expect(stepPathBtn).toBeTruthy();
-    await act(async () => {
-      stepPathBtn?.click();
-    });
-    expect(container.querySelector('[data-testid="sprout-step-path"]')).toBeTruthy();
-    const pathNode = container.querySelector("button.ph-node") as HTMLButtonElement | null;
-    expect(pathNode).toBeTruthy();
-    await act(async () => {
-      pathNode?.click();
-    });
-    expect(container.querySelector(".ph-pop-card")).toBeTruthy();
-    expect(container.textContent).toContain("All parts");
+    await clickLink('a.desk-stop[href="#/roadmap/course-foundations/0"]');
+    expect(container.querySelector(".desk-module-list")).toBeTruthy();
+    expect(container.textContent).toContain("Drill this stop in Speak");
 
-    // Toggle back to Winding Roadmap view
-    const roadBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Roadmap",
-    ) as HTMLButtonElement | undefined;
-    await act(async () => {
-      roadBtn?.click();
-    });
-
-    // Click first stop -> View 3: Module Stop View with 108px Thumbnail & PDF button
-    const firstStop = container.querySelector("button.desk-stop") as HTMLButtonElement | null;
-    expect(firstStop).toBeTruthy();
-    await act(async () => {
-      firstStop?.click();
-    });
-
-    expect(container.querySelector('[data-testid="sprout-module-view"]')).toBeTruthy();
-    const thumbImg = container.querySelector(".desk-part-thumb img") as HTMLImageElement | null;
-    expect(thumbImg?.getAttribute("src")).toBe(`${catalogBase}thumbs/aaaa1111.jpg`);
-    expect(warmed.some((w) => w.lib === "lib-catalog" && w.paths.includes("thumbs/aaaa1111.jpg"))).toBe(true);
-
-    // Click Watch -> Dark Media Stage video player streams from Fridge video pack
-    const watchBtn = container.querySelector('button[aria-label="Watch The Best Decision of Your Life"]') as HTMLButtonElement | null;
-    expect(watchBtn).toBeTruthy();
-    await act(async () => {
-      watchBtn?.click();
-    });
-
+    await clickLink('a.desk-part-card[href="#/lesson/l-1"]');
+    expect(container.querySelector('[data-testid="sprout-lesson-view"]')).toBeTruthy();
     const videoEl = container.querySelector('[data-testid="sprout-studio-video"]') as HTMLVideoElement | null;
-    expect(videoEl).toBeTruthy();
     expect(videoEl?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
 
-    // Click PDF -> Inline PDF viewer loads from sprout-pdfs in Fridge
-    const pdfBtn = container.querySelector('button[aria-label="Open PDF Week 1 Guide"]') as HTMLButtonElement | null;
+    const pdfBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Week 1 Guide"),
+    );
     expect(pdfBtn).toBeTruthy();
     await act(async () => {
       pdfBtn?.click();
     });
     const pdfFrame = container.querySelector('[data-testid="sprout-studio-pdf"]') as HTMLIFrameElement | null;
-    expect(pdfFrame).toBeTruthy();
     expect(pdfFrame?.getAttribute("src")).toBe(`${pdfBase}pdfs/pdf-1.pdf`);
 
-    // Toggle done -> persists into per-user Durable Object via /api/sprout/course-progress
-    const doneBtn = container.querySelector('button[aria-label="Mark The Best Decision of Your Life done"]') as HTMLButtonElement | null;
+    const doneBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Mark done",
+    );
     expect(doneBtn).toBeTruthy();
     await act(async () => {
       doneBtn?.click();
     });
     expect(progressCalls).toEqual([{ lesson_id: "l-1", course_id: "course-foundations", completed: true }]);
-    expect(container.textContent).toContain("Drill this stop in Speak");
+
+    const roadmapTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Roadmap"),
+    ) as HTMLElement | undefined;
+    await act(async () => {
+      roadmapTab?.click();
+    });
+    const home = container.querySelector('[data-testid="sprout-original-home"]');
+    expect(home?.textContent).toContain("Foundations roadmap");
+    expect(home?.textContent).toContain("You’re here · Stop 2");
+    expect(home?.textContent).toContain("Four Tones Overview");
+    expect(home?.textContent).toContain("Continue lesson");
+    expect(home?.querySelector("a.trail-stop[data-finished='true']")?.textContent).toContain(
+      "The Best Decision of Your Life",
+    );
 
     await act(async () => {
       root.unmount();
     });
   });
 
-  test("roadmapModel matches original Sprout SCENE grouping, packed layout, and snaking roadRows", () => {
+  test("original course model matches Sprout SCENE grouping, packed layout, and snaking roadRows", () => {
     const kickstarter = {
       id: "ks",
       rank: 3,
@@ -1080,7 +1066,7 @@ describe("Sprout frontend", () => {
       ],
     };
 
-    const structured = structureCourse(kickstarter);
+    const structured = structure(asCourse(kickstarter));
     expect(structured.groups.map((g) => g.label)).toEqual(["Start", "Chapter 1", "Chapter 2"]);
     // All 3 (Breakdown)/(Listening)/(Vocal Hacks) lessons merge into one scene stop before Chapter 1
     expect(structured.groups[1]?.stops.map((s) => s.title)).toEqual([
@@ -1089,7 +1075,7 @@ describe("Sprout frontend", () => {
     ]);
     expect(structured.groups[1]?.stops[0]?.lessons).toHaveLength(3);
 
-    const model = buildCourseModel(kickstarter, new Set(["k0"]));
+    const model = courseModel(asCourse(kickstarter), { done: new Set(["k0"]), touchedAt: new Map() });
     expect(model.stops[0]?.state).toBe("done");
     expect(model.stops[1]?.state).toBe("current");
     expect(model.stops[3]?.state).toBe("unavailable");
