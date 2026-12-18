@@ -8,7 +8,7 @@ import tarfile
 import time
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -36,16 +36,21 @@ from .fridge_maps import list_fridge_maps, serve_fridge_map
 from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
+    ProfileConflict,
     WebProfileStore,
     issue_launch_ticket,
     issue_profile_token,
     shared_web_profiles,
+    user_key,
     verify_launch_ticket,
     verify_profile_token,
 )
 from . import controls, github_releases, guest, practice, wire
 from .coop import router as coop_router
 from .halo_rooms import router as halo_rooms_router
+from .openbf_relay import router as openbf_relay_router
+from .openbf_rooms import router as openbf_rooms_router
+from .mc_beta import router as mc_beta_router
 from .recipes import router as recipes_router
 from .rooms import router as rooms_router
 from .syslink_relay import router as syslink_relay_router
@@ -56,6 +61,9 @@ router.include_router(rooms_router)
 router.include_router(recipes_router)
 router.include_router(coop_router)
 router.include_router(halo_rooms_router)
+router.include_router(openbf_rooms_router)
+router.include_router(openbf_relay_router)
+router.include_router(mc_beta_router)
 router.include_router(syslink_rooms_router)
 router.include_router(syslink_relay_router)
 
@@ -459,7 +467,20 @@ IMMUTABLE_WEB_ENGINE = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Referrer-Policy": "no-referrer",
 }
-CACHEABLE_WEB_ENGINE_FILES = frozenset({"halo.wasm", "halo.data"})
+CACHEABLE_WEB_ENGINE_FILES = {
+    "halo.wasm": "halo.wasm",
+    "halo.data": "halo.data",
+    "pkg/game_bg.wasm": "pkg/game_bg.wasm",
+}
+WEB_SCRIPT_MEDIA_TYPES = {
+    ".wasm": "application/wasm",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+}
+
+
+def web_media_type(name: str, manifest_type: str) -> str:
+    return WEB_SCRIPT_MEDIA_TYPES.get(PurePosixPath(name).suffix.lower(), manifest_type)
 
 def send_file(path: Path, media_type: str | None, accept_encoding: str, cache: dict) -> FileResponse:
     """A package file, served Brotli- or gzip-compressed when a sidecar exists and the browser accepts it."""
@@ -505,8 +526,13 @@ def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
 
 @router.get("/v/{digest}/assets/{key:path}")
 def pinned_asset(key: str, request: Request, bundle=Depends(pinned)):
-    cache_headers = IMMUTABLE_WEB_ENGINE if key.startswith("web/") else IMMUTABLE
-    return serve_asset(bundle, key, cache_headers, request.headers.get("accept-encoding", ""))
+    if not key.startswith("web/"):
+        return serve_asset(bundle, key, IMMUTABLE, request.headers.get("accept-encoding", ""))
+    found = bundle.file(key)
+    if not found:
+        raise HTTPException(404, "Asset absent from the installed package")
+    path, content_type = found
+    return send_file(path, web_media_type(key, content_type), request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
 
 @router.post("/v/{digest}/compat/api")
 async def pinned_game_api(request: Request, state=Depends(store), bundle=Depends(pinned)):
@@ -767,12 +793,25 @@ WEB_BUNDLE_CSP = (
     "font-src 'self'; "
     "media-src 'self' blob: data:; "
     "manifest-src 'self'; "
-    "connect-src 'self' blob: data: wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081; "
+    "connect-src 'self' blob: data: wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081{relay}; "
     "object-src 'none'; "
     "base-uri 'self'; "
     "form-action 'none'; "
     "frame-ancestors 'none'"
 )
+_CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+
+
+def web_bundle_csp(request: Request) -> str:
+    origin = player_origin() or f"{request.url.scheme}://{request.url.netloc}"
+    parts = urlsplit(origin)
+    relay = ""
+    if _CSP_HOST_RE.fullmatch(parts.netloc or ""):
+        scheme = "wss" if parts.scheme == "https" else "ws"
+        relay = f" {scheme}://{parts.netloc}"
+    return WEB_BUNDLE_CSP.format(relay=relay)
+
+
 WEB_BUNDLE_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
@@ -926,7 +965,10 @@ def get_web_profile(
         raise HTTPException(400, "Invalid game")
     saved = profiles.get(str(user.id), game_id)
     if saved is None:
-        return JSONResponse({"synced": False, "game": game_id, "files": {}, "slots": []}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(
+            {"synced": False, "game": game_id, "rev": 0, "user_key": user_key(str(user.id)), "files": {}, "slots": []},
+            headers={"Cache-Control": "no-store"},
+        )
     return JSONResponse({"synced": True, **saved}, headers={"Cache-Control": "no-store"})
 
 
@@ -952,6 +994,8 @@ async def put_web_profile(
     display_name = await run_in_threadpool(state.display_name, str(user.id))
     try:
         saved = await run_in_threadpool(profiles.put, str(user.id), game_id, payload, display_name=display_name)
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers={"Cache-Control": "no-store"})
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
     return JSONResponse(saved, headers={"Cache-Control": "no-store"})
@@ -1111,6 +1155,8 @@ def _serve_web_bundle_get_profile(game_id: str, request: Request, profiles: WebP
                 "synced": False,
                 "game": game_id,
                 "user_id": claims["user_id"],
+                "user_key": user_key(claims["user_id"]),
+                "rev": 0,
                 "display_name": claims.get("display_name"),
                 "preset": "smooth",
                 "config_toml": None,
@@ -1142,6 +1188,8 @@ async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles
         saved = await run_in_threadpool(
             profiles.put, claims["user_id"], game_id, payload, display_name=claims.get("display_name"),
         )
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers=dict(WEB_BUNDLE_HEADERS))
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
     return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
@@ -1172,10 +1220,8 @@ def _serve_web_bundle_asset(game_id: str, digest: str, asset_path: str, request:
     found = bundle.file(web_root + rel)
     if not found:
         raise HTTPException(404)
-    if rel in CACHEABLE_WEB_ENGINE_FILES:
-        # Redirect large content-addressed engine binaries to the digest-pinned
-        # asset URL so new launch tickets reuse the browser disk cache.
-        safe_rel = "halo.wasm" if rel == "halo.wasm" else "halo.data"
+    safe_rel = CACHEABLE_WEB_ENGINE_FILES.get(rel)
+    if safe_rel is not None:
         return RedirectResponse(
             url=f"/arcade/v/{bundle.digest}/assets/{web_root}{safe_rel}",
             status_code=307,
@@ -1184,8 +1230,8 @@ def _serve_web_bundle_asset(game_id: str, digest: str, asset_path: str, request:
     path, content_type = found
     headers = dict(WEB_BUNDLE_HEADERS)
     if content_type.startswith("text/html"):
-        headers["Content-Security-Policy"] = WEB_BUNDLE_CSP
-    return send_file(path, content_type, request.headers.get("accept-encoding", ""), headers)
+        headers["Content-Security-Policy"] = web_bundle_csp(request)
+    return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)
 
 
 @router.get("/s/{code}/data/maps.json")

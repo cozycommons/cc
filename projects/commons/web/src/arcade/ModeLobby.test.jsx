@@ -82,4 +82,28 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.getByRole('heading', { name: 'TimeSplitters 2' })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Open System Link Lobby/i }).getAttribute('href')).toBe('/arcade/ts2');
   });
+
+  it('badges openbf as WebGPU without Co-op and links its own lobby', async () => {
+    const openbf = { id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false };
+    renderLobby({ games: [openbf], hub: rstrisHubFor([openbf]) });
+    const spotlight = screen.getByRole('heading', { name: openbf.title }).closest('section');
+    expect(within(spotlight).queryByText(/Co-op/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Game info' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Xbox · WebGPU/)).toBeTruthy();
+    expect(within(dialog).queryByText(/Co-op/)).toBeNull();
+    expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/openbf');
+  });
+
+  it('keeps catalog empty and renders children when no package is installed yet', () => {
+    render(
+      <MemoryRouter>
+        <ModeLobby games={[]} hub={null} detail={null} guest={false} canSignIn recipes={[]} coopRooms={[]}>
+          <div>Install game package slot</div>
+        </ModeLobby>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Install game package slot')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'TimeSplitters 2' })).toBeNull();
+  });
 });

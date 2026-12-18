@@ -1,7 +1,11 @@
 from datetime import datetime, timedelta, timezone
+import logging
+import re
 
 from postgrest.exceptions import APIError
 from supabase import Client
+
+logger = logging.getLogger(__name__)
 
 NODE_COLUMNS = ('id,owner_user_id,name,platform,age_public_key,fingerprint,has_drive,approved_at,last_seen_at,'
                 'approved_by_node_id,approval_witness')
@@ -9,10 +13,29 @@ ENROLLMENT_COLUMNS = 'id,name,platform,fingerprint,state,owner_user_id,node_id,e
 OBJECT_COLUMNS = ('sha256,kind,class,label,size,packed,wrapped_key,replicas_required,replicas_verified,'
                   'durable_at,pinned,revision')
 TASK_COLUMNS = 'id,kind,sha256,params,lease_until'
-LIBRARY_COLUMNS = 'id,label,kind,entry,app,member_count,bytes,published_at'
+LIBRARY_COLUMNS = 'id,owner_user_id,label,kind,entry,app,member_count,bytes,published_at'
+GRANT_COLUMNS = 'id,library_id,owner_user_id,grantee_user_id,expires_at,created_at,revoked_at'
 MEMBER_COLUMNS = 'path,size,sha256,content_type'
 ITEM_COLUMNS = 'item_id,library_id,path,size,sha256,state,bytes_ready,pinned,task_id,last_access_at,expires_at'
 SETTINGS_DEFAULTS = {'auto_approve_tailnet': True, 'cache_ttl_hours': 168}
+USERNAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{1,30}$')
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _grant_active(grant: dict, moment: datetime) -> bool:
+    if grant.get('revoked_at') is not None:
+        return False
+    expires = _parse_iso(grant.get('expires_at'))
+    return expires is None or expires > moment
 
 
 class StoreRefusal(Exception):
@@ -171,16 +194,130 @@ class Store:
             'p_entry': entry, 'p_members': members, 'p_app': app,
         }).execute().data
 
+    def display_names(self, user_ids: list[str]) -> dict[str, str]:
+        unique = list(dict.fromkeys(uid for uid in user_ids if uid))
+        if not unique:
+            return {}
+        try:
+            rows = (self.client.table('commons_profiles').select('user_id,display_name,username')
+                    .in_('user_id', unique).execute().data or [])
+        except APIError:
+            return {}
+        out: dict[str, str] = {}
+        for row in rows:
+            name = (row.get('display_name') or row.get('username') or '').strip()
+            if name and row.get('user_id'):
+                out[row['user_id']] = name
+        return out
+
+    def find_member(self, identifier: str) -> str | None:
+        cleaned = identifier.strip()
+        if not cleaned or len(cleaned) > 320:
+            return None
+        found = self.client.rpc('fridge_find_member', {'p_identifier': cleaned}).execute().data
+        if found:
+            return str(found)
+        handle = cleaned.lstrip('@').lower()
+        if USERNAME_RE.fullmatch(handle):
+            try:
+                rows = (self.client.table('commons_profiles').select('user_id')
+                        .eq('username', handle).limit(1).execute().data or [])
+                if rows and rows[0].get('user_id'):
+                    return str(rows[0]['user_id'])
+            except APIError:
+                return None
+        return None
+
     def library(self, owner_user_id: str, app: str | None = None) -> list[dict]:
         query = self.table('library').select(LIBRARY_COLUMNS).eq('owner_user_id', owner_user_id)
         if app is not None:
             query = query.eq('app', app)
-        return query.order('published_at').execute().data
+        owned = [{**row, 'shared': False} for row in (query.order('published_at').execute().data or [])]
+        seen = {row['id'] for row in owned}
+
+        moment = now()
+        raw_grants = (self.table('library_grants').select(GRANT_COLUMNS)
+                      .eq('grantee_user_id', owner_user_id).is_('revoked_at', 'null').execute().data or [])
+        active_by_lib = {
+            row['library_id']: row
+            for row in raw_grants
+            if row['library_id'] not in seen and _grant_active(row, moment)
+        }
+        if not active_by_lib:
+            return owned
+
+        shared_query = self.table('library').select(LIBRARY_COLUMNS).in_('id', list(active_by_lib))
+        if app is not None:
+            shared_query = shared_query.eq('app', app)
+        shared_rows = shared_query.order('published_at').execute().data or []
+        names = self.display_names([row['owner_user_id'] for row in shared_rows])
+        shared = []
+        for row in shared_rows:
+            grant = active_by_lib.get(row['id'])
+            if not grant:
+                continue
+            shared.append({
+                **row,
+                'shared': True,
+                'owner_name': names.get(row['owner_user_id']),
+                'grant_expires_at': grant.get('expires_at'),
+            })
+        return owned + shared
 
     def library_entry(self, owner_user_id: str, library_id: str) -> dict | None:
         rows = (self.table('library').select(LIBRARY_COLUMNS).eq('owner_user_id', owner_user_id)
                 .eq('id', library_id).limit(1).execute().data)
-        return rows[0] if rows else None
+        return {**rows[0], 'shared': False} if rows else None
+
+    def accessible_library(self, viewer_user_id: str, library_id: str) -> dict | None:
+        rows = self.table('library').select(LIBRARY_COLUMNS).eq('id', library_id).limit(1).execute().data
+        if not rows:
+            return None
+        entry = rows[0]
+        if entry['owner_user_id'] == viewer_user_id:
+            return {**entry, 'shared': False}
+        grants = (self.table('library_grants').select(GRANT_COLUMNS)
+                  .eq('library_id', library_id).eq('grantee_user_id', viewer_user_id)
+                  .is_('revoked_at', 'null').limit(1).execute().data or [])
+        if grants and _grant_active(grants[0], now()):
+            return {**entry, 'shared': True, 'grant_expires_at': grants[0].get('expires_at')}
+        return None
+
+    def library_grants(self, owner_user_id: str, library_id: str) -> list[dict]:
+        moment = now()
+        rows = (self.table('library_grants').select(GRANT_COLUMNS)
+                .eq('library_id', library_id).eq('owner_user_id', owner_user_id)
+                .is_('revoked_at', 'null').order('created_at').execute().data or [])
+        active = [row for row in rows if _grant_active(row, moment)]
+        names = self.display_names([row['grantee_user_id'] for row in active])
+        return [{**row, 'grantee_name': names.get(row['grantee_user_id'])} for row in active]
+
+    def grant_library(self, owner_user_id: str, library_id: str, grantee_user_id: str,
+                      expires_at: str | None) -> dict:
+        existing = (self.table('library_grants').select(GRANT_COLUMNS)
+                    .eq('library_id', library_id).eq('owner_user_id', owner_user_id)
+                    .eq('grantee_user_id', grantee_user_id).is_('revoked_at', 'null')
+                    .limit(1).execute().data or [])
+        if existing:
+            updated = (self.table('library_grants').update({'expires_at': expires_at})
+                       .eq('id', existing[0]['id']).eq('owner_user_id', owner_user_id)
+                       .execute().data[0])
+            names = self.display_names([grantee_user_id])
+            return {**updated, 'grantee_name': names.get(grantee_user_id)}
+        created = self.table('library_grants').insert({
+            'library_id': library_id,
+            'owner_user_id': owner_user_id,
+            'grantee_user_id': grantee_user_id,
+            'expires_at': expires_at,
+        }).execute().data[0]
+        names = self.display_names([grantee_user_id])
+        return {**created, 'grantee_name': names.get(grantee_user_id)}
+
+    def revoke_library_grant(self, owner_user_id: str, library_id: str, grant_id: str) -> bool:
+        revoked = (self.table('library_grants').update({'revoked_at': iso(now())})
+                   .eq('id', grant_id).eq('library_id', library_id)
+                   .eq('owner_user_id', owner_user_id).is_('revoked_at', 'null').execute().data)
+        return bool(revoked)
 
     def unpublish(self, owner_user_id: str, library_id: str) -> list[str] | None:
         if not self.library_entry(owner_user_id, library_id):
@@ -271,3 +408,67 @@ class Store:
     def chill(self, item_id: str, task_id: str) -> bool:
         return bool(self.table('cache_items').update({'bytes_ready': 0, 'state': 'cold'})
                     .eq('item_id', item_id).eq('task_id', task_id).execute().data)
+
+    def task_created_at(self, task_id: str) -> str | None:
+        rows = self.table('tasks').select('created_at').eq('id', task_id).limit(1).execute().data
+        return rows[0]['created_at'] if rows else None
+
+    def record_usage(
+        self,
+        owner_user_id: str,
+        app: str | None,
+        endpoint: str,
+        library_label: str,
+        *,
+        hot_hits: int = 0,
+        cold_thaws: int = 0,
+        evictions: int = 0,
+        bytes_thawed: int = 0,
+        bytes_served: int = 0,
+        thaw_ms: int = 0,
+        thaw_samples: int = 0,
+    ) -> None:
+        if not any((hot_hits, cold_thaws, evictions, bytes_thawed, bytes_served, thaw_ms, thaw_samples)):
+            return
+        try:
+            self.client.rpc('fridge_record_usage', {
+                'p_owner_user_id': owner_user_id,
+                'p_app': app or 'direct',
+                'p_endpoint': endpoint,
+                'p_library_label': library_label,
+                'p_hot_hits': max(0, int(hot_hits)),
+                'p_cold_thaws': max(0, int(cold_thaws)),
+                'p_evictions': max(0, int(evictions)),
+                'p_bytes_thawed': max(0, int(bytes_thawed)),
+                'p_bytes_served': max(0, int(bytes_served)),
+                'p_thaw_ms': max(0, int(thaw_ms)),
+                'p_thaw_samples': max(0, int(thaw_samples)),
+            }).execute()
+        except Exception:
+            logger.warning('fridge usage metric write failed for endpoint=%s', endpoint, exc_info=True)
+
+    def usage_daily(self, owner_user_id: str, days: int) -> list[dict]:
+        since_day = (now() - timedelta(days=max(0, days - 1))).date().isoformat()
+        return (
+            self.table('usage_daily')
+            .select('day,app,endpoint,library_label,hot_hits,cold_thaws,evictions,bytes_thawed,bytes_served,thaw_ms_total,thaw_samples')
+            .eq('owner_user_id', owner_user_id)
+            .gte('day', since_day)
+            .order('day', desc=True)
+            .execute()
+            .data
+        )
+
+    def objects_summary(self, owner_user_id: str) -> dict:
+        rows = (
+            self.table('objects')
+            .select('size,packed')
+            .eq('owner_user_id', owner_user_id)
+            .execute()
+            .data
+        )
+        return {
+            'object_count': len(rows),
+            'unpacked_bytes': sum(int(row.get('size') or 0) for row in rows),
+            'packed_bytes': sum(int(row.get('packed') or 0) for row in rows),
+        }

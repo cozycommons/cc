@@ -31,6 +31,58 @@ const cache = { used_bytes: 1024 ** 3, reserved_bytes: 512 * 1024 ** 2, cap_byte
   { item_id: 'b'.repeat(32), library_id: 'L9', path: HOSTILE, size: 512 * 1024 ** 2, state: 'filling', pinned: false, last_access_at: null, expires_at: '2026-12-20T00:00:00Z' },
 ] };
 
+const metrics = {
+  window_days: 30,
+  totals: {
+    hot_hits: 9,
+    cold_thaws: 1,
+    evictions: 0,
+    hit_ratio: 0.9,
+    bytes_thawed: 1024 ** 3,
+    bytes_served: 5 * 1024 ** 3,
+    drive_bytes_avoided: 4 * 1024 ** 3,
+    avg_thaw_ms: 2400,
+  },
+  storage: {
+    object_count: 10,
+    library_count: 2,
+    frozen_unpacked_bytes: 60 * 1024 ** 3,
+    frozen_packed_bytes: 58 * 1024 ** 3,
+    published_bytes: 3 * 1024 ** 3,
+    hot_used_bytes: 1024 ** 3,
+    hot_reserved_bytes: 0,
+    hot_pinned_bytes: 0,
+    hot_cap_bytes: 10 * 1024 ** 3,
+    cold_offloaded_bytes: 59 * 1024 ** 3,
+  },
+  savings: {
+    monthly_storage_saved_usd: { vps_block: 5.9, s3_standard: 1.36, supabase_storage: 1.24, r2: 0.89 },
+    window_egress_saved_usd: { s3_standard: 0.45 },
+    monthly_total_saved_usd: { vs_vps_block_plus_s3_egress: 6.35, vs_s3_storage_plus_egress: 1.81, vs_supabase_storage_plus_egress: 1.69, vs_r2_storage: 0.89 },
+  },
+  by_app: [],
+  by_endpoint: [
+    {
+      app: 'sprout',
+      endpoint: 'fridge_content',
+      library_label: 'sprout-canto-mando-foundations',
+      hot_hits: 9,
+      cold_thaws: 1,
+      evictions: 0,
+      hit_ratio: 0.9,
+      bytes_thawed: 1024 ** 3,
+      bytes_served: 5 * 1024 ** 3,
+      avg_thaw_ms: 2400,
+    },
+  ],
+  daily: [],
+};
+
+const emptyMetrics = {
+  ...metrics,
+  by_endpoint: [],
+};
+
 function coded(code) {
   return Object.assign(new Error('nope'), { code });
 }
@@ -42,6 +94,8 @@ function serve(overrides = {}) {
   routes = {
     '/fridge/library': () => ({ items: [course, site] }),
     '/fridge/cache': () => cache,
+    '/fridge/metrics?days=30': () => emptyMetrics,
+    '/fridge/metrics?days=7': () => ({ ...metrics, window_days: 7 }),
     '/fridge/library/L1/members': () => ({ members, next: null }),
     '/fridge/library/L1/ticket': () => ({ base_url: base, expires_at: '2099-01-01T00:00:00Z' }),
     '/fridge/library/L2/ticket': () => ({ base_url: base, expires_at: '2099-01-01T00:00:00Z' }),
@@ -218,4 +272,75 @@ it('explains cache_full on a pin and an empty library', async () => {
   expect(await screen.findByText(/Nothing published yet/)).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: `Pin ${HOSTILE}` }));
   expect(await screen.findByText(/The hot cache is full of pinned or thawing files/)).toBeInTheDocument();
+});
+
+it('grants and revokes scoped read access on owned libraries and marks shared ones', async () => {
+  let grants = [];
+  const sharedLib = {
+    library_id: 'L3',
+    label: 'Shared packs',
+    kind: 'media',
+    entry: '',
+    member_count: 12,
+    bytes: 4096,
+    published_at: '2026-12-17T00:00:00Z',
+    shared: true,
+    owner_name: 'Alice',
+  };
+  serve({
+    '/fridge/library': () => ({ items: [course, sharedLib] }),
+    '/fridge/library/L1/grants': (options) => {
+      if (options?.method === 'POST') {
+        const created = {
+          grant_id: 'G1',
+          library_id: 'L1',
+          grantee_user_id: 'u-jason',
+          grantee_name: 'Jason',
+          expires_at: '2026-12-24T00:00:00Z',
+          created_at: '2026-12-17T00:00:00Z',
+        };
+        grants = [created];
+        return created;
+      }
+      return { grants };
+    },
+    '/fridge/library/L1/grants/G1': () => {
+      grants = [];
+      return null;
+    },
+  });
+
+  open();
+  const sharedRow = (await screen.findByText('Shared packs')).closest('li');
+  expect(sharedRow).toHaveTextContent('Shared by Alice');
+  expect(within(sharedRow).queryByRole('button', { name: /^Share / })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: `Share ${HOSTILE}` }));
+  const sharePanel = await screen.findByRole('region', { name: `Share ${HOSTILE}` });
+  expect(await within(sharePanel).findByText(/Private to you/)).toBeInTheDocument();
+
+  fireEvent.change(within(sharePanel).getByLabelText('Member email, username, or ID'), { target: { value: 'jason@example.test' } });
+  fireEvent.change(within(sharePanel).getByLabelText('Expiry'), { target: { value: '7' } });
+  fireEvent.click(within(sharePanel).getByRole('button', { name: 'Grant access' }));
+
+  expect(await within(sharePanel).findByText('Jason')).toBeInTheDocument();
+  expect(mocked.request).toHaveBeenCalledWith('/fridge/library/L1/grants', {
+    method: 'POST',
+    body: { grantee: 'jason@example.test', expires_in_days: 7 },
+  });
+
+  fireEvent.click(within(sharePanel).getByRole('button', { name: 'Revoke Jason' }));
+  expect(await within(sharePanel).findByText(/Private to you/)).toBeInTheDocument();
+  expect(mocked.request).toHaveBeenCalledWith('/fridge/library/L1/grants/G1', { method: 'DELETE' });
+});
+
+it('renders cold-tier endpoint metrics and estimated savings and switches window', async () => {
+  serve({ '/fridge/metrics?days=30': () => metrics });
+  open();
+  const panel = (await screen.findByRole('heading', { name: /Cold-tier usage/ })).closest('section');
+  expect(await within(panel).findByText(/\$5\.90\/mo/)).toBeInTheDocument();
+  expect(panel).toHaveTextContent('9 hot hits · 1 cold thaws · 90% hit rate');
+  expect(within(panel).getByText('sprout-canto-mando-foundations')).toBeInTheDocument();
+  fireEvent.click(within(panel).getByRole('button', { name: '7d' }));
+  await waitFor(() => expect(mocked.request).toHaveBeenCalledWith('/fridge/metrics?days=7'));
 });

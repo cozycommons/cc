@@ -1,22 +1,20 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { BookOpen, Compass, ExternalLink, Film, Link2, Plug, Sparkles } from "lucide-react";
-import type { PluginCourseSummary } from "../../../src/release";
+import { BookOpen, Compass, Film, Sparkles } from "lucide-react";
 import type { FridgeLibraryItem } from "../api";
 import { FridgeCourses } from "./FridgeCourses";
 import { FridgeCourseStudio } from "./FridgeCourseStudio";
+import { findCatalogLibrary } from "../roadmapModel";
 
-const CATALOG_PACK_RE = /^(sprout-catalog|sprout-canto-mando-|sprout-cantonese-)/;
-
-type PluginStatus = "unconfigured" | "connected" | "offline";
+const CATALOG_PACK_RE =
+  /^(sprout-catalog(?:-v\d+)?|sprout-pdfs|sprout-packs|sprout-corpus|sprout-canto-mando-|sprout-cantonese-)/;
+const DATA_ONLY_LIB_RE = /^(sprout-packs|sprout-corpus)$/;
 
 interface RoadmapViewProps {
   fridgeCourses?: FridgeLibraryItem[];
   userId?: string | null;
-  localPluginUrl: string;
-  pluginStatus: PluginStatus;
-  pluginCourses: PluginCourseSummary[];
-  onSavePluginUrl: (url: string) => Promise<void>;
+  completedLessons?: string[];
+  onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   onJumpSpeak: () => void;
 }
 
@@ -66,168 +64,79 @@ const ROADMAP_STOPS = [
 export function RoadmapView({
   fridgeCourses = [],
   userId = null,
-  localPluginUrl,
-  pluginStatus,
-  pluginCourses,
-  onSavePluginUrl,
+  completedLessons,
+  onToggleLessonDone,
   onJumpSpeak,
 }: RoadmapViewProps) {
   const [selectedStep, setSelectedStep] = useState(ROADMAP_STOPS[0].step);
-  const [pluginDraft, setPluginDraft] = useState(localPluginUrl);
-  const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    setPluginDraft(localPluginUrl);
-  }, [localPluginUrl]);
-
   const activeStop = ROADMAP_STOPS.find((s) => s.step === selectedStep) ?? ROADMAP_STOPS[0];
-
-  async function handlePluginSave(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setNotice(null);
-    try {
-      await onSavePluginUrl(pluginDraft.trim());
-      setNotice(
-        pluginDraft.trim()
-          ? "Saved local Sprout plugin URL and checked for live packs and courses."
-          : "Cleared local Sprout plugin URL.",
-      );
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not save plugin URL");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const hasFridgeCatalog = fridgeCourses.some((item) => item.label === "sprout-catalog");
+  const hasFridgeCatalog = Boolean(findCatalogLibrary(fridgeCourses));
 
   return (
     <div className="sp-stack">
-      {hasFridgeCatalog && (
-        <FridgeCourseStudio fridgeItems={fridgeCourses} userId={userId} initialMode="roadmap" />
-      )}
-      {pluginCourses.length > 0 && (
-        <section className="sp-card sp-stack" aria-labelledby="connected-roadmap-heading">
+      {hasFridgeCatalog ? (
+        <FridgeCourseStudio
+          fridgeItems={fridgeCourses}
+          userId={userId}
+          completedLessons={completedLessons}
+          onToggleLessonDone={onToggleLessonDone}
+          onJumpSpeak={onJumpSpeak}
+          initialMode="roadmap"
+        />
+      ) : (
+        <section className="sp-card sp-stack" aria-labelledby="roadmap-heading">
           <div className="sp-row sp-row--between">
             <div>
-              <p className="sp-eyebrow">LOCAL PLUGIN · LIVE COURSE ROADMAPS</p>
-              <h2 id="connected-roadmap-heading">Your connected courses ({pluginCourses.length})</h2>
+              <p className="sp-eyebrow">SPROUT ROADMAP · REFERENCE SURFACE</p>
+              <h2 id="roadmap-heading">Visual stepping-stone path</h2>
             </div>
-            <span className="sp-pill sp-pill--ok">Connected</span>
+            <span className="sp-pill sp-pill--soon">Coming soon · Cozy Fridge</span>
           </div>
+
+          <p className="sp-muted" style={{ margin: 0 }}>
+            Every stop on the Sprout Roadmap stays here as a clickable blueprint. Public Cozy Commons ships open CC-BY Phrase Packs today; publishing your personal courses to Cozy Fridge with <code>fridge freeze &lt;folder&gt; --ns sprout/courses --publish --app sprout</code> unlocks full course stops and progress rings here.
+          </p>
+
           <div className="sp-grid-2">
-            {pluginCourses.map((course) => (
-              <article key={course.id} className="sp-phrase-row sp-stack">
-                <div className="sp-row sp-row--between">
-                  <strong>{course.title}</strong>
-                  <span className="sp-pill">{course.lesson_count} lessons</span>
-                </div>
-                <div className="sp-row">
-                  <a
-                    className="sp-back"
-                    href={course.roadmap_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open course roadmap
-                    <ExternalLink size={14} aria-hidden="true" />
-                  </a>
-                </div>
-              </article>
-            ))}
+            <div className="sp-roadmap-path" aria-label="Roadmap stops">
+              {ROADMAP_STOPS.map((stop) => (
+                <Button
+                  key={stop.step}
+                  className="sp-stop"
+                  data-selected={selectedStep === stop.step}
+                  aria-pressed={selectedStep === stop.step}
+                  onClick={() => setSelectedStep(stop.step)}
+                >
+                  <span className="sp-stop-num">{stop.step}</span>
+                  <div>
+                    <div className="sp-row sp-row--between">
+                      <strong>{stop.title}</strong>
+                    </div>
+                    <div className="sp-muted" style={{ marginTop: 2 }}>
+                      {stop.laneNote}
+                    </div>
+                  </div>
+                </Button>
+              ))}
+            </div>
+
+            <aside className="sp-phrase-row sp-stack" aria-live="polite">
+              <div className="sp-row sp-row--between">
+                <span className="sp-eyebrow">STOP {activeStop.step}</span>
+                <span className="sp-pill sp-pill--soon">{activeStop.status}</span>
+              </div>
+              <h3>{activeStop.title}</h3>
+              <p style={{ margin: 0 }}>{activeStop.detail}</p>
+              <div className="sp-row">
+                <Button className="sp-btn--primary" onClick={onJumpSpeak}>
+                  <Compass size={16} aria-hidden="true" />
+                  Practice matching Phrase Packs
+                </Button>
+              </div>
+            </aside>
           </div>
         </section>
       )}
-
-      <section className="sp-card sp-stack" aria-labelledby="roadmap-heading">
-        <div className="sp-row sp-row--between">
-          <div>
-            <p className="sp-eyebrow">SPROUT ROADMAP · REFERENCE SURFACE</p>
-            <h2 id="roadmap-heading">Visual stepping-stone path</h2>
-          </div>
-          <span className="sp-pill sp-pill--soon">Coming soon · Pluggable sync</span>
-        </div>
-
-        <p className="sp-muted" style={{ margin: 0 }}>
-          Every stop on the Sprout Roadmap stays here as a clickable blueprint. Public Cozy Commons ships open CC-BY Phrase Packs today; connecting your private local Sprout server will re-enable full course stops and progress rings.
-        </p>
-
-        <div className="sp-grid-2">
-          <div className="sp-roadmap-path" aria-label="Roadmap stops">
-            {ROADMAP_STOPS.map((stop) => (
-              <Button
-                key={stop.step}
-                className="sp-stop"
-                data-selected={selectedStep === stop.step}
-                aria-pressed={selectedStep === stop.step}
-                onClick={() => setSelectedStep(stop.step)}
-              >
-                <span className="sp-stop-num">{stop.step}</span>
-                <div>
-                  <div className="sp-row sp-row--between">
-                    <strong>{stop.title}</strong>
-                  </div>
-                  <div className="sp-muted" style={{ marginTop: 2 }}>
-                    {stop.laneNote}
-                  </div>
-                </div>
-              </Button>
-            ))}
-          </div>
-
-          <aside className="sp-phrase-row sp-stack" aria-live="polite">
-            <div className="sp-row sp-row--between">
-              <span className="sp-eyebrow">STOP {activeStop.step}</span>
-              <span className="sp-pill sp-pill--soon">{activeStop.status}</span>
-            </div>
-            <h3>{activeStop.title}</h3>
-            <p style={{ margin: 0 }}>{activeStop.detail}</p>
-            <div className="sp-row">
-              <Button className="sp-btn--primary" onClick={onJumpSpeak}>
-                <Compass size={16} aria-hidden="true" />
-                Practice matching Phrase Packs
-              </Button>
-            </div>
-          </aside>
-        </div>
-      </section>
-
-      <section className="sp-card sp-stack" aria-labelledby="plugin-heading">
-        <div className="sp-row sp-row--between">
-          <div>
-            <p className="sp-eyebrow">BRING YOUR OWN LOCAL EXTENSION</p>
-            <h3 id="plugin-heading">Local Sprout Plugin Endpoint</h3>
-          </div>
-          <span className={pluginStatus === "connected" ? "sp-pill sp-pill--ok" : "sp-pill"}>
-            <Plug size={13} aria-hidden="true" />
-            {pluginStatus === "connected"
-              ? "Connected"
-              : pluginStatus === "offline"
-                ? "Offline · using open packs"
-                : "Not connected"}
-          </span>
-        </div>
-        <p className="sp-muted" style={{ margin: 0 }}>
-          Optional HTTPS or localhost URL (for example your private Tailscale Mac mini) where self-hosted video courses, local audio caches, and private corpora live. Nothing private is uploaded to Cozy Commons.
-        </p>
-        <form className="sp-row" onSubmit={handlePluginSave}>
-          <input
-            aria-label="Local Sprout plugin URL"
-            className="sp-input"
-            style={{ flex: "1 1 260px" }}
-            value={pluginDraft}
-            onChange={(e) => setPluginDraft(e.target.value)}
-            placeholder="https://mini.tailnet.ts.net:8445 or http://localhost:8445"
-          />
-          <Button type="submit" className="sp-btn--primary" disabled={saving}>
-            <Link2 size={16} aria-hidden="true" />
-            Save plugin URL
-          </Button>
-        </form>
-        {notice && <div className="sp-banner" role="status">{notice}</div>}
-      </section>
     </div>
   );
 }
@@ -235,9 +144,8 @@ export function RoadmapView({
 interface CoursesViewProps {
   fridgeCourses?: FridgeLibraryItem[];
   userId?: string | null;
-  pluginCourses: PluginCourseSummary[];
-  pluginStatus: PluginStatus;
-  onOpenRoadmap: () => void;
+  completedLessons?: string[];
+  onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   onJumpSpeak: () => void;
 }
 
@@ -268,69 +176,32 @@ const COURSE_SLOTS = [
 export function CoursesView({
   fridgeCourses = [],
   userId = null,
-  pluginCourses,
-  pluginStatus,
-  onOpenRoadmap,
+  completedLessons,
+  onToggleLessonDone,
   onJumpSpeak,
 }: CoursesViewProps) {
   const [selectedId, setSelectedId] = useState(COURSE_SLOTS[0].id);
   const selected = COURSE_SLOTS.find((c) => c.id === selectedId) ?? COURSE_SLOTS[0];
-  const hasFridgeCatalog = fridgeCourses.some((item) => item.label === "sprout-catalog");
+  const visibleCourseLibs = fridgeCourses.filter((item) => !DATA_ONLY_LIB_RE.test(item.label));
+  const hasFridgeCatalog = Boolean(findCatalogLibrary(visibleCourseLibs));
   const extraFridgeItems = hasFridgeCatalog
-    ? fridgeCourses.filter((item) => !CATALOG_PACK_RE.test(item.label))
-    : fridgeCourses;
+    ? visibleCourseLibs.filter((item) => !CATALOG_PACK_RE.test(item.label))
+    : visibleCourseLibs;
 
-  if (fridgeCourses.length > 0 || pluginCourses.length > 0) {
+  if (visibleCourseLibs.length > 0) {
     return (
       <div className="sp-stack">
         {hasFridgeCatalog && (
-          <FridgeCourseStudio fridgeItems={fridgeCourses} userId={userId} initialMode="courses" />
+          <FridgeCourseStudio
+            fridgeItems={visibleCourseLibs}
+            userId={userId}
+            completedLessons={completedLessons}
+            onToggleLessonDone={onToggleLessonDone}
+            onJumpSpeak={onJumpSpeak}
+            initialMode="courses"
+          />
         )}
         {extraFridgeItems.length > 0 && <FridgeCourses items={extraFridgeItems} />}
-        {pluginCourses.length > 0 && (
-          <section className="sp-card sp-stack" aria-labelledby="courses-heading">
-            <div className="sp-row sp-row--between">
-              <div>
-                <p className="sp-eyebrow">VIDEO COURSES · LOCAL PLUGIN LIVE</p>
-                <h2 id="courses-heading">Course Library ({pluginCourses.length})</h2>
-              </div>
-              <span className="sp-pill sp-pill--ok">Connected</span>
-            </div>
-
-            <p className="sp-muted" style={{ margin: 0 }}>
-              Loaded directly from your private local Sprout server over HTTPS. Videos and transcripts stay on your machine and never touch Cozy Commons.
-            </p>
-
-            <div className="sp-grid-2">
-              {pluginCourses.map((course) => (
-                <article key={course.id} className="sp-phrase-row sp-stack">
-                  <div className="sp-row sp-row--between">
-                    <strong>{course.title}</strong>
-                    <span className="sp-pill">{course.lesson_count} lessons</span>
-                  </div>
-                  <div className="sp-row">
-                    <a
-                      className="sp-back"
-                      href={course.roadmap_url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open course roadmap
-                      <ExternalLink size={14} aria-hidden="true" />
-                    </a>
-                  </div>
-                </article>
-              ))}
-            </div>
-
-            <div className="sp-row">
-              <Button className="sp-btn--primary" onClick={onJumpSpeak}>
-                Practice connected Phrase Packs
-              </Button>
-              <Button onClick={onOpenRoadmap}>Plugin settings</Button>
-            </div>
-          </section>
-        )}
       </div>
     );
   }
@@ -339,16 +210,14 @@ export function CoursesView({
     <section className="sp-card sp-stack" aria-labelledby="courses-heading">
       <div className="sp-row sp-row--between">
         <div>
-          <p className="sp-eyebrow">VIDEO COURSES · PLUGGABLE REFERENCE</p>
+          <p className="sp-eyebrow">VIDEO COURSES · COZY FRIDGE</p>
           <h2 id="courses-heading">Course Library</h2>
         </div>
-        <span className="sp-pill sp-pill--soon">
-          {pluginStatus === "offline" ? "Plugin offline" : "Coming soon · Local plugin only"}
-        </span>
+        <span className="sp-pill sp-pill--soon">Coming soon · Cozy Fridge</span>
       </div>
 
       <p className="sp-muted" style={{ margin: 0 }}>
-        No purchased or copyrighted video courses are stored in Cozy Commons. Publish a personal course archive with <code>fridge freeze &lt;folder&gt; --ns sprout/courses --publish --app sprout</code> to stream it here from your Drive via the VPS hot cache, or connect a local plugin server.
+        No purchased or copyrighted video courses are stored in Cozy Commons. Publish a personal course archive with <code>fridge freeze &lt;folder&gt; --ns sprout/courses --publish --app sprout</code> to stream it here from your Drive via the VPS hot cache.
       </p>
 
       <div className="sp-grid-2">
@@ -380,10 +249,9 @@ export function CoursesView({
         </div>
         <p style={{ margin: 0 }}>{selected.detail}</p>
         <div className="sp-row">
-          <Button className="sp-btn--primary" onClick={onOpenRoadmap}>
-            Configure local plugin URL
+          <Button className="sp-btn--primary" onClick={onJumpSpeak}>
+            Practice open Phrase Packs now
           </Button>
-          <Button onClick={onJumpSpeak}>Practice open Phrase Packs now</Button>
         </div>
       </div>
     </section>

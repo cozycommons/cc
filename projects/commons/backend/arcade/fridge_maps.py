@@ -31,6 +31,7 @@ MAX_FRIDGE_MEMBERS_PER_LIBRARY = 2000
 @dataclass(frozen=True)
 class FridgeMapAsset:
     library_id: str
+    library_label: str
     member_path: str
     name: str
     size: int
@@ -102,6 +103,7 @@ def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id
                 cached = cache_rows.get(member_path)
                 found[name] = FridgeMapAsset(
                     library_id=library_id,
+                    library_label=str(entry.get("label") or ""),
                     member_path=member_path,
                     name=name,
                     size=int(member["size"]),
@@ -136,7 +138,16 @@ def serve_fridge_map(
     config = fridge_routes.cache_config(request)
     fridge_routes.maybe_sweep(fridge, config)
     try:
-        fridge_routes.open_members(fridge, config, owner_user_id, asset.library_id, [asset.member_path])
+        fridge_routes.open_members(
+            fridge,
+            config,
+            owner_user_id,
+            asset.library_id,
+            [asset.member_path],
+            endpoint="arcade_map",
+            app=ARCADE_APP_SLUG,
+            library_label=asset.library_label,
+        )
     except StoreRefusal as refusal:
         status = fridge_routes.REFUSALS.get(refusal.code, 503)
         headers: dict[str, str] = {**base_headers}
@@ -173,7 +184,16 @@ def serve_fridge_map(
             headers={**base_headers, **error.headers},
         )
 
-    headers["Content-Length"] = str(end - start + 1)
+    served_bytes = end - start + 1
+    fridge_routes.record_usage(
+        fridge,
+        owner_user_id,
+        ARCADE_APP_SLUG,
+        "arcade_map",
+        asset.library_label,
+        bytes_served=served_bytes,
+    )
+    headers["Content-Length"] = str(served_bytes)
     if wanted:
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     return StreamingResponse(

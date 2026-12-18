@@ -31,7 +31,7 @@ import zlib
 
 from . import mechanics, study
 from .flash_service import replay_prep_slot
-from .store import CoachStore
+from .store import CoachStore, is_match_public
 from .constants import (
     MAX_PENDING_UPLOADS,
     MAX_PINNED_REPLAYS,
@@ -390,10 +390,10 @@ class CoachReplayStore:
         # Per-upload key ensures a late retention sweep can never delete newer bytes.
         final_key = f"replays/{user_id}/{game_id}/{match_id}/{upload_id}.json.gz"
 
-        # Preserve existing pin flag & note any superseded replay object key before upsert.
+        # Preserve existing pin flag, visibility & note any superseded replay object key before upsert.
         existing_rows = (
             self.supabase.table("coach_matches")
-            .select("replay_object_key,played_at")
+            .select("replay_object_key,played_at,stats_json")
             .eq("user_id", user_id)
             .eq("game_id", game_id)
             .eq("match_id", match_id)
@@ -443,6 +443,7 @@ class CoachReplayStore:
                 "match_id": match_id,
                 "replay_pinned": False,
                 "study_summary_json": {},
+                "stats_json": {"visibility": "private"},
                 **replay_patch,
             }
             (
@@ -475,6 +476,7 @@ class CoachReplayStore:
             "replay_sha256": parsed["sha256"],
             "replay_bytes": parsed["bytes"],
             "analysis_status": "queued",
+            "is_public": is_match_public(existing) if existing is not None else False,
             "evicted_match_ids": evicted,
         }
 

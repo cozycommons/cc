@@ -1,6 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#f2eadb" />
-  <path d="M32 50V26" stroke="#465243" stroke-width="4" stroke-linecap="round" />
-  <path d="M32 34C22 34 16 27 16 17C26 17 32 23 32 34Z" fill="#69755a" />
-  <path d="M32 28C42 28 48 21 48 12C38 12 32 18 32 28Z" fill="#53624f" />
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+ <title id="title">Sprout — a happy little seed</title>
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#7785ed"/><stop offset="1" stop-color="#414dc0"/></linearGradient>
+  <linearGradient id="seed" x2="0" y2="1"><stop stop-color="#fff4dc"/><stop offset="1" stop-color="#ffe5bd"/></linearGradient>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h512v512H0z"/>
+ <ellipse cx="258" cy="381" rx="82" ry="15" fill="#303b9e" opacity=".24"/>
+ <path d="M258 276c-4-46-2-76 13-108" fill="none" stroke="#fff0d2" stroke-width="18" stroke-linecap="round"/>
+ <path d="M253 227c-65 0-108-27-110-79 61-11 108 15 110 79Z" fill="#ffc5b1"/>
+ <path d="M263 207c-5-57 32-91 94-87 8 56-33 89-94 87Z" fill="#d8dcff"/>
+ <path d="M180 165c24 11 44 27 61 48m44-25c16-21 31-34 49-43" fill="none" stroke="#6871c9" stroke-width="6" stroke-linecap="round" opacity=".3"/>
+ <path d="M256 249c-47 0-79 31-79 72 0 40 29 65 79 65s79-25 79-65c0-41-32-72-79-72Z" fill="url(#seed)"/>
+ <ellipse cx="209" cy="330" rx="13" ry="9" fill="#f4ad9e" opacity=".72"/>
+ <ellipse cx="303" cy="330" rx="13" ry="9" fill="#f4ad9e" opacity=".72"/>
+ <path d="M231 310v7m50-7v7" stroke="#343b68" stroke-width="11" stroke-linecap="round"/>
+ <path d="M244 336q12 13 24 0" fill="none" stroke="#343b68" stroke-width="6" stroke-linecap="round"/>
+ <path d="m373 252 4 12 12 4-12 4-4 12-4-12-12-4 12-4Z" fill="#fff0d2" opacity=".9"/>
 </svg>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import SiteHeader from '../components/SiteHeader.jsx';
 import { commonsRequest, signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
 import FridgeCache from './FridgeCache.jsx';
+import FridgeMetrics from './FridgeMetrics.jsx';
 import { NO_CONTENT_ORIGIN, formatBytes, mediaKind, memberUrl, openEntry, problem } from './fridgeContent.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import '../account/account.css';
@@ -164,10 +165,131 @@ function Members({ item, ticket, onOpenEntry }) {
   </div>;
 }
 
+function Shares({ item }) {
+  const [grants, setGrants] = useState(null);
+  const [grantee, setGrantee] = useState('');
+  const [days, setDays] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await commonsRequest(`/fridge/library/${encodeURIComponent(item.library_id)}/grants`);
+      setGrants(res.grants || []);
+    } catch (err) {
+      setError(problem(err));
+    }
+  }, [item.library_id]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const cleaned = grantee.trim();
+    if (!cleaned) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const body = { grantee: cleaned };
+      if (days) body.expires_in_days = Number(days);
+      const created = await commonsRequest(`/fridge/library/${encodeURIComponent(item.library_id)}/grants`, {
+        method: 'POST',
+        body,
+      });
+      setGrantee('');
+      setNotice(`Granted read access to ${created.grantee_name || created.grantee_user_id}.`);
+      await load();
+    } catch (err) {
+      if (err?.code === 'not_found') setError('No Commons member matched that email, username, or ID.');
+      else if (err?.code === 'invalid_request') setError('Enter another Commons member (not yourself).');
+      else setError(problem(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (grant) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await commonsRequest(
+        `/fridge/library/${encodeURIComponent(item.library_id)}/grants/${encodeURIComponent(grant.grant_id)}`,
+        { method: 'DELETE' },
+      );
+      setNotice(`Revoked access for ${grant.grantee_name || grant.grantee_user_id}.`);
+      await load();
+    } catch (err) {
+      setError(problem(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <section className="cc-fridge-shares" aria-label={`Share ${item.label}`}>
+    <h3 className="cc-fridge-subheading">Scoped access · {item.label}</h3>
+    <p className="cc-account-muted">
+      Granted members can browse and stream this library through Cozy Commons without accessing your Drive, keys, or other libraries. Revoking takes effect immediately.
+    </p>
+    <form className="cc-fridge-share-form" onSubmit={submit}>
+      <label>
+        <span>Member email, username, or ID</span>
+        <input
+          type="text"
+          value={grantee}
+          onChange={(e) => setGrantee(e.target.value)}
+          placeholder="friend@example.com or @username"
+          disabled={busy}
+          required
+        />
+      </label>
+      <label>
+        <span>Expiry</span>
+        <select value={days} onChange={(e) => setDays(e.target.value)} disabled={busy}>
+          <option value="">No expiry</option>
+          <option value="7">7 days</option>
+          <option value="30">30 days</option>
+          <option value="90">90 days</option>
+        </select>
+      </label>
+      <button type="submit" className="cc-button cc-button--primary" disabled={busy || !grantee.trim()}>
+        Grant access
+      </button>
+    </form>
+    {notice && <p role="status" className="cc-notice">{notice}</p>}
+    {error && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
+    {grants === null ? !error && <p role="status" className="cc-account-muted">Loading grants…</p>
+      : grants.length === 0 ? <p className="cc-account-muted">Private to you — no other members have access.</p>
+        : <ul className="cc-account-connections">
+          {grants.map((grant) => <li key={grant.grant_id} className="cc-account-connection">
+            <div>
+              <strong>{grant.grantee_name || grant.grantee_user_id}</strong>
+              <span className="cc-account-muted">
+                {grant.expires_at ? ` · Expires ${grant.expires_at.slice(0, 10)}` : ' · No expiry'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="cc-button cc-button--ghost"
+              disabled={busy}
+              aria-label={`Revoke ${grant.grantee_name || grant.grantee_user_id}`}
+              onClick={() => revoke(grant)}
+            >
+              Revoke
+            </button>
+          </li>)}
+        </ul>}
+  </section>;
+}
+
 function Library({ onLabels }) {
   const [items, setItems] = useState(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
+  const [sharing, setSharing] = useState(null);
   const [notice, setNotice] = useState('');
   const ticket = useTickets();
 
@@ -186,6 +308,7 @@ function Library({ onLabels }) {
     try { if (!(await openEntry(ticket, item))) setNotice(NO_CONTENT_ORIGIN); } catch (err) { setNotice(problem(err)); }
   };
   const chosen = items?.find((entry) => entry.library_id === selected);
+  const sharedTarget = items?.find((entry) => entry.library_id === sharing && !entry.shared);
 
   return <section className="cc-account-section" aria-labelledby="fridge-library-heading">
     <h2 id="fridge-library-heading">Library</h2>
@@ -197,14 +320,24 @@ function Library({ onLabels }) {
           {items.map((item) => <li key={item.library_id} className="cc-account-connection">
             <div>
               <strong>{item.label}</strong>
-              <span className="cc-account-muted"> · {KINDS[item.kind] || item.kind} · {formatBytes(item.bytes)} · {item.member_count} {item.member_count === 1 ? 'file' : 'files'}</span>
+              <span className="cc-account-muted">
+                {' '}· {KINDS[item.kind] || item.kind} · {formatBytes(item.bytes)} · {item.member_count} {item.member_count === 1 ? 'file' : 'files'}
+                {item.shared ? ` · Shared${item.owner_name ? ` by ${item.owner_name}` : ''}` : ''}
+              </span>
             </div>
-            <button type="button" className="cc-button cc-button--secondary" aria-expanded={selected === item.library_id}
-              aria-label={`${selected === item.library_id ? 'Hide' : 'Browse'} ${item.label}`}
-              onClick={() => setSelected((value) => (value === item.library_id ? null : item.library_id))}>
-              {selected === item.library_id ? 'Hide' : 'Browse'}</button>
+            <div className="cc-fridge-actions">
+              {!item.shared && <button type="button" className="cc-button cc-button--ghost" aria-expanded={sharing === item.library_id}
+                aria-label={`${sharing === item.library_id ? 'Hide sharing for' : 'Share'} ${item.label}`}
+                onClick={() => setSharing((value) => (value === item.library_id ? null : item.library_id))}>
+                Share</button>}
+              <button type="button" className="cc-button cc-button--secondary" aria-expanded={selected === item.library_id}
+                aria-label={`${selected === item.library_id ? 'Hide' : 'Browse'} ${item.label}`}
+                onClick={() => setSelected((value) => (value === item.library_id ? null : item.library_id))}>
+                {selected === item.library_id ? 'Hide' : 'Browse'}</button>
+            </div>
           </li>)}
         </ul>}
+    {sharedTarget && <Shares key={`share-${sharedTarget.library_id}`} item={sharedTarget} />}
     {chosen && <Members key={chosen.library_id} item={chosen} ticket={ticket} onOpenEntry={openSite} />}
   </section>;
 }
@@ -233,7 +366,7 @@ export default function FridgeLibrary() {
           <button type="button" className="cc-button cc-button--primary" onClick={signIn}>Continue with Google</button>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
-          : <><Library onLabels={setLabels} /><FridgeCache labels={labels} /></>}
+          : <><Library onLabels={setLabels} /><FridgeCache labels={labels} /><FridgeMetrics /></>}
     </main>
   </div>;
 }

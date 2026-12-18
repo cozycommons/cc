@@ -19,6 +19,7 @@ class FakeFridgeStore:
         self.members_by_lib: dict[str, list[dict]] = {}
         self.items: dict[str, dict] = {}
         self.opened_calls: list[tuple[str, str, list[str]]] = []
+        self.usage_events: list[tuple[str, str, str, str, dict]] = []
 
     def add_library(
         self,
@@ -114,6 +115,9 @@ class FakeFridgeStore:
     def item(self, item_id: str) -> dict | None:
         return self.items.get(item_id)
 
+    def record_usage(self, owner_user_id: str, app: str | None, endpoint: str, library_label: str, **counters: int) -> None:
+        self.usage_events.append((owner_user_id, app or "direct", endpoint, library_label, dict(counters)))
+
 
 def test_member_launch_discovers_and_streams_fridge_maps(monkeypatch, tmp_path):
     env = _make_app(monkeypatch, origin=PLAYER)
@@ -177,6 +181,18 @@ def test_member_launch_discovers_and_streams_fridge_maps(monkeypatch, tmp_path):
     assert ranged.content == map_bytes[:10]
     assert ranged.headers["content-range"] == f"bytes 0-9/{len(map_bytes)}"
 
+    # Arcade map hits & served bytes are recorded under app='arcade', endpoint='arcade_map'.
+    assert any(
+        ep == "arcade_map" and app == "arcade" and label == "halo-ce-maps" and c.get("hot_hits") == 1
+        for _, app, ep, label, c in fake_fridge.usage_events
+    )
+    served_total = sum(
+        c.get("bytes_served", 0)
+        for _, app, ep, label, c in fake_fridge.usage_events
+        if app == "arcade" and ep == "arcade_map" and label == "halo-ce-maps"
+    )
+    assert served_total == len(map_bytes) + 10
+
     # Non-map member or another app's map stays 404.
     assert player.get(f"/arcade/w/{ticket}/data/maps/readme.txt").status_code == 404
     assert player.get(f"/arcade/w/{ticket}/data/maps/secret.map").status_code == 404
@@ -222,3 +238,7 @@ def test_member_launch_cold_fridge_map_returns_503_thawing(monkeypatch, tmp_path
     assert resp.headers["retry-after"] == "5"
     assert resp.json() == {"error": {"code": "thawing"}}
     assert len(fake_fridge.opened_calls) == 1
+    assert any(
+        ep == "arcade_map" and app == "arcade" and label == "halo-ce" and c.get("cold_thaws") == 1
+        for _, app, ep, label, c in fake_fridge.usage_events
+    )

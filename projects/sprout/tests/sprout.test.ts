@@ -229,6 +229,38 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     const brief = (await briefRes.json()) as { markdown: string };
     expect(brief.markdown).toContain("Ear L2");
     expect(brief.markdown).toContain("Coffee chat");
+
+    const progAdd = await req("/api/sprout/course-progress", {
+      method: "POST",
+      user: USER_A,
+      body: { lesson_id: "lesson-1", course_id: "course-foundations", completed: true },
+    });
+    expect(progAdd.status).toBe(200);
+    expect(await progAdd.json()).toMatchObject({
+      lesson_id: "lesson-1",
+      completed: true,
+      completed_lessons: ["lesson-1"],
+    });
+
+    const stateAfterProg = (await (await req("/api/sprout/state", { user: USER_A })).json()) as {
+      completed_lessons: string[];
+      stats: { completed_lessons: number };
+    };
+    expect(stateAfterProg.completed_lessons).toEqual(["lesson-1"]);
+    expect(stateAfterProg.stats.completed_lessons).toBe(1);
+
+    const stateBAfterProg = (await (await req("/api/sprout/state", { user: USER_B })).json()) as {
+      completed_lessons: string[];
+    };
+    expect(stateBAfterProg.completed_lessons).toEqual([]);
+
+    const progDel = await req("/api/sprout/course-progress", {
+      method: "POST",
+      user: USER_A,
+      body: { lesson_id: "lesson-1", course_id: "course-foundations", completed: false },
+    });
+    expect(progDel.status).toBe(200);
+    expect(await progDel.json()).toMatchObject({ completed: false, completed_lessons: [] });
   });
 
   test("validates local_plugin_url protocol safely and handles malformed path encoding", async () => {

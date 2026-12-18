@@ -16,7 +16,7 @@ import threading
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 import httpx
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
@@ -39,10 +39,12 @@ from .constants import (
     UPLOAD_ID_RE,
     validate_game_id,
 )
+from .devices import Device, current_coach_device, router as devices_router
 from .replays import CoachReplayStore
 from .store import CoachStore
 
 router = APIRouter()
+router.include_router(devices_router)
 _SHARED_SIM_SEMAPHORE = threading.BoundedSemaphore(2)
 
 GameId = Annotated[str, StringConstraints(pattern=GAME_ID_RE.pattern)]
@@ -124,6 +126,12 @@ class ShareReplayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game_id: GameId = DEFAULT_GAME
     rotate: bool = False
+
+
+class MatchVisibilityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    public: bool
 
 
 class PlaybookUpdate(BaseModel):
@@ -470,6 +478,26 @@ def delete_match_share(
         raise HTTPException(404, str(err)) from None
 
 
+@router.post("/matches/{match_id}/visibility")
+def set_match_visibility(
+    match_id: str,
+    payload: MatchVisibilityRequest,
+    request: Request,
+    user=Depends(current_user),
+):
+    try:
+        return _store(request).set_match_visibility(
+            str(user.id),
+            payload.game_id,
+            match_id,
+            public=payload.public,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+
+
 @router.get("/shared/{share_token}")
 def get_shared_match(share_token: str, request: Request):
     resolved = _store(request).resolve_shared_match(share_token)
@@ -601,6 +629,7 @@ def get_shared_match_notes(
     notes = store.list_match_notes(
         str(match.get("game_id") or DEFAULT_GAME),
         str(match.get("public_id") or match["match_id"]),
+        allow_private=True,
     )
     return {"notes": notes or []}
 
@@ -1128,9 +1157,18 @@ def begin_replay_upload(
     request: Request,
     user=Depends(current_user),
 ):
+    return _begin_upload(request, payload, str(user.id))
+
+
+@router.post("/device/uploads/begin")
+def begin_device_upload(payload: BeginUploadRequest, request: Request, device: Device = Depends(current_coach_device)):
+    return _begin_upload(request, payload, device.user_id)
+
+
+def _begin_upload(request: Request, payload: BeginUploadRequest, user_id: str):
     try:
         return _replays(request).begin_upload(
-            str(user.id),
+            user_id,
             payload.game_id,
             payload.match_id,
             expected_sha256=payload.expected_sha256,
@@ -1147,9 +1185,31 @@ def finalize_replay_upload(
     request: Request,
     user=Depends(current_user),
 ):
+    return _finalize_upload(request, upload_id, payload, str(user.id))
+
+
+@router.post("/device/uploads/{upload_id}/finalize")
+def finalize_device_upload(
+    upload_id: UploadId,
+    payload: FinalizeUploadRequest,
+    request: Request,
+    tasks: BackgroundTasks,
+    device: Device = Depends(current_coach_device),
+):
+    result = _finalize_upload(request, upload_id, payload, device.user_id)
+    game = result["game_id"]
+    assets = _assets(request)
+    tasks.add_task(
+        _replays(request).analyze_match, device.user_id, game, result["match_id"],
+        lambda map_id: flash_service.collision_path(assets, game, map_id) if map_id else None,
+    )
+    return {"match_id": result["match_id"], "analysis_status": result["analysis_status"]}
+
+
+def _finalize_upload(request: Request, upload_id: str, payload: FinalizeUploadRequest, user_id: str):
     try:
         return _replays(request).finalize_upload(
-            str(user.id),
+            user_id,
             upload_id,
             map_id=payload.map_id,
             mode=payload.mode,

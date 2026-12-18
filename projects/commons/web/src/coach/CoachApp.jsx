@@ -10,6 +10,8 @@ import {
   Edit3,
   Film,
   Flame,
+  Globe,
+  Lock,
   Pin,
   PinOff,
   Play,
@@ -43,6 +45,7 @@ import {
   saveCoachProfile,
   saveCues,
   savePlaybook,
+  setCoachMatchVisibility,
   uploadParsedReplayFile,
 } from './coachApi';
 import { formatMapTitle, getAgentIconUrl, getMapVisual } from './coachMaps.js';
@@ -57,6 +60,7 @@ import {
   saveLocalNodeUrl,
 } from './engine/coachBridge.js';
 import CoachCueOverlay from './CoachCueOverlay.jsx';
+import { ConnectedPCs, TapeConnect } from './TapeDevices.jsx';
 import TapeMark from './TapeMark.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
 import { registerPageAgent } from '@/components/ui/agent';
@@ -937,10 +941,41 @@ function CoachWorkspace({ token, userId }) {
     return matches.find((m) => m.match_id === matchId)?.public_id || matchId;
   }
 
+  async function handleToggleVisibility(match) {
+    setBootError('');
+    const nextPublic = match.is_public === false;
+    setMatches((prev) =>
+      prev.map((m) => (m.match_id === match.match_id ? { ...m, is_public: nextPublic } : m)),
+    );
+    try {
+      await setCoachMatchVisibility(tokenRef.current, match.match_id, nextPublic, gameId);
+      const label = formatMapTitle(match.map_id);
+      setNotice(
+        nextPublic
+          ? `${label} is now public — visible on your profile and shareable links.`
+          : `${label} is now private — hidden from public profiles and Open Book.`,
+      );
+    } catch (err) {
+      setMatches((prev) =>
+        prev.map((m) => (m.match_id === match.match_id ? { ...m, is_public: !nextPublic } : m)),
+      );
+      setBootError(err.message || 'Could not update replay visibility');
+    }
+  }
+
   async function buildAndCopyShareLink(
     matchId,
     { mode = 'study', round = null, t = null, clip = null, lens = null, label = '' } = {},
   ) {
+    let published = false;
+    const targetMatch = matches.find((m) => m.match_id === matchId);
+    if (isOwnerView && targetMatch && targetMatch.is_public === false) {
+      await setCoachMatchVisibility(tokenRef.current, matchId, true, gameId);
+      published = true;
+      setMatches((prev) =>
+        prev.map((m) => (m.match_id === matchId ? { ...m, is_public: true } : m)),
+      );
+    }
     const params = new URLSearchParams();
     if (gameId !== 'valorant') params.set('game', gameId);
     params.set('study', publicMatchId(matchId));
@@ -957,7 +992,7 @@ function CoachWorkspace({ token, userId }) {
     const url = `${window.location.origin}/tape/public?${params.toString()}`;
     const copied = await copyShareUrl(url);
     setActiveShare({ matchId, label: label || matchId, url, copied });
-    return { url, copied };
+    return { url, copied, published };
   }
 
   async function handleShareMatch(match) {
@@ -965,11 +1000,17 @@ function CoachWorkspace({ token, userId }) {
     setBootError('');
     try {
       const label = `${formatMapTitle(match.map_id)}${match.agent ? ` (${match.agent})` : ''}`;
-      const { copied } = await buildAndCopyShareLink(match.match_id, {
+      const { copied, published } = await buildAndCopyShareLink(match.match_id, {
         mode: isSourceGame ? 'round' : 'study',
         label,
       });
-      setNotice(copied ? `Link copied for ${label}. Anyone with the link can watch.` : 'Select and copy the replay link below.');
+      setNotice(
+        copied
+          ? published
+            ? `Made ${label} public & copied link. Anyone with the link can watch.`
+            : `Link copied for ${label}. Anyone with the link can watch.`
+          : 'Select and copy the replay link below.',
+      );
     } catch (err) {
       setBootError(err.message || 'Could not copy replay link');
     } finally {
@@ -1703,7 +1744,12 @@ function CoachWorkspace({ token, userId }) {
           <div role="status">{!insights ? 'Loading games…' : 'Analyze a match to see your week.'}</div>
         )}
         {tab === 'lab' && bootLoading && <p role="status">Loading maps and matches…</p>}
-        {tab === 'lab' && !bootLoading && <TapeLab matches={matches} maps={maps} navigate={setTab} sandbox={openMapFlashLab} />}
+        {tab === 'lab' && !bootLoading && (
+          <>
+            <TapeLab matches={matches} maps={maps} navigate={setTab} sandbox={openMapFlashLab} />
+            <ConnectedPCs token={token} />
+          </>
+        )}
         {showLibrary && habitView && (
           <div className="loop-actions loop-library">
             <Button variant="outline" onClick={() => setTab('queue')}>Before Queue</Button>
@@ -1847,16 +1893,33 @@ function CoachWorkspace({ token, userId }) {
                                   Share
                                 </button>
                                 {isOwnerView && (
-                                  <button
-                                    type="button"
-                                    className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
-                                    aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
-                                    aria-pressed={Boolean(m.replay_pinned)}
-                                    title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
-                                    onClick={() => handleTogglePin(m)}
-                                  >
-                                    {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      className={`coach-btn coach-btn-sm${m.is_public === false ? '' : ' is-pinned'}`}
+                                      aria-label={m.is_public === false ? 'Make replay public' : 'Make replay private'}
+                                      aria-pressed={m.is_public !== false}
+                                      title={
+                                        m.is_public === false
+                                          ? 'Private — click to publish to your profile & Open Book'
+                                          : 'Public — click to make private'
+                                      }
+                                      onClick={() => handleToggleVisibility(m)}
+                                    >
+                                      {m.is_public === false ? <Lock size={13} aria-hidden="true" /> : <Globe size={13} aria-hidden="true" />}
+                                      {m.is_public === false ? 'Private' : 'Public'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
+                                      aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
+                                      aria-pressed={Boolean(m.replay_pinned)}
+                                      title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
+                                      onClick={() => handleTogglePin(m)}
+                                    >
+                                      {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                                    </button>
+                                  </>
                                 )}
                               </>
                             )}
@@ -1965,7 +2028,7 @@ function CoachWorkspace({ token, userId }) {
                     Upload {gameId === 'csgo' ? 'CS:GO' : 'CS2'} Replays
                   </h2>
                   <p id="coach-source-upload-visibility" className="coach-muted" style={{ marginTop: 0 }}>
-                    Uploads are public and shareable via direct link or your profile. Plain <code>viewer-rounds/*.json</code> files are gzipped automatically in-browser.
+                    New uploads start private — only you see them until you click Share or Public. Plain <code>viewer-rounds/*.json</code> files are gzipped automatically in-browser.
                   </p>
                   <label
                     className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
@@ -2231,16 +2294,33 @@ function CoachWorkspace({ token, userId }) {
                                 Share
                               </button>
                               {isOwnerView && (
-                                <button
-                                  type="button"
-                                  className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
-                                  aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
-                                  aria-pressed={Boolean(m.replay_pinned)}
-                                  title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
-                                  onClick={() => handleTogglePin(m)}
-                                >
-                                  {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    className={`coach-btn coach-btn-sm${m.is_public === false ? '' : ' is-pinned'}`}
+                                    aria-label={m.is_public === false ? 'Make replay public' : 'Make replay private'}
+                                    aria-pressed={m.is_public !== false}
+                                    title={
+                                      m.is_public === false
+                                        ? 'Private — click to publish to your profile & Open Book'
+                                        : 'Public — click to make private'
+                                    }
+                                    onClick={() => handleToggleVisibility(m)}
+                                  >
+                                    {m.is_public === false ? <Lock size={13} aria-hidden="true" /> : <Globe size={13} aria-hidden="true" />}
+                                    {m.is_public === false ? 'Private' : 'Public'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
+                                    aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
+                                    aria-pressed={Boolean(m.replay_pinned)}
+                                    title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
+                                    onClick={() => handleTogglePin(m)}
+                                  >
+                                    {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                                  </button>
+                                </>
                               )}
                             </>
                           )}
@@ -2313,7 +2393,7 @@ function CoachWorkspace({ token, userId }) {
                       Sync Local Demos
                     </h2>
                     <p id="coach-upload-visibility" className="coach-muted" style={{ marginTop: 0 }}>
-                      Uploads are public. Tape keeps up to 15 recent replays and 5 pinned replays. Summaries never expire.
+                      New uploads start private until you click Share or Public. Tape keeps up to 15 recent replays and 5 pinned replays. Summaries never expire.
                     </p>
                     <label
                       className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
@@ -2976,6 +3056,17 @@ function AuthenticatedCoachApp() {
 
   return (
     <Routes>
+      <Route
+        path="connect"
+        element={
+          <div className="commons-theme coach-shell">
+            <SiteHeader product="Tape" to="/tape" icon={<TapeMark />} />
+            <main className="coach-container">
+              <TapeConnect key={JSON.stringify([activeUserId, location.search])} token={session?.access_token} signInHref={signInHref} />
+            </main>
+          </div>
+        }
+      />
       <Route
         path="cue"
         element={

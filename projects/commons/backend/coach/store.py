@@ -106,6 +106,14 @@ _PUBLIC_SHARED_MATCH_FIELDS = (
 )
 
 
+def is_match_public(row: dict[str, Any] | None) -> bool:
+    """Return True unless the match is explicitly marked private in stats_json."""
+    if not isinstance(row, dict):
+        return False
+    stats = row.get("stats_json") if isinstance(row.get("stats_json"), dict) else {}
+    return str(stats.get("visibility") or "public").strip().lower() != "private"
+
+
 def _sanitize_match_row(row: dict[str, Any], *, include_owner: bool = True) -> dict[str, Any]:
     out = dict(row) if include_owner else {k: row[k] for k in _PUBLIC_SHARED_MATCH_FIELDS if k in row}
     key = str(row.get("replay_object_key") or "")
@@ -117,6 +125,7 @@ def _sanitize_match_row(row: dict[str, Any], *, include_owner: bool = True) -> d
     out["notes_count"] = len(raw_notes)
     if not include_owner:
         return out
+    out["is_public"] = is_match_public(row)
     stats = dict(raw_stats)
     has_share = bool(stats.pop("share_secret", None))
     share_created_at = stats.pop("share_created_at", None)
@@ -395,6 +404,42 @@ class CoachStore:
         )
         return {"match_id": match_id, "game_id": game_id, "enabled": False}
 
+    def set_match_visibility(
+        self,
+        user_id: str,
+        game_id: str,
+        match_id: str,
+        *,
+        public: bool,
+    ) -> dict[str, Any]:
+        game_id = validate_game_id(game_id)
+        match_id = validate_match_id(match_id)
+        rows = (
+            self.supabase.table("coach_matches")
+            .select("match_id,game_id,stats_json")
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not rows:
+            raise LookupError("Match not found")
+        stats = dict(rows[0].get("stats_json") or {})
+        stats["visibility"] = "public" if public else "private"
+        now_iso = datetime.now(timezone.utc).isoformat()
+        (
+            self.supabase.table("coach_matches")
+            .update({"stats_json": stats, "updated_at": now_iso})
+            .eq("user_id", user_id)
+            .eq("game_id", game_id)
+            .eq("match_id", match_id)
+            .execute()
+        )
+        return {"match_id": match_id, "game_id": game_id, "is_public": bool(public)}
+
     def resolve_shared_match(
         self,
         share_token: str,
@@ -526,6 +571,8 @@ class CoachStore:
             or []
         )
 
+        all_rows = [r for r in all_rows if is_match_public(r)]
+
         owner_ids = sorted({str(r.get("user_id") or "") for r in all_rows if r.get("user_id")})
         coach_by_uid: dict[str, dict[str, Any]] = {}
         if owner_ids:
@@ -650,14 +697,21 @@ class CoachStore:
         if separator:
             query = query.like("replay_object_key", f"%/{validate_upload_id(upload_id)}.json.gz")
         rows = query.limit(2).execute().data or []
-        if len(rows) != 1 or not rows[0].get("has_replay"):
+        if len(rows) != 1 or not rows[0].get("has_replay") or not is_match_public(rows[0]):
             return None
         row = rows[0]
         owner_uid = str(row["user_id"])
         sanitized = _sanitize_match_row(row, include_owner=False)
         return owner_uid, self._hydrate_public_match(owner_uid, game_id, match_id, sanitized, include_details)
 
-    def _resolve_match_row_for_notes(self, game_id: str, match_id: str) -> dict[str, Any] | None:
+    def _resolve_match_row_for_notes(
+        self,
+        game_id: str,
+        match_id: str,
+        *,
+        allow_private_for_uid: str | None = None,
+        allow_private: bool = False,
+    ) -> dict[str, Any] | None:
         game_id = validate_game_id(game_id)
         raw_id, separator, upload_id = match_id.partition("~")
         clean_match_id = validate_match_id(raw_id)
@@ -672,7 +726,11 @@ class CoachStore:
         rows = query.limit(2).execute().data or []
         if len(rows) != 1 or not rows[0].get("has_replay"):
             return None
-        return rows[0]
+        row = rows[0]
+        if not allow_private and not is_match_public(row):
+            if not allow_private_for_uid or str(row.get("user_id") or "") != str(allow_private_for_uid):
+                return None
+        return row
 
     def list_match_notes(
         self,
@@ -680,8 +738,11 @@ class CoachStore:
         match_id: str,
         *,
         viewer_uid: str | None = None,
+        allow_private: bool = False,
     ) -> list[dict[str, Any]] | None:
-        row = self._resolve_match_row_for_notes(game_id, match_id)
+        row = self._resolve_match_row_for_notes(
+            game_id, match_id, allow_private_for_uid=viewer_uid, allow_private=allow_private
+        )
         if row is None:
             return None
         owner_uid = str(row["user_id"])
@@ -716,7 +777,7 @@ class CoachStore:
         clean_mode = str(mode or "round").strip().lower()
         if clean_mode not in VALID_NOTE_MODES:
             clean_mode = "round"
-        row = self._resolve_match_row_for_notes(game_id, match_id)
+        row = self._resolve_match_row_for_notes(game_id, match_id, allow_private_for_uid=author_uid)
         if row is None:
             return None
         owner_uid = str(row["user_id"])
@@ -770,7 +831,7 @@ class CoachStore:
         note_id: str,
         requester_uid: str,
     ) -> list[dict[str, Any]] | None:
-        row = self._resolve_match_row_for_notes(game_id, match_id)
+        row = self._resolve_match_row_for_notes(game_id, match_id, allow_private_for_uid=requester_uid)
         if row is None:
             return None
         owner_uid = str(row["user_id"])

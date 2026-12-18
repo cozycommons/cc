@@ -228,7 +228,7 @@ def test_secret_short_link_lifecycle_headers_origin_isolation_and_gzip(monkeypat
     assert directives["worker-src"] == "'self' blob:"
     assert directives["connect-src"] == (
         "'self' blob: data: wss://broker.emqx.io:8084 "
-        "wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081"
+        "wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081 wss://play.example.test"
     )
 
     # Loading halo.wasm returns application/wasm + precompressed gzip + COOP/COEP.

@@ -229,6 +229,12 @@ def _validate_upload_url(url: str) -> str:
     raise ValueError("put_url must use https:// (or http://localhost for local testing)")
 
 
+class UploadError(RuntimeError):
+    def __init__(self, status: int):
+        super().__init__(f"Presigned upload failed with HTTP {status}")
+        self.status = status
+
+
 def upload_to_presigned_url(
     file_path: Path,
     put_url: str,
@@ -266,12 +272,13 @@ def upload_to_presigned_url(
         with urlopen(req, timeout=timeout) as resp:
             status = int(resp.status)
     except HTTPError as err:
-        raise RuntimeError(f"Presigned upload failed with HTTP {err.code}") from None
-    except URLError as err:
-        raise RuntimeError(f"Presigned upload network error: {err.reason}") from None
+        err.close()
+        raise UploadError(err.code) from None
+    except URLError:
+        raise RuntimeError("Presigned upload network error") from None
 
     if not 200 <= status < 300:
-        raise RuntimeError(f"Unexpected upload status: HTTP {status}")
+        raise UploadError(status)
 
     return {
         "ok": True,

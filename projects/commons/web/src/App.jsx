@@ -5,6 +5,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 const Arcade = lazyWithRecovery(() => import('./arcade/Arcade.jsx'));
 const ArcadeShareBridge = lazyWithRecovery(() => import('./arcade/ArcadeShareBridge.jsx'));
 const HaloLobby = lazyWithRecovery(() => import('./arcade/HaloLobby.jsx'));
+const OpenbfLobby = lazyWithRecovery(() => import('./arcade/OpenbfLobby.jsx'));
+const MinecraftLobby = lazyWithRecovery(() => import('./arcade/MinecraftLobby.jsx'));
 const TimesplittersLobby = lazyWithRecovery(() => import('./arcade/TimesplittersLobby.jsx'));
 const RouteAnalytics = React.lazy(() => import('./analytics/RouteAnalytics.jsx'));
 const SupabaseProvider = lazyWithRecovery(() => import('./contexts/LazySupabaseProvider.jsx'));
@@ -91,6 +93,8 @@ export default function App() {
         <Routes>
           <Route path="/arcade" element={<React.Suspense fallback={<p>Opening Arcade…</p>}><SupabaseProvider><Arcade /></SupabaseProvider></React.Suspense>} />
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><SupabaseProvider><HaloLobby /></SupabaseProvider></React.Suspense>} />
+          <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><SupabaseProvider><OpenbfLobby /></SupabaseProvider></React.Suspense>} />
+          <Route path="/arcade/minecraft" element={<React.Suspense fallback={<p>Opening Beta Minecraft…</p>}><SupabaseProvider><MinecraftLobby /></SupabaseProvider></React.Suspense>} />
           <Route path="/arcade/ts2/:code?" element={<React.Suspense fallback={<p>Opening TimeSplitters 2 lobby…</p>}><SupabaseProvider><TimesplittersLobby /></SupabaseProvider></React.Suspense>} />
           <Route path="/arcade/s/:code" element={<React.Suspense fallback={null}><SupabaseProvider><ArcadeShareBridge /></SupabaseProvider></React.Suspense>} />
           <Route path="/admin/*" element={<React.Suspense fallback={<p>Loading…</p>}><Admin /></React.Suspense>} />

@@ -4,8 +4,10 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
+import { registerSproutTools } from "./webmcp";
+import { buildCourseModel, findCatalogLibrary, roadLayout, roadRows, structureCourse } from "./roadmapModel";
 import { parseChatGptExportClientSide } from "./exportParser";
-import { extractReleaseCourses, resolvePluginPath } from "../../src/release";
+import { clearFridgeDataCache, safeFridgeMemberUrl, searchFridgeCorpus } from "./fridgeData";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -85,6 +87,7 @@ describe("Sprout frontend", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     window.localStorage.clear();
+    clearFridgeDataCache();
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -246,64 +249,83 @@ describe("Sprout frontend", () => {
     });
   });
 
-  test("hydrates packs, audio clips, and courses from local_plugin_url without R2", async () => {
-    const pluginOrigin = "https://mini.example.test:8445";
+  test("hydrates sprout-packs from Fridge, warms active pack MP3s, and excludes data libraries from Courses", async () => {
+    const packsLibId = "11111111-1111-4111-8111-111111111111";
+    const corpusLibId = "22222222-2222-4222-8222-222222222222";
+    const packsTicketBase = "https://files.cozycommons.dev/fridge/c/packs_ticket/";
+    const warmed: string[][] = [];
+
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) {
-          return Response.json({
-            ...MOCK_STATE,
-            prefs: { ...MOCK_STATE.prefs, local_plugin_url: pluginOrigin },
-          });
-        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
-        if (url === `${pluginOrigin}/api/plugin/release/live`) {
+        if (url.endsWith("/_commons/fridge/library")) {
           return Response.json({
-            release: "d".repeat(64),
-            channel: "live",
-            source: "mac-mini-plugin",
-            manifest: {
-              format: "cozy-release/1",
-              app: "sprout",
-              channel: "live",
-              note: "Private local plugin",
-              files: {},
-              data: {
-                packs: [
+            items: [
+              {
+                library_id: packsLibId,
+                label: "sprout-packs",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 145,
+                bytes: 2_500_000,
+                published_at: "2026-12-17T00:00:00Z",
+              },
+              {
+                library_id: corpusLibId,
+                label: "sprout-corpus",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 3,
+                bytes: 9_600_000,
+                published_at: "2026-12-17T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${packsLibId}/ticket`)) {
+          return Response.json({
+            base_url: packsTicketBase,
+            expires_at: new Date(Date.now() + 300_000).toISOString(),
+            content_origin_isolated: true,
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${packsLibId}/warm`)) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { paths?: string[] };
+          if (Array.isArray(body.paths)) warmed.push(body.paths);
+          return Response.json({ items: (body.paths ?? []).map((p) => ({ path: p, state: "hot" })) });
+        }
+        if (url === `${packsTicketBase}packs.json`) {
+          return Response.json({
+            version: 1,
+            packs: [
+              {
+                id: "fridge-pack-1",
+                level: "L1",
+                title: "Dim Sum Table",
+                items: [
                   {
-                    id: "mini-pack-1",
-                    level: "L1",
-                    title: "Dim Sum Table",
-                    items: [
-                      {
-                        id: "mp-1",
-                        canto_trad: "唔該加水",
-                        canto_jyutping: "m4 goi1 gaa1 seoi2",
-                        mando_trad: "麻煩加個熱水",
-                        mando_pinyin: "má fán jiā ge rè shuǐ",
-                        english: "Could we get more tea water?",
-                        audio_canto_path: "/api/spiral/audio/0123456789abcdef0123.mp3",
-                      },
-                    ],
-                  },
-                ],
-                courses: [
-                  {
-                    id: "course-1",
-                    title: "Spoken Cantonese Foundations",
-                    lesson_count: 153,
-                    roadmap_path: "/roadmap/course-1",
+                    id: "fp-1",
+                    canto_trad: "唔該加水",
+                    canto_jyutping: "m4 goi1 gaa1 seoi2",
+                    mando_trad: "麻煩加個熱水",
+                    mando_pinyin: "má fán jiā ge rè shuǐ",
+                    english: "Could we get more tea water?",
+                    audio_canto_path: "audio/0123456789abcdef0123.mp3",
+                    audio_mando_path: "audio/fedcba9876543210fedc.mp3",
                   },
                 ],
               },
-            },
+            ],
           });
         }
         return Response.json({ ok: true });
@@ -315,28 +337,32 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    expect(container.textContent).toContain("Local plugin · 1 packs");
+    expect(container.textContent).toContain("Fridge · 1 packs");
+    expect(container.textContent).toContain("FRIDGE PHRASE PACKS");
     expect(container.textContent).toContain("Dim Sum Table");
     expect(container.textContent).toContain("Play clip");
+    expect(warmed.flat()).toContain("audio/0123456789abcdef0123.mp3");
 
     const coursesTab = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Courses"),
     );
+    expect(coursesTab?.textContent).toContain("Soon");
     await act(async () => {
       coursesTab?.click();
     });
-    expect(container.textContent).toContain("Spoken Cantonese Foundations");
-    expect(container.textContent).toContain("153 lessons");
-    const link = container.querySelector('a[href="https://mini.example.test:8445/roadmap/course-1"]');
-    expect(link).toBeTruthy();
+    expect(container.textContent).toContain("Course Library");
+    expect(container.textContent).not.toContain("sprout-packs");
+    expect(container.textContent).not.toContain("sprout-corpus");
 
     await act(async () => {
       root.unmount();
     });
   });
 
-  test("falls back silently to open packs when local_plugin_url is offline and blocks unsafe plugin paths", async () => {
-    const pluginOrigin = "https://mini.example.test:8445";
+  test("searches sprout-corpus in-browser from Fridge and blocks unsafe Fridge member paths", async () => {
+    const corpusLibId = "33333333-3333-4333-8333-333333333333";
+    const corpusTicketBase = "https://files.cozycommons.dev/fridge/c/corpus_ticket/";
+
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -344,16 +370,41 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) {
-          return Response.json({
-            ...MOCK_STATE,
-            prefs: { ...MOCK_STATE.prefs, local_plugin_url: pluginOrigin },
-          });
-        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
-        if (url.startsWith(pluginOrigin)) throw new TypeError("Failed to fetch");
+        if (url.endsWith("/api/sprout/brief")) return Response.json({ lane: "cantonese", profile: null, markdown: "# Brief" });
+        if (url.includes("/api/sprout/corpus")) return Response.json({ items: [], total: 0, open_matches: [] });
+        if (url.endsWith("/_commons/fridge/library")) {
+          return Response.json({
+            items: [
+              {
+                library_id: corpusLibId,
+                label: "sprout-corpus",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 3,
+                bytes: 9_600_000,
+                published_at: "2026-12-17T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${corpusLibId}/ticket`)) {
+          return Response.json({
+            base_url: corpusTicketBase,
+            expires_at: new Date(Date.now() + 300_000).toISOString(),
+            content_origin_isolated: true,
+          });
+        }
+        if (url === `${corpusTicketBase}cantonese.json`) {
+          return Response.json([
+            { id: "c-1", b: 1, t: "唔該一杯凍檸茶", r: "m4 goi1 jat1 bui1 dung3 ning4 caa4", e: "One iced lemon tea please", s: "hambaanglaang" },
+            { id: "c-2", b: 2, t: "今日天氣好熱", r: "gam1 jat6 tin1 hei3 hou2 jit6", e: "Weather is hot today", s: "tatoeba" },
+          ]);
+        }
         return Response.json({ ok: true });
       }),
     );
@@ -363,30 +414,34 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    expect(container.textContent).toContain("Plugin offline · open packs");
-    expect(container.textContent).toContain("Checking In & Questions");
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-
-    expect(resolvePluginPath("javascript:alert(1)", pluginOrigin)).toBeUndefined();
-    expect(resolvePluginPath("//evil.example/a.mp3", pluginOrigin)).toBeUndefined();
-    expect(resolvePluginPath("/api/spiral/audio/abc.mp3", pluginOrigin)).toBe(
-      `${pluginOrigin}/api/spiral/audio/abc.mp3`,
+    const corpusTab = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Corpus"),
     );
-    expect(
-      extractReleaseCourses(
-        {
-          format: "cozy-release/1",
-          app: "sprout",
-          channel: "live",
-          note: "",
-          files: {},
-          data: {
-            courses: [{ id: "bad", title: "Bad", lesson_count: 1, roadmap_path: "javascript:void(0)" }],
-          },
-        },
-        pluginOrigin,
-      ),
-    ).toEqual([]);
+    await act(async () => {
+      corpusTab?.click();
+    });
+
+    const searchInput = container.querySelector('input[aria-label="Search personal lake and open CC-BY corpus"]') as HTMLInputElement;
+    expect(searchInput).toBeTruthy();
+    const nativeInputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      nativeInputValueSetter?.call(searchInput, "凍檸茶");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const searchForm = searchInput.closest("form");
+    await act(async () => {
+      searchForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(container.textContent).toContain("FRIDGE CORPUS MATCHES");
+    expect(container.textContent).toContain("唔該一杯凍檸茶");
+    expect(container.textContent).toContain("Save to lake");
+
+    expect(safeFridgeMemberUrl(corpusTicketBase, "../secret.json")).toBeUndefined();
+    expect(safeFridgeMemberUrl(corpusTicketBase, "/etc/passwd")).toBeUndefined();
+    expect(safeFridgeMemberUrl(corpusTicketBase, "audio\\clip.mp3")).toBeUndefined();
+    expect(safeFridgeMemberUrl(corpusTicketBase, "audio/clip.mp3")).toBe(`${corpusTicketBase}audio/clip.mp3`);
+    expect(searchFridgeCorpus([{ id: "1", b: 1, t: "你好", r: "nei5 hou2", e: "hello", s: "open" }], "cantonese", "hello")).toHaveLength(1);
 
     await act(async () => {
       root.unmount();
@@ -644,19 +699,22 @@ describe("Sprout frontend", () => {
     });
   });
 
-  test("renders Sprout Course Library, winding SVG roadmap, thumbnails, and Fridge video player from sprout-catalog", async () => {
+  test("renders Sprout Course Library, winding SVG roadmap, thumbnails, PDFs, DO progress sync, and Fridge video player from sprout-catalog", async () => {
     const catalogBase = "https://api.cozycommons.dev/fridge/c/v2_cat_tok/";
     const videoBase = "https://api.cozycommons.dev/fridge/c/v2_vid_tok/";
+    const pdfBase = "https://api.cozycommons.dev/fridge/c/v2_pdf_tok/";
     const warmed: Array<{ lib: string; paths: string[] }> = [];
+    const progressCalls: Array<{ lesson_id: string; course_id: string; completed: boolean }> = [];
 
     const mockCatalog = {
-      version: 1,
+      version: 2,
       courses: [
         {
           id: "course-foundations",
           rank: 0,
           title: "The Canto to Mando Blueprint - Foundations",
           fridgeLabel: "sprout-canto-mando-foundations",
+          pdfLabel: "sprout-pdfs",
           lessons: [
             {
               id: "l-1",
@@ -676,6 +734,16 @@ describe("Sprout frontend", () => {
                   thumbPath: "thumbs/aaaa1111.jpg",
                 },
               ],
+              pdfs: [
+                {
+                  id: "pdf-1",
+                  title: "Week 1 Guide",
+                  kind: "guide",
+                  pages: 9,
+                  bytes: 2_100_000,
+                  fridgePath: "pdfs/pdf-1.pdf",
+                },
+              ],
             },
             {
               id: "l-2",
@@ -685,6 +753,17 @@ describe("Sprout frontend", () => {
               sourceModule: "Chapter 2: Tones",
               available: true,
               videos: [],
+              pdfs: [],
+            },
+            {
+              id: "l-3",
+              title: "Initials & Finals",
+              order: 3,
+              week: 1,
+              sourceModule: "Chapter 3: Initials",
+              available: true,
+              videos: [],
+              pdfs: [],
             },
           ],
         },
@@ -698,10 +777,22 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "u-studio", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, completed_lessons: [] });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url.endsWith("/api/sprout/course-progress")) {
+          const body = JSON.parse(String(init?.body || "{}")) as {
+            lesson_id: string;
+            course_id: string;
+            completed: boolean;
+          };
+          progressCalls.push(body);
+          return Response.json({
+            ...body,
+            completed_lessons: body.completed ? [body.lesson_id] : [],
+          });
+        }
         if (url.endsWith("/_commons/fridge/library")) {
           return Response.json({
             items: [
@@ -725,6 +816,16 @@ describe("Sprout frontend", () => {
                 bytes: 3_500_000_000,
                 published_at: "2026-12-17T00:05:00Z",
               },
+              {
+                library_id: "lib-pdfs",
+                label: "sprout-pdfs",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 52,
+                bytes: 56_000_000,
+                published_at: "2026-12-17T00:10:00Z",
+              },
             ],
           });
         }
@@ -746,6 +847,24 @@ describe("Sprout frontend", () => {
                 content_type: "video/mp4",
                 state: "hot",
                 bytes_ready: 47_000_000,
+                pinned: false,
+              },
+            ],
+            next: null,
+          });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-pdfs/ticket")) {
+          return Response.json({ base_url: pdfBase, expires_at: "2099-01-01T00:00:00Z" });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-pdfs/members")) {
+          return Response.json({
+            members: [
+              {
+                path: "pdfs/pdf-1.pdf",
+                size: 2_100_000,
+                content_type: "application/pdf",
+                state: "hot",
+                bytes_ready: 2_100_000,
                 pinned: false,
               },
             ],
@@ -778,6 +897,7 @@ describe("Sprout frontend", () => {
     expect(container.querySelector('[data-testid="sprout-course-library"]')).toBeTruthy();
     expect(container.textContent).toContain("The Canto to Mando Blueprint - Foundations");
     expect(container.textContent).toContain("In Fridge");
+    expect(container.textContent).not.toContain("Your Fridge Courses");
 
     // Click course card -> View 2: Winding SVG Roadmap
     const courseCard = container.querySelector("button.desk-library-card") as HTMLButtonElement | null;
@@ -789,8 +909,36 @@ describe("Sprout frontend", () => {
     expect(container.querySelector('[data-testid="sprout-roadmap-view"]')).toBeTruthy();
     expect(container.textContent).toContain("Chapter 1: Mindset");
     expect(container.textContent).toContain("WEEK");
+    expect(container.textContent).toContain("CONTINUE");
+    expect(container.querySelector(".desk-road-row")).toBeTruthy();
+    expect(container.querySelector(".desk-road-cell.is-dip")).toBeTruthy();
 
-    // Click first stop -> View 3: Module Stop View with 108px Thumbnail
+    // Toggle to original phone Step Path view and expand a stop popover
+    const stepPathBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Step path",
+    ) as HTMLButtonElement | undefined;
+    expect(stepPathBtn).toBeTruthy();
+    await act(async () => {
+      stepPathBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="sprout-step-path"]')).toBeTruthy();
+    const pathNode = container.querySelector("button.ph-node") as HTMLButtonElement | null;
+    expect(pathNode).toBeTruthy();
+    await act(async () => {
+      pathNode?.click();
+    });
+    expect(container.querySelector(".ph-pop-card")).toBeTruthy();
+    expect(container.textContent).toContain("All parts");
+
+    // Toggle back to Winding Roadmap view
+    const roadBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Roadmap",
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      roadBtn?.click();
+    });
+
+    // Click first stop -> View 3: Module Stop View with 108px Thumbnail & PDF button
     const firstStop = container.querySelector("button.desk-stop") as HTMLButtonElement | null;
     expect(firstStop).toBeTruthy();
     await act(async () => {
@@ -813,8 +961,162 @@ describe("Sprout frontend", () => {
     expect(videoEl).toBeTruthy();
     expect(videoEl?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
 
+    // Click PDF -> Inline PDF viewer loads from sprout-pdfs in Fridge
+    const pdfBtn = container.querySelector('button[aria-label="Open PDF Week 1 Guide"]') as HTMLButtonElement | null;
+    expect(pdfBtn).toBeTruthy();
+    await act(async () => {
+      pdfBtn?.click();
+    });
+    const pdfFrame = container.querySelector('[data-testid="sprout-studio-pdf"]') as HTMLIFrameElement | null;
+    expect(pdfFrame).toBeTruthy();
+    expect(pdfFrame?.getAttribute("src")).toBe(`${pdfBase}pdfs/pdf-1.pdf`);
+
+    // Toggle done -> persists into per-user Durable Object via /api/sprout/course-progress
+    const doneBtn = container.querySelector('button[aria-label="Mark The Best Decision of Your Life done"]') as HTMLButtonElement | null;
+    expect(doneBtn).toBeTruthy();
+    await act(async () => {
+      doneBtn?.click();
+    });
+    expect(progressCalls).toEqual([{ lesson_id: "l-1", course_id: "course-foundations", completed: true }]);
+    expect(container.textContent).toContain("Drill this stop in Speak");
+
     await act(async () => {
       root.unmount();
     });
+  });
+
+  test("roadmapModel matches original Sprout SCENE grouping, packed layout, and snaking roadRows", () => {
+    const kickstarter = {
+      id: "ks",
+      rank: 3,
+      title: "Confident Cantonese Kickstarter",
+      fridgeLabel: "sprout-cantonese-kickstarter",
+      lessons: [
+        { id: "k0", title: "0.0 Intro to Jyutping", order: 0, available: true, videos: [] },
+        { id: "k1a", title: "Ordering Dim Sum (Breakdown)", order: 1, available: true, videos: [] },
+        { id: "k1b", title: "Ordering Dim Sum (Listening)", order: 2, available: true, videos: [] },
+        { id: "k1c", title: "Ordering Dim Sum (Vocal Hacks)", order: 3, available: true, videos: [] },
+        { id: "k1d", title: "1.1 Core Phrases", order: 4, available: true, videos: [] },
+        { id: "k2a", title: "2.1 Taking the MTR", order: 5, available: false, videos: [] },
+      ],
+    };
+
+    const structured = structureCourse(kickstarter);
+    expect(structured.groups.map((g) => g.label)).toEqual(["Start", "Chapter 1", "Chapter 2"]);
+    // All 3 (Breakdown)/(Listening)/(Vocal Hacks) lessons merge into one scene stop before Chapter 1
+    expect(structured.groups[1]?.stops.map((s) => s.title)).toEqual([
+      "Ordering Dim Sum",
+      "Chapter 1: Core Phrases",
+    ]);
+    expect(structured.groups[1]?.stops[0]?.lessons).toHaveLength(3);
+
+    const model = buildCourseModel(kickstarter, new Set(["k0"]));
+    expect(model.stops[0]?.state).toBe("done");
+    expect(model.stops[1]?.state).toBe("current");
+    expect(model.stops[3]?.state).toBe("unavailable");
+
+    // Lesson-numbered courses pack 3-up at >=1000px and 2-up at >=640px
+    expect(roadLayout(model, 1100)).toEqual({ packed: true, per: 3, cols: 3 });
+    expect(roadLayout(model, 860)).toEqual({ packed: true, per: 2, cols: 4 });
+
+    const road = roadRows(model.stops, 3, false);
+    expect(road.rows).toHaveLength(2);
+    expect(road.rows[0]?.reverse).toBe(false);
+    expect(road.rows[1]?.reverse).toBe(true);
+    expect(road.lines).toHaveLength(3);
+    expect(road.lines[0]?.done).toBe(true);
+
+    // findCatalogLibrary prefers the newest sprout-catalog* label
+    const picked = findCatalogLibrary([
+      {
+        library_id: "old",
+        label: "sprout-catalog",
+        kind: "media",
+        entry: "",
+        app: "sprout",
+        member_count: 261,
+        bytes: 1000,
+        published_at: "2026-12-17T07:00:00Z",
+      },
+      {
+        library_id: "new",
+        label: "sprout-catalog-v2",
+        kind: "media",
+        entry: "",
+        app: "sprout",
+        member_count: 261,
+        bytes: 1000,
+        published_at: "2026-12-17T08:00:00Z",
+      },
+    ]);
+    expect(picked?.library_id).toBe("new");
+  });
+
+  test("registers WebMCP Fridge tools on document.modelContext and gates warm behind confirmation", async () => {
+    const tools = new Map<string, { execute: (input: Record<string, unknown>) => Promise<unknown> }>();
+    const doc = document as Document & {
+      modelContext?: { registerTool: (tool: { name: string; execute: (input: Record<string, unknown>) => Promise<unknown> }) => Promise<void> };
+    };
+    doc.modelContext = {
+      async registerTool(tool) {
+        tools.set(tool.name, tool);
+      },
+    };
+    const libUuid = "10000000-0000-4000-8000-000000000001";
+    const warmed: string[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/_commons/fridge/library")) {
+          return Response.json({
+            items: [{ library_id: libUuid, label: "sprout-pdfs", kind: "media", entry: "", app: "sprout", member_count: 52, bytes: 5000, published_at: "2026-12-17T00:00:00Z" }],
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${libUuid}/members`)) {
+          return Response.json({ members: [{ path: "pdfs/a.pdf", size: 100, content_type: "application/pdf", state: "cold", bytes_ready: 0, pinned: false }], next: null });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${libUuid}/warm`)) {
+          const body = JSON.parse(String(init?.body || "{}")) as { paths: string[] };
+          warmed.push(body.paths);
+          return Response.json({ items: body.paths.map((p) => ({ path: p, state: "queued" })) });
+        }
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const unregister = registerSproutTools();
+    try {
+      expect(tools.has("sprout_fridge_library")).toBe(true);
+      expect(tools.has("sprout_fridge_members")).toBe(true);
+      expect(tools.has("sprout_fridge_warm")).toBe(true);
+
+      const libRes = (await tools.get("sprout_fridge_library")?.execute({})) as { items: Array<{ label: string }> };
+      expect(libRes.items[0]?.label).toBe("sprout-pdfs");
+
+      const memRes = (await tools.get("sprout_fridge_members")?.execute({ library_id: libUuid })) as {
+        members: Array<{ path: string }>;
+      };
+      expect(memRes.members[0]?.path).toBe("pdfs/a.pdf");
+
+      // Declined confirmation -> no warm call
+      const declined = await tools.get("sprout_fridge_warm")?.execute({ library_id: libUuid, paths: ["pdfs/a.pdf"] });
+      expect(declined).toEqual({ cancelled: true });
+      expect(warmed).toEqual([]);
+
+      // Approved confirmation -> warms path
+      await tools.get("sprout_fridge_warm")?.execute({ library_id: libUuid, paths: ["pdfs/a.pdf"] });
+      expect(warmed).toEqual([["pdfs/a.pdf"]]);
+
+      // Rejects traversal path
+      await expect(
+        tools.get("sprout_fridge_warm")?.execute({ library_id: libUuid, paths: ["../secret.txt"] }),
+      ).rejects.toThrow("safe relative member paths");
+    } finally {
+      unregister();
+      confirmSpy.mockRestore();
+      delete doc.modelContext;
+    }
   });
 });
