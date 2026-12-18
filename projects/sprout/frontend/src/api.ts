@@ -304,13 +304,19 @@ async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
   const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
-  const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
     const code =
       payload && typeof payload === "object" && "error" in payload && payload.error && typeof payload.error === "object" && "code" in payload.error && typeof payload.error.code === "string"
         ? payload.error.code
         : "";
     throw Object.assign(new Error(code || `Fridge request failed (${response.status})`), { code, status: response.status });
+  }
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error("Invalid JSON response from Fridge");
   }
   return payload as T;
 }
@@ -323,6 +329,10 @@ export const fridgeApi = {
     } catch {
       return [];
     }
+  },
+  libraryStrict: async (): Promise<FridgeLibraryItem[]> => {
+    const data = await fridgeRequest<{ items?: FridgeLibraryItem[] }>("/_commons/fridge/library");
+    return Array.isArray(data.items) ? data.items : [];
   },
   members: (libraryId: string, cursor?: string) =>
     fridgeRequest<{ members: FridgeMember[]; next: string | null }>(
