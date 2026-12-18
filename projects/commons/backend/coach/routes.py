@@ -168,6 +168,7 @@ class PublishMapGitHubRequest(BaseModel):
 
 
 Position = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+Speed = Annotated[FiniteFloat, Field(ge=-30, le=30)]
 
 
 class FlashActor(BaseModel):
@@ -210,6 +211,7 @@ class FlashSimulateRequest(BaseModel):
     recorded_aim: RecordedAim | None = None
     recorded_path: list[FlightSample] | None = Field(default=None, max_length=160)
     recorded_pop: FlightSample | None = None
+    thrower_velocity_m: tuple[Speed, Speed, Speed] | None = None
 
 
 class FlashHoldRequest(BaseModel):
