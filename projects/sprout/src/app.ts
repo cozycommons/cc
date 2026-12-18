@@ -298,7 +298,9 @@ export class SproutApp {
       "SELECT * FROM tutor_sessions ORDER BY created_at DESC LIMIT 12",
     );
     const completedLessons = this.storage
-      .query<{ lesson_id: string }>("SELECT lesson_id FROM course_progress ORDER BY completed_at ASC")
+      .query<{ lesson_id: string }>(
+        "SELECT lesson_id FROM course_progress ORDER BY completed_at ASC, lesson_id ASC",
+      )
       .map((row) => row.lesson_id);
 
     return {
@@ -713,29 +715,32 @@ export class SproutApp {
 
   private setCourseProgress(input: z.infer<typeof CourseProgressInput>) {
     const nowIso = new Date(this.now()).toISOString();
-    if (input.completed) {
-      this.storage.query(
-        `INSERT INTO course_progress (lesson_id, course_id, completed_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(lesson_id) DO UPDATE SET
-           course_id = excluded.course_id,
-           completed_at = excluded.completed_at`,
-        input.lesson_id,
-        input.course_id,
-        nowIso,
-      );
-    } else {
-      this.storage.query("DELETE FROM course_progress WHERE lesson_id = ?", input.lesson_id);
-    }
-    const completedLessons = this.storage
-      .query<{ lesson_id: string }>("SELECT lesson_id FROM course_progress ORDER BY completed_at ASC")
-      .map((row) => row.lesson_id);
-    return {
-      lesson_id: input.lesson_id,
-      course_id: input.course_id,
-      completed: input.completed,
-      completed_lessons: completedLessons,
-    };
+    return this.storage.transaction(() => {
+      if (input.completed) {
+        this.storage.query(
+          `INSERT INTO course_progress (lesson_id, course_id, completed_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(lesson_id) DO UPDATE SET
+             course_id = excluded.course_id`,
+          input.lesson_id,
+          input.course_id,
+          nowIso,
+        );
+      } else {
+        this.storage.query("DELETE FROM course_progress WHERE lesson_id = ?", input.lesson_id);
+      }
+      const completedLessons = this.storage
+        .query<{ lesson_id: string }>(
+          "SELECT lesson_id FROM course_progress ORDER BY completed_at ASC, lesson_id ASC",
+        )
+        .map((row) => row.lesson_id);
+      return {
+        lesson_id: input.lesson_id,
+        course_id: input.course_id,
+        completed: input.completed,
+        completed_lessons: completedLessons,
+      };
+    });
   }
 
   private buildTutorBrief() {

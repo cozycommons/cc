@@ -1,5 +1,6 @@
 import { createAgent, registerTools } from "@ui-sdk/react/agent";
-import { fridgeApi } from "./api";
+import { fridgeApi, sproutApi } from "./api";
+import { isSafeFridgeMemberPath } from "./fridgeData";
 
 interface ModelContextTool {
   name: string;
@@ -18,10 +19,52 @@ interface ModelContextLike {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
-function isSafeMemberPath(raw: string): boolean {
-  if (!raw || raw.length > 1024 || raw.startsWith("/") || raw.includes("\\")) return false;
-  return !raw.split("/").some((part) => !part || part === "." || part === "..");
+function assertObjectInput(input: unknown, allowedKeys: readonly string[]): Record<string, unknown> {
+  if (input === undefined && allowedKeys.length === 0) return {};
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("Tool input must be an object.");
+  }
+  const rec = input as Record<string, unknown>;
+  const allowed = new Set(allowedKeys);
+  for (const key of Object.keys(rec)) {
+    if (!allowed.has(key)) {
+      throw new Error(`Unexpected parameter: ${key}`);
+    }
+  }
+  return rec;
+}
+
+function safeConfirm(message: string): boolean {
+  if (typeof window === "undefined" || typeof window.confirm !== "function") {
+    return false;
+  }
+  return window.confirm(message);
+}
+
+function formatToolError(err: unknown): { signed_in?: false; error: string; status?: number; code?: string } {
+  const status =
+    err && typeof err === "object" && "status" in err && typeof err.status === "number" && Number.isFinite(err.status)
+      ? err.status
+      : undefined;
+  const code =
+    err && typeof err === "object" && "code" in err && typeof err.code === "string" && err.code
+      ? err.code
+      : undefined;
+  if (status === 401) {
+    return {
+      signed_in: false,
+      error: "Authentication required. Sign in to Sprout first.",
+      status: 401,
+    };
+  }
+  const message = err instanceof Error && err.message ? err.message : "Request failed.";
+  return {
+    error: message,
+    ...(status !== undefined ? { status } : {}),
+    ...(code !== undefined ? { code } : {}),
+  };
 }
 
 export function registerSproutTools() {
@@ -30,30 +73,81 @@ export function registerSproutTools() {
   if (!ctx) return () => {};
 
   const unregisterUi = registerTools(createAgent(), {
-    allow: (step) => !step.confirm || window.confirm(step.confirm),
+    allow: (step) => !step.confirm || safeConfirm(step.confirm),
   });
 
   const controller = new AbortController();
   const customTools: ModelContextTool[] = [
+    {
+      name: "sprout_progress_summary",
+      description:
+        "Read-only summary of the signed-in learner's Sprout progress: active language lane, 4-axis level profiles, review queue stats, personal corpus count, completed course lessons, and recent tutor sessions.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, untrustedContentHint: false, consequentialHint: false },
+      execute: async (input) => {
+        assertObjectInput(input, []);
+        try {
+          const state = await sproutApi.state();
+          const completedLessons = Array.isArray(state.completed_lessons) ? state.completed_lessons : [];
+          return {
+            signed_in: true,
+            primary_lane: state.prefs.primary_lane,
+            bridge_visible: state.prefs.bridge_visible,
+            script_mode: state.prefs.script_mode,
+            level_profiles: state.level_profiles,
+            completed_lessons: completedLessons,
+            stats: {
+              total_cards: state.stats.total_cards,
+              due_cards: state.stats.due_cards,
+              mastered_cards: state.stats.mastered_cards,
+              total_reviews: state.stats.total_reviews,
+              personal_corpus_count: state.stats.personal_corpus_count,
+              open_phrase_packs: state.stats.open_phrase_packs,
+              completed_lessons: state.stats.completed_lessons ?? completedLessons.length,
+            },
+            recent_tutor_sessions: state.tutor_sessions.slice(0, 5).map((session) => ({
+              id: session.id,
+              lane: session.lane,
+              title: session.title,
+              extracted_count: session.extracted_count,
+              created_at: session.created_at,
+            })),
+          };
+        } catch (err) {
+          return {
+            signed_in: false,
+            ...formatToolError(err),
+          };
+        }
+      },
+    },
     {
       name: "sprout_fridge_library",
       description:
         "List the signed-in learner's Sprout course libraries published in Cozy Fridge (labels, kinds, member counts, and sizes).",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, untrustedContentHint: false, consequentialHint: false },
-      execute: async () => {
-        const items = await fridgeApi.library();
-        return {
-          items: items.map((item) => ({
-            library_id: item.library_id,
-            label: item.label,
-            kind: item.kind,
-            app: item.app,
-            member_count: item.member_count,
-            bytes: item.bytes,
-            published_at: item.published_at,
-          })),
-        };
+      execute: async (input) => {
+        assertObjectInput(input, []);
+        try {
+          const items = await fridgeApi.libraryStrict();
+          return {
+            items: items.map((item) => ({
+              library_id: item.library_id,
+              label: item.label,
+              kind: item.kind,
+              app: item.app,
+              member_count: item.member_count,
+              bytes: item.bytes,
+              published_at: item.published_at,
+            })),
+          };
+        } catch (err) {
+          return {
+            items: [],
+            ...formatToolError(err),
+          };
+        }
       },
     },
     {
@@ -71,12 +165,32 @@ export function registerSproutTools() {
       },
       annotations: { readOnlyHint: true, untrustedContentHint: true, consequentialHint: false },
       execute: async (input) => {
-        const libraryId = typeof input?.library_id === "string" ? input.library_id.trim() : "";
+        const rec = assertObjectInput(input, ["library_id", "cursor"]);
+        const libraryId = typeof rec.library_id === "string" ? rec.library_id.trim() : "";
         if (!UUID_RE.test(libraryId)) {
           throw new Error("library_id must be a valid UUID.");
         }
-        const cursor = typeof input?.cursor === "string" && input.cursor.length <= 1024 ? input.cursor : undefined;
-        return await fridgeApi.members(libraryId, cursor);
+        let cursor: string | undefined;
+        if (rec.cursor !== undefined) {
+          if (
+            typeof rec.cursor !== "string" ||
+            rec.cursor.length === 0 ||
+            rec.cursor.length > 1024 ||
+            CONTROL_CHAR_RE.test(rec.cursor)
+          ) {
+            throw new Error("cursor must be a non-empty string up to 1024 characters.");
+          }
+          cursor = rec.cursor;
+        }
+        try {
+          return await fridgeApi.members(libraryId, cursor);
+        } catch (err) {
+          return {
+            members: [],
+            next: null,
+            ...formatToolError(err),
+          };
+        }
       },
     },
     {
@@ -100,30 +214,50 @@ export function registerSproutTools() {
       },
       annotations: { readOnlyHint: false, untrustedContentHint: false, consequentialHint: true },
       execute: async (input) => {
-        const libraryId = typeof input?.library_id === "string" ? input.library_id.trim() : "";
+        const rec = assertObjectInput(input, ["library_id", "paths"]);
+        const libraryId = typeof rec.library_id === "string" ? rec.library_id.trim() : "";
         if (!UUID_RE.test(libraryId)) {
           throw new Error("library_id must be a valid UUID.");
         }
-        const rawPaths = Array.isArray(input?.paths) ? input.paths : [];
+        if (!Array.isArray(rec.paths)) {
+          throw new Error("paths must contain 1 to 20 safe relative member paths.");
+        }
+        const rawPaths = rec.paths;
         const paths = rawPaths
           .filter((p): p is string => typeof p === "string")
           .map((p) => p.trim())
-          .filter(isSafeMemberPath);
+          .filter(isSafeFridgeMemberPath);
         if (paths.length === 0 || paths.length !== rawPaths.length || paths.length > 20) {
           throw new Error("paths must contain 1 to 20 safe relative member paths.");
         }
-        if (!window.confirm(`Thaw ${paths.length} Sprout file${paths.length === 1 ? "" : "s"} into the VPS hot cache?`)) {
+        const uniquePaths = Array.from(new Set(paths));
+        if (
+          !safeConfirm(
+            `Thaw ${uniquePaths.length} Sprout file${uniquePaths.length === 1 ? "" : "s"} into the VPS hot cache?`,
+          )
+        ) {
           return { cancelled: true };
         }
-        return await fridgeApi.warm(libraryId, paths);
+        try {
+          return await fridgeApi.warm(libraryId, uniquePaths);
+        } catch (err) {
+          return {
+            items: [],
+            ...formatToolError(err),
+          };
+        }
       },
     },
   ];
 
   for (const tool of customTools) {
-    ctx.registerTool?.(tool, { signal: controller.signal })?.catch(() => {
-      // Ignore registration denials when browser WebMCP is disabled.
-    });
+    try {
+      void Promise.resolve(ctx.registerTool?.(tool, { signal: controller.signal })).catch(() => {
+        // Ignore registration denials when browser WebMCP is disabled.
+      });
+    } catch {
+      // Ignore synchronous registration failures when browser WebMCP is unavailable.
+    }
   }
 
   return () => {

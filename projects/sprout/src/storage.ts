@@ -109,6 +109,39 @@ const EXPORT_TABLES = [
 
 type ExportTable = (typeof EXPORT_TABLES)[number];
 
+const MAX_IMPORT_ROWS = 5000;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+function validateCourseProgressRow(rec: Record<string, unknown>): void {
+  const lessonId = rec.lesson_id;
+  const courseId = rec.course_id;
+  const completedAt = rec.completed_at;
+  if (
+    typeof lessonId !== "string" ||
+    lessonId.trim().length === 0 ||
+    lessonId.trim().length > 128 ||
+    CONTROL_CHAR_RE.test(lessonId)
+  ) {
+    throw new Error("Invalid course_progress.lesson_id");
+  }
+  if (
+    typeof courseId !== "string" ||
+    courseId.trim().length === 0 ||
+    courseId.trim().length > 128 ||
+    CONTROL_CHAR_RE.test(courseId)
+  ) {
+    throw new Error("Invalid course_progress.course_id");
+  }
+  if (
+    typeof completedAt !== "string" ||
+    completedAt.trim().length === 0 ||
+    CONTROL_CHAR_RE.test(completedAt) ||
+    Number.isNaN(Date.parse(completedAt))
+  ) {
+    throw new Error("Invalid course_progress.completed_at");
+  }
+}
+
 export async function migrationRequest(
   request: Request,
   path: string,
@@ -121,7 +154,8 @@ export async function migrationRequest(
   if (request.method === "GET" && path === "/_admin/export") {
     const dump: Record<string, SqlRow[]> = {};
     for (const table of EXPORT_TABLES) {
-      dump[table] = storage.query(`SELECT * FROM ${table}`);
+      const orderClause = table === "course_progress" ? " ORDER BY completed_at ASC, lesson_id ASC" : "";
+      dump[table] = storage.query(`SELECT * FROM ${table}${orderClause}`);
     }
     return json({ version: 1, tables: dump });
   }
@@ -160,20 +194,29 @@ export async function migrationRequest(
   try {
     const imported = storage.transaction(() => {
       const counts: Record<string, number> = {};
+      const tableRecord = tables as Record<string, unknown>;
       for (const table of EXPORT_TABLES) {
-        const rows = (tables as Record<string, unknown>)[table];
-        if (!Array.isArray(rows)) continue;
-        if (rows.length > 500) throw new Error("Too many rows");
+        if (!Object.prototype.hasOwnProperty.call(tableRecord, table)) continue;
+        const rows = tableRecord[table];
+        if (rows === undefined) continue;
+        if (!Array.isArray(rows)) throw new Error("Expected array for table");
+        if (rows.length > MAX_IMPORT_ROWS) throw new Error("Too many rows");
         const cols = allowedColumns[table];
         const placeholders = cols.map(() => "?").join(", ");
         const stmt = `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`;
         for (const row of rows) {
           if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Invalid row");
           const rec = row as Record<string, unknown>;
+          if (table === "course_progress") validateCourseProgressRow(rec);
           const values: SqlValue[] = cols.map((col) => {
             const val = rec[col];
             if (val === undefined || val === null) return null;
-            if (typeof val === "string" || typeof val === "number") return val;
+            if (typeof val === "string") {
+              return table === "course_progress" && (col === "lesson_id" || col === "course_id")
+                ? val.trim()
+                : val;
+            }
+            if (typeof val === "number" && Number.isFinite(val)) return val;
             throw new Error("Invalid column value");
           });
           storage.query(stmt, ...values);

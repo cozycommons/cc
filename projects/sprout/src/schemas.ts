@@ -99,8 +99,20 @@ export const TutorSessionInput = z.strictObject({
   add_to_review: z.boolean().default(false),
 });
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
 export const CourseProgressInput = z.strictObject({
-  lesson_id: z.string().trim().min(1).max(128),
-  course_id: z.string().trim().min(1).max(128),
+  lesson_id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .refine((value) => !CONTROL_CHAR_RE.test(value), "lesson_id must not contain control characters"),
+  course_id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .refine((value) => !CONTROL_CHAR_RE.test(value), "course_id must not contain control characters"),
   completed: z.boolean(),
 });

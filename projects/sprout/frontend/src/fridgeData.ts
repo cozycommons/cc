@@ -1,5 +1,11 @@
 import { fridgeApi, type FridgeLibraryItem, type FridgeTicket, type Lane, type PhrasePack } from "./api";
-import type { SproutFridgeCatalog } from "./roadmapModel";
+import type {
+  CatalogCourse,
+  CatalogLesson,
+  CatalogPdf,
+  CatalogVideo,
+  SproutFridgeCatalog,
+} from "./roadmapModel";
 
 export interface FridgePackItemRaw {
   id: string;
@@ -52,6 +58,11 @@ export interface FridgeCorpusHit {
   source: string;
 }
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const MAX_MEMBER_PATH_LEN = 1024;
+const MAX_TICKET_REFRESHES = 3;
+const MAX_WARM_ATTEMPTS = 2;
+
 const ticketCache = new Map<string, FridgeTicket>();
 const corpusCache = new Map<string, FridgeCorpusRow[]>();
 const catalogCache = new Map<string, { catalog: SproutFridgeCatalog; baseUrl: string }>();
@@ -66,24 +77,75 @@ export function clearFridgeDataCache(): void {
   warmedCatalogs.clear();
 }
 
-export function safeFridgeMemberUrl(baseUrl: string, memberPath: string | undefined): string | undefined {
-  if (!baseUrl || !memberPath) return undefined;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isSafeFridgeBaseUrl(baseUrl: unknown): baseUrl is string {
+  if (typeof baseUrl !== "string") return false;
+  const trimmed = baseUrl.trim();
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeFridgeMemberPath(memberPath: unknown): memberPath is string {
+  if (typeof memberPath !== "string") return false;
   const trimmed = memberPath.trim();
-  if (!trimmed || trimmed.startsWith("/") || trimmed.includes("\\")) return undefined;
-  const parts = trimmed.split("/");
-  if (parts.some((seg) => !seg || seg === "." || seg === "..")) return undefined;
+  if (
+    !trimmed ||
+    trimmed.length > MAX_MEMBER_PATH_LEN ||
+    trimmed.startsWith("/") ||
+    trimmed.includes("\\") ||
+    CONTROL_CHAR_RE.test(trimmed)
+  ) {
+    return false;
+  }
+  return !trimmed.split("/").some((seg) => !seg || seg === "." || seg === "..");
+}
+
+export function safeFridgeMemberUrl(baseUrl: string, memberPath: string | undefined): string | undefined {
+  if (!isSafeFridgeBaseUrl(baseUrl) || !isSafeFridgeMemberPath(memberPath)) return undefined;
+  const parts = memberPath.trim().split("/");
   const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
   return normalizedBase + parts.map((seg) => encodeURIComponent(seg)).join("/");
 }
 
-async function getTicket(libraryId: string, forceRefresh = false): Promise<FridgeTicket> {
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export async function getFridgeTicket(libraryId: string, forceRefresh = false): Promise<FridgeTicket> {
   if (!forceRefresh) {
     const held = ticketCache.get(libraryId);
-    if (held && Date.parse(held.expires_at) - Date.now() > 60_000) {
+    if (held && isSafeFridgeBaseUrl(held.base_url) && Date.parse(held.expires_at) - Date.now() > 60_000) {
       return held;
     }
   }
   const issued = await fridgeApi.ticket(libraryId);
+  if (!isRecord(issued) || !isSafeFridgeBaseUrl(issued.base_url)) {
+    throw new Error("Fridge returned an invalid playback ticket.");
+  }
   ticketCache.set(libraryId, issued);
   return issued;
 }
@@ -98,18 +160,29 @@ export async function fetchFridgeJson<T>(
     signal?: AbortSignal;
   },
 ): Promise<{ data: T; baseUrl: string }> {
-  const maxAttempts = options?.maxAttempts ?? 18;
-  const pollMs = options?.pollMs ?? 2200;
-  let ticket = await getTicket(libraryId);
-  let url = safeFridgeMemberUrl(ticket.base_url, memberPath);
-  if (!url) throw new Error(`Invalid Fridge member path: ${memberPath}`);
+  if (!isSafeFridgeMemberPath(memberPath)) {
+    throw new Error(`Invalid Fridge member path: ${memberPath}`);
+  }
+  const normalizedPath = memberPath.trim();
+  const maxAttempts = Math.max(1, Math.min(options?.maxAttempts ?? 18, 60));
+  const pollMs = Math.max(0, options?.pollMs ?? 2200);
 
+  let forceTicketRefresh = false;
+  let ticketRefreshes = 0;
   let warmed = false;
+  let warmAttempts = 0;
   let lastError: string | null = null;
+
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (options?.signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
+
+    const ticket = await getFridgeTicket(libraryId, forceTicketRefresh);
+    forceTicketRefresh = false;
+    const url = safeFridgeMemberUrl(ticket.base_url, normalizedPath);
+    if (!url) throw new Error(`Invalid Fridge member path: ${normalizedPath}`);
+
     let resp: Response;
     try {
       resp = await fetch(url, {
@@ -121,37 +194,62 @@ export async function fetchFridgeJson<T>(
       if (options?.signal?.aborted) throw err;
       lastError = err instanceof Error ? err.message : "Network error while reading Fridge";
       options?.onThawing?.();
-      if (!warmed) {
-        warmed = true;
-        await fridgeApi.warm(libraryId, [memberPath]).catch(() => undefined);
+      if (!warmed && warmAttempts < MAX_WARM_ATTEMPTS) {
+        warmAttempts += 1;
+        const ok = await fridgeApi.warm(libraryId, [normalizedPath]).then(
+          () => true,
+          () => false,
+        );
+        if (ok) warmed = true;
       }
-      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      if (attempt < maxAttempts - 1) {
+        await sleepWithAbort(pollMs, options?.signal);
+      }
       continue;
     }
 
     if (resp.ok) {
-      const data = (await resp.json()) as T;
-      return { data, baseUrl: ticket.base_url };
-    }
-    if (resp.status === 410 && attempt < maxAttempts - 1) {
-      ticket = await getTicket(libraryId, true);
-      url = safeFridgeMemberUrl(ticket.base_url, memberPath);
-      if (!url) throw new Error(`Invalid Fridge member path: ${memberPath}`);
-      continue;
-    }
-    if (resp.status === 503 || resp.status === 502 || resp.status === 504 || resp.status === 409) {
-      lastError = `Fridge returned ${resp.status} while thawing ${memberPath}`;
-      options?.onThawing?.();
-      if (!warmed) {
-        warmed = true;
-        await fridgeApi.warm(libraryId, [memberPath]).catch(() => undefined);
+      let data: unknown;
+      try {
+        data = await resp.json();
+      } catch {
+        throw new Error(`Malformed JSON in ${normalizedPath} from Fridge`);
       }
-      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      return { data: data as T, baseUrl: ticket.base_url };
+    }
+
+    if (
+      (resp.status === 410 || resp.status === 401 || resp.status === 403) &&
+      ticketRefreshes < MAX_TICKET_REFRESHES &&
+      attempt < maxAttempts - 1
+    ) {
+      ticketRefreshes += 1;
+      forceTicketRefresh = true;
+      lastError = `Fridge ticket expired (${resp.status}) while loading ${normalizedPath}`;
       continue;
     }
-    throw new Error(`Could not load ${memberPath} from Fridge (${resp.status})`);
+
+    if (resp.status === 503 || resp.status === 502 || resp.status === 504 || resp.status === 409) {
+      lastError = `Fridge returned ${resp.status} while thawing ${normalizedPath}`;
+      options?.onThawing?.();
+      if (!warmed && warmAttempts < MAX_WARM_ATTEMPTS) {
+        warmAttempts += 1;
+        const ok = await fridgeApi.warm(libraryId, [normalizedPath]).then(
+          () => true,
+          () => false,
+        );
+        if (ok) warmed = true;
+      }
+      if (attempt < maxAttempts - 1) {
+        await sleepWithAbort(pollMs, options?.signal);
+      }
+      continue;
+    }
+
+    throw new Error(`Could not load ${normalizedPath} from Fridge (${resp.status})`);
   }
-  throw new Error(lastError || `Timed out thawing ${memberPath} from Fridge.`);
+
+  throw new Error(lastError || `Timed out thawing ${normalizedPath} from Fridge.`);
 }
 
 export function warmFridgeCatalog(libraryId: string): void {
@@ -162,10 +260,104 @@ export function warmFridgeCatalog(libraryId: string): void {
   });
 }
 
+function normalizeCatalogVideo(raw: unknown): CatalogVideo | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.id !== "string" || !raw.id.trim()) return null;
+  const fridgePath = typeof raw.fridgePath === "string" ? raw.fridgePath.trim() : "";
+  return {
+    id: raw.id.trim(),
+    mediaId: typeof raw.mediaId === "string" ? raw.mediaId : "",
+    title: typeof raw.title === "string" ? raw.title : "",
+    seconds: typeof raw.seconds === "number" && Number.isFinite(raw.seconds) && raw.seconds >= 0 ? raw.seconds : 0,
+    bytes: typeof raw.bytes === "number" && Number.isFinite(raw.bytes) && raw.bytes >= 0 ? raw.bytes : 0,
+    fridgePath,
+    thumbPath: typeof raw.thumbPath === "string" ? raw.thumbPath.trim() : "",
+  };
+}
+
+function normalizeCatalogPdf(raw: unknown): CatalogPdf | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.id !== "string" || !raw.id.trim()) return null;
+  if (typeof raw.title !== "string" || !raw.title.trim()) return null;
+  const fridgePath = typeof raw.fridgePath === "string" ? raw.fridgePath.trim() : "";
+  return {
+    id: raw.id.trim(),
+    title: raw.title.trim(),
+    kind: typeof raw.kind === "string" ? raw.kind : undefined,
+    pages: typeof raw.pages === "number" && Number.isFinite(raw.pages) && raw.pages > 0 ? Math.floor(raw.pages) : undefined,
+    bytes: typeof raw.bytes === "number" && Number.isFinite(raw.bytes) && raw.bytes >= 0 ? raw.bytes : 0,
+    fridgePath,
+  };
+}
+
+function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.id !== "string" || !raw.id.trim()) return null;
+  if (typeof raw.title !== "string" || !raw.title.trim()) return null;
+  const videos = Array.isArray(raw.videos)
+    ? raw.videos.map(normalizeCatalogVideo).filter((v): v is CatalogVideo => v !== null)
+    : [];
+  const pdfs = Array.isArray(raw.pdfs)
+    ? raw.pdfs.map(normalizeCatalogPdf).filter((p): p is CatalogPdf => p !== null)
+    : [];
+  return {
+    id: raw.id.trim(),
+    title: raw.title.trim(),
+    order: typeof raw.order === "number" && Number.isFinite(raw.order) ? raw.order : index,
+    unit: typeof raw.unit === "number" && Number.isFinite(raw.unit) ? raw.unit : raw.unit === null ? null : undefined,
+    unitTitle: typeof raw.unitTitle === "string" ? raw.unitTitle : undefined,
+    week: typeof raw.week === "number" && Number.isFinite(raw.week) ? raw.week : raw.week === null ? null : undefined,
+    sourceModule: typeof raw.sourceModule === "string" && raw.sourceModule.trim() ? raw.sourceModule.trim() : undefined,
+    available: typeof raw.available === "boolean" ? raw.available : true,
+    videos,
+    pdfs,
+  };
+}
+
+export function parseFridgeCatalog(raw: unknown): SproutFridgeCatalog {
+  if (!isRecord(raw) || !Array.isArray(raw.courses)) {
+    throw new Error("Malformed Sprout catalog.json: expected an object with a courses array.");
+  }
+  const version = typeof raw.version === "number" && Number.isFinite(raw.version) ? raw.version : 1;
+  const courses: CatalogCourse[] = [];
+  for (let i = 0; i < raw.courses.length; i++) {
+    const entry = raw.courses[i];
+    if (!isRecord(entry)) continue;
+    if (
+      typeof entry.id !== "string" ||
+      !entry.id.trim() ||
+      typeof entry.title !== "string" ||
+      !entry.title.trim() ||
+      typeof entry.fridgeLabel !== "string" ||
+      !entry.fridgeLabel.trim() ||
+      !Array.isArray(entry.lessons)
+    ) {
+      continue;
+    }
+    const lessons = entry.lessons
+      .map((lesson, idx) => normalizeCatalogLesson(lesson, idx))
+      .filter((l): l is CatalogLesson => l !== null);
+    courses.push({
+      id: entry.id.trim(),
+      rank: typeof entry.rank === "number" && Number.isFinite(entry.rank) ? entry.rank : i,
+      title: entry.title.trim(),
+      fridgeLabel: entry.fridgeLabel.trim(),
+      pdfLabel: typeof entry.pdfLabel === "string" && entry.pdfLabel.trim() ? entry.pdfLabel.trim() : undefined,
+      lessons,
+    });
+  }
+  if (raw.courses.length > 0 && courses.length === 0) {
+    throw new Error("Malformed Sprout catalog.json: no valid courses found.");
+  }
+  return { version, courses };
+}
+
 export async function loadFridgeCatalog(
   libraryId: string,
   options?: {
     forceRefresh?: boolean;
+    maxAttempts?: number;
+    pollMs?: number;
     onThawing?: () => void;
     signal?: AbortSignal;
   },
@@ -174,13 +366,14 @@ export async function loadFridgeCatalog(
     const cached = catalogCache.get(libraryId);
     if (cached) return cached;
   }
-  const { data, baseUrl } = await fetchFridgeJson<SproutFridgeCatalog>(libraryId, "catalog.json", {
-    maxAttempts: 20,
-    pollMs: 2500,
+  const { data, baseUrl } = await fetchFridgeJson<unknown>(libraryId, "catalog.json", {
+    maxAttempts: options?.maxAttempts ?? 20,
+    pollMs: options?.pollMs ?? 2500,
     onThawing: options?.onThawing,
     signal: options?.signal,
   });
-  const entry = { catalog: data, baseUrl };
+  const catalog = parseFridgeCatalog(data);
+  const entry = { catalog, baseUrl };
   catalogCache.set(libraryId, entry);
   return entry;
 }
@@ -190,55 +383,85 @@ export interface LoadedFridgePacks {
   audioPathsByPack: Map<string, string[]>;
 }
 
+function normalizeUnits(raw: unknown): [string, string][] {
+  if (!Array.isArray(raw)) return [];
+  const out: [string, string][] = [];
+  for (const pair of raw) {
+    if (Array.isArray(pair) && pair.length >= 2 && typeof pair[0] === "string" && typeof pair[1] === "string") {
+      out.push([pair[0], pair[1]]);
+    }
+  }
+  return out;
+}
+
+function normalizeCharacterHooks(raw: unknown): { char: string; note: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { char: string; note: string }[] = [];
+  for (const entry of raw) {
+    if (isRecord(entry) && typeof entry.char === "string" && typeof entry.note === "string") {
+      out.push({ char: entry.char, note: entry.note });
+    }
+  }
+  return out;
+}
+
 export async function loadFridgePacks(
   packsLib: FridgeLibraryItem,
   savedSourceIds: ReadonlySet<string>,
-  options?: { maxAttempts?: number; pollMs?: number; onThawing?: () => void },
+  options?: { maxAttempts?: number; pollMs?: number; onThawing?: () => void; signal?: AbortSignal },
 ): Promise<LoadedFridgePacks> {
-  const { data, baseUrl } = await fetchFridgeJson<FridgePacksPayload>(
+  const { data, baseUrl } = await fetchFridgeJson<unknown>(
     packsLib.library_id,
     "packs.json",
     options,
   );
-  const rawPacks = Array.isArray(data?.packs) ? data.packs : [];
+  if (!isRecord(data) || !Array.isArray(data.packs)) {
+    throw new Error("Malformed Fridge packs.json: expected an object with a packs array.");
+  }
+  const rawPacks = data.packs;
   const packs: PhrasePack[] = [];
   const audioPathsByPack = new Map<string, string[]>();
 
   for (const raw of rawPacks) {
     if (
-      !raw ||
+      !isRecord(raw) ||
       typeof raw.id !== "string" ||
+      !raw.id.trim() ||
       typeof raw.title !== "string" ||
+      !raw.title.trim() ||
       !Array.isArray(raw.items) ||
       (raw.level !== "L1" && raw.level !== "L2" && raw.level !== "L3" && raw.level !== "L4")
     ) {
       continue;
     }
-    const band = typeof raw.band === "number" ? raw.band : Number(raw.level.slice(1)) || 1;
+    const band = typeof raw.band === "number" && Number.isFinite(raw.band) ? raw.band : Number(raw.level.slice(1)) || 1;
     let savedCount = 0;
     const relPaths: string[] = [];
 
     const items = raw.items
-      .filter((it): it is FridgePackItemRaw => Boolean(it && typeof it.id === "string" && typeof it.english === "string"))
+      .filter((it): it is Record<string, unknown> => isRecord(it) && typeof it.id === "string" && Boolean(it.id.trim()) && typeof it.english === "string")
       .map((it) => {
-        const inReview = savedSourceIds.has(it.id);
+        const id = String(it.id).trim();
+        const inReview = savedSourceIds.has(id);
         if (inReview) savedCount += 1;
-        const cantoUrl = safeFridgeMemberUrl(baseUrl, it.audio_canto_path);
-        const mandoUrl = safeFridgeMemberUrl(baseUrl, it.audio_mando_path);
-        if (cantoUrl && it.audio_canto_path) relPaths.push(it.audio_canto_path.trim());
-        if (mandoUrl && it.audio_mando_path) relPaths.push(it.audio_mando_path.trim());
+        const rawCantoPath = typeof it.audio_canto_path === "string" ? it.audio_canto_path : undefined;
+        const rawMandoPath = typeof it.audio_mando_path === "string" ? it.audio_mando_path : undefined;
+        const cantoUrl = safeFridgeMemberUrl(baseUrl, rawCantoPath);
+        const mandoUrl = safeFridgeMemberUrl(baseUrl, rawMandoPath);
+        if (cantoUrl && rawCantoPath) relPaths.push(rawCantoPath.trim());
+        if (mandoUrl && rawMandoPath) relPaths.push(rawMandoPath.trim());
         return {
-          id: it.id,
-          band: it.band ?? band,
-          canto_trad: it.canto_trad ?? "",
-          canto_jyutping: it.canto_jyutping ?? "",
-          canto_units: Array.isArray(it.canto_units) ? it.canto_units : [],
-          mando_trad: it.mando_trad ?? "",
-          mando_pinyin: it.mando_pinyin ?? "",
-          mando_units: Array.isArray(it.mando_units) ? it.mando_units : [],
-          english: it.english,
-          note: it.note,
-          bridge_notes: it.bridge_notes,
+          id,
+          band: typeof it.band === "number" && Number.isFinite(it.band) ? it.band : band,
+          canto_trad: typeof it.canto_trad === "string" ? it.canto_trad : "",
+          canto_jyutping: typeof it.canto_jyutping === "string" ? it.canto_jyutping : "",
+          canto_units: normalizeUnits(it.canto_units),
+          mando_trad: typeof it.mando_trad === "string" ? it.mando_trad : "",
+          mando_pinyin: typeof it.mando_pinyin === "string" ? it.mando_pinyin : "",
+          mando_units: normalizeUnits(it.mando_units),
+          english: String(it.english),
+          note: typeof it.note === "string" ? it.note : undefined,
+          bridge_notes: Array.isArray(it.bridge_notes) ? (it.bridge_notes as PhrasePack["items"][number]["bridge_notes"]) : undefined,
           audio_canto_url: cantoUrl,
           audio_mando_url: mandoUrl,
           in_review: inReview,
@@ -247,19 +470,20 @@ export async function loadFridgePacks(
       });
 
     if (items.length > 0) {
+      const packId = raw.id.trim();
       packs.push({
-        id: raw.id,
+        id: packId,
         level: raw.level,
         band,
-        title: raw.title,
-        focus: raw.focus ?? "",
-        character_hooks: Array.isArray(raw.character_hooks) ? raw.character_hooks : [],
-        license: raw.license ?? "Private Fridge library",
+        title: raw.title.trim(),
+        focus: typeof raw.focus === "string" ? raw.focus : "",
+        character_hooks: normalizeCharacterHooks(raw.character_hooks),
+        license: typeof raw.license === "string" && raw.license.trim() ? raw.license.trim() : "Private Fridge library",
         items,
         saved_count: savedCount,
         mastered_count: 0,
       });
-      audioPathsByPack.set(raw.id, Array.from(new Set(relPaths)));
+      audioPathsByPack.set(packId, Array.from(new Set(relPaths)));
     }
   }
 
@@ -290,12 +514,26 @@ export async function loadFridgeCorpusLane(
   const cached = corpusCache.get(cacheKey);
   if (cached) return cached;
 
-  const { data } = await fetchFridgeJson<FridgeCorpusRow[]>(
+  const { data } = await fetchFridgeJson<unknown>(
     corpusLib.library_id,
     `${lane}.json`,
     options,
   );
-  const rows = Array.isArray(data) ? data : [];
+  if (!Array.isArray(data)) {
+    throw new Error(`Malformed Fridge ${lane}.json: expected an array.`);
+  }
+  const rows: FridgeCorpusRow[] = [];
+  for (const entry of data) {
+    if (!isRecord(entry) || typeof entry.t !== "string") continue;
+    rows.push({
+      id: typeof entry.id === "string" ? entry.id : "",
+      b: typeof entry.b === "number" && Number.isFinite(entry.b) ? entry.b : 2,
+      t: entry.t,
+      r: typeof entry.r === "string" ? entry.r : "",
+      e: typeof entry.e === "string" ? entry.e : "",
+      s: typeof entry.s === "string" ? entry.s : "fridge",
+    });
+  }
   corpusCache.set(cacheKey, rows);
   return rows;
 }
@@ -307,7 +545,7 @@ export function searchFridgeCorpus(
   limit = 20,
 ): FridgeCorpusHit[] {
   const needle = query.trim().toLowerCase();
-  if (!needle) return [];
+  if (!needle || limit <= 0) return [];
 
   const exact: FridgeCorpusHit[] = [];
   const rest: FridgeCorpusHit[] = [];
