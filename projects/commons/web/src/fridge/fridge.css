@@ -13,3 +13,8 @@
 .cc-fridge-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); margin-top: 12px; }
 .cc-fridge-bar-used { background: currentColor; }
 .cc-fridge-bar-reserved { background: color-mix(in srgb, currentColor 40%, transparent); }
+.cc-fridge-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.cc-fridge-shares { margin-top: 16px; padding-top: 16px; border-top: var(--hairline); }
+.cc-fridge-share-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin: 12px 0; }
+.cc-fridge-share-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.cc-fridge-share-form input, .cc-fridge-share-form select { padding: 6px 8px; font: inherit; }
