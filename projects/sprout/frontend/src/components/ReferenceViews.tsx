@@ -16,6 +16,7 @@ interface RoadmapViewProps {
   completedLessons?: string[];
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   onJumpSpeak: () => void;
+  onJumpReview?: () => void;
 }
 
 const ROADMAP_STOPS = [
@@ -67,6 +68,7 @@ export function RoadmapView({
   completedLessons,
   onToggleLessonDone,
   onJumpSpeak,
+  onJumpReview,
 }: RoadmapViewProps) {
   const [selectedStep, setSelectedStep] = useState(ROADMAP_STOPS[0].step);
   const activeStop = ROADMAP_STOPS.find((s) => s.step === selectedStep) ?? ROADMAP_STOPS[0];
@@ -81,6 +83,7 @@ export function RoadmapView({
           completedLessons={completedLessons}
           onToggleLessonDone={onToggleLessonDone}
           onJumpSpeak={onJumpSpeak}
+          onJumpReview={onJumpReview}
           initialMode="roadmap"
         />
       ) : (
@@ -147,6 +150,7 @@ interface CoursesViewProps {
   completedLessons?: string[];
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   onJumpSpeak: () => void;
+  onJumpReview?: () => void;
 }
 
 const COURSE_SLOTS = [
@@ -179,6 +183,7 @@ export function CoursesView({
   completedLessons,
   onToggleLessonDone,
   onJumpSpeak,
+  onJumpReview,
 }: CoursesViewProps) {
   const [selectedId, setSelectedId] = useState(COURSE_SLOTS[0].id);
   const selected = COURSE_SLOTS.find((c) => c.id === selectedId) ?? COURSE_SLOTS[0];
@@ -198,6 +203,7 @@ export function CoursesView({
             completedLessons={completedLessons}
             onToggleLessonDone={onToggleLessonDone}
             onJumpSpeak={onJumpSpeak}
+            onJumpReview={onJumpReview}
             initialMode="courses"
           />
         )}

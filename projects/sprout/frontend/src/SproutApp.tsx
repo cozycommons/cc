@@ -536,6 +536,7 @@ export default function SproutApp() {
                     completedLessons={state.completed_lessons}
                     onToggleLessonDone={handleToggleLessonDone}
                     onJumpSpeak={() => handleTabChange("speak")}
+                    onJumpReview={() => handleTabChange("review")}
                   />
                 </TabsPanel>
 
@@ -546,6 +547,7 @@ export default function SproutApp() {
                     completedLessons={state.completed_lessons}
                     onToggleLessonDone={handleToggleLessonDone}
                     onJumpSpeak={() => handleTabChange("speak")}
+                    onJumpReview={() => handleTabChange("review")}
                   />
                 </TabsPanel>
 
