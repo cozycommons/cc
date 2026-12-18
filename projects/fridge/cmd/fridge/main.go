@@ -63,6 +63,8 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]
   fridge unpublish REF
   fridge thaw REF DEST [--member PATH]
+  fridge verify [REF] [--full] [--limit N]
+                            verify remote objects (or full cryptographic contents with --full)
   fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
   fridge query SQL [--table TABLE]... [--limit N]
 
@@ -648,6 +650,29 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			}
 			return f.Thaw(ctx, a.pos[0], a.pos[1])
 		})
+	case "verify":
+		rest, full, err := stripBoolFlag(args[1:], "--full")
+		if err != nil {
+			return nil, errUsage
+		}
+		a, err := parseArgs(rest, "limit")
+		if err != nil || len(a.pos) > 1 {
+			return nil, errUsage
+		}
+		opts := freezer.VerifyOptions{Full: full, Code: code}
+		if len(a.pos) == 1 {
+			opts.Ref = a.pos[0]
+		}
+		if rawLimit := a.one("limit", ""); rawLimit != "" {
+			limit, err := strconv.Atoi(rawLimit)
+			if err != nil || limit <= 0 {
+				return nil, errUsage
+			}
+			opts.Limit = limit
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			return f.Verify(ctx, opts)
+		})
 	case "table":
 		if len(args) < 2 || args[1] != "put" {
 			return nil, errUsage
@@ -672,6 +697,28 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	}
 	return nil, errUsage
+}
+
+func stripBoolFlag(args []string, name string) ([]string, bool, error) {
+	out := make([]string, 0, len(args))
+	val := false
+	prefix := name + "="
+	for _, a := range args {
+		if a == name {
+			val = true
+			continue
+		}
+		if raw, ok := strings.CutPrefix(a, prefix); ok {
+			b, err := strconv.ParseBool(raw)
+			if err != nil {
+				return nil, false, errUsage
+			}
+			val = b
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, val, nil
 }
 
 func defaultFreezeName(src string) string {
@@ -714,6 +761,9 @@ func execute(args []string, stdout io.Writer) int {
 	emit(stdout, result)
 	if r, ok := result.(node.Report); ok && !r.OK {
 		return 9
+	}
+	if r, ok := result.(*freezer.VerifyReport); ok && r.Failed > 0 {
+		return 3
 	}
 	return 0
 }
