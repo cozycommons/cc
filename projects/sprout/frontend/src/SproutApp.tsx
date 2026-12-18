@@ -1,13 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ArrowLeft } from "lucide-react";
-import {
-  extractReleaseCourses,
-  hydrateReleasePacks,
-  type PluginCourseSummary,
-} from "../../src/release";
+import { hydrateReleasePacks } from "../../src/release";
 import {
   fridgeApi,
   setAccountScope,
@@ -24,6 +20,7 @@ import { CoursesView, LibraryView, RoadmapView } from "./components/ReferenceVie
 import { ReviewView } from "./components/ReviewView";
 import { SpeakView } from "./components/SpeakView";
 import { ToneMirrorView } from "./components/ToneMirrorView";
+import { loadFridgePacks, warmFridgePackAudio } from "./fridgeData";
 
 type TabKey = "speak" | "review" | "tone" | "corpus" | "roadmap" | "courses" | "library";
 
@@ -32,9 +29,8 @@ export default function SproutApp() {
   const [packs, setPacks] = useState<PhrasePack[]>([]);
   const [openPackIds, setOpenPackIds] = useState<ReadonlySet<string>>(new Set());
   const [activeReleaseId, setActiveReleaseId] = useState<string | null>(null);
-  const [pluginCourses, setPluginCourses] = useState<PluginCourseSummary[]>([]);
-  const [fridgeCourses, setFridgeCourses] = useState<FridgeLibraryItem[]>([]);
-  const [pluginStatus, setPluginStatus] = useState<"unconfigured" | "connected" | "offline">("unconfigured");
+  const [packSource, setPackSource] = useState<"open" | "release" | "fridge">("open");
+  const [fridgeItems, setFridgeItems] = useState<FridgeLibraryItem[]>([]);
   const [openBank, setOpenBank] = useState<OpenBank | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("speak");
@@ -47,6 +43,17 @@ export default function SproutApp() {
     reading: string;
     units: [string, string][];
   } | null>(null);
+  const fridgePacksLibRef = useRef<string | null>(null);
+  const fridgeAudioPathsRef = useRef<Map<string, string[]>>(new Map());
+
+  const fridgeCourseItems = useMemo(
+    () => fridgeItems.filter((it) => it.label !== "sprout-packs" && it.label !== "sprout-corpus"),
+    [fridgeItems],
+  );
+  const fridgeCorpusLib = useMemo(
+    () => fridgeItems.find((it) => it.label === "sprout-corpus") ?? null,
+    [fridgeItems],
+  );
 
   const loadAll = useCallback(async () => {
     const [st, pk, bank, rel, fridgeList] = await Promise.all([
@@ -58,34 +65,46 @@ export default function SproutApp() {
     ]);
     setState(st);
     setOpenBank(bank);
-    setFridgeCourses(fridgeList);
+    setFridgeItems(fridgeList);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
     const savedIds = new Set(st.ear_cards.map((c) => c.source_id).filter(Boolean));
-    const pluginUrl = st.prefs.local_plugin_url.trim();
-    const pluginRel = pluginUrl ? await sproutApi.pluginRelease(pluginUrl).catch(() => null) : null;
 
-    if (pluginRel) {
-      const pluginPacks = hydrateReleasePacks(pluginRel.manifest, savedIds, pluginUrl);
-      setPluginStatus("connected");
-      setPluginCourses(extractReleaseCourses(pluginRel.manifest, pluginUrl));
-      if (pluginPacks.length > 0) {
-        setPacks(pluginPacks);
-        setActiveReleaseId(pluginRel.release);
-        return;
+    const fridgePacksLib = fridgeList.find((it) => it.label === "sprout-packs") ?? null;
+    if (fridgePacksLib) {
+      try {
+        const loaded = await loadFridgePacks(fridgePacksLib, savedIds);
+        if (loaded.packs.length > 0) {
+          fridgePacksLibRef.current = fridgePacksLib.library_id;
+          fridgeAudioPathsRef.current = loaded.audioPathsByPack;
+          setPacks(loaded.packs);
+          setPackSource("fridge");
+          setActiveReleaseId(null);
+          warmFridgePackAudio(fridgePacksLib.library_id, loaded.packs[0].id, loaded.audioPathsByPack);
+          return;
+        }
+      } catch {
+        // Fall through cleanly to release or open CC-BY packs if Fridge packs are unavailable.
       }
-    } else {
-      setPluginStatus(pluginUrl ? "offline" : "unconfigured");
-      setPluginCourses([]);
     }
 
-    const published = rel ? hydrateReleasePacks(rel.manifest, savedIds, pluginUrl) : [];
+    fridgePacksLibRef.current = null;
+    fridgeAudioPathsRef.current = new Map();
+    const published = rel ? hydrateReleasePacks(rel.manifest, savedIds) : [];
     if (published.length > 0) {
       setPacks(published);
+      setPackSource("release");
       setActiveReleaseId(rel?.release ?? null);
     } else {
       setPacks(pk.packs);
+      setPackSource("open");
       setActiveReleaseId(null);
     }
+  }, []);
+
+  const handleWarmPack = useCallback((pack: PhrasePack) => {
+    const libId = fridgePacksLibRef.current;
+    if (!libId) return;
+    warmFridgePackAudio(libId, pack.id, fridgeAudioPathsRef.current);
   }, []);
 
   useEffect(() => {
@@ -236,12 +255,6 @@ export default function SproutApp() {
     flash("Saved 4-axis level calibration.");
   }
 
-  async function handleSavePluginUrl(url: string) {
-    const prefs = await sproutApi.updatePrefs({ local_plugin_url: url });
-    setState((prev) => (prev ? { ...prev, prefs } : prev));
-    await loadAll();
-  }
-
   async function handleToggleLessonDone(lessonId: string, courseId: string, completed: boolean) {
     const res = await sproutApi.setCourseProgress(lessonId, courseId, completed);
     setState((prev) =>
@@ -265,20 +278,18 @@ export default function SproutApp() {
           </a>
           {state && (
             <div className="sp-row">
-              {pluginStatus === "connected" ? (
+              {packSource === "fridge" ? (
                 <span className="sp-pill sp-pill--ok">
-                  Local plugin · {packs.length} packs
+                  Fridge · {packs.length} packs
                 </span>
-              ) : pluginStatus === "offline" ? (
-                <span className="sp-pill">Plugin offline · open packs</span>
               ) : activeReleaseId ? (
                 <span className="sp-pill sp-pill--ok">
                   Release {activeReleaseId.slice(0, 8)}
                 </span>
               ) : null}
-              {fridgeCourses.length > 0 && (
+              {fridgeCourseItems.length > 0 && (
                 <span className="sp-pill sp-pill--ok">
-                  Fridge · {fridgeCourses.length} {fridgeCourses.length === 1 ? "course" : "courses"}
+                  Fridge · {fridgeCourseItems.length} {fridgeCourseItems.length === 1 ? "course" : "courses"}
                 </span>
               )}
               <span className="sp-pill">
@@ -386,19 +397,13 @@ export default function SproutApp() {
                 <TabsTab className="sp-tab" value="roadmap">
                   Roadmap{" "}
                   <span className="sp-tab-badge">
-                    {fridgeCourses.some((c) => c.label === "sprout-catalog")
-                      ? "Live"
-                      : pluginCourses.length > 0
-                        ? pluginCourses.length
-                        : "Soon"}
+                    {fridgeCourseItems.some((c) => c.label === "sprout-catalog") ? "Live" : "Soon"}
                   </span>
                 </TabsTab>
                 <TabsTab className="sp-tab" value="courses">
                   Courses{" "}
                   <span className="sp-tab-badge">
-                    {fridgeCourses.length + pluginCourses.length > 0
-                      ? fridgeCourses.length + pluginCourses.length
-                      : "Soon"}
+                    {fridgeCourseItems.length > 0 ? fridgeCourseItems.length : "Soon"}
                   </span>
                 </TabsTab>
                 <TabsTab className="sp-tab" value="library">
@@ -412,12 +417,20 @@ export default function SproutApp() {
                     lane={lane}
                     bridgeVisible={bridgeVisible}
                     packs={packs}
+                    packSourceLabel={
+                      packSource === "fridge"
+                        ? "FRIDGE PHRASE PACKS"
+                        : packSource === "release"
+                          ? "PUBLISHED PHRASE PACKS"
+                          : "OPEN CC-BY PHRASE PACKS"
+                    }
                     minimalPairs={openBank?.minimal_pairs[lane] ?? []}
                     onImportPack={handleImportPack}
                     onSelectTonePhrase={(hanzi, reading, units) => {
                       setTonePhrase({ hanzi, reading, units });
                       handleTabChange("tone");
                     }}
+                    onWarmPack={handleWarmPack}
                   />
                 </TabsPanel>
 
@@ -442,35 +455,27 @@ export default function SproutApp() {
                     lane={lane}
                     tutorSessions={state.tutor_sessions}
                     learnShelf={openBank?.learn_shelf ?? []}
-                    localPluginUrl={state.prefs.local_plugin_url}
-                    pluginConnected={pluginStatus === "connected"}
+                    fridgeCorpusLib={fridgeCorpusLib}
                     onRefreshState={loadAll}
                   />
                 </TabsPanel>
 
                 <TabsPanel value="roadmap">
                   <RoadmapView
-                    fridgeCourses={fridgeCourses}
+                    fridgeCourses={fridgeCourseItems}
                     userId={userId}
                     completedLessons={state.completed_lessons}
                     onToggleLessonDone={handleToggleLessonDone}
-                    localPluginUrl={state.prefs.local_plugin_url}
-                    pluginStatus={pluginStatus}
-                    pluginCourses={pluginCourses}
-                    onSavePluginUrl={handleSavePluginUrl}
                     onJumpSpeak={() => handleTabChange("speak")}
                   />
                 </TabsPanel>
 
                 <TabsPanel value="courses">
                   <CoursesView
-                    fridgeCourses={fridgeCourses}
+                    fridgeCourses={fridgeCourseItems}
                     userId={userId}
                     completedLessons={state.completed_lessons}
                     onToggleLessonDone={handleToggleLessonDone}
-                    pluginCourses={pluginCourses}
-                    pluginStatus={pluginStatus}
-                    onOpenRoadmap={() => handleTabChange("roadmap")}
                     onJumpSpeak={() => handleTabChange("speak")}
                   />
                 </TabsPanel>
