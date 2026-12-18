@@ -128,6 +128,12 @@ class ShareReplayRequest(BaseModel):
     rotate: bool = False
 
 
+class MatchVisibilityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    public: bool
+
+
 class PlaybookUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game_id: GameId = DEFAULT_GAME
@@ -472,6 +478,26 @@ def delete_match_share(
         raise HTTPException(404, str(err)) from None
 
 
+@router.post("/matches/{match_id}/visibility")
+def set_match_visibility(
+    match_id: str,
+    payload: MatchVisibilityRequest,
+    request: Request,
+    user=Depends(current_user),
+):
+    try:
+        return _store(request).set_match_visibility(
+            str(user.id),
+            payload.game_id,
+            match_id,
+            public=payload.public,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+
+
 @router.get("/shared/{share_token}")
 def get_shared_match(share_token: str, request: Request):
     resolved = _store(request).resolve_shared_match(share_token)
@@ -603,6 +629,7 @@ def get_shared_match_notes(
     notes = store.list_match_notes(
         str(match.get("game_id") or DEFAULT_GAME),
         str(match.get("public_id") or match["match_id"]),
+        allow_private=True,
     )
     return {"notes": notes or []}
 

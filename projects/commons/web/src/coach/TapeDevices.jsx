@@ -52,10 +52,10 @@ export function TapeConnect({ token, signInHref }) {
       ) : pc?.state === 'pending' ? (
         <>
           <p className="break-words"><strong>{pc.name}</strong> · {platforms[pc.platform]}</p>
-          <p>This PC can upload replays to your public Tape library. Approve only if this code matches Tape Client.</p>
+          <p>This PC can upload replays to your Tape library. New uploads start private until you share them. Approve only if this code matches Tape Client.</p>
           <code className="rounded-md bg-muted p-3 text-center text-xl tracking-widest" data-agent-secret="">{pc.user_code}</code>
           <div className="flex flex-wrap gap-3">
-            <Button size="lg" disabled={busy} data-agent-confirm="Allow public replay uploads" onClick={() => decide('approve')}>Approve</Button>
+            <Button size="lg" disabled={busy} data-agent-confirm="Allow replay uploads" onClick={() => decide('approve')}>Approve</Button>
             <Button size="lg" variant="outline" disabled={busy} data-agent-confirm="Deny this connection" onClick={() => decide('deny')}>Deny</Button>
           </div>
         </>

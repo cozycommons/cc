@@ -374,6 +374,7 @@ def test_cs2_cloud_upload_analyze_public_and_shared_roundtrip(tmp_path):
     fin = client.post(f"/coach/uploads/{upload_id}/finalize", json={})
     assert fin.status_code == 200, fin.text
     assert fin.json()["map_id"] == "de_mirage"
+    assert fin.json()["is_public"] is False
 
     analyzed = client.post("/coach/matches/de_mirage-r12/analyze?game_id=cs2")
     assert analyzed.status_code == 200, analyzed.text
@@ -384,6 +385,11 @@ def test_cs2_cloud_upload_analyze_public_and_shared_roundtrip(tmp_path):
     assert body["summary"]["deaths"] == 1
     assert body["summary"]["headshot_pct"] == 100.0
     assert body["summary"]["flashes_thrown"] == 1
+
+    # Private by default until the owner publishes it
+    assert client.get("/coach/public/bootstrap?game_id=cs2").json()["matches"] == []
+    vis = client.post("/coach/matches/de_mirage-r12/visibility", json={"game_id": "cs2", "public": True})
+    assert vis.status_code == 200 and vis.json()["is_public"] is True
 
     # Public Open Book bootstrap & replay download work without owner credentials
     pub_boot = client.get("/coach/public/bootstrap?game_id=cs2")
