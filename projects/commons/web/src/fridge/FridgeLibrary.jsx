@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import SiteHeader from '../components/SiteHeader.jsx';
 import { commonsRequest, signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
 import FridgeCache from './FridgeCache.jsx';
+import FridgeMetrics from './FridgeMetrics.jsx';
 import { NO_CONTENT_ORIGIN, formatBytes, mediaKind, memberUrl, openEntry, problem } from './fridgeContent.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import '../account/account.css';
@@ -233,7 +234,7 @@ export default function FridgeLibrary() {
           <button type="button" className="cc-button cc-button--primary" onClick={signIn}>Continue with Google</button>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
-          : <><Library onLabels={setLabels} /><FridgeCache labels={labels} /></>}
+          : <><Library onLabels={setLabels} /><FridgeCache labels={labels} /><FridgeMetrics /></>}
     </main>
   </div>;
 }

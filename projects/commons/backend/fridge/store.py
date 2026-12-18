@@ -1,7 +1,10 @@
 from datetime import datetime, timedelta, timezone
+import logging
 
 from postgrest.exceptions import APIError
 from supabase import Client
+
+logger = logging.getLogger(__name__)
 
 NODE_COLUMNS = ('id,owner_user_id,name,platform,age_public_key,fingerprint,has_drive,approved_at,last_seen_at,'
                 'approved_by_node_id,approval_witness')
@@ -271,3 +274,67 @@ class Store:
     def chill(self, item_id: str, task_id: str) -> bool:
         return bool(self.table('cache_items').update({'bytes_ready': 0, 'state': 'cold'})
                     .eq('item_id', item_id).eq('task_id', task_id).execute().data)
+
+    def task_created_at(self, task_id: str) -> str | None:
+        rows = self.table('tasks').select('created_at').eq('id', task_id).limit(1).execute().data
+        return rows[0]['created_at'] if rows else None
+
+    def record_usage(
+        self,
+        owner_user_id: str,
+        app: str | None,
+        endpoint: str,
+        library_label: str,
+        *,
+        hot_hits: int = 0,
+        cold_thaws: int = 0,
+        evictions: int = 0,
+        bytes_thawed: int = 0,
+        bytes_served: int = 0,
+        thaw_ms: int = 0,
+        thaw_samples: int = 0,
+    ) -> None:
+        if not any((hot_hits, cold_thaws, evictions, bytes_thawed, bytes_served, thaw_ms, thaw_samples)):
+            return
+        try:
+            self.client.rpc('fridge_record_usage', {
+                'p_owner_user_id': owner_user_id,
+                'p_app': app or 'direct',
+                'p_endpoint': endpoint,
+                'p_library_label': library_label,
+                'p_hot_hits': max(0, int(hot_hits)),
+                'p_cold_thaws': max(0, int(cold_thaws)),
+                'p_evictions': max(0, int(evictions)),
+                'p_bytes_thawed': max(0, int(bytes_thawed)),
+                'p_bytes_served': max(0, int(bytes_served)),
+                'p_thaw_ms': max(0, int(thaw_ms)),
+                'p_thaw_samples': max(0, int(thaw_samples)),
+            }).execute()
+        except Exception:
+            logger.warning('fridge usage metric write failed for endpoint=%s', endpoint, exc_info=True)
+
+    def usage_daily(self, owner_user_id: str, days: int) -> list[dict]:
+        since_day = (now() - timedelta(days=max(0, days - 1))).date().isoformat()
+        return (
+            self.table('usage_daily')
+            .select('day,app,endpoint,library_label,hot_hits,cold_thaws,evictions,bytes_thawed,bytes_served,thaw_ms_total,thaw_samples')
+            .eq('owner_user_id', owner_user_id)
+            .gte('day', since_day)
+            .order('day', desc=True)
+            .execute()
+            .data
+        )
+
+    def objects_summary(self, owner_user_id: str) -> dict:
+        rows = (
+            self.table('objects')
+            .select('size,packed')
+            .eq('owner_user_id', owner_user_id)
+            .execute()
+            .data
+        )
+        return {
+            'object_count': len(rows),
+            'unpacked_bytes': sum(int(row.get('size') or 0) for row in rows),
+            'packed_bytes': sum(int(row.get('packed') or 0) for row in rows),
+        }

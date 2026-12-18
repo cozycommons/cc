@@ -31,6 +31,58 @@ const cache = { used_bytes: 1024 ** 3, reserved_bytes: 512 * 1024 ** 2, cap_byte
   { item_id: 'b'.repeat(32), library_id: 'L9', path: HOSTILE, size: 512 * 1024 ** 2, state: 'filling', pinned: false, last_access_at: null, expires_at: '2026-12-20T00:00:00Z' },
 ] };
 
+const metrics = {
+  window_days: 30,
+  totals: {
+    hot_hits: 9,
+    cold_thaws: 1,
+    evictions: 0,
+    hit_ratio: 0.9,
+    bytes_thawed: 1024 ** 3,
+    bytes_served: 5 * 1024 ** 3,
+    drive_bytes_avoided: 4 * 1024 ** 3,
+    avg_thaw_ms: 2400,
+  },
+  storage: {
+    object_count: 10,
+    library_count: 2,
+    frozen_unpacked_bytes: 60 * 1024 ** 3,
+    frozen_packed_bytes: 58 * 1024 ** 3,
+    published_bytes: 3 * 1024 ** 3,
+    hot_used_bytes: 1024 ** 3,
+    hot_reserved_bytes: 0,
+    hot_pinned_bytes: 0,
+    hot_cap_bytes: 10 * 1024 ** 3,
+    cold_offloaded_bytes: 59 * 1024 ** 3,
+  },
+  savings: {
+    monthly_storage_saved_usd: { vps_block: 5.9, s3_standard: 1.36, supabase_storage: 1.24, r2: 0.89 },
+    window_egress_saved_usd: { s3_standard: 0.45 },
+    monthly_total_saved_usd: { vs_vps_block_plus_s3_egress: 6.35, vs_s3_storage_plus_egress: 1.81, vs_supabase_storage_plus_egress: 1.69, vs_r2_storage: 0.89 },
+  },
+  by_app: [],
+  by_endpoint: [
+    {
+      app: 'sprout',
+      endpoint: 'fridge_content',
+      library_label: 'sprout-canto-mando-foundations',
+      hot_hits: 9,
+      cold_thaws: 1,
+      evictions: 0,
+      hit_ratio: 0.9,
+      bytes_thawed: 1024 ** 3,
+      bytes_served: 5 * 1024 ** 3,
+      avg_thaw_ms: 2400,
+    },
+  ],
+  daily: [],
+};
+
+const emptyMetrics = {
+  ...metrics,
+  by_endpoint: [],
+};
+
 function coded(code) {
   return Object.assign(new Error('nope'), { code });
 }
@@ -42,6 +94,8 @@ function serve(overrides = {}) {
   routes = {
     '/fridge/library': () => ({ items: [course, site] }),
     '/fridge/cache': () => cache,
+    '/fridge/metrics?days=30': () => emptyMetrics,
+    '/fridge/metrics?days=7': () => ({ ...metrics, window_days: 7 }),
     '/fridge/library/L1/members': () => ({ members, next: null }),
     '/fridge/library/L1/ticket': () => ({ base_url: base, expires_at: '2099-01-01T00:00:00Z' }),
     '/fridge/library/L2/ticket': () => ({ base_url: base, expires_at: '2099-01-01T00:00:00Z' }),
@@ -218,4 +272,15 @@ it('explains cache_full on a pin and an empty library', async () => {
   expect(await screen.findByText(/Nothing published yet/)).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: `Pin ${HOSTILE}` }));
   expect(await screen.findByText(/The hot cache is full of pinned or thawing files/)).toBeInTheDocument();
+});
+
+it('renders cold-tier endpoint metrics and estimated savings and switches window', async () => {
+  serve({ '/fridge/metrics?days=30': () => metrics });
+  open();
+  const panel = (await screen.findByRole('heading', { name: /Cold-tier usage/ })).closest('section');
+  expect(await within(panel).findByText(/\$5\.90\/mo/)).toBeInTheDocument();
+  expect(panel).toHaveTextContent('9 hot hits · 1 cold thaws · 90% hit rate');
+  expect(within(panel).getByText('sprout-canto-mando-foundations')).toBeInTheDocument();
+  fireEvent.click(within(panel).getByRole('button', { name: '7d' }));
+  await waitFor(() => expect(mocked.request).toHaveBeenCalledWith('/fridge/metrics?days=7'));
 });

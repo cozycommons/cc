@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from commons_account.routes import current_user
 
-from . import cache
+from . import cache, metrics
 from .cache import CacheConfig
 from .store import Store, StoreRefusal
 
@@ -511,11 +511,66 @@ def reconcile_cache(app) -> None:
     cache.remove(config, fridge.sweep())
 
 
-def open_members(fridge: Store, config: CacheConfig, owner_user_id: str, library_id: str, paths: list[str]) -> list[dict]:
+def record_usage(
+    fridge: Store,
+    owner_user_id: str,
+    app: str | None,
+    endpoint: str,
+    library_label: str | None,
+    **counters: int,
+) -> None:
+    if not library_label:
+        return
+    recorder = getattr(fridge, 'record_usage', None)
+    if callable(recorder):
+        recorder(owner_user_id, app or 'direct', endpoint, library_label, **counters)
+
+
+def open_members(
+    fridge: Store,
+    config: CacheConfig,
+    owner_user_id: str,
+    library_id: str,
+    paths: list[str],
+    *,
+    endpoint: str | None = None,
+    app: str | None = None,
+    library_label: str | None = None,
+) -> list[dict]:
+    before_states: dict[str, str] = {}
+    if endpoint and library_label and paths:
+        try:
+            before_states = {
+                row['path']: row['state']
+                for row in fridge.items_between(library_id, min(paths), max(paths))
+            }
+        except Exception:
+            before_states = {}
     answer = fridge.open_items(owner_user_id, library_id, paths, [cache.item_id(library_id, path) for path in paths],
                                config.max_bytes, config.max_item_bytes)
-    cache.remove(config, answer['evicted'])
-    return answer['items']
+    evicted = answer['evicted']
+    cache.remove(config, evicted)
+    items = answer['items']
+    if endpoint and library_label:
+        hot_hits = 0
+        cold_thaws = 0
+        for item in items:
+            prev = before_states.get(item['path'])
+            if prev == 'hot' or (prev is None and item['state'] == 'hot'):
+                hot_hits += 1
+            elif (prev is None or prev == 'cold') and item['state'] == 'queued':
+                cold_thaws += 1
+        record_usage(
+            fridge,
+            owner_user_id,
+            app,
+            endpoint,
+            library_label,
+            hot_hits=hot_hits,
+            cold_thaws=cold_thaws,
+            evictions=len(evicted),
+        )
+    return items
 
 
 def app_caller_scope(request: Request) -> tuple[str | None, str | None]:
@@ -641,9 +696,38 @@ async def warm(library_id: UUID, request: Request, user=Depends(current_user), f
     form = await body(request, Warm)
     config = cache_config(request)
     app_slug, _ = app_caller_scope(request)
-    owned_library(fridge, str(user.id), library_id, app_slug)
-    opened = open_members(fridge, config, str(user.id), str(library_id), list(dict.fromkeys(form.paths)))
+    entry = owned_library(fridge, str(user.id), library_id, app_slug)
+    opened = open_members(
+        fridge,
+        config,
+        str(user.id),
+        str(library_id),
+        list(dict.fromkeys(form.paths)),
+        endpoint='fridge_warm',
+        app=entry.get('app') or app_slug or 'direct',
+        library_label=entry['label'],
+    )
     return {'items': [{'path': item['path'], 'state': item['state']} for item in opened]}
+
+
+@router.get('/metrics')
+def usage_metrics(
+    request: Request,
+    days: Annotated[int, Query(ge=1, le=365)] = 30,
+    user=Depends(current_user),
+    fridge: Store = Depends(store),
+):
+    config = cache_config(request)
+    uid = str(user.id)
+    maybe_sweep(fridge, config)
+    return metrics.compute_metrics(
+        fridge.usage_daily(uid, days),
+        libraries=fridge.library(uid),
+        objects_summary=fridge.objects_summary(uid),
+        cache_usage=fridge.cache_usage(uid) or {},
+        cap_bytes=config.max_bytes,
+        days=days,
+    )
 
 
 @router.get('/cache')
@@ -747,6 +831,30 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
         fridge.chill(item_id, item['task_id'])
         raise FridgeError(409, 'replica_mismatch')
     fridge.advance(item_id, item['task_id'], ready, ready, 'hot')
+    entry = fridge.library_entry(node['owner_user_id'], item['library_id'])
+    if entry:
+        thaw_ms = 0
+        thaw_samples = 0
+        task_started = getattr(fridge, 'task_created_at', None)
+        created_at = task_started(item['task_id']) if callable(task_started) and item.get('task_id') else None
+        if created_at:
+            try:
+                elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(created_at.replace('Z', '+00:00'))).total_seconds()
+                thaw_ms = max(0, int(elapsed * 1000))
+                thaw_samples = 1
+            except ValueError:
+                thaw_ms = 0
+        app_name = entry.get('app') or 'direct'
+        record_usage(
+            fridge,
+            node['owner_user_id'],
+            app_name,
+            'arcade_map' if app_name == 'arcade' else 'fridge_content',
+            entry['label'],
+            bytes_thawed=item['size'],
+            thaw_ms=thaw_ms,
+            thaw_samples=thaw_samples,
+        )
     return {'bytes_ready': ready, 'state': 'hot'}
 
 
@@ -815,14 +923,25 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
     cors = ticket_cors_headers(allowed_origin)
     if expires_at <= time.time():
         raise FridgeError(410, 'expired', headers=cors)
-    if not fridge.library_entry(owner_user_id, library_id):
+    entry = fridge.library_entry(owner_user_id, library_id)
+    if not entry:
         raise FridgeError(404, 'not_found', headers=cors)
     member = fridge.member(library_id, member_path)
     if not member:
         raise FridgeError(404, 'not_found', headers=cors)
     maybe_sweep(fridge, config)
+    app_name = entry.get('app') or 'direct'
     try:
-        open_members(fridge, config, owner_user_id, library_id, [member_path])
+        open_members(
+            fridge,
+            config,
+            owner_user_id,
+            library_id,
+            [member_path],
+            endpoint='fridge_content',
+            app=app_name,
+            library_label=entry['label'],
+        )
     except StoreRefusal as refusal:
         raise FridgeError(REFUSALS.get(refusal.code, 409), refusal.code, headers=cors) from None
     size = member['size']
@@ -839,7 +958,16 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
     except FridgeError as error:
         error.headers = {**cors, **error.headers}
         raise
-    headers['Content-Length'] = str(end - start + 1)
+    served_bytes = end - start + 1
+    record_usage(
+        fridge,
+        owner_user_id,
+        app_name,
+        'fridge_content',
+        entry['label'],
+        bytes_served=served_bytes,
+    )
+    headers['Content-Length'] = str(served_bytes)
     if wanted:
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
     return StreamingResponse(stream(fridge, config, row, start, end), status_code=206 if wanted else 200,
