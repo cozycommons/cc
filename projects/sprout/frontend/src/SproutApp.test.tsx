@@ -359,6 +359,85 @@ describe("Sprout frontend", () => {
     });
   });
 
+  test("renders open packs while sprout-packs is still thawing, then upgrades to Fridge packs", async () => {
+    const packsLibId = "33333333-3333-4333-8333-333333333333";
+    const packsTicketBase = "https://files.cozycommons.dev/fridge/c/cold_packs_ticket/";
+    let releasePacksJson: (response: Response) => void = () => undefined;
+    const packsJson = new Promise<Response>((resolve) => {
+      releasePacksJson = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000b", role: "owner" });
+        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
+        if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url.endsWith("/_commons/fridge/library")) {
+          return Response.json({
+            items: [
+              {
+                library_id: packsLibId,
+                label: "sprout-packs",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 145,
+                bytes: 2_500_000,
+                published_at: "2026-12-17T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${packsLibId}/ticket`)) {
+          return Response.json({
+            base_url: packsTicketBase,
+            expires_at: new Date(Date.now() + 300_000).toISOString(),
+            content_origin_isolated: true,
+          });
+        }
+        if (url === `${packsTicketBase}packs.json`) return packsJson;
+        return Response.json({ items: [] });
+      }),
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<SproutApp />);
+    });
+
+    expect(container.textContent).toContain("Checking In & Questions");
+    expect(container.textContent).not.toContain("Fridge · ");
+
+    await act(async () => {
+      releasePacksJson(
+        Response.json({
+          version: 1,
+          packs: [
+            {
+              id: "cold-pack-1",
+              level: "L1",
+              title: "Dim Sum Table",
+              items: [{ id: "cp-1", canto_trad: "唔該加水", english: "Could we get more tea water?" }],
+            },
+          ],
+        }),
+      );
+    });
+
+    expect(container.textContent).toContain("Fridge · 1 packs");
+    expect(container.textContent).toContain("Dim Sum Table");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   test("searches sprout-corpus in-browser from Fridge and blocks unsafe Fridge member paths", async () => {
     const corpusLibId = "33333333-3333-4333-8333-333333333333";
     const corpusTicketBase = "https://files.cozycommons.dev/fridge/c/corpus_ticket/";
