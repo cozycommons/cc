@@ -236,17 +236,17 @@ class UploadError(RuntimeError):
 
 
 def upload_to_presigned_url(
-    file_path: Path,
+    source: Path | bytes,
     put_url: str,
     *,
     expected_sha256: str | None = None,
     timeout: float = 120.0,
 ) -> dict:
     """PUT a compact .json.gz replay directly to a single-use presigned URL with zero auth headers."""
-    if not file_path.is_file():
-        raise FileNotFoundError(f"Replay file not found: {file_path}")
+    if isinstance(source, Path) and not source.is_file():
+        raise FileNotFoundError(f"Replay file not found: {source}")
     safe_url = _validate_upload_url(put_url)
-    raw = file_path.read_bytes()
+    raw = source.read_bytes() if isinstance(source, Path) else source
     if not raw or len(raw) > MAX_REPLAY_BYTES:
         raise ValueError(f"Replay size {len(raw)} bytes is outside 1..{MAX_REPLAY_BYTES}")
 

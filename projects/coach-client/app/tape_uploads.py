@@ -154,7 +154,7 @@ class TapeUploads:
         }, token)
         if self.generation != self.device.generation:
             return False
-        upload_to_presigned_url(replay, begin["upload_url"], expected_sha256=digest)
+        upload_to_presigned_url(raw, begin["upload_url"], expected_sha256=digest)
         if self.generation != self.device.generation:
             return False
         post(f"/device/uploads/{begin['upload_id']}/finalize", {
