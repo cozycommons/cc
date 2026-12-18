@@ -397,7 +397,8 @@ def test_head_to_head_keeps_both_sides_of_every_match_and_refuses_a_self_match(l
 
 
 def test_leaderboards_rank_each_players_best_and_always_include_the_viewer(ladder):
-    client, (ada, grace, linus, kat, alan), sql = ladder
+    client, users, sql = ladder
+    ada, grace, linus, kat, alan = sorted(users)
     state = Store(client)
     names = {ada: "Ada", grace: "Grace", linus: "Linus", kat: "Katherine", alan: "Alan"}
     sql("INSERT INTO public.commons_profiles(user_id, display_name) VALUES "
