@@ -19,7 +19,15 @@ The local build writes only to `app/web/viewer`. Rebuild it after changing the p
 
 ## Automatic replay uploads
 
-Open [Tools](http://127.0.0.1:8777/tools), choose **Connect to Tape**, and compare the code in both windows before approving. New Competitive, Premier and Deathmatch replays go to your public Tape library. Keep Tape Client running and configure HenrikDev and your Riot account for scoreboards. Uploads wait for games to close.
+Open [Tools](http://127.0.0.1:8777/tools), choose **Connect to Tape**, and compare the code in both windows before approving. New Competitive, Premier and Deathmatch replays upload to your Tape library as **private** by default until you share them or switch them to public. Keep Tape Client running and configure HenrikDev and your Riot account for scoreboards. Uploads wait for games to close.
+
+On Windows, register silent background login startup (no console window, current user only):
+
+```powershell
+python projects/coach-client/app/server.py --install-startup
+python projects/coach-client/app/server.py --startup-status
+python projects/coach-client/app/server.py --uninstall-startup
+```
 
 **Disconnect** removes the local key. To stop a lost PC, open [Lab](https://cozycommons.dev/tape?tab=lab) and revoke it under **Connected PCs**. Windows protects the key with your user account. Other systems store it in a file readable only by its owner.
 

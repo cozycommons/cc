@@ -117,6 +117,14 @@ export function pinCoachReplay(token, matchId, pinned, gameId = 'valorant') {
   });
 }
 
+export function setCoachMatchVisibility(token, matchId, isPublic, gameId = 'valorant') {
+  return coachFetch(token, `/coach/matches/${encodeURIComponent(matchId)}/visibility`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ game_id: gameId, public: Boolean(isPublic) }),
+  });
+}
+
 export function getSharedCoachMatch(shareToken) {
   return publicCoachFetch(`/coach/shared/${encodeURIComponent(shareToken)}`);
 }

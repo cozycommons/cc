@@ -486,7 +486,7 @@ def build(manifest: Json, match: Json, starts: list[int], buy_ends: list[int], e
         "started_at": md.get("started_at"),
         "mode": (md.get("queue") or {}).get("id"),
         "scoreboard": {
-            "winners": [r.get("winning_team") for r in match["rounds"]],
+            "winners": [r.get("winning_team") for r in match.get("rounds") or []],
             "stats": {
                 p["puuid"]: {
                     **{key: stats.get(key) for key in ("score", "kills", "deaths", "assists", "headshots", "bodyshots", "legshots")},

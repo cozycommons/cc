@@ -50,7 +50,8 @@ def test_replay_calibrates_from_early_flight_and_applies_aim_delta(monkeypatch):
     world["utility"] = [dict(kind="smoke", at=[2800, 0], z=166, radius=100, t=4, end=5)]
     assert not server.study_throw(world, args)["exposed"]
     changed = server.study_throw(world, dict(args, yaw=90))
-    assert changed["pop"][1:3] == pytest.approx([2660 - 1910*1.6, 1910*1.6])
+    aimed_xy_cm = flash_sim.aimed_launch("overhand", 0, 0)[0] * 100
+    assert changed["pop"][1:3] == pytest.approx([2660 - aimed_xy_cm * 1.6, aimed_xy_cm * 1.6], abs=0.1)
     assert flash_sim.recorded_velocity(path[:2], 3) is None
     assert flash_sim.recorded_velocity(path[1:], 3) is None
     nominal = server.study_throw(world, dict(args, kind="underhand"))

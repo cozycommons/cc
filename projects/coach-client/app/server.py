@@ -2934,12 +2934,35 @@ class ReplayServer(ThreadingHTTPServer):
         release_idle(time.monotonic())
 
 
+def _ensure_stdio(log_dir: Path) -> None:
+    """Redirect missing stdio streams (e.g. under Windows pythonw.exe) to a log file."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        stream = (log_dir / "tape-client.log").open("a", encoding="utf-8", buffering=1)
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
 def main() -> None:
     port = int(os.environ.get("PORT", "8777"))
     host = os.environ.get("HOST", "127.0.0.1")
     (DATA / "matches").mkdir(parents=True, exist_ok=True)
-    print(f"Tape Client on http://{host}:{port}")
-    with ReplayServer((host, port), Handler) as http:
+    _ensure_stdio(DATA)
+    print(f"Tape Client on http://{host}:{port}", flush=True)
+    try:
+        http = ReplayServer((host, port), Handler)
+    except OSError as err:
+        if getattr(err, "errno", None) in (98, 48, 10048) or getattr(err, "winerror", None) == 10048:
+            print(f"Tape Client is already running on http://{host}:{port}", flush=True)
+            return
+        raise
+    with http:
         threading.Thread(target=queue_coaching_worker, daemon=True).start()
         if WINDOWS:
             try:
@@ -2954,7 +2977,23 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--refresh-coaching"]:
+    args = sys.argv[1:]
+    if args == ["--refresh-coaching"]:
         refresh_coaching()
+    elif args == ["--install-startup"]:
+        import startup
+
+        res = startup.install_startup(__file__)
+        print(f"Installed Windows login auto-start ({res['name']}): {res['command']}")
+    elif args == ["--uninstall-startup"]:
+        import startup
+
+        res = startup.uninstall_startup()
+        print("Removed Windows login auto-start." if res["removed"] else "Windows login auto-start was not installed.")
+    elif args == ["--startup-status"]:
+        import startup
+
+        res = startup.startup_status()
+        print(f"Enabled: {res['command']}" if res["enabled"] else "Disabled")
     else:
         main()

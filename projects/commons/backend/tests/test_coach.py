@@ -686,7 +686,19 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     assert alt_res["summary"]["focus_puuid"] == "p-alt"
     assert alt_res["summary"]["focus_name"] == "Smurf#ALT"
 
-    # Open-book public routes work without any auth or share token, while never leaking owner secrets
+    # Newly uploaded replays start private: hidden from Open Book until published by the owner
+    r_priv_boot = anon.get("/coach/public/bootstrap?game_id=valorant")
+    assert r_priv_boot.status_code == 200
+    assert r_priv_boot.json()["matches"] == []
+    assert anon.get("/coach/public/matches/share-m1?game_id=valorant").status_code == 404
+    assert anon.get("/coach/public/matches/share-m1/replay?game_id=valorant").status_code == 404
+
+    # Owner publishes share-m1 -> Open-book public routes work without auth or share token
+    app.dependency_overrides[current_user] = lambda: user
+    r_vis_on = client.post("/coach/matches/share-m1/visibility", json={"game_id": "valorant", "public": True})
+    assert r_vis_on.status_code == 200 and r_vis_on.json()["is_public"] is True
+    app.dependency_overrides.clear()
+
     r_pub_boot = anon.get("/coach/public/bootstrap?game_id=valorant")
     assert r_pub_boot.status_code == 200
     assert str(user.id) not in r_pub_boot.text
@@ -843,7 +855,7 @@ def test_public_replays_and_player_names_do_not_cross_owners() -> None:
     store.upsert_profile(first, "valorant", handle="Ace")
     replays_store = replays.CoachReplayStore(db)
 
-    def upload(owner: str, label: str) -> str:
+    def upload(owner: str, label: str, *, make_public: bool = True) -> str:
         raw = gzip.compress(json.dumps({"map": "Bind", "label": label}).encode())
         begun = replays_store.begin_upload(
             owner, "valorant", "m1", expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)
@@ -851,6 +863,8 @@ def test_public_replays_and_player_names_do_not_cross_owners() -> None:
         upload_id = begun["upload_id"]
         db.objects[f"uploads/{owner}/{upload_id}.json.gz"] = raw
         replays_store.finalize_upload(owner, upload_id)
+        if make_public:
+            store.set_match_visibility(owner, "valorant", "m1", public=True)
         return store.list_matches(owner)[0]["public_id"]
 
     original = upload(first, "one")
@@ -897,6 +911,21 @@ def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
 
     client = TestClient(app)
 
+    # Private by default: Jason cannot see or pin notes until Matt publishes the replay
+    assert client.get(f"/coach/public/matches/{public_id}/notes").status_code == 404
+    assert (
+        client.post(
+            f"/coach/public/matches/{public_id}/notes",
+            json={"game_id": "valorant", "round_num": 1, "t_sec": 5.0, "mode": "round", "tag": "note", "text": "Nope"},
+        ).status_code
+        == 404
+    )
+    # Matt (owner) CAN read & manage notes on his own private replay, then publish it for Jason
+    active_user["user"] = SimpleNamespace(id=matt_id)
+    assert client.get(f"/coach/matches/{public_id}/notes").status_code == 200
+    assert client.post("/coach/matches/m-notes/visibility", json={"game_id": "valorant", "public": True}).status_code == 200
+    active_user["user"] = SimpleNamespace(id=jason_id)
+
     # Jason pins a timestamped note on Matt's public replay
     post_res = client.post(
         f"/coach/public/matches/{public_id}/notes",
@@ -929,3 +958,21 @@ def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
     del_res = client.delete(f"/coach/public/matches/{public_id}/notes/{note['id']}")
     assert del_res.status_code == 200
     assert del_res.json()["notes"] == []
+
+    # Switching back to private immediately hides the replay from public bootstrap & notes
+    assert client.post("/coach/matches/m-notes/visibility", json={"game_id": "valorant", "public": False}).status_code == 200
+    assert client.get("/coach/public/bootstrap").json()["matches"] == []
+    assert client.get(f"/coach/public/matches/{public_id}/notes").status_code == 404
+
+    # Legacy rows without stats_json["visibility"] stay public for backwards compatibility
+    db.tables["coach_matches"].append({
+        "user_id": matt_id,
+        "game_id": "valorant",
+        "match_id": "legacy-pub",
+        "map_id": "bind",
+        "has_replay": True,
+        "replay_object_key": f"replays/{matt_id}/valorant/legacy-pub/{'a' * 32}.json.gz",
+        "stats_json": {},
+    })
+    legacy_boot = client.get("/coach/public/bootstrap").json()
+    assert [m["match_id"] for m in legacy_boot["matches"]] == ["legacy-pub"]
