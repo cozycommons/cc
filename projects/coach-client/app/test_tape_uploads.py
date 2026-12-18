@@ -125,6 +125,35 @@ def test_auto_upload_on_import_and_restart(connected, tmp_path, mode):
     assert len(calls) == 3 and restarted.status()["uploaded"] == 1
 
 
+def test_replay_rewritten_mid_upload_sends_the_hashed_bytes(connected, tmp_path, monkeypatch):
+    uploads, calls = connected
+    vrf = tmp_path / "busy.vrf"
+    vrf.touch()
+    server.write_json(tmp_path / "matches" / "busy.json", match("busy", "competitive"))
+    jobs = server.ReplayJobs()
+    jobs.import_one(vrf)
+    replay = tmp_path / "replays/busy.json.gz"
+    first = replay.read_bytes()
+    doc = json.loads(gzip.decompress(first))
+    begin = tape_uploads.post
+
+    def rewrite_during_begin(path, body, token):
+        result = begin(path, body, token)
+        if path.endswith("/begin") and body["expected_sha256"] == hashlib.sha256(first).hexdigest():
+            server.replay_ingest.write_compact({**doc, "rewritten": True}, replay)
+            os.utime(replay, ns=(replay.stat().st_mtime_ns + 10**9,) * 2)
+        return result
+
+    monkeypatch.setattr(tape_uploads, "post", rewrite_during_begin)
+    uploads.scan([vrf], jobs.submit)
+    assert uploads.error is None
+    assert [c[0] for c in calls] == ["/device/uploads/begin", "PUT", "/device/uploads/entry/finalize"]
+    assert "rewritten" not in calls[1][1]
+    uploads.scan([vrf], jobs.submit)
+    assert calls[4][0] == "PUT" and calls[4][1]["rewritten"] is True
+    assert json.loads(uploads.history.read_bytes()) == {"busy": hashlib.sha256(replay.read_bytes()).hexdigest()}
+
+
 def test_wait_for_scoreboard_then_reparse(connected, tmp_path):
     uploads, calls = connected
     vrf = tmp_path / "late.vrf"
