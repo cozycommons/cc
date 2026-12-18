@@ -452,7 +452,8 @@ approves anything.
    507 when that is not enough. The fridge and spool live on their own
    fixed-size volume.
 6. The CLI has no delete command for frozen objects.
-7. Disc images and saves are rejected as grant targets by the server.
+7. Any content kind may be granted, disc images and saves included. A grant
+   is always the owner's own action in the browser.
 8. Hot files carry `X-Content-Type-Options: nosniff`. Members whose content
    type can run script (HTML, SVG, JS, XML) are served only on the content
    origin, which carries no Commons credentials. On the API origin, only
