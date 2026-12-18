@@ -21,6 +21,7 @@ import { ReviewView } from "./components/ReviewView";
 import { SpeakView } from "./components/SpeakView";
 import { ToneMirrorView } from "./components/ToneMirrorView";
 import { loadFridgePacks, warmFridgePackAudio } from "./fridgeData";
+import { findCatalogLibrary } from "./roadmapModel";
 
 type TabKey = "speak" | "review" | "tone" | "corpus" | "roadmap" | "courses" | "library";
 
@@ -397,7 +398,7 @@ export default function SproutApp() {
                 <TabsTab className="sp-tab" value="roadmap">
                   Roadmap{" "}
                   <span className="sp-tab-badge">
-                    {fridgeCourseItems.some((c) => c.label === "sprout-catalog") ? "Live" : "Soon"}
+                    {findCatalogLibrary(fridgeCourseItems) ? "Live" : "Soon"}
                   </span>
                 </TabsTab>
                 <TabsTab className="sp-tab" value="courses">
