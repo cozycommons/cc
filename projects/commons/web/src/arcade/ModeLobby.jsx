@@ -10,7 +10,7 @@ function resolveThumb(game) {
   return playerAssetUrl(game?.thumb_url);
 }
 
-const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft'};
+const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', 'minecraft-beta': '/arcade/minecraft'};
 
 function modeLink(id) {
   if (LOBBY_PATHS[id]) return LOBBY_PATHS[id];
@@ -78,10 +78,24 @@ const CLASSICS = {
     highlights: ['Online rooms for 8', 'Clone Wars & Galactic Civil War', 'AI bots', 'Cloud saves'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
+  bo1: {
+    genre: 'Xbox 360 · System Link', by: 'Bring your own ISO + TU11 (OPFS)', site: 'WebGPU', year: 2010,
+    renderer: 'WebGPU',
+    summary: 'Zombies (up to 4) and Multiplayer (up to 18) over Cozy System Link. Bring your own Xbox 360 ISO + TU11 in local browser OPFS.',
+    highlights: ['Zombies (4P) & MP (18P)', '10.36.0.0/24 System Link relay', 'BYO ISO + TU11 (local OPFS)'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', Reload: 'R', Interact: 'F', Grenade: 'G', 'ADS / Aim': 'Right click', Scoreboard: 'Tab', Drawer: 'F9'},
+  },
   'minecraft-beta': {
     genre: 'Survival · Friends Server', by: 'Mojang · Project Poseidon', site: 'Native Prism Launcher', year: 2011,
     summary: 'Classic Beta 1.7.3 survival with Cozy Commons allowlist and instant scale-to-zero hibernation.',
   },
+};
+
+const BO1_ENTRY = {
+  id: 'bo1',
+  title: 'Call of Duty: Black Ops (BO1)',
+  kind: 'server',
+  group: 'Friends Servers',
 };
 
 const MINECRAFT_BETA_ENTRY = {
@@ -130,6 +144,7 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
   const badge = isXbox(game)
     ? xboxBadge(game)
+    : game.id === 'bo1' ? 'WebGPU · System Link'
     : game.id === 'minecraft-beta' ? 'Cozy Allowlist'
     : game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
   function handleClick(event) {
@@ -319,8 +334,11 @@ export default function ModeLobby({
           <ul className="portal-grid">{classicCatalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
         </section>}
         {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-servers">
-          <h2 id="portal-servers"><Users />Friends Servers <span aria-hidden="true">1 server</span></h2>
-          <ul className="portal-grid"><GameCard game={MINECRAFT_BETA_ENTRY} modeCount={0} /></ul>
+          <h2 id="portal-servers"><Users />Friends Servers <span aria-hidden="true">{xboxGames.some(g => g.id === 'bo1') ? '1 server' : '2 lobbies'}</span></h2>
+          <ul className="portal-grid">
+            <GameCard game={MINECRAFT_BETA_ENTRY} modeCount={0} />
+            {!xboxGames.some(g => g.id === 'bo1') && <GameCard game={BO1_ENTRY} modeCount={0} />}
+          </ul>
         </section>}
         {guestSeat}
         {!detail && fridge}

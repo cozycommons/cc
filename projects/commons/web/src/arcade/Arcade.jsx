@@ -20,7 +20,7 @@ const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rise
 
 const GUEST_SETTINGS = {sound: true};
 const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 'room']);
-const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)'};
+const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)', bo1: 'Call of Duty: Black Ops (BO1)'};
 
 const FOCUS_KEY = 'arcade.practice.focus';
 const THEME_KEY = 'arcade.theme';

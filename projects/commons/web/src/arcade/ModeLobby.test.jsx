@@ -87,4 +87,11 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(within(dialog).queryByText(/Co-op/)).toBeNull();
     expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/openbf');
   });
+
+  it('lists Black Ops 1 System Link lobby card linking to /arcade/bo1', () => {
+    renderLobby();
+    const bo1Link = screen.getByRole('link', { name: 'Call of Duty: Black Ops (BO1)' });
+    expect(bo1Link.getAttribute('href')).toBe('/arcade/bo1');
+    expect(within(bo1Link).getByText(/ISO \+ TU11/i)).toBeTruthy();
+  });
 });

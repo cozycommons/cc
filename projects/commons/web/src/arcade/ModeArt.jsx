@@ -210,6 +210,22 @@ function MinecraftBeta() {
   </>;
 }
 
+function Bo1SystemLink() {
+  return <>
+    {/* Dark Cold War radar sweep backdrop */}
+    <path fill="#11191d" d="M0 0h64v40H0z"/>
+    <path fill="#182726" d="M0 24h64v16H0z"/>
+    {/* Tactical crosshair & glowing amber/emerald nodes */}
+    <path fill="#27403c" d="M31 4h2v32h-2zM14 19h36v2H14z"/>
+    <path fill="#203534" d="M22 10h20v2H22zm0 18h20v2H22zm-2 2h2v16h-2zm22 0h2v16h-2z"/>
+    <path fill="#f59e0b" d="M28 16h8v8h-8z"/>
+    <path fill="#fef08a" d="M30 18h4v4h-4z"/>
+    {/* Four System Link peer beacons (10.36.0.1..4) */}
+    <path fill="#34d399" d="M12 11h4v4h-4zm36 0h4v4h-4zm-36 16h4v4h-4zm36 0h4v4h-4z"/>
+    <path fill="#a7f3d0" d="M13 12h2v2h-2zm36 0h2v2h-2zm-36 16h2v2h-2zm36 0h2v2h-2z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -221,6 +237,7 @@ const SCENES = {
   wasm: {Scene: WasmCore, background: '#273654'},
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
   openbf: {Scene: StormtrooperFront, background: '#0b162a'},
+  bo1: {Scene: Bo1SystemLink, background: '#11191d'},
   web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
 };
