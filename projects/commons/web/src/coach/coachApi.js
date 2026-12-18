@@ -245,27 +245,24 @@ export function checkFlashHold(token, payload) {
 }
 
 export async function checkPublicFlashHold(payload) {
-  const response = await fetch(`${getUrl()}/coach/public/flash/hold`, {
+  return publicCoachFetch('/coach/public/flash/hold', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return parseJson(response);
 }
 
 export async function checkSharedFlashHold(shareToken, payload) {
-  const response = await fetch(`${getUrl()}/coach/shared/${encodeURIComponent(shareToken)}/flash/hold`, {
+  return publicCoachFetch(`/coach/shared/${encodeURIComponent(shareToken)}/flash/hold`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return parseJson(response);
 }
 
 export async function listMatchNotes(matchId, { token = '', gameId = 'valorant', shareToken = null } = {}) {
   if (shareToken) {
-    const response = await fetch(`${getUrl()}/coach/shared/${encodeURIComponent(shareToken)}/notes`);
-    return parseJson(response);
+    return publicCoachFetch(`/coach/shared/${encodeURIComponent(shareToken)}/notes`);
   }
   if (token) {
     return coachFetch(
@@ -273,10 +270,9 @@ export async function listMatchNotes(matchId, { token = '', gameId = 'valorant',
       `/coach/matches/${encodeURIComponent(matchId)}/notes?game_id=${encodeURIComponent(gameId)}`,
     );
   }
-  const response = await fetch(
-    `${getUrl()}/coach/public/matches/${encodeURIComponent(matchId)}/notes?game_id=${encodeURIComponent(gameId)}`,
+  return publicCoachFetch(
+    `/coach/public/matches/${encodeURIComponent(matchId)}/notes?game_id=${encodeURIComponent(gameId)}`,
   );
-  return parseJson(response);
 }
 
 export function addMatchNote(token, matchId, { gameId = 'valorant', roundNum = 0, tSec = 0, mode = 'round', tag = 'note', text }) {
