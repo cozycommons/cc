@@ -31,8 +31,8 @@ from .shares import (
     WebShareStore,
     shared_web_shares,
 )
-from .ephemeral_cache import EphemeralAssetCache, shared_ephemeral_cache
-from .fridge_maps import list_fridge_maps, serve_fridge_map
+from .ephemeral_cache import EphemeralAssetCache, is_allowed_asset_name, shared_ephemeral_cache
+from .fridge_maps import MAX_WARM_MAPS, list_fridge_maps, serve_fridge_map, warm_fridge_maps
 from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
@@ -1029,6 +1029,19 @@ class EphemeralCacheSweepRequest(BaseModel):
     evict_game: str | None = Field(default=None, pattern=controls.GAME_ID.pattern)
 
 
+class WarmMapsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    files: list[str] = Field(min_length=1, max_length=MAX_WARM_MAPS)
+
+    @field_validator("files")
+    @classmethod
+    def valid_map_names(cls, value: list[str]) -> list[str]:
+        for name in value:
+            if not is_allowed_asset_name(name):
+                raise ValueError(f"Invalid map filename: {name}")
+        return value
+
+
 @router.get("/ephemeral-cache")
 def get_ephemeral_cache_status(
     _user=Depends(require_package_admin),
@@ -1079,7 +1092,7 @@ def _serve_web_bundle_maps_manifest(
         elif category == "campaign":
             camp_files.append(name)
             camp_bytes += size
-    for name, asset in sorted(fridge_assets.items()):
+    for name, asset in sorted(fridge_assets.items(), key=lambda kv: kv[0].lower()):
         if name in seen_names:
             continue
         size = asset.size
@@ -1091,6 +1104,7 @@ def _serve_web_bundle_maps_manifest(
             "url": f"data/maps/{name}",
             "source": "fridge",
             "state": asset.state,
+            "bytes_ready": asset.bytes_ready,
         })
         if category in {"core", "multiplayer"}:
             mp_files.append(name)
@@ -1127,7 +1141,7 @@ def _serve_web_bundle_map_file(
     request: Request | None = None,
     owner_user_id: str | None = None,
 ) -> Response:
-    if not _EPHEMERAL_MAP_RE.fullmatch(filename):
+    if not is_allowed_asset_name(filename):
         raise HTTPException(404)
     path = cache.game_maps(game_id).get(filename)
     if path is not None:
@@ -1242,6 +1256,11 @@ def web_share_maps_manifest(
     return _serve_web_bundle_maps_manifest(share["game"], cache)
 
 
+@router.post("/s/{code}/data/maps/warm")
+def web_share_warm_maps(code: str):
+    raise HTTPException(404)
+
+
 @router.get("/s/{code}/data/maps/{filename}")
 def web_share_map_file(
     code: str,
@@ -1316,6 +1335,54 @@ def member_web_launch_maps_manifest(
     if claims is None:
         raise HTTPException(404)
     return _serve_web_bundle_maps_manifest(claims["game"], cache, request=request, owner_user_id=claims["user_id"])
+
+
+@router.post("/w/{ticket}/data/maps/warm")
+def member_web_launch_warm_maps(
+    ticket: str,
+    payload: WarmMapsRequest,
+    request: Request,
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    game_id = claims["game"]
+    requested = list(dict.fromkeys(payload.files))
+    local_maps = cache.game_maps(game_id)
+    local_hits: dict[str, dict] = {}
+    fridge_needed: list[str] = []
+    for name in requested:
+        local_path = local_maps.get(name)
+        if local_path is not None:
+            local_hits[name] = {
+                "name": name,
+                "state": "hot",
+                "size": local_path.stat().st_size,
+                "source": "ephemeral",
+            }
+        else:
+            fridge_needed.append(name)
+    base_headers = dict(WEB_BUNDLE_HEADERS)
+    if not fridge_needed:
+        return JSONResponse(
+            {"items": [local_hits[name] for name in requested], "missing": []},
+            headers={**base_headers, "X-Content-Type-Options": "nosniff"},
+        )
+    resp = warm_fridge_maps(request, claims["user_id"], game_id, fridge_needed, base_headers)
+    if resp.status_code != 200 or not local_hits:
+        return resp
+    body = json.loads(resp.body)
+    fridge_by_name = {item["name"]: item for item in body.get("items", [])}
+    merged_items = [
+        local_hits[name] if name in local_hits else fridge_by_name[name]
+        for name in requested
+        if name in local_hits or name in fridge_by_name
+    ]
+    return JSONResponse(
+        {"items": merged_items, "missing": body.get("missing", [])},
+        headers={**base_headers, "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/w/{ticket}/data/maps/{filename}")

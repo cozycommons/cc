@@ -5,13 +5,15 @@ docs/cozy-fridge/TECH.md Invariant 4 (never emits raw member paths or untrusted 
 """
 from __future__ import annotations
 
+from datetime import date
+import math
 import re
 
 GIB = 1 << 30
 VALID_ENDPOINTS = frozenset({'fridge_content', 'fridge_warm', 'arcade_map'})
-APP_RE = re.compile(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')
-LABEL_RE = re.compile(r'^[a-z0-9-]{1,48}$')
-DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+APP_RE = re.compile(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z')
+LABEL_RE = re.compile(r'^[a-z0-9-]{1,48}\Z')
+DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\Z')
 
 # Transparent public cloud benchmark rates (USD per GiB) used to estimate savings.
 BENCHMARKS_USD_PER_GIB = {
@@ -21,6 +23,12 @@ BENCHMARKS_USD_PER_GIB = {
     'r2_storage_month': 0.015,
     's3_egress': 0.09,
 }
+
+
+def clamp_days(days) -> int:
+    if isinstance(days, bool) or not isinstance(days, int):
+        return 30
+    return max(1, min(365, days))
 
 
 def _safe_int(value) -> int:
@@ -36,12 +44,27 @@ def _safe_match(pattern: re.Pattern[str], value) -> str | None:
 
 
 def _safe_app(value) -> str:
-    if value is None or value == '':
+    if not isinstance(value, str) or not value or len(value) > 30:
         return 'direct'
     return _safe_match(APP_RE, value) or 'direct'
 
 
+def _safe_day(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    matched = _safe_match(DAY_RE, value)
+    if not matched:
+        return None
+    try:
+        date.fromisoformat(matched)
+    except ValueError:
+        return None
+    return matched
+
+
 def _round_usd(amount: float) -> float:
+    if not math.isfinite(amount):
+        return 0.0
     return round(max(0.0, amount), 4)
 
 
@@ -55,7 +78,10 @@ def compute_metrics(
     days: int,
 ) -> dict:
     """Aggregate daily usage rows and compute storage + egress cost-savings estimates."""
-    window_days = max(1, min(365, int(days)))
+    window_days = clamp_days(days)
+    objects_summary = objects_summary if isinstance(objects_summary, dict) else {}
+    cache_usage = cache_usage if isinstance(cache_usage, dict) else {}
+    valid_libraries = [lib for lib in (libraries or []) if isinstance(lib, dict)]
     by_endpoint_key: dict[tuple[str, str, str], dict] = {}
     by_app: dict[str, dict] = {}
     by_day: dict[str, dict] = {}
@@ -68,15 +94,17 @@ def compute_metrics(
     total_thaw_ms = 0
     total_thaw_samples = 0
 
-    for row in usage_rows:
+    for row in (usage_rows or []):
+        if not isinstance(row, dict):
+            continue
         endpoint = row.get('endpoint')
-        if endpoint not in VALID_ENDPOINTS:
+        if not isinstance(endpoint, str) or endpoint not in VALID_ENDPOINTS:
             continue
         label = _safe_match(LABEL_RE, row.get('library_label'))
         if not label:
             continue
         app = _safe_app(row.get('app'))
-        day = _safe_match(DAY_RE, str(row.get('day') or ''))
+        day = _safe_day(row.get('day'))
 
         hot_hits = _safe_int(row.get('hot_hits'))
         cold_thaws = _safe_int(row.get('cold_thaws'))
@@ -145,7 +173,7 @@ def compute_metrics(
             day_bucket['bytes_served'] += bytes_served
 
     published_bytes = 0
-    for lib in libraries:
+    for lib in valid_libraries:
         app = _safe_app(lib.get('app'))
         size = _safe_int(lib.get('bytes'))
         published_bytes += size
@@ -232,7 +260,7 @@ def compute_metrics(
         },
         'storage': {
             'object_count': object_count,
-            'library_count': len(libraries),
+            'library_count': len(valid_libraries),
             'frozen_unpacked_bytes': frozen_unpacked,
             'frozen_packed_bytes': frozen_packed,
             'published_bytes': published_bytes,

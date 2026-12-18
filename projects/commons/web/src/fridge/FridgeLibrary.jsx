@@ -82,7 +82,8 @@ function Player({ item, member, ticket, refresh, videos, onPick }) {
 
   const failed = () => setPhase('thawing');
   const position = videos.findIndex((video) => video.path === member.path);
-  const media = { key: `${member.path}#${attempt}`, src, onError: failed };
+  const mediaKey = `${member.path}#${attempt}`;
+  const mediaProps = { src, onError: failed };
 
   return <section className="cc-fridge-player" aria-label="Player">
     <h3 className="cc-fridge-subheading cc-fridge-path">{member.path}</h3>
@@ -90,10 +91,10 @@ function Player({ item, member, ticket, refresh, videos, onPick }) {
     {phase === 'thawing' && <p role="status" className="cc-account-muted">Thawing from your freezer: {memberState(member)}. Retrying every few seconds.</p>}
     {phase === 'failed' && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
     {phase === 'playing' && src && (
-      kind === 'video' ? <video {...media} controls preload="metadata" data-testid="fridge-video" />
-        : kind === 'audio' ? <audio {...media} controls preload="metadata" data-testid="fridge-audio" />
-          : kind === 'image' ? <img {...media} alt={member.path} data-testid="fridge-image" />
-            : kind === 'pdf' ? <iframe key={media.key} src={src} title={member.path} className="cc-fridge-pdf" data-testid="fridge-pdf" />
+      kind === 'video' ? <video key={mediaKey} {...mediaProps} controls preload="metadata" data-testid="fridge-video" />
+        : kind === 'audio' ? <audio key={mediaKey} {...mediaProps} controls preload="metadata" data-testid="fridge-audio" />
+          : kind === 'image' ? <img key={mediaKey} {...mediaProps} alt={member.path} data-testid="fridge-image" />
+            : kind === 'pdf' ? <iframe key={mediaKey} src={src} title={member.path} className="cc-fridge-pdf" data-testid="fridge-pdf" />
               : <p><a href={src} target="_blank" rel="noopener noreferrer">Download {member.path}</a></p>
     )}
     {kind === 'video' && videos.length > 1 && position >= 0 && <div className="cc-fridge-course" role="group" aria-label="Course">
