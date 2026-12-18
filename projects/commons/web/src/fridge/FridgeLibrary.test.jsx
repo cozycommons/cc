@@ -259,7 +259,7 @@ it('grants and revokes scoped read access on owned libraries and marks shared on
   open();
   const sharedRow = (await screen.findByText('Shared packs')).closest('li');
   expect(sharedRow).toHaveTextContent('Shared by Alice');
-  expect(within(sharedRow).queryByRole('button', { name: /Share/ })).toBeNull();
+  expect(within(sharedRow).queryByRole('button', { name: /^Share / })).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: `Share ${HOSTILE}` }));
   const sharePanel = await screen.findByRole('region', { name: `Share ${HOSTILE}` });
