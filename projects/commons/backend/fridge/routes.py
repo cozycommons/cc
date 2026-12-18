@@ -2,6 +2,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -103,6 +104,7 @@ class FridgeRoute(APIRoute):
         return route
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(route_class=FridgeRoute)
 
 
@@ -236,9 +238,17 @@ def current_node(request: Request, fridge: Store = Depends(store)) -> dict:
     return node
 
 
-async def body(request: Request, model: type[BaseModel]) -> BaseModel:
+async def body(request: Request, model: type[BaseModel], limit: int | None = None) -> BaseModel:
+    if limit is None:
+        raw = await request.body()
+    else:
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > limit:
+                raise FridgeError(413, 'too_large')
     try:
-        return model.model_validate_json(await request.body())
+        return model.model_validate_json(bytes(raw))
     except ValidationError:
         raise FridgeError(422, 'invalid_request') from None
 
@@ -530,8 +540,12 @@ def record_usage(
     if not library_label:
         return
     recorder = getattr(fridge, 'record_usage', None)
-    if callable(recorder):
+    if not callable(recorder):
+        return
+    try:
         recorder(owner_user_id, app or 'direct', endpoint, library_label, **counters)
+    except Exception:
+        logger.warning('fridge usage metric write failed', exc_info=True)
 
 
 def open_members(
@@ -564,9 +578,9 @@ def open_members(
         cold_thaws = 0
         for item in items:
             prev = before_states.get(item['path'])
-            if prev == 'hot' or (prev is None and item['state'] == 'hot'):
+            if item['state'] == 'hot':
                 hot_hits += 1
-            elif (prev is None or prev == 'cold') and item['state'] == 'queued':
+            elif item['state'] == 'queued' and prev not in ('queued', 'filling'):
                 cold_thaws += 1
         record_usage(
             fridge,
@@ -665,9 +679,7 @@ async def put_settings(request: Request, user=Depends(current_user), fridge: Sto
 
 @router.post('/node/library')
 async def publish(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    if int(request.headers.get('content-length') or 0) > MAX_LIBRARY_BODY:
-        raise FridgeError(413, 'too_large')
-    form = await body(request, Publish)
+    form = await body(request, Publish, MAX_LIBRARY_BODY)
     outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
                              [member.model_dump() for member in form.members], form.app)
     if outcome == 'not_found':

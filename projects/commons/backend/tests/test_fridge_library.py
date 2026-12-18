@@ -3,7 +3,9 @@ import time
 from types import SimpleNamespace
 from uuid import uuid4
 
+import anyio
 import pytest
+from starlette.requests import Request
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
@@ -812,3 +814,16 @@ def test_library_read_grant_end_to_end_thaws_via_owner_and_revokes_immediately(f
     assert alice_lib.browser.delete(f'/fridge/library/{alice_lib.library_id}/grants/{grant_id}').status_code == 204
     assert bob_browser.get('/fridge/library').json() == {'items': []}
     assert reader.get(content_path).status_code == 404
+
+
+def test_a_capped_body_refuses_oversize_input_without_a_content_length():
+    chunks = [b'{"a":' + b' ' * 40, b'1}']
+
+    async def receive():
+        chunk = chunks.pop(0)
+        return {'type': 'http.request', 'body': chunk, 'more_body': bool(chunks)}
+
+    request = Request({'type': 'http', 'method': 'POST', 'headers': []}, receive)
+    with pytest.raises(routes.FridgeError) as refused:
+        anyio.run(routes.body, request, routes.Claim, 16)
+    assert refused.value.status == 413
