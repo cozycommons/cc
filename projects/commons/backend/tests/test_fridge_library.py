@@ -608,3 +608,207 @@ def test_app_scoped_library_isolates_entries_and_mints_origin_bound_tickets(frid
     assert resp.headers['access-control-allow-origin'] == 'https://sprout.cozycommons.dev'
     assert resp.headers['cross-origin-resource-policy'] == 'cross-origin'
     assert 'access-control-allow-credentials' not in resp.headers
+
+
+def test_library_grants_routes_enforce_owner_scope_app_isolation_and_immediate_ticket_revocation(tmp_path, monkeypatch):
+    alice, bob, carol = str(uuid4()), str(uuid4()), str(uuid4())
+    sprout_lib_id, private_lib_id = str(uuid4()), str(uuid4())
+    payload = b'hello-sprout-audio'
+    payload_sha = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    settings = config(tmp_path, max_bytes=1000)
+
+    class FakeGrantStore:
+        def __init__(self):
+            self.libs = {
+                sprout_lib_id: {
+                    'id': sprout_lib_id, 'owner_user_id': alice, 'label': 'sprout-packs', 'kind': 'media',
+                    'entry': '', 'app': 'sprout', 'member_count': 1, 'bytes': len(payload),
+                    'published_at': '2026-12-17T00:00:00+00:00',
+                },
+                private_lib_id: {
+                    'id': private_lib_id, 'owner_user_id': alice, 'label': 'private-course', 'kind': 'media',
+                    'entry': '', 'app': 'sprout', 'member_count': 1, 'bytes': len(payload),
+                    'published_at': '2026-12-17T00:00:00+00:00',
+                },
+            }
+            self.grants: list[dict] = []
+            self.warm_owners: list[tuple[str, str, list[str]]] = []
+            self.items: dict[str, dict] = {}
+            iid = cache.item_id(sprout_lib_id, 'packs.json')
+            dest = settings.item_path(iid)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(payload)
+            self.items[iid] = {
+                'item_id': iid, 'owner_user_id': alice, 'library_id': sprout_lib_id, 'path': 'packs.json',
+                'size': len(payload), 'sha256': payload_sha, 'state': 'hot', 'bytes_ready': len(payload),
+                'pinned': False, 'task_id': None, 'last_access_at': '2026-12-17T00:00:00+00:00', 'expires_at': None,
+            }
+
+        def find_member(self, identifier: str) -> str | None:
+            lookup = {'bob@example.test': bob, '@bob': bob, bob: bob, alice: alice}
+            return lookup.get(identifier.strip().lower()) or lookup.get(identifier.strip())
+
+        def library(self, viewer_id: str, app_slug: str | None = None) -> list[dict]:
+            out = [{**row, 'shared': False} for row in self.libs.values()
+                   if row['owner_user_id'] == viewer_id and (app_slug is None or row['app'] == app_slug)]
+            for g in self.grants:
+                if g['revoked_at'] is None and g['grantee_user_id'] == viewer_id:
+                    row = self.libs[g['library_id']]
+                    if app_slug is None or row['app'] == app_slug:
+                        out.append({**row, 'shared': True, 'owner_name': 'Alice', 'grant_expires_at': g['expires_at']})
+            return out
+
+        def library_entry(self, owner_id: str, lib_id: str) -> dict | None:
+            row = self.libs.get(lib_id)
+            return {**row, 'shared': False} if row and row['owner_user_id'] == owner_id else None
+
+        def accessible_library(self, viewer_id: str, lib_id: str) -> dict | None:
+            row = self.libs.get(lib_id)
+            if not row:
+                return None
+            if row['owner_user_id'] == viewer_id:
+                return {**row, 'shared': False}
+            for g in self.grants:
+                if g['library_id'] == lib_id and g['grantee_user_id'] == viewer_id and g['revoked_at'] is None:
+                    return {**row, 'shared': True, 'grant_expires_at': g['expires_at']}
+            return None
+
+        def library_grants(self, owner_id: str, lib_id: str) -> list[dict]:
+            return [g for g in self.grants
+                    if g['owner_user_id'] == owner_id and g['library_id'] == lib_id and g['revoked_at'] is None]
+
+        def grant_library(self, owner_id: str, lib_id: str, grantee_id: str, expires_at: str | None) -> dict:
+            for g in self.grants:
+                if g['library_id'] == lib_id and g['grantee_user_id'] == grantee_id and g['revoked_at'] is None:
+                    g['expires_at'] = expires_at
+                    return g
+            g = {'id': str(uuid4()), 'library_id': lib_id, 'owner_user_id': owner_id,
+                 'grantee_user_id': grantee_id, 'grantee_name': 'Bob', 'expires_at': expires_at,
+                 'created_at': '2026-12-17T00:00:00+00:00', 'revoked_at': None}
+            self.grants.append(g)
+            return g
+
+        def revoke_library_grant(self, owner_id: str, lib_id: str, grant_id: str) -> bool:
+            for g in self.grants:
+                if g['id'] == grant_id and g['library_id'] == lib_id and g['owner_user_id'] == owner_id and g['revoked_at'] is None:
+                    g['revoked_at'] = '2026-12-17T01:00:00+00:00'
+                    return True
+            return False
+
+        def members(self, lib_id: str, cursor: str | None, limit: int) -> list[dict]:
+            return [{'path': 'packs.json', 'size': len(payload), 'sha256': payload_sha, 'content_type': 'application/json'}]
+
+        def member(self, lib_id: str, path: str) -> dict | None:
+            return {'path': 'packs.json', 'size': len(payload), 'sha256': payload_sha, 'content_type': 'application/json'} if path == 'packs.json' else None
+
+        def items_between(self, lib_id: str, first: str, last: str) -> list[dict]:
+            return [row for row in self.items.values() if row['library_id'] == lib_id]
+
+        def open_items(self, owner_id: str, lib_id: str, paths: list[str], item_ids: list[str], cap: int, item_cap: int) -> dict:
+            self.warm_owners.append((owner_id, lib_id, paths))
+            return {'evicted': [], 'items': [{'path': p, 'item_id': i, 'state': 'hot'} for p, i in zip(paths, item_ids)]}
+
+        def sweep(self) -> list[str]:
+            return []
+
+        def item(self, item_id: str) -> dict | None:
+            return self.items.get(item_id)
+
+    fake = FakeGrantStore()
+
+    def client_for(uid: str | None) -> TestClient:
+        application = app(None, settings, uid)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    alice_http = client_for(alice)
+    bob_http = client_for(bob)
+    carol_http = client_for(carol)
+    reader = client_for(None)
+    app_headers = {'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+                   'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}
+
+    # Before grant: Bob sees nothing and cannot read Alice's library
+    assert bob_http.get('/fridge/library', headers=app_headers).json() == {'items': []}
+    assert bob_http.get(f'/fridge/library/{sprout_lib_id}/members', headers=app_headers).status_code == 404
+
+    # App callers cannot manage grants; self-grant is 422; unknown member is 404
+    assert alice_http.post(f'/fridge/library/{sprout_lib_id}/grants', headers=app_headers,
+                           json={'grantee': 'bob@example.test'}).status_code == 403
+    assert alice_http.post(f'/fridge/library/{sprout_lib_id}/grants', json={'grantee': alice}).status_code == 422
+    assert alice_http.post(f'/fridge/library/{sprout_lib_id}/grants', json={'grantee': 'nobody@example.test'}).status_code == 404
+
+    # Alice grants Bob scoped access to sprout-packs ONLY (not private-course)
+    created = alice_http.post(f'/fridge/library/{sprout_lib_id}/grants',
+                              json={'grantee': 'bob@example.test', 'expires_in_days': 7})
+    assert created.status_code == 201
+    grant = created.json()
+    assert grant['grantee_user_id'] == bob and grant['expires_at'] is not None
+
+    # Bob cannot inspect or manage grants on Alice's library; Carol still sees nothing
+    assert bob_http.get(f'/fridge/library/{sprout_lib_id}/grants').status_code == 404
+    assert bob_http.delete(f"/fridge/library/{sprout_lib_id}/grants/{grant['grant_id']}").status_code == 404
+    assert carol_http.get('/fridge/library', headers=app_headers).json() == {'items': []}
+
+    # Bob sees ONLY sprout-packs (marked shared=True), not private-course
+    bob_items = bob_http.get('/fridge/library', headers=app_headers).json()['items']
+    assert [(i['library_id'], i['shared'], i['owner_name']) for i in bob_items] == [(sprout_lib_id, True, 'Alice')]
+    assert bob_http.get(f'/fridge/library/{private_lib_id}/members', headers=app_headers).status_code == 404
+
+    # Bob warms and streams packs.json; warming routes to Alice (the library owner), not Bob!
+    assert bob_http.post(f'/fridge/library/{sprout_lib_id}/warm', headers=app_headers,
+                         json={'paths': ['packs.json']}).status_code == 200
+    assert fake.warm_owners[-1] == (alice, sprout_lib_id, ['packs.json'])
+
+    minted = bob_http.post(f'/fridge/library/{sprout_lib_id}/ticket', headers=app_headers, json={}).json()
+    content_path = minted['base_url'].removeprefix('http://testserver') + 'packs.json'
+    resp = reader.get(content_path)
+    assert resp.status_code == 200 and resp.content == payload
+
+    # Alice revokes Bob's grant -> Bob's already-minted ticket stops working IMMEDIATELY
+    assert alice_http.delete(f"/fridge/library/{sprout_lib_id}/grants/{grant['grant_id']}").status_code == 204
+    assert bob_http.get('/fridge/library', headers=app_headers).json() == {'items': []}
+    assert reader.get(content_path).status_code == 404
+
+
+@needs_database
+def test_library_read_grant_end_to_end_thaws_via_owner_and_revokes_immediately(fridge, tmp_path, monkeypatch):
+    client, (alice, bob), _ = fridge
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    settings = config(tmp_path, max_bytes=1000)
+    alice_lib = library_for(client, alice, settings)
+    bob_browser = http(client, settings, bob)
+    reader = http(client, settings)
+
+    # Grant Bob access by UUID
+    res = alice_lib.browser.post(f'/fridge/library/{alice_lib.library_id}/grants', json={'grantee': bob})
+    assert res.status_code == 201, res.text
+    grant_id = res.json()['grant_id']
+
+    listed = bob_browser.get('/fridge/library').json()['items']
+    assert [(i['library_id'], i['shared']) for i in listed] == [(alice_lib.library_id, True)]
+    assert bob_browser.get(f'/fridge/library/{alice_lib.library_id}/grants').status_code == 404
+
+    # Bob warms cold member -> Alice's enrolled node claims & fulfills the thaw task
+    assert bob_browser.post(f'/fridge/library/{alice_lib.library_id}/warm', json={'paths': ['a.mp4']}).status_code == 200
+    task = alice_lib.machine.post('/fridge/node/tasks/claim', headers=alice_lib.auth, json={'kinds': ['thaw']}).json()
+    data = blob('a.mp4', 40)
+    assert alice_lib.machine.put(
+        f"/fridge/node/cache/{task['params']['item_id']}",
+        headers={**alice_lib.auth, 'Content-Range': 'bytes 0-39/40'},
+        content=data,
+    ).status_code == 200
+    assert alice_lib.machine.post(f"/fridge/node/tasks/{task['task_id']}/complete",
+                                  headers=alice_lib.auth, json={'result': {}}).status_code == 200
+
+    # Bob mints ticket and streams content
+    minted = bob_browser.post(f'/fridge/library/{alice_lib.library_id}/ticket', json={}).json()
+    content_path = minted['base_url'].removeprefix('http://testserver') + 'a.mp4'
+    resp = reader.get(content_path)
+    assert resp.status_code == 200 and resp.content == data
+
+    # Revoke immediately invalidates Bob's existing ticket and hides the library
+    assert alice_lib.browser.delete(f'/fridge/library/{alice_lib.library_id}/grants/{grant_id}').status_code == 204
+    assert bob_browser.get('/fridge/library').json() == {'items': []}
+    assert reader.get(content_path).status_code == 404

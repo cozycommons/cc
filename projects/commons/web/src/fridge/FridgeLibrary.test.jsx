@@ -274,6 +274,66 @@ it('explains cache_full on a pin and an empty library', async () => {
   expect(await screen.findByText(/The hot cache is full of pinned or thawing files/)).toBeInTheDocument();
 });
 
+it('grants and revokes scoped read access on owned libraries and marks shared ones', async () => {
+  let grants = [];
+  const sharedLib = {
+    library_id: 'L3',
+    label: 'Shared packs',
+    kind: 'media',
+    entry: '',
+    member_count: 12,
+    bytes: 4096,
+    published_at: '2026-12-17T00:00:00Z',
+    shared: true,
+    owner_name: 'Alice',
+  };
+  serve({
+    '/fridge/library': () => ({ items: [course, sharedLib] }),
+    '/fridge/library/L1/grants': (options) => {
+      if (options?.method === 'POST') {
+        const created = {
+          grant_id: 'G1',
+          library_id: 'L1',
+          grantee_user_id: 'u-jason',
+          grantee_name: 'Jason',
+          expires_at: '2026-12-24T00:00:00Z',
+          created_at: '2026-12-17T00:00:00Z',
+        };
+        grants = [created];
+        return created;
+      }
+      return { grants };
+    },
+    '/fridge/library/L1/grants/G1': () => {
+      grants = [];
+      return null;
+    },
+  });
+
+  open();
+  const sharedRow = (await screen.findByText('Shared packs')).closest('li');
+  expect(sharedRow).toHaveTextContent('Shared by Alice');
+  expect(within(sharedRow).queryByRole('button', { name: /^Share / })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: `Share ${HOSTILE}` }));
+  const sharePanel = await screen.findByRole('region', { name: `Share ${HOSTILE}` });
+  expect(await within(sharePanel).findByText(/Private to you/)).toBeInTheDocument();
+
+  fireEvent.change(within(sharePanel).getByLabelText('Member email, username, or ID'), { target: { value: 'jason@example.test' } });
+  fireEvent.change(within(sharePanel).getByLabelText('Expiry'), { target: { value: '7' } });
+  fireEvent.click(within(sharePanel).getByRole('button', { name: 'Grant access' }));
+
+  expect(await within(sharePanel).findByText('Jason')).toBeInTheDocument();
+  expect(mocked.request).toHaveBeenCalledWith('/fridge/library/L1/grants', {
+    method: 'POST',
+    body: { grantee: 'jason@example.test', expires_in_days: 7 },
+  });
+
+  fireEvent.click(within(sharePanel).getByRole('button', { name: 'Revoke Jason' }));
+  expect(await within(sharePanel).findByText(/Private to you/)).toBeInTheDocument();
+  expect(mocked.request).toHaveBeenCalledWith('/fridge/library/L1/grants/G1', { method: 'DELETE' });
+});
+
 it('renders cold-tier endpoint metrics and estimated savings and switches window', async () => {
   serve({ '/fridge/metrics?days=30': () => metrics });
   open();
