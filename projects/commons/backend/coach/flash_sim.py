@@ -2279,6 +2279,13 @@ def find_alternative_flash(
     return picked
 
 
+def release_velocity(origin: list[float], previous: list[float] | None, seconds_per_tick: float) -> Vec3:
+    if not previous or origin[0] <= previous[0]:
+        return (0.0, 0.0, 0.0)
+    dt = (origin[0] - previous[0]) * seconds_per_tick
+    return tuple((origin[i] - previous[i]) / 100 / dt for i in (1, 2, 3))
+
+
 def evaluate_flash_lab(
     mesh: CollisionMesh | None,
     eye_cm: Vec3,
@@ -2286,10 +2293,13 @@ def evaluate_flash_lab(
     pitch_deg: float,
     kind: str = "overhand",
     *,
+    player_vel_m: Vec3 = (0.0, 0.0, 0.0),
     launch_velocity_m: Vec3 | None = None,
 ) -> Json:
     """Simulate a throw for the interactive 3D Flash Lab and sample blinded floor zones around pop."""
-    sim = simulate_flash(mesh, eye_cm, yaw_deg, pitch_deg, kind=kind, launch_velocity_m=launch_velocity_m)
+    sim = simulate_flash(
+        mesh, eye_cm, yaw_deg, pitch_deg, kind=kind, player_vel_m=player_vel_m, launch_velocity_m=launch_velocity_m
+    )
     pop = sim["pop"]
     pop_m = (pop[1] * 0.01, pop[2] * 0.01, pop[3] * 0.01)
     coverage: list[list[float]] = []  # [x_cm, y_cm, z_cm, dodge_ms]

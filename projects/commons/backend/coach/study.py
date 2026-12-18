@@ -19,6 +19,8 @@ CLIP_PRE_MS = 4500
 CLIP_POST_MS = 1800
 TRADE_WINDOW_MS = 4000
 MAX_TRACK_STALE_MS = 600
+RELEASE_TRACK_TOLERANCE_MS = 150
+RELEASE_LOOKBACK_MS = 100
 ENEMY_FULL_BLIND_S = 1.50
 ENEMY_PARTIAL_BLIND_S = 0.60
 MATE_GRAZE_S = 0.60
@@ -155,6 +157,36 @@ def _friendly_flash_kind(kind_raw: str, agent: str) -> str:
     if "skye" in k:
         return "Skye Bird"
     return f"{agent} flash" if agent else (kind_raw or "Flash")
+
+
+def _nearest_track_row(samples: list[list[float]], t_ms: float) -> list[float] | None:
+    row = min(samples, key=lambda r: abs(float(r[0]) - t_ms), default=None)
+    return row if row is not None and len(row) >= 6 and abs(float(row[0]) - t_ms) <= RELEASE_TRACK_TOLERANCE_MS else None
+
+
+def _recorded_flash_lab(
+    mesh: flash_sim.CollisionMesh, fl: dict[str, Any], samples: list[list[float]]
+) -> dict[str, Any]:
+    kind_raw = str(fl.get("kind") or "")
+    t_ms = float(fl.get("t") or 0)
+    origin = _nearest_track_row(samples, t_ms)
+    if not kind_raw.startswith("kayo_flash_drive_") or origin is None:
+        cast = (float(fl["x"]), float(fl["y"]), float(fl["z"]))
+        return flash_sim.evaluate_flash_lab(mesh, cast, float(fl.get("yaw") or 0), 8.0, kind="overhand")
+    kind = kind_raw.removeprefix("kayo_flash_drive_")
+    yaw, pitch = float(origin[4]), float(origin[5])
+    path = [
+        [(float(p[0]) - t_ms) / 1000, float(p[1]), float(p[2]), float(p[3])]
+        for p in fl.get("path") or []
+        if isinstance(p, list) and len(p) >= 4
+    ]
+    launch = flash_sim.recorded_velocity(path, 0.0)
+    if launch is not None and 0.1 < math.hypot(*launch) < 40:
+        return flash_sim.evaluate_flash_lab(mesh, tuple(path[0][1:]), yaw, pitch, kind, launch_velocity_m=launch)
+    previous = _nearest_track_row(samples, t_ms - RELEASE_LOOKBACK_MS)
+    eye = (float(origin[1]), float(origin[2]), float(origin[3]) + 76)
+    velocity = flash_sim.release_velocity(origin, previous, 0.001)
+    return flash_sim.evaluate_flash_lab(mesh, eye, yaw, pitch, kind, player_vel_m=velocity)
 
 
 def _grade_flash(
@@ -341,8 +373,7 @@ def _grade_flash(
     ]
 
     if mesh is not None and grade in ("C", "D", "F") and fl.get("x") is not None:
-        origin = (float(fl["x"]), float(fl["y"]), float(fl["z"]))
-        lab = flash_sim.evaluate_flash_lab(mesh, origin, float(fl.get("yaw") or 0), 8.0, kind="overhand")
+        lab = _recorded_flash_lab(mesh, fl, tracks.get(str(fl.get("puuid") or "")) or [])
         better_throw["sim_blinded_spots"] = lab.get("blinded_spots", 0)
         better_throw["sim_pop_spots"] = lab.get("pop_spots", 0)
         lesson_steps.append({
