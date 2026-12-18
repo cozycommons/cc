@@ -50,6 +50,7 @@ from .coop import router as coop_router
 from .halo_rooms import router as halo_rooms_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
+from .mc_beta import router as mc_beta_router
 from .recipes import router as recipes_router
 from .rooms import router as rooms_router
 
@@ -60,6 +61,7 @@ router.include_router(coop_router)
 router.include_router(halo_rooms_router)
 router.include_router(openbf_rooms_router)
 router.include_router(openbf_relay_router)
+router.include_router(mc_beta_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.

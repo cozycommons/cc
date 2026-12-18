@@ -10,7 +10,7 @@ function resolveThumb(game) {
   return playerAssetUrl(game?.thumb_url);
 }
 
-const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf'};
+const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft'};
 
 function modeLink(id) {
   if (LOBBY_PATHS[id]) return LOBBY_PATHS[id];
@@ -78,6 +78,17 @@ const CLASSICS = {
     highlights: ['Online rooms for 8', 'Clone Wars & Galactic Civil War', 'AI bots', 'Cloud saves'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
+  'minecraft-beta': {
+    genre: 'Survival · Friends Server', by: 'Mojang · Project Poseidon', site: 'Native Prism Launcher', year: 2011,
+    summary: 'Classic Beta 1.7.3 survival with Cozy Commons allowlist and instant scale-to-zero hibernation.',
+  },
+};
+
+const MINECRAFT_BETA_ENTRY = {
+  id: 'minecraft-beta',
+  title: 'Minecraft Beta 1.7.3',
+  kind: 'server',
+  group: 'Friends Servers',
 };
 
 function rendererOf(game) {
@@ -119,6 +130,7 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
   const badge = isXbox(game)
     ? xboxBadge(game)
+    : game.id === 'minecraft-beta' ? 'Cozy Allowlist'
     : game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
   function handleClick(event) {
     if (!directShell || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -305,6 +317,10 @@ export default function ModeLobby({
         {!detail && classicCatalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
           <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{classicCatalog.length} {classicCatalog.length === 1 ? 'game' : 'games'}</span></h2>
           <ul className="portal-grid">{classicCatalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
+        </section>}
+        {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-servers">
+          <h2 id="portal-servers"><Users />Friends Servers <span aria-hidden="true">1 server</span></h2>
+          <ul className="portal-grid"><GameCard game={MINECRAFT_BETA_ENTRY} modeCount={0} /></ul>
         </section>}
         {guestSeat}
         {!detail && fridge}

@@ -6,7 +6,7 @@ import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
 import { registerSproutTools } from "./webmcp";
 import { parseChatGptExportClientSide } from "./exportParser";
-import { extractReleaseCourses, resolvePluginPath } from "../../src/release";
+import { clearFridgeDataCache, safeFridgeMemberUrl, searchFridgeCorpus } from "./fridgeData";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,6 +86,7 @@ describe("Sprout frontend", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     window.localStorage.clear();
+    clearFridgeDataCache();
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -247,64 +248,83 @@ describe("Sprout frontend", () => {
     });
   });
 
-  test("hydrates packs, audio clips, and courses from local_plugin_url without R2", async () => {
-    const pluginOrigin = "https://mini.example.test:8445";
+  test("hydrates sprout-packs from Fridge, warms active pack MP3s, and excludes data libraries from Courses", async () => {
+    const packsLibId = "11111111-1111-4111-8111-111111111111";
+    const corpusLibId = "22222222-2222-4222-8222-222222222222";
+    const packsTicketBase = "https://files.cozycommons.dev/fridge/c/packs_ticket/";
+    const warmed: string[][] = [];
+
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) {
-          return Response.json({
-            ...MOCK_STATE,
-            prefs: { ...MOCK_STATE.prefs, local_plugin_url: pluginOrigin },
-          });
-        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
-        if (url === `${pluginOrigin}/api/plugin/release/live`) {
+        if (url.endsWith("/_commons/fridge/library")) {
           return Response.json({
-            release: "d".repeat(64),
-            channel: "live",
-            source: "mac-mini-plugin",
-            manifest: {
-              format: "cozy-release/1",
-              app: "sprout",
-              channel: "live",
-              note: "Private local plugin",
-              files: {},
-              data: {
-                packs: [
+            items: [
+              {
+                library_id: packsLibId,
+                label: "sprout-packs",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 145,
+                bytes: 2_500_000,
+                published_at: "2026-12-17T00:00:00Z",
+              },
+              {
+                library_id: corpusLibId,
+                label: "sprout-corpus",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 3,
+                bytes: 9_600_000,
+                published_at: "2026-12-17T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${packsLibId}/ticket`)) {
+          return Response.json({
+            base_url: packsTicketBase,
+            expires_at: new Date(Date.now() + 300_000).toISOString(),
+            content_origin_isolated: true,
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${packsLibId}/warm`)) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { paths?: string[] };
+          if (Array.isArray(body.paths)) warmed.push(body.paths);
+          return Response.json({ items: (body.paths ?? []).map((p) => ({ path: p, state: "hot" })) });
+        }
+        if (url === `${packsTicketBase}packs.json`) {
+          return Response.json({
+            version: 1,
+            packs: [
+              {
+                id: "fridge-pack-1",
+                level: "L1",
+                title: "Dim Sum Table",
+                items: [
                   {
-                    id: "mini-pack-1",
-                    level: "L1",
-                    title: "Dim Sum Table",
-                    items: [
-                      {
-                        id: "mp-1",
-                        canto_trad: "唔該加水",
-                        canto_jyutping: "m4 goi1 gaa1 seoi2",
-                        mando_trad: "麻煩加個熱水",
-                        mando_pinyin: "má fán jiā ge rè shuǐ",
-                        english: "Could we get more tea water?",
-                        audio_canto_path: "/api/spiral/audio/0123456789abcdef0123.mp3",
-                      },
-                    ],
-                  },
-                ],
-                courses: [
-                  {
-                    id: "course-1",
-                    title: "Spoken Cantonese Foundations",
-                    lesson_count: 153,
-                    roadmap_path: "/roadmap/course-1",
+                    id: "fp-1",
+                    canto_trad: "唔該加水",
+                    canto_jyutping: "m4 goi1 gaa1 seoi2",
+                    mando_trad: "麻煩加個熱水",
+                    mando_pinyin: "má fán jiā ge rè shuǐ",
+                    english: "Could we get more tea water?",
+                    audio_canto_path: "audio/0123456789abcdef0123.mp3",
+                    audio_mando_path: "audio/fedcba9876543210fedc.mp3",
                   },
                 ],
               },
-            },
+            ],
           });
         }
         return Response.json({ ok: true });
@@ -316,28 +336,32 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    expect(container.textContent).toContain("Local plugin · 1 packs");
+    expect(container.textContent).toContain("Fridge · 1 packs");
+    expect(container.textContent).toContain("FRIDGE PHRASE PACKS");
     expect(container.textContent).toContain("Dim Sum Table");
     expect(container.textContent).toContain("Play clip");
+    expect(warmed.flat()).toContain("audio/0123456789abcdef0123.mp3");
 
     const coursesTab = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Courses"),
     );
+    expect(coursesTab?.textContent).toContain("Soon");
     await act(async () => {
       coursesTab?.click();
     });
-    expect(container.textContent).toContain("Spoken Cantonese Foundations");
-    expect(container.textContent).toContain("153 lessons");
-    const link = container.querySelector('a[href="https://mini.example.test:8445/roadmap/course-1"]');
-    expect(link).toBeTruthy();
+    expect(container.textContent).toContain("Course Library");
+    expect(container.textContent).not.toContain("sprout-packs");
+    expect(container.textContent).not.toContain("sprout-corpus");
 
     await act(async () => {
       root.unmount();
     });
   });
 
-  test("falls back silently to open packs when local_plugin_url is offline and blocks unsafe plugin paths", async () => {
-    const pluginOrigin = "https://mini.example.test:8445";
+  test("searches sprout-corpus in-browser from Fridge and blocks unsafe Fridge member paths", async () => {
+    const corpusLibId = "33333333-3333-4333-8333-333333333333";
+    const corpusTicketBase = "https://files.cozycommons.dev/fridge/c/corpus_ticket/";
+
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -345,16 +369,41 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) {
-          return Response.json({
-            ...MOCK_STATE,
-            prefs: { ...MOCK_STATE.prefs, local_plugin_url: pluginOrigin },
-          });
-        }
+        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
-        if (url.startsWith(pluginOrigin)) throw new TypeError("Failed to fetch");
+        if (url.endsWith("/api/sprout/brief")) return Response.json({ lane: "cantonese", profile: null, markdown: "# Brief" });
+        if (url.includes("/api/sprout/corpus")) return Response.json({ items: [], total: 0, open_matches: [] });
+        if (url.endsWith("/_commons/fridge/library")) {
+          return Response.json({
+            items: [
+              {
+                library_id: corpusLibId,
+                label: "sprout-corpus",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 3,
+                bytes: 9_600_000,
+                published_at: "2026-12-17T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith(`/_commons/fridge/library/${corpusLibId}/ticket`)) {
+          return Response.json({
+            base_url: corpusTicketBase,
+            expires_at: new Date(Date.now() + 300_000).toISOString(),
+            content_origin_isolated: true,
+          });
+        }
+        if (url === `${corpusTicketBase}cantonese.json`) {
+          return Response.json([
+            { id: "c-1", b: 1, t: "唔該一杯凍檸茶", r: "m4 goi1 jat1 bui1 dung3 ning4 caa4", e: "One iced lemon tea please", s: "hambaanglaang" },
+            { id: "c-2", b: 2, t: "今日天氣好熱", r: "gam1 jat6 tin1 hei3 hou2 jit6", e: "Weather is hot today", s: "tatoeba" },
+          ]);
+        }
         return Response.json({ ok: true });
       }),
     );
@@ -364,30 +413,34 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    expect(container.textContent).toContain("Plugin offline · open packs");
-    expect(container.textContent).toContain("Checking In & Questions");
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-
-    expect(resolvePluginPath("javascript:alert(1)", pluginOrigin)).toBeUndefined();
-    expect(resolvePluginPath("//evil.example/a.mp3", pluginOrigin)).toBeUndefined();
-    expect(resolvePluginPath("/api/spiral/audio/abc.mp3", pluginOrigin)).toBe(
-      `${pluginOrigin}/api/spiral/audio/abc.mp3`,
+    const corpusTab = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Corpus"),
     );
-    expect(
-      extractReleaseCourses(
-        {
-          format: "cozy-release/1",
-          app: "sprout",
-          channel: "live",
-          note: "",
-          files: {},
-          data: {
-            courses: [{ id: "bad", title: "Bad", lesson_count: 1, roadmap_path: "javascript:void(0)" }],
-          },
-        },
-        pluginOrigin,
-      ),
-    ).toEqual([]);
+    await act(async () => {
+      corpusTab?.click();
+    });
+
+    const searchInput = container.querySelector('input[aria-label="Search personal lake and open CC-BY corpus"]') as HTMLInputElement;
+    expect(searchInput).toBeTruthy();
+    const nativeInputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      nativeInputValueSetter?.call(searchInput, "凍檸茶");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const searchForm = searchInput.closest("form");
+    await act(async () => {
+      searchForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(container.textContent).toContain("FRIDGE CORPUS MATCHES");
+    expect(container.textContent).toContain("唔該一杯凍檸茶");
+    expect(container.textContent).toContain("Save to lake");
+
+    expect(safeFridgeMemberUrl(corpusTicketBase, "../secret.json")).toBeUndefined();
+    expect(safeFridgeMemberUrl(corpusTicketBase, "/etc/passwd")).toBeUndefined();
+    expect(safeFridgeMemberUrl(corpusTicketBase, "audio\\clip.mp3")).toBeUndefined();
+    expect(safeFridgeMemberUrl(corpusTicketBase, "audio/clip.mp3")).toBe(`${corpusTicketBase}audio/clip.mp3`);
+    expect(searchFridgeCorpus([{ id: "1", b: 1, t: "你好", r: "nei5 hou2", e: "hello", s: "open" }], "cantonese", "hello")).toHaveLength(1);
 
     await act(async () => {
       root.unmount();
