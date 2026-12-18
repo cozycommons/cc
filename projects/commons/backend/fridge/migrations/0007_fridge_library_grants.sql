@@ -62,12 +62,12 @@ DECLARE
  role_name text;
  function_name text;
 BEGIN
- IF NOT EXISTS (SELECT FROM public.fridge_schema_migrations WHERE version = 6) THEN
+ IF NOT EXISTS (SELECT FROM public.fridge_schema_migrations WHERE version = 7) THEN
   RAISE EXCEPTION 'Fridge: migration receipt missing';
  END IF;
  FOREACH table_name IN ARRAY ARRAY['fridge_drive_accounts', 'fridge_nodes', 'fridge_enrollments', 'fridge_handoffs',
   'fridge_objects', 'fridge_object_replicas', 'fridge_tasks', 'fridge_owner_settings', 'fridge_library',
-  'fridge_library_members', 'fridge_cache_items', 'fridge_library_grants'] LOOP
+  'fridge_library_members', 'fridge_cache_items', 'fridge_usage_daily', 'fridge_library_grants'] LOOP
   IF NOT EXISTS (SELECT FROM pg_catalog.pg_class
    WHERE oid = pg_catalog.to_regclass('public.' || table_name) AND relrowsecurity) THEN
    RAISE EXCEPTION 'Fridge: table missing or RLS disabled';
@@ -89,6 +89,7 @@ BEGIN
   'public.fridge_publish_library(uuid,text,text,text,text,jsonb,text)',
   'public.fridge_sweep_cache()', 'public.fridge_open_items(uuid,uuid,text[],text[],bigint,bigint)',
   'public.fridge_pin_item(uuid,text,bigint)', 'public.fridge_cache_usage(uuid)',
+  'public.fridge_record_usage(uuid,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,bigint)',
   'public.fridge_find_member(text)'] LOOP
   IF pg_catalog.has_function_privilege('anon', function_name, 'EXECUTE')
    OR pg_catalog.has_function_privilege('authenticated', function_name, 'EXECUTE')
