@@ -110,7 +110,13 @@ const EXPORT_TABLES = [
 type ExportTable = (typeof EXPORT_TABLES)[number];
 
 const MAX_IMPORT_ROWS = 5000;
-const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 function validateCourseProgressRow(rec: Record<string, unknown>): void {
   const lessonId = rec.lesson_id;
@@ -120,7 +126,7 @@ function validateCourseProgressRow(rec: Record<string, unknown>): void {
     typeof lessonId !== "string" ||
     lessonId.trim().length === 0 ||
     lessonId.trim().length > 128 ||
-    CONTROL_CHAR_RE.test(lessonId)
+    hasControlChar(lessonId)
   ) {
     throw new Error("Invalid course_progress.lesson_id");
   }
@@ -128,14 +134,14 @@ function validateCourseProgressRow(rec: Record<string, unknown>): void {
     typeof courseId !== "string" ||
     courseId.trim().length === 0 ||
     courseId.trim().length > 128 ||
-    CONTROL_CHAR_RE.test(courseId)
+    hasControlChar(courseId)
   ) {
     throw new Error("Invalid course_progress.course_id");
   }
   if (
     typeof completedAt !== "string" ||
     completedAt.trim().length === 0 ||
-    CONTROL_CHAR_RE.test(completedAt) ||
+    hasControlChar(completedAt) ||
     Number.isNaN(Date.parse(completedAt))
   ) {
     throw new Error("Invalid course_progress.completed_at");

@@ -58,7 +58,13 @@ export interface FridgeCorpusHit {
   source: string;
 }
 
-const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 const MAX_MEMBER_PATH_LEN = 1024;
 const MAX_TICKET_REFRESHES = 3;
 const MAX_WARM_ATTEMPTS = 2;
@@ -84,7 +90,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function isSafeFridgeBaseUrl(baseUrl: unknown): baseUrl is string {
   if (typeof baseUrl !== "string") return false;
   const trimmed = baseUrl.trim();
-  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return false;
+  if (!trimmed || hasControlChar(trimmed)) return false;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
@@ -103,7 +109,7 @@ export function isSafeFridgeMemberPath(memberPath: unknown): memberPath is strin
     trimmed.length > MAX_MEMBER_PATH_LEN ||
     trimmed.startsWith("/") ||
     trimmed.includes("\\") ||
-    CONTROL_CHAR_RE.test(trimmed)
+    hasControlChar(trimmed)
   ) {
     return false;
   }

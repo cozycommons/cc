@@ -19,7 +19,13 @@ interface ModelContextLike {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 function assertObjectInput(input: unknown, allowedKeys: readonly string[]): Record<string, unknown> {
   if (input === undefined && allowedKeys.length === 0) return {};
@@ -176,7 +182,7 @@ export function registerSproutTools() {
             typeof rec.cursor !== "string" ||
             rec.cursor.length === 0 ||
             rec.cursor.length > 1024 ||
-            CONTROL_CHAR_RE.test(rec.cursor)
+            hasControlChar(rec.cursor)
           ) {
             throw new Error("cursor must be a non-empty string up to 1024 characters.");
           }

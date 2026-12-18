@@ -99,7 +99,13 @@ export const TutorSessionInput = z.strictObject({
   add_to_review: z.boolean().default(false),
 });
 
-const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 export const CourseProgressInput = z.strictObject({
   lesson_id: z
@@ -107,12 +113,12 @@ export const CourseProgressInput = z.strictObject({
     .trim()
     .min(1)
     .max(128)
-    .refine((value) => !CONTROL_CHAR_RE.test(value), "lesson_id must not contain control characters"),
+    .refine((value) => !hasControlChar(value), "lesson_id must not contain control characters"),
   course_id: z
     .string()
     .trim()
     .min(1)
     .max(128)
-    .refine((value) => !CONTROL_CHAR_RE.test(value), "course_id must not contain control characters"),
+    .refine((value) => !hasControlChar(value), "course_id must not contain control characters"),
   completed: z.boolean(),
 });
