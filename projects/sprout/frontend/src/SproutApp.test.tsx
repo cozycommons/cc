@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
 import { registerSproutTools } from "./webmcp";
+import { buildCourseModel, findCatalogLibrary, roadLayout, roadRows, structureCourse } from "./roadmapModel";
 import { parseChatGptExportClientSide } from "./exportParser";
 import { clearFridgeDataCache, safeFridgeMemberUrl, searchFridgeCorpus } from "./fridgeData";
 
@@ -754,6 +755,16 @@ describe("Sprout frontend", () => {
               videos: [],
               pdfs: [],
             },
+            {
+              id: "l-3",
+              title: "Initials & Finals",
+              order: 3,
+              week: 1,
+              sourceModule: "Chapter 3: Initials",
+              available: true,
+              videos: [],
+              pdfs: [],
+            },
           ],
         },
       ],
@@ -898,6 +909,34 @@ describe("Sprout frontend", () => {
     expect(container.querySelector('[data-testid="sprout-roadmap-view"]')).toBeTruthy();
     expect(container.textContent).toContain("Chapter 1: Mindset");
     expect(container.textContent).toContain("WEEK");
+    expect(container.textContent).toContain("CONTINUE");
+    expect(container.querySelector(".desk-road-row")).toBeTruthy();
+    expect(container.querySelector(".desk-road-cell.is-dip")).toBeTruthy();
+
+    // Toggle to original phone Step Path view and expand a stop popover
+    const stepPathBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Step path",
+    ) as HTMLButtonElement | undefined;
+    expect(stepPathBtn).toBeTruthy();
+    await act(async () => {
+      stepPathBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="sprout-step-path"]')).toBeTruthy();
+    const pathNode = container.querySelector("button.ph-node") as HTMLButtonElement | null;
+    expect(pathNode).toBeTruthy();
+    await act(async () => {
+      pathNode?.click();
+    });
+    expect(container.querySelector(".ph-pop-card")).toBeTruthy();
+    expect(container.textContent).toContain("All parts");
+
+    // Toggle back to Winding Roadmap view
+    const roadBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Roadmap",
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      roadBtn?.click();
+    });
 
     // Click first stop -> View 3: Module Stop View with 108px Thumbnail & PDF button
     const firstStop = container.querySelector("button.desk-stop") as HTMLButtonElement | null;
@@ -939,10 +978,78 @@ describe("Sprout frontend", () => {
       doneBtn?.click();
     });
     expect(progressCalls).toEqual([{ lesson_id: "l-1", course_id: "course-foundations", completed: true }]);
+    expect(container.textContent).toContain("Drill this stop in Speak");
 
     await act(async () => {
       root.unmount();
     });
+  });
+
+  test("roadmapModel matches original Sprout SCENE grouping, packed layout, and snaking roadRows", () => {
+    const kickstarter = {
+      id: "ks",
+      rank: 3,
+      title: "Confident Cantonese Kickstarter",
+      fridgeLabel: "sprout-cantonese-kickstarter",
+      lessons: [
+        { id: "k0", title: "0.0 Intro to Jyutping", order: 0, available: true, videos: [] },
+        { id: "k1a", title: "Ordering Dim Sum (Breakdown)", order: 1, available: true, videos: [] },
+        { id: "k1b", title: "Ordering Dim Sum (Listening)", order: 2, available: true, videos: [] },
+        { id: "k1c", title: "Ordering Dim Sum (Vocal Hacks)", order: 3, available: true, videos: [] },
+        { id: "k1d", title: "1.1 Core Phrases", order: 4, available: true, videos: [] },
+        { id: "k2a", title: "2.1 Taking the MTR", order: 5, available: false, videos: [] },
+      ],
+    };
+
+    const structured = structureCourse(kickstarter);
+    expect(structured.groups.map((g) => g.label)).toEqual(["Start", "Chapter 1", "Chapter 2"]);
+    // All 3 (Breakdown)/(Listening)/(Vocal Hacks) lessons merge into one scene stop before Chapter 1
+    expect(structured.groups[1]?.stops.map((s) => s.title)).toEqual([
+      "Ordering Dim Sum",
+      "Chapter 1: Core Phrases",
+    ]);
+    expect(structured.groups[1]?.stops[0]?.lessons).toHaveLength(3);
+
+    const model = buildCourseModel(kickstarter, new Set(["k0"]));
+    expect(model.stops[0]?.state).toBe("done");
+    expect(model.stops[1]?.state).toBe("current");
+    expect(model.stops[3]?.state).toBe("unavailable");
+
+    // Lesson-numbered courses pack 3-up at >=1000px and 2-up at >=640px
+    expect(roadLayout(model, 1100)).toEqual({ packed: true, per: 3, cols: 3 });
+    expect(roadLayout(model, 860)).toEqual({ packed: true, per: 2, cols: 4 });
+
+    const road = roadRows(model.stops, 3, false);
+    expect(road.rows).toHaveLength(2);
+    expect(road.rows[0]?.reverse).toBe(false);
+    expect(road.rows[1]?.reverse).toBe(true);
+    expect(road.lines).toHaveLength(3);
+    expect(road.lines[0]?.done).toBe(true);
+
+    // findCatalogLibrary prefers the newest sprout-catalog* label
+    const picked = findCatalogLibrary([
+      {
+        library_id: "old",
+        label: "sprout-catalog",
+        kind: "media",
+        entry: "",
+        app: "sprout",
+        member_count: 261,
+        bytes: 1000,
+        published_at: "2026-12-17T07:00:00Z",
+      },
+      {
+        library_id: "new",
+        label: "sprout-catalog-v2",
+        kind: "media",
+        entry: "",
+        app: "sprout",
+        member_count: 261,
+        bytes: 1000,
+        published_at: "2026-12-17T08:00:00Z",
+      },
+    ]);
+    expect(picked?.library_id).toBe("new");
   });
 
   test("registers WebMCP Fridge tools on document.modelContext and gates warm behind confirmation", async () => {

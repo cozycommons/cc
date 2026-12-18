@@ -4,9 +4,10 @@ import { BookOpen, Compass, Film, Sparkles } from "lucide-react";
 import type { FridgeLibraryItem } from "../api";
 import { FridgeCourses } from "./FridgeCourses";
 import { FridgeCourseStudio } from "./FridgeCourseStudio";
+import { findCatalogLibrary } from "../roadmapModel";
 
 const CATALOG_PACK_RE =
-  /^(sprout-catalog|sprout-pdfs|sprout-packs|sprout-corpus|sprout-canto-mando-|sprout-cantonese-)/;
+  /^(sprout-catalog(?:-v\d+)?|sprout-pdfs|sprout-packs|sprout-corpus|sprout-canto-mando-|sprout-cantonese-)/;
 const DATA_ONLY_LIB_RE = /^(sprout-packs|sprout-corpus)$/;
 
 interface RoadmapViewProps {
@@ -69,7 +70,7 @@ export function RoadmapView({
 }: RoadmapViewProps) {
   const [selectedStep, setSelectedStep] = useState(ROADMAP_STOPS[0].step);
   const activeStop = ROADMAP_STOPS.find((s) => s.step === selectedStep) ?? ROADMAP_STOPS[0];
-  const hasFridgeCatalog = fridgeCourses.some((item) => item.label === "sprout-catalog");
+  const hasFridgeCatalog = Boolean(findCatalogLibrary(fridgeCourses));
 
   return (
     <div className="sp-stack">
@@ -79,6 +80,7 @@ export function RoadmapView({
           userId={userId}
           completedLessons={completedLessons}
           onToggleLessonDone={onToggleLessonDone}
+          onJumpSpeak={onJumpSpeak}
           initialMode="roadmap"
         />
       ) : (
@@ -181,7 +183,7 @@ export function CoursesView({
   const [selectedId, setSelectedId] = useState(COURSE_SLOTS[0].id);
   const selected = COURSE_SLOTS.find((c) => c.id === selectedId) ?? COURSE_SLOTS[0];
   const visibleCourseLibs = fridgeCourses.filter((item) => !DATA_ONLY_LIB_RE.test(item.label));
-  const hasFridgeCatalog = visibleCourseLibs.some((item) => item.label === "sprout-catalog");
+  const hasFridgeCatalog = Boolean(findCatalogLibrary(visibleCourseLibs));
   const extraFridgeItems = hasFridgeCatalog
     ? visibleCourseLibs.filter((item) => !CATALOG_PACK_RE.test(item.label))
     : visibleCourseLibs;
@@ -195,6 +197,7 @@ export function CoursesView({
             userId={userId}
             completedLessons={completedLessons}
             onToggleLessonDone={onToggleLessonDone}
+            onJumpSpeak={onJumpSpeak}
             initialMode="courses"
           />
         )}
