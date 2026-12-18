@@ -11,6 +11,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -65,6 +66,11 @@ SYSLINK_GAMES: dict[str, dict[str, Any]] = {
         "fridge_label": "timesplitters2",
     },
 }
+
+MAX_TELEMETRY_RTT_MS = 10_000.0
+MAX_TELEMETRY_FRAMES = 10_000_000_000
+MAX_TELEMETRY_MACS = 64
+TELEMETRY_FIELDS = ("rtt_ms", "max_frame_bytes", "tx_frames", "rx_frames", "mac_count")
 
 
 def _env_int(name: str, default: int, low: int, high: int) -> int:
@@ -140,6 +146,7 @@ class SyslinkSettings:
     release: str = "v0.5.2"
     note: str = ""
     max_players: int = 8
+    is_private: bool = False
 
 
 @dataclass
@@ -151,6 +158,11 @@ class SyslinkMember:
     relay_connected: bool = False
     reported_build: str | None = None
     reported_region: str | None = None
+    rtt_ms: float | None = None
+    max_frame_bytes: int | None = None
+    tx_frames: int = 0
+    rx_frames: int = 0
+    mac_count: int = 0
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
 
@@ -247,6 +259,7 @@ class SyslinkRoomHub:
             "title_id": game_meta["title_id"],
             "host_user_id": room.host_user_id,
             "is_host": viewer_user_id == room.host_user_id,
+            "is_private": s.is_private,
             "status": "live" if connected_count > 0 else "waiting",
             "max_players": s.max_players,
             "member_count": len(members),
@@ -258,6 +271,7 @@ class SyslinkRoomHub:
                 "release": s.release,
                 "note": s.note,
                 "max_players": s.max_players,
+                "is_private": s.is_private,
                 "expected_xbe_sha1": game_meta["xbe_sha1"].get(s.region),
             },
             "members": [
@@ -270,7 +284,21 @@ class SyslinkRoomHub:
                     "connected": m.relay_connected,
                     "build": m.reported_build,
                     "region": m.reported_region,
-                    "region_mismatch": bool(m.reported_region and m.reported_region.lower() != s.region),
+                    "region_mismatch": bool(
+                        m.reported_region
+                        and m.reported_region.lower() != "unknown"
+                        and m.reported_region.lower() != s.region
+                    ),
+                    "release_mismatch": bool(
+                        m.reported_build
+                        and m.reported_build.lower() != "unknown"
+                        and m.reported_build != s.release
+                    ),
+                    "rtt_ms": m.rtt_ms,
+                    "max_frame_bytes": m.max_frame_bytes,
+                    "tx_frames": m.tx_frames,
+                    "rx_frames": m.rx_frames,
+                    "mac_count": m.mac_count,
                 }
                 for m in members
             ],
@@ -279,6 +307,12 @@ class SyslinkRoomHub:
     def list_rooms(self, *, viewer_user_id: str, game: str | None = None) -> list[dict[str, Any]]:
         self.sweep()
         rooms = sorted(self.rooms.values(), key=lambda r: r.created_at, reverse=True)
+        rooms = [
+            r for r in rooms
+            if (not r.settings.is_private)
+            or r.host_user_id == viewer_user_id
+            or viewer_user_id in r.members
+        ]
         if game:
             rooms = [r for r in rooms if r.settings.game == game]
         return [self.serialize(room, viewer_user_id=viewer_user_id) for room in rooms]
@@ -402,7 +436,39 @@ class SyslinkRoomHub:
         member = room.members.get(user_id) if room is not None else None
         if member is not None:
             member.relay_connected = False
+            member.rtt_ms = None
+            member.max_frame_bytes = None
+            member.tx_frames = 0
+            member.rx_frames = 0
+            member.mac_count = 0
             member.last_seen_at = self.clock()
+
+    def record_telemetry(self, code: str, user_id: str, payload: dict[str, Any]) -> bool:
+        room = self.rooms.get(code)
+        member = room.members.get(user_id) if room is not None else None
+        if member is None or not member.relay_connected:
+            return False
+        updates: dict[str, Any] = {}
+        for key in TELEMETRY_FIELDS:
+            if key not in payload:
+                continue
+            raw = payload[key]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+                return False
+            if key == "rtt_ms":
+                updates[key] = round(max(0.0, min(MAX_TELEMETRY_RTT_MS, float(raw))), 1)
+            elif key == "max_frame_bytes":
+                updates[key] = max(0, min(MAX_DATAGRAM_BYTES, int(raw)))
+            elif key in ("tx_frames", "rx_frames"):
+                updates[key] = max(0, min(MAX_TELEMETRY_FRAMES, int(raw)))
+            elif key == "mac_count":
+                updates[key] = max(0, min(MAX_TELEMETRY_MACS, int(raw)))
+        if not updates:
+            return False
+        for key, value in updates.items():
+            setattr(member, key, value)
+        member.last_seen_at = self.clock()
+        return True
 
     def peers(self, code: str) -> list[RelaySeat]:
         room = self.rooms.get(code)
@@ -467,6 +533,7 @@ class CreateSyslinkRoomRequest(BaseModel):
     release: str = "v0.5.2"
     note: str = Field(default="", max_length=80)
     max_players: int = Field(default=8, ge=2, le=16)
+    is_private: bool = False
 
     def settings(self) -> SyslinkSettings:
         return SyslinkSettings(
@@ -475,6 +542,7 @@ class CreateSyslinkRoomRequest(BaseModel):
             release=self.release.strip(),
             note=self.note.strip(),
             max_players=self.max_players,
+            is_private=self.is_private,
         )
 
 
@@ -484,6 +552,7 @@ class UpdateSyslinkRoomRequest(BaseModel):
     release: str | None = None
     note: str | None = Field(default=None, max_length=80)
     max_players: int | None = Field(default=None, ge=2, le=16)
+    is_private: bool | None = None
 
     def changes(self) -> dict[str, Any]:
         raw = self.model_dump(exclude_none=True)

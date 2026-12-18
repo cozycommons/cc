@@ -279,3 +279,44 @@ def test_host_grace_sweep_closes_abandoned_room(syslink):
     now[0] += 15.0
     assert env.as_user("alice").get("/arcade/syslink/rooms").json()["rooms"] == []
     assert env.as_user("alice").get(f"/arcade/syslink/rooms/{code}").status_code == 404
+
+
+def test_relay_records_cozy_link_telemetry_and_flags_release_mismatch(syslink):
+    env = syslink()
+    code = env.as_user("alice").post("/arcade/syslink/rooms", json={"region": "usa"}).json()["code"]
+    t_alice = env.as_user("alice").get(f"/arcade/syslink/rooms/{code}").json()["relay"]["ticket"]
+    t_bob = env.as_user("bob").get(f"/arcade/syslink/rooms/{code}").json()["relay"]["ticket"]
+
+    ws_a = connect(env, t_alice)
+    expect(ws_a, "hello")
+    ws_b = connect(env, t_bob, build="v0.5.1")
+    expect(ws_b, "hello")
+    assert expect(ws_b, "warning")["code"] == "release_mismatch"
+
+    ws_a.send_json({"t": "telemetry", "rtt_ms": 42.34, "max_frame_bytes": 9999, "tx_frames": 10, "rx_frames": 7, "mac_count": 1})
+    ws_a.send_json({"t": "telemetry", "rtt_ms": float("nan")})
+    assert expect(ws_a, "error")["code"] == "invalid_telemetry"
+    ws_a.send_json({"t": "ping", "ts": 1.0})
+    expect(ws_a, "pong")
+
+    members = {m["user_id"]: m for m in env.as_user("alice").get(f"/arcade/syslink/rooms/{code}").json()["members"]}
+    assert members["alice"]["rtt_ms"] == 42.3
+    assert members["alice"]["max_frame_bytes"] == MAX_DATAGRAM_BYTES
+    assert (members["alice"]["tx_frames"], members["alice"]["rx_frames"], members["alice"]["mac_count"]) == (10, 7, 1)
+    assert members["alice"]["release_mismatch"] is False
+    assert members["bob"]["release_mismatch"] is True
+    assert members["bob"]["rtt_ms"] is None
+
+
+def test_private_room_is_unlisted_but_joinable_by_code(syslink):
+    env = syslink()
+    code = env.as_user("alice").post("/arcade/syslink/rooms", json={"is_private": True}).json()["code"]
+
+    assert [r["code"] for r in env.as_user("alice").get("/arcade/syslink/rooms").json()["rooms"]] == [code]
+    assert env.as_user("bob").get("/arcade/syslink/rooms").json()["rooms"] == []
+
+    joined = env.as_user("bob").get(f"/arcade/syslink/rooms/{code}")
+    assert joined.status_code == 200
+    assert joined.json()["is_private"] is True
+    assert [r["code"] for r in env.as_user("bob").get("/arcade/syslink/rooms").json()["rooms"]] == [code]
+    assert env.as_user("cara").get("/arcade/syslink/rooms").json()["rooms"] == []

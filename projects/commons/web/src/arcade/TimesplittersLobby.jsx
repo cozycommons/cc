@@ -26,6 +26,7 @@ const DEFAULT_DRAFT = {
   release: 'v0.5.2',
   note: '',
   max_players: 8,
+  is_private: false,
 };
 
 const CONSOLE_COUNTS = [2, 4, 6, 8, 12, 16];
@@ -80,6 +81,15 @@ function RoomSettingsFields({ gameMeta, settings, disabled, onChange }) {
           onChange={(e) => onChange({ note: e.target.value })}
           placeholder="e.g. Virus + bots · 4P split-screen welcome"
         />
+      </label>
+      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexDirection: 'row', gridColumn: '1 / -1' }}>
+        <input
+          type="checkbox"
+          checked={Boolean(settings.is_private)}
+          disabled={disabled}
+          onChange={(e) => onChange({ is_private: e.target.checked })}
+        />
+        <span>Private / Unlisted (invite link or code only)</span>
       </label>
     </div>
   );
@@ -341,7 +351,10 @@ export default function TimesplittersLobby() {
                   {rooms.map((r) => (
                     <li key={r.code}>
                       <div>
-                        <strong>{r.settings.region_label} · {r.settings.release}</strong>
+                        <strong>
+                          {r.settings.region_label} · {r.settings.release}
+                          {r.settings.is_private && <span className="halo-tag" style={{ marginLeft: '0.45rem' }}>Private</span>}
+                        </strong>
                         <p>
                           {r.member_count}/{r.max_players} consoles · {r.connected_count} linked
                           {r.settings.note ? ` · ${r.settings.note}` : ''}
@@ -376,6 +389,7 @@ export default function TimesplittersLobby() {
               </div>
               <p>
                 Region: <strong>{room.settings.region_label}</strong> · split2 <code>{room.settings.release}</code>
+                {room.settings.is_private ? ' · Private (unlisted)' : ''}
                 {room.settings.note ? ` · ${room.settings.note}` : ''}
               </p>
 
@@ -448,9 +462,15 @@ export default function TimesplittersLobby() {
                   <li key={m.user_id}>
                     <div>
                       <span className="halo-roster-name">{m.name}</span>
-                      {(m.build || m.region) && (
+                      {(m.build || m.region || (m.connected && typeof m.max_frame_bytes === 'number' && m.max_frame_bytes > 0)) && (
                         <p style={{ fontSize: '0.82rem', opacity: 0.78, margin: '0.15rem 0 0' }}>
-                          {m.build || 'split2'}{m.region ? ` · ${m.region.toUpperCase()}` : ''}
+                          {[
+                            m.build || (m.region ? 'split2' : null),
+                            m.region ? m.region.toUpperCase() : null,
+                            m.connected && typeof m.max_frame_bytes === 'number' && m.max_frame_bytes > 0
+                              ? `max ${m.max_frame_bytes} B`
+                              : null,
+                          ].filter(Boolean).join(' · ')}
                         </p>
                       )}
                     </div>
@@ -459,7 +479,11 @@ export default function TimesplittersLobby() {
                       <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>
                         {m.connected ? 'Linked' : 'Lobby'}
                       </span>
+                      {m.connected && typeof m.rtt_ms === 'number' && (
+                        <span className="halo-tag">{Math.round(m.rtt_ms)} ms</span>
+                      )}
                       {m.region_mismatch && <span className="halo-tag">Region mismatch</span>}
+                      {m.release_mismatch && <span className="halo-tag">Release mismatch</span>}
                       {!m.is_host && (
                         <span className={`halo-tag ${m.ready ? 'ready' : ''}`}>
                           {m.ready ? 'Ready' : 'Waiting'}

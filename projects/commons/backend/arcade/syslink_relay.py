@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass
@@ -59,6 +60,7 @@ class SyslinkPeer:
         seat: RelaySeat,
         limits: RelayLimits,
         *,
+        reported_build: str | None = None,
         reported_region: str | None = None,
     ):
         self.websocket = websocket
@@ -69,6 +71,7 @@ class SyslinkPeer:
         self.name = seat.name
         self.room_region = seat.region
         self.room_release = seat.release
+        self.reported_build = reported_build
         self.reported_region = reported_region
         self.control: deque[str] = deque()
         self.datagrams: deque[bytes] = deque(maxlen=limits.queue)
@@ -187,7 +190,8 @@ class SyslinkRelay:
             claims["user_id"],
             seat,
             self.limits,
-            reported_region=region.strip().lower() if region else None,
+            reported_build=build.strip()[:32] if build and build.strip() else None,
+            reported_region=region.strip().lower()[:16] if region and region.strip() else None,
         )
 
     def _register(self, peer: SyslinkPeer) -> None:
@@ -223,6 +227,16 @@ class SyslinkRelay:
                 "t": "warning",
                 "code": "region_mismatch",
                 "detail": f"Your build is {peer.reported_region.upper()}, but this room is {peer.room_region.upper()}.",
+            })
+        if (
+            peer.reported_build
+            and peer.reported_build.lower() != "unknown"
+            and peer.reported_build != peer.room_release
+        ):
+            peer.send_control({
+                "t": "warning",
+                "code": "release_mismatch",
+                "detail": f"Your build is {peer.reported_build}, but this room expects {peer.room_release}.",
             })
         self._broadcast(
             peer.code,
@@ -269,9 +283,13 @@ class SyslinkRelay:
         kind = message["t"]
         if kind == "ping":
             reply: dict[str, Any] = {"t": "pong"}
-            if isinstance(message.get("ts"), (int, float)):
-                reply["ts"] = message["ts"]
+            ts = message.get("ts")
+            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts):
+                reply["ts"] = ts
             peer.send_control(reply)
+        elif kind == "telemetry":
+            if not self.hub.record_telemetry(peer.code, peer.user_id, message):
+                peer.send_control({"t": "error", "code": "invalid_telemetry", "detail": "invalid telemetry fields"})
         else:
             peer.send_control({"t": "error", "code": "unknown_message", "detail": kind[:32]})
 
