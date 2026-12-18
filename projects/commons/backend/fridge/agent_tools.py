@@ -7,11 +7,14 @@ Honors docs/cozy-fridge/TECH.md Invariant 4:
 """
 import re
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
+from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
 from cc_mcp.server import READ_SCOPE, ToolProvider
+from . import metrics
 from .routes import APP_SLUG_RE, AppSlug, env_cache_config
 from .store import Store
 
@@ -174,6 +177,20 @@ def settings_view(client, user) -> dict:
     }
 
 
+def usage_metrics(client, user, days: int = 30) -> dict:
+    fridge = store_for(client)
+    uid = str(user.id)
+    config = env_cache_config()
+    return metrics.compute_metrics(
+        fridge.usage_daily(uid, days),
+        libraries=fridge.library(uid),
+        objects_summary=fridge.objects_summary(uid),
+        cache_usage=fridge.cache_usage(uid) or {},
+        cap_bytes=config.max_bytes,
+        days=days,
+    )
+
+
 def register_tools(mcp, context):
     async def invoke(operation, *args):
         access = context.need_scope(READ_SCOPE)
@@ -200,6 +217,11 @@ def register_tools(mcp, context):
         """Read your Cozy Fridge settings (tailnet auto-approve and VPS hot-cache TTL hours)."""
         return await invoke(settings_view)
 
+    @mcp.tool(annotations={'readOnlyHint': True, 'openWorldHint': False})
+    async def fridge_usage_metrics(days: Annotated[int, Field(ge=1, le=365)] = 30) -> dict:
+        """Inspect per-app and per-endpoint cold-tier thaws, hot-cache hit rate, bytes served, and estimated storage/egress savings."""
+        return await invoke(usage_metrics, days)
+
 
 provider = ToolProvider(
     'fridge',
@@ -209,9 +231,10 @@ provider = ToolProvider(
         'fridge_cache_status': 'read',
         'fridge_nodes_status': 'read',
         'fridge_settings': 'read',
+        'fridge_usage_metrics': 'read',
     },
     title='Cozy Fridge',
-    description='Read-only status of your encrypted Fridge libraries, VPS hot cache, enrolled fleet nodes, and settings.',
-    url='https://cozycommons.dev/account#fridge',
+    description='Read-only status, cold-tier usage metrics, and estimated savings for your encrypted Fridge libraries and VPS hot cache.',
+    url='https://cozycommons.dev/fridge',
     status=status,
 )

@@ -22,12 +22,15 @@ HOSTILE_STRINGS = [
 
 
 class FakeFridgeStore:
-    def __init__(self, libraries=None, cache_usage=None, cache_items=None, nodes=None, settings=None):
+    def __init__(self, libraries=None, cache_usage=None, cache_items=None, nodes=None, settings=None,
+                 usage_rows=None, objects_summary=None):
         self._libraries = libraries or []
         self._cache_usage = cache_usage or {}
         self._cache_items = cache_items or []
         self._nodes = nodes or []
         self._settings = settings or {}
+        self._usage_rows = usage_rows or []
+        self._objects_summary = objects_summary or {}
 
     def library(self, owner_user_id: str, app: str | None = None) -> list[dict]:
         rows = [row for row in self._libraries if row['owner_user_id'] == owner_user_id]
@@ -49,6 +52,15 @@ class FakeFridgeStore:
 
     def settings(self, owner_user_id: str) -> dict:
         return self._settings.get(owner_user_id, {'auto_approve_tailnet': True, 'cache_ttl_hours': 168})
+
+    def usage_daily(self, owner_user_id: str, days: int) -> list[dict]:
+        return [row for row in self._usage_rows if row['owner_user_id'] == owner_user_id]
+
+    def objects_summary(self, owner_user_id: str) -> dict:
+        return self._objects_summary.get(
+            owner_user_id,
+            {'object_count': 0, 'unpacked_bytes': 0, 'packed_bytes': 0},
+        )
 
 
 def make_server(monkeypatch, store: FakeFridgeStore, scopes=None):
@@ -164,6 +176,40 @@ async def test_fridge_mcp_lists_owned_libraries_cache_nodes_and_settings(monkeyp
             alice_id: {'auto_approve_tailnet': True, 'cache_ttl_hours': 72},
             bob_id: {'auto_approve_tailnet': False, 'cache_ttl_hours': 24},
         },
+        usage_rows=[
+            {
+                'owner_user_id': alice_id,
+                'day': '2026-12-17',
+                'app': 'sprout',
+                'endpoint': 'fridge_content',
+                'library_label': 'sprout-catalog',
+                'hot_hits': 9,
+                'cold_thaws': 1,
+                'evictions': 0,
+                'bytes_thawed': 1 << 30,
+                'bytes_served': 5 << 30,
+                'thaw_ms_total': 2400,
+                'thaw_samples': 1,
+            },
+            {
+                'owner_user_id': bob_id,
+                'day': '2026-12-17',
+                'app': 'arcade',
+                'endpoint': 'arcade_map',
+                'library_label': 'bob-private',
+                'hot_hits': 50,
+                'cold_thaws': 5,
+                'evictions': 0,
+                'bytes_thawed': 999,
+                'bytes_served': 999,
+                'thaw_ms_total': 1000,
+                'thaw_samples': 1,
+            },
+        ],
+        objects_summary={
+            alice_id: {'object_count': 60, 'unpacked_bytes': 60 << 30, 'packed_bytes': 58 << 30},
+            bob_id: {'object_count': 99, 'unpacked_bytes': 99 << 30, 'packed_bytes': 99 << 30},
+        },
     )
 
     mcp, db = make_server(monkeypatch, store)
@@ -177,6 +223,7 @@ async def test_fridge_mcp_lists_owned_libraries_cache_nodes_and_settings(monkeyp
             'fridge_cache_status',
             'fridge_nodes_status',
             'fridge_settings',
+            'fridge_usage_metrics',
         }
         assert all(tool.annotations.readOnlyHint is True for tool in tools.values())
 
@@ -204,6 +251,15 @@ async def test_fridge_mcp_lists_owned_libraries_cache_nodes_and_settings(monkeyp
 
         settings = (await client.call_tool('fridge_settings', {})).data
         assert settings == {'auto_approve_tailnet': True, 'cache_ttl_hours': 72}
+
+        usage = (await client.call_tool('fridge_usage_metrics', {'days': 30})).data
+        assert usage['totals']['hot_hits'] == 9
+        assert usage['totals']['cold_thaws'] == 1
+        assert usage['totals']['hit_ratio'] == 0.9
+        assert usage['totals']['drive_bytes_avoided'] == 4 << 30
+        assert usage['storage']['cold_offloaded_bytes'] == (60 << 30) - 1024
+        assert usage['savings']['monthly_storage_saved_usd']['vps_block'] > 5.0
+        assert [row['library_label'] for row in usage['by_endpoint']] == ['sprout-catalog']
 
 
 @pytest.mark.asyncio
@@ -291,6 +347,36 @@ async def test_fridge_mcp_never_emits_hostile_names_or_raw_paths(monkeypatch):
                 'approval_witness': 'tailnet_owner',
             },
         ],
+        usage_rows=[
+            {
+                'owner_user_id': user_id,
+                'day': HOSTILE_STRINGS[0],
+                'app': HOSTILE_STRINGS[1],
+                'endpoint': 'fridge_content',
+                'library_label': 'safe-pack',
+                'hot_hits': 1,
+                'cold_thaws': 1,
+                'evictions': 0,
+                'bytes_thawed': 100,
+                'bytes_served': 200,
+                'thaw_ms_total': 500,
+                'thaw_samples': 1,
+            },
+            {
+                'owner_user_id': user_id,
+                'day': '2026-12-17',
+                'app': 'sprout',
+                'endpoint': HOSTILE_STRINGS[2],
+                'library_label': HOSTILE_STRINGS[3],
+                'hot_hits': 1,
+                'cold_thaws': 1,
+                'evictions': 0,
+                'bytes_thawed': 100,
+                'bytes_served': 200,
+                'thaw_ms_total': 500,
+                'thaw_samples': 1,
+            },
+        ],
     )
 
     mcp, db = make_server(monkeypatch, store)
@@ -299,7 +385,8 @@ async def test_fridge_mcp_never_emits_hostile_names_or_raw_paths(monkeypatch):
 
     async with Client(mcp) as client:
         payloads = []
-        for tool_name in ('fridge_list_library', 'fridge_cache_status', 'fridge_nodes_status', 'fridge_settings'):
+        for tool_name in ('fridge_list_library', 'fridge_cache_status', 'fridge_nodes_status', 'fridge_settings',
+                          'fridge_usage_metrics'):
             payloads.append(json.dumps((await client.call_tool(tool_name, {})).data))
 
     combined = '\n'.join(payloads)
