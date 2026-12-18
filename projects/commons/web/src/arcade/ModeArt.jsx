@@ -132,28 +132,62 @@ function HaloRing() {
   </>;
 }
 
-function TwinSunFront() {
+function StormtrooperFront() {
   return <>
-    <path fill="#2a1f4a" d="M0 18h64v10H0z"/>
-    <path fill="#e9e4ff" d="M3 3h1v1H3zm9 6h1v1h-1zm8-5h1v1h-1zm9 9h1v1h-1zM5 14h1v1H5zm56-11h1v1h-1zm-4 10h1v1h-1zM34 2h1v1h-1z"/>
-    <path fill="#9fe7ff" d="M16 12h1v1h-1zm23-8h1v1h-1z"/>
-    <path fill="#ff8a3d" d="M45 7h5v1h1v4h-1v1h-5v-1h-1V8h1z"/>
-    <path fill="#ffc861" d="M46 8h3v1h1v2h-1v1h-3v-1h-1V9h1z"/>
-    <path fill="#fff0b3" d="M53 12h3v1h1v2h-1v1h-3v-1h-1v-2h1z"/>
-    <path fill="#3a4766" d="M6 8h15v1h4v2h-4v1H6l-2-1V9z"/>
-    <path fill="#8ea3c7" d="M7 8h13v1H7zm1 2h11v1H8z"/>
-    <path fill="#c9d6ee" d="M11 6h4v2h-4z"/>
-    <path fill="#6ff0ff" d="M3 9h1v2H3z"/>
-    <path fill="#3a4766" d="M27 14h9v1h2v1h-2v1h-9l-1-1v-1z"/>
-    <path fill="#8ea3c7" d="M28 15h7v1h-7z"/>
-    <path fill="#6ff0ff" d="M25 15h1v1h-1z"/>
-    <path fill="#c4884d" d="M0 27h10v-2h9v1h8v-2h12v2h9v-1h16v15H0z"/>
-    <path fill="#e2ad6b" d="M0 27h10v-2h9v1h8v-2h12v2h9v-1h16v2H47v1h-9v-2H28v2h-9v-1h-9v2H0z"/>
-    <path fill="#8d5a34" d="M0 33h64v7H0z"/>
-    <path fill="none" stroke="#5de4ff" strokeOpacity=".55" strokeWidth=".5" d="M0 30.5h64M0 35.5h64M32 27v13M22 27l-8 13M42 27l8 13M12 27L0 37M52 27l12 10"/>
-    <path fill="#20304d" d="M31 19h2v8h-2z"/>
-    <path fill="#5de4ff" d="M30 18h4v1h-4zm-1 2h1v1h-1zm5 0h1v1h-1z"/>
-    <path fill="#ff5d6e" d="M33 20h3v2h-3z"/>
+    {/* Calm space sky & desert horizon */}
+    <path fill="#142642" d="M0 21h64v11H0z"/>
+    <path fill="#223554" d="M0 26h64v6H0z"/>
+    {/* Sparse crisp stars */}
+    <path fill="#cfefff" d="M5 4h1v1H5zm22 3h1v1h-1zm31-2h1v1h-1zm3 11h1v1h-1zM4 17h1v1H4z"/>
+    <path fill="#ffd98a" d="M18 5h1v1h-1zm38 3h1v1h-1z"/>
+    {/* Star Destroyer silhouette upper-left */}
+    <path fill="#1f314d" d="M2 10h12v1h6v1h5v1h-5v1h-8v1H4v-1H2z"/>
+    <path fill="#6d85a6" d="M3 10h11v1h6v1h4v1H12v-1H3z"/>
+    <path fill="#bdd0e6" d="M5 10h8v1H5zm5 1h7v1h-7z"/>
+    <path fill="#3c5273" d="M5 8h5v2H5z"/>
+    <path fill="#9fb6d1" d="M5 7h1v1H5zm4 0h1v1H9zM6 8h3v1H6z"/>
+    <path fill="#5de4ff" d="M1 11h1v2H1z"/>
+    {/* Twin suns low on left horizon */}
+    <path fill="#ff8f3d" d="M6 28h7v3H6zm1-1h5v1H7z"/>
+    <path fill="#ffd269" d="M7 28h5v3H7zm1-1h3v1H8z"/>
+    <path fill="#fff1b8" d="M8 29h3v2H8zm7 0h3v2h-3z"/>
+    {/* Clean horizon & ground */}
+    <path fill="#101828" d="M0 32h64v8H0z"/>
+    <path fill="#e3a054" d="M0 31h64v1H0z"/>
+    {/* Shoulders, black neck & top of chest armor */}
+    <path fill="#09101d" d="M23 36h4v-2h5v-4h20v4h5v2h4v4H23z"/>
+    <path fill="#e6eef7" d="M24 37h8v3h-8zm2-2h7v2h-7zm26 2h8v3h-8zm-1-2h7v2h-7zm-15 1h12v4H36z"/>
+    <path fill="#ffffff" d="M26 35h6v2h-6zm-2 2h5v2h-5zm12-1h7v2h-7z"/>
+    <path fill="#9fb4cc" d="M54 35h4v5h-4zm2 2h4v3h-4zm-11-1h3v4h-3z"/>
+    {/* Stormtrooper helmet silhouette */}
+    <path fill="#09101d" d="M36 4h12v1h3v1h2v2h1v2h1v4h1v2h1v8h-1v4h-2v2h-2v1H32v-1h-2v-2h-2v-4h-1v-8h1v-2h1v-4h1V8h1V6h2V5h3z"/>
+    {/* Glossy white dome */}
+    <path fill="#e6eef7" d="M36 5h12v1h3v1h1v2h1v4H31V9h1V7h1V6h3z"/>
+    <path fill="#ffffff" d="M36 5h9v1h-9zm-3 1h9v1h-9zm-1 1h7v2h-7zm-1 2h4v4h-4z"/>
+    <path fill="#9fb4cc" d="M48 6h3v1h-3zm2 1h2v2h-2zm1 2h2v4h-2z"/>
+    <path fill="#6d839e" d="M52 9h1v4h-1z"/>
+    {/* Brow band & ear caps */}
+    <path fill="#0b1220" d="M30 13h24v1H30zm8 1h8v1h-8z"/>
+    <path fill="#334155" d="M32 13h6v1h-6z"/>
+    <path fill="#8aa1ba" d="M28 17h2v7h-2zm26 0h2v7h-2z"/>
+    <path fill="#0b1220" d="M28 19h1v2h-1zm27 0h1v2h-1z"/>
+    {/* Faceplate & flared cheeks */}
+    <path fill="#e6eef7" d="M30 14h24v7h1v7h-2v2H31v-2h-2v-7h1z"/>
+    <path fill="#ffffff" d="M30 14h3v14h-3zm9 1h6v6h-6zm-10 6h3v7h-3z"/>
+    <path fill="#9fb4cc" d="M51 14h3v14h-3zm2 7h2v7h-2zm-4 7h4v2h-4z"/>
+    <path fill="#6d839e" d="M53 17h1v11h-1z"/>
+    {/* Eye lenses, cheek traps, blue stripes & frown vocoder */}
+    <path fill="#0b1220" d="M31 15h8v2h-1v1h-6v-1h-1zm14 0h8v2h-1v1h-6v-1h-1z"/>
+    <path fill="#2d3e56" d="M32 15h3v1h-3zm14 0h3v1h-3z"/>
+    <path fill="#627894" d="M30 19h4v2h-4zm20 0h4v2h-4z"/>
+    <path fill="#3b82f6" d="M30 23h2v1h-2zm0 2h2v1h-2zm22-2h2v1h-2zm0 2h2v1h-2z"/>
+    <path fill="#0b1220" d="M38 22h8v1h2v1h1v2h-3v-1h-1v-1h-6v1h-1v1h-3v-2h1v-1h2z"/>
+    <path fill="#475569" d="M39 22h1v1h-1zm2 0h2v1h-2zm3 0h1v1h-1z"/>
+    {/* Chin vocoder & aerators */}
+    <path fill="#0b1220" d="M39 27h6v3h-6z"/>
+    <path fill="#334155" d="M40 27h1v2h-1zm3 0h1v2h-1z"/>
+    <path fill="#1e293b" d="M33 27h3v3h-3zm15 0h3v3h-3z"/>
+    <path fill="#8aa1ba" d="M34 28h1v1h-1zm16 0h1v1h-1z"/>
   </>;
 }
 
@@ -186,7 +220,7 @@ const SCENES = {
   coop: {Scene: CoopArena, background: '#255a58'},
   wasm: {Scene: WasmCore, background: '#273654'},
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
-  openbf: {Scene: TwinSunFront, background: '#120d24'},
+  openbf: {Scene: StormtrooperFront, background: '#0b162a'},
   web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
 };
