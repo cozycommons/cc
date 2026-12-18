@@ -48,8 +48,8 @@ needs blobs at the edge, or VPS egress or disk becomes the limit.
     the VPS relay into the grantee's freezer, paced by a capped spool. The
     transfer survives either machine going offline. A delivered copy cannot be
     revoked, and the approval screen says so.
-12. Disc images and game saves can never be shared with another member. They
-    move only between the owner's own machines and accounts.
+12. Disc images and game saves can be shared like anything else, by the
+    owner's own choice.
 13. Agents connected to Commons MCP can list and search their member's objects
     and propose a thaw, a pin or a grant. A proposal does nothing until the
     member approves it on `/account#fridge`. Agents never receive file contents,
