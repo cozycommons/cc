@@ -48,7 +48,7 @@ def _parse_int_env(name: str, default: int, *, minimum: int) -> int:
 
 
 def is_allowed_asset_name(name: str) -> bool:
-    if not SAFE_FILENAME_RE.fullmatch(name):
+    if not SAFE_FILENAME_RE.fullmatch(name) or name.startswith(".") or ".." in name:
         return False
     lower = name.lower()
     return lower.endswith(ALLOWED_EXTENSIONS) or lower in ALLOWED_EXACT_NAMES

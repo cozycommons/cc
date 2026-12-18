@@ -292,6 +292,17 @@ class Store:
         names = self.display_names([row['grantee_user_id'] for row in active])
         return [{**row, 'grantee_name': names.get(row['grantee_user_id'])} for row in active]
 
+    def active_grant_counts(self, owner_user_id: str) -> dict[str, int]:
+        moment = now()
+        rows = (self.table('library_grants').select('library_id,expires_at,revoked_at')
+                .eq('owner_user_id', owner_user_id).is_('revoked_at', 'null').execute().data or [])
+        counts: dict[str, int] = {}
+        for row in rows:
+            if _grant_active(row, moment) and row.get('library_id'):
+                lib_id = str(row['library_id'])
+                counts[lib_id] = counts.get(lib_id, 0) + 1
+        return counts
+
     def grant_library(self, owner_user_id: str, library_id: str, grantee_user_id: str,
                       expires_at: str | None) -> dict:
         existing = (self.table('library_grants').select(GRANT_COLUMNS)
@@ -448,7 +459,8 @@ class Store:
             logger.warning('fridge usage metric write failed for endpoint=%s', endpoint, exc_info=True)
 
     def usage_daily(self, owner_user_id: str, days: int) -> list[dict]:
-        since_day = (now() - timedelta(days=max(0, days - 1))).date().isoformat()
+        clamped = max(1, min(365, int(days)))
+        since_day = (now() - timedelta(days=clamped - 1)).date().isoformat()
         return (
             self.table('usage_daily')
             .select('day,app,endpoint,library_label,hot_hits,cold_thaws,evictions,bytes_thawed,bytes_served,thaw_ms_total,thaw_samples')
@@ -457,6 +469,7 @@ class Store:
             .order('day', desc=True)
             .execute()
             .data
+            or []
         )
 
     def objects_summary(self, owner_user_id: str) -> dict:
@@ -466,6 +479,7 @@ class Store:
             .eq('owner_user_id', owner_user_id)
             .execute()
             .data
+            or []
         )
         return {
             'object_count': len(rows),

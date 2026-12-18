@@ -239,7 +239,7 @@ class SelectionTests(unittest.TestCase):
             directory = "ig_logger/sinks/beli" if project == "beli" else project
             with self.subTest(project=project):
                 plan = ci.select([f"projects/commons/backend/{directory}/logic.py"], TEST_FILES)
-                selected = sorted([project, *ci.DEPENDENTS.get(project, ())])
+                selected = sorted([project, *ci.BACKEND_DEPENDENTS.get(project, ())])
                 self.assertEqual(plan["backend_projects"], selected)
                 expected = [
                     *(f"projects/commons/backend/tests/test_{p}.py" for p in selected),
@@ -250,7 +250,7 @@ class SelectionTests(unittest.TestCase):
                         "projects/commons/backend/tests/test_api_egress.py",
                         "projects/commons/backend/tests/test_api_egress_entrypoint.py",
                     ]
-                if project == "cc_mcp":
+                if "cc_mcp" in selected:
                     expected.extend([
                         "projects/commons/backend/tests/test_sprout_mcp.py",
                         "projects/commons/backend/tests/test_vital_mcp.py",
@@ -406,13 +406,14 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/commons/migrations/0013_commons_example.sql": ["commons"],
             "projects/commons/backend/trips/migrations/0003_trips_example.sql": ["trips"],
             "projects/commons/backend/floor_planner/migrations/0001_floor_planner_documents.sql": ["floor_planner"],
-            "projects/commons/backend/fridge/migrations/0001_fridge_control_plane.sql": ["fridge"],
+            "projects/commons/backend/fridge/migrations/0001_fridge_control_plane.sql": ["arcade", "cc_mcp", "fridge"],
             "projects/commons/backend/migrations/0008_beli_espn_lineup.sql": sorted(ci.INTEGRATIONS),
             "projects/commons/backend/jobs/dice_rating_rebuild.py": ["dice"],
             "projects/commons/backend/jobs/espn_lineup.py": ["espn"],
             "scripts/trips-dev.py": ["trips"],
             "scripts/check-floor-planner-migration-contract.sh": ["floor_planner"],
             "scripts/check-fridge-migration-contract.sh": ["fridge"],
+            "scripts/check-fridge-health.sh": ["fridge"],
             "scripts/start-local-dice-backend.sh": ["dice"],
             "scripts/verify-commons-schema.sh": ["commons"],
         }

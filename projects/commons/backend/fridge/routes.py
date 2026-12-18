@@ -30,6 +30,8 @@ from .store import Store, StoreRefusal
 ACCOUNT_URL = 'https://cozycommons.dev/account'
 ENROLL_WINDOW_S = 3600
 ENROLL_PER_ADDRESS = 10
+GRANT_LOOKUP_WINDOW_S = 3600
+GRANT_LOOKUP_PER_USER = 60
 PENDING_ENROLLMENT_CAP = 500
 LEASE_SECONDS = 300
 MAX_PENDING_HANDOFFS = 8
@@ -216,6 +218,7 @@ def visible_state(enrollment: dict) -> str:
 
 
 _enroll_attempts: dict[str, list[float]] = {}
+_grant_lookup_attempts: dict[str, list[float]] = {}
 
 
 def enroll_allowed(address: str) -> bool:
@@ -225,6 +228,16 @@ def enroll_allowed(address: str) -> bool:
         _enroll_attempts[address] = recent
         return False
     _enroll_attempts[address] = recent + [moment]
+    return True
+
+
+def grant_lookup_allowed(user_id: str) -> bool:
+    moment = time.monotonic()
+    recent = [t for t in _grant_lookup_attempts.get(user_id, []) if moment - t < GRANT_LOOKUP_WINDOW_S]
+    if len(recent) >= GRANT_LOOKUP_PER_USER:
+        _grant_lookup_attempts[user_id] = recent
+        return False
+    _grant_lookup_attempts[user_id] = recent + [moment]
     return True
 
 
@@ -478,6 +491,11 @@ class Publish(Strict):
 class Warm(Strict):
     paths: list[MemberPath] = Field(min_length=1, max_length=MAX_WARM)
 
+    @field_validator('paths')
+    @classmethod
+    def relative(cls, value: list[str]) -> list[str]:
+        return [checked_member_path(path) for path in value]
+
 
 MAX_GRANTS_PER_LIBRARY = 50
 
@@ -679,6 +697,16 @@ async def put_settings(request: Request, user=Depends(current_user), fridge: Sto
 
 @router.post('/node/library')
 async def publish(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
+    raw_length = request.headers.get('content-length')
+    if raw_length is not None:
+        try:
+            declared = int(raw_length)
+        except ValueError:
+            raise FridgeError(422, 'invalid_request') from None
+        if declared < 0:
+            raise FridgeError(422, 'invalid_request')
+        if declared > MAX_LIBRARY_BODY:
+            raise FridgeError(413, 'too_large')
     form = await body(request, Publish, MAX_LIBRARY_BODY)
     outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
                              [member.model_dump() for member in form.members], form.app)
@@ -736,6 +764,8 @@ async def create_library_grant(library_id: UUID, request: Request, user=Depends(
         raise FridgeError(403, 'forbidden')
     owned_library(fridge, str(user.id), library_id)
     form = await body(request, GrantCreate)
+    if not grant_lookup_allowed(str(user.id)):
+        raise FridgeError(429, 'rate_limited')
     grantee_user_id = fridge.find_member(form.grantee)
     if not grantee_user_id:
         raise FridgeError(404, 'not_found')
@@ -919,30 +949,33 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
         fridge.chill(item_id, item['task_id'])
         raise FridgeError(409, 'replica_mismatch')
     fridge.advance(item_id, item['task_id'], ready, ready, 'hot')
-    entry = fridge.library_entry(node['owner_user_id'], item['library_id'])
-    if entry:
-        thaw_ms = 0
-        thaw_samples = 0
-        task_started = getattr(fridge, 'task_created_at', None)
-        created_at = task_started(item['task_id']) if callable(task_started) and item.get('task_id') else None
-        if created_at:
-            try:
-                elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(created_at.replace('Z', '+00:00'))).total_seconds()
-                thaw_ms = max(0, int(elapsed * 1000))
-                thaw_samples = 1
-            except ValueError:
-                thaw_ms = 0
-        app_name = entry.get('app') or 'direct'
-        record_usage(
-            fridge,
-            node['owner_user_id'],
-            app_name,
-            'arcade_map' if app_name == 'arcade' else 'fridge_content',
-            entry['label'],
-            bytes_thawed=item['size'],
-            thaw_ms=thaw_ms,
-            thaw_samples=thaw_samples,
-        )
+    try:
+        entry = fridge.library_entry(node['owner_user_id'], item['library_id'])
+        if entry:
+            thaw_ms = 0
+            thaw_samples = 0
+            task_started = getattr(fridge, 'task_created_at', None)
+            created_at = task_started(item['task_id']) if callable(task_started) and item.get('task_id') else None
+            if created_at:
+                try:
+                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(created_at.replace('Z', '+00:00'))).total_seconds()
+                    thaw_ms = max(0, int(elapsed * 1000))
+                    thaw_samples = 1
+                except ValueError:
+                    thaw_ms = 0
+            app_name = entry.get('app') or 'direct'
+            record_usage(
+                fridge,
+                node['owner_user_id'],
+                app_name,
+                'arcade_map' if app_name == 'arcade' else 'fridge_content',
+                entry['label'],
+                bytes_thawed=item['size'],
+                thaw_ms=thaw_ms,
+                thaw_samples=thaw_samples,
+            )
+    except Exception:
+        logger.warning('fridge upload metric recording failed for item_id=%s', item_id, exc_info=True)
     return {'bytes_ready': ready, 'state': 'hot'}
 
 
