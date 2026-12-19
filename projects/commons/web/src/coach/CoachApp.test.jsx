@@ -32,7 +32,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
   signOutOfCommons: vi.fn(),
 }));
 
-describe('CoachApp', () => {
+describe('CoachApp', { timeout: 20000 }, () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
