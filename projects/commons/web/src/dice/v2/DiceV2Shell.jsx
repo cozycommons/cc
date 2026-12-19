@@ -59,7 +59,7 @@ export default function DiceV2Shell({ auth }) {
             const active = activeTab.id === id;
             return (
               <Link key={id} to={to} className="dv-nav-link" aria-current={active ? 'page' : undefined}>
-                <Icon size={24} strokeWidth={active ? 2.4 : 1.8} />
+                <Icon size={22} strokeWidth={active ? 2.4 : 1.8} />
                 {label}
               </Link>
             );
