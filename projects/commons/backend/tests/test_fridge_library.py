@@ -555,7 +555,8 @@ def test_v2_origin_tickets_round_trip_and_reject_tampering(tmp_path):
     assert tok.startswith('v2_')
     assert cache.open_ticket_with_origin(SECRET, tok) == (owner, library_id, exp, origin)
     assert cache.open_ticket(SECRET, tok) == (owner, library_id, exp)
-    tampered = tok[:-1] + ('A' if tok[-1] != 'A' else 'B')
+    middle = len(tok) // 2
+    tampered = tok[:middle] + ('A' if tok[middle] != 'A' else 'B') + tok[middle + 1:]
     assert cache.open_ticket_with_origin(SECRET, tampered) is None
     with pytest.raises(ValueError):
         cache.mint_ticket(SECRET, owner, library_id, exp, origin='https://evil.example/path')
