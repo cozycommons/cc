@@ -151,7 +151,7 @@ def test_package_import_requires_commons_admin_before_reading_body(players):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from types import SimpleNamespace
-    from arcade.routes import router, current_user
+    from arcade.routes import router, current_user_live
     from arcade.package_store import PackageStore
     client, (alice,_), sql = players
     app = FastAPI()
@@ -163,7 +163,7 @@ def test_package_import_requires_commons_admin_before_reading_body(players):
     app.include_router(router,prefix="/arcade")
     browser = TestClient(app)
     assert browser.post("/arcade/package",content=b"not a package").status_code == 401
-    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=alice,email_confirmed_at="2026-01-01")
+    app.dependency_overrides[current_user_live] = lambda: SimpleNamespace(id=alice,email_confirmed_at="2026-01-01")
     assert browser.post("/arcade/package",content=b"not a package",
                         headers={"Authorization":"Bearer ordinary-user"}).status_code == 403
 

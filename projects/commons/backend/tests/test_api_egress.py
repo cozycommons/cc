@@ -34,7 +34,7 @@ NON_EGRESS = {
     'archive-api.open-meteo.com': {'bikes/model.py', 'bikes/weather_history.py'},
     'mesonet.agron.iastate.edu': {'bikes/weather_history.py'},
     'api.cozycommons.dev': {'arcade/agent_tools.py', 'bikes/routes.py'},
-    # arcade/mc_beta_pack.py writes Prism Launcher pack JSON metadata; the player's local launcher fetches these, not the API.
+    # Client-side Prism Launcher pack manifest URLs returned inside the generated .zip, not API egress.
     'cdn.modrinth.com': {'arcade/mc_beta_pack.py'},
     'launcher.mojang.com': {'arcade/mc_beta_pack.py'},
     'libraries.minecraft.net': {'arcade/mc_beta_pack.py'},

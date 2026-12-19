@@ -17,7 +17,7 @@ from fastmcp.exceptions import ToolError
 from arcade import agent_tools
 from arcade.origin import PlayerOriginGuard
 from arcade.package_store import PackageStore, unpack
-from arcade.routes import current_user, router
+from arcade.routes import current_user, current_user_live, router
 from arcade.shares import SHARE_STORAGE_KEY, WebShareStore
 from tests.test_arcade_agent_tools import Client
 
@@ -154,6 +154,7 @@ def _make_app(monkeypatch, origin: str | None = PLAYER):
     app.include_router(router, prefix="/arcade")
     app.add_middleware(PlayerOriginGuard, origin=origin)
     app.dependency_overrides[current_user] = lambda: admin
+    app.dependency_overrides[current_user_live] = lambda: admin
 
     return SimpleNamespace(
         app=app, client=client, pkg_store=pkg_store, share_store=share_store,

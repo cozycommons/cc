@@ -475,17 +475,25 @@ class SessionVerifier(TokenVerifier):
                            claims={"sub": self.USERS[token], "aud": "authenticated"})
 
 
+from tests.jwt_helpers import JwtTestIssuer
+
+SESSION_JWT = JwtTestIssuer()
+SESSION_A_TOKEN = SESSION_JWT.mint(USER_A, email="a@example.test")
+SESSION_B_TOKEN = SESSION_JWT.mint(USER_B, email="b@example.test")
+SESSION_ANON_TOKEN = SESSION_JWT.mint(USER_B, email=None, is_anonymous=True)
+
+
 class AccountServiceClient:
     """The service client's Auth lookups: browser sessions and upstream agent tokens."""
 
-    SESSIONS = {"session-a": USER_A, "session-b": USER_B, **SessionVerifier.USERS}
+    SESSIONS = {SESSION_A_TOKEN: USER_A, SESSION_B_TOKEN: USER_B, **SessionVerifier.USERS}
 
     class auth:  # noqa: N801 - mirrors supabase-py's client.auth
         @staticmethod
         def get_user(token):
             from types import SimpleNamespace
             from gotrue.errors import AuthApiError
-            if token == "session-anonymous":
+            if token == SESSION_ANON_TOKEN:
                 return SimpleNamespace(user=SimpleNamespace(id=USER_B, is_anonymous=True))
             if token not in AccountServiceClient.SESSIONS:
                 raise AuthApiError("invalid JWT", 401, None)
@@ -521,6 +529,7 @@ def account_app(monkeypatch, oauth_configured=True):
         token_verifier=SessionVerifier(), storage=LiveRowMemoryStore(),
     )
     root = FastAPI()
+    root.state.supabase_jwt = SESSION_JWT.verifier()
     root.state.mcp_supabase = service
     root.state.cc_mcp_oauth = getattr(agent.state, "cc_mcp_oauth", None)
     root.include_router(account_router, prefix="/account")
@@ -613,7 +622,7 @@ async def test_real_oauth_flow_lists_the_connection_and_disconnect_revokes_acces
     index = MemoryIndex().install(monkeypatch)
     monkeypatch.setattr(oauth_proxy_module, "AsyncOAuth2Client", FakeUpstream)
     root, agent = account_app(monkeypatch)
-    signed_in = {"Authorization": "Bearer session-a"}
+    signed_in = {"Authorization": f"Bearer {SESSION_A_TOKEN}"}
     async with agent.router.lifespan_context(agent):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=root), base_url="http://testserver") as browser:
             client_id, tokens = await approve(browser)
@@ -639,8 +648,8 @@ async def test_real_oauth_flow_lists_the_connection_and_disconnect_revokes_acces
             assert (await call_ping(browser, tokens["access_token"])).status_code == 200
 
             connection_id = listed[0]["id"]
-            assert (await browser.get("/account/connections", headers={"Authorization": "Bearer session-b"})).json() == []
-            other = await browser.delete(f"/account/connections/{connection_id}", headers={"Authorization": "Bearer session-b"})
+            assert (await browser.get("/account/connections", headers={"Authorization": f"Bearer {SESSION_B_TOKEN}"})).json() == []
+            other = await browser.delete(f"/account/connections/{connection_id}", headers={"Authorization": f"Bearer {SESSION_B_TOKEN}"})
             assert other.status_code == 404
             assert (await call_ping(browser, tokens["access_token"])).status_code == 200  # untouched by the 404
 
@@ -664,7 +673,7 @@ async def test_disconnect_revokes_only_that_connection(monkeypatch):
     MemoryIndex().install(monkeypatch)
     monkeypatch.setattr(oauth_proxy_module, "AsyncOAuth2Client", FakeUpstream)
     root, agent = account_app(monkeypatch)
-    signed_in = {"Authorization": "Bearer session-a"}
+    signed_in = {"Authorization": f"Bearer {SESSION_A_TOKEN}"}
     async with agent.router.lifespan_context(agent):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=root), base_url="http://testserver") as browser:
             _, first = await approve(browser)
@@ -702,7 +711,7 @@ async def test_a_refresh_paused_across_a_disconnect_cannot_resurrect_the_connect
         sign_out=lambda jwt, scope: signed_out.append((jwt, scope))), raising=False)
     root, agent = account_app(monkeypatch)
     oauth = agent.state.cc_mcp_oauth
-    signed_in = {"Authorization": "Bearer session-a"}
+    signed_in = {"Authorization": f"Bearer {SESSION_A_TOKEN}"}
     async with agent.router.lifespan_context(agent):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=root), base_url="http://testserver") as browser:
             client_id, tokens = await approve(browser)
@@ -742,7 +751,7 @@ async def test_repeating_a_disconnect_deletes_tokens_that_outlived_the_first(mon
     monkeypatch.setattr(oauth_proxy_module, "AsyncOAuth2Client", FakeUpstream)
     root, agent = account_app(monkeypatch)
     oauth = agent.state.cc_mcp_oauth
-    signed_in = {"Authorization": "Bearer session-a"}
+    signed_in = {"Authorization": f"Bearer {SESSION_A_TOKEN}"}
     async with agent.router.lifespan_context(agent):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=root), base_url="http://testserver") as browser:
             _, tokens = await approve(browser)
@@ -792,19 +801,19 @@ def test_account_connections_require_a_real_session_and_a_configured_connector(m
         assert client.get("/account/connections").status_code == 401
         assert client.get("/account/connections", headers={"Authorization": "Bearer expired"}).status_code == 401
         assert client.get("/account/connections",
-                          headers={"Authorization": "Bearer session-anonymous"}).status_code == 403
+                          headers={"Authorization": f"Bearer {SESSION_ANON_TOKEN}"}).status_code == 403
         # An agent's upstream token is not a browser session for another user's data, and a
         # malformed id looks like a missing one.
         assert client.delete("/account/connections/not-a-uuid",
-                             headers={"Authorization": "Bearer session-a"}).status_code == 404
+                             headers={"Authorization": f"Bearer {SESSION_A_TOKEN}"}).status_code == 404
         assert client.delete(f"/account/connections/{uuid4()}",
-                             headers={"Authorization": "Bearer session-a"}).status_code == 404
+                             headers={"Authorization": f"Bearer {SESSION_A_TOKEN}"}).status_code == 404
     unconfigured, _ = account_app(monkeypatch, oauth_configured=False)
     with TestClient(unconfigured) as client:
-        response = client.get("/account/connections", headers={"Authorization": "Bearer session-a"})
+        response = client.get("/account/connections", headers={"Authorization": f"Bearer {SESSION_A_TOKEN}"})
         assert response.status_code == 503
         assert client.delete(f"/account/connections/{uuid4()}",
-                             headers={"Authorization": "Bearer session-a"}).status_code == 503
+                             headers={"Authorization": f"Bearer {SESSION_A_TOKEN}"}).status_code == 503
 
 
 async def seed_connection(oauth, *, created_at=1_700_000_000.0, client_name="Pre-M4 agent"):

@@ -25,11 +25,15 @@ from partiful.partiful_client import PartifulClient, PartifulCodeRejected, Parti
 from resy import accounts as resy_accounts
 from resy.resy_client import ResyAuthError, ResyError
 from spotify import accounts as spotify_accounts
+from supabase_jwt import InvalidToken, SessionUser, VerificationUnavailable
 from trips.profiles import avatar_url
 
 router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
 SIGN_IN = 'Sign in to manage your Cozy Commons account.'
+SESSION_EXPIRED = 'Your session expired. Please sign in again.'
+ANONYMOUS_SIGN_IN = 'Sign in with Google to manage your account.'
+AUTH_UNAVAILABLE = 'Sign-in verification is temporarily unavailable.'
 NOT_FOUND = 'No such agent connection.'
 
 
@@ -38,17 +42,55 @@ def client(request):
     return request.app.state.mcp_supabase
 
 
-def current_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-    if not credentials:
+def _verify_bearer(request: Request, credentials: HTTPAuthorizationCredentials | None) -> SessionUser:
+    if not credentials or not credentials.credentials:
         raise HTTPException(401, SIGN_IN)
+    verifier = getattr(request.app.state, 'supabase_jwt', None)
+    if verifier is None:
+        raise HTTPException(503, AUTH_UNAVAILABLE)
+    try:
+        user = verifier.verify(credentials.credentials)
+    except InvalidToken:
+        raise HTTPException(401, SESSION_EXPIRED) from None
+    except VerificationUnavailable:
+        raise HTTPException(503, AUTH_UNAVAILABLE) from None
+    if user.is_anonymous:
+        raise HTTPException(403, ANONYMOUS_SIGN_IN)
+    return user
+
+
+def current_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> SessionUser:
+    """Verify the Supabase session JWT locally via public JWKS (zero network round-trip).
+
+    Revocation-sensitive, credential-mutation, and verified-admin routes must use
+    `current_user_live` instead.
+    """
+    return _verify_bearer(request, credentials)
+
+
+def current_user_live(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    """Verify the JWT locally first, then confirm the live session with Supabase Auth.
+
+    Use for session revocation, third-party credential writes/deletes, device
+    approval/revocation, and verified-email admin guards (`email_confirmed_at`).
+    """
+    local = _verify_bearer(request, credentials)
     try:
         user = client(request).auth.get_user(credentials.credentials).user
     except AuthApiError:
-        raise HTTPException(401, 'Your session expired. Please sign in again.')
+        raise HTTPException(401, SESSION_EXPIRED) from None
+    except Exception:
+        raise HTTPException(503, AUTH_UNAVAILABLE) from None
     if not user:
         raise HTTPException(401, SIGN_IN)
+    try:
+        live_id = str(UUID(str(user.id)))
+    except ValueError:
+        raise HTTPException(401, SESSION_EXPIRED) from None
+    if live_id != local.id:
+        raise HTTPException(401, SESSION_EXPIRED)
     if getattr(user, 'is_anonymous', False):
-        raise HTTPException(403, 'Sign in with Google to manage your account.')
+        raise HTTPException(403, ANONYMOUS_SIGN_IN)
     return user
 
 
@@ -109,7 +151,7 @@ def list_connections(request: Request, user=Depends(current_user)):
 
 
 @router.delete('/connections/{connection_id}', status_code=204)
-async def disconnect(connection_id: str, request: Request, user=Depends(current_user)):
+async def disconnect(connection_id: str, request: Request, user=Depends(current_user_live)):
     """Revoke one connection's access and refresh tokens. Repeating it deletes them again."""
     oauth = agent_oauth(request)
     try:
@@ -166,7 +208,7 @@ def linked_accounts(request: Request, user=Depends(current_user)):
 
 
 @router.post('/linked-accounts/beli')
-def connect_beli(body: PasswordLogin, request: Request, user=Depends(current_user)):
+def connect_beli(body: PasswordLogin, request: Request, user=Depends(current_user_live)):
     """Connect (or refresh the password of) the caller's Beli account from its login."""
     if len(body.password) > 200:
         raise HTTPException(400, 'That password is longer than Beli allows.')
@@ -187,7 +229,7 @@ def connect_beli(body: PasswordLogin, request: Request, user=Depends(current_use
 
 
 @router.post('/linked-accounts/resy')
-def connect_resy(body: PasswordLogin, request: Request, user=Depends(current_user)):
+def connect_resy(body: PasswordLogin, request: Request, user=Depends(current_user_live)):
     """Connect (or refresh the password of) the caller's Resy account from its email."""
     if len(body.password) > 200:
         raise HTTPException(400, 'That password is longer than Resy allows.')
@@ -262,7 +304,7 @@ def espn_connect(request, user, *, swid_proven, **team):
 
 
 @router.post('/linked-accounts/espn')
-def connect_espn(body: EspnLogin, request: Request, user=Depends(current_user)):
+def connect_espn(body: EspnLogin, request: Request, user=Depends(current_user_live)):
     """Connect the caller's ESPN team by signing in to MyDisney once; the password is never stored."""
     if len(body.password) > 200:
         raise HTTPException(400, 'That password is longer than ESPN allows.')
@@ -305,7 +347,7 @@ def connect_espn(body: EspnLogin, request: Request, user=Depends(current_user)):
 
 
 @router.post('/linked-accounts/espn/cookies')
-def connect_espn_cookies(body: EspnCookies, request: Request, user=Depends(current_user)):
+def connect_espn_cookies(body: EspnCookies, request: Request, user=Depends(current_user_live)):
     """Connect the caller's ESPN team from espn_s2 and SWID cookies copied from a signed-in browser."""
     espn_s2, swid = body.espn_s2.strip(), body.swid.strip()
     if not 1 <= len(espn_s2) <= 2000 or not espn_s2.isascii() or not espn_s2.isprintable():
@@ -388,7 +430,7 @@ def settle_partiful_challenge(user_id, challenge_id, consumed):
 
 
 @router.post('/linked-accounts/partiful/code')
-def send_partiful_code(body: PartifulPhone, request: Request, user=Depends(current_user)):
+def send_partiful_code(body: PartifulPhone, request: Request, user=Depends(current_user_live)):
     """Step 1: text a Partiful sign-in code to the phone. Counted per user and per phone, so it cannot spam one."""
     phone = partiful_phone(body.phone)
     connect_rate_check('partiful-user:' + str(user.id), 'partiful:' + phone)
@@ -401,7 +443,7 @@ def send_partiful_code(body: PartifulPhone, request: Request, user=Depends(curre
 
 
 @router.post('/linked-accounts/partiful')
-def connect_partiful(body: PartifulCode, request: Request, user=Depends(current_user)):
+def connect_partiful(body: PartifulCode, request: Request, user=Depends(current_user_live)):
     """Step 2: connect the Partiful account the texted code signs in to."""
     phone = partiful_phone(body.phone)
     code = body.code.strip()
@@ -449,7 +491,7 @@ class EspnToken(BaseModel):
 
 
 @router.post('/linked-accounts/espn/token')
-def claim_espn_token(body: EspnToken, request: Request, user=Depends(current_user)):
+def claim_espn_token(body: EspnToken, request: Request, user=Depends(current_user_live)):
     """Link a legacy ESPN account with its cce_ token. Only this page takes one; no agent tool does.
 
     The way back for a legacy user whose cookies expired and whose MyDisney login is challenged:
@@ -476,7 +518,7 @@ class SpotifyStart(BaseModel):
 
 
 @router.post('/linked-accounts/spotify')
-def connect_spotify(request: Request, body: Optional[SpotifyStart] = None, user=Depends(current_user)):
+def connect_spotify(request: Request, body: Optional[SpotifyStart] = None, user=Depends(current_user_live)):
     """Start Spotify OAuth for the signed-in Commons user and return the authorize URL."""
     from spotify.routes import start_oauth
 
@@ -486,7 +528,7 @@ def connect_spotify(request: Request, body: Optional[SpotifyStart] = None, user=
 
 
 @router.delete('/linked-accounts/spotify', status_code=204)
-def disconnect_spotify(request: Request, user=Depends(current_user)):
+def disconnect_spotify(request: Request, user=Depends(current_user_live)):
     """Disconnect the caller's Spotify tracker account and delete its stored history."""
     spotify_accounts.delete_account_for_owner(client(request), user.id)
     return Response(status_code=204)

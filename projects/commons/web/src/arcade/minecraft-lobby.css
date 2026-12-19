@@ -356,6 +356,47 @@
   flex-wrap: wrap;
 }
 
+.mc-minimal-link {
+  font-size: 13px;
+  color: #9cb4a0;
+  text-decoration: underline;
+  margin-left: 4px;
+}
+
+.mc-minimal-link:hover {
+  color: #cfe3d1;
+}
+
+.mc-perks {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(145, 198, 152, 0.16);
+}
+
+.mc-perks-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #a9d9b4;
+}
+
+.mc-perks-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 16px;
+  font-size: 13px;
+  color: #c2d4c4;
+  line-height: 1.45;
+}
+
+@media (max-width: 760px) {
+  .mc-perks-list {
+    grid-template-columns: 1fr;
+  }
+}
+
 .mc-steps a {
   color: #a9d9b4;
 }
