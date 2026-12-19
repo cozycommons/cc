@@ -887,7 +887,7 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
       yaw: u.yaw,
     };
     // If a Sage/Vyse wall carries explicit segments, expand them; if a single Sage wall spans > 4 m,
-    // split into 4 Barrier Orb ice blocks so individual broken segments can disappear independently.
+    // split into 4 Barrier Orb ice blocks (260 cm spacing) so individual broken segments can disappear independently.
     if (u.kind === 'wall' && Array.isArray(u.segments) && u.segments.length) {
       for (const seg of u.segments) {
         if (!seg) continue;
@@ -895,33 +895,58 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
           ...baseItem,
           at: [Math.round(seg.x ?? seg.at?.[0] ?? ux), Math.round(seg.y ?? seg.at?.[1] ?? uy)],
           z: seg.z != null ? Math.round(seg.z) : uz,
-          radius: seg.radius || 235,
+          radius: seg.radius || 200,
           end: seg.end != null ? rel(seg.end) : endRel,
           broken_at: seg.broken_at != null ? rel(seg.broken_at) : null,
         });
       }
     } else if (u.kind === 'wall' && String(u.agent || '').toLowerCase() !== 'vyse' && radius >= 400) {
-      const segW = 235;
+      const segSpacing = 260;
       const yawRad = ((Number(u.yaw || 0) + 90) * Math.PI) / 180;
-      const dx = Math.cos(yawRad) * segW;
-      const dy = Math.sin(yawRad) * segW;
+      const dx = Math.cos(yawRad) * segSpacing;
+      const dy = Math.sin(yawRad) * segSpacing;
       for (const offset of [-1.5, -0.5, 0.5, 1.5]) {
         utility.push({
           ...baseItem,
           at: [Math.round(ux + dx * offset), Math.round(uy + dy * offset)],
-          radius: segW,
+          radius: 200,
           broken_at: null,
         });
       }
     } else {
-      utility.push({ ...baseItem, broken_at: u.broken_at != null ? rel(u.broken_at) : null });
+      let wallYaw = u.yaw;
+      // Vyse Shear walls often omit yaw in parsed replays: infer perpendicular orientation from nearest Vyse/player aim.
+      if (u.kind === 'wall' && wallYaw == null) {
+        let bestDist = Infinity;
+        let inferredYaw = null;
+        for (const [pid, rows] of Object.entries(rawTracks)) {
+          const isMatchAgent = doc?.players?.[pid]?.agent === u.agent;
+          const samp = sampleTrackAt(rows, u.t);
+          if (!samp) continue;
+          const d = Math.hypot(samp[1] - ux, samp[2] - uy) - (isMatchAgent ? 1500 : 0);
+          if (d < bestDist) {
+            bestDist = d;
+            inferredYaw = samp[4];
+          }
+        }
+        if (inferredYaw != null) wallYaw = Number(inferredYaw.toFixed(1));
+      }
+      utility.push({ ...baseItem, yaw: wallYaw, broken_at: u.broken_at != null ? rel(u.broken_at) : null });
     }
   }
 
-  // Infer broken Sage wall segments: if any living player walks directly through a wall block
-  // (> 1.0 s after cast, within 80 cm horizontally & 2.2 m vertically), that segment was broken earlier.
+  // Infer broken Sage wall segments using an oriented bounding box check:
+  // a living player must actually pass through the block interior (not hug the face or stand on top)
+  // > 1.0 s after cast. Player track Z sits ~100 cm above floor Z (wall.z), and wall-top boosts are ~+400 cm.
   for (const u of utility) {
     if (u.kind !== 'wall' || u.broken_at != null) continue;
+    const isVyse = String(u.agent || '').toLowerCase() === 'vyse';
+    const hasYaw = u.yaw != null && Number.isFinite(Number(u.yaw));
+    const yawRad = hasYaw ? (Number(u.yaw) * Math.PI) / 180 : 0;
+    const nx = Math.cos(yawRad);
+    const ny = Math.sin(yawRad);
+    const halfNormal = isVyse ? 36 : 52;
+    const halfSpan = isVyse ? Math.max(160, (u.radius || 320) * 0.7) : 118;
     let earliestPass = null;
     for (const rows of Object.values(tracks)) {
       if (!Array.isArray(rows) || !rows.length) continue;
@@ -929,8 +954,14 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
         const row = rows[i];
         const rt = row[0];
         if (rt < u.t + 1.0 || rt > u.end) continue;
-        if (Math.abs((row[3] || 0) - (u.z || 0)) > 240) continue;
-        if (Math.hypot(row[1] - u.at[0], row[2] - u.at[1]) <= 80) {
+        const dz = (row[3] || 0) - (u.z || 0);
+        if (dz < -40 || dz > 255) continue;
+        const dx = row[1] - u.at[0];
+        const dy = row[2] - u.at[1];
+        const inside = hasYaw
+          ? Math.abs(dx * nx + dy * ny) <= halfNormal && Math.abs(-dx * ny + dy * nx) <= halfSpan
+          : Math.hypot(dx, dy) <= 72;
+        if (inside) {
           if (earliestPass == null || rt < earliestPass) earliestPass = rt;
           break;
         }

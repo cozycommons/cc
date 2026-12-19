@@ -1004,4 +1004,58 @@ describe('coachBridge contracts', () => {
     const listAfter = await coachFetch('/api/viewer-rounds');
     expect(listAfter.status).toBe(503);
   });
+
+  it('uses oriented-box wall breakage (no false breaks when hugging or wall-boosting) and infers missing Vyse wall yaw', async () => {
+    const doc = sampleReplayDoc();
+    doc.players['p-me'].agent = 'Sage';
+    doc.players['p-mate'].agent = 'Vyse';
+    // Wall block at (1500, 1000, z=0), normal along +X (yaw=0), span along Y.
+    // 1) p-me hugs the outside face (x=1405 -> normal dist 95 cm) and later stands ON TOP of the wall (z=400).
+    // 2) p-foe walks straight through segment 2 at (1500, 1260) at t=14000 (rel 4.0 s).
+    // 3) Vyse casts a Shear wall at (2200, 1000) with no yaw field while facing yaw=135.
+    doc.tracks['p-me'] = [
+      [10000, 1200, 1000, 100, 0, 0],
+      [12000, 1405, 1000, 100, 0, 0], // hugging outside face -> must NOT break
+      [13000, 1500, 1000, 400, 0, 0], // boosted on top of wall -> must NOT break
+      [16000, 1500, 1000, 400, 0, 0],
+    ];
+    doc.tracks['p-foe'] = [
+      [10000, 2000, 1260, 100, 180, 0],
+      [14000, 1510, 1260, 100, 180, 0], // passes straight through block 2 interior -> MUST break
+      [16000, 1200, 1260, 100, 180, 0],
+    ];
+    doc.tracks['p-mate'] = [
+      [10000, 2100, 1000, 100, 135, 0],
+      [12500, 2120, 1000, 100, 135, 0],
+      [16000, 2120, 1000, 100, 135, 0],
+    ];
+    doc.utility = [
+      { t: 10500, end: 40000, kind: 'wall', agent: 'Sage', x: 1500, y: 1000, z: 0, radius: 200, yaw: 0 },
+      { t: 10500, end: 40000, kind: 'wall', agent: 'Sage', x: 1500, y: 1260, z: 0, radius: 200, yaw: 0 },
+      { t: 12500, end: 22000, kind: 'wall', agent: 'Vyse', x: 2200, y: 1000, z: 0, radius: 320 },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const res = await coachFetch('/api/replays/match-1/rounds/0?world=1');
+    expect(res.ok).toBe(true);
+    const round = await res.json();
+    const walls = round.utility.filter((u) => u.kind === 'wall');
+    expect(walls).toHaveLength(3);
+    // Block 1 (hugged & boosted on): remains intact
+    expect(walls[0].broken_at).toBeNull();
+    // Block 2 (walked straight through at rel 4.0 s): marked broken right before pass-through
+    expect(walls[1].broken_at).toBeCloseTo(3.85, 2);
+    // Vyse wall without yaw: inferred from Vyse player's aim yaw (135 deg)
+    expect(walls[2].yaw).toBe(135);
+  });
 });
