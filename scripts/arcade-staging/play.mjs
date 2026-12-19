@@ -14,7 +14,12 @@ const option = (name, fallback) => {
   const at = argv.indexOf(`--${name}`);
   return at >= 0 ? argv[at + 1] : fallback;
 };
-const WEB = (process.env.ARCADE_STAGING_URL || 'https://formd-t1.tail9170c8.ts.net:8453').replace(/\/$/, '');
+const HOST = process.env.ARCADE_STAGING_TAILNET_HOST;
+const WEB = (process.env.ARCADE_STAGING_URL || (HOST && `https://${HOST}:8453`) || '').replace(/\/$/, '');
+if (!WEB) {
+  console.error('Set ARCADE_STAGING_TAILNET_HOST or ARCADE_STAGING_URL');
+  process.exit(2);
+}
 const API = (process.env.ARCADE_STAGING_API || WEB.replace(/:8453$/, ':8455')).replace(/\/$/, '');
 const OUT = process.env.ARCADE_STAGING_OUT || 'arcade-staging-shots';
 const STAMP = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);

@@ -731,18 +731,18 @@ A package manifest (version 3) can also carry asset-free standalone WebGL/WASM b
 
 ## Tailnet staging
 
-A private copy of Arcade on Matthew's tailnet, for playing with test accounts
+A private copy of Arcade on a tailnet, for playing with test accounts
 and two-player rooms. It runs the production backend and frontend images built
 from `main`, against its own synthetic Supabase project. It never reads or
 writes production data or uses production credentials. Everything lives in
-`scripts/arcade-staging/`.
+`scripts/arcade-staging/`. `<host>` below is the staging machine's tailnet name, `ARCADE_STAGING_TAILNET_HOST`.
 
 | Origin | URL | Serves |
 | --- | --- | --- |
-| Page | `https://formd-t1.tail9170c8.ts.net:8453/arcade` | frontend image (nginx, production CSP) plus `/staging/` sign-in |
-| Player | `https://formd-t1.tail9170c8.ts.net:8454` | backend image, player routes only (`ARCADE_PLAYER_ORIGIN`) |
-| API | `https://formd-t1.tail9170c8.ts.net:8455` | backend image, every other route |
-| Supabase | `https://formd-t1.tail9170c8.ts.net:8456` | staging project `cozy-arcade-staging` (auth) |
+| Page | `https://<host>:8453/arcade` | frontend image (nginx, production CSP) plus `/staging/` sign-in |
+| Player | `https://<host>:8454` | backend image, player routes only (`ARCADE_PLAYER_ORIGIN`) |
+| API | `https://<host>:8455` | backend image, every other route |
+| Supabase | `https://<host>:8456` | staging project `cozy-arcade-staging` (auth) |
 
 Tailscale Serve keeps the `Host` header, so one backend container answers
 the player and API origins and the player-origin guard separates them as in
@@ -750,7 +750,7 @@ production. The four ports are tailnet-only HTTPS Serve entries; Funnel is off.
 On the host, the containers listen on loopback: API 8871, page 8872, sign-in
 8873, Supabase 56321 (database 56322).
 
-**Sign-in.** Open `https://formd-t1.tail9170c8.ts.net:8453/staging/` and pick
+**Sign-in.** Open `https://<host>:8453/staging/` and pick
 an account: `matthew` (Commons admin), `ada`, `grace`, `linus`, `katherine`,
 `alan` or `barbara`. `/staging/as/<name>?next=/arcade` signs in directly. It is
 an ordinary Supabase password grant against the staging project; the
