@@ -24,6 +24,10 @@ type Object interface {
 	Size() int64
 }
 
+type Streamer interface {
+	Stream(ctx context.Context, off, length int64) io.ReadCloser
+}
+
 type Remote interface {
 	Put(ctx context.Context, rel string, r io.Reader, size int64) (Info, error)
 	Open(ctx context.Context, rel string) (Object, error)

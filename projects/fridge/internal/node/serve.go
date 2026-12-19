@@ -171,7 +171,8 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 		case <-ctx.Done():
 			continue
 		}
-		task, err := c.Claim(ctx, kinds...)
+		asked := time.Now()
+		task, err := c.Claim(ctx, o.Idle, kinds...)
 		if err != nil || task == nil {
 			<-slots
 			if errors.Is(err, ErrUnauthorized) {
@@ -181,7 +182,7 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 			if err != nil && ctx.Err() == nil {
 				log.event(map[string]any{"event": "claim", "code": o.Code(err)})
 			}
-			wait(ctx, o.Idle)
+			wait(ctx, o.Idle-time.Since(asked))
 			continue
 		}
 		switch task.Kind {
@@ -194,11 +195,12 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 			go func(t Task) {
 				defer running.Done()
 				defer func() { <-slots }()
+				started := time.Now()
 				err := runThaw(ctx, c, t, o)
 				if errors.Is(err, drive.ErrUnauthorized) {
 					driveRejected.Store(true)
 				}
-				log.event(map[string]any{"event": "thaw", "task_id": t.ID, "ok": err == nil, "code": eventCode(o, err)})
+				log.event(map[string]any{"event": "thaw", "task_id": t.ID, "ok": err == nil, "code": eventCode(o, err), "ms": time.Since(started).Milliseconds()})
 			}(*task)
 		default:
 			c.Fail(ctx, task.ID, "unsupported")

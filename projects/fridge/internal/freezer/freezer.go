@@ -59,6 +59,8 @@ type Freezer struct {
 	Home    string
 	Host    string
 	Now     func() time.Time
+
+	archives openArchives
 }
 
 func Open(r remote.Remote, k *keys.Keyring, home, host string) (*Freezer, error) {
@@ -746,6 +748,27 @@ func (f *Freezer) openArchive(ctx context.Context, o *catalog.Object) (*openedAr
 	return &openedArchive{obj, counted, a}, nil
 }
 
+func (f *Freezer) memberArchive(ctx context.Context, o *catalog.Object) (*openedArchive, error) {
+	if known := f.archives.get(o.ID); known != nil {
+		return &openedArchive{known.obj, &countingReaderAt{r: known.obj}, known.archive}, nil
+	}
+	oa, err := f.openArchive(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := oa.obj.(remote.Streamer); ok {
+		f.archives.put(o.ID, oa)
+	}
+	return oa, nil
+}
+
+func (oa *openedArchive) section(ctx context.Context, off, length int64) io.ReadCloser {
+	if s, ok := oa.obj.(remote.Streamer); ok {
+		return &countingReader{s.Stream(ctx, off, length), &oa.counted.n}
+	}
+	return io.NopCloser(io.NewSectionReader(oa.counted, off, length))
+}
+
 func (f *Freezer) openVerified(o *catalog.Object, r io.ReaderAt, size int64) (*archive.Archive, error) {
 	cataloged, err := WrappedKey(o)
 	if err != nil {
@@ -809,11 +832,19 @@ func (f *Freezer) StreamMember(ctx context.Context, o *catalog.Object, member st
 	if err != nil {
 		return 0, err
 	}
-	oa, err := f.openArchive(ctx, o)
+	oa, err := f.memberArchive(ctx, o)
 	if err != nil {
 		return 0, err
 	}
 	defer oa.obj.Close()
+	read, err := f.streamFrom(ctx, oa, o, member, want, dict, w)
+	if err != nil {
+		f.archives.drop(o.ID)
+	}
+	return read, err
+}
+
+func (f *Freezer) streamFrom(ctx context.Context, oa *openedArchive, o *catalog.Object, member string, want *catalog.Member, dict []byte, w io.Writer) (int64, error) {
 	m := findMember(oa.archive, member)
 	if m == nil {
 		return oa.counted.n, objectErr(o, fmt.Errorf("%w: %s", ErrNoMember, member))
@@ -826,8 +857,9 @@ func (f *Freezer) StreamMember(ctx context.Context, o *catalog.Object, member st
 		return oa.counted.n, err
 	}
 	sealedHash := sha256.New()
-	section := io.TeeReader(io.NewSectionReader(oa.counted, int64(m.Offset), int64(m.Packed)), sealedHash)
-	src := bufio.NewReaderSize(section, copyBufferSize)
+	section := oa.section(ctx, int64(m.Offset), int64(m.Packed))
+	defer section.Close()
+	src := bufio.NewReaderSize(io.TeeReader(section, sealedHash), copyBufferSize)
 	if err := oa.archive.DecodeFrom(src, *m, w, dict); err != nil {
 		return oa.counted.n, objectErr(o, err)
 	}

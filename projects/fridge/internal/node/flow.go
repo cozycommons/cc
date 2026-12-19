@@ -431,7 +431,7 @@ func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 		return ServeResult{}, err
 	}
 	c := e.Client(state.Server, state.NodeToken)
-	task, err := c.Claim(ctx, "handoff")
+	task, err := c.Claim(ctx, 0, "handoff")
 	if err != nil || task == nil {
 		return ServeResult{}, err
 	}
