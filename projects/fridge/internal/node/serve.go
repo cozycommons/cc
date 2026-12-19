@@ -16,6 +16,12 @@ import (
 
 var ErrDriveChanged = errors.New("node: Drive credentials changed")
 
+const (
+	taskLease    = 30 * time.Second
+	taskBeat     = 5 * time.Second
+	taskBeatWait = 20 * time.Second
+)
+
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type MemberReader interface {
@@ -23,14 +29,14 @@ type MemberReader interface {
 }
 
 type ServeOptions struct {
-	Members MemberReader
-	Thaws   int
-	Idle    time.Duration
-	Beat    time.Duration
-	Lease   time.Duration
-	Chunk   int64
-	Backoff time.Duration
-	Code    func(error) string
+	Members  MemberReader
+	Thaws    int
+	Idle     time.Duration
+	Beat     time.Duration
+	TaskBeat time.Duration
+	Chunk    int64
+	Backoff  time.Duration
+	Code     func(error) string
 }
 
 func (o *ServeOptions) defaults() {
@@ -43,8 +49,8 @@ func (o *ServeOptions) defaults() {
 	if o.Beat == 0 {
 		o.Beat = time.Minute
 	}
-	if o.Lease == 0 {
-		o.Lease = time.Minute
+	if o.TaskBeat == 0 {
+		o.TaskBeat = taskBeat
 	}
 	if o.Code == nil {
 		o.Code = func(error) string { return "failed" }
@@ -233,10 +239,16 @@ func runThaw(ctx context.Context, c *Client, t Task, o ServeOptions) error {
 	defer cancel()
 	lost := make(chan struct{})
 	go func() {
-		for wait(lctx, o.Lease) == nil {
-			if err := c.TaskHeartbeat(lctx, t.ID); errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
+		for {
+			beat, done := context.WithTimeout(lctx, taskBeatWait)
+			err := c.TaskHeartbeat(beat, t.ID, taskLease)
+			done()
+			if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
 				close(lost)
 				cancel()
+				return
+			}
+			if wait(lctx, o.TaskBeat) != nil {
 				return
 			}
 		}

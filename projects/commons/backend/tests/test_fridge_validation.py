@@ -1144,3 +1144,26 @@ def test_create_library_grant_rate_limits_member_lookup(tmp_path, monkeypatch):
         assert lookups == ['a@example.test', 'b@example.test']
     finally:
         routes._grant_lookup_attempts.pop(alice, None)
+
+
+def test_a_node_may_ask_for_a_shorter_task_lease_but_not_a_longer_one():
+    leases = []
+
+    def settle(task_id, node_id, action, lease_seconds):
+        leases.append(lease_seconds)
+        return {'state': 'running', 'lease_until': None}
+
+    app = FastAPI()
+    app.include_router(routes.router, prefix='/fridge')
+    app.dependency_overrides[routes.current_node] = lambda: {'id': 'node-1'}
+    app.dependency_overrides[routes.store] = lambda: SimpleNamespace(settle=settle)
+    http = TestClient(app)
+    url = f'/fridge/node/tasks/{uuid4()}/heartbeat'
+
+    assert http.post(url).status_code == 200
+    assert http.post(url, json={}).status_code == 200
+    assert http.post(url, json={'lease_seconds': 30}).status_code == 200
+    assert leases == [routes.LEASE_SECONDS, routes.LEASE_SECONDS, 30]
+    for bad in [1, routes.LEASE_SECONDS + 1, '30']:
+        assert http.post(url, json={'lease_seconds': bad}).json() == {'error': {'code': 'invalid_request'}}
+    assert len(leases) == 3

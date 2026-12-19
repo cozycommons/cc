@@ -36,13 +36,22 @@ type fakeCache struct {
 	state     string
 	completed []string
 	failed    []string
-	beats     int
+	beatMu    sync.Mutex
+	beats     []string
 	tasks     []map[string]any
 }
 
 var contentRange = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
 
 func (c *fakeCache) serve(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/fridge/node/tasks/") && strings.HasSuffix(r.URL.Path, "/heartbeat") {
+		body, _ := io.ReadAll(r.Body)
+		c.beatMu.Lock()
+		c.beats = append(c.beats, string(bytes.TrimSpace(body)))
+		c.beatMu.Unlock()
+		writeJSON(w, map[string]any{"state": "running"})
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r.Header.Get("Authorization") != "Bearer fnode_cache_token_0000000000" {
@@ -61,9 +70,6 @@ func (c *fakeCache) serve(w http.ResponseWriter, r *http.Request) {
 		c.tasks = c.tasks[1:]
 	case r.URL.Path == "/fridge/node/heartbeat":
 		writeJSON(w, map[string]any{"server_time": time.Now().UTC()})
-	case strings.HasSuffix(r.URL.Path, "/heartbeat"):
-		c.beats++
-		writeJSON(w, map[string]any{"state": "running"})
 	case strings.HasSuffix(r.URL.Path, "/complete"):
 		body, _ := io.ReadAll(r.Body)
 		c.completed = append(c.completed, string(bytes.TrimSpace(body)))
@@ -264,6 +270,40 @@ func TestServeThawsAClaimedTaskAndCompletes(t *testing.T) {
 	<-done
 	if len(fc.completed) != 1 || fc.completed[0] != `{"result":{"bytes":2048}}` || !bytes.Equal(fc.data, plain) {
 		t.Fatalf("completed %v failed %v log %s", fc.completed, fc.failed, log.String())
+	}
+}
+
+type slowMembers struct{ beaten func() bool }
+
+func (m slowMembers) StreamMember(ctx context.Context, _, _ string, w io.Writer) error {
+	for !m.beaten() {
+		if err := wait(ctx, time.Millisecond); err != nil {
+			return err
+		}
+	}
+	_, err := w.Write([]byte("done"))
+	return err
+}
+
+func TestThawHoldsAShortLeaseWhileItWorks(t *testing.T) {
+	fc, c := newCache(t, []byte("done"))
+	params, _ := json.Marshal(ThawParams{ItemID: testItem, Path: "a.mp4", Size: 4})
+	beats := func() []string {
+		fc.beatMu.Lock()
+		defer fc.beatMu.Unlock()
+		return append([]string(nil), fc.beats...)
+	}
+	o := ServeOptions{Members: slowMembers{func() bool { return len(beats()) >= 3 }}, TaskBeat: time.Millisecond}
+	o.defaults()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := runThaw(ctx, c, Task{ID: "task-3", Kind: "thaw", SHA256: strings.Repeat("a", 64), Params: params}, o); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range beats() {
+		if b != `{"lease_seconds":30}` {
+			t.Fatalf("beat %s", b)
+		}
 	}
 }
 

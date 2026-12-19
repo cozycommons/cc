@@ -178,6 +178,10 @@ class Claim(Strict):
     kinds: list[TaskKind] = Field(min_length=1, max_length=6)
 
 
+class TaskBeat(Strict):
+    lease_seconds: int = Field(default=LEASE_SECONDS, ge=15, le=LEASE_SECONDS)
+
+
 class Complete(Strict):
     result: dict = Field(default_factory=dict)
 
@@ -429,8 +433,10 @@ def settled(outcome: dict) -> dict:
 
 
 @router.post('/node/tasks/{task_id}/heartbeat')
-def task_heartbeat(task_id: UUID, node=Depends(current_node), fridge: Store = Depends(store)):
-    return settled(fridge.settle(str(task_id), node['id'], 'heartbeat', LEASE_SECONDS))
+def task_heartbeat(task_id: UUID, beat: TaskBeat | None = None, node=Depends(current_node),
+                   fridge: Store = Depends(store)):
+    lease_seconds = beat.lease_seconds if beat else LEASE_SECONDS
+    return settled(fridge.settle(str(task_id), node['id'], 'heartbeat', lease_seconds))
 
 
 @router.post('/node/tasks/{task_id}/complete')
