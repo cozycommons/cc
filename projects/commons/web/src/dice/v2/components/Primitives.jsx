@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import { credentialImage } from '../../../credentialImages.js';
 import { avatarIdentity, pipPositions } from '../../playerIdentity.js';
+import { EmptyArt } from './CozyTable.jsx';
 
 export function SegmentedControl({ options, value, onChange, ariaLabel, role = 'tablist' }) {
   const isRadio = role === 'radiogroup';
@@ -174,6 +175,7 @@ export function ErrorBanner({ error, onRetry, title = 'That didn’t work' }) {
 export function Empty({ title, message, action = null }) {
   return (
     <div className="dv-empty">
+      <EmptyArt />
       <h3>{title}</h3>
       {message && <p>{message}</p>}
       {action}

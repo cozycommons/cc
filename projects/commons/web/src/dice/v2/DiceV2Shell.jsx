@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, CalendarDays, Dices, Trophy, UserRound } from 'lucide-react';
+import { CozyHomeLink, DiceMark } from './components/CozyTable.jsx';
 
 const TABS = [
   { id: 'play', label: 'Play', to: '/dice', icon: Dices, roots: ['/dice', '/dice/live', '/dice/history'] },
@@ -22,17 +23,6 @@ function pageFor(pathname) {
   return { tab, title: tab.id === 'play' ? null : tab.label, isRoot: true };
 }
 
-function DiceMark() {
-  return (
-    <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
-      <rect x="1" y="1" width="22" height="22" rx="6" fill="var(--ink)" />
-      {[[7, 7], [17, 7], [12, 12], [7, 17], [17, 17]].map(([cx, cy]) => (
-        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2.1" fill={cx === 12 ? 'var(--pip)' : 'var(--roof)'} />
-      ))}
-    </svg>
-  );
-}
-
 export default function DiceV2Shell({ auth }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -48,6 +38,7 @@ export default function DiceV2Shell({ auth }) {
               <ArrowLeft size={24} />
             </button>
           )}
+          {isRoot && title && <CozyHomeLink />}
           <h1 className="dv-title dv-header-text">
             {title || <span className="dv-title-mark"><DiceMark />Dice</span>}
           </h1>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ChevronRight, MoreHorizontal, Undo2 } from 'lucide-react';
 import { LiveBoard } from '../components/Board.jsx';
+import { PeekingMascot } from '../components/CozyTable.jsx';
 import {
   BottomSheet,
   ErrorBanner,
@@ -36,6 +37,7 @@ function LiveHeader({ title, subtitle, onMenu }) {
           <h1 className="dv-title dv-title-live">{title}</h1>
           {subtitle && <p className="dv-header-sub">{subtitle}</p>}
         </div>
+        <span className="dv-live-host"><PeekingMascot scale={2} /></span>
         {onMenu && (
           <button type="button" aria-label="Game options" className="dv-icon-btn dv-icon-btn-end" onClick={onMenu}>
             <MoreHorizontal size={24} />

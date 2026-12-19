@@ -10,6 +10,7 @@ import {
 } from '../../imageUpload.js';
 import { diceV2Api, useDiceQuery } from '../client.js';
 import { FinalBoard } from '../components/Board.jsx';
+import { CozyTable } from '../components/CozyTable.jsx';
 import PhotoStrip from '../components/PhotoStrip.jsx';
 import { ConfirmDialog, ErrorBanner, PlayerAvatar, QueryState } from '../components/Primitives.jsx';
 import { dayLabel, newRequestKey } from '../format.js';
@@ -153,7 +154,7 @@ export default function GameDetailPage({ auth }) {
           <p className="dv-note">{dayLabel(game.played_at || game.created_at)}, {game.ranked ? 'ranked' : 'unranked'}</p>
           {game.source_live_match_id && <Link to={`/dice/live/${game.source_live_match_id}`} className="dv-link">See every throw</Link>}
         </div>
-        <FinalBoard game={game} />
+        <CozyTable><FinalBoard game={game} /></CozyTable>
       </div>
 
       <section className="dv-section" aria-label="Photos and comments">
