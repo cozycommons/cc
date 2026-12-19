@@ -143,21 +143,23 @@ export function createStudy(api) {
         body:JSON.stringify({index:r.flashes.indexOf(flash),observer:agent.id,reaction:"recorded",kind,yaw,pitch})
       });
       const data=await res.json();
-      if(id!==pending || kind!==$("kind").value || yaw!==+$("yaw").value || pitch!==+$("pitch").value)return;
+      if(signal.aborted || id!==pending || !$("teach") || kind!==$("kind").value || yaw!==+$("yaw").value || pitch!==+$("pitch").value)return;
       if(!res.ok || !data.pov || !data.path?.length)throw Error(data.error||"No flight available");
       guide=review=null;
       switchMode("watch");
       original={range:{from:duel.from,to:duel.to},marks:duel.marks,looping};
       teaching.start(r,flash,agent,data,kind,yaw,pitch,chapter,time);
     }catch(e){
-      if(id===pending){
+      if(!signal.aborted && id===pending && $("teach")){
         put("teach","Retry lesson");
         put("state",e.message);
         if(!pair.active && mode==="opponent"){pair.start("recorded");syncStyle();}
       }
     }finally{
-      $("teach").disabled=false;
-      if($("teach").textContent==="Preparing lesson…")put("teach","Teach me this throw");
+      if(!signal.aborted && $("teach")){
+        $("teach").disabled=false;
+        if($("teach").textContent==="Preparing lesson…")put("teach","Teach me this throw");
+      }
     }
   }
   $("teach").onclick=()=>teach();
@@ -548,6 +550,8 @@ export function createStudy(api) {
   }
   $("modes").onclick = e => { if(e.target.dataset.mode) openLens(e.target.dataset.mode); };
   $("seek").oninput = () => jump(ruler.time(+$("seek").value));
+  $("seek").addEventListener("pointerup", () => $("seek")?.blur(), { signal });
+  $("seek").addEventListener("change", () => $("seek")?.blur(), { signal });
   function step(dir) {
     const marks = dir>0 ? duel.marks : [...duel.marks].reverse();
     jump(marks.find(m=>(m.t-api.time())*dir>.015)?.t ?? (dir>0?duel.to:duel.from));
@@ -836,12 +840,15 @@ export function createStudy(api) {
     },
     deactivate() {
       active = false;
+      clearFreeze();
       cancelStep();
       resetPrediction();
       clearTimeout(debounce);
       pending++;
       exitCoverage();
       exitTeaching();
+      pair.clear?.();
+      clearCover();
       visual.clear?.();
       main.hidden = true;
       const viewTag = stage.querySelector("#fs-view");
@@ -976,7 +983,7 @@ export function createStudy(api) {
       if (mode!=="aim" || !duel || api.time()<duel.start-.01 || api.time()>duel.t) return;
       // Crop the actual render before the drawing buffer is cleared.
       const size=Math.min(154,w*.23,h*.34), x=w-size-14, y=52;
-      if (size<60 || y+size>h-40) return;
+      if (size<80 || y+size>h-40) return;
       const crop=size*canvas.width/w/2.5;
       ctx.save();
       ctx.beginPath();ctx.arc(x+size/2,y+size/2,size/2,0,Math.PI*2);ctx.clip();
@@ -1062,11 +1069,13 @@ export function createStudy(api) {
         const row=nearest(r.tracks[enemy],t);
         const pt=row && project([row[1],row[2],row[3]+76]);
         if (pt && pt.x>0 && pt.x<w && pt.y>0 && pt.y<h) {
+          const boxX = Math.max(8, Math.min(w - 100, pt.x - 110));
+          const boxY = Math.max(8, Math.min(h - 32, pt.y - 62));
           ctx.strokeStyle="#ff9d77";ctx.lineWidth=1.6;
           ctx.beginPath();ctx.arc(pt.x,pt.y,12,0,Math.PI*2);ctx.stroke();
-          ctx.beginPath();ctx.moveTo(pt.x,pt.y-12);ctx.lineTo(pt.x-24,pt.y-42);ctx.stroke();
-          ctx.fillStyle="#10171ef2";ctx.fillRect(pt.x-110,pt.y-62,92,24);
-          ctx.fillStyle="#ffaf8d";ctx.fillText(duel.enemy_agent,pt.x-64,pt.y-50);
+          ctx.beginPath();ctx.moveTo(pt.x,pt.y-12);ctx.lineTo(boxX + 46, boxY + 24);ctx.stroke();
+          ctx.fillStyle="#10171ef2";ctx.fillRect(boxX, boxY, 92, 24);
+          ctx.fillStyle="#ffaf8d";ctx.fillText(duel.enemy_agent, boxX + 46, boxY + 12);
         }
       }
       if (alt && Math.abs(at.x)<80 && Math.abs(at.y)<80) {

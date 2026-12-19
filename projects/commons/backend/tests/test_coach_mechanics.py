@@ -129,3 +129,26 @@ def test_high_ground_is_labeled_and_excluded_from_head_height():
         row[5] = 25
     result = mechanics.duel_mechanics(doc, OpenMesh(), "me")
     assert next(r for r in result["rates"] if r["key"] == "head_height")["you"] == [0, 1]
+
+
+def test_duel_mechanics_clamps_lookback_at_buy_end_and_floor_aim_not_excused():
+    doc = _doc()
+    doc["rounds"] = [{"start": 0, "buy_end": 3000}]
+    # Pre-sight shot at 2500ms must not produce a negative reaction time
+    doc["shots"] = [
+        {"t": 2500, "puuid": "me", "weapon": "Vandal"},
+        {"t": 3400, "puuid": "me", "weapon": "Vandal"},
+    ]
+    result = mechanics.duel_mechanics(doc, OpenMesh(), "me")
+    assert result["sightings"][0]["t_sight"] >= 3000
+    react = next((m for m in result["metrics"] if m["key"] == "react"), None)
+    assert react is None or react["you"] >= 0
+
+    # Aiming -6 deg at the floor while foe is elevated must still count as off head_height
+    doc2 = _doc()
+    for row in doc2["tracks"]["foe"]:
+        row[3] += 250
+    for row in doc2["tracks"]["me"]:
+        row[5] = -6.0
+    result2 = mechanics.duel_mechanics(doc2, OpenMesh(), "me")
+    assert next(r for r in result2["rates"] if r["key"] == "head_height")["you"] == [0, 1]

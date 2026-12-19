@@ -120,6 +120,7 @@ def _duel_side(
     t_kill: int,
     won: bool,
     hits: dict[int, str] | None = None,
+    min_ms: int | None = None,
 ) -> dict[str, float] | None:
     def seen(ms: int) -> tuple[Row, float, float] | None:
         a, b = _interp(me, ms), _interp(foe, ms)
@@ -130,9 +131,12 @@ def _duel_side(
             return a, h, v
         return None
 
-    lo = t_kill - LOOK_BACK_MS - COARSE_STEP_MS
+    start_ms = t_kill - LOOK_BACK_MS
+    if min_ms is not None and min_ms > start_ms:
+        start_ms = min(min_ms, t_kill)
+    lo = start_ms
     hit = None
-    for ms in range(t_kill - LOOK_BACK_MS, t_kill + 1, COARSE_STEP_MS):
+    for ms in range(start_ms, t_kill + 1, COARSE_STEP_MS):
         hit = seen(ms)
         if hit:
             hi = ms
@@ -150,19 +154,28 @@ def _duel_side(
     t_sight = hi
     a0, h0, v0 = hit
     row: dict[str, float] = {
-        "won": float(won), "h": abs(h0), "v": v0, "peek_speed": a0[6] / 100.0, "head_height": float(abs(v0) <= HEAD_HEIGHT_DEG),
+        "won": float(won), "h": abs(h0), "v": v0, "sight_v": v0,
+        "peek_speed": a0[6] / 100.0, "head_height": float(abs(v0) <= HEAD_HEIGHT_DEG),
         "t_sight": float(t_sight),
     }
     elevation = a0[5] - v0
-    if abs(v0) >= LARGE_OFFSET_DEG and elevation * v0 < 0 and abs(elevation) >= abs(v0) / 2:
+    if (
+        abs(v0) >= LARGE_OFFSET_DEG
+        and abs(a0[5]) <= LARGE_OFFSET_DEG
+        and elevation * v0 < 0
+        and abs(elevation) >= abs(v0) / 2
+    ):
         row["elevation"] = elevation
         del row["head_height"]
+        del row["v"]
     fired = [s for s in shots if t_sight - 200 <= int(s["t"]) <= t_kill]
     if not fired:
         return row
     first = fired[0]
     t_first = int(first["t"])
-    row["react"] = float(t_first - t_sight)
+    post_sight = [s for s in fired if int(s["t"]) >= t_sight]
+    if post_sight:
+        row["react"] = float(int(post_sight[0]["t"]) - t_sight)
     row["first_head"] = float((hits or {}).get(t_first) == "head")
     a1, b1 = _interp(me, t_first), _interp(foe, t_first)
     if a1 and b1:
@@ -245,14 +258,31 @@ def _rank_test(you: list[float], lobby: list[float]) -> float | None:
     sd = math.sqrt(n1 * n2 / 12 * ((n + 1) - ties / (n * (n - 1))))
     if sd == 0:
         return 1.0
-    return math.erfc(abs(u - n1 * n2 / 2) / sd / math.sqrt(2))
+    diff = max(0.0, abs(u - n1 * n2 / 2) - 0.5)
+    return math.erfc(diff / sd / math.sqrt(2))
 
 
 def _fisher(k1: int, n1: int, k2: int, n2: int) -> float:
+    if n1 <= 0 or n2 <= 0 or not (0 <= k1 <= n1) or not (0 <= k2 <= n2):
+        return 1.0
     k = k1 + k2
-    observed = math.comb(n1, k1) * math.comb(n2, k2)
-    weights = (math.comb(n1, x) * math.comb(n2, k - x) for x in range(max(0, k - n2), min(k, n1) + 1))
-    return sum(w for w in weights if w <= observed) / math.comb(n1 + n2, k)
+    n = n1 + n2
+    lg = math.lgamma
+    log_denom = lg(n + 1) - lg(k + 1) - lg(n - k + 1)
+
+    def _log_num(x: int) -> float:
+        y = k - x
+        return (
+            lg(n1 + 1) - lg(x + 1) - lg(n1 - x + 1)
+            + lg(n2 + 1) - lg(y + 1) - lg(n2 - y + 1)
+        )
+
+    obs = _log_num(k1)
+    tol = obs + 1e-12
+    lo = max(0, k - n2)
+    hi = min(k, n1)
+    total = sum(math.exp(ln - log_denom) for x in range(lo, hi + 1) if (ln := _log_num(x)) <= tol)
+    return min(1.0, max(0.0, total))
 
 
 def evidence_label(p: float | None) -> str:
@@ -305,18 +335,29 @@ def duel_mechanics(doc: dict[str, Any], mesh: flash_sim.CollisionMesh, focus_puu
     you: list[dict[str, float]] = []
     lobby: list[dict[str, float]] = []
     sightings: list[dict[str, float]] = []
+    rounds_list = doc.get("rounds") if isinstance(doc.get("rounds"), list) else []
+    round_starts = [int((r or {}).get("start") or 0) for r in rounds_list]
     for ev in doc.get("damage") or []:
         if not isinstance(ev, dict) or not ev.get("killed"):
             continue
         killer, victim, t = str(ev.get("puuid") or ""), str(ev.get("victim") or ""), int(ev.get("t") or 0)
         if not killer or not victim or team.get(killer) == team.get(victim) or killer not in tracks or victim not in tracks:
             continue
+        r_idx = ev.get("round")
+        if not isinstance(r_idx, int) and round_starts:
+            r_idx = bisect.bisect_right(round_starts, t) - 1
+        buy_end: int | None = None
+        if isinstance(r_idx, int) and 0 <= r_idx < len(rounds_list):
+            r_obj = rounds_list[r_idx] or {}
+            be = r_obj.get("buy_end")
+            if isinstance(be, (int, float)):
+                buy_end = int(be)
         for who, foe in ((killer, victim), (victim, killer)):
-            row = _duel_side(mesh, tracks[who], tracks[foe], shots[who], t, who == killer, parts[(who, foe)])
+            row = _duel_side(mesh, tracks[who], tracks[foe], shots[who], t, who == killer, parts[(who, foe)], min_ms=buy_end)
             if row is not None:
                 (you if who == focus_puuid else lobby).append(row)
                 if who == focus_puuid:
-                    sightings.append({**row, "t": float(t), "v": round(row["v"], 2)})
+                    sightings.append({**row, "t": float(t), "v": round(row["sight_v"], 2)})
     if not you or not lobby:
         return None
     metrics = []
