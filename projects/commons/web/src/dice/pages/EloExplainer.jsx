@@ -27,11 +27,10 @@ export default function EloExplainer() {
         <P>
           Your first <strong>3 ranked games</strong> are placements. Your rating moves faster while the system
           learns your level, then settles as it gets more confident. A long break never changes your ELO by
-          itself — it just lets your next result say a little more.
+          itself, though your next result will move it more.
         </P>
         <P>
           If an old result gets corrected, we rebuild the rankings from the games that actually happened.
-          The leaderboard stays fair, current, and earned.
         </P>
       </div>
     </div>

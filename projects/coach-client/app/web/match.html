@@ -67,7 +67,7 @@ function saved(l) { return st.lineups.find((x) => !x.catalog_id && x.map === st.
 function lineupLine(l) {
   const s = saved(l);
   const clip = s?.video || `https://www.youtube.com/results?search_query=${encodeURIComponent(`kayo ${l.ability} lineup ${st.map} ${l.from.callout} ${l.to.callout}`)}`;
-  const status = !s ? `<span class="bad">not saved</span>` : s.learned ? `<span class="good">learned ✓</span>` : `<span class="muted">practising</span>`;
+  const status = !s ? `<span class="bad">not saved</span>` : s.learned ? `<span class="good">learned ✓</span>` : `<span class="muted">practicing</span>`;
   return `<span class="tag" style="color:${COLOR[l.ability]}">${l.ability}</span><b>${l.from.callout} → ${l.to.callout}</b>
     · <a href="${clip}" target="_blank" rel="noopener">${s?.video ? "your clip" : "find clip"}</a> ${status}${s ? shots(s) : ""}`;
 }

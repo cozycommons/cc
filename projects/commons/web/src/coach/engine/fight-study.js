@@ -718,7 +718,7 @@ export function createStudy(api) {
         (flash.path?.length>1?"Replay the throw to follow it.":"Only the pop is located. The flight was not recorded.")];
     }
     if (mode==="movement" && alt) {
-      if (!visual.comparison) return ["Movement", "No shorter route to compare", "There isn’t enough continuous movement for a half-metre step back."];
+      if (!visual.comparison) return ["Movement", "No shorter route to compare", "There isn’t enough continuous movement for a half-meter step back."];
       const change = !comparison ? "Visibility unavailable" : comparison.after
         ? (comparison.before ? "Both sightlines look blocked" : "The earlier stop keeps cover between you")
         : (comparison.before ? "The earlier stop opens the angle" : "The earlier stop still exposes you");

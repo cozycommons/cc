@@ -248,9 +248,9 @@ function Shares({ item }) {
         />
       </label>
       <label>
-        <span>Expiry</span>
+        <span>Expiration</span>
         <select value={days} onChange={(e) => setDays(e.target.value)} disabled={busy}>
-          <option value="">No expiry</option>
+          <option value="">Never expires</option>
           <option value="7">7 days</option>
           <option value="30">30 days</option>
           <option value="90">90 days</option>
@@ -269,7 +269,7 @@ function Shares({ item }) {
             <div>
               <strong>{grant.grantee_name || grant.grantee_user_id}</strong>
               <span className="cc-account-muted">
-                {grant.expires_at ? ` · Expires ${grant.expires_at.slice(0, 10)}` : ' · No expiry'}
+                {grant.expires_at ? ` · Expires ${grant.expires_at.slice(0, 10)}` : ' · Never expires'}
               </span>
             </div>
             <button

@@ -138,7 +138,7 @@ describe("Sprout frontend", () => {
     await act(async () => {
       roadmapTab?.click();
     });
-    expect(container.textContent).toContain("Visual stepping-stone path");
+    expect(container.textContent).toContain("Course roadmap");
     expect(container.textContent).toContain("Coming soon");
 
     const coursesTab = Array.from(container.querySelectorAll("button")).find((b) =>
@@ -501,7 +501,7 @@ describe("Sprout frontend", () => {
       corpusTab?.click();
     });
 
-    const searchInput = container.querySelector('input[aria-label="Search personal lake and open CC-BY corpus"]') as HTMLInputElement;
+    const searchInput = container.querySelector('input[aria-label="Search saved phrases and open CC-BY corpus"]') as HTMLInputElement;
     expect(searchInput).toBeTruthy();
     const nativeInputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     await act(async () => {
@@ -515,7 +515,7 @@ describe("Sprout frontend", () => {
 
     expect(container.textContent).toContain("FRIDGE CORPUS MATCHES");
     expect(container.textContent).toContain("唔該一杯凍檸茶");
-    expect(container.textContent).toContain("Save to lake");
+    expect(container.textContent).toContain("Save phrase");
 
     expect(safeFridgeMemberUrl(corpusTicketBase, "../secret.json")).toBeUndefined();
     expect(safeFridgeMemberUrl(corpusTicketBase, "/etc/passwd")).toBeUndefined();

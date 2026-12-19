@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea"
 const RECORD_TYPES = [
   { value: "round", label: "Round" },
   { value: "rematch", label: "Rematch" },
-  { value: "tournament", label: "Tiny tournament" },
+  { value: "tournament", label: "Tournament" },
 ]
 
 export default function DesignForm({ toaster }) {
@@ -53,12 +53,12 @@ export default function DesignForm({ toaster }) {
     if (!email.trim() || (emailEl && !emailEl.validity.valid)) {
       nextErrors.email = "Use an email like hello@example.com."
     }
-    if (!kind) nextErrors.kind = "Choose one small record type."
+    if (!kind) nextErrors.kind = "Choose a record type."
     if (!understood) nextErrors.understood = "Check this before continuing."
 
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) {
-      setStatus("A few small details need your attention.")
+      setStatus("Fix the highlighted fields before continuing.")
       if (nextErrors.name) nameRef.current?.focus()
       else if (nextErrors.email) emailRef.current?.focus()
       return
@@ -143,24 +143,24 @@ export default function DesignForm({ toaster }) {
         </Field>
 
         <Field name="mood">
-          <FieldLabel>Record mood</FieldLabel>
+          <FieldLabel>Priority</FieldLabel>
           <RadioGroup
-            aria-label="Record mood"
+            aria-label="Priority"
             value={mood}
             onValueChange={setMood}
           >
-            <Radio value="steady">Steady</Radio>
-            <Radio value="lively">Lively</Radio>
-            <Radio value="legendary">Legendary</Radio>
+            <Radio value="steady">Low</Radio>
+            <Radio value="lively">Normal</Radio>
+            <Radio value="legendary">High</Radio>
           </RadioGroup>
         </Field>
       </div>
 
       <Field name="note">
-        <FieldLabel>Field note</FieldLabel>
+        <FieldLabel>Note</FieldLabel>
         <Textarea
           value={note}
-          placeholder="What is worth remembering?"
+          placeholder="Add context or details"
           onValueChange={(value) => setNote(value)}
         />
       </Field>
@@ -171,7 +171,7 @@ export default function DesignForm({ toaster }) {
             checked={shareNote}
             onCheckedChange={setShareNote}
           />
-          <FieldLabel className="cursor-pointer">Share with Commons table</FieldLabel>
+          <FieldLabel className="cursor-pointer">Share with group</FieldLabel>
         </Field>
 
         <Field

@@ -341,7 +341,7 @@ export default function SproutApp() {
               </li>
               <li>
                 <strong>Private Cozy Fridge Sync</strong>
-                <span>Your own Durable Object review queue and personal corpus lake</span>
+                <span>Private review queue and saved phrases synced to your account</span>
               </li>
             </ul>
 
@@ -387,7 +387,7 @@ export default function SproutApp() {
                 </span>
               )}
               <span className="sp-pill">
-                {state.stats.due_cards} due · {state.stats.personal_corpus_count} in lake
+                {state.stats.due_cards} due · {state.stats.personal_corpus_count} saved
               </span>
             </div>
           )}
@@ -397,7 +397,7 @@ export default function SproutApp() {
           <div>
             <h1>Sprout</h1>
             <p className="sp-subtitle">
-              Hong Kong Cantonese and Taiwan Mandarin — ear-first phrase packs, tone contour feedback, and your personal corpus lake.
+              Hong Kong Cantonese and Taiwan Mandarin listening packs, tone feedback, and saved phrases.
             </p>
           </div>
 

@@ -366,7 +366,7 @@ it('grants and revokes scoped read access on owned libraries and marks shared on
   expect(await within(sharePanel).findByText(/Private to you/)).toBeInTheDocument();
 
   fireEvent.change(within(sharePanel).getByLabelText('Member email, username, or ID'), { target: { value: 'jason@example.test' } });
-  fireEvent.change(within(sharePanel).getByLabelText('Expiry'), { target: { value: '7' } });
+  fireEvent.change(within(sharePanel).getByLabelText('Expiration'), { target: { value: '7' } });
   fireEvent.click(within(sharePanel).getByRole('button', { name: 'Grant access' }));
 
   expect(await within(sharePanel).findByText('Jason')).toBeInTheDocument();
