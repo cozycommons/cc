@@ -81,11 +81,6 @@ func serve(p config.Paths, logPath string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := node.ServeOptions{Code: code}
-	if f, err := openFreezer(p); err == nil {
-		defer f.Close()
-		opts.Members = &freezerMembers{f: f}
-	}
 	listening := []string{}
 	if ts, err := findTailscale(); err == nil {
 		c := e.Client(state.Server, state.NodeToken)
@@ -103,11 +98,25 @@ func serve(p config.Paths, logPath string) (any, error) {
 			}
 		}
 	}
-	err = node.Serve(ctx, e, opts)
-	if err != nil {
-		return nil, err
+	for {
+		hasDrive, err := serveDrive(ctx, p, e)
+		if errors.Is(err, node.ErrDriveChanged) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"stopped": true, "node_id": state.NodeID, "has_drive": hasDrive, "tailnet": listening}, nil
 	}
-	return map[string]any{"stopped": true, "node_id": state.NodeID, "has_drive": opts.Members != nil, "tailnet": listening}, nil
+}
+
+func serveDrive(ctx context.Context, p config.Paths, e node.Env) (bool, error) {
+	opts := node.ServeOptions{Code: code}
+	if f, err := openFreezer(p); err == nil {
+		defer f.Close()
+		opts.Members = &freezerMembers{f: f}
+	}
+	return opts.Members != nil, node.Serve(ctx, e, opts)
 }
 
 func serviceSpec(p config.Paths) (service.Spec, error) {
