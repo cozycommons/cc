@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Check, Copy, Download, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { getUrl } from '../api';
+import SproutCompanion from './SproutCompanion';
 import './minecraft-lobby.css';
 
 const DEFAULT_ADDRESS = 'cozycommons.dev:25565';
@@ -350,6 +351,10 @@ export default function MinecraftLobby() {
               )}
             </section>
           </div>
+        )}
+
+        {session && (
+          <SproutCompanion api={api} supabase={supabase} request={request} />
         )}
 
         <section className="mc-card mc-guide" aria-labelledby="mc-guide-heading">
