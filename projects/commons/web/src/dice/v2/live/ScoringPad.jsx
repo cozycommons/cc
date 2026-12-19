@@ -62,18 +62,18 @@ export default function ScoringPad({ roster, names, avatars, throwerId, heading,
       <div className="dv-pad-body">
         {step === 'outcome' && (
           <>
-            <div className="dv-pad-grid">
-              <button type="button" className="dv-btn dv-btn-team" data-team={throwingTeam} disabled={disabled} onClick={() => record({ outcome: 'point' })}>
-                Point <b>+1</b>
-              </button>
-              <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'miss' })}>Miss</button>
-              <button type="button" className="dv-btn" disabled={disabled} onClick={() => setStep('caught')}>Table hit</button>
-              <button type="button" className="dv-btn" disabled={disabled} onClick={() => setStep('fifa')}>FIFA</button>
-            </div>
             <div className="dv-pad-minor">
               <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'sink' })}>Sink</button>
               <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'self_sink' })}>Self-sink</button>
               <button type="button" className="dv-btn" disabled={disabled} onClick={() => setStep('invalid')}>Short or low</button>
+            </div>
+            <div className="dv-pad-grid">
+              <button type="button" className="dv-btn" disabled={disabled} onClick={() => setStep('caught')}>Table hit</button>
+              <button type="button" className="dv-btn" disabled={disabled} onClick={() => setStep('fifa')}>FIFA</button>
+              <button type="button" className="dv-btn dv-btn-team" data-team={throwingTeam} disabled={disabled} onClick={() => record({ outcome: 'point' })}>
+                Point <b>+1</b>
+              </button>
+              <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'miss' })}>Miss</button>
             </div>
           </>
         )}

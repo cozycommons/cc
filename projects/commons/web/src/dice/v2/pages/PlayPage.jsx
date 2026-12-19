@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { diceV2Api, useDiceQuery } from '../client.js';
 import { LiveGameCard } from '../components/Board.jsx';
 import MatchList from '../components/MatchList.jsx';
@@ -106,17 +106,10 @@ export default function PlayPage({ auth, openStartByDefault = false }) {
   const ifSignedIn = (action) => () => (isPlayer ? action() : auth.signIn());
 
   return (
-    <div className="dv-stack">
+    <div className="dv-stack dv-has-dock">
       <div className="dv-stack-sm">
         <ErrorBanner error={liveQuery.error} title="Couldn’t load live games" onRetry={liveQuery.reload} />
         {liveGames.map((game) => <LiveGameCard key={game.id} game={game} />)}
-        <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" onClick={ifSignedIn(() => setStartOpen(true))}>
-          Start a game
-        </button>
-        <div className="dv-pair">
-          <button type="button" className="dv-btn" onClick={ifSignedIn(() => navigate('/dice/log'))}>Log a result</button>
-          <Link to="/dice/demo" className="dv-btn">Try a demo</Link>
-        </div>
       </div>
 
       {photos.length > 0 && (
@@ -142,6 +135,13 @@ export default function PlayPage({ auth, openStartByDefault = false }) {
           )}
         </QueryState>
       </section>
+
+      <div className="dv-dock">
+        <div className="dv-dock-inner">
+          <button type="button" className="dv-btn dv-btn-tonal dv-btn-lg" onClick={ifSignedIn(() => navigate('/dice/log'))}>Log a result</button>
+          <button type="button" className="dv-btn dv-btn-primary dv-btn-lg" onClick={ifSignedIn(() => setStartOpen(true))}>Start a game</button>
+        </div>
+      </div>
 
       <BottomSheet open={startOpen && isPlayer} onClose={() => setStartOpen(false)} title="Start a game">
         <StartGameForm auth={auth} />

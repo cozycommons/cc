@@ -188,46 +188,48 @@ export default function LiveRefereeView({ controller }) {
       </LiveHeader>
 
       <main className="dv-live-main">
-        <LiveBoard
-          roster={roster}
-          score={score}
-          target={target}
-          chance={chance}
-          names={names}
-          avatars={avatars}
-          throwerId={throwerId}
-          onPickThrower={canScore && !showFinish ? setThrowerId : null}
-        />
-
-        <ErrorBanner error={error} onRetry={actions.reload} />
-
-        {canScore && !showFinish && (
-          <ScoringPad
+        <div className="dv-live-table" data-fill={canScore || isCompleted}>
+          <LiveBoard
             roster={roster}
+            score={score}
+            target={target}
+            chance={chance}
             names={names}
             avatars={avatars}
             throwerId={throwerId}
-            heading={pendingRetoss ? `${names[throwerId]} retosses` : `${names[throwerId] || 'Player'} threw`}
-            disabled={busy}
-            onRecord={recordPlay}
+            onPickThrower={canScore && !showFinish ? setThrowerId : null}
           />
-        )}
 
-        {canScore && showFinish && (
-          <div className="dv-result">
-            <h2>{leaders} win {leadingScore}</h2>
-            <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" disabled={busy} onClick={actions.finish}>Finish game</button>
-            <button type="button" className="dv-btn dv-btn-plain dv-btn-block" onClick={() => setKeepScoring(true)}>Keep scoring</button>
-          </div>
-        )}
+          <ErrorBanner error={error} onRetry={actions.reload} />
 
-        {isCompleted && (
-          <div className="dv-result">
-            <h2>{score[0] === score[1] ? `Tied ${leadingScore}` : `${leaders} won ${leadingScore}`}</h2>
-            {isDemo && <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" onClick={actions.reset}>Play again</button>}
-            {canManage && <button type="button" className="dv-btn dv-btn-plain dv-btn-block" disabled={busy} onClick={actions.reopen}>Reopen to fix a call</button>}
-          </div>
-        )}
+          {canScore && !showFinish && (
+            <ScoringPad
+              roster={roster}
+              names={names}
+              avatars={avatars}
+              throwerId={throwerId}
+              heading={pendingRetoss ? `${names[throwerId]} retosses` : `${names[throwerId] || 'Player'} threw`}
+              disabled={busy}
+              onRecord={recordPlay}
+            />
+          )}
+
+          {canScore && showFinish && (
+            <div className="dv-result">
+              <h2>{leaders} win {leadingScore}</h2>
+              <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" disabled={busy} onClick={actions.finish}>Finish game</button>
+              <button type="button" className="dv-btn dv-btn-plain dv-btn-block" onClick={() => setKeepScoring(true)}>Keep scoring</button>
+            </div>
+          )}
+
+          {isCompleted && (
+            <div className="dv-result">
+              <h2>{score[0] === score[1] ? `Tied ${leadingScore}` : `${leaders} won ${leadingScore}`}</h2>
+              {isDemo && <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" onClick={actions.reset}>Play again</button>}
+              {canManage && <button type="button" className="dv-btn dv-btn-plain dv-btn-block" disabled={busy} onClick={actions.reopen}>Reopen to fix a call</button>}
+            </div>
+          )}
+        </div>
 
         <section className="dv-section" style={{ marginTop: 32 }}>
           <h2 className="dv-h2" style={{ paddingLeft: 8 }}>Plays</h2>
