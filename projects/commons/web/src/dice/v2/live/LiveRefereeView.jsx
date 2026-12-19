@@ -385,7 +385,7 @@ export default function LiveRefereeView({ controller }) {
         <div className="dv-list">
           {roster.all.map((id) => (
             <button key={id} type="button" className="dv-row" disabled={busy} onClick={thenClose(() => actions.offRoof(id))}>
-              <PlayerAvatar id={id} name={fullNames[id]} url={avatars[id]} size={40} />
+              <PlayerAvatar id={id} name={fullNames[id]} url={avatars[id]} size={34} />
               <span className="dv-row-body dv-row-title">{fullNames[id] || 'Player'}</span>
             </button>
           ))}

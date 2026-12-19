@@ -17,7 +17,7 @@ function PlayerRow({ player, rank = null, note, value, isSelf }) {
   const content = (
     <>
       {rank !== null && <span className="dv-num dv-rank">{rank}</span>}
-      <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={40} />
+      <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={34} />
       <span className="dv-row-body">
         <span className="dv-row-title dv-truncate block">{player.display_name}</span>
         {note && <span className="dv-small block">{note}</span>}

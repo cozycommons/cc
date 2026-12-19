@@ -48,7 +48,7 @@ export default function PlayerPickerSheet({ open, onClose, title, profiles, sele
                 style={{ opacity: picked ? 0.45 : 1 }}
                 onClick={() => { onSelect(player.user_id); close(); }}
               >
-                <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={40} />
+                <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={34} />
                 <span className="dv-row-body dv-row-title dv-truncate">{player.display_name}</span>
                 {selected && <Check size={20} />}
                 {picked && <span className="dv-small">Already playing</span>}

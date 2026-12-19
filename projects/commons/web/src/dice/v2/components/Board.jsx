@@ -55,7 +55,7 @@ export function LiveBoard({ roster, score, target, chance, testChance = null, na
               {side.players.map((id) => {
                 const content = (
                   <>
-                    <PlayerAvatar id={id} name={names[id]} url={avatars[id]} size={36} />
+                    <PlayerAvatar id={id} name={names[id]} url={avatars[id]} size={32} />
                     <span className="dv-truncate">{names[id] || 'Player'}</span>
                   </>
                 );
@@ -83,7 +83,7 @@ export function LiveGameCard({ game }) {
       <div className="dv-side" data-team={team}>
         <p className="dv-num dv-score">{score}</p>
         <AvatarPair
-          size={36}
+          size={32}
           players={ids.map((id) => ({ user_id: id, display_name: names[id], avatar_url: game.player_avatars?.[id] }))}
         />
         <p className="dv-side-names">{joinNames(ids.map((id) => names[id] || 'Player'))}</p>
@@ -128,7 +128,7 @@ export function FinalBoard({ game }) {
               {(game.players || []).filter((player) => player.team === number).map((player) => {
                 const content = (
                   <>
-                    <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={40} />
+                    <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={34} />
                     <span className="dv-row-body">
                       <span className="dv-truncate block">{names[player.user_id]}</span>
                       {playerDetails(player).map((detail) => <span key={detail} className="dv-player-detail">{detail}</span>)}
@@ -176,7 +176,7 @@ export function TeamPickerBoard({ slots, players, onPickSlot, scores = null, onC
                   >
                     {player ? (
                       <>
-                        <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={36} />
+                        <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={32} />
                         <span className="dv-truncate">{names[player.user_id]}</span>
                       </>
                     ) : (

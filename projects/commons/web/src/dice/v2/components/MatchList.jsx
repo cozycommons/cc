@@ -25,7 +25,7 @@ function MatchRow({ game, photo }) {
           const players = (game.players || []).filter((player) => player.team === number);
           return (
             <div key={number} className="dv-match-team" data-won={score > otherScore}>
-              <AvatarPair players={players} size={26} />
+              <AvatarPair players={players} size={24} />
               <span className="dv-truncate">{joinNames(players.map((player) => names[player.user_id]))}</span>
               <span className="dv-num">{score}</span>
             </div>

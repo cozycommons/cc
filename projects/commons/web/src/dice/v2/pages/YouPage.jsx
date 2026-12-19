@@ -19,7 +19,7 @@ function ProfileSummary({ profile, isOwn }) {
   return (
     <section className="dv-stack-md">
       <div className="dv-profile">
-        <PlayerAvatar id={profile.user_id} name={profile.display_name} url={profile.avatar_url} size={84} />
+        <PlayerAvatar id={profile.user_id} name={profile.display_name} url={profile.avatar_url} size={64} />
         <div style={{ minWidth: 0 }}>
           <h2>{profile.display_name}</h2>
           <p className="dv-note">{plural(profile.games_played, 'game')}{profile.is_anonymous && isOwn ? ', playing anonymously' : ''}</p>

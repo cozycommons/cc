@@ -45,7 +45,7 @@ function PlayersSection({ players }) {
     <div className="dv-list">
       {players.map((player) => (
         <div key={player.user_id} className="dv-row">
-          <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={40} />
+          <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={34} />
           <span className="dv-row-title dv-truncate">{player.display_name}</span>
         </div>
       ))}
@@ -119,7 +119,7 @@ export function EventDetailPage({ auth }) {
   return (
     <div className="dv-stack-md">
       <section>
-        <h2 className="dv-title" style={{ whiteSpace: 'normal', fontSize: 28 }}>{tournament.name}</h2>
+        <h2 className="dv-title" style={{ whiteSpace: 'normal', fontSize: 22 }}>{tournament.name}</h2>
         <p className="dv-note">{dayLabel(tournament.starts_at)}</p>
         {tournament.description && <p style={{ marginTop: 12 }}>{tournament.description}</p>}
         {auth.token && (
