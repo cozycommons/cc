@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ChevronRight, MoreHorizontal, Undo2 } from 'lucide-react';
 import { LiveBoard } from '../components/Board.jsx';
-import { PeekingMascot } from '../components/CozyTable.jsx';
 import {
   BottomSheet,
   ErrorBanner,
@@ -14,6 +13,7 @@ import {
 import { describePlay, isThrow, joinNames, leadPlayerId, shortNames } from '../format.js';
 import PlayerStatsTable from './PlayerStatsTable.jsx';
 import ScoringPad from './ScoringPad.jsx';
+import SinkPeek from './SinkPeek.jsx';
 
 const MAX_SHOWN_PLAYS = 50;
 const TOAST_MS = 6000;
@@ -25,7 +25,7 @@ function readRoster(match) {
   return { leftTeam, rightTeam, leftPlayers, rightPlayers, all: [...leftPlayers, ...rightPlayers] };
 }
 
-function LiveHeader({ title, subtitle, onMenu }) {
+function LiveHeader({ title, subtitle, onMenu, children }) {
   const navigate = useNavigate();
   return (
     <header className="dv-header">
@@ -37,7 +37,7 @@ function LiveHeader({ title, subtitle, onMenu }) {
           <h1 className="dv-title dv-title-live">{title}</h1>
           {subtitle && <p className="dv-header-sub">{subtitle}</p>}
         </div>
-        <span className="dv-live-host"><PeekingMascot scale={2} /></span>
+        {children}
         {onMenu && (
           <button type="button" aria-label="Game options" className="dv-icon-btn dv-icon-btn-end" onClick={onMenu}>
             <MoreHorizontal size={24} />
@@ -183,7 +183,9 @@ export default function LiveRefereeView({ controller }) {
         title={isDemo ? 'Demo game' : isCompleted ? 'Final score' : 'Live game'}
         subtitle={isDemo ? 'Nothing here is saved' : `First to ${target}, ${match.ranked ? 'ranked' : 'unranked'}`}
         onMenu={canManage ? () => setSheet('menu') : null}
-      />
+      >
+        {latestPlay?.outcome === 'sink' && <SinkPeek key={latestPlay.sequence} />}
+      </LiveHeader>
 
       <main className="dv-live-main">
         <LiveBoard

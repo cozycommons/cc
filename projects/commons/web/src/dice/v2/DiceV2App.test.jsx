@@ -92,6 +92,17 @@ describe('Dice v2 (Roman ride)', () => {
       expectScore(1, 0);
     });
 
+    it('peeks the mascot over the table only while the last play is a sink', () => {
+      expect(screen.queryByTestId('sink-peek')).toBeNull();
+      tap('Sink');
+      expect(screen.getByTestId('sink-peek')).toBeTruthy();
+      tap('Undo');
+      expect(screen.queryByTestId('sink-peek')).toBeNull();
+      tap('Sink');
+      tap('Miss');
+      expect(screen.queryByTestId('sink-peek')).toBeNull();
+    });
+
     it('credits the catcher on a table hit, or nobody', () => {
       tap('Table hit');
       tap('Riley', pad());

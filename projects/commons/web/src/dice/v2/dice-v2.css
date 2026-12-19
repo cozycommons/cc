@@ -809,18 +809,8 @@ button.dv-player:active { transform: scale(0.98); }
   .dv-lastplay .dv-btn { min-height: 48px; }
 }
 
-.dv-home-link { display: grid; flex: none; place-items: center; width: 44px; height: 44px; margin-left: -6px; }
-.dv-dice-mark > svg { display: block; width: 30px; height: 30px; }
+.dv-title-mark > svg { width: 30px; height: 30px; }
 
-.dv-cozy-table { position: relative; }
-.dv-cozy-host { position: relative; display: flex; justify-content: center; }
-.dv-peek { display: block; }
-.dv-paws { position: absolute; top: 63px; left: 50%; margin-left: -48px; pointer-events: none; }
-.dv-tossed-die { position: absolute; top: 14px; left: calc(50% + 78px); animation: dv-toss 2.4s steps(4) infinite alternate; }
-@keyframes dv-toss { to { transform: translateY(12px); } }
-
-.dv-open-table .dv-side { flex-direction: row; justify-content: space-around; padding: 30px 18px 22px; }
-
-.dv-live-host { flex: none; align-self: flex-end; margin-right: 12px; pointer-events: none; }
-
-.dv-empty-art { display: flex; align-items: flex-end; gap: 6px; margin-bottom: 12px; }
+.dv-sink-peek { flex: none; align-self: flex-end; height: 46px; margin-right: 12px; overflow: hidden; pointer-events: none; }
+.dv-sink-peek > svg { display: block; animation: dv-peek-up 0.4s steps(8) both; }
+@keyframes dv-peek-up { from { transform: translateY(100%); } }

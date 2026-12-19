@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { diceV2Api, useDiceQuery } from '../client.js';
 import { LiveGameCard } from '../components/Board.jsx';
-import { CozyTable, OpenTable } from '../components/CozyTable.jsx';
 import MatchList from '../components/MatchList.jsx';
 import PhotoStrip from '../components/PhotoStrip.jsx';
 import { BottomSheet, Empty, ErrorBanner, QueryState } from '../components/Primitives.jsx';
@@ -110,8 +109,7 @@ export default function PlayPage({ auth, openStartByDefault = false }) {
     <div className="dv-stack">
       <div className="dv-stack-sm">
         <ErrorBanner error={liveQuery.error} title="Couldn’t load live games" onRetry={liveQuery.reload} />
-        <CozyTable>{liveGames.length > 0 ? <LiveGameCard game={liveGames[0]} /> : <OpenTable />}</CozyTable>
-        {liveGames.slice(1).map((game) => <LiveGameCard key={game.id} game={game} />)}
+        {liveGames.map((game) => <LiveGameCard key={game.id} game={game} />)}
         <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" onClick={ifSignedIn(() => setStartOpen(true))}>
           Start a game
         </button>

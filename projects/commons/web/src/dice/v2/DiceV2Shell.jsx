@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, CalendarDays, Dices, Trophy, UserRound } from 'lucide-react';
-import { CozyHomeLink, DiceMark } from './components/CozyTable.jsx';
+import { DiceIcon } from '../../projects/ProjectIcons.jsx';
 
 const TABS = [
   { id: 'play', label: 'Play', to: '/dice', icon: Dices, roots: ['/dice', '/dice/live', '/dice/history'] },
@@ -38,9 +38,8 @@ export default function DiceV2Shell({ auth }) {
               <ArrowLeft size={24} />
             </button>
           )}
-          {isRoot && title && <CozyHomeLink />}
           <h1 className="dv-title dv-header-text">
-            {title || <span className="dv-title-mark"><DiceMark />Dice</span>}
+            {title || <span className="dv-title-mark"><DiceIcon />Dice</span>}
           </h1>
           {!auth.loading && !auth.user && (
             <button type="button" className="dv-btn dv-btn-primary dv-btn-sm" onClick={() => auth.signIn()}>Sign in</button>
