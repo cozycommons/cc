@@ -74,6 +74,7 @@ const corpusCache = new Map<string, FridgeCorpusRow[]>();
 const catalogCache = new Map<string, { catalog: SproutFridgeCatalog; baseUrl: string }>();
 const warmedPacks = new Set<string>();
 const warmedCatalogs = new Set<string>();
+const prefetchedFiles = new Set<string>();
 
 export function clearFridgeDataCache(): void {
   ticketCache.clear();
@@ -81,6 +82,7 @@ export function clearFridgeDataCache(): void {
   catalogCache.clear();
   warmedPacks.clear();
   warmedCatalogs.clear();
+  prefetchedFiles.clear();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -256,6 +258,16 @@ export async function fetchFridgeJson<T>(
   }
 
   throw new Error(lastError || `Timed out thawing ${normalizedPath} from Fridge.`);
+}
+
+export async function prefetchFridgeFiles(libraryId: string, paths: readonly string[]): Promise<void> {
+  const key = (path: string) => `${libraryId}/${path}`;
+  const fresh = paths.filter((path) => isSafeFridgeMemberPath(path) && !prefetchedFiles.has(key(path)));
+  if (fresh.length === 0) return;
+  for (const path of fresh) prefetchedFiles.add(key(path));
+  await fridgeApi.warm(libraryId, fresh).catch(() => {
+    for (const path of fresh) prefetchedFiles.delete(key(path));
+  });
 }
 
 export function warmFridgeCatalog(libraryId: string): void {

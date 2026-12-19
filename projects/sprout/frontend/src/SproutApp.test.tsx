@@ -1012,6 +1012,12 @@ describe("Sprout frontend", () => {
     await act(async () => {
       root.render(<SproutApp />);
     });
+    expect(warmed).toEqual([
+      { lib: "lib-catalog", paths: ["catalog.json"] },
+      { lib: "lib-foundations", paths: ["videos/aaaa1111.mp4"] },
+      { lib: "lib-extra", paths: ["videos/bbbb2222.mp4"] },
+      { lib: "lib-pdfs", paths: ["pdfs/pdf-1.pdf"] },
+    ]);
 
     const coursesTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
       el.textContent?.includes("Courses"),
