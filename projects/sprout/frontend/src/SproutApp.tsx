@@ -15,6 +15,7 @@ import {
   type SproutState,
 } from "./api";
 import { CorpusView } from "./components/CorpusView";
+import { prefetchSavedProgress } from "./components/FridgeCourseStudio";
 import { LevelSetDialog } from "./components/LevelSetDialog";
 import { CoursesView, LibraryView, RoadmapView } from "./components/ReferenceViews";
 import { ReviewView } from "./components/ReviewView";
@@ -164,6 +165,15 @@ export default function SproutApp() {
       active = false;
     };
   }, [loadAll]);
+
+  const studioOpen = tab === "roadmap" || tab === "courses";
+  const completedLessons = state?.completed_lessons;
+  useEffect(() => {
+    if (loading || !completedLessons || studioOpen) return;
+    const controller = new AbortController();
+    void prefetchSavedProgress(fridgeCourseItems, userId, completedLessons, controller.signal);
+    return () => controller.abort();
+  }, [loading, completedLessons, studioOpen, fridgeCourseItems, userId]);
 
   function handleTabChange(next: string | null) {
     if (!next) return;

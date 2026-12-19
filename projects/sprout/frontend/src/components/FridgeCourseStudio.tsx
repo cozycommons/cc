@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { ExternalLink, FileText, Snowflake, X } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
 import { loadFridgeCatalog } from "../fridgeData";
+import { prefetchUpcomingLessons } from "../prefetch";
 import { findCatalogLibrary, type CatalogPdf, type CatalogVideo, type SproutFridgeCatalog } from "../roadmapModel";
 import {
   asCourse,
@@ -113,6 +114,37 @@ function loadSelectedCourse(userId: string | null): string | null {
 
 function primaryModel(models: CourseModel[]) {
   return models.find((entry) => entry.course.title.endsWith("Kickstarter")) ?? models[0];
+}
+
+function courseModels(
+  catalog: SproutFridgeCatalog,
+  done: ReadonlySet<string>,
+  touchedAt: ReadonlyMap<string, string>,
+) {
+  return catalog.courses.map((course) => courseModel(asCourse(course), { done, touchedAt }));
+}
+
+function selectedModel(models: CourseModel[], courseId: string | null) {
+  return models.find((entry) => entry.course.id === courseId) ?? primaryModel(models);
+}
+
+export async function prefetchSavedProgress(
+  fridgeItems: FridgeLibraryItem[],
+  userId: string | null,
+  completedLessons: string[] | undefined,
+  signal: AbortSignal,
+): Promise<void> {
+  const catalogLib = findCatalogLibrary(fridgeItems);
+  if (!catalogLib) return;
+  const loaded = await loadFridgeCatalog(catalogLib.library_id, { signal }).catch(() => null);
+  if (!loaded || signal.aborted) return;
+  const done = completedLessons ? new Set(completedLessons) : loadDoneSet(userId);
+  const model = selectedModel(
+    courseModels(loaded.catalog, done, loadTouched(userId)),
+    loadSelectedCourse(userId),
+  );
+  if (!model) return;
+  await prefetchUpcomingLessons(model, new Map(fridgeItems.map((item) => [item.label, item])), signal);
 }
 
 function NotFound() {
@@ -240,17 +272,12 @@ export function FridgeCourseStudio({
   }, [catalogLibId, catalogRetryTick]);
 
   const models = useMemo(
-    () =>
-      catalog
-        ? catalog.courses.map((course) =>
-            courseModel(asCourse(course), { done: doneIds, touchedAt }),
-          )
-        : [],
+    () => (catalog ? courseModels(catalog, doneIds, touchedAt) : []),
     [catalog, doneIds, touchedAt],
   );
 
   const selected = useMemo(
-    () => models.find((entry) => entry.course.id === selectedCourseId) ?? primaryModel(models),
+    () => selectedModel(models, selectedCourseId),
     [models, selectedCourseId],
   );
 
@@ -268,6 +295,14 @@ export function FridgeCourseStudio({
   const activeLesson = lessonPlace?.lesson ?? null;
   const activeLessonId = activeLesson?.id ?? null;
   const activeVideo = activeLesson?.videos[videoIndex] ?? activeLesson?.videos[0];
+
+  const prefetchModel = activeModel ?? selected;
+  useEffect(() => {
+    if (!prefetchModel) return;
+    const controller = new AbortController();
+    void prefetchUpcomingLessons(prefetchModel, libsByLabel, controller.signal, activeLesson);
+    return () => controller.abort();
+  }, [prefetchModel, activeLesson, libsByLabel]);
 
   const chooseCourse = useCallback(
     (courseId: string) => {
