@@ -102,6 +102,28 @@ describe("fridgeData hardening", () => {
     expect(thawingCallbacks).toBe(2);
   });
 
+  test.each([
+    ["http://api.cozycommons.dev/fridge/c/tok/", "https://api.cozycommons.dev/fridge/c/tok/"],
+    ["http://localhost:8000/fridge/c/tok/", "http://localhost:8000/fridge/c/tok/"],
+  ])("loads files for ticket %s from %s", async (issuedBase, expectedBase) => {
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith(`/library/${LIB_ID}/ticket`)) {
+          return Response.json({ base_url: issuedBase, expires_at: "2099-01-01T00:00:00Z" });
+        }
+        requested.push(url);
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const res = await fetchFridgeJson(LIB_ID, "catalog.json", { maxAttempts: 1, pollMs: 0 });
+    expect(res.baseUrl).toBe(expectedBase);
+    expect(requested).toEqual([`${expectedBase}catalog.json`]);
+  });
+
   test("terminates cleanly after maxAttempts on persistent 503 without looping forever", async () => {
     let fetchCalls = 0;
     let warmCalls = 0;
