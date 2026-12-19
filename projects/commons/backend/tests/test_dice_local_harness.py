@@ -217,6 +217,9 @@ def test_browser_qa_lifecycle_preserves_database_and_tracks_owned_processes():
     )
 
     assert "start|status|stop" in lifecycle
+    assert "scenario" in lifecycle
+    assert "DICE_QA_BACKEND_PORT" in lifecycle
+    assert "DICE_QA_FRONTEND_PORT" in lifecycle
     assert "start_new_session=True" in lifecycle
     assert "dice_live_referee" in lifecycle
     assert "/dice/live/games" in lifecycle

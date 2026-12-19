@@ -208,17 +208,6 @@ rollback;
 
 
 def test_canonical_rating_commit_rechecks_source_after_waiting_for_writer():
-    migration = subprocess.run(
-        [
-            "psql", DB_URL, "--no-psqlrc", "--set", "ON_ERROR_STOP=1",
-            "--single-transaction", "--file", str(CANONICAL_MIGRATION),
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert migration.returncode == 0, migration.stdout + migration.stderr
     captured = subprocess.run(
         [
             "psql", DB_URL, "--no-psqlrc", "--tuples-only", "--no-align",

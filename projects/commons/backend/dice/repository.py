@@ -216,6 +216,7 @@ def update_profile(
     is_anonymous: Optional[bool] = None,
     phone_number: Optional[str] = None,
     sms_notifications_enabled: Optional[bool] = None,
+    clear_phone_number: bool = False,
 ) -> DiceProfile:
     identity = {key: value for key, value in (("display_name", display_name), ("avatar_url", avatar_url))
                 if value is not None}
@@ -228,12 +229,16 @@ def update_profile(
     updates = {"updated_at": datetime.now(timezone.utc).isoformat()}
     if is_anonymous is not None:
         updates["is_anonymous"] = is_anonymous
-    if phone_number is not None:
+    if clear_phone_number:
+        updates["phone_number"] = None
+        if sms_notifications_enabled is None:
+            updates["sms_notifications_enabled"] = False
+    elif phone_number is not None:
         updates["phone_number"] = phone_number
     if sms_notifications_enabled is not None:
         if sms_notifications_enabled:
-            effective_phone = phone_number
-            if effective_phone is None:
+            effective_phone = None if clear_phone_number else phone_number
+            if effective_phone is None and not clear_phone_number:
                 existing = get_profile(supabase, user_id)
                 effective_phone = existing.phone_number if existing else None
             if not effective_phone:

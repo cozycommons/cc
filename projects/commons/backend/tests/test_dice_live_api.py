@@ -68,6 +68,9 @@ class _Supabase:
     def limit(self, *_args):
         return self
 
+    def range(self, *_args):
+        return self
+
     def execute(self):
         return type("Response", (), {"data": []})()
 

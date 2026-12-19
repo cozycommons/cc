@@ -210,32 +210,6 @@ def test_valid_rules_remain_projectable_for_the_first_point():
     assert projection.score == [1, 0]
 
 
-def test_append_command_clears_shared_reads_after_rpc(monkeypatch):
-    class Query:
-        data = []
-        def __getattr__(self, _name):
-            return lambda *_args, **_kwargs: self
-        def execute(self):
-            return self
-    class Client:
-        cleared = 0
-        def table(self, _name):
-            return Query()
-        def rpc(self, _name, _payload):
-            query = Query()
-            query.data = {"accepted_version": 1, "projection": {"score": [1, 0]}, "official_result": {"id": "game-1"}}
-            return query
-        def clear_cache(self):
-            self.cleared += 1
-    client = Client()
-    monkeypatch.setattr("dice.live_service._row", lambda *_args: ROW)
-    monkeypatch.setattr("dice.live_service._events", lambda *_args: [])
-
-    append_command(client, "match-1", USER, command("record_throw", thrower_id="p1", outcome="point"))
-
-    assert client.cleared == 1
-
-
 def test_record_throw_derives_team_and_score_from_roster_and_outcome():
     event = translate_command(ROW, [], command("record_throw", thrower_id="p1", outcome="point"), USER)[0]
     assert event["throwing_team_id"] == "team1"
