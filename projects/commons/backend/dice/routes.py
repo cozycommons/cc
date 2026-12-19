@@ -711,15 +711,9 @@ def leave_live_game(request: Request, match_id: str, auth: AuthedUser = Depends(
 
 
 @router.post("/live/games/{match_id}/commands", response_model=LiveReceiptOut)
-def post_live_command(
-    request: Request,
-    match_id: str,
-    background_tasks: BackgroundTasks,
-    payload: dict = Body(...),
-    auth: AuthedUser = Depends(require_live_authenticated_user),
-):
+def post_live_command(request: Request, match_id: str, payload: dict = Body(...), auth: AuthedUser = Depends(require_live_authenticated_user)):
     _require_live(request, auth)
-    before_row = _live_row(request, match_id)
+    _live_row(request, match_id)
     try:
         command = LiveCommandRequest.model_validate(payload)
         receipt = append_command(request.app.state.supabase_admin, match_id, auth.user_id, command)
@@ -754,24 +748,6 @@ def post_live_command(
             # The command is already durable. Betting must never make scoring look
             # failed or tempt the client to submit the same event again.
             logger.exception("Virtual Dice reconciliation failed for live match %s", match_id)
-        if (
-            before_row.get("status") != "completed"
-            and current_row.get("status") == "completed"
-            and current_row.get("ranked")
-            and current_result
-            and current_result.get("id")
-        ):
-            try:
-                official_game = get_game(request.app.state.supabase, current_result["id"])
-                if official_game:
-                    background_tasks.add_task(
-                        notify_ranked_game,
-                        request.app.state.supabase,
-                        official_game,
-                        request.app.state.runtime_policy,
-                    )
-            except Exception:
-                logger.exception("Dice live SMS scheduling failed for match %s", match_id)
     return receipt
 
 

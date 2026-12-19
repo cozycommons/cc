@@ -82,23 +82,23 @@ describe('Dice v2 (Roman ride)', () => {
       expect(pad().getByRole('heading', { name: 'Alex threw' })).toBeTruthy();
       tap('Point +1');
       expectScore(1, 0);
-      tap('Sink +2');
-      expectScore(3, 0);
+      tap('Sink +1');
+      expectScore(2, 0);
       tap('Self-sink');
-      expectScore(3, 2);
+      expectScore(2, 2);
       tap('Undo');
-      expectScore(3, 0);
+      expectScore(2, 0);
       tap('Undo');
       expectScore(1, 0);
     });
 
     it('peeks the mascot over the table only while the last play is a sink', () => {
       expect(screen.queryByTestId('sink-peek')).toBeNull();
-      tap('Sink +2');
+      tap('Sink +1');
       expect(screen.getByTestId('sink-peek')).toBeTruthy();
       tap('Undo');
       expect(screen.queryByTestId('sink-peek')).toBeNull();
-      tap('Sink +2');
+      tap('Sink +1');
       tap('Miss');
       expect(screen.queryByTestId('sink-peek')).toBeNull();
     });
@@ -218,14 +218,14 @@ describe('Dice v2 (Roman ride)', () => {
       id: 'm1', version: 1, status: 'active', ranked: true, score: [2, 0], referees: [],
       team_order: ['blue', 'clay'], teams: { blue: ['a', 'b'], clay: ['c', 'd'] },
       player_names: { a: 'Ana', b: 'Ben', c: 'Cal', d: 'Dee' },
-      rules_snapshot: { target_score: 5, win_by: 2, scoring_version: 2 },
+      rules_snapshot: { target_score: 5, win_by: 2, scoring_version: 1 },
       events: [sink],
-      ui_hints: { suggested_thrower_id: 'b', active_events: [sink], score_by_event_id: { e1: [2, 0] } },
+      ui_hints: { suggested_thrower_id: 'b', active_events: [sink], score_by_event_id: { e1: [1, 0] } },
     });
     renderV2('/dice/live/m1');
     const chance = Math.round(livePulse.points.at(-1).team1_win_probability * 100);
     expect(await screen.findByText(`${chance}% to win`)).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Ana sank it/ }).textContent).toMatch(/2.0/);
+    expect(screen.getByRole('button', { name: /Ana sank it/ }).textContent).toMatch(/1.0/);
     expect(screen.getByText('First to 5, win by 2, ranked')).toBeTruthy();
   });
 
@@ -247,7 +247,7 @@ describe('Dice v2 (Roman ride)', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Win by 2' }));
     fireEvent.click(screen.getByRole('button', { name: 'Start game' }));
     await waitFor(() => expect(create).toHaveBeenCalled());
-    expect(create.mock.calls[0][1].rules_snapshot).toMatchObject({ target_score: 11, win_by: 2, scoring_version: 2 });
+    expect(create.mock.calls[0][1].rules_snapshot).toMatchObject({ target_score: 11, win_by: 2, scoring_version: 1 });
   });
 
   describe('logging matches', () => {

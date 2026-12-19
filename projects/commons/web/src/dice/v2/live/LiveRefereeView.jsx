@@ -135,7 +135,6 @@ export default function LiveRefereeView({ controller }) {
   const retossedIds = new Set(uiHints?.retossed_event_ids || []);
   const playerStats = match.projection?.player_stats || match.projection?.recorded_stats?.players || {};
   const winBy = match.rules_snapshot?.win_by || 1;
-  const sinkPoints = match.rules_snapshot?.scoring_version === 1 ? 1 : 2;
   const chance = isCompleted ? null : leftChance;
   const teamNames = (ids) => joinNames(ids.map((id) => names[id] || 'Player'));
   const leftNames = teamNames(roster.leftPlayers);
@@ -223,7 +222,6 @@ export default function LiveRefereeView({ controller }) {
               avatars={avatars}
               throwerId={throwerId}
               heading={padHeading}
-            sinkPoints={sinkPoints}
             action={isReady && <button type="button" className="dv-pad-back" disabled={busy} onClick={() => setKeepScoring(false)}>No save, finish</button>}
               disabled={busy}
               onRecord={recordPlay}
@@ -302,7 +300,6 @@ export default function LiveRefereeView({ controller }) {
                 avatars={avatars}
                 throwerId={editThrowerId}
                 heading="What happened?"
-                sinkPoints={sinkPoints}
                 disabled={busy}
                 onRecord={(play) => thenClose(() => actions.changeThrow({ targetEventId: editingPlay.id, throwerId: editThrowerId, ...play }))()}
               />

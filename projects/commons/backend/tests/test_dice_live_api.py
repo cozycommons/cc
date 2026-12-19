@@ -480,7 +480,7 @@ def test_live_pulse_matches_the_response_the_frontend_is_tested_with(monkeypatch
         "id": "m1", "version": 1, "team_order": ["blue", "clay"],
         "teams": {"blue": ["a", "b"], "clay": ["c", "d"]},
         "rules_snapshot": {
-            "contract_version": 1, "ruleset_version": 1, "scoring_version": 2,
+            "contract_version": 1, "ruleset_version": 1, "scoring_version": 1,
             "target_score": 5, "win_by": 1,
             "call_policy": {
                 "low_call_deadline": "before_surface_contact", "low_call_exceptions": [],
@@ -493,7 +493,7 @@ def test_live_pulse_matches_the_response_the_frontend_is_tested_with(monkeypatch
     events = [{
         "id": "e1", "match_id": "m1", "match_version": 1, "sequence": 1, "client_command_id": "c1",
         "command_index": 0, "recorded_by": "a", "recorded_at": "2026-12-19T20:00:00Z", "match_elapsed_ms": 1000,
-        "kind": "observation", "thrower_id": "a", "throwing_team_id": "blue", "outcome": "sink", "score_delta": [2, 0],
+        "kind": "observation", "thrower_id": "a", "throwing_team_id": "blue", "outcome": "sink", "score_delta": [1, 0],
     }]
     monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
     monkeypatch.setattr(routes, "_live_events", lambda *_args: events)

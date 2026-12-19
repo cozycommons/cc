@@ -93,8 +93,7 @@ function projectDemoEvents(events, targetScore = 5) {
       }
 
       if (event.outcome === 'point' || event.outcome === 'sink') {
-        const gained = event.outcome === 'sink' ? 2 : 1;
-        score = teamIdx === 0 ? [score[0] + gained, score[1]] : [score[0], score[1] + gained];
+        score = teamIdx === 0 ? [score[0] + 1, score[1]] : [score[0], score[1] + 1];
       } else if (event.outcome === 'self_sink') {
         score = oppIdx === 0 ? [score[0] + 2, score[1]] : [score[0], score[1] + 2];
       } else if (event.outcome === 'caught') {
@@ -125,7 +124,7 @@ function projectDemoEvents(events, targetScore = 5) {
         : 'active';
     } else if (event.kind === 'off_roof') {
       const losingIdx = teamForPlayer(DEMO_ROSTER.teams, event.responsible_player_id) === 'blue' ? 0 : 1;
-      score = losingIdx === 0 ? [0, targetScore] : [targetScore, 0];
+      score = losingIdx === 0 ? [0, 5] : [5, 0];
       status = 'completed';
     } else if (event.kind === 'completion') {
       status = 'completed';
@@ -179,7 +178,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
     teams: DEMO_ROSTER.teams,
     player_names: DEMO_ROSTER.player_names,
     player_avatars: DEMO_ROSTER.player_avatars,
-    rules_snapshot: { target_score: targetScore, win_by: 1, scoring_version: 2 },
+    rules_snapshot: { target_score: targetScore, win_by: 1, scoring_version: 1 },
     version: events.length,
     status: projected.status,
     detail_coverage: 'complete',

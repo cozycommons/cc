@@ -505,17 +505,6 @@ def test_change_throw_after_reopen_preserves_the_authoritative_score():
     assert projection.score == [1, 0]
 
 
-@pytest.mark.parametrize(("scoring_version", "sink_points", "off_roof_score"), [(1, 1, [0, 5]), (2, 2, [0, 11])])
-def test_saved_scoring_version_decides_sink_and_off_roof_scores(scoring_version, sink_points, off_roof_score):
-    rules = {**ROW["rules_snapshot"], "scoring_version": scoring_version, "target_score": 11, "win_by": 2}
-    row = {**ROW, "rules_snapshot": rules}
-    match = {"match_id": "match-1", "team_order": ROW["team_order"], "teams": ROW["teams"]}
-    sink = translate_command(row, [], command("record_throw", thrower_id="p1", outcome="sink"), USER)
-    assert project_dice_live(match, rules, sink).score == [sink_points, 0]
-    off_roof = translate_command(row, [], command("off_roof", responsible_player_id="p1"), USER)
-    assert project_dice_live(match, rules, off_roof).score == off_roof_score
-
-
 def test_off_roof_is_attributed_immediately_and_reopen_is_append_only():
     off_roof = translate_command(ROW, [], command("off_roof", responsible_player_id="p1"), USER)[0]
     assert off_roof["losing_team_id"] == "team1"

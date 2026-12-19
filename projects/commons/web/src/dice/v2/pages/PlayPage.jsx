@@ -19,7 +19,7 @@ const WIN_BY_OPTIONS = [1, 2].map((value) => ({ value, label: `Win by ${value}` 
 const BASE_RULES = {
   contract_version: 1,
   ruleset_version: 1,
-  scoring_version: 2,
+  scoring_version: 1,
   call_policy: {
     low_call_deadline: 'before_surface_contact',
     low_call_exceptions: [],

@@ -71,7 +71,7 @@ class CallPolicy(StrictModel):
 class SavedRules(StrictModel):
     contract_version: Literal[1]
     ruleset_version: Literal[1]
-    scoring_version: Literal[1, 2]
+    scoring_version: Literal[1]
     target_score: int = Field(gt=0)
     win_by: int = Field(gt=0)
     call_policy: CallPolicy
@@ -93,26 +93,6 @@ DisputedCall = Literal[
 InvalidCharacteristic = Literal["short", "low"]
 Outcome = Literal["miss", "caught", "point", "sink", "self_sink", "fifa", "invalid"]
 Score = list[int]
-
-_OUTCOME_POINTS_V1: dict[Outcome, int] = {
-    "miss": 0,
-    "caught": 0,
-    "point": 1,
-    "sink": 1,
-    "self_sink": 2,
-    "fifa": 1,
-    "invalid": 0,
-}
-OUTCOME_POINTS: dict[int, dict[Outcome, int]] = {
-    1: _OUTCOME_POINTS_V1,
-    2: {**_OUTCOME_POINTS_V1, "sink": 2},
-}
-
-
-def off_roof_winning_score(scoring_version: int, target_score: int) -> int:
-    return 5 if scoring_version == 1 else target_score
-
-
 StatCount = Annotated[int, Field(ge=0)]
 
 

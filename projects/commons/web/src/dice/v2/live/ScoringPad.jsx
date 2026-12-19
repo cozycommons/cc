@@ -16,7 +16,7 @@ function PersonButton({ id, names, avatars, team, onClick, disabled }) {
   );
 }
 
-export default function ScoringPad({ roster, names, avatars, throwerId, heading, sinkPoints, action = null, disabled, onRecord }) {
+export default function ScoringPad({ roster, names, avatars, throwerId, heading, action = null, disabled, onRecord }) {
   const [step, setStep] = useState('outcome');
   const [kickerId, setKickerId] = useState(null);
 
@@ -64,7 +64,7 @@ export default function ScoringPad({ roster, names, avatars, throwerId, heading,
           <>
             <div className="dv-pad-minor">
               <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'sink' })}>
-                Sink <b>+{sinkPoints}</b>
+                Sink <b>+1</b>
               </button>
               <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'self_sink' })}>Self-sink</button>
               <button type="button" className="dv-btn" disabled={disabled} onClick={() => setStep('invalid')}>Short or low</button>
