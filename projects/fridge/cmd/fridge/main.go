@@ -149,6 +149,7 @@ var codes = []struct {
 	{drive.ErrRcloneRemote, "rclone_remote_invalid", 2},
 	{drive.ErrRcloneShared, "rclone_shared_drive", 2},
 	{drive.ErrUnavailable, "drive_unavailable", 6},
+	{drive.ErrQuota, "drive_quota", 8},
 	{drive.ErrResponse, "drive_bad_response", 6},
 	{drive.ErrIntegrity, "integrity", 3},
 	{remote.ErrUploadLimit, "upload_limit", 8},

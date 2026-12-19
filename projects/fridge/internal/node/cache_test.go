@@ -321,3 +321,32 @@ func TestServeFailsBadThawParams(t *testing.T) {
 		t.Fatalf("failed %v", fc.failed)
 	}
 }
+
+func TestUploadStartsWithASmallPieceAndGrows(t *testing.T) {
+	plain := member(5<<20 + 10)
+	fc, c := newCache(t, plain)
+	reads := 0
+	if _, err := (Upload{Client: c, Item: testItem, Size: int64(len(plain)), Stream: streamOf(plain, &reads)}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := "bytes 0-1048575/5242890,bytes 1048576-2097151/5242890,bytes 2097152-4194303/5242890,bytes 4194304-5242889/5242890"
+	if got := strings.Join(fc.ranges, ","); got != want {
+		t.Fatalf("ranges %s", got)
+	}
+}
+
+func TestClaimAsksTheServerToHoldTheRequest(t *testing.T) {
+	asked := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.URL.RequestURI()
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+	c := &Client{Server: srv.URL, Token: "t"}
+	if task, err := c.Claim(context.Background(), 5*time.Second, "thaw"); task != nil || err != nil {
+		t.Fatalf("%v %v", task, err)
+	}
+	if got := <-asked; got != "/fridge/node/tasks/claim?wait_seconds=5" {
+		t.Fatalf("asked %s", got)
+	}
+}

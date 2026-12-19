@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -311,5 +312,64 @@ func TestParseBlock(t *testing.T) {
 		if _, err := ParseBlock(in); !errors.Is(err, ErrBlockSize) {
 			t.Fatalf("ParseBlock(%q) = %v", in, err)
 		}
+	}
+}
+
+type streamingRemote struct {
+	remote.Remote
+	opens *int
+}
+
+type streamingObject struct{ remote.Object }
+
+func (r streamingRemote) Open(ctx context.Context, rel string) (remote.Object, error) {
+	*r.opens++
+	o, err := r.Remote.Open(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.NewSectionReader(o, 0, o.Size()))
+	o.Close()
+	return streamingObject{memoryObject{bytes.NewReader(data)}}, err
+}
+
+type memoryObject struct{ *bytes.Reader }
+
+func (m memoryObject) Close() error { return nil }
+
+func (s streamingObject) Stream(_ context.Context, off, length int64) io.ReadCloser {
+	return io.NopCloser(io.NewSectionReader(s.Object, off, length))
+}
+
+func TestStreamingMembersOfOneObjectOpensItOnce(t *testing.T) {
+	root := t.TempDir()
+	f := open(t, root, testKeys(t))
+	src := filepath.Join(t.TempDir(), "course")
+	write(t, filepath.Join(src, "one.mp4"), []byte("first lesson"))
+	write(t, filepath.Join(src, "two.mp4"), []byte("second lesson"))
+	s, err := f.Freeze(ctx, src, FreezeOptions{Namespace: "games/test", Name: "course", Class: "regenerable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.Resolve(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opens := 0
+	f.Remote = streamingRemote{f.Remote, &opens}
+	for member, want := range map[string]string{"one.mp4": "first lesson", "two.mp4": "second lesson"} {
+		var out bytes.Buffer
+		if _, err := f.StreamMember(ctx, o, member, &out); err != nil || out.String() != want {
+			t.Fatalf("%s = %q, %v", member, out.String(), err)
+		}
+	}
+	if opens != 1 {
+		t.Fatalf("opened %d times", opens)
+	}
+	if _, err := f.StreamMember(ctx, o, "three.mp4", io.Discard); !errors.Is(err, ErrNoMember) {
+		t.Fatalf("missing member = %v", err)
+	}
+	if _, err := f.StreamMember(ctx, o, "one.mp4", io.Discard); err != nil || opens > 2 {
+		t.Fatalf("reopen: %d opens, %v", opens, err)
 	}
 }
