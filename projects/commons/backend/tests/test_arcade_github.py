@@ -13,7 +13,7 @@ from fastmcp.exceptions import ToolError
 
 from arcade import agent_tools, github_releases, routes
 from arcade.package_store import CACHED_VERSIONS, PackageStore
-from commons_account.routes import current_user
+from commons_account.routes import current_user_live
 from tests.test_arcade_agent_tools import Client as FakeStorageClient
 from tests.test_arcade_package import package_bytes
 
@@ -172,7 +172,7 @@ def test_github_publish_route_requires_verified_admin(monkeypatch):
     role = {"value": "member"}
     monkeypatch.setattr(routes, "user_role", lambda _db, _uid: role["value"])
     user = SimpleNamespace(id="u-admin", email_confirmed_at="2026-01-01T00:00:00Z")
-    app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
 
     client = TestClient(app)
     body = {"tag": "v2026.12.12", "sha256": digest, "dry_run": True}

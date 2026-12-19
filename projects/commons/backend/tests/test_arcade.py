@@ -835,7 +835,7 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
     from fastapi.testclient import TestClient
     from arcade import routes
     from arcade.package_store import PackageStore
-    from commons_account.routes import current_user
+    from commons_account.routes import current_user_live
     from tests.test_arcade_agent_tools import Client as FakeStorageClient
 
     fake_db = FakeStorageClient()
@@ -847,7 +847,7 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
     role = {"value": "member"}
     monkeypatch.setattr(routes, "user_role", lambda _db, _uid: role["value"])
     user = SimpleNamespace(id="u-admin", email_confirmed_at="2026-01-01T00:00:00Z")
-    app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
 
     client = TestClient(app)
     assert client.post("/arcade/package/prune").status_code == 403

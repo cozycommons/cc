@@ -29,6 +29,7 @@ def app(client, settings: CacheConfig, user_id: str | None = None, guarded: bool
     application.include_router(routes.router, prefix='/fridge')
     if user_id:
         application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
+        application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=user_id)
     if guarded:
         application.add_middleware(ContentOriginGuard, origin=settings.content_origin)
     return application

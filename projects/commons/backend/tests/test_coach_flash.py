@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 import request_validation
 from arcade import github_releases
 from coach import assets, flash_service, flash_sim, routes
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
 from tests.test_coach import FakeSupabase
 
 
@@ -111,6 +111,7 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
 
     user = SimpleNamespace(id=str(uuid4()), email="player@cozy.test", email_confirmed_at="2026-01-01T00:00:00Z")
     app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
     monkeypatch.setattr(routes, "user_role", lambda _client, _uid: "admin")
 
     client = TestClient(app)
