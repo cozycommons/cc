@@ -217,3 +217,31 @@ def test_multigame_package_metadata_and_flash_fallback_fps(tmp_path):
     assert rows[0]["aspect"] == "640/480"
     assert rows[0]["coop"] is True
     assert rows[0]["group"] == "Classic Games"
+
+
+def _stable_recipe(title: str, gravity: float) -> dict:
+    return _sample_recipe(title=title, channel="stable", ttl_days=None, overrides={"gravity": gravity})
+
+
+def test_portal_recipes_are_cached_until_a_recipe_write(client: TestClient) -> None:
+    db = client.app.state.mcp_supabase
+    first, second = _stable_recipe("Moon", 0.2), _stable_recipe("Mars", 0.4)
+    assert client.post("/arcade/recipes", json=first, headers=_as("alice")).status_code == 200
+    listed = client.get("/arcade/guest/catalog").json()["recipes"]
+    assert [recipe["recipe_id"] for recipe in listed] == [first["recipe_id"]]
+    db.tables["arcade_recipes"].clear()
+    assert client.get("/arcade/guest/catalog").json()["recipes"] == listed
+    assert client.post("/arcade/recipes", json=second, headers=_as("alice")).status_code == 200
+    assert [recipe["recipe_id"] for recipe in client.get("/arcade/guest/catalog").json()["recipes"]] == [second["recipe_id"]]
+
+
+def test_guest_catalog_is_publicly_cacheable_and_revalidates_by_etag(client: TestClient) -> None:
+    first = client.get("/arcade/guest/catalog")
+    assert first.headers["cache-control"] == "public, max-age=30, stale-while-revalidate=300"
+    etag = first.headers["etag"]
+    unchanged = client.get("/arcade/guest/catalog", headers={"If-None-Match": f'W/{etag}, "other"'})
+    assert (unchanged.status_code, unchanged.headers["etag"], unchanged.content) == (304, etag, b"")
+    assert client.post("/arcade/recipes", json=_stable_recipe("Moon", 0.2), headers=_as("alice")).status_code == 200
+    changed = client.get("/arcade/guest/catalog", headers={"If-None-Match": etag})
+    assert changed.status_code == 200 and changed.headers["etag"] != etag
+    assert len(changed.json()["recipes"]) == 1
