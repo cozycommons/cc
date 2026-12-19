@@ -46,10 +46,10 @@ Inline styles remain necessary for React layout and generated avatars.
 
 `/fridge`, the Cozy Fridge library, is a fourth document kind with the
 credential policy's base. Its connections are `/account`, `/account/`,
-`/fridge/library`, `/fridge/library/`, `/fridge/cache`, `/fridge/cache/` and
-Supabase auth/storage; it alone adds the content path above to `media-src`,
-`img-src` and `frame-src`. Arcade lists the owner's fridge games through its
-general policy, which already reaches the API origin.
+`/fridge/library`, `/fridge/library/`, `/fridge/cache`, `/fridge/cache/`,
+`/fridge/metrics` and Supabase auth/storage; it alone adds the content path
+above to `media-src`, `img-src` and `frame-src`. Arcade lists the owner's
+fridge games through its general policy, which already reaches the API origin.
 
 The React boundary reloads the document before mounting content when navigation
 crosses between general and credential pages, including history navigation.
