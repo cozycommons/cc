@@ -21,6 +21,14 @@ export function teamOf(game, team) {
   return (game.players || []).filter((player) => player.team === team);
 }
 
+export function sinksBy(game, player) {
+  const recorded = game.recorded_stats?.players?.[player.user_id]?.outcomes;
+  return {
+    sinks: player.sinks || recorded?.sink || 0,
+    selfSinks: player.self_sinks || recorded?.self_sink || 0,
+  };
+}
+
 function hasRatings(player) {
   return player.elo_before != null && player.elo_after != null;
 }
@@ -39,8 +47,9 @@ export function tallyPlayers(games) {
       tally.avatar_url = player.avatar_url;
       tally.results[game.id] = won;
       tally[won ? 'wins' : 'losses'] += 1;
-      tally.sinks += player.sinks || 0;
-      tally.selfSinks += player.self_sinks || 0;
+      const { sinks, selfSinks } = sinksBy(game, player);
+      tally.sinks += sinks;
+      tally.selfSinks += selfSinks;
       if (hasRatings(player)) {
         if (tally.ratings.length === 0) tally.ratings.push(player.elo_before);
         tally.ratings.push(player.elo_after);

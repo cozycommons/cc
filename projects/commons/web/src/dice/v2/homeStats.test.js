@@ -75,6 +75,16 @@ describe('storylines', () => {
     expect(stories.upset).toMatchObject({ game: { id: 'g1' }, gap: 100 });
   });
 
+  it('counts sinks from the throw record of a live game', () => {
+    const live = {
+      ...match('live', 1, ['Ana'], ['Ben'], [5, 1]),
+      recorded_stats: { players: { Ana: { outcomes: { sink: 3, self_sink: 0 } }, Ben: { outcomes: { sink: 0, self_sink: 1 } } } },
+    };
+    const stories = storylines([live], [], 'nobody');
+    expect(stories.sinks).toMatchObject({ value: 3, players: [{ user_id: 'Ana' }] });
+    expect(stories.selfSinks).toMatchObject({ value: 1, players: [{ user_id: 'Ben' }] });
+  });
+
   it('ignores streaks that ended before these games', () => {
     const streak = (id, length, lastGame) => ({ user_id: id, display_name: id, current_streak: length, game_ids: ['x', lastGame] });
     const stories = storylines(games, [streak('Zed', 9, 'ancient'), streak('Cal', 2, 'g3')], 'nobody');

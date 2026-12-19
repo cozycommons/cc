@@ -2,16 +2,16 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { imageVariantUrl } from '../../imageUpload.js';
 import { dayLabel, joinNames, plural, shortNames } from '../format.js';
-import { upsetGap } from '../homeStats.js';
+import { sinksBy, upsetGap } from '../homeStats.js';
 import { AvatarPair } from './Primitives.jsx';
 
 function matchNotes(game) {
-  const total = (field) => (game.players || []).reduce((sum, player) => sum + (player[field] || 0), 0);
+  const total = (field) => (game.players || []).reduce((sum, player) => sum + sinksBy(game, player)[field], 0);
   const notes = [];
   if (Math.min(game.team1_score, game.team2_score) === 0) notes.push('shutout');
   if (upsetGap(game) > 0) notes.push('upset');
   if (total('sinks')) notes.push(plural(total('sinks'), 'sink'));
-  if (total('self_sinks')) notes.push(plural(total('self_sinks'), 'self-sink'));
+  if (total('selfSinks')) notes.push(plural(total('selfSinks'), 'self-sink'));
   if (!game.ranked) notes.push('unranked');
   const text = notes.join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
