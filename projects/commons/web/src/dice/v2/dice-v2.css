@@ -84,8 +84,6 @@
   cursor: default;
 }
 
-/* Page frame */
-
 .dv-header {
   position: sticky;
   top: 0;
@@ -179,8 +177,6 @@
   font-weight: 700;
 }
 
-/* Text */
-
 .dv-h2 {
   font-size: 18px;
   font-weight: 700;
@@ -214,8 +210,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* Buttons */
 
 .dv-btn {
   display: inline-flex;
@@ -271,8 +265,6 @@
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
-
-/* Fields */
 
 .dv-input {
   width: 100%;
@@ -363,8 +355,6 @@
 .dv-stepper > button:disabled { opacity: 0.4; }
 .dv-stepper-lg > output { min-width: 52px; font-size: 56px; }
 
-/* Grouped lists */
-
 .dv-list {
   overflow: hidden;
   border-radius: 18px;
@@ -397,8 +387,6 @@ button.dv-row:active:not(:disabled) { background: var(--surface-2); }
 .dv-row-value { flex: none; font-size: 26px; }
 .dv-rank { flex: none; width: 26px; color: var(--ink-3); font-size: 19px; }
 
-/* Avatars */
-
 .dv-avatar {
   display: block;
   flex: none;
@@ -409,8 +397,6 @@ button.dv-row:active:not(:disabled) { background: var(--surface-2); }
 .dv-avatars { display: inline-flex; flex: none; }
 .dv-avatars > * + * { margin-left: -7px; }
 .dv-avatars > * { box-shadow: 0 0 0 2px var(--avatar-ring, var(--surface)); }
-
-/* The table */
 
 .dv-board {
   position: relative;
@@ -531,8 +517,6 @@ button.dv-player:active { transform: scale(0.98); }
 
 .dv-player-detail { display: block; white-space: nowrap; font-size: 13px; font-weight: 500; opacity: 0.92; }
 
-/* Scoring pad */
-
 .dv-live-main {
   max-width: var(--page);
   margin: 0 auto;
@@ -627,8 +611,6 @@ button.dv-player:active { transform: scale(0.98); }
 .dv-stats td[data-zero='true'] { color: var(--ink-3); font-weight: 600; }
 .dv-stats tr > :last-child { padding-right: 10px; }
 
-/* Matches */
-
 .dv-match { display: flex; align-items: center; gap: 14px; padding: 13px 16px; color: inherit; }
 .dv-match:active { background: var(--surface-2); }
 .dv-match-teams { flex: 1; min-width: 0; }
@@ -639,8 +621,6 @@ button.dv-player:active { transform: scale(0.98); }
 .dv-match-meta { margin-top: 3px; color: var(--ink-3); font-size: 13px; }
 .dv-match-photo { flex: none; width: 64px; height: 64px; border-radius: 12px; object-fit: cover; }
 .dv-day { margin: 0 0 8px; color: var(--ink-2); font-size: 14px; font-weight: 600; }
-
-/* Photos */
 
 .dv-photos {
   display: flex;
@@ -705,16 +685,12 @@ button.dv-player:active { transform: scale(0.98); }
 .dv-lightbox-prev { left: 0; }
 .dv-lightbox-next { right: 0; justify-content: flex-end; }
 
-/* Profile */
-
 .dv-profile { display: flex; align-items: center; gap: 16px; }
 .dv-profile h2 { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; overflow-wrap: anywhere; }
 .dv-facts { display: flex; gap: 32px; }
 .dv-facts dt { color: var(--ink-3); font-size: 14px; }
 .dv-facts dd { margin: 0 0 4px; font-size: 38px; }
 .dv-facts > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
-
-/* Sheets and messages */
 
 .dv-backdrop {
   position: fixed;

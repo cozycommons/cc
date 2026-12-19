@@ -61,8 +61,6 @@ async function request(path, { method = 'GET', token = null, body = undefined, h
   return payload;
 }
 
-// Scoped in-memory cache so mutations only clear affected slices and polling
-// (e.g. Virtual Dice) never wipes unrelated pages.
 const cacheStore = new Map();
 const scopeVersions = new Map();
 const listeners = new Set();
@@ -159,7 +157,6 @@ export function useDiceQuery(scope, key, fetcher, { enabled = true } = {}) {
 }
 
 export const diceV2Api = {
-  // Profile & Settings
   getMe: (token, opts) => request('/me', { token, ...opts }),
   updateMe: async (token, body) => {
     const updated = await request('/me', { method: 'PUT', token, body });
@@ -176,7 +173,6 @@ export const diceV2Api = {
   searchProfiles: (q = '', limit = 500, opts) =>
     request(`/profiles/search?q=${encodeURIComponent(q)}&limit=${limit}`, opts),
 
-  // Leaderboards & Server-Derived Stats Summary
   getEloLeaderboard: (limit = 200, includeProvisional = true, token = null, opts = {}) =>
     request(`/leaderboard/elo?limit=${limit}&include_provisional=${includeProvisional}`, { token, ...opts }),
   getSinkLeaderboard: (limit = 100, token = null, opts = {}) =>
@@ -190,7 +186,6 @@ export const diceV2Api = {
   getDuoDetail: (token, duoId, opts = {}) =>
     request(`/stats/duos/${encodeURIComponent(duoId)}`, { token, ...opts }),
 
-  // Games
   getGames: (limit = 25, offset = 0, token = null, opts = {}) =>
     request(`/games?limit=${limit}&offset=${offset}`, { token, ...opts }),
   getGame: (gameId, token = null, { reveal = false, duo = false, ...opts } = {}) => {
@@ -237,7 +232,6 @@ export const diceV2Api = {
     invalidateDiceV2(['games', 'photos']);
   },
 
-  // Live Referee
   getLiveGames: (token, opts = {}) => request('/live/games', { token, ...opts }),
   getLiveGame: (token, matchId, opts = {}) => request(`/live/games/${matchId}`, { token, ...opts }),
   getLivePulse: (token, matchId, opts = {}) => request(`/live/games/${matchId}/pulse`, { token, ...opts }),
@@ -280,7 +274,6 @@ export const diceV2Api = {
     return updated;
   },
 
-  // Tournaments & Virtual Dice
   getTournaments: (token = null, opts = {}) => request('/tournaments', { token, ...opts }),
   getTournament: (tournamentId, token = null, opts = {}) =>
     request(`/tournaments/${tournamentId}`, { token, ...opts }),
