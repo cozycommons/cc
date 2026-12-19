@@ -103,6 +103,25 @@ func TestSharedLoginFromAnotherOwnerIsDropped(t *testing.T) {
 	}
 }
 
+func TestServeInstallsAWaitingLoginBeforeClaiming(t *testing.T) {
+	cp := newFakeCP(t)
+	a := home(t)
+	if _, err := Enroll(context.Background(), testEnv(a, cp)); err != nil {
+		t.Fatal(err)
+	}
+	b := enrolledWithOldLogin(t, cp, "desktop", ownerIdentity(t, a))
+	if _, err := ShareDrive(context.Background(), testEnv(a, cp)); err != nil {
+		t.Fatal(err)
+	}
+	cp.tasks = []map[string]any{{"task_id": "task-1", "kind": "thaw"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := Serve(ctx, testEnv(b, cp), ServeOptions{Members: rejectedMembers{}, Idle: time.Millisecond, Beat: time.Hour})
+	if !errors.Is(err, ErrDriveChanged) || cp.tasks[0]["claimed"] != nil || refreshToken(t, b) != "refresh-SENTINEL" {
+		t.Fatalf("serve = %v task %v", err, cp.tasks[0])
+	}
+}
+
 type rejectedMembers struct{}
 
 func (rejectedMembers) StreamMember(context.Context, string, string, io.Writer) error {

@@ -420,7 +420,8 @@ A thaw task completes with `result` `{"bytes": <size>}` and a handoff task with
 `{"served": 1}`. An empty member is uploaded as one empty `PUT` with
 `Content-Range: bytes */0`.
 
-Every minute `fridge serve` also reads its handoffs. It replaces its Drive login
+At start, before claiming anything, and every minute after, `fridge serve` reads
+its handoffs. It replaces its Drive login
 only when the payload opens with its machine key and carries the same owner
 identity it already holds, then acknowledges the handoff either way. When the
 stored login differs from the one it started with, it finishes running thaws and

@@ -115,15 +115,21 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 			}
 		}
 	}()
+	loginChanged := func() bool {
+		received, err := receiveDrive(ctx, e.Paths, c)
+		if received || (err != nil && !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrRateLimited) && ctx.Err() == nil) {
+			log.event(map[string]any{"event": "drive_login", "ok": received, "code": eventCode(o, err)})
+		}
+		stored, err := drive.LoadCredentials(e.Paths)
+		return err == nil && (driveErr != nil || stored.Token.RefreshToken != creds.Token.RefreshToken)
+	}
+	if loginChanged() {
+		return ErrDriveChanged
+	}
 	driveChanged := make(chan struct{})
 	go func() {
 		for wait(ctx, o.Beat) == nil {
-			received, err := receiveDrive(ctx, e.Paths, c)
-			if received || (err != nil && !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrRateLimited) && ctx.Err() == nil) {
-				log.event(map[string]any{"event": "drive_login", "ok": received, "code": eventCode(o, err)})
-			}
-			stored, err := drive.LoadCredentials(e.Paths)
-			if err == nil && (driveErr != nil || stored.Token.RefreshToken != creds.Token.RefreshToken) {
+			if loginChanged() {
 				close(driveChanged)
 				return
 			}
