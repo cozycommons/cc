@@ -1,0 +1,330 @@
+/* Dice v2 — standalone warm editorial mobile-first theme.
+ * Owns its own semantic tokens and overrides shadcn root tokens inside
+ * `.dice-v2` so controls never bleed rose/pink or drop focus outlines.
+ */
+
+.dice-v2 {
+  --dice-bg: #F6F2E9;
+  --dice-surface: #FFFDF8;
+  --dice-surface-muted: #EFE9DC;
+  --dice-surface-strong: #1F1C18;
+  --dice-ink: #1F1C18;
+  --dice-ink-secondary: #5B5349;
+  --dice-ink-muted: #7C7265;
+  --dice-border: #DDD4C3;
+  --dice-border-strong: #C6B9A3;
+
+  --dice-clay: #B0512E;
+  --dice-clay-hover: #974324;
+  --dice-clay-soft: #F7E5DD;
+  --dice-sky: #4672A1;
+  --dice-sky-soft: #E3EDF7;
+  --dice-gold: #C8922A;
+  --dice-gold-soft: #FBF1DA;
+  --dice-green: #2F7A4D;
+  --dice-green-soft: #E2F3E8;
+  --dice-danger: #B83227;
+  --dice-danger-soft: #FCE5E3;
+
+  --dice-shadow-sm: 0 1px 2px rgba(31, 28, 24, 0.06);
+  --dice-shadow-md: 0 6px 20px rgba(31, 28, 24, 0.08);
+  --dice-shadow-lg: 0 14px 36px rgba(31, 28, 24, 0.16);
+
+  /* Align shadcn tokens inside .dice-v2 */
+  --background: var(--dice-bg);
+  --foreground: var(--dice-ink);
+  --card: var(--dice-surface);
+  --card-foreground: var(--dice-ink);
+  --primary: var(--dice-clay);
+  --primary-foreground: #FFFFFF;
+  --secondary: var(--dice-surface-muted);
+  --secondary-foreground: var(--dice-ink);
+  --muted: var(--dice-surface-muted);
+  --muted-foreground: var(--dice-ink-secondary);
+  --border: var(--dice-border);
+  --input: var(--dice-border-strong);
+  --ring: var(--dice-sky);
+  --focus-ring: 2px solid var(--dice-sky);
+
+  --dice-font-display: 'Barlow Condensed', 'Impact', system-ui, sans-serif;
+  --dice-font-sans: 'Karla', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --dice-font-mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  background: var(--dice-bg);
+  color: var(--dice-ink);
+  font-family: var(--dice-font-sans);
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+}
+
+.dice-v2 :focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.dice-v2-display {
+  font-family: var(--dice-font-display);
+  letter-spacing: -0.01em;
+  line-height: 1.05;
+  font-weight: 700;
+}
+
+.dice-v2-mono {
+  font-family: var(--dice-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dice-v2-label {
+  font-family: var(--dice-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--dice-ink-muted);
+}
+
+.dice-v2-card {
+  background: var(--dice-surface);
+  border: 1px solid var(--dice-border);
+  border-radius: 16px;
+  box-shadow: var(--dice-shadow-sm);
+}
+
+.dice-v2-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(246, 242, 233, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--dice-border);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.dice-v2-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: rgba(255, 253, 248, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--dice-border);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.dice-v2-main {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 16px 16px calc(92px + env(safe-area-inset-bottom, 0px));
+}
+
+.dice-v2-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: transform 0.1s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dice-v2-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.dice-v2-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dice-v2-btn-primary {
+  background: var(--dice-clay);
+  color: #FFFFFF;
+  border: 1px solid transparent;
+}
+
+.dice-v2-btn-primary:hover:not(:disabled) {
+  background: var(--dice-clay-hover);
+}
+
+.dice-v2-btn-secondary {
+  background: var(--dice-surface);
+  color: var(--dice-ink);
+  border: 1px solid var(--dice-border-strong);
+}
+
+.dice-v2-btn-secondary:hover:not(:disabled) {
+  background: var(--dice-surface-muted);
+}
+
+.dice-v2-btn-ghost {
+  background: transparent;
+  color: var(--dice-ink-secondary);
+  border: 1px solid transparent;
+}
+
+.dice-v2-btn-ghost:hover:not(:disabled) {
+  background: var(--dice-surface-muted);
+  color: var(--dice-ink);
+}
+
+.dice-v2-btn-danger {
+  background: var(--dice-danger);
+  color: #FFFFFF;
+  border: 1px solid transparent;
+}
+
+.dice-v2-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--dice-border-strong);
+  background: var(--dice-surface);
+  color: var(--dice-ink);
+  font-size: 16px; /* Prevents iOS Safari auto-zoom on focus */
+  line-height: 1.4;
+}
+
+.dice-v2-input:focus {
+  outline: none;
+  border-color: var(--dice-sky);
+  box-shadow: 0 0 0 3px rgba(70, 114, 161, 0.18);
+}
+
+/* Segmented control */
+.dice-v2-segmented {
+  display: grid;
+  background: var(--dice-surface-muted);
+  border: 1px solid var(--dice-border);
+  border-radius: 14px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.dice-v2-segmented-item {
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dice-ink-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
+}
+
+.dice-v2-segmented-item[aria-selected='true'],
+.dice-v2-segmented-item[aria-checked='true'] {
+  background: var(--dice-surface);
+  color: var(--dice-ink);
+  box-shadow: var(--dice-shadow-sm);
+}
+
+/* Sticky compact live scoreboard */
+.dice-v2-live-sticky {
+  position: sticky;
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  z-index: 20;
+  background: rgba(246, 242, 233, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  padding: 8px 0 10px;
+  margin: -8px 0 12px;
+}
+
+/* Bottom sheet */
+.dice-v2-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(31, 28, 24, 0.5);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.dice-v2-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 88dvh;
+  overflow-y: auto;
+  background: var(--dice-surface);
+  border-top-left-radius: 22px;
+  border-top-right-radius: 22px;
+  box-shadow: var(--dice-shadow-lg);
+  padding: 16px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Receipt / undo toast — sits above bottom nav, below sheets */
+.dice-v2-toast-shell {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  z-index: 50;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.dice-v2-toast {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 528px;
+  background: var(--dice-surface-strong);
+  color: #FFFDF8;
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: var(--dice-shadow-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Horizontal scroll strip for tied leader charts (prevents column crushing) */
+.dice-v2-hscroll {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dice-v2-hscroll > * {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+
+@keyframes dice-v2-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
+
+.dice-v2-skeleton {
+  background: var(--dice-surface-muted);
+  border-radius: 10px;
+  animation: dice-v2-pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dice-v2-skeleton {
+    animation: none;
+  }
+  .dice-v2-btn {
+    transition: none;
+  }
+}
