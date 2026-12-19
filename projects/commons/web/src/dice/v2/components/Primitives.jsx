@@ -1,37 +1,30 @@
-import React, { useEffect } from 'react';
-import { AlertCircle, RefreshCw, X } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { Minus, Plus, X } from 'lucide-react';
+import { credentialImage } from '../../../credentialImages.js';
+import { avatarIdentity, pipPositions } from '../../playerIdentity.js';
 
 export function SegmentedControl({ options, value, onChange, ariaLabel, role = 'tablist' }) {
-  const itemRole = role === 'radiogroup' ? 'radio' : 'tab';
+  const isRadio = role === 'radiogroup';
   const handleKeyDown = (event, index) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
-    const delta = event.key === 'ArrowRight' ? 1 : -1;
-    const next = options[(index + delta + options.length) % options.length];
-    if (next) onChange(next.value);
+    const nextIndex = (index + (event.key === 'ArrowRight' ? 1 : -1) + options.length) % options.length;
+    onChange(options[nextIndex].value);
+    event.currentTarget.parentElement?.children[nextIndex]?.focus();
   };
-
   return (
-    <div
-      className="dice-v2-segmented"
-      role={role}
-      aria-label={ariaLabel}
-      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
-    >
+    <div className="dv-segmented" role={role} aria-label={ariaLabel}>
       {options.map((option, index) => {
         const active = option.value === value;
-        const selectedAttr = itemRole === 'radio'
-          ? { 'aria-checked': active }
-          : { 'aria-selected': active };
         return (
           <button
             key={option.value}
             type="button"
-            role={itemRole}
-            {...selectedAttr}
-            className="dice-v2-segmented-item"
+            role={isRadio ? 'radio' : 'tab'}
+            {...(isRadio ? { 'aria-checked': active } : { 'aria-selected': active })}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(option.value)}
-            onKeyDown={(e) => handleKeyDown(e, index)}
+            onKeyDown={(event) => handleKeyDown(event, index)}
           >
             {option.label}
           </button>
@@ -41,54 +34,72 @@ export function SegmentedControl({ options, value, onChange, ariaLabel, role = '
   );
 }
 
+export function Switch({ checked, onChange, label, disabled = false }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="dv-switch"
+      aria-checked={Boolean(checked)}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+    />
+  );
+}
+
+export function Stepper({ value, onChange, label, min = 0, max = 99, large = false }) {
+  return (
+    <div className={`dv-stepper ${large ? 'dv-stepper-lg' : ''}`} role="group" aria-label={label}>
+      <button type="button" aria-label={`Lower ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)}>
+        <Minus size={18} strokeWidth={2.5} />
+      </button>
+      <output className="dv-num">{value}</output>
+      <button type="button" aria-label={`Raise ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)}>
+        <Plus size={18} strokeWidth={2.5} />
+      </button>
+    </div>
+  );
+}
+
 export function BottomSheet({ open, onClose, title, subtitle, children }) {
+  const sheetRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return undefined;
-    const prevOverflow = document.body.style.overflow;
+    const previousOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement;
     document.body.style.overflow = 'hidden';
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+    if (!sheetRef.current?.contains(document.activeElement)) sheetRef.current?.focus();
+    const onKeyDown = (event) => {
+      const sheets = document.querySelectorAll('.dv-sheet');
+      if (event.key === 'Escape' && sheets[sheets.length - 1] === sheetRef.current) onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', onKeyDown);
+      previousFocus?.focus?.({ preventScroll: true });
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
-
   return (
     <div
-      className="dice-v2-sheet-backdrop"
+      className="dv-backdrop"
       role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
     >
-      <div
-        className="dice-v2-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        <div className="flex items-start justify-between gap-3 mb-4">
-          <div className="min-w-0">
-            <h2 className="dice-v2-display text-2xl">{title}</h2>
-            {subtitle && (
-              <p className="text-sm mt-0.5" style={{ color: 'var(--dice-ink-secondary)' }}>
-                {subtitle}
-              </p>
-            )}
+      <div ref={sheetRef} tabIndex={-1} className="dv-sheet" role="dialog" aria-modal="true" aria-label={title} style={{ outline: 'none' }}>
+        <div className="dv-sheet-head">
+          <div>
+            <h2>{title}</h2>
+            {subtitle && <p className="dv-note">{subtitle}</p>}
           </div>
-          <button
-            type="button"
-            aria-label="Close"
-            className="dice-v2-btn dice-v2-btn-ghost shrink-0"
-            style={{ width: 44, padding: 0 }}
-            onClick={onClose}
-          >
-            <X className="w-5 h-5" />
+          <button type="button" aria-label="Close" className="dv-icon-btn dv-icon-btn-end" onClick={onClose}>
+            <X size={22} />
           </button>
         </div>
         {children}
@@ -97,34 +108,15 @@ export function BottomSheet({ open, onClose, title, subtitle, children }) {
   );
 }
 
-export function ConfirmDialog({
-  open,
-  title,
-  message,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
-  destructive = false,
-  busy = false,
-  onConfirm,
-  onCancel,
-}) {
+export function ConfirmDialog({ open, title, message, confirmLabel, destructive = false, busy = false, onConfirm, onCancel }) {
   return (
     <BottomSheet open={open} onClose={onCancel} title={title}>
-      <p className="text-sm leading-relaxed mb-5" style={{ color: 'var(--dice-ink-secondary)' }}>
-        {message}
-      </p>
-      <div className="grid grid-cols-2 gap-3">
+      <p className="dv-note">{message}</p>
+      <div className="dv-pair" style={{ marginTop: 24 }}>
+        <button type="button" className="dv-btn" disabled={busy} onClick={onCancel}>Cancel</button>
         <button
           type="button"
-          className="dice-v2-btn dice-v2-btn-secondary w-full"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          {cancelLabel}
-        </button>
-        <button
-          type="button"
-          className={`dice-v2-btn w-full ${destructive ? 'dice-v2-btn-danger' : 'dice-v2-btn-primary'}`}
+          className={`dv-btn ${destructive ? 'dv-btn-danger-solid' : 'dv-btn-primary'}`}
           disabled={busy}
           onClick={onConfirm}
         >
@@ -135,106 +127,67 @@ export function ConfirmDialog({
   );
 }
 
-export function PlayerAvatar({ name = '?', url = null, size = 36 }) {
-  const initials = String(name || '?')
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() || '')
-    .join('') || '?';
-
-  if (url) {
-    return (
-      <img
-        src={url}
-        alt={name}
-        width={size}
-        height={size}
-        loading="lazy"
-        className="rounded-full object-cover shrink-0"
-        style={{
-          width: size,
-          height: size,
-          border: '1px solid var(--dice-border)',
-          background: 'var(--dice-surface-muted)',
-        }}
-      />
-    );
+export function PlayerAvatar({ id, name, url = null, size = 40 }) {
+  const image = credentialImage(url);
+  if (image) {
+    return <img src={image} alt="" width={size} height={size} loading="lazy" className="dv-avatar" style={{ width: size, height: size }} />;
   }
-
+  const { hue, pips } = avatarIdentity({ user_id: id, display_name: name });
   return (
-    <span
-      aria-hidden="true"
-      className="rounded-full inline-flex items-center justify-center shrink-0 font-bold"
-      style={{
-        width: size,
-        height: size,
-        fontSize: Math.max(11, Math.round(size * 0.36)),
-        background: 'var(--dice-surface-muted)',
-        color: 'var(--dice-ink-secondary)',
-        border: '1px solid var(--dice-border)',
-      }}
-    >
-      {initials}
+    <svg viewBox="0 0 24 24" aria-hidden="true" width={size} height={size} className="dv-avatar" style={{ background: `hsl(${hue} 34% 38%)` }}>
+      {pipPositions[pips].map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2.1" fill="#FFFFFF" />)}
+    </svg>
+  );
+}
+
+export function AvatarPair({ players, size = 28 }) {
+  return (
+    <span className="dv-avatars">
+      {players.map((player) => (
+        <PlayerAvatar key={player.user_id} id={player.user_id} name={player.display_name} url={player.avatar_url} size={size} />
+      ))}
     </span>
   );
 }
 
 export function LoadingSkeleton({ rows = 3 }) {
   return (
-    <div className="space-y-3" aria-busy="true" aria-label="Loading">
-      {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="dice-v2-card p-4 space-y-2.5">
-          <div className="dice-v2-skeleton h-3 w-24" />
-          <div className="dice-v2-skeleton h-5 w-3/4" />
-          <div className="dice-v2-skeleton h-3 w-1/2" />
-        </div>
-      ))}
+    <div className="dv-list dv-skeleton" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, index) => <div key={index} />)}
     </div>
   );
 }
 
-export function ErrorBanner({ error, onRetry, title = 'Something went wrong' }) {
+export function ErrorBanner({ error, onRetry, title = 'That didn’t work' }) {
   if (!error) return null;
-  const message = typeof error === 'string' ? error : error.message || 'Please try again.';
   return (
-    <div
-      role="alert"
-      className="rounded-2xl p-4 flex items-start justify-between gap-3"
-      style={{ background: 'var(--dice-danger-soft)', border: '1px solid rgba(184, 50, 39, 0.25)' }}
-    >
-      <div className="flex items-start gap-2.5 min-w-0">
-        <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--dice-danger)' }} />
-        <div className="min-w-0">
-          <p className="text-sm font-semibold" style={{ color: 'var(--dice-danger)' }}>{title}</p>
-          <p className="text-sm mt-0.5 break-words" style={{ color: 'var(--dice-ink)' }}>{message}</p>
-        </div>
+    <div role="alert" className="dv-alert">
+      <div>
+        <strong>{title}</strong>
+        <p>{typeof error === 'string' ? error : error.message || 'Try again.'}</p>
       </div>
-      {onRetry && (
-        <button
-          type="button"
-          className="dice-v2-btn dice-v2-btn-secondary shrink-0"
-          style={{ minHeight: 38, padding: '0 12px', fontSize: 13 }}
-          onClick={onRetry}
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          Retry
-        </button>
-      )}
+      {onRetry && <button type="button" className="dv-btn dv-btn-sm" onClick={onRetry}>Retry</button>}
     </div>
   );
 }
 
-export function EmptyCard({ title, message, action = null }) {
+export function Empty({ title, message, action = null }) {
   return (
-    <div className="dice-v2-card p-6 text-center">
-      <h3 className="dice-v2-display text-2xl">{title}</h3>
-      {message && (
-        <p className="text-sm mt-1.5" style={{ color: 'var(--dice-ink-secondary)' }}>
-          {message}
-        </p>
-      )}
-      {action && <div className="mt-4 flex justify-center">{action}</div>}
+    <div className="dv-empty">
+      <h3>{title}</h3>
+      {message && <p>{message}</p>}
+      {action}
     </div>
+  );
+}
+
+export function QueryState({ query, rows = 4, isEmpty, empty, errorTitle, children }) {
+  const hasData = query.data !== null && query.data !== undefined;
+  return (
+    <>
+      <ErrorBanner error={query.error} title={errorTitle} onRetry={query.reload} />
+      {!hasData && query.loading && <LoadingSkeleton rows={rows} />}
+      {hasData && (isEmpty ? empty : children)}
+    </>
   );
 }

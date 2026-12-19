@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import DiceV2App from './DiceV2App.jsx';
 import { diceV2Api, DiceV2ApiError, resetDiceV2Cache } from './client.js';
 
+vi.mock('../../contexts/SupabaseContext', () => ({ useSupabase: () => ({ supabase: null }) }));
+
 const mockAuth = {
   user: { id: 'user-1', email: 'admin@dice.local' },
   token: 'test-token',
@@ -55,74 +57,185 @@ describe('Dice v2 (Roman ride)', () => {
     cleanup();
   });
 
-  it('runs a full throwaway Demo Game with 1-tap actions, all attribution permutations, and cheap undos (zero API calls)', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  describe('demo game', () => {
+    const tap = (name, scope = screen) => fireEvent.click(scope.getByRole('button', { name }));
+    const expectScore = (blue, clay) => {
+      expect(screen.getByTestId('score-blue').textContent).toBe(String(blue));
+      expect(screen.getByTestId('score-clay').textContent).toBe(String(clay));
+    };
+    const pad = () => within(screen.getByRole('region', { name: 'Scoring' }));
+    const lastPlay = () => screen.getByRole('status').textContent;
+    let fetchSpy;
 
-    renderV2('/dice/demo');
+    beforeEach(() => {
+      fetchSpy = vi.spyOn(globalThis, 'fetch');
+      renderV2('/dice/demo');
+    });
 
-    expect(screen.getByText(/Demo \/ Throwaway Mode/i)).toBeTruthy();
-    expect(screen.getByText('0–0')).toBeTruthy();
+    afterEach(() => {
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
 
-    // 1-tap Point +1 (Alex -> Blue 1-0) and Sink +1 (Sam -> Blue 2-0)
-    fireEvent.click(screen.getByRole('button', { name: 'Point +1' }));
-    expect(screen.getByText('1–0')).toBeTruthy();
+    it('records one-tap outcomes for the player up next and undoes each in one tap', () => {
+      expectScore(0, 0);
+      expect(pad().getByRole('heading', { name: 'Alex threw' })).toBeTruthy();
+      tap('Point +1');
+      expectScore(1, 0);
+      tap('Sink');
+      expectScore(2, 0);
+      expect(pad().getByRole('heading', { name: 'Jordan threw' })).toBeTruthy();
+      tap('Self-sink');
+      expectScore(4, 0);
+      tap('Undo');
+      expectScore(2, 0);
+      tap('Undo');
+      expectScore(1, 0);
+    });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sink +1' }));
-    expect(screen.getByText('2–0')).toBeTruthy();
+    it('credits the catcher on a table hit, or nobody', () => {
+      tap('Table hit');
+      tap('Riley', pad());
+      expect(lastPlay()).toBe('Alex hit the table, Riley caught it');
+      tap('Table hit');
+      tap('Nobody, dead ball');
+      expect(lastPlay()).toBe('Sam hit the table, dead ball');
+      expectScore(0, 0);
+    });
 
-    // 1-tap Self-Sink awards +2 to opposing team! (Jordan on Clay self-sinks -> Blue 4-0)
-    fireEvent.click(screen.getByRole('button', { name: 'Self-Sink (+2)' }));
-    expect(screen.getByText('4–0')).toBeTruthy();
+    it('scores every FIFA finish for the right team and players', () => {
+      const row = (name) => within(screen.getByRole('group', { name }));
+      tap('FIFA');
+      tap('Riley', row('Goal, who kicked'));
+      expect(lastPlay()).toBe('Riley kicked a FIFA goal off Alex');
+      expectScore(0, 1);
+      tap('FIFA');
+      tap('Riley', row('Catch, who caught'));
+      expect(lastPlay()).toBe('Jordan kicked, Riley caught off Sam');
+      expectScore(0, 2);
+      tap('FIFA');
+      tap('Alex', row('Saved, who kicked'));
+      tap('Jordan', pad());
+      expect(lastPlay()).toBe('Jordan saved Alex’s kick');
+      expectScore(0, 2);
+    });
 
-    // 1-tap Undo rolls back Self-Sink to 2-0
-    fireEvent.click(screen.getAllByRole('button', { name: /Undo/i })[0]);
-    expect(screen.getByText('2–0')).toBeTruthy();
+    it('records short, low, and both', () => {
+      for (const [call, text] of [['Short', 'Alex threw short'], ['Low', 'Sam threw low'], ['Both', 'Jordan threw short and low']]) {
+        tap('Short or low');
+        tap(call);
+        expect(lastPlay()).toBe(text);
+      }
+    });
 
-    // Table Hit inline attribution: credit catcher (Alex catches Jordan's throw)
-    fireEvent.click(screen.getByRole('button', { name: 'Table Hit' }));
-    const caughtTray = screen.getByLabelText('Table hit attribution');
-    fireEvent.click(within(caughtTray).getByRole('button', { name: 'Alex' }));
-    expect(screen.getAllByText(/caught by Alex/i).length).toBeGreaterThan(0);
+    it('lets the scorer pick a different thrower on the board', () => {
+      tap('Riley');
+      tap('Point +1');
+      expect(lastPlay()).toBe('Riley scored');
+      expectScore(0, 1);
+    });
 
-    // FIFA inline attribution: Saved (0 points) — kicker on receiving team + saver on throwing team
-    fireEvent.click(screen.getByRole('button', { name: 'FIFA' }));
-    const fifaTray = screen.getByLabelText('FIFA attribution');
-    fireEvent.click(within(fifaTray).getByRole('radio', { name: 'Saved (0)' }));
-    fireEvent.click(within(fifaTray).getByRole('button', { name: 'Alex' }));
-    fireEvent.click(within(fifaTray).getByRole('button', { name: 'Jordan' }));
-    expect(screen.getByText('2–0')).toBeTruthy();
-    expect(screen.getAllByText(/saved by Jordan/i).length).toBeGreaterThan(0);
+    it('fixes a past play with one tap and undoes the fix', () => {
+      tap('Point +1');
+      tap(/Alex scored/);
+      const sheet = within(screen.getByRole('dialog', { name: 'Fix this play' }));
+      tap('Miss', sheet);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expectScore(0, 0);
+      tap('Undo');
+      expectScore(1, 0);
+    });
 
-    // FIFA inline attribution: Kick & Catch (+1 opposing team)
-    fireEvent.click(screen.getByRole('button', { name: 'FIFA' }));
-    const fifaTray2 = screen.getByLabelText('FIFA attribution');
-    fireEvent.click(within(fifaTray2).getByRole('radio', { name: 'Catch (+1)' }));
-    fireEvent.click(within(fifaTray2).getByRole('button', { name: 'Riley' }));
-    expect(screen.getByText('2–1')).toBeTruthy();
-    expect(screen.getAllByText(/Jordan → Riley/i).length).toBeGreaterThan(0);
+    it('replays a retossed throw with the same player', () => {
+      tap('Point +1');
+      tap(/Alex scored/);
+      tap('Call a retoss');
+      expectScore(0, 0);
+      expect(pad().getByRole('heading', { name: 'Alex retosses' })).toBeTruthy();
+      tap('Point +1');
+      expectScore(1, 0);
+      expect(pad().getByRole('heading', { name: 'Sam threw' })).toBeTruthy();
+    });
 
-    // 1-tap Invalid (Short + Low)
-    fireEvent.click(screen.getByRole('button', { name: 'Short + Low' }));
-    expect(screen.getAllByText(/Invalid \(short \+ low\)/i).length).toBeGreaterThan(0);
+    it('finishes, reopens, and restores the game after starting over', () => {
+      tap('Game options');
+      tap(/^Fix the score/);
+      for (let count = 0; count < 5; count += 1) tap('Raise Alex & Sam score');
+      tap('Set score to 5–0');
+      expectScore(5, 0);
+      tap('Finish game');
+      expect(screen.getByRole('heading', { name: 'Alex & Sam won 5–0' })).toBeTruthy();
+      tap('Reopen to fix a call');
+      tap('Game options');
+      tap('Start over');
+      expectScore(0, 0);
+      tap('Undo');
+      expectScore(5, 0);
+    });
+  });
 
-    // 1-tap Ranked pill toggles immediately and can be undone via toast
-    fireEvent.click(screen.getByRole('button', { name: /Match is Unranked/i }));
-    expect(screen.getByRole('button', { name: /Match is Ranked/i })).toBeTruthy();
-    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Undo' }));
-    expect(screen.getByRole('button', { name: /Match is Unranked/i })).toBeTruthy();
+  describe('logging matches', () => {
+    const roster = ['Ana Ray', 'Ben Oz', 'Cal Fox', 'Dee Lin'].map((name, index) => ({
+      user_id: `p${index}`, display_name: name, avatar_url: null,
+    }));
 
-    // 1-tap Reset clears score to 0-0, and 1-tap Undo restores 2-1!
-    fireEvent.click(screen.getByRole('button', { name: /Reset/i }));
-    expect(screen.getByText('0–0')).toBeTruthy();
-    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Undo' }));
-    expect(screen.getByText('2–1')).toBeTruthy();
+    beforeEach(() => {
+      vi.spyOn(diceV2Api, 'searchProfiles').mockResolvedValue(roster);
+      vi.spyOn(diceV2Api, 'getComments').mockResolvedValue([]);
+    });
 
-    // Verify attributed stats show catches, saves, and FIFA catches
-    fireEvent.click(screen.getByRole('tab', { name: 'Stats' }));
-    expect(screen.getByText(/Attributed Player Stats/i)).toBeTruthy();
+    it('saves edits to the existing match and keeps its tournament details', async () => {
+      const game = {
+        id: 'g1',
+        ranked: true,
+        team1_score: 5,
+        team2_score: 2,
+        tournament_id: 't1',
+        updated_at: '2026-12-01T00:00:00Z',
+        created_at: '2026-12-01T00:00:00Z',
+        players: roster.map((player, index) => ({
+          ...player, team: index < 2 ? 1 : 2, sinks: index === 0 ? 2 : 0, self_sinks: 0, counts_for_group_stage: index !== 3,
+        })),
+      };
+      vi.spyOn(diceV2Api, 'getGame').mockResolvedValue(game);
+      const createSpy = vi.spyOn(diceV2Api, 'createGame');
+      const updateSpy = vi.spyOn(diceV2Api, 'updateGame').mockResolvedValue(game);
 
-    // Zero network requests ever happened
-    expect(fetchSpy).not.toHaveBeenCalled();
+      renderV2('/dice/game/g1/edit');
+      fireEvent.click(await screen.findByRole('button', { name: 'Raise Ben Oz sinks' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Raise clay score' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(updateSpy).toHaveBeenCalled());
+      const [, gameId, payload] = updateSpy.mock.calls[0];
+      expect(gameId).toBe('g1');
+      expect(payload).toMatchObject({
+        team1_score: 5, team2_score: 3, tournament_id: 't1', expected_updated_at: game.updated_at,
+      });
+      expect(payload.players.map((player) => player.sinks)).toEqual([2, 1, 0, 0]);
+      expect(payload.players[3].counts_for_group_stage).toBe(false);
+      expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    it('logs sinks, and reuses the request key when a failed save is retried', async () => {
+      const createSpy = vi.spyOn(diceV2Api, 'createGame').mockRejectedValue(new DiceV2ApiError(503, 'Try again soon'));
+      renderV2('/dice/log');
+      fireEvent.click(screen.getByRole('radio', { name: '1 on 1' }));
+      for (const [slot, name] of [['Add blue player', 'Ana Ray'], ['Add clay player', 'Cal Fox']]) {
+        fireEvent.click(screen.getByRole('button', { name: slot }));
+        fireEvent.click(await screen.findByRole('button', { name }));
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Raise Cal Fox self-sinks' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
+      expect(await screen.findByText('Try again soon')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
+      await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
+
+      expect(createSpy.mock.calls[0][1].players).toEqual([
+        { user_id: 'p0', team: 1, sinks: 0, self_sinks: 0 },
+        { user_id: 'p2', team: 2, sinks: 0, self_sinks: 1 },
+      ]);
+      expect(createSpy.mock.calls[1][2]).toBe(createSpy.mock.calls[0][2]);
+    });
   });
 
   it('displays community photos strip on Play and opens full-screen lightbox on tap', async () => {
@@ -141,7 +254,7 @@ describe('Dice v2 (Roman ride)', () => {
     renderV2('/dice');
 
     await waitFor(() => {
-      expect(screen.getByText('Photos (1)')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Open photo 1' })).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Open photo 1' }));
@@ -169,7 +282,7 @@ describe('Dice v2 (Roman ride)', () => {
 
     const nav = screen.getByRole('navigation', { name: 'Dice navigation' });
     expect(nav.textContent).toContain('Play');
-    expect(nav.textContent).toContain('Ranks');
+    expect(nav.textContent).toContain('Rankings');
     expect(nav.textContent).toContain('Events');
     expect(nav.textContent).toContain('You');
 
@@ -179,8 +292,8 @@ describe('Dice v2 (Roman ride)', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Streaks' }));
     await waitFor(() => {
-      expect(screen.getByText('4W')).toBeTruthy();
-      expect(screen.getByText('5 pts')).toBeTruthy();
+      expect(screen.getByText('4 wins')).toBeTruthy();
+      expect(screen.getByText('5 points')).toBeTruthy();
     });
   });
 
@@ -196,11 +309,10 @@ describe('Dice v2 (Roman ride)', () => {
     renderV2('/dice/you');
 
     await waitFor(() => {
-      expect(screen.getByText('Privacy & Alerts')).toBeTruthy();
+      expect(screen.getByRole('switch', { name: 'Text me ranked results' })).toBeTruthy();
     });
 
-    // Clear phone number sends explicit empty string + disables SMS
-    fireEvent.click(screen.getByRole('button', { name: 'Clear phone number' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove phone number' }));
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith('test-token', {
         phone_number: '',
@@ -208,11 +320,11 @@ describe('Dice v2 (Roman ride)', () => {
       });
     });
 
-    // Turning on anonymity opens in-app ConfirmDialog (never window.confirm)
     const confirmSpy = vi.spyOn(window, 'confirm');
-    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Play anonymously' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('switch', { name: 'Play anonymously' }));
     expect(confirmSpy).not.toHaveBeenCalled();
-    expect(screen.getByText('Enable anonymous play?')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Play anonymously?' })).toBeTruthy();
   });
 
   it('surfaces real server errors instead of swallowing them into Not Found', async () => {

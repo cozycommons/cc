@@ -1,81 +1,57 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Search } from 'lucide-react';
-import { BottomSheet, PlayerAvatar } from './Primitives.jsx';
+import { BottomSheet, Empty, PlayerAvatar } from './Primitives.jsx';
 
-export default function PlayerPickerSheet({
-  open,
-  onClose,
-  title = 'Select player',
-  profiles = [],
-  selectedId = '',
-  disabledIds = [],
-  onSelect,
-}) {
+const MAX_RESULTS = 80;
+
+export default function PlayerPickerSheet({ open, onClose, title, profiles, selectedId = '', disabledIds = [], onSelect }) {
   const [query, setQuery] = useState('');
-  const disabledSet = useMemo(() => new Set(disabledIds.filter(Boolean)), [disabledIds]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = q
-      ? profiles.filter((p) => String(p.display_name || '').toLowerCase().includes(q))
-      : profiles;
-    return list.slice(0, 80);
+  const pickedIds = useMemo(() => new Set(disabledIds.filter(Boolean)), [disabledIds]);
+  const matches = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return profiles
+      .filter((player) => String(player.display_name || '').toLowerCase().includes(needle))
+      .slice(0, MAX_RESULTS);
   }, [profiles, query]);
 
-  const handlePick = (userId) => {
-    onSelect(userId);
+  const close = () => {
     setQuery('');
     onClose();
   };
 
   return (
-    <BottomSheet open={open} onClose={onClose} title={title}>
-      <div className="relative mb-3">
-        <Search
-          className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-          style={{ color: 'var(--dice-ink-muted)' }}
-        />
+    <BottomSheet open={open} onClose={close} title={title}>
+      <div className="dv-search" style={{ marginBottom: 16 }}>
+        <Search size={20} />
         <input
           type="search"
-          className="dice-v2-input"
-          style={{ paddingLeft: 40 }}
-          placeholder="Search players…"
+          className="dv-input"
+          placeholder="Search players"
+          aria-label="Search players"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          autoFocus
+          onChange={(event) => setQuery(event.target.value)}
         />
       </div>
-
-      {filtered.length === 0 ? (
-        <p className="text-sm text-center py-6" style={{ color: 'var(--dice-ink-secondary)' }}>
-          No matching players found.
-        </p>
+      {matches.length === 0 ? (
+        <Empty title="No one by that name" message="Check the spelling, or ask them to sign in to Dice once." />
       ) : (
-        <div className="space-y-1.5">
-          {filtered.map((player) => {
-            const isSelected = player.user_id === selectedId;
-            const isDisabled = !isSelected && disabledSet.has(player.user_id);
+        <div className="dv-list">
+          {matches.map((player) => {
+            const selected = player.user_id === selectedId;
+            const picked = !selected && pickedIds.has(player.user_id);
             return (
               <button
                 key={player.user_id}
                 type="button"
-                disabled={isDisabled}
-                onClick={() => handlePick(player.user_id)}
-                className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left transition-colors"
-                style={{
-                  minHeight: 48,
-                  background: isSelected ? 'var(--dice-clay-soft)' : 'transparent',
-                  opacity: isDisabled ? 0.4 : 1,
-                }}
+                className="dv-row"
+                disabled={picked}
+                style={{ opacity: picked ? 0.45 : 1 }}
+                onClick={() => { onSelect(player.user_id); close(); }}
               >
-                <span className="flex items-center gap-3 min-w-0">
-                  <PlayerAvatar name={player.display_name} url={player.avatar_url} size={34} />
-                  <span className="font-semibold text-sm truncate">{player.display_name}</span>
-                </span>
-                {isSelected && <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--dice-clay)' }} />}
-                {isDisabled && (
-                  <span className="dice-v2-label shrink-0">Picked</span>
-                )}
+                <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={40} />
+                <span className="dv-row-body dv-row-title dv-truncate">{player.display_name}</span>
+                {selected && <Check size={20} />}
+                {picked && <span className="dv-small">Already playing</span>}
               </button>
             );
           })}

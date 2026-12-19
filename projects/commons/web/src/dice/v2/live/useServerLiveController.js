@@ -1,33 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { diceV2Api } from '../client.js';
-
-function newCommandId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function summarizeThrow(names, { throwerId, outcome, catcherId, characteristics, fifa }) {
-  const who = (id) => names?.[id] || 'Player';
-  const name = who(throwerId);
-  if (outcome === 'point') return `${name} scored (+1)`;
-  if (outcome === 'sink') return `${name} sunk it (+1)`;
-  if (outcome === 'self_sink') return `${name} self-sunk (+2 opp)`;
-  if (outcome === 'miss') return `${name} missed`;
-  if (outcome === 'caught') {
-    return catcherId ? `${name} hit table · caught by ${who(catcherId)}` : `${name} hit table (dead)`;
-  }
-  if (outcome === 'invalid') {
-    return `${name} invalid (${(characteristics || []).join(' + ') || 'short'})`;
-  }
-  if (outcome === 'fifa' && fifa) {
-    if (fifa.finish === 'goal') return `FIFA goal by ${who(fifa.kicker_id)} (+1)`;
-    if (fifa.finish === 'kick_catch') return `FIFA ${who(fifa.kicker_id)} → ${who(fifa.catcher_id)} (+1)`;
-    if (fifa.finish === 'goal_saved') return `FIFA saved by ${who(fifa.saver_id)} (0)`;
-  }
-  return `${name}: ${outcome}`;
-}
+import { describePlay, newRequestKey, shortNames } from '../format.js';
 
 export function useServerLiveController({ matchId, auth }) {
   const [match, setMatch] = useState(null);
@@ -94,7 +67,7 @@ export function useServerLiveController({ matchId, auth }) {
     try {
       const payload = {
         ...body,
-        client_command_id: newCommandId(),
+        client_command_id: newRequestKey(),
         expected_version: match.version,
       };
       const receipt = await diceV2Api.sendLiveCommand(auth.token, match.id, payload);
@@ -112,7 +85,6 @@ export function useServerLiveController({ matchId, auth }) {
     }
   }, [auth?.token, load, match]);
 
-  // Strict server LiveCommand contract (`projects/commons/backend/dice/live_service.py`)
   const recordThrow = useCallback(async ({
     throwerId,
     outcome,
@@ -132,7 +104,7 @@ export function useServerLiveController({ matchId, auth }) {
     };
     await sendCommand(
       command,
-      summarizeThrow(match?.player_names, { throwerId, outcome, catcherId, characteristics, fifa }),
+      describePlay({ ...command, kind: 'observation' }, shortNames(match?.player_names || {})),
     );
   }, [match?.player_names, sendCommand]);
 
@@ -156,7 +128,7 @@ export function useServerLiveController({ matchId, auth }) {
     };
     await sendCommand(
       command,
-      `Updated: ${summarizeThrow(match?.player_names, { throwerId, outcome, catcherId, characteristics, fifa })}`,
+      `Updated: ${describePlay({ ...command, kind: 'observation' }, shortNames(match?.player_names || {}))}`,
     );
   }, [match?.player_names, sendCommand]);
 
@@ -200,17 +172,18 @@ export function useServerLiveController({ matchId, auth }) {
     );
   }, [sendCommand]);
 
+  const reopen = useCallback(async () => {
+    await sendCommand({ kind: 'reopen', reason: 'mistaken_entry' }, 'Game reopened');
+  }, [sendCommand]);
+
   const offRoof = useCallback(async (responsiblePlayerId) => {
     const name = match?.player_names?.[responsiblePlayerId] || 'Player';
     await sendCommand(
       { kind: 'off_roof', responsible_player_id: responsiblePlayerId },
-      `${name} off the roof (0–5)`,
+      `${name} threw it off the roof`,
+      reopen,
     );
-  }, [match?.player_names, sendCommand]);
-
-  const reopen = useCallback(async () => {
-    await sendCommand({ kind: 'reopen', reason: 'mistaken_entry' }, 'Game reopened');
-  }, [sendCommand]);
+  }, [match?.player_names, reopen, sendCommand]);
 
   const finish = useCallback(async () => {
     const coverage = match?.detail_coverage || 'complete';
@@ -257,7 +230,7 @@ export function useServerLiveController({ matchId, auth }) {
       await load({ silent: true });
       setLastToast({
         id: `ranked-${Date.now()}`,
-        summary: next ? 'Switched to Ranked' : 'Switched to Unranked',
+        summary: next ? 'Now ranked' : 'Now unranked',
         onUndo: () => toggleRanked(!next),
       });
     } catch (err) {

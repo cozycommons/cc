@@ -1,207 +1,185 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { diceV2Api, useDiceQuery } from '../client.js';
-import PlayerPickerSheet from '../components/PlayerPickerSheet.jsx';
-import {
-  ErrorBanner,
-  PlayerAvatar,
-  SegmentedControl,
-} from '../components/Primitives.jsx';
+import { Empty, ErrorBanner, PlayerAvatar, QueryState, SegmentedControl, Stepper } from '../components/Primitives.jsx';
+import RankedRow from '../components/RankedRow.jsx';
+import TeamPicker from '../components/TeamPicker.jsx';
+import { pickedPlayers, slotsFor, teamsAreComplete } from '../components/teamSlots.js';
+import { newRequestKey, shortNames } from '../format.js';
 
-export default function LogMatchPage({ auth }) {
+const BLANK_MATCH = {
+  format: '2v2',
+  ranked: true,
+  scores: [5, 3],
+  players: [null, null, null, null],
+  counts: {},
+};
+
+function matchFromGame(game) {
+  const onTeam = (number) => game.players.filter((player) => player.team === number);
+  const [blue, clay] = [onTeam(1), onTeam(2)];
+  return {
+    format: game.players.length === 2 ? '1v1' : '2v2',
+    ranked: game.ranked,
+    scores: [game.team1_score, game.team2_score],
+    players: [blue[0] || null, blue[1] || null, clay[0] || null, clay[1] || null],
+    counts: Object.fromEntries(game.players.map((player) => [
+      player.user_id, { sinks: player.sinks || 0, self_sinks: player.self_sinks || 0 },
+    ])),
+  };
+}
+
+function toPayload(match, slots, editedGame) {
+  const substitutes = new Set((editedGame?.players || [])
+    .filter((player) => player.counts_for_group_stage === false)
+    .map((player) => player.user_id));
+  return {
+    ranked: match.ranked,
+    team1_score: match.scores[0],
+    team2_score: match.scores[1],
+    players: slots.map(({ index, team }) => {
+      const id = match.players[index].user_id;
+      return {
+        user_id: id,
+        team: team === 'blue' ? 1 : 2,
+        sinks: match.counts[id]?.sinks || 0,
+        self_sinks: match.counts[id]?.self_sinks || 0,
+        ...(substitutes.has(id) ? { counts_for_group_stage: false } : {}),
+      };
+    }),
+    ...(editedGame ? {
+      tournament_id: editedGame.tournament_id ?? null,
+      expected_updated_at: editedGame.updated_at,
+    } : {}),
+  };
+}
+
+function MatchForm({ auth, editedGame = null }) {
   const navigate = useNavigate();
-  const [format, setFormat] = useState('2v2');
-  const [ranked, setRanked] = useState(true);
-  const [players, setPlayers] = useState(['', '', '', '']);
-  const [team1Score, setTeam1Score] = useState('5');
-  const [team2Score, setTeam2Score] = useState('3');
-  const [pickerSlot, setPickerSlot] = useState(null);
+  const [match, setMatch] = useState(() => (editedGame ? matchFromGame(editedGame) : BLANK_MATCH));
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
+  const lastAttempt = useRef({ fingerprint: '', key: '' });
 
-  const profilesQuery = useDiceQuery(
-    'profiles',
-    'picker-all',
-    ({ signal }) => diceV2Api.searchProfiles('', 500, { signal }),
-  );
+  const change = (fields) => setMatch((current) => ({ ...current, ...fields }));
+  const slots = slotsFor(match.format);
+  const people = pickedPlayers(slots, match.players);
+  const names = shortNames(Object.fromEntries(people.map((player) => [player.user_id, player.display_name])));
+  const teamsReady = teamsAreComplete(slots, match.players);
+  const tied = match.scores[0] === match.scores[1];
 
-  const profiles = profilesQuery.data || [];
-  const profileById = Object.fromEntries(profiles.map((p) => [p.user_id, p]));
-  const activeSlots = format === '2v2'
-    ? [
-        { idx: 0, label: 'Team 1 — Player 1', color: 'var(--dice-sky)' },
-        { idx: 1, label: 'Team 1 — Player 2', color: 'var(--dice-sky)' },
-        { idx: 2, label: 'Team 2 — Player 1', color: 'var(--dice-clay)' },
-        { idx: 3, label: 'Team 2 — Player 2', color: 'var(--dice-clay)' },
-      ]
-    : [
-        { idx: 0, label: 'Player 1', color: 'var(--dice-sky)' },
-        { idx: 2, label: 'Player 2', color: 'var(--dice-clay)' },
-      ];
+  const changeCount = (id, field, value) => change({
+    counts: { ...match.counts, [id]: { sinks: 0, self_sinks: 0, ...match.counts[id], [field]: value } },
+  });
 
-  const pickedIds = activeSlots.map((s) => players[s.idx]);
-  const s1 = parseInt(team1Score, 10);
-  const s2 = parseInt(team2Score, 10);
-  const validScores = Number.isInteger(s1) && Number.isInteger(s2) && s1 >= 0 && s2 >= 0 && s1 !== s2;
-  const validPlayers = pickedIds.every(Boolean) && new Set(pickedIds).size === pickedIds.length;
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!auth.token) {
-      auth.signIn();
-      return;
-    }
-    if (!validPlayers || !validScores || saving) return;
+  const save = async (event) => {
+    event.preventDefault();
+    if (!teamsReady || tied || saving) return;
     setSaving(true);
-    setError('');
+    setError(null);
+    const payload = toPayload(match, slots, editedGame);
     try {
-      const payloadPlayers = format === '2v2'
-        ? [
-            { user_id: players[0], team: 1, sinks: 0, self_sinks: 0 },
-            { user_id: players[1], team: 1, sinks: 0, self_sinks: 0 },
-            { user_id: players[2], team: 2, sinks: 0, self_sinks: 0 },
-            { user_id: players[3], team: 2, sinks: 0, self_sinks: 0 },
-          ]
-        : [
-            { user_id: players[0], team: 1, sinks: 0, self_sinks: 0 },
-            { user_id: players[2], team: 2, sinks: 0, self_sinks: 0 },
-          ];
-      const idempotencyKey = typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `log-${Date.now()}`;
-      const created = await diceV2Api.createGame(
-        auth.token,
-        {
-          ranked,
-          team1_score: s1,
-          team2_score: s2,
-          players: payloadPlayers,
-        },
-        idempotencyKey,
-      );
-      navigate(`/dice/game/${created.id}`, { replace: true });
-    } catch (err) {
-      // Preserve real server error detail instead of swallowing into generic text.
-      setError(err.message || 'Could not save match.');
-    } finally {
+      let saved;
+      if (editedGame) {
+        saved = await diceV2Api.updateGame(auth.token, editedGame.id, payload);
+      } else {
+        const fingerprint = JSON.stringify(payload);
+        if (lastAttempt.current.fingerprint !== fingerprint) {
+          lastAttempt.current = { fingerprint, key: newRequestKey() };
+        }
+        saved = await diceV2Api.createGame(auth.token, payload, lastAttempt.current.key);
+      }
+      navigate(`/dice/game/${saved.id}`, { replace: true });
+    } catch (failure) {
+      setError(failure);
       setSaving(false);
     }
   };
 
+  let saveLabel = editedGame ? 'Save changes' : 'Save result';
+  if (saving) saveLabel = 'Saving…';
+  else if (!teamsReady) saveLabel = 'Add everyone who played';
+  else if (tied) saveLabel = 'Someone has to win';
+
   return (
-    <div className="space-y-4">
-      <div>
-        <p className="dice-v2-label">Manual entry</p>
-        <h1 className="dice-v2-display text-3xl mt-0.5">Log Match</h1>
-      </div>
-
-      <form className="dice-v2-card p-5 space-y-5" onSubmit={handleSubmit}>
-        <SegmentedControl
-          ariaLabel="Match format"
-          role="radiogroup"
-          value={format}
-          onChange={setFormat}
-          options={[
-            { value: '2v2', label: '2v2 Doubles' },
-            { value: '1v1', label: '1v1 Singles' },
-          ]}
-        />
-
-        <div className="space-y-2">
-          <span className="dice-v2-label block">Players</span>
-          {activeSlots.map((slot) => {
-            const selected = profileById[players[slot.idx]];
-            return (
-              <button
-                key={slot.idx}
-                type="button"
-                onClick={() => setPickerSlot(slot.idx)}
-                className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-left"
-                style={{
-                  minHeight: 50,
-                  background: 'var(--dice-bg)',
-                  border: '1px solid var(--dice-border)',
-                }}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: slot.color }} />
-                  {selected ? (
-                    <>
-                      <PlayerAvatar name={selected.display_name} url={selected.avatar_url} size={28} />
-                      <span className="font-semibold text-sm truncate">{selected.display_name}</span>
-                    </>
-                  ) : (
-                    <span className="text-sm" style={{ color: 'var(--dice-ink-muted)' }}>
-                      {slot.label}
-                    </span>
-                  )}
-                </span>
-                <span className="dice-v2-label shrink-0">{selected ? 'Change' : 'Pick'}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <label className="space-y-1">
-            <span className="dice-v2-label block">Team 1 Score</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min="0"
-              className="dice-v2-input dice-v2-mono text-center text-2xl font-bold"
-              value={team1Score}
-              onChange={(e) => setTeam1Score(e.target.value)}
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="dice-v2-label block">Team 2 Score</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min="0"
-              className="dice-v2-input dice-v2-mono text-center text-2xl font-bold"
-              value={team2Score}
-              onChange={(e) => setTeam2Score(e.target.value)}
-            />
-          </label>
-        </div>
-
-        <SegmentedControl
-          ariaLabel="Match type"
-          role="radiogroup"
-          value={ranked ? 'ranked' : 'unranked'}
-          onChange={(val) => setRanked(val === 'ranked')}
-          options={[
-            { value: 'ranked', label: 'Ranked (Elo)' },
-            { value: 'unranked', label: 'Unranked' },
-          ]}
-        />
-
-        {error && <ErrorBanner error={error} title="Could not save match" />}
-
-        <button
-          type="submit"
-          disabled={!validPlayers || !validScores || saving}
-          className="dice-v2-btn dice-v2-btn-primary w-full"
-          style={{ minHeight: 50 }}
-        >
-          {saving ? 'Saving…' : 'Save Match'}
-        </button>
-      </form>
-
-      <PlayerPickerSheet
-        open={pickerSlot !== null}
-        onClose={() => setPickerSlot(null)}
-        title={activeSlots.find((s) => s.idx === pickerSlot)?.label || 'Pick player'}
-        profiles={profiles}
-        selectedId={pickerSlot !== null ? players[pickerSlot] : ''}
-        disabledIds={pickedIds.filter((id) => id && id !== (pickerSlot !== null ? players[pickerSlot] : ''))}
-        onSelect={(uid) => {
-          if (pickerSlot === null) return;
-          setPlayers((prev) => prev.map((val, idx) => (idx === pickerSlot ? uid : val)));
-        }}
+    <form className="dv-stack-md" onSubmit={save}>
+      <SegmentedControl
+        ariaLabel="Match format"
+        role="radiogroup"
+        value={match.format}
+        onChange={(format) => change({ format })}
+        options={[{ value: '2v2', label: '2 on 2' }, { value: '1v1', label: '1 on 1' }]}
       />
-    </div>
+      <TeamPicker
+        slots={slots}
+        players={match.players}
+        onChangePlayers={(players) => change({ players })}
+        scores={match.scores}
+        onChangeScore={(side, value) => change({ scores: match.scores.map((score, index) => (index === side ? value : score)) })}
+      />
+
+      {people.length > 0 && (
+        <div className="dv-list">
+          <table className="dv-sinks">
+            <thead><tr><th scope="col">Player</th><th scope="col">Sinks</th><th scope="col">Self-sinks</th></tr></thead>
+            <tbody>
+              {people.map((player) => (
+                <tr key={player.user_id}>
+                  <th scope="row">
+                    <span className="flex items-center gap-2">
+                      <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={28} />
+                      <span>{names[player.user_id]}</span>
+                    </span>
+                  </th>
+                  {[['sinks', 'sinks'], ['self_sinks', 'self-sinks']].map(([field, label]) => (
+                    <td key={field}>
+                      <Stepper
+                        label={`${player.display_name} ${label}`}
+                        value={match.counts[player.user_id]?.[field] || 0}
+                        onChange={(value) => changeCount(player.user_id, field, value)}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <RankedRow ranked={match.ranked} onChange={(ranked) => change({ ranked })} />
+      <ErrorBanner error={error} title="Couldn’t save the match" />
+      <button type="submit" disabled={!teamsReady || tied || saving} className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block">
+        {saveLabel}
+      </button>
+    </form>
   );
+}
+
+function EditMatch({ auth, gameId }) {
+  const query = useDiceQuery(
+    'games',
+    `edit:${gameId}:${auth.user?.id}`,
+    ({ signal }) => diceV2Api.getGame(gameId, auth.token, { reveal: true, signal }),
+  );
+  return (
+    <QueryState query={query} errorTitle="Couldn’t load this match">
+      {query.data && <MatchForm key={query.data.updated_at} auth={auth} editedGame={query.data} />}
+    </QueryState>
+  );
+}
+
+export default function LogMatchPage({ auth }) {
+  const { gameId } = useParams();
+  if (auth.loading) return null;
+  if (!auth.token) {
+    return (
+      <Empty
+        title="Sign in to log a match"
+        message="Results count toward your Elo and stats."
+        action={<button type="button" className="dv-btn dv-btn-primary" onClick={() => auth.signIn()}>Sign in</button>}
+      />
+    );
+  }
+  return gameId ? <EditMatch auth={auth} gameId={gameId} /> : <MatchForm auth={auth} />;
 }

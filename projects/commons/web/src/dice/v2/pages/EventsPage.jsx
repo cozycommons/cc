@@ -1,26 +1,15 @@
 import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Calendar, Coins, Users } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { diceV2Api, useDiceQuery } from '../client.js';
-import {
-  EmptyCard,
-  ErrorBanner,
-  LoadingSkeleton,
-  PlayerAvatar,
-  SegmentedControl,
-} from '../components/Primitives.jsx';
+import MatchList from '../components/MatchList.jsx';
+import { AvatarPair, Empty, ErrorBanner, PlayerAvatar, QueryState, SegmentedControl } from '../components/Primitives.jsx';
+import { dayLabel, plural } from '../format.js';
 
-function formatDateTime(iso) {
-  if (!iso) return '';
-  try {
-    return new Date(iso).toLocaleDateString(undefined, {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-    });
-  } catch {
-    return '';
-  }
+const FACES_SHOWN = 5;
+
+function playerCount(tournament) {
+  return tournament.enrolled_count ?? tournament.enrolled_players?.length ?? 0;
 }
 
 export function EventsListPage({ auth }) {
@@ -29,223 +18,132 @@ export function EventsListPage({ auth }) {
     `list:${auth.user?.id || 'anon'}`,
     ({ signal }) => diceV2Api.getTournaments(auth.token, { signal }),
   );
-
   const tournaments = query.data || [];
-
   return (
-    <div className="space-y-4">
-      <div>
-        <p className="dice-v2-label">Tournaments</p>
-        <h1 className="dice-v2-display text-3xl mt-0.5">Events</h1>
+    <QueryState query={query} rows={3} errorTitle="Couldn’t load events" isEmpty={tournaments.length === 0} empty={<Empty title="No tournaments yet" message="They show up here as soon as one is set up." />}>
+      <div className="dv-list">
+        {tournaments.map((tournament) => (
+          <Link key={tournament.id} to={`/dice/tournament/${tournament.id}`} className="dv-row" style={{ padding: 16 }}>
+            <span className="dv-row-body dv-stack-sm">
+              <span className="block">
+                <span className="dv-h2 block">{tournament.name}</span>
+                <span className="dv-small block">{dayLabel(tournament.starts_at)}, {plural(playerCount(tournament), 'player')}</span>
+              </span>
+              {tournament.enrolled_players?.length > 0 && <AvatarPair players={tournament.enrolled_players.slice(0, FACES_SHOWN)} size={30} />}
+            </span>
+            <ChevronRight size={20} />
+          </Link>
+        ))}
       </div>
+    </QueryState>
+  );
+}
 
-      {query.error && <ErrorBanner error={query.error} onRetry={query.reload} />}
-      {query.loading && !query.data ? (
-        <LoadingSkeleton rows={3} />
-      ) : query.error && !query.data ? null : tournaments.length === 0 ? (
-        <EmptyCard title="No tournaments yet" message="Upcoming and past tournaments will show up here." />
-      ) : (
-        <div className="space-y-3">
-          {tournaments.map((t) => (
-            <Link
-              key={t.id}
-              to={`/dice/tournament/${t.id}`}
-              className="dice-v2-card p-4 block space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="dice-v2-label flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5" />
-                  {formatDateTime(t.starts_at)}
-                </span>
-                <span className="dice-v2-label flex items-center gap-1">
-                  <Users className="w-3.5 h-3.5" />
-                  {t.enrolled_count ?? t.enrolled_players?.length ?? 0}
-                </span>
-              </div>
-              <h2 className="dice-v2-display text-2xl">{t.name}</h2>
-              {t.description && (
-                <p className="text-sm line-clamp-2" style={{ color: 'var(--dice-ink-secondary)' }}>
-                  {t.description}
-                </p>
-              )}
-            </Link>
-          ))}
+function PlayersSection({ players }) {
+  if (players.length === 0) return <Empty title="No one’s in yet" message="Be the first to join." />;
+  return (
+    <div className="dv-list">
+      {players.map((player) => (
+        <div key={player.user_id} className="dv-row">
+          <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={40} />
+          <span className="dv-row-title dv-truncate">{player.display_name}</span>
         </div>
-      )}
+      ))}
     </div>
+  );
+}
+
+function VirtualSection({ auth, tournamentId }) {
+  const isPlayer = Boolean(auth.token && auth.profile);
+  const query = useDiceQuery(
+    'virtual',
+    `lb:${tournamentId}:${auth.user?.id || 'anon'}`,
+    ({ signal }) => diceV2Api.getVirtualLeaderboard(auth.token, tournamentId, { signal }),
+    { enabled: isPlayer },
+  );
+  if (!isPlayer) return <Empty title="Sign in for Virtual Dice" message="See who’s calling the matches right." />;
+  const rows = query.data || [];
+  return (
+    <QueryState query={query} errorTitle="Couldn’t load Virtual Dice" isEmpty={rows.length === 0} empty={<Empty title="No bankrolls yet" message="Players can open one once matches start." />}>
+      <div className="dv-list">
+        {rows.map((row) => (
+          <div key={row.user_id} className="dv-row">
+            <span className="dv-num dv-rank">{row.rank}</span>
+            <span className="dv-row-body dv-row-title dv-truncate">{row.display_name}</span>
+            <span className="dv-num dv-row-value">{row.balance}</span>
+          </div>
+        ))}
+      </div>
+    </QueryState>
   );
 }
 
 export function EventDetailPage({ auth }) {
   const { tournamentId } = useParams();
-  const [section, setSection] = useState('overview');
-  const [enrolling, setEnrolling] = useState(false);
-  const [actionError, setActionError] = useState('');
-
+  const [section, setSection] = useState('players');
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState(null);
   const query = useDiceQuery(
     'tournaments',
     `detail:${tournamentId}:${auth.user?.id || 'anon'}`,
     ({ signal }) => diceV2Api.getTournament(tournamentId, auth.token, { signal }),
   );
 
-  const virtualQuery = useDiceQuery(
-    'virtual',
-    `lb:${tournamentId}:${auth.user?.id || 'anon'}`,
-    ({ signal }) => diceV2Api.getVirtualLeaderboard(auth.token, tournamentId, { signal }),
-    { enabled: section === 'virtual' && Boolean(auth.token && auth.profile) },
-  );
-
-  if (query.loading && !query.data) return <LoadingSkeleton rows={4} />;
-  if (query.error && !query.data) {
+  const tournament = query.data;
+  if (!tournament) {
     return (
-      <ErrorBanner
-        title={query.error.status === 404 ? 'Tournament not found' : 'Could not load tournament'}
-        error={query.error}
-        onRetry={query.reload}
+      <QueryState
+        query={query}
+        errorTitle={query.error?.status === 404 ? 'Tournament not found' : 'Could not load tournament'}
       />
     );
   }
 
-  const tournament = query.data;
-  if (!tournament) return null;
+  const players = tournament.enrolled_players || [];
+  const matches = tournament.completed_games || [];
+  const isIn = players.some((player) => player.user_id === auth.user?.id);
 
-  const isEnrolled = Boolean(
-    auth.user?.id && (tournament.enrolled_players || []).some((p) => p.user_id === auth.user.id),
-  );
-
-  const toggleEnroll = async () => {
-    if (!auth.token || enrolling) return;
-    setEnrolling(true);
-    setActionError('');
+  const toggleJoin = async () => {
+    setSaving(true);
+    setActionError(null);
     try {
-      if (isEnrolled) {
-        await diceV2Api.unenrollFromTournament(auth.token, tournament.id, auth.user.id);
-      } else {
-        await diceV2Api.enrollInTournament(auth.token, tournament.id);
-      }
-      query.reload();
-    } catch (err) {
-      setActionError(err.message || 'Could not update enrollment.');
+      if (isIn) await diceV2Api.unenrollFromTournament(auth.token, tournament.id, auth.user.id);
+      else await diceV2Api.enrollInTournament(auth.token, tournament.id);
+    } catch (failure) {
+      setActionError(failure);
     } finally {
-      setEnrolling(false);
+      setSaving(false);
     }
   };
 
   return (
-    <div className="space-y-4">
-      <div className="dice-v2-card p-4 space-y-3">
-        <span className="dice-v2-label">{formatDateTime(tournament.starts_at)}</span>
-        <h1 className="dice-v2-display text-3xl">{tournament.name}</h1>
-        {tournament.description && (
-          <p className="text-sm" style={{ color: 'var(--dice-ink-secondary)' }}>
-            {tournament.description}
-          </p>
-        )}
-
+    <div className="dv-stack-md">
+      <section>
+        <h2 className="dv-title" style={{ whiteSpace: 'normal', fontSize: 28 }}>{tournament.name}</h2>
+        <p className="dv-note">{dayLabel(tournament.starts_at)}</p>
+        {tournament.description && <p style={{ marginTop: 12 }}>{tournament.description}</p>}
         {auth.token && (
-          <div className="flex items-center gap-2 pt-1">
-            <button
-              type="button"
-              disabled={enrolling}
-              onClick={toggleEnroll}
-              className={`dice-v2-btn ${isEnrolled ? 'dice-v2-btn-secondary' : 'dice-v2-btn-primary'}`}
-            >
-              {enrolling ? 'Updating…' : isEnrolled ? 'Leave tournament' : 'Join tournament'}
-            </button>
-          </div>
+          <button type="button" className={`dv-btn dv-btn-block ${isIn ? '' : 'dv-btn-primary dv-btn-lg'}`} style={{ marginTop: 20 }} disabled={saving} onClick={toggleJoin}>
+            {isIn ? 'Leave tournament' : 'Join tournament'}
+          </button>
         )}
-        {actionError && <ErrorBanner error={actionError} />}
-      </div>
-
+      </section>
+      <ErrorBanner error={actionError} title={isIn ? 'Couldn’t leave' : 'Couldn’t join'} />
       <SegmentedControl
         ariaLabel="Tournament sections"
         value={section}
         onChange={setSection}
         options={[
-          { value: 'overview', label: `Players (${tournament.enrolled_players?.length || 0})` },
-          { value: 'games', label: `Matches (${tournament.completed_games?.length || 0})` },
+          { value: 'players', label: `Players ${players.length}` },
+          { value: 'matches', label: `Matches ${matches.length}` },
           { value: 'virtual', label: 'Virtual Dice' },
         ]}
       />
-
-      {section === 'overview' && (
-        <div className="dice-v2-card divide-y" style={{ borderColor: 'var(--dice-border)' }}>
-          {(tournament.enrolled_players || []).length === 0 ? (
-            <p className="p-4 text-sm text-center" style={{ color: 'var(--dice-ink-secondary)' }}>
-              No players enrolled yet.
-            </p>
-          ) : (
-            (tournament.enrolled_players || []).map((p) => (
-              <div key={p.user_id} className="flex items-center gap-3 px-4 py-3">
-                <PlayerAvatar name={p.display_name} url={p.avatar_url} size={32} />
-                <span className="text-sm font-semibold">{p.display_name}</span>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {section === 'games' && (
-        <div className="space-y-2.5">
-          {(tournament.completed_games || []).length === 0 ? (
-            <EmptyCard title="No completed matches" message="Tournament matches will appear here." />
-          ) : (
-            (tournament.completed_games || []).map((game) => {
-              const t1 = (game.players || []).filter((p) => p.team === 1).map((p) => p.display_name).join(' & ');
-              const t2 = (game.players || []).filter((p) => p.team === 2).map((p) => p.display_name).join(' & ');
-              return (
-                <Link key={game.id} to={`/dice/game/${game.id}`} className="dice-v2-card p-3.5 block">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-                    <p className="text-sm font-semibold truncate">{t1}</p>
-                    <p className="dice-v2-display text-2xl dice-v2-mono">{game.team1_score}–{game.team2_score}</p>
-                    <p className="text-sm font-semibold text-right truncate">{t2}</p>
-                  </div>
-                </Link>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {section === 'virtual' && (
-        <div className="space-y-3">
-          {!auth.token ? (
-            <EmptyCard
-              title="Sign in for Virtual Dice"
-              message="View the virtual bankroll leaderboard and pregame picks."
-            />
-          ) : (
-            <>
-              {virtualQuery.error && <ErrorBanner error={virtualQuery.error} onRetry={virtualQuery.reload} />}
-              {virtualQuery.loading && !virtualQuery.data ? (
-                <LoadingSkeleton rows={3} />
-              ) : (virtualQuery.data || []).length === 0 ? (
-                <EmptyCard
-                  title="No virtual bankrolls yet"
-                  message="Enrolled players can open a virtual bankroll once tournament matches start."
-                />
-              ) : (
-                <div className="dice-v2-card divide-y" style={{ borderColor: 'var(--dice-border)' }}>
-                  {(virtualQuery.data || []).map((row) => (
-                    <div key={row.user_id} className="flex items-center justify-between gap-3 px-4 py-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="dice-v2-mono text-xs font-bold w-6" style={{ color: 'var(--dice-ink-muted)' }}>
-                          #{row.rank}
-                        </span>
-                        <span className="text-sm font-semibold truncate">{row.display_name}</span>
-                      </div>
-                      <span className="dice-v2-mono text-sm font-bold flex items-center gap-1">
-                        <Coins className="w-3.5 h-3.5" style={{ color: 'var(--dice-gold)' }} />
-                        {row.balance}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
+      {section === 'players' && <PlayersSection players={players} />}
+      {section === 'matches' && (matches.length
+        ? <MatchList games={matches} />
+        : <Empty title="No results yet" message="Finished tournament matches show up here." />)}
+      {section === 'virtual' && <VirtualSection auth={auth} tournamentId={tournamentId} />}
     </div>
   );
 }

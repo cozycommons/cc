@@ -1,22 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Camera, MessageSquare, Send, Trash2, X } from 'lucide-react';
+import { Camera, Trash2, X } from 'lucide-react';
 import { useSupabase } from '../../../contexts/SupabaseContext';
 import {
   COMMENT_IMAGE_MAX_EDGE,
   COMMENT_THUMB_MAX_EDGE,
   compactImageVariants,
-  imageVariantUrl,
   uniqueImageFolder,
 } from '../../imageUpload.js';
 import { diceV2Api, useDiceQuery } from '../client.js';
-import PhotoStrip, { PhotoLightbox } from '../components/PhotoStrip.jsx';
-import {
-  ConfirmDialog,
-  ErrorBanner,
-  LoadingSkeleton,
-  PlayerAvatar,
-} from '../components/Primitives.jsx';
+import { FinalBoard } from '../components/Board.jsx';
+import PhotoStrip from '../components/PhotoStrip.jsx';
+import { ConfirmDialog, ErrorBanner, PlayerAvatar, QueryState } from '../components/Primitives.jsx';
+import { dayLabel, newRequestKey } from '../format.js';
 
 const COMMENT_IMAGE_BUCKET = 'dice-comment-photos';
 
@@ -34,7 +30,6 @@ export default function GameDetailPage({ auth }) {
   const [imagePreview, setImagePreview] = useState(null);
   const [posting, setPosting] = useState(false);
   const [commentError, setCommentError] = useState('');
-  const [lightboxIndex, setLightboxIndex] = useState(null);
 
   useEffect(() => () => {
     if (imagePreview) URL.revokeObjectURL(imagePreview);
@@ -52,22 +47,11 @@ export default function GameDetailPage({ auth }) {
     ({ signal }) => diceV2Api.getComments(gameId, auth.token, { signal }),
   );
 
-  if (gameQuery.loading && !gameQuery.data) return <LoadingSkeleton rows={3} />;
-  if (gameQuery.error && !gameQuery.data) {
-    return (
-      <ErrorBanner
-        title={gameQuery.error.status === 404 ? 'Match not found' : 'Could not load match'}
-        error={gameQuery.error}
-        onRetry={gameQuery.reload}
-      />
-    );
+  const game = gameQuery.data;
+  if (!game) {
+    return <QueryState query={gameQuery} errorTitle={gameQuery.error?.status === 404 ? 'Match not found' : 'Couldn’t load this match'} />;
   }
 
-  const game = gameQuery.data;
-  if (!game) return null;
-
-  const team1 = (game.players || []).filter((p) => p.team === 1);
-  const team2 = (game.players || []).filter((p) => p.team === 2);
   const canEdit = Boolean(
     auth.user && (auth.isAdmin || game.created_by === auth.user.id),
   );
@@ -93,10 +77,7 @@ export default function GameDetailPage({ auth }) {
     setDeleting(true);
     setDeleteError('');
     try {
-      const idempotencyKey = typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `del-${Date.now()}`;
-      await diceV2Api.deleteGame(auth.token, game.id, idempotencyKey);
+      await diceV2Api.deleteGame(auth.token, game.id, newRequestKey());
       navigate('/dice', { replace: true });
     } catch (err) {
       setDeleteError(err.message || 'Could not delete match.');
@@ -166,207 +147,79 @@ export default function GameDetailPage({ auth }) {
   };
 
   return (
-    <div className="space-y-4">
-      <section className="dice-v2-card p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="dice-v2-label">{game.ranked ? 'Ranked Match' : 'Unranked Match'}</span>
-          {game.source_live_match_id && (
-            <Link
-              to={`/dice/live/${game.source_live_match_id}`}
-              className="text-xs font-semibold underline"
-              style={{ color: 'var(--dice-sky)' }}
-            >
-              Open referee log
-            </Link>
+    <div className="dv-stack">
+      <div className="dv-stack-sm">
+        <div className="dv-section-head">
+          <p className="dv-note">{dayLabel(game.played_at || game.created_at)}, {game.ranked ? 'ranked' : 'unranked'}</p>
+          {game.source_live_match_id && <Link to={`/dice/live/${game.source_live_match_id}`} className="dv-link">See every throw</Link>}
+        </div>
+        <FinalBoard game={game} />
+      </div>
+
+      <section className="dv-section" aria-label="Photos and comments">
+        <div className="dv-stack-md">
+          {matchPhotos.length > 0 && <PhotoStrip photos={matchPhotos} layout="grid" />}
+
+          {auth.token && (
+            <form className="dv-stack-sm" onSubmit={handlePostComment}>
+              <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label="Choose a photo" onChange={handleImagePick} />
+              {imagePreview ? (
+                <div className="dv-photo" style={{ cursor: 'default' }}>
+                  <img src={imagePreview} alt="Your selected photo" style={{ maxHeight: 320 }} />
+                  <button type="button" aria-label="Remove selected photo" className="dv-icon-btn dv-photo-clear" onClick={clearImage}><X size={22} /></button>
+                </div>
+              ) : (
+                <button type="button" className="dv-btn dv-btn-lg dv-btn-block" onClick={() => fileInputRef.current?.click()}>
+                  <Camera size={22} />
+                  Add a photo
+                </button>
+              )}
+              <div className="flex gap-2">
+                <input type="text" className="dv-input" aria-label="Comment" placeholder={imagePreview ? 'Add a caption' : 'Say something'} value={commentBody} onChange={(event) => setCommentBody(event.target.value)} />
+                {(commentBody.trim() || imageFile) && (
+                  <button type="submit" disabled={posting} className="dv-btn dv-btn-primary" style={{ flex: 'none' }}>{posting ? 'Posting…' : 'Post'}</button>
+                )}
+              </div>
+            </form>
           )}
-        </div>
+          <ErrorBanner error={commentsQuery.error} title="Couldn’t load comments" onRetry={commentsQuery.reload} />
+          <ErrorBanner error={commentError} title="Couldn’t update comments" />
 
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
-          <div className="space-y-2">
-            {team1.map((p) => (
-              <div key={p.user_id} className="flex items-center gap-2 min-w-0">
-                <PlayerAvatar name={p.display_name} url={p.avatar_url} size={32} />
-                <span className="text-sm font-semibold truncate">{p.display_name}</span>
-              </div>
-            ))}
-          </div>
-          <p className="dice-v2-display text-5xl dice-v2-mono px-2">
-            {game.team1_score}–{game.team2_score}
-          </p>
-          <div className="space-y-2">
-            {team2.map((p) => (
-              <div key={p.user_id} className="flex items-center justify-end gap-2 min-w-0">
-                <span className="text-sm font-semibold truncate text-right">{p.display_name}</span>
-                <PlayerAvatar name={p.display_name} url={p.avatar_url} size={32} />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {deleteError && <ErrorBanner error={deleteError} title="Delete failed" />}
-
-        {canEdit && (
-          <div className="flex items-center justify-end gap-2 pt-2" style={{ borderTop: '1px solid var(--dice-border)' }}>
-            {!game.source_live_match_id && (
-              <Link to={`/dice/game/${game.id}/edit`} className="dice-v2-btn dice-v2-btn-secondary">
-                Edit
-              </Link>
-            )}
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="dice-v2-btn dice-v2-btn-ghost"
-              style={{ color: 'var(--dice-danger)' }}
-            >
-              <Trash2 className="w-4 h-4" />
-              Delete
-            </button>
-          </div>
-        )}
-      </section>
-
-      {/* Match Photos Grid */}
-      {matchPhotos.length > 0 && (
-        <section className="dice-v2-card p-4 space-y-3">
-          <h2 className="dice-v2-label flex items-center gap-1.5">
-            <Camera className="w-3.5 h-3.5" style={{ color: 'var(--dice-clay)' }} />
-            Match Photos ({matchPhotos.length})
-          </h2>
-          <PhotoStrip photos={matchPhotos} layout="grid" />
-        </section>
-      )}
-
-      {/* Comments & Photo Upload */}
-      <section className="dice-v2-card p-4 space-y-3">
-        <h2 className="dice-v2-label flex items-center gap-1.5">
-          <MessageSquare className="w-3.5 h-3.5" />
-          Comments & Photos ({comments.length})
-        </h2>
-
-        {comments.length === 0 ? (
-          <p className="text-sm py-2" style={{ color: 'var(--dice-ink-secondary)' }}>
-            Add a match photo or note below.
-          </p>
-        ) : (
-          <div className="divide-y" style={{ borderColor: 'var(--dice-border)' }}>
-            {comments.map((c) => {
-              const photoIdx = c.image_url ? matchPhotos.findIndex((p) => p.id === c.id) : -1;
-              const canDeleteComment = Boolean(
-                auth.user && (auth.isAdmin || c.user_id === auth.user.id),
-              );
-              return (
-                <div key={c.id} className="py-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <PlayerAvatar name={c.author_name || 'Player'} url={c.author_avatar_url} size={24} />
-                      <p className="text-xs font-bold truncate">{c.author_name || 'Player'}</p>
-                    </div>
-                    {canDeleteComment && (
-                      <button
-                        type="button"
-                        aria-label="Delete comment"
-                        onClick={() => handleDeleteComment(c.id)}
-                        className="text-xs font-medium px-2 py-1 rounded-lg"
-                        style={{ color: 'var(--dice-ink-muted)' }}
-                      >
-                        Delete
-                      </button>
-                    )}
+          {comments.length > 0 && (
+            <ul className="dv-list">
+              {comments.map((comment) => (
+                <li key={comment.id} className="dv-row dv-comment">
+                  <PlayerAvatar id={comment.user_id} name={comment.author_name} url={comment.author_avatar_url} size={36} />
+                  <div className="dv-row-body">
+                    <p className="dv-row-title">{comment.author_name || 'Player'}</p>
+                    <p style={{ overflowWrap: 'anywhere' }}>{comment.body || (comment.image_url ? 'Added a photo' : '')}</p>
                   </div>
-                  {c.body && <p className="text-sm">{c.body}</p>}
-                  {c.image_url && (
-                    <button
-                      type="button"
-                      onClick={() => setLightboxIndex(photoIdx >= 0 ? photoIdx : 0)}
-                      className="block rounded-xl overflow-hidden"
-                      style={{ border: '1px solid var(--dice-border)' }}
-                    >
-                      <img
-                        src={imageVariantUrl(c.image_url, 'thumb')}
-                        alt={c.body || 'Comment photo'}
-                        loading="lazy"
-                        className="max-h-56 w-auto object-cover"
-                      />
+                  {auth.user && (auth.isAdmin || comment.user_id === auth.user.id) && (
+                    <button type="button" aria-label={`Delete comment by ${comment.author_name || 'Player'}`} className="dv-icon-btn dv-icon-btn-end" style={{ color: 'var(--ink-3)' }} onClick={() => handleDeleteComment(comment.id)}>
+                      <Trash2 size={18} />
                     </button>
                   )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {auth.token && (
-          <form className="space-y-2.5 pt-2" onSubmit={handlePostComment}>
-            {imagePreview && (
-              <div className="relative inline-block">
-                <img
-                  src={imagePreview}
-                  alt="Selected photo preview"
-                  className="h-24 w-24 object-cover rounded-xl"
-                  style={{ border: '1px solid var(--dice-border)' }}
-                />
-                <button
-                  type="button"
-                  aria-label="Remove selected photo"
-                  onClick={clearImage}
-                  className="absolute -top-2 -right-2 rounded-full inline-flex items-center justify-center"
-                  style={{ width: 28, height: 28, background: 'var(--dice-surface-strong)', color: '#fff' }}
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            <div className="flex gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="hidden"
-                onChange={handleImagePick}
-              />
-              <button
-                type="button"
-                aria-label="Attach photo"
-                onClick={() => fileInputRef.current?.click()}
-                className="dice-v2-btn dice-v2-btn-secondary shrink-0"
-                style={{ width: 44, padding: 0 }}
-              >
-                <Camera className="w-5 h-5" />
-              </button>
-              <input
-                type="text"
-                className="dice-v2-input flex-1"
-                placeholder="Add a comment or photo…"
-                value={commentBody}
-                onChange={(e) => setCommentBody(e.target.value)}
-              />
-              <button
-                type="submit"
-                disabled={posting || (!commentBody.trim() && !imageFile)}
-                aria-label="Send comment"
-                className="dice-v2-btn dice-v2-btn-primary shrink-0"
-                style={{ width: 44, padding: 0 }}
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </div>
-          </form>
-        )}
-        {commentError && <ErrorBanner error={commentError} />}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </section>
 
-      <PhotoLightbox
-        photos={matchPhotos}
-        index={lightboxIndex}
-        onChangeIndex={setLightboxIndex}
-        onClose={() => setLightboxIndex(null)}
-      />
+      {canEdit && (
+        <div className="dv-stack-sm">
+          <ErrorBanner error={deleteError} title="Couldn’t delete the match" />
+          <div className="dv-list">
+            {!game.source_live_match_id && <Link to={`/dice/game/${game.id}/edit`} className="dv-row dv-row-title">Edit match</Link>}
+            <button type="button" className="dv-row dv-row-title dv-btn-danger" onClick={() => setConfirmDelete(true)}>Delete match</button>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={confirmDelete}
-        title="Delete match?"
-        message="This removes the match and recalculates affected Elo ratings."
+        title="Delete this match?"
+        message="Everyone’s Elo is recalculated as if it never happened. This can’t be undone."
         confirmLabel="Delete match"
         destructive
         busy={deleting}

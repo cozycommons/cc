@@ -1,130 +1,77 @@
 import React from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Calendar, Play, Trophy, User } from 'lucide-react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft, CalendarDays, Dices, Trophy, UserRound } from 'lucide-react';
 
-const NAV_TABS = [
-  { id: 'play', label: 'Play', to: '/dice', icon: Play },
-  { id: 'ranks', label: 'Ranks', to: '/dice/ranks', icon: Trophy },
-  { id: 'events', label: 'Events', to: '/dice/tournaments', icon: Calendar },
-  { id: 'you', label: 'You', to: '/dice/you', icon: User },
+const TABS = [
+  { id: 'play', label: 'Play', to: '/dice', icon: Dices, roots: ['/dice', '/dice/live', '/dice/history'] },
+  { id: 'ranks', label: 'Rankings', to: '/dice/ranks', icon: Trophy, roots: ['/dice/ranks', '/dice/stats', '/dice/leaderboard', '/dice/elo-explained'] },
+  { id: 'events', label: 'Events', to: '/dice/tournaments', icon: CalendarDays, roots: ['/dice/tournament', '/dice/tournaments'] },
+  { id: 'you', label: 'You', to: '/dice/you', icon: UserRound, roots: ['/dice/you', '/dice/settings'] },
 ];
 
-const ROOT_PATHS = new Set(['/dice', '/dice/', '/dice/ranks', '/dice/tournaments', '/dice/you']);
+const isUnder = (pathname, root) => pathname === root || pathname.startsWith(`${root}/`);
 
-function activeTabFor(pathname) {
-  if (pathname.startsWith('/dice/ranks') || pathname.startsWith('/dice/stats') || pathname.startsWith('/dice/leaderboard')) {
-    return 'ranks';
-  }
-  if (pathname.startsWith('/dice/tournament')) {
-    return 'events';
-  }
-  if (pathname.startsWith('/dice/you') || pathname.startsWith('/dice/settings') || pathname.startsWith('/dice/profile')) {
-    return 'you';
-  }
-  return 'play';
+function pageFor(pathname) {
+  const path = pathname.replace(/\/$/, '');
+  const tab = [...TABS].reverse().find(({ roots }) => roots.some((root) => isUnder(path, root))) || TABS[0];
+  if (path === '/dice/log') return { tab, title: 'Log a result' };
+  if (/^\/dice\/game\/[^/]+\/edit$/.test(path)) return { tab, title: 'Edit match' };
+  if (isUnder(path, '/dice/game')) return { tab, title: 'Match' };
+  if (isUnder(path, '/dice/tournament')) return { tab, title: 'Tournament' };
+  if (isUnder(path, '/dice/profile')) return { tab: TABS[1], title: 'Player' };
+  return { tab, title: tab.id === 'play' ? null : tab.label, isRoot: true };
 }
 
-export default function DiceV2Shell({ auth, onSwitchClassic, children }) {
+function DiceMark() {
+  return (
+    <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+      <rect x="1" y="1" width="22" height="22" rx="6" fill="var(--ink)" />
+      {[[7, 7], [17, 7], [12, 12], [7, 17], [17, 17]].map(([cx, cy]) => (
+        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2.1" fill={cx === 12 ? 'var(--pip)' : 'var(--roof)'} />
+      ))}
+    </svg>
+  );
+}
+
+export default function DiceV2Shell({ auth }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const activeTab = activeTabFor(pathname);
-  const isRootTab = ROOT_PATHS.has(pathname);
-  const isSandbox = import.meta.env.VITE_DICE_LOCAL_HARNESS === 'true';
-
-  const handleBack = () => {
-    if (window.history.length > 1) {
-      navigate(-1);
-    } else {
-      navigate('/dice');
-    }
-  };
+  const { tab: activeTab, title, isRoot } = pageFor(pathname);
+  const goBack = () => (window.history.length > 1 ? navigate(-1) : navigate('/dice'));
 
   return (
-    <div className="dice-v2">
-      <header className="dice-v2-topbar">
-        <div
-          className="mx-auto flex items-center justify-between gap-2 px-4"
-          style={{ maxWidth: 560, height: 56 }}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {!isRootTab && (
-              <button
-                type="button"
-                aria-label="Go back"
-                className="dice-v2-btn dice-v2-btn-ghost -ml-2"
-                style={{ width: 44, padding: 0 }}
-                onClick={handleBack}
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-            )}
-            <Link to="/dice" className="flex items-center gap-2 min-w-0">
-              <span aria-hidden="true" className="text-xl leading-none">🎲</span>
-              <span className="dice-v2-display text-2xl tracking-tight">Dice</span>
-            </Link>
-            {isSandbox && (
-              <span
-                className="dice-v2-label px-2 py-0.5 rounded-full shrink-0"
-                style={{ background: 'var(--dice-gold-soft)', color: '#7D5810' }}
-              >
-                Sandbox
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onSwitchClassic}
-              className="dice-v2-btn dice-v2-btn-secondary"
-              style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
-              title="Switch back to Classic Dice UI"
-            >
-              Classic UI
+    <>
+      <header className="dv-header">
+        <div className="dv-header-inner">
+          {!isRoot && (
+            <button type="button" aria-label="Go back" className="dv-icon-btn dv-icon-btn-start" onClick={goBack}>
+              <ArrowLeft size={24} />
             </button>
-            {!auth.loading && !auth.user && (
-              <button
-                type="button"
-                onClick={() => auth.signIn()}
-                className="dice-v2-btn dice-v2-btn-primary"
-                style={{ minHeight: 36, padding: '0 12px', fontSize: 13 }}
-              >
-                Sign in
-              </button>
-            )}
-          </div>
+          )}
+          <h1 className="dv-title dv-header-text">
+            {title || <span className="dv-title-mark"><DiceMark />Dice</span>}
+          </h1>
+          {!auth.loading && !auth.user && (
+            <button type="button" className="dv-btn dv-btn-primary dv-btn-sm" onClick={() => auth.signIn()}>Sign in</button>
+          )}
         </div>
       </header>
 
-      <main className="dice-v2-main">{children}</main>
+      <main className="dv-main"><Outlet /></main>
 
-      <nav className="dice-v2-bottom-nav" aria-label="Dice navigation">
-        <div
-          className="mx-auto grid grid-cols-4 px-2"
-          style={{ maxWidth: 560, height: 62 }}
-        >
-          {NAV_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
+      <nav className="dv-nav" aria-label="Dice navigation">
+        <div className="dv-nav-inner">
+          {TABS.map(({ id, label, to, icon: Icon }) => {
+            const active = activeTab.id === id;
             return (
-              <Link
-                key={tab.id}
-                to={tab.to}
-                aria-current={active ? 'page' : undefined}
-                className="flex flex-col items-center justify-center gap-1 rounded-xl transition-colors"
-                style={{
-                  color: active ? 'var(--dice-clay)' : 'var(--dice-ink-muted)',
-                  fontWeight: active ? 700 : 500,
-                  fontSize: 11,
-                }}
-              >
-                <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
-                <span>{tab.label}</span>
+              <Link key={id} to={to} className="dv-nav-link" aria-current={active ? 'page' : undefined}>
+                <Icon size={24} strokeWidth={active ? 2.4 : 1.8} />
+                {label}
               </Link>
             );
           })}
         </div>
       </nav>
-    </div>
+    </>
   );
 }

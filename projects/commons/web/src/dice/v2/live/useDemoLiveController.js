@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { describePlay } from '../format.js';
 
 const DEMO_ROSTER = {
   team_order: ['blue', 'clay'],
@@ -42,27 +43,6 @@ function emptyPlayerStats() {
     fifa_catches: 0,
     fifa_saves: 0,
   };
-}
-
-function summarizeThrow(names, { throwerId, outcome, catcherId, characteristics, fifa }) {
-  const who = (id) => names[id] || 'Player';
-  const name = who(throwerId);
-  if (outcome === 'point') return `${name} scored (+1)`;
-  if (outcome === 'sink') return `${name} sunk it (+1)`;
-  if (outcome === 'self_sink') return `${name} self-sunk (+2 opp)`;
-  if (outcome === 'miss') return `${name} missed`;
-  if (outcome === 'caught') {
-    return catcherId ? `${name} hit table · caught by ${who(catcherId)}` : `${name} hit table (dead)`;
-  }
-  if (outcome === 'invalid') {
-    return `${name} invalid (${(characteristics || []).join(' + ') || 'short'})`;
-  }
-  if (outcome === 'fifa' && fifa) {
-    if (fifa.finish === 'goal') return `FIFA goal by ${who(fifa.kicker_id)} (+1)`;
-    if (fifa.finish === 'kick_catch') return `FIFA ${who(fifa.kicker_id)} → ${who(fifa.catcher_id)} (+1)`;
-    if (fifa.finish === 'goal_saved') return `FIFA saved by ${who(fifa.saver_id)} (0)`;
-  }
-  return `${name}: ${outcome}`;
 }
 
 function projectDemoEvents(events, targetScore = 5) {
@@ -114,7 +94,6 @@ function projectDemoEvents(events, targetScore = 5) {
       if (event.outcome === 'point' || event.outcome === 'sink') {
         score = teamIdx === 0 ? [score[0] + 1, score[1]] : [score[0], score[1] + 1];
       } else if (event.outcome === 'self_sink') {
-        // Strict Dice rule: self-sink awards +2 to opposing team, blamed on thrower.
         score = oppIdx === 0 ? [score[0] + 2, score[1]] : [score[0], score[1] + 2];
       } else if (event.outcome === 'caught') {
         if (event.catcher_id && playerStats[event.catcher_id]) {
@@ -165,7 +144,6 @@ function projectDemoEvents(events, targetScore = 5) {
     status = 'awaiting_replay';
   }
 
-  // Advisory turn suggestion
   let suggestedThrowerId = DEMO_ROSTER.teams.blue[0];
   if (pendingRetoss?.thrower_id) {
     suggestedThrowerId = pendingRetoss.thrower_id;
@@ -288,10 +266,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
       ...(fifa ? { fifa } : {}),
       ...(replayOf ? { replay_of: replayOf } : {}),
     };
-    pushEvent(
-      event,
-      summarizeThrow(DEMO_ROSTER.player_names, { throwerId, outcome, catcherId, characteristics, fifa }),
-    );
+    pushEvent(event, describePlay(event, DEMO_ROSTER.player_names));
   }, [pushEvent]);
 
   const changeThrow = useCallback(async ({
@@ -302,24 +277,27 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
     characteristics = null,
     fifa = null,
   }) => {
+    const correctedThrow = {
+      kind: 'observation',
+      thrower_id: throwerId,
+      outcome,
+      ...(catcherId ? { catcher_id: catcherId } : {}),
+      ...(characteristics?.length ? { characteristics } : {}),
+      ...(fifa ? { fifa } : {}),
+    };
     setEvents((prev) => {
       const snapshot = prev;
       const updated = prev.map((ev) => (ev.id === targetEventId
         ? {
             id: ev.id,
             sequence: ev.sequence,
-            kind: 'observation',
-            thrower_id: throwerId,
-            outcome,
-            ...(catcherId ? { catcher_id: catcherId } : {}),
-            ...(characteristics?.length ? { characteristics } : {}),
-            ...(fifa ? { fifa } : {}),
+            ...correctedThrow,
             ...(ev.replay_of ? { replay_of: ev.replay_of } : {}),
           }
         : ev));
       setLastToast({
         id: `edit-${Date.now()}`,
-        summary: `Updated: ${summarizeThrow(DEMO_ROSTER.player_names, { throwerId, outcome, catcherId, characteristics, fifa })}`,
+        summary: `Changed: ${describePlay(correctedThrow, DEMO_ROSTER.player_names)}`,
         onUndo: () => {
           setEvents(snapshot);
           setLastToast(null);
@@ -334,7 +312,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
       const snapshot = prev;
       setLastToast({
         id: `rm-${Date.now()}`,
-        summary: 'Entry removed',
+        summary: 'Play removed',
         onUndo: () => {
           setEvents(snapshot);
           setLastToast(null);
@@ -353,7 +331,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
         thrower_id: throwerId,
         decision_basis: 'teams_agreed',
       },
-      `Retoss called for ${name}`,
+      `Retoss for ${name}`,
     );
   }, [pushEvent]);
 
@@ -363,15 +341,15 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
 
   const offRoof = useCallback(async (responsiblePlayerId) => {
     const name = DEMO_ROSTER.player_names[responsiblePlayerId] || 'Player';
-    pushEvent({ kind: 'off_roof', responsible_player_id: responsiblePlayerId }, `${name} off the roof (0–5)`);
+    pushEvent({ kind: 'off_roof', responsible_player_id: responsiblePlayerId }, `${name} threw it off the roof`);
   }, [pushEvent]);
 
   const finish = useCallback(async () => {
-    pushEvent({ kind: 'completion', termination_reason: 'target_reached' }, 'Demo game finished');
+    pushEvent({ kind: 'completion', termination_reason: 'target_reached' }, 'Game finished');
   }, [pushEvent]);
 
   const reopen = useCallback(async () => {
-    pushEvent({ kind: 'reopen' }, 'Demo game reopened');
+    pushEvent({ kind: 'reopen' }, 'Game reopened');
   }, [pushEvent]);
 
   const reset = useCallback(() => {
@@ -380,7 +358,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
         const snapshot = prev;
         setLastToast({
           id: `reset-${Date.now()}`,
-          summary: 'Demo game reset',
+          summary: 'Started over',
           onUndo: () => {
             setEvents(snapshot);
             setLastToast(null);
@@ -396,7 +374,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
     setRanked(next);
     setLastToast({
       id: `ranked-${Date.now()}`,
-      summary: next ? 'Switched to Ranked' : 'Switched to Unranked',
+      summary: next ? 'Now ranked' : 'Now unranked',
       onUndo: () => {
         setRanked(!next);
         setLastToast(null);
