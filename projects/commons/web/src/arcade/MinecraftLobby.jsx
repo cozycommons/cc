@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Check, Copy, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { Check, Copy, Download, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { getUrl } from '../api';
 import './minecraft-lobby.css';
@@ -47,6 +47,7 @@ export default function MinecraftLobby() {
   const [saving, setSaving] = useState(false);
   const [waking, setWaking] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedPackUrl, setCopiedPackUrl] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -190,6 +191,18 @@ export default function MinecraftLobby() {
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setNotice(`Server address: ${addr}`);
+    }
+  }
+
+  const packUrl = `${api}/arcade/minecraft/prism-pack.zip`;
+
+  async function handleCopyPackUrl() {
+    try {
+      await navigator.clipboard.writeText(packUrl);
+      setCopiedPackUrl(true);
+      setTimeout(() => setCopiedPackUrl(false), 1800);
+    } catch {
+      setNotice(`Prism import URL: ${packUrl}`);
     }
   }
 
@@ -338,21 +351,40 @@ export default function MinecraftLobby() {
         )}
 
         <section className="mc-card mc-guide" aria-labelledby="mc-guide-heading">
-          <h2 id="mc-guide-heading">How to join (Windows &amp; Apple Silicon Mac)</h2>
+          <div className="mc-guide-head">
+            <div>
+              <h2 id="mc-guide-heading">How to join (Windows &amp; Apple Silicon Mac)</h2>
+              <p className="mc-muted mc-guide-sub">
+                1-click Prism pack includes Babric b1.7.3, Apple Silicon LWJGL 2, MojangFix
+                (official capes, modern skins &amp; direct Mojang login), and our saved server.
+              </p>
+            </div>
+            <div className="mc-pack-actions">
+              <a className="mc-btn mc-btn-primary" href={packUrl} download="cozy-beta-1.7.3-prism.zip">
+                <Download size={15} /> Download Prism Pack
+              </a>
+              <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyPackUrl}>
+                {copiedPackUrl ? <><Check size={14} /> Copied URL</> : <><Copy size={14} /> Copy Import URL</>}
+              </button>
+            </div>
+          </div>
           <ol className="mc-steps">
             <li>
-              <strong>Install Prism Launcher</strong> and sign in with your own Microsoft / Minecraft account.
+              <strong>Install Prism Launcher</strong> (<a href="https://prismlauncher.org/" target="_blank" rel="noreferrer">prismlauncher.org</a>)
+              and sign in with your Microsoft / Minecraft account.
             </li>
             <li>
-              <strong>Create a Beta 1.7.3 instance</strong> using <strong>Ornithe</strong> or <strong>Babric</strong>,
-              then add <strong>RetroAuth</strong> from Modrinth so Beta 1.7.3 authenticates directly with Mojang
-              (restores real skins and online-mode login without any third-party proxy).
+              <strong>Import the Cozy Pack:</strong> Click <strong>Download Prism Pack</strong> above and drag the{' '}
+              <code>.zip</code> onto Prism — or click <strong>Add Instance → Import</strong> and paste the import URL.
+              Prism downloads Beta 1.7.3 directly from Mojang and <strong>MojangFix</strong> directly from Modrinth.
             </li>
             <li>
-              <strong>Wake &amp; Connect:</strong> Make sure your username is allowlisted above, click{' '}
-              <strong>Wake Server</strong>, and connect in Multiplayer to <code>{address}</code>.
+              <strong>Wake &amp; Play:</strong> Link your Minecraft Java username above, click{' '}
+              <strong>Wake Server</strong>, then launch and open <strong>Multiplayer</strong> —{' '}
+              <code>{address}</code> is already saved!
               <span className="mc-mac-note">
-                Apple Silicon Macs: use an ARM64 Java 8 runtime (e.g. Azul Zulu 8) in Prism instance settings.
+                Works on Windows and Apple Silicon Macs (Java 17/21 supported automatically by Babric).
+                Zero copyrighted game files are hosted by Cozy Commons.
               </span>
             </li>
           </ol>
