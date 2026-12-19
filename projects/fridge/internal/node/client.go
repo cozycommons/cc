@@ -269,8 +269,9 @@ func (c *Client) Complete(ctx context.Context, id string, result any) error {
 	return err
 }
 
-func (c *Client) TaskHeartbeat(ctx context.Context, id string) error {
-	_, err := c.call(ctx, http.MethodPost, "/fridge/node/tasks/"+url.PathEscape(id)+"/heartbeat", map[string]string{}, nil)
+func (c *Client) TaskHeartbeat(ctx context.Context, id string, lease time.Duration) error {
+	body := map[string]int{"lease_seconds": int(lease / time.Second)}
+	_, err := c.call(ctx, http.MethodPost, "/fridge/node/tasks/"+url.PathEscape(id)+"/heartbeat", body, nil)
 	return err
 }
 

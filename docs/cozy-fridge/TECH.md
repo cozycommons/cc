@@ -257,7 +257,10 @@ enforce:
   distinct Drive accounts, the other classes 1. `durable` turns true once.
 - The catalog mirror answers `objects` and `next` (a revision number to pass as
   `since`), 200 objects a page.
-- A claim leases a task for 300 seconds and a heartbeat extends it. `fail`
+- A claim leases a task for 300 seconds. A heartbeat resets the lease to its
+  optional `lease_seconds` (15 to 300, default 300). `fridge serve` beats a
+  thaw on claim and every 5 seconds with 30, so a thaw whose machine stops is
+  claimable by another within about 30 seconds. `fail`
   requeues it until its fifth attempt, then marks it failed; an expired lease
   counts as an attempt. `complete` takes `result`, an object of at most 16
   integer fields. Answers are `state` and `lease_until`.
