@@ -132,6 +132,28 @@ function HaloRing() {
   </>;
 }
 
+function TimePortal() {
+  return <>
+    {/* Deep indigo time-rift sky & stars */}
+    <path fill="#14102b" d="M0 0h64v40H0z"/>
+    <path fill="#1e1842" d="M0 24h64v16H0z"/>
+    <path fill="#9cf3ff" d="M7 6h1v1H7zm48 5h1v1h-1zm9-3h1v1h-1zM13 18h1v1h-1zm41 11h1v1h-1z"/>
+    <path fill="#ff8ad4" d="M19 9h1v1h-1zm37 16h1v1h-1z"/>
+    {/* Retro neon horizon grid */}
+    <path fill="#0b081a" d="M0 31h64v9H0z"/>
+    <path fill="#ff5ca8" d="M0 31h64v1H0z"/>
+    <path fill="#382563" d="M0 34h64v1H0zm0 3h64v1H0zM16 32h1v8h-1zm16 0h1v8h-1zm16 0h1v8h-1z"/>
+    {/* Outer glowing chrono-portal ring */}
+    <path fill="#3d1e6d" d="M23 5h18v2h5v3h3v5h2v10h-2v5h-3v2H18v-2h-3v-5h-2V15h2v-5h3V7h5z"/>
+    <path fill="#00d4ff" d="M25 7h14v2h4v3h3v4h1v8h-1v4h-3v2h-4v1H25v-1h-4v-2h-3v-4h-1v-8h1v-4h3V9h4z"/>
+    <path fill="#ff66c4" d="M27 9h10v2h4v3h2v8h-2v3h-4v2H27v-2h-4v-3h-2v-8h2v-3h4z"/>
+    {/* Inner split-time core */}
+    <path fill="#120c29" d="M28 11h8v2h3v3h1v4h-1v3h-3v2h-8v-2h-3v-3h-1v-4h1v-3h3z"/>
+    <path fill="#fff3a5" d="M31 13h2v10h-2zM27 17h10v2H27z"/>
+    <path fill="#8ff4ff" d="M30 16h4v4h-4z"/>
+  </>;
+}
+
 function StormtrooperFront() {
   return <>
     {/* Calm space sky & desert horizon */}
@@ -221,6 +243,7 @@ const SCENES = {
   wasm: {Scene: WasmCore, background: '#273654'},
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
   openbf: {Scene: StormtrooperFront, background: '#0b162a'},
+  timesplitters2: {Scene: TimePortal, background: '#14102b'},
   web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
 };
