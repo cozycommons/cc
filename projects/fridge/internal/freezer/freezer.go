@@ -941,7 +941,7 @@ func (f *Freezer) streamFrom(ctx context.Context, oa *openedArchive, o *catalog.
 		}
 		m = *found
 	}
-	layouts, err := f.Catalog.Layouts(o.ID)
+	layout, hasLayout, err := f.Catalog.Layout(o.ID, member)
 	if err != nil {
 		return oa.counted.n, err
 	}
@@ -952,18 +952,16 @@ func (f *Freezer) streamFrom(ctx context.Context, oa *openedArchive, o *catalog.
 	if err := oa.archive.DecodeFrom(src, m, w, dict); err != nil {
 		return oa.counted.n, objectErr(o, err)
 	}
-	if l, ok := layouts[member]; ok && hex.EncodeToString(sealedHash.Sum(nil)) != l.SealedSHA256 {
+	if hasLayout && hex.EncodeToString(sealedHash.Sum(nil)) != layout.SealedSHA256 {
 		return oa.counted.n, objectErr(o, fmt.Errorf("%w: sealed bytes of %s differ from the catalog's sealed sha256", ErrMismatch, member))
 	}
 	return oa.counted.n, nil
 }
 
 func (f *Freezer) MemberLayout(ctx context.Context, o *catalog.Object, member string) (archive.Layout, error) {
-	layouts, err := f.Catalog.Layouts(o.ID)
-	if err != nil {
+	if l, ok, err := f.Catalog.Layout(o.ID, member); err != nil {
 		return archive.Layout{}, err
-	}
-	if l, ok := layouts[member]; ok {
+	} else if ok {
 		return l, nil
 	}
 	want, err := f.catalogMember(o, member)
