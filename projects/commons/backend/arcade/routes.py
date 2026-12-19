@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
 from commons_roles import user_role
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, Store
@@ -697,7 +697,7 @@ def frame_script(request: Request):
 def frame_style():
     return FileResponse(Path(__file__).with_name("frame.css"), media_type="text/css")
 
-def require_package_admin(request: Request, user=Depends(current_user)):
+def require_package_admin(request: Request, user=Depends(current_user_live)):
     if not getattr(user, "email_confirmed_at", None) or user_role(request.app.state.mcp_supabase, user.id) != "admin":
         raise HTTPException(403, "Only a Commons admin can install game packages")
     return user
@@ -1015,7 +1015,7 @@ async def put_web_profile(
 @router.post("/web-profiles/{game_id}/token")
 def create_web_profile_token(
     game_id: str,
-    user=Depends(current_user),
+    user=Depends(current_user_live),
     state: Store = Depends(store),
 ):
     if not controls.GAME_ID.match(game_id):

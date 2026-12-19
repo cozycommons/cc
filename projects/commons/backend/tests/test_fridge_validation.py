@@ -296,6 +296,7 @@ def make_client(fake_store, settings: CacheConfig, *, user_id: str | None = None
     application.dependency_overrides[routes.store] = lambda: fake_store
     if user_id is not None:
         application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
+        application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=user_id)
     if node is not None:
         application.dependency_overrides[routes.current_node] = lambda: node
     if guarded:

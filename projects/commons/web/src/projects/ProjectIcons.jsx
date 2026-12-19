@@ -27,7 +27,7 @@ export function DiceIcon() {
   return (
     <ProjectIcon>
       <rect x="5" y="28" width="31" height="31" rx="6" fill="#d68b61" />
-      <path d="M13 36h.1M28 36h.1M20.500 43.500h.1M13 51h.1M28 51h.1" stroke="#faf6ee" strokeWidth="5.500" />
+      <path d="M13 36h.1M28 36h.1M20.5 43.5h.1M13 51h.1M28 51h.1" stroke="#faf6ee" strokeWidth="5.5" />
       <rect x="31" y="9" width="26" height="26" rx="5" fill="#faf6ee" transform="rotate(14 44 22)" />
       <path d="M39 15l10 14" strokeWidth="5" strokeDasharray=".1 17" />
     </ProjectIcon>
@@ -49,7 +49,7 @@ export function BikesIcon() {
       <circle cx="15" cy="46" r="12" fill="#faf6ee" />
       <circle cx="49" cy="46" r="12" fill="#faf6ee" />
       <path d="M15 46l9-22h18l7 22M24 24l9 22h-18M33 46l10-18M20 22h9M42 24l-2-8h8" stroke="#302434" strokeWidth="6" />
-      <path d="M15 46l9-22h18l7 22M24 24l9 22h-18M33 46l10-18" stroke="#4d8fc4" strokeWidth="2.500" />
+      <path d="M15 46l9-22h18l7 22M24 24l9 22h-18M33 46l10-18" stroke="#4d8fc4" strokeWidth="2.5" />
     </ProjectIcon>
   );
 }
@@ -83,7 +83,7 @@ export function CrowdsetIcon() {
     <ProjectIcon>
       <path fill="#6e5a8c" d="M24 34h16l-4 26h-8z" />
       <circle cx="32" cy="20" r="15" fill="#d6c5a7" />
-      <path d="M18 24h28M22 12l20 14M42 12L22 26M32 5v29"  strokeWidth="1.800" />
+      <path d="M18 24h28M22 12l20 14M42 12L22 26M32 5v29" strokeWidth="1.8" />
       <path d="M32 42v4" stroke="#f0c477" />
     </ProjectIcon>
   );

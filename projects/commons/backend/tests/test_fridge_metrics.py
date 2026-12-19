@@ -229,6 +229,7 @@ def test_warm_upload_and_content_routes_record_endpoint_metrics(tmp_path):
     application.include_router(routes.router, prefix='/fridge')
     application.dependency_overrides[routes.store] = lambda: fake_store
     application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=alice)
+    application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=alice)
     application.dependency_overrides[routes.current_node] = lambda: {'id': node_id, 'owner_user_id': alice}
 
     client = TestClient(application)
@@ -290,6 +291,7 @@ def metrics_client(fake_store, owner):
     application.include_router(routes.router, prefix='/fridge')
     application.dependency_overrides[routes.store] = lambda: fake_store
     application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=owner)
+    application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=owner)
     application.dependency_overrides[routes.current_node] = lambda: {'id': str(uuid4()), 'owner_user_id': owner}
     return TestClient(application)
 

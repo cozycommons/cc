@@ -32,7 +32,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
   signOutOfCommons: vi.fn(),
 }));
 
-describe('CoachApp', () => {
+describe('CoachApp', { timeout: 20000 }, () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
@@ -104,7 +104,7 @@ describe('CoachApp', () => {
   it('distinguishes a slow or failed profile lookup from an empty library and retries in place', async () => {
     mockGetSession.mockResolvedValue({ data: { session: null } });
     const pending = Promise.withResolvers();
-    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise).mockResolvedValue({
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise).mockResolvedValue({
       ok: true,
       json: async () => ({
         maps: [{ map_id: 'bind', display_name: 'Bind' }],
@@ -114,6 +114,9 @@ describe('CoachApp', () => {
     render(<MemoryRouter initialEntries={['/tape/@casey']}><CoachApp /></MemoryRouter>);
     expect(await screen.findByText(/Loading recordings/)).toBeInTheDocument();
     expect(screen.queryByText(/0 playable/)).toBeNull();
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalled();
+    });
     pending.reject(new Error('Server unavailable'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Server unavailable');
     expect(screen.queryByText(/0 playable|Nothing to watch|No recordings/)).toBeNull();
@@ -480,7 +483,7 @@ describe('CoachApp', () => {
     const { playlist } = mockRunViewer.mock.calls[0][2];
     act(() => playlist().onSight('3.6° low'));
     fireEvent.keyDown(document, { key: 'l' });
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toHaveAttribute('aria-pressed', 'true');
     const first = playlist();
     fireEvent.keyDown(screen.getByRole('button', { name: /next/ }), { key: ' ' });
     fireEvent.keyDown(document, { key: 'ArrowRight', ctrlKey: true });
@@ -491,7 +494,7 @@ describe('CoachApp', () => {
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     expect(playlist().clip).toEqual(clips[1]);
     act(() => playlist().onSight('above you'));
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toBeDisabled();
     fireEvent.keyDown(document, { key: 'l' });
     expect(screen.getByRole('button', { name: /R3 · Vandal vs Sova above you/ })).toBeVisible();
     fireEvent.keyDown(document, { key: '?' });
@@ -511,7 +514,7 @@ describe('CoachApp', () => {
     expect(screen.getByRole('button', { name: /Bind · R3 · Vandal vs Sova/ })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(3));

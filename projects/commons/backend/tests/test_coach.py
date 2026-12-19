@@ -19,7 +19,8 @@ import pytest
 from arcade import github_releases
 from coach import agent_tools, assets, compute_jobs, replays, routes
 from coach.aimkit import model as aim_model, spray as aim_spray
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
+from tests.jwt_helpers import JwtTestIssuer
 
 
 def _build_map_tar_gz(game_id: str = "valorant", map_id: str = "bind", display_name: str = "Bind") -> tuple[bytes, str]:
@@ -336,10 +337,17 @@ def tape_devices(tmp_path):
     devices.attempts.cache_clear()
     app = FastAPI()
     db = FakeSupabase()
+    issuer = JwtTestIssuer()
     owner = str(uuid4())
-    db.auth = SimpleNamespace(get_user=lambda token: SimpleNamespace(
-        user=SimpleNamespace(id=owner if token == "session" else "other") if token in ("session", "second") else None,
-    ))
+    other = str(uuid4())
+    owner_token = issuer.mint(owner)
+    other_token = issuer.mint(other)
+    tokens = {
+        owner_token: SimpleNamespace(id=owner, is_anonymous=False),
+        other_token: SimpleNamespace(id=other, is_anonymous=False),
+    }
+    db.auth = SimpleNamespace(get_user=lambda token: SimpleNamespace(user=tokens.get(token)))
+    app.state.supabase_jwt = issuer.verifier()
     app.state.coach_supabase = app.state.mcp_supabase = db
     app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "cache")
     app.include_router(routes.router, prefix="/coach")
@@ -348,13 +356,13 @@ def tape_devices(tmp_path):
     assert response.status_code == 201
     info = response.json()
     assert info["poll_secret"] not in str(db.tables)
-    return client, db, owner, info
+    return client, db, owner, {**info, "_session_token": owner_token, "_other_token": other_token}
 
 
 def test_device_enrollment_upload_and_revocation(tape_devices):
     client, db, owner, info = tape_devices
-    session = {"Authorization": "Bearer session"}
-    other = {"Authorization": "Bearer second"}
+    session = {"Authorization": f"Bearer {info['_session_token']}"}
+    other = {"Authorization": f"Bearer {info['_other_token']}"}
     eid = info["enrollment_id"]
     view = f"devices/enrollments/{eid}"
     poll = f"devices/enroll/{eid}/poll"
@@ -407,7 +415,7 @@ def test_device_enrollment_upload_and_revocation(tape_devices):
 @pytest.mark.parametrize("decision", ["deny", "expire", "expire_after_approval"])
 def test_device_cannot_claim_denied_or_expired_enrollment(tape_devices, decision):
     client, db, _, info = tape_devices
-    session = {"Authorization": "Bearer session"}
+    session = {"Authorization": f"Bearer {info['_session_token']}"}
     eid = info["enrollment_id"]
     view = f"devices/enrollments/{eid}"
     if decision == "deny":
@@ -527,6 +535,7 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
 
     user = SimpleNamespace(id=str(uuid4()), email="player@cozy.test", email_confirmed_at="2026-01-01T00:00:00Z")
     app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
     monkeypatch.setattr(routes, "user_role", lambda _client, _uid: "admin")
 
     client = TestClient(app)
@@ -647,6 +656,7 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
 
     # Seed Cozy Commons person identity + multiple linked game accounts for this person
     app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
     db.tables.setdefault("commons_profiles", []).append({"user_id": str(user.id), "display_name": "Matt"})
     db.tables.setdefault("dice_profiles", []).append({"user_id": str(user.id), "avatar_url": "https://cdn.cozy.test/matt.png"})
     r_prof_multi = client.put(
@@ -695,6 +705,7 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
 
     # Owner publishes share-m1 -> Open-book public routes work without auth or share token
     app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
     r_vis_on = client.post("/coach/matches/share-m1/visibility", json={"game_id": "valorant", "public": True})
     assert r_vis_on.status_code == 200 and r_vis_on.json()["is_public"] is True
     app.dependency_overrides.clear()
@@ -741,6 +752,7 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
 
     # Owner revokes -> previous share link immediately stops working, and re-uploading does not resurrect it
     app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
     began2 = client.post(
         "/coach/uploads/begin",
         json={"game_id": "valorant", "match_id": "share-m1", "expected_sha256": sample_sha, "expected_bytes": len(sample_doc)},
@@ -824,6 +836,7 @@ def test_replay_work_shares_slots_across_http_and_mcp() -> None:
     app = FastAPI()
     app.state.coach_supabase = db
     app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
     app.include_router(routes.router, prefix="/coach")
     client = TestClient(app)
     upload_id = uuid4().hex

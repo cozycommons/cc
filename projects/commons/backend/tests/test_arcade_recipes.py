@@ -10,10 +10,21 @@ import pytest
 
 from arcade.recipes import compute_recipe_id
 from arcade.routes import router
+from tests.jwt_helpers import JwtTestIssuer
 from tests.test_coach import FakeSupabase
+
+JWT = JwtTestIssuer()
+USER_IDS = {
+    "admin": "00000000-0000-4000-8000-000000000010",
+    "alice": "00000000-0000-4000-8000-000000000011",
+    "bob": "00000000-0000-4000-8000-000000000012",
+    "user-1": "00000000-0000-4000-8000-000000000013",
+}
 
 
 def _as(name: str) -> dict[str, str]:
+    if name in USER_IDS:
+        return JWT.auth_header(USER_IDS[name])
     return {"Authorization": f"Bearer {name}"}
 
 
@@ -21,12 +32,12 @@ def _as(name: str) -> dict[str, str]:
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("ARCADE_PREVIEW_TOKEN", "ci-secret-token")
     monkeypatch.delenv("ARCADE_PACKAGE_PATH", raising=False)
-    monkeypatch.setattr("arcade.recipes.user_role", lambda db, uid: "admin" if uid == "admin" else "member")
+    monkeypatch.setattr("arcade.recipes.user_role", lambda db, uid: "admin" if uid == USER_IDS["admin"] else "member")
     app = FastAPI()
     app.include_router(router, prefix="/arcade")
     db = FakeSupabase()
-    db.auth = SimpleNamespace(get_user=lambda token: SimpleNamespace(user=SimpleNamespace(id=token)))
     db.tables["arcade_package_versions"] = [{"digest": value * 64} for value in "bcd"]
+    app.state.supabase_jwt = JWT.verifier()
     app.state.mcp_supabase = db
     app.state.arcade_packages = SimpleNamespace(current=lambda: None)
     return TestClient(app)
@@ -122,7 +133,7 @@ def test_recipe_writes_require_author_and_keep_original_owner(client: TestClient
     for name in ("alice", "admin", "ci-secret-token"):
         assert client.post("/arcade/recipes", json=doc, headers=_as(name)).status_code == 200
         assert client.post(path + "/attach", json=attachment, headers=_as(name)).status_code == 200
-        assert client.app.state.mcp_supabase.tables["arcade_recipes"][0]["created_by"] == "alice"
+        assert client.app.state.mcp_supabase.tables["arcade_recipes"][0]["created_by"] == USER_IDS["alice"]
     assert client.delete(path, headers=_as("alice")).status_code == 200
 
 

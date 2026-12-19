@@ -17,21 +17,21 @@ export const PROJECT_SHELVES = [
     ],
   },
   {
-    name: 'Out and about',
+    name: 'City & trips',
     projects: [
-      { name: 'Bikes', href: '/bikes', summary: 'A Citi Bike or a dock, with the odds.', Icon: BikesIcon },
-      { name: 'VITAL', href: 'https://vital.cozycommons.dev', summary: 'How busy the Brooklyn gym is now.', Icon: VitalIcon },
-      { name: 'Trips', href: '/trips', summary: 'Shared trips and who owes what.', Icon: TripsIcon },
+      { name: 'Bikes', href: '/bikes', summary: 'Live Citi Bike availability and wait times.', Icon: BikesIcon },
+      { name: 'VITAL', href: 'https://vital.cozycommons.dev', summary: 'Live Brooklyn gym occupancy.', Icon: VitalIcon },
+      { name: 'Trips', href: '/trips', summary: 'Shared trip expenses and balances.', Icon: TripsIcon },
       { name: 'Crowdset', href: '/crowdset', summary: 'Shared concert videos.', Icon: CrowdsetIcon },
     ],
   },
   {
-    name: 'At home',
+    name: 'Home & tools',
     projects: [
-      { name: 'Chefs', href: '/chefs', summary: 'Sous vide, roasts and reverse sears.', Icon: ChefsIcon },
+      { name: 'Chefs', href: '/chefs', summary: 'Sous vide, roasts, and reverse sears.', Icon: ChefsIcon },
       { name: 'Floor Planner', href: '/floor-planner', summary: 'Measured room plans you can share.', Icon: FloorPlannerIcon },
-      { name: 'Fridge', href: '/fridge', summary: 'Your files, encrypted in your Drive.', Icon: FridgeIcon },
-      { name: 'Sprout', href: 'https://sprout.cozycommons.dev', summary: 'Cantonese and Mandarin by ear.', Icon: SproutIcon },
+      { name: 'Fridge', href: '/fridge', summary: 'Encrypted file storage in Google Drive.', Icon: FridgeIcon },
+      { name: 'Sprout', href: 'https://sprout.cozycommons.dev', summary: 'Cantonese and Mandarin listening practice.', Icon: SproutIcon },
     ],
   },
 ];

@@ -89,8 +89,8 @@ function CoreDemo() {
         <Card className="py-4">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4">
             <div>
-              <p className="font-semibold text-foreground">Patio rematch ledger</p>
-              <p className="text-sm text-muted-foreground">Cozy Commons table</p>
+              <p className="font-semibold text-foreground">Sample match record</p>
+              <p className="text-sm text-muted-foreground">Shared workspace</p>
             </div>
             <div className="flex items-center gap-2">
               <Badge variant="default">
@@ -126,7 +126,7 @@ function FeedbackDemo({ toaster }) {
       <Card className="py-4">
         <CardContent className="flex flex-wrap items-center justify-between gap-4 px-4">
           <div>
-            <p className="font-semibold text-foreground">Commons table note</p>
+            <p className="font-semibold text-foreground">Sample note</p>
             <p className="text-sm text-muted-foreground">
               {hasNote ? "Active local draft" : "Archived locally"}
             </p>
@@ -201,26 +201,26 @@ function FeedbackDemo({ toaster }) {
 
 function NavigationDemo() {
   return (
-    <Tabs defaultValue="lamp">
+    <Tabs defaultValue="overview">
       <TabsList aria-label="Commons views">
-        <TabsTab value="lamp">lamp</TabsTab>
-        <TabsTab value="records">records</TabsTab>
-        <TabsTab value="notes">notes</TabsTab>
+        <TabsTab value="overview">Overview</TabsTab>
+        <TabsTab value="records">Records</TabsTab>
+        <TabsTab value="notes">Notes</TabsTab>
       </TabsList>
-      <TabsPanel value="lamp" className="rounded-xl border border-border bg-card p-4">
-        <p className="font-semibold text-foreground">Warm focal lighting</p>
+      <TabsPanel value="overview" className="rounded-xl border border-border bg-card p-4">
+        <p className="font-semibold text-foreground">Surface hierarchy</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          The lamp is a local pool of amber. Surfaces stay calm so active controls stand out naturally.
+          Canvas, card, and muted surfaces separate content layers so active controls stand out clearly.
         </p>
       </TabsPanel>
       <TabsPanel value="records" className="rounded-xl border border-border bg-card p-4">
-        <p className="font-semibold text-foreground">Shared table records</p>
+        <p className="font-semibold text-foreground">Structured records</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Dice keeps the friendly arguments. Records stay legible with monospace counts and clear labels.
+          Monospace counts and concise labels keep numeric rows easy to scan.
         </p>
       </TabsPanel>
       <TabsPanel value="notes" className="rounded-xl border border-border bg-card p-4">
-        <p className="font-semibold text-foreground">Field notes</p>
+        <p className="font-semibold text-foreground">Notes</p>
         <p className="mt-1 text-sm text-muted-foreground">
           Keyboard arrow keys switch tabs; agents can inspect and switch views directly via snapshot and act.
         </p>
@@ -317,9 +317,9 @@ export default function DesignIndex() {
               Cozy Commons Design System
             </h1>
             <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
-              Warm paper surfaces, espresso ink, and Moss controls use shadcn semantic tokens and{" "}
-              <code className="text-sm text-foreground">@ui-sdk/react</code> behaviors—keyboard
-              accessible for people and directly operable by browser agents via WebMCP.
+              Shared shadcn visual primitives and{" "}
+              <code className="text-sm text-foreground">@ui-sdk/react</code> controls styled with
+              Cozy Wabi semantic tokens, keyboard accessible and operable via WebMCP.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-1 text-sm">
               <a href="#components" className="font-semibold text-primary underline-offset-4 hover:underline">

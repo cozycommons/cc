@@ -20,9 +20,15 @@ from partiful.partiful_client import PartifulClient, PartifulCodeRejected, Parti
 from resy import accounts as resy_accounts
 from resy.resy_client import ResyAuthError, ResyClient, ResyError
 from tests import beli_fakes, resy_fakes
+from tests.jwt_helpers import JwtTestIssuer
 from tests.test_commons_agent_tools import link_account
 
 PASSWORD = 'synthetic-password'
+SAM_ID = '00000000-0000-4000-8000-000000000001'
+KIM_ID = '00000000-0000-4000-8000-000000000002'
+JWT = JwtTestIssuer()
+SAM_TOKEN = JWT.mint(SAM_ID, email='sam@example.test')
+KIM_TOKEN = JWT.mint(KIM_ID, email='kim@example.test')
 
 
 class Rows:
@@ -80,8 +86,8 @@ class Rows:
 
 class Database:
     def __init__(self):
-        self.users = {'session-sam': SimpleNamespace(id='u-sam', email='sam@example.test'),
-                      'session-kim': SimpleNamespace(id='u-kim', email='kim@example.test')}
+        self.users = {SAM_TOKEN: SimpleNamespace(id=SAM_ID, email='sam@example.test', is_anonymous=False),
+                      KIM_TOKEN: SimpleNamespace(id=KIM_ID, email='kim@example.test', is_anonymous=False)}
         self.auth = SimpleNamespace(get_user=lambda token: SimpleNamespace(user=self.users.get(token)))
         self.tables = {'beli_accounts': [], 'resy_accounts': [], 'espn_accounts': [], 'partiful_accounts': [],
                        'spotify_accounts': [], 'ig_logger_sources': []}
@@ -142,8 +148,8 @@ def claim_proven(rows, p_account_id, p_user_id, p_espn_s2_enc, p_token_hash, p_t
     return 'linked' if owner is None else 'taken_over'
 
 
-SAM = {'Authorization': 'Bearer session-sam'}
-KIM = {'Authorization': 'Bearer session-kim'}
+SAM = {'Authorization': f'Bearer {SAM_TOKEN}'}
+KIM = {'Authorization': f'Bearer {KIM_TOKEN}'}
 
 
 @pytest.fixture
@@ -162,6 +168,7 @@ def account_app(monkeypatch):
     monkeypatch.setattr(BeliClient, 'probe_credentials', staticmethod(probe))
     root = FastAPI()
     request_validation.install(root)  # as main.py does: 422 bodies never echo submitted values
+    root.state.supabase_jwt = JWT.verifier()
     root.state.mcp_supabase = db
     root.include_router(routes.router, prefix='/account')
     return TestClient(root), db
@@ -180,7 +187,7 @@ def test_a_new_beli_login_creates_and_links_an_account_whose_token_nobody_sees(a
     assert response.status_code == 200 and response.json()['status'] == 'linked'
     assert 'token' not in response.text and PASSWORD not in response.text
     row, = db.beli_accounts
-    assert row['owner_user_id'] == 'u-sam' and row['token_hash'] and row['watcher_opt_in'] is True
+    assert row['owner_user_id'] == SAM_ID and row['token_hash'] and row['watcher_opt_in'] is True
     assert accounts.decrypt_secret(row['password_enc']) == PASSWORD
     assert client.get('/account/linked-accounts', headers=SAM).json()['beli']['id'] == row['id']
 
@@ -190,14 +197,14 @@ def test_a_legacy_account_is_claimed_by_its_login_and_keeps_its_token(account_ap
     row, token = beli_fakes.add_account(db)
     response = connect(client, '  ' + row['login'].upper())  # case and spacing do not matter for emails
     assert response.json() == {'status': 'linked', 'account': {'id': row['id'], 'label': row['label']}}
-    assert len(db.beli_accounts) == 1 and row['owner_user_id'] == 'u-sam'
+    assert len(db.beli_accounts) == 1 and row['owner_user_id'] == SAM_ID
     assert row['token_hash'] == hash_token(token)  # the legacy /beli token keeps working
     assert connect(client, row['login']).json()['status'] == 'already_linked'
 
 
 def test_reconnecting_refreshes_the_stored_password(account_app, monkeypatch):
     client, db = account_app
-    row, _ = beli_fakes.add_account(db, owner='u-sam')
+    row, _ = beli_fakes.add_account(db, owner=SAM_ID)
     row['password_enc'] = accounts.encrypt_secret('old-password')
     monkeypatch.setattr(accounts, '_clients', {})
     cached = BeliClient(row['login'], 'old-password')
@@ -210,7 +217,7 @@ def test_reconnecting_refreshes_the_stored_password(account_app, monkeypatch):
 def test_linking_a_different_login_drops_the_old_accounts_cached_session(account_app, monkeypatch):
     client, db = account_app
     monkeypatch.setattr(accounts, '_clients', {})
-    old_row, _ = beli_fakes.add_account(db, owner='u-sam')
+    old_row, _ = beli_fakes.add_account(db, owner=SAM_ID)
     accounts._clients[old_row['id']] = (0, BeliClient(old_row['login'], 'synthetic-password'))
     assert connect(client, 'new-login@example.test').json()['status'] == 'linked'
     assert old_row['owner_user_id'] is None and old_row['id'] not in accounts._clients
@@ -218,11 +225,11 @@ def test_linking_a_different_login_drops_the_old_accounts_cached_session(account
 
 def test_another_users_beli_account_is_refused_and_untouched(account_app):
     client, db = account_app
-    row, _ = beli_fakes.add_account(db, owner='u-kim')
+    row, _ = beli_fakes.add_account(db, owner=KIM_ID)
     before = row['password_enc']
     response = connect(client, row['login'])
     assert response.status_code == 409 and 'another Cozy Commons user' in response.json()['detail']
-    assert row['owner_user_id'] == 'u-kim' and row['password_enc'] == before
+    assert row['owner_user_id'] == KIM_ID and row['password_enc'] == before
 
 
 def test_a_wrong_password_or_beli_outage_stores_nothing(account_app):
@@ -325,7 +332,7 @@ def test_a_new_resy_login_creates_and_links_an_account_whose_token_nobody_sees(r
     for secret in ('token', PASSWORD, 'resy-session'):
         assert secret not in response.text
     row, = db.resy_accounts
-    assert row['owner_user_id'] == 'u-sam' and row['token_hash'] and row['token_prefix'].startswith('ccr_')
+    assert row['owner_user_id'] == SAM_ID and row['token_hash'] and row['token_prefix'].startswith('ccr_')
     assert resy_accounts.decrypt_secret(row['password_enc']) == PASSWORD
     assert resy_accounts.decrypt_secret(row['auth_token_enc']) == 'resy-session-new@example.test'
     linked = client.get('/account/linked-accounts', headers=SAM).json()
@@ -337,7 +344,7 @@ def test_a_legacy_resy_account_is_claimed_by_its_email_and_keeps_its_token(resy_
     row, token = resy_fakes.add_account(db)
     response = connect_resy(client, '  ' + row['email'].upper())
     assert response.json() == {'status': 'linked', 'account': {'id': row['id'], 'label': row['label']}}
-    assert len(db.resy_accounts) == 1 and row['owner_user_id'] == 'u-sam'
+    assert len(db.resy_accounts) == 1 and row['owner_user_id'] == SAM_ID
     assert row['token_hash'] == resy_accounts.hash_token(token)  # the legacy /resy token keeps working
     assert resy_accounts.decrypt_secret(row['email_enc']) == row['email']
     assert connect_resy(client, row['email']).json()['status'] == 'already_linked'
@@ -345,7 +352,7 @@ def test_a_legacy_resy_account_is_claimed_by_its_email_and_keeps_its_token(resy_
 
 def test_reconnecting_resy_refreshes_the_stored_password_and_session(resy_app):
     client, db = resy_app
-    row, _ = resy_fakes.add_account(db, owner='u-sam')
+    row, _ = resy_fakes.add_account(db, owner=SAM_ID)
     row['password_enc'] = resy_accounts.encrypt_secret('old-password')
     assert connect_resy(client, row['email']).json()['status'] == 'already_linked'
     assert resy_accounts.decrypt_secret(row['password_enc']) == PASSWORD
@@ -354,11 +361,11 @@ def test_reconnecting_resy_refreshes_the_stored_password_and_session(resy_app):
 
 def test_another_users_resy_account_is_refused_and_untouched(resy_app):
     client, db = resy_app
-    row, _ = resy_fakes.add_account(db, owner='u-kim')
+    row, _ = resy_fakes.add_account(db, owner=KIM_ID)
     before = (row['password_enc'], row['auth_token_enc'])
     response = connect_resy(client, row['email'])
     assert response.status_code == 409 and 'another Cozy Commons user' in response.json()['detail']
-    assert row['owner_user_id'] == 'u-kim' and (row['password_enc'], row['auth_token_enc']) == before
+    assert row['owner_user_id'] == KIM_ID and (row['password_enc'], row['auth_token_enc']) == before
 
 
 def test_a_wrong_resy_password_or_outage_stores_nothing(resy_app):
@@ -487,7 +494,7 @@ def test_an_espn_login_creates_and_links_a_new_account_without_storing_the_passw
     for secret in (PASSWORD, 'fresh-s2', 'SYNTHETIC-SWID', 'cce_'):
         assert secret not in response.text
     row, = db.espn_accounts
-    assert row['owner_user_id'] == 'u-sam' and row['lineup_automation_enabled'] is False
+    assert row['owner_user_id'] == SAM_ID and row['lineup_automation_enabled'] is False
     assert stored_s2(row) == 'fresh-s2-0' and espn_accounts.decrypt_secret(row['swid_enc']) == SWID
     assert PASSWORD not in repr(row)
     summary = client.get('/account/linked-accounts', headers=SAM).json()['espn']
@@ -511,7 +518,7 @@ def test_an_espn_login_claims_a_legacy_team_and_retires_its_token(espn_app):
     row, token = legacy_espn(db, swid=SWID.lower().strip('{}'))  # SWID case and braces do not matter
     response = connect_espn(client, season=2027)
     assert response.json()['status'] == 'linked' and response.json()['account']['id'] == row['id']
-    assert len(db.espn_accounts) == 1 and row['owner_user_id'] == 'u-sam' and stored_s2(row) == 'fresh-s2-0'
+    assert len(db.espn_accounts) == 1 and row['owner_user_id'] == SAM_ID and stored_s2(row) == 'fresh-s2-0'
     # The legacy token's holder never proved this SWID, so fresh cookies must not reach them.
     assert row['token_hash'] != espn_accounts.hash_token(token) and row['lineup_automation_enabled'] is True
 
@@ -530,7 +537,7 @@ def test_refreshing_your_own_team_writes_the_cookies_and_retires_the_token(espn_
     client, db = espn_app
     client.app.state.supabase = legacy_cache = SimpleNamespace(cleared=0)
     legacy_cache.clear_cache = lambda: setattr(legacy_cache, 'cleared', legacy_cache.cleared + 1)
-    row, token = legacy_espn(db, owner='u-sam')
+    row, token = legacy_espn(db, owner=SAM_ID)
     assert connect_cookies(client, espn_s2='renewed-s2').json()['status'] == 'already_linked'
     assert stored_s2(row) == 'renewed-s2' and row['token_hash'] != espn_accounts.hash_token(token)
     assert legacy_cache.cleared == 1  # legacy /espn token lookups stop hitting the cached row
@@ -538,7 +545,7 @@ def test_refreshing_your_own_team_writes_the_cookies_and_retires_the_token(espn_
 
 def test_a_proven_owner_is_never_displaced(espn_app):
     client, db = espn_app
-    row, _ = legacy_espn(db, owner='u-kim', proven=True)
+    row, _ = legacy_espn(db, owner=KIM_ID, proven=True)
     row['espn_s2_enc'] = 'not-a-fernet-token'  # another user's espn_s2 is never decrypted
     before = dict(row)
     for response in (connect_espn(client, season=2027), connect_cookies(client)):
@@ -552,12 +559,12 @@ def test_a_league_mate_cannot_squat_a_team_the_real_owner_proves(espn_app):
     squat = connect_cookies(client, espn_s2='kims-s2', headers=KIM, enable_automation=True)
     assert squat.status_code == 200 and squat.json()['status'] == 'linked'
     row, = db.espn_accounts
-    assert row['owner_user_id'] == 'u-kim' and row['owner_proven'] is False
+    assert row['owner_user_id'] == KIM_ID and row['owner_proven'] is False
     old_token_hash = row['token_hash']
     assert connect_cookies(client, espn_s2='sams-s2').status_code == 409  # cookies cannot take it back
     taken = connect_espn(client, season=2027, enable_automation=False)
     assert taken.status_code == 200 and taken.json()['status'] == 'taken_over'
-    assert row['owner_user_id'] == 'u-sam' and row['owner_proven'] is True
+    assert row['owner_user_id'] == SAM_ID and row['owner_proven'] is True
     assert stored_s2(row) == 'fresh-s2-0' and row['token_hash'] != old_token_hash
     assert row['lineup_automation_enabled'] is False  # the squatter's choice does not carry over
     assert connect_cookies(client, espn_s2='kims-s2', headers=KIM).status_code == 409
@@ -566,7 +573,7 @@ def test_a_league_mate_cannot_squat_a_team_the_real_owner_proves(espn_app):
 
 def test_a_failed_takeover_changes_nothing_and_a_retry_still_takes_over(espn_app):
     client, db = espn_app
-    row, token = legacy_espn(db, owner='u-kim')  # claimed without proof, automation on
+    row, token = legacy_espn(db, owner=KIM_ID)  # claimed without proof, automation on
     before = dict(row)
     db.claim_failure = RuntimeError('injected: the claim transaction failed')
     with pytest.raises(RuntimeError, match='injected'):
@@ -578,18 +585,18 @@ def test_a_failed_takeover_changes_nothing_and_a_retry_still_takes_over(espn_app
     db.claim_failure = None
     retried = connect_espn(client, season=2027, enable_automation=False)
     assert retried.json()['status'] == 'taken_over'  # not already_linked: the failed attempt left nothing behind
-    assert row['owner_user_id'] == 'u-sam' and row['owner_proven'] is True and row['lineup_automation_enabled'] is False
+    assert row['owner_user_id'] == SAM_ID and row['owner_proven'] is True and row['lineup_automation_enabled'] is False
     assert row['token_hash'] == db.espn_claims[-1]['p_token_hash'] != before['token_hash']
     assert stored_s2(row) == 'fresh-s2-1'
 
 
 def test_a_proven_claim_detaches_unproven_duplicates_of_the_team(espn_app):
     client, db = espn_app
-    squatted, squat_token = legacy_espn(db, owner='u-kim')  # a duplicate a racing claimant kept
+    squatted, squat_token = legacy_espn(db, owner=KIM_ID)  # a duplicate a racing claimant kept
     unowned, _ = legacy_espn(db)
     claimed = connect_espn(client, season=2027)
     assert claimed.json()['status'] == 'linked' and claimed.json()['account']['id'] == unowned['id']
-    assert unowned['owner_user_id'] == 'u-sam' and unowned['owner_proven'] is True
+    assert unowned['owner_user_id'] == SAM_ID and unowned['owner_proven'] is True
     assert squatted['owner_user_id'] is None and squatted['owner_proven'] is False
     assert squatted['lineup_automation_enabled'] is False and squatted['token_hash'].startswith('retired:')
     assert squatted['token_hash'] != espn_accounts.hash_token(squat_token)
@@ -597,7 +604,7 @@ def test_a_proven_claim_detaches_unproven_duplicates_of_the_team(espn_app):
 
 def test_an_in_flight_cookie_refresh_never_reacquires_a_row_a_proven_claim_detached(espn_app, monkeypatch):
     client, db = espn_app
-    squatted, _ = legacy_espn(db, owner='u-kim')  # Kim holds a duplicate of Sam's team without proof
+    squatted, _ = legacy_espn(db, owner=KIM_ID)  # Kim holds a duplicate of Sam's team without proof
     unowned, _ = legacy_espn(db)
     find = espn_accounts._accounts_for_team
 
@@ -605,7 +612,7 @@ def test_an_in_flight_cookie_refresh_never_reacquires_a_row_a_proven_claim_detac
         matches = find(*args)  # Kim's cookie request has read its own row...
         monkeypatch.setattr(espn_accounts, '_accounts_for_team', find)
         outcome, _ = espn_accounts.connect_account_for_owner(  # ...then Sam's MyDisney claim commits
-            db, 'u-sam', league_id=999, season=2027, espn_s2='sams-s2', swid=SWID, swid_proven=True)
+            db, SAM_ID, league_id=999, season=2027, espn_s2='sams-s2', swid=SWID, swid_proven=True)
         assert outcome == 'linked' and squatted['owner_user_id'] is None  # detached
         return matches
     monkeypatch.setattr(espn_accounts, '_accounts_for_team', proven_claim_lands_between_read_and_write)
@@ -613,12 +620,12 @@ def test_an_in_flight_cookie_refresh_never_reacquires_a_row_a_proven_claim_detac
     assert response.status_code == 409 and 'already set up' in response.json()['detail']
     assert squatted['owner_user_id'] is None and squatted['owner_proven'] is False  # not re-acquired
     assert squatted['token_hash'].startswith('retired:') and stored_s2(squatted) == 'legacy-s2'
-    assert unowned['owner_user_id'] == 'u-sam'
+    assert unowned['owner_user_id'] == SAM_ID
 
 
 def test_a_previous_link_drops_to_unproven_when_you_claim_another_team(espn_app):
     client, db = espn_app
-    other_team, _ = legacy_espn(db, owner='u-sam', proven=True, swid='{OTHER-TEAM-SWID}')
+    other_team, _ = legacy_espn(db, owner=SAM_ID, proven=True, swid='{OTHER-TEAM-SWID}')
     assert connect_espn(client, season=2027).json()['status'] == 'linked'
     assert other_team['owner_user_id'] is None and other_team['owner_proven'] is False
 
@@ -717,7 +724,7 @@ def connect_partiful(client, phone='818 555 1234', code='123456', headers=SAM, s
         except PartifulError:
             normalized = None
         if normalized:
-            user = {SAM['Authorization']: 'u-sam', KIM['Authorization']: 'u-kim'}[headers['Authorization']]
+            user = {SAM['Authorization']: SAM_ID, KIM['Authorization']: KIM_ID}[headers['Authorization']]
             routes.store_partiful_challenge(user, normalized)
     return client.post('/account/linked-accounts/partiful', headers=headers, json={'phone': phone, 'code': code})
 
@@ -744,7 +751,7 @@ def test_a_texted_code_creates_and_links_a_new_partiful_account(partiful_app):
     for secret in ('refresh-0', 'uid-sam', '123456', 'ccp_'):
         assert secret not in response.text
     row, = db.partiful_accounts
-    assert row['owner_user_id'] == 'u-sam' and stored_refresh(row) == 'refresh-0'
+    assert row['owner_user_id'] == SAM_ID and stored_refresh(row) == 'refresh-0'
     assert client.get('/account/linked-accounts', headers=SAM).json()['partiful'] == {'id': row['id'], 'label': 'partiful'}
 
 
@@ -753,17 +760,17 @@ def test_a_legacy_partiful_account_is_claimed_by_its_uid_and_keeps_its_token(par
     row, token = legacy_partiful(db)
     response = connect_partiful(client)
     assert response.json() == {'status': 'linked', 'account': {'id': row['id'], 'label': 'legacy'}}
-    assert len(db.partiful_accounts) == 1 and row['owner_user_id'] == 'u-sam' and stored_refresh(row) == 'refresh-0'
+    assert len(db.partiful_accounts) == 1 and row['owner_user_id'] == SAM_ID and stored_refresh(row) == 'refresh-0'
     assert row['token_hash'] == partiful_accounts.hash_token(token)
     assert connect_partiful(client).json()['status'] == 'already_linked' and stored_refresh(row) == 'refresh-1'
 
 
 def test_another_users_partiful_account_is_refused_and_untouched(partiful_app):
     client, db = partiful_app
-    row, _ = legacy_partiful(db, owner='u-kim')
+    row, _ = legacy_partiful(db, owner=KIM_ID)
     response = connect_partiful(client)
     assert response.status_code == 409 and 'another Cozy Commons user' in response.json()['detail']
-    assert row['owner_user_id'] == 'u-kim' and stored_refresh(row) == 'legacy-refresh'
+    assert row['owner_user_id'] == KIM_ID and stored_refresh(row) == 'legacy-refresh'
 
 
 def test_a_wrong_code_or_partiful_outage_stores_nothing(partiful_app):
@@ -816,12 +823,12 @@ def test_a_partiful_code_needs_this_users_unexpired_challenge_for_that_phone(par
     monkeypatch.setattr(routes.time, 'time', lambda: now + routes._PARTIFUL_CHALLENGE_S + 1)
     assert 'within 10 minutes' in connect_partiful(client, send=False).json()['detail']
     monkeypatch.setattr(routes.time, 'time', lambda: now)
-    assert 'u-sam' not in routes._PARTIFUL_CHALLENGES  # the expired challenge was pruned
+    assert SAM_ID not in routes._PARTIFUL_CHALLENGES  # the expired challenge was pruned
     assert send_code(client).status_code == 200
     assert connect_partiful(client, code='000000', send=False).status_code == 400  # a wrong code keeps the challenge
     assert connect_partiful(client, send=False).json()['status'] == 'linked'
     assert 'Send a code' in connect_partiful(client, send=False).json()['detail']  # consumed on success
-    assert db.partiful_accounts[0]['owner_user_id'] == 'u-sam' and len(db.partiful_accounts) == 1
+    assert db.partiful_accounts[0]['owner_user_id'] == SAM_ID and len(db.partiful_accounts) == 1
 
 
 # The way back for a legacy ESPN user whose cookies expired and whose MyDisney login is challenged.
@@ -842,7 +849,7 @@ def test_a_legacy_cce_token_claims_its_row_on_the_page_then_cookies_refresh_it(e
     assert response.status_code == 200 and response.json() == {'status': 'linked', 'account': {
         'id': row['id'], 'label': 'legacy', 'league_id': 999, 'season': 2027}}
     assert token not in response.text and not db.espn_probes  # nothing reached ESPN
-    assert row['owner_user_id'] == 'u-sam' and row['owner_proven'] is False
+    assert row['owner_user_id'] == SAM_ID and row['owner_proven'] is False
     assert {k: row[k] for k in before} == before  # stored credentials untouched; the token still works
     assert claim_token(client, token).json()['status'] == 'already_linked'
     refreshed = connect_cookies(client, espn_s2='renewed-s2')
@@ -853,13 +860,13 @@ def test_a_legacy_cce_token_claims_its_row_on_the_page_then_cookies_refresh_it(e
 
 def test_a_cce_token_claim_is_refused_for_a_wrong_token_or_another_owner(espn_app):
     client, db = espn_app
-    row, token = legacy_espn(db, owner='u-kim')
+    row, token = legacy_espn(db, owner=KIM_ID)
     assert claim_token(client, espn_accounts.mint_token()).json()['detail'] == 'No ESPN account matches that token.'
     for bad in ('ccb_' + 'x' * 43, 'cce_short', 'cce_' + 'x' * 120, 'cce_\u00e9' + 'x' * 40):
         response = claim_token(client, bad)
         assert response.status_code == 400 and bad not in response.text
     response = claim_token(client, token)
-    assert response.status_code == 409 and token not in response.text and row['owner_user_id'] == 'u-kim'
+    assert response.status_code == 409 and token not in response.text and row['owner_user_id'] == KIM_ID
     assert claim_token(client, token, headers={}).status_code == 401
 
 
@@ -938,12 +945,12 @@ def test_a_verify_never_consumes_a_challenge_sent_while_it_ran(partiful_app, mon
     verify = PartifulClient.verify_auth_code
 
     def verify_while_a_new_code_is_sent(phone, code):
-        assert routes.reserve_partiful_challenge('u-sam', PHONE) == (None, 'in_progress')  # reserved by this verify
-        routes.store_partiful_challenge('u-sam', '+12125550000')  # Sam asks for a code to another number
+        assert routes.reserve_partiful_challenge(SAM_ID, PHONE) == (None, 'in_progress')  # reserved by this verify
+        routes.store_partiful_challenge(SAM_ID, '+12125550000')  # Sam asks for a code to another number
         return verify(phone, code)
     monkeypatch.setattr(PartifulClient, 'verify_auth_code', staticmethod(verify_while_a_new_code_is_sent))
     assert connect_partiful(client).json()['status'] == 'linked'
-    pending = routes._PARTIFUL_CHALLENGES['u-sam']
+    pending = routes._PARTIFUL_CHALLENGES[SAM_ID]
     assert pending['phone'] == '+12125550000' and pending['reserved'] is False  # the newer challenge survives
 
 
@@ -953,17 +960,17 @@ def test_a_failed_verify_releases_its_challenge_for_another_try(partiful_app):
     assert connect_partiful(client).status_code == 502
     db.partiful_failure = None
     assert connect_partiful(client, code='000000', send=False).status_code == 400
-    assert routes._PARTIFUL_CHALLENGES['u-sam']['reserved'] is False
+    assert routes._PARTIFUL_CHALLENGES[SAM_ID]['reserved'] is False
     assert connect_partiful(client, send=False).json()['status'] == 'linked'
-    assert 'u-sam' not in routes._PARTIFUL_CHALLENGES
+    assert SAM_ID not in routes._PARTIFUL_CHALLENGES
 
 
 def test_expired_partiful_challenges_are_pruned_on_store(partiful_app, monkeypatch):
     now = routes.time.time()
-    routes.store_partiful_challenge('u-kim', '+12125550000')
+    routes.store_partiful_challenge(KIM_ID, '+12125550000')
     monkeypatch.setattr(routes.time, 'time', lambda: now + routes._PARTIFUL_CHALLENGE_S + 1)
-    routes.store_partiful_challenge('u-sam', PHONE)
-    assert set(routes._PARTIFUL_CHALLENGES) == {'u-sam'}
+    routes.store_partiful_challenge(SAM_ID, PHONE)
+    assert set(routes._PARTIFUL_CHALLENGES) == {SAM_ID}
 
 
 def test_a_code_partiful_accepted_is_spent_even_when_saving_fails(partiful_app, monkeypatch):
@@ -973,7 +980,7 @@ def test_a_code_partiful_accepted_is_spent_even_when_saving_fails(partiful_app, 
         raise partiful_accounts.AccountError('could not create the Partiful account')
     monkeypatch.setattr(partiful_accounts, '_account_for_uid', save_fails)
     assert connect_partiful(client).status_code == 503
-    assert 'u-sam' not in routes._PARTIFUL_CHALLENGES  # consumed when Partiful accepted it
+    assert SAM_ID not in routes._PARTIFUL_CHALLENGES  # consumed when Partiful accepted it
     monkeypatch.undo()
     retried = connect_partiful(client, send=False)
     assert retried.status_code == 400 and 'Send a code' in retried.json()['detail']  # needs a new text

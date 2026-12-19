@@ -510,7 +510,7 @@ describe('Sous vide', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'See the plan' })); });
     // Already settled, so no loading message and no new request.
     expect(screen.getByRole('region', { name: 'What to do' })).toBeTruthy();
-    expect(screen.queryByText('Working out the heat…')).toBeNull();
+    expect(screen.queryByText('Calculating…')).toBeNull();
     expect(fetch.mock.calls.length).toBe(calls);
   });
 

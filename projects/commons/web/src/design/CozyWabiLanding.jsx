@@ -16,8 +16,7 @@ export default function CozyWabiLanding() {
     <div className="cc-page commons-home">
       <SiteHeader />
       <main>
-        <h1>Little apps for friends</h1>
-        <p className="cc-home-lead">Games, plans and kitchen maths. Pick something off the shelf.</p>
+        <h1 className="cc-home-sr-only">Cozy Commons</h1>
         {PROJECT_SHELVES.map((shelf) => (
           <section key={shelf.name} className="cc-home-shelf" aria-label={shelf.name}>
             <h2>{shelf.name}</h2>

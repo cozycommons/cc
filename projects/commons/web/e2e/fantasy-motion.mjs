@@ -83,7 +83,7 @@ try {
     await contrast('cached');
     await page.evaluate(() => localStorage.clear());
     await page.reload();
-    await page.getByText('Shot clock ran out.').waitFor();
+    await page.getByText('Could not load predictions.').waitFor();
     await contrast('error');
     fail = false;
     await page.getByRole('button', { name: 'Try again' }).click();

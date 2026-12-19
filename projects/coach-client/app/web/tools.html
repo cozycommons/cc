@@ -175,7 +175,7 @@
     </section>
     <section>
       <h2>Replays</h2>
-      <div class="muted" style="font-size:12px;margin-bottom:6px">Download a match in the Valorant client (Career → match → Download replay). Importing one unlocks flash, aim-height, moving-shot, spray and rotation coaching for that match.</div>
+      <div class="muted" style="font-size:12px;margin-bottom:6px">Download a match in the Valorant client (Career → match → Download replay). Importing one enables flash, aim-height, moving-shot, spray, and rotation coaching for that match.</div>
       <div class="actions" style="margin-bottom:6px"><button id="importReplays" class="primary">Import new replays</button></div>
       <div id="replayStatus" class="muted" style="font-size:12px"></div>
       <div id="missingReplays" class="muted" hidden></div>
@@ -310,12 +310,22 @@ function renderFightList() {
   if (state.layer === "hits" && !state.rp) return renderHitsPanel();
   if (state.layer === "sim" && !state.rp) return state.coverage ? renderSimPanel() : undefined;
   if (state.layer !== "fights" || state.rp) { el.innerHTML = ""; return; }
-  const f = state.fights;
-  if (!f?.lanes.length) { el.innerHTML = `<div class="muted">No ranked fight data for ${state.map}${$("#metaRank").value ? " at " + $("#metaRank").value : ""} yet.</div>`; return; }
+  const f = state.fights, rank = $("#metaRank").value;
+  if (!f?.lanes.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.textContent = `No ranked fight data for ${state.map}${rank ? " at " + rank : ""} yet.`;
+    el.replaceChildren(empty);
+    return;
+  }
   const pct = (x) => `${Math.round(x * 100)}%`, clock = (s) => (s == null ? "–" : `0:${String(Math.round(s)).padStart(2, "0")}`);
   el.innerHTML = `<table class="bench"><tr><th>#</th><th>Attacker at</th><th>Defender at</th><th>Share of kills</th><th>Attackers win</th><th>Typical time</th></tr>${f.lanes.slice(0, 15).map((l, i) =>
-    `<tr><td>${i + 1}</td><td>${l.attacker}</td><td>${l.defender}</td><td>${pct(l.share)}</td><td class="${l.attacker_wins / l.n < 0.4 ? "strength" : l.attacker_wins / l.n > 0.6 ? "weakness" : ""}">${pct(l.attacker_wins / l.n)}</td><td>${clock(l.seconds)}</td></tr>`).join("")}</table>
-    <div class="muted" style="font-size:12px;margin-top:4px">${f.kills} ranked kills on ${state.map}${$("#metaRank").value ? " in " + $("#metaRank").value + " lobbies" : ""}. Orange dot = where the attacker stood, blue = the defender. Lane width = how common; teal lanes favour defenders, red lanes favour attackers. Time is after barriers drop (the round clock shows 1:40 minus this). This uses the rank picker next to the heatmap.</div>`;
+    `<tr><td>${i + 1}</td><td>${l.attacker}</td><td>${l.defender}</td><td>${pct(l.share)}</td><td class="${l.attacker_wins / l.n < 0.4 ? "strength" : l.attacker_wins / l.n > 0.6 ? "weakness" : ""}">${pct(l.attacker_wins / l.n)}</td><td>${clock(l.seconds)}</td></tr>`).join("")}</table>`;
+  const note = document.createElement("div");
+  note.className = "muted";
+  note.style.cssText = "font-size:12px;margin-top:4px";
+  note.textContent = `${f.kills} ranked kills on ${state.map}${rank ? " in " + rank + " lobbies" : ""}. Orange dot = where the attacker stood, blue = the defender. Lane width = how common; teal lanes favor defenders, red lanes favor attackers. Time is after barriers drop (the round clock shows 1:40 minus this). This uses the rank picker next to the heatmap.`;
+  el.append(note);
 }
 
 // ---------- utility simulator ----------
@@ -426,7 +436,7 @@ function renderAngles(site) {
     <table class="bench"><tr><th>Came through</th><th>Rounds</th><th>Round win</th><th>Plant</th><th>vs ${site} average</th></tr>${routes}</table>
     <h3>Defending ${site}: which spots win their fights</h3>
     <table class="bench"><tr><th>Defender at</th><th>Duels</th><th>Duels won</th><th>vs 50%</th></tr>${holds}</table>
-    <div class="muted" style="font-size:12px;margin-top:4px">± is the 95% range from sample size. Coloured only when the range clears the average; with this many rows, expect about 1 in 20 to be coloured by chance. These are associations in ranked play: a spot can look strong because good players choose it. Rank picker next to the map filters this.</div>`;
+    <div class="muted" style="font-size:12px;margin-top:4px">± is the 95% range from sample size. Colored only when the range clears the average; with this many rows, expect about 1 in 20 to be colored by chance. These are associations in ranked play: a spot can look strong because good players choose it. Rank picker next to the map filters this.</div>`;
 }
 
 function renderPlan() {

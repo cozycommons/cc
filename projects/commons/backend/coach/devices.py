@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
 from connector_auth import hash_bearer_token, resolve_row_by_token
 
 router = APIRouter(prefix="/devices")
@@ -126,12 +126,12 @@ def decide(request: Request, enrollment_id: UUID, user_id: str, state: str):
 
 
 @router.post("/enrollments/{enrollment_id}/approve")
-def approve(enrollment_id: UUID, request: Request, user=Depends(current_user)):
+def approve(enrollment_id: UUID, request: Request, user=Depends(current_user_live)):
     return decide(request, enrollment_id, str(user.id), "approved")
 
 
 @router.post("/enrollments/{enrollment_id}/deny")
-def deny(enrollment_id: UUID, request: Request, user=Depends(current_user)):
+def deny(enrollment_id: UUID, request: Request, user=Depends(current_user_live)):
     return decide(request, enrollment_id, str(user.id), "denied")
 
 
@@ -144,7 +144,7 @@ def devices(request: Request, user=Depends(current_user)):
 
 
 @router.post("/{device_id}/revoke")
-def revoke(device_id: UUID, request: Request, user=Depends(current_user)):
+def revoke(device_id: UUID, request: Request, user=Depends(current_user_live)):
     rows = (database(request).table(TABLE).update({"state": "revoked", "token_hash": None})
             .eq("id", str(device_id)).eq("user_id", str(user.id)).eq("state", "active").execute().data)
     if not rows:

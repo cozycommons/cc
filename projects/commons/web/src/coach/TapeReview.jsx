@@ -79,7 +79,8 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
 
   const isHeadHeightReel = reel.tag === 'off_head_height';
   const canMarkLow = isHeadHeightReel && offset?.endsWith(' low') && Boolean(offsets[key]);
-  const lowCount = reel.clips.filter(c => marks[clipKey(c)] === 'yep, low').length;
+  const isConfirmedLow = (mark) => mark === 'confirmed low' || mark === 'yep, low';
+  const lowCount = reel.clips.filter(c => isConfirmedLow(marks[clipKey(c)])).length;
   const notSureCount = reel.clips.filter(c => marks[clipKey(c)] === 'not sure').length;
 
   useEffect(() => {
@@ -92,7 +93,7 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
         case ' ': play(index); break;
         case 'arrowleft': if (index > 0) play(index - 1); else return; break;
         case 'arrowright': play(index + 1); break;
-        case 'l': if (canMarkLow) toggleMark(key, 'yep, low'); else return; break;
+        case 'l': if (canMarkLow) toggleMark(key, 'confirmed low'); else return; break;
         case '?': toggleMark(key, 'not sure'); break;
         case 'enter':
         case 'escape': open(clip); break;
@@ -137,7 +138,7 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
               <Button variant="ghost" onClick={() => play(index)}><kbd>Space</kbd> replay</Button>
               <Button variant="ghost" onClick={() => play(index + 1)}><kbd>→</kbd> next</Button>
               {isHeadHeightReel && (
-                <Button variant="ghost" disabled={!canMarkLow} aria-pressed={marks[key] === 'yep, low'} onClick={() => toggleMark(key, 'yep, low')}><kbd>L</kbd> yep, low</Button>
+                <Button variant="ghost" disabled={!canMarkLow} aria-pressed={isConfirmedLow(marks[key])} onClick={() => toggleMark(key, 'confirmed low')}><kbd>L</kbd> confirm low</Button>
               )}
               <Button variant="ghost" aria-pressed={marks[key] === 'not sure'} onClick={() => toggleMark(key, 'not sure')}><kbd>?</kbd> not sure, send to Week</Button>
               <Button variant="ghost" onClick={() => open(clip)}><kbd>Enter</kbd> open full Fight Study</Button>
@@ -149,7 +150,7 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
               return (
                 <Button key={id} variant="outline" aria-current={index === i ? 'step' : undefined} onClick={() => play(i)}>
                   <span>{clipName(item)}</span>{' '}
-                  <strong>{marks[id] || offsets[id] || sightOffset(item) || '–'}</strong>
+                  <strong>{(marks[id] === 'yep, low' ? 'confirmed low' : marks[id]) || offsets[id] || sightOffset(item) || '–'}</strong>
                 </Button>
               );
             })}
