@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { ExternalLink, FileText, Snowflake, X } from "lucide-react";
-import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
-import { loadFridgeCatalog } from "../fridgeData";
+import { fridgeApi, type FridgeLibraryItem, type FridgeMember } from "../api";
+import { getFridgeTicket, loadFridgeCatalog, peekFridgeTicket } from "../fridgeData";
 import { prefetchUpcomingLessons } from "../prefetch";
 import { findCatalogLibrary, type CatalogPdf, type CatalogVideo, type SproutFridgeCatalog } from "../roadmapModel";
 import {
@@ -220,7 +220,6 @@ export function FridgeCourseStudio({
   const [pdfMember, setPdfMember] = useState<FridgeMember | undefined>(undefined);
   const [pdfAttempt, setPdfAttempt] = useState(0);
 
-  const ticketsRef = useRef<Map<string, FridgeTicket>>(new Map());
   const pollsRef = useRef(0);
   const pdfPollsRef = useRef(0);
 
@@ -229,13 +228,8 @@ export function FridgeCourseStudio({
   }, [userId, completedLessons]);
 
   const getTicket = useCallback(async (libraryId: string): Promise<string> => {
-    const held = ticketsRef.current.get(libraryId);
-    if (held && Date.parse(held.expires_at) - Date.now() > 60_000) {
-      return held.base_url;
-    }
-    const issued = await fridgeApi.ticket(libraryId);
-    ticketsRef.current.set(libraryId, issued);
-    return issued.base_url;
+    const ticket = await getFridgeTicket(libraryId);
+    return ticket.base_url;
   }, []);
 
   useEffect(() => {
@@ -303,6 +297,21 @@ export function FridgeCourseStudio({
     if (!prefetchModel) return;
     const controller = new AbortController();
     void prefetchUpcomingLessons(prefetchModel, libsByLabel, controller.signal, activeLesson);
+    const labels = new Set<string>([prefetchModel.course.fridgeLabel]);
+    if (prefetchModel.course.pdfLabel) labels.add(prefetchModel.course.pdfLabel);
+    for (const stop of prefetchModel.stops) {
+      for (const lesson of stop.lessons) {
+        for (const video of lesson.videos) {
+          if (video.fridgeLabel) labels.add(video.fridgeLabel);
+        }
+      }
+    }
+    for (const label of labels) {
+      const lib = libsByLabel.get(label);
+      if (lib && !peekFridgeTicket(lib.library_id)) {
+        void getFridgeTicket(lib.library_id).catch(() => undefined);
+      }
+    }
     return () => controller.abort();
   }, [prefetchModel, activeLesson, libsByLabel]);
 
@@ -443,20 +452,23 @@ export function FridgeCourseStudio({
       return;
     }
 
+    const cached = peekFridgeTicket(courseLib.library_id);
+    if (cached) {
+      const url = safeMemberUrl(cached.base_url, video.fridgePath);
+      if (!url) {
+        setPlayerPhase("failed");
+        setPlayerError("Invalid video path");
+        return;
+      }
+      setPlayerSrc(url);
+      setPlayerPhase("playing");
+      return;
+    }
+
     let cancelled = false;
     (async () => {
       try {
-        const [baseUrl, warmError] = await Promise.all([
-          getTicket(courseLib.library_id),
-          fridgeApi.warm(courseLib.library_id, [video.fridgePath]).then(
-            () => null,
-            (err: unknown) => err ?? new Error("Could not fetch lesson video"),
-          ),
-        ]);
-        if (warmError && !cancelled) {
-          const member = await fetchMemberState(courseLib.library_id, video.fridgePath);
-          if (!member || !READY_STATES.has(member.state)) throw warmError;
-        }
+        const baseUrl = await getTicket(courseLib.library_id);
         if (cancelled) return;
         const url = safeMemberUrl(baseUrl, video.fridgePath);
         if (!url) throw new Error("Invalid video path");
@@ -472,7 +484,7 @@ export function FridgeCourseStudio({
     return () => {
       cancelled = true;
     };
-  }, [playerPhase, activeModel, activeLesson, activeVideo, libsByLabel, getTicket, fetchMemberState]);
+  }, [playerPhase, activeModel, activeLesson, activeVideo, libsByLabel, getTicket]);
 
   const activeVideoPath = activeVideo?.fridgePath;
   const activeVideoLib = libsByLabel.get(
@@ -511,6 +523,9 @@ export function FridgeCourseStudio({
         if (refreshed && READY_STATES.has(refreshed.state)) {
           setPlayerPhase("playing");
           return;
+        }
+        if (!refreshed || refreshed.state === "cold") {
+          void fridgeApi.warm(courseLib.library_id, [video.fridgePath]).catch(() => undefined);
         }
       } catch {
         setPlayerAttempt((n) => n + 1);

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -371,5 +372,148 @@ func TestStreamingMembersOfOneObjectOpensItOnce(t *testing.T) {
 	}
 	if _, err := f.StreamMember(ctx, o, "one.mp4", io.Discard); err != nil || opens > 2 {
 		t.Fatalf("reopen: %d opens, %v", opens, err)
+	}
+}
+
+type locatorRemote struct {
+	remote.Remote
+	scope   string
+	idByRel map[string]string
+	byID    map[string][]byte
+	opens   int
+	readAts int
+	streams int
+}
+
+type locatorObject struct {
+	r    *locatorRemote
+	id   string
+	size int64
+}
+
+func (o *locatorObject) Size() int64  { return o.size }
+func (o *locatorObject) Close() error { return nil }
+
+func (o *locatorObject) ReadAt(p []byte, off int64) (int, error) {
+	o.r.readAts++
+	data, ok := o.r.byID[o.id]
+	if !ok {
+		return 0, remote.ErrNotFound
+	}
+	return bytes.NewReader(data).ReadAt(p, off)
+}
+
+type errReadCloser struct{ err error }
+
+func (e errReadCloser) Read([]byte) (int, error) { return 0, e.err }
+func (e errReadCloser) Close() error             { return nil }
+
+func (o *locatorObject) Stream(_ context.Context, off, length int64) io.ReadCloser {
+	o.r.streams++
+	data, ok := o.r.byID[o.id]
+	if !ok {
+		return errReadCloser{remote.ErrNotFound}
+	}
+	return io.NopCloser(io.NewSectionReader(bytes.NewReader(data), off, length))
+}
+
+func (r *locatorRemote) Open(ctx context.Context, rel string) (remote.Object, error) {
+	r.opens++
+	o, err := r.Remote.Open(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.NewSectionReader(o, 0, o.Size()))
+	o.Close()
+	if err != nil {
+		return nil, err
+	}
+	id := r.idByRel[rel]
+	if id == "" {
+		id = fmt.Sprintf("id-%d", r.opens)
+		r.idByRel[rel] = id
+	}
+	r.byID[id] = data
+	return &locatorObject{r: r, id: id, size: int64(len(data))}, nil
+}
+
+func (r *locatorRemote) Scope() string { return r.scope }
+
+func (r *locatorRemote) ObjectID(obj remote.Object) string {
+	if o, ok := obj.(*locatorObject); ok {
+		return o.id
+	}
+	return ""
+}
+
+func (r *locatorRemote) OpenID(_ context.Context, id string, size int64) remote.Object {
+	return &locatorObject{r: r, id: id, size: size}
+}
+
+func TestStreamMemberUsesDirectCatalogRangeAndCachesRemoteID(t *testing.T) {
+	root := t.TempDir()
+	home := t.TempDir()
+	k := testKeys(t)
+	f, err := Open(remote.Local{Root: root}, k, home, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "course")
+	write(t, filepath.Join(src, "one.mp4"), []byte("first lesson payload"))
+	write(t, filepath.Join(src, "two.mp4"), []byte("second lesson payload"))
+	s, err := f.Freeze(ctx, src, FreezeOptions{Namespace: "games/test", Name: "course", Class: "regenerable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.Resolve(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lr := &locatorRemote{
+		Remote:  remote.Local{Root: root},
+		scope:   "drive:test",
+		idByRel: map[string]string{},
+		byID:    map[string][]byte{},
+	}
+	f.Remote = lr
+
+	var out bytes.Buffer
+	if _, err := f.StreamMember(ctx, o, "one.mp4", &out); err != nil || out.String() != "first lesson payload" {
+		t.Fatalf("first stream = %q, %v", out.String(), err)
+	}
+	if lr.opens != 1 || lr.readAts != 0 || lr.streams != 1 {
+		t.Fatalf("first stream: opens=%d readAts=%d streams=%d", lr.opens, lr.readAts, lr.streams)
+	}
+	f.Close()
+
+	// Fresh Freezer simulates a daemon restart: cached Drive ID avoids Open and ReadAt completely.
+	f2, err := Open(lr, k, home, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if _, err := f2.StreamMember(ctx, o, "two.mp4", &out); err != nil || out.String() != "second lesson payload" {
+		t.Fatalf("restarted stream = %q, %v", out.String(), err)
+	}
+	if lr.opens != 1 || lr.readAts != 0 || lr.streams != 2 {
+		t.Fatalf("restarted stream: opens=%d readAts=%d streams=%d", lr.opens, lr.readAts, lr.streams)
+	}
+	f2.Close()
+
+	// Stale cached ID falls back to Open and refreshes the stored ID.
+	staleID := lr.idByRel[o.RemotePath]
+	delete(lr.byID, staleID)
+	lr.idByRel[o.RemotePath] = "id-refreshed"
+	f3, err := Open(lr, k, home, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f3.Close()
+	out.Reset()
+	if _, err := f3.StreamMember(ctx, o, "one.mp4", &out); err != nil || out.String() != "first lesson payload" {
+		t.Fatalf("stale fallback = %q, %v", out.String(), err)
+	}
+	if lr.opens != 2 || lr.readAts != 0 {
+		t.Fatalf("stale fallback: opens=%d readAts=%d", lr.opens, lr.readAts)
 	}
 }

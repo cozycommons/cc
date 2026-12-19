@@ -88,7 +88,10 @@ freezer `cold` wrote.
   Plain-era `<namespace>/<yyyy>/<mm>/<name>.cold` objects and
   `_sealed/dicts/<sha>.zdict` dictionaries are read, never written.
 - Member thaw reads the footer, key header and index, then only the member's
-  byte range.
+  byte range. Over streaming remotes like Drive, a sealed member whose offset
+  and wrapped key are already in the local catalog streams its byte range
+  directly, reusing the locally cached Drive file ID across restarts and
+  falling back to a fresh path lookup if a cached ID is stale.
 - Table parts: zstd Parquet written by `parquet-go`, recorded as
   `kind=table_part`, `namespace=<table>`, `name=<partition>__<part>`, with
   `cold`'s meta (`table`, `partition`, `part_name`, `rows`, `row_groups`,
@@ -337,7 +340,7 @@ Rules:
   for the owner's nodes with `has_drive`. One task per item. The node reads only
   the blocks covering the member and uploads in order.
 - **Upload.** Chunks are at most 64 MiB and must start at `bytes_ready`.
-  `fridge serve` sends 1 MiB first and then as much as is already ready, up to
+  `fridge serve` sends 256 KiB first and then as much as is already ready, up to
   16 MiB, so playback starts on the first piece. Anything else is 409
   `conflict` with `bytes_ready` in the error body's
   `detail` integer, so the node resumes there. Writes past the item's size are

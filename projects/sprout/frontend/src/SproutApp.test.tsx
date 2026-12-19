@@ -1061,10 +1061,13 @@ describe("Sprout frontend", () => {
     expect(container.querySelector(".desk-module-list")).toBeTruthy();
     expect(container.textContent).toContain("Drill this stop in Speak");
 
+    const warmedBeforeClick = warmed.length;
     await clickLink('a.desk-part-card[href="#/lesson/l-1"]');
     expect(container.querySelector('[data-testid="sprout-lesson-view"]')).toBeTruthy();
     const studioVideo = () => container.querySelector('[data-testid="sprout-studio-video"]');
     expect(studioVideo()?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
+    expect(studioVideo()?.getAttribute("preload")).toBe("auto");
+    expect(warmed.length).toBe(warmedBeforeClick);
     expect(container.textContent).toContain("Queued");
     expect(container.textContent).toContain("Fetching video…");
 

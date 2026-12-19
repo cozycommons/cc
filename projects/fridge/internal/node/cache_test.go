@@ -329,7 +329,7 @@ func TestUploadStartsWithASmallPieceAndGrows(t *testing.T) {
 	if _, err := (Upload{Client: c, Item: testItem, Size: int64(len(plain)), Stream: streamOf(plain, &reads)}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want := "bytes 0-1048575/5242890,bytes 1048576-2097151/5242890,bytes 2097152-4194303/5242890,bytes 4194304-5242889/5242890"
+	want := "bytes 0-262143/5242890,bytes 262144-524287/5242890,bytes 524288-1048575/5242890,bytes 1048576-2097151/5242890,bytes 2097152-4194303/5242890,bytes 4194304-5242889/5242890"
 	if got := strings.Join(fc.ranges, ","); got != want {
 		t.Fatalf("ranges %s", got)
 	}
