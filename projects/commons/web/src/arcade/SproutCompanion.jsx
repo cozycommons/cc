@@ -190,7 +190,7 @@ export default function SproutCompanion({ api, supabase, request }) {
           ...prev,
           due_cards: remaining,
           stats: {
-            ...(prev.stats || {}),
+            ...prev.stats,
             due_cards: Math.max(0, Number(prev.stats?.due_cards || 1) - 1),
           },
         };
