@@ -280,3 +280,38 @@ func TestAnExhaustedDownloadQuotaIsNotABadLogin(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestLocatorStreamsDirectlyByIDWithoutMetadataLookups(t *testing.T) {
+	f, d := testDrive(t)
+	ctx := context.Background()
+	want := payload(300 << 10)
+	if _, err := d.Put(ctx, "a/clip.cold", bytes.NewReader(want), int64(len(want))); err != nil {
+		t.Fatal(err)
+	}
+	obj, err := d.Open(ctx, "a/clip.cold")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := d.ObjectID(obj)
+	if id == "" || d.Scope() == "" {
+		t.Fatalf("id=%q scope=%q", id, d.Scope())
+	}
+	f.ranges = nil
+	queries := 0
+	f.fail = func(r *http.Request) (int, string) {
+		if r.URL.Path == "/drive/v3/files" {
+			queries++
+		}
+		return 0, ""
+	}
+	direct := d.OpenID(ctx, id, obj.Size())
+	s := direct.(remote.Streamer).Stream(ctx, 4096, 128<<10)
+	got, err := io.ReadAll(s)
+	s.Close()
+	if err != nil || !bytes.Equal(got, want[4096:4096+128<<10]) {
+		t.Fatalf("got %d bytes, err %v", len(got), err)
+	}
+	if queries != 0 || len(f.ranges) != 1 {
+		t.Fatalf("queries=%d ranges=%v", queries, f.ranges)
+	}
+}

@@ -22,7 +22,7 @@ export function FridgeVideo({ src, testId, onReady, onError, children }: FridgeV
         src={src}
         controls
         crossOrigin="anonymous"
-        preload="metadata"
+        preload="auto"
         onLoadedMetadata={markReady}
         onLoadedData={markReady}
         onCanPlay={markReady}

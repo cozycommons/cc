@@ -70,6 +70,7 @@ const MAX_TICKET_REFRESHES = 3;
 const MAX_WARM_ATTEMPTS = 2;
 
 const ticketCache = new Map<string, FridgeTicket>();
+const inFlightTickets = new Map<string, Promise<FridgeTicket>>();
 const corpusCache = new Map<string, FridgeCorpusRow[]>();
 const catalogCache = new Map<string, { catalog: SproutFridgeCatalog; baseUrl: string }>();
 const warmedPacks = new Set<string>();
@@ -78,6 +79,7 @@ const prefetchedFiles = new Set<string>();
 
 export function clearFridgeDataCache(): void {
   ticketCache.clear();
+  inFlightTickets.clear();
   corpusCache.clear();
   catalogCache.clear();
   warmedPacks.clear();
@@ -143,19 +145,36 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export function peekFridgeTicket(libraryId: string): FridgeTicket | undefined {
+  const held = ticketCache.get(libraryId);
+  if (held && isSafeFridgeBaseUrl(held.base_url) && Date.parse(held.expires_at) - Date.now() > 60_000) {
+    return held;
+  }
+  return undefined;
+}
+
 export async function getFridgeTicket(libraryId: string, forceRefresh = false): Promise<FridgeTicket> {
   if (!forceRefresh) {
-    const held = ticketCache.get(libraryId);
-    if (held && isSafeFridgeBaseUrl(held.base_url) && Date.parse(held.expires_at) - Date.now() > 60_000) {
-      return held;
+    const held = peekFridgeTicket(libraryId);
+    if (held) return held;
+    const pending = inFlightTickets.get(libraryId);
+    if (pending) return pending;
+  }
+  const request = fridgeApi.ticket(libraryId).then((issued) => {
+    if (!isRecord(issued) || !isSafeFridgeBaseUrl(issued.base_url)) {
+      throw new Error("Fridge returned an invalid playback ticket.");
+    }
+    ticketCache.set(libraryId, issued);
+    return issued;
+  });
+  inFlightTickets.set(libraryId, request);
+  try {
+    return await request;
+  } finally {
+    if (inFlightTickets.get(libraryId) === request) {
+      inFlightTickets.delete(libraryId);
     }
   }
-  const issued = await fridgeApi.ticket(libraryId);
-  if (!isRecord(issued) || !isSafeFridgeBaseUrl(issued.base_url)) {
-    throw new Error("Fridge returned an invalid playback ticket.");
-  }
-  ticketCache.set(libraryId, issued);
-  return issued;
 }
 
 export async function fetchFridgeJson<T>(

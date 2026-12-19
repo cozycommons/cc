@@ -43,3 +43,25 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	*c.n += int64(n)
 	return n, err
 }
+
+type trackWriter struct {
+	w     io.Writer
+	wrote bool
+}
+
+func (t *trackWriter) Write(p []byte) (int, error) {
+	n, err := t.w.Write(p)
+	if n > 0 {
+		t.wrote = true
+	}
+	return n, err
+}
+
+type cachedRemoteID struct {
+	Scope      string `json:"scope"`
+	RemotePath string `json:"remote_path"`
+	ID         string `json:"id"`
+	Size       int64  `json:"size"`
+}
+
+func remoteIDKey(objectID string) string { return "remote_id:" + objectID }

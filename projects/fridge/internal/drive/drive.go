@@ -569,6 +569,21 @@ func (d *Drive) Open(ctx context.Context, rel string) (remote.Object, error) {
 	return &object{ctx: ctx, d: d, id: f.ID, size: f.size()}, nil
 }
 
+func (d *Drive) Scope() string {
+	return d.opts.API + "\x00" + d.opts.RootFolderID + "\x00" + strings.Trim(d.opts.Root, "/")
+}
+
+func (d *Drive) ObjectID(obj remote.Object) string {
+	if o, ok := obj.(*object); ok && o.d == d {
+		return o.id
+	}
+	return ""
+}
+
+func (d *Drive) OpenID(ctx context.Context, id string, size int64) remote.Object {
+	return &object{ctx: ctx, d: d, id: id, size: size}
+}
+
 func (d *Drive) Put(ctx context.Context, rel string, r io.Reader, size int64) (remote.Info, error) {
 	segs, err := segments(rel)
 	if err != nil {
@@ -727,4 +742,7 @@ func (d *Drive) sendChunks(ctx context.Context, session string, r io.Reader, siz
 	}
 }
 
-var _ remote.Remote = (*Drive)(nil)
+var (
+	_ remote.Remote  = (*Drive)(nil)
+	_ remote.Locator = (*Drive)(nil)
+)

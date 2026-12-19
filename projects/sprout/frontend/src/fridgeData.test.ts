@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   clearFridgeDataCache,
   fetchFridgeJson,
+  getFridgeTicket,
   isSafeFridgeBaseUrl,
   isSafeFridgeMemberPath,
   loadFridgeCatalog,
   loadFridgeCorpusLane,
   loadFridgePacks,
   parseFridgeCatalog,
+  peekFridgeTicket,
   safeFridgeMemberUrl,
   searchFridgeCorpus,
 } from "./fridgeData";
@@ -332,5 +334,27 @@ describe("fridgeData hardening", () => {
     expect(rows).toHaveLength(1);
     expect(searchFridgeCorpus(rows, "cantonese", "please")).toHaveLength(1);
     expect(searchFridgeCorpus(rows, "cantonese", "please", 0)).toEqual([]);
+  });
+
+  test("peeks cached tickets synchronously and deduplicates concurrent ticket mints", async () => {
+    let ticketCalls = 0;
+    const baseUrl = "https://files.cozycommons.dev/fridge/c/tok_dedup/";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith(`/library/${LIB_ID}/ticket`)) {
+          ticketCalls += 1;
+          return Response.json({ base_url: baseUrl, expires_at: "2099-01-01T00:00:00Z" });
+        }
+        return new Response("Not Found", { status: 404 });
+      }),
+    );
+
+    expect(peekFridgeTicket(LIB_ID)).toBeUndefined();
+    const [first, second] = await Promise.all([getFridgeTicket(LIB_ID), getFridgeTicket(LIB_ID)]);
+    expect(ticketCalls).toBe(1);
+    expect(first.base_url).toBe(baseUrl);
+    expect(second.base_url).toBe(baseUrl);
+    expect(peekFridgeTicket(LIB_ID)?.base_url).toBe(baseUrl);
   });
 });

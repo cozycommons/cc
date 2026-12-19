@@ -15,7 +15,7 @@ import (
 
 const (
 	MaxChunk    = 64 << 20
-	firstChunk  = 1 << 20
+	firstChunk  = 256 << 10
 	steadyChunk = 16 << 20
 )
 

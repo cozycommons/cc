@@ -725,9 +725,11 @@ func WrappedKey(o *catalog.Object) ([]byte, error) {
 }
 
 type openedArchive struct {
-	obj     remote.Object
-	counted *countingReaderAt
-	archive *archive.Archive
+	obj          remote.Object
+	counted      *countingReaderAt
+	archive      *archive.Archive
+	direct       bool
+	fromStoredID bool
 }
 
 func (f *Freezer) openArchive(ctx context.Context, o *catalog.Object) (*openedArchive, error) {
@@ -745,12 +747,71 @@ func (f *Freezer) openArchive(ctx context.Context, o *catalog.Object) (*openedAr
 		obj.Close()
 		return nil, objectErr(o, err)
 	}
-	return &openedArchive{obj, counted, a}, nil
+	return &openedArchive{obj: obj, counted: counted, archive: a}, nil
 }
 
-func (f *Freezer) memberArchive(ctx context.Context, o *catalog.Object) (*openedArchive, error) {
-	if known := f.archives.get(o.ID); known != nil {
-		return &openedArchive{known.obj, &countingReaderAt{r: known.obj}, known.archive}, nil
+func (f *Freezer) memberArchive(ctx context.Context, o *catalog.Object, want *catalog.Member, wrapped []byte, allowStoredID bool) (*openedArchive, error) {
+	if known := f.archives.get(o.ID); known != nil && (!known.direct || want != nil) {
+		return &openedArchive{
+			obj:          known.obj,
+			counted:      &countingReaderAt{r: known.obj},
+			archive:      known.archive,
+			direct:       known.direct,
+			fromStoredID: known.fromStoredID,
+		}, nil
+	}
+	canDirect := want != nil && wrapped != nil && strings.HasPrefix(want.Mode, "sealed-") &&
+		o.Packed >= 0 && want.Offset <= uint64(o.Packed) && want.Packed <= uint64(o.Packed)-want.Offset
+	if canDirect {
+		dataKey, err := archive.UnwrapKey(wrapped, f.Keys)
+		if err != nil {
+			return nil, objectErr(o, err)
+		}
+		a, err := archive.NewSealed(dataKey)
+		if err != nil {
+			return nil, objectErr(o, err)
+		}
+		loc, hasLoc := f.Remote.(remote.Locator)
+		if allowStoredID && hasLoc {
+			var cached cachedRemoteID
+			if ok, err := f.Catalog.State(remoteIDKey(o.ID), &cached); err == nil && ok &&
+				cached.Scope == loc.Scope() && cached.RemotePath == o.RemotePath && cached.Size == o.Packed && cached.ID != "" {
+				obj := loc.OpenID(context.Background(), cached.ID, o.Packed)
+				if _, isStream := obj.(remote.Streamer); isStream {
+					oa := &openedArchive{obj: obj, counted: &countingReaderAt{r: obj}, archive: a, direct: true, fromStoredID: true}
+					f.archives.put(o.ID, oa)
+					return oa, nil
+				}
+				obj.Close()
+			}
+		}
+		obj, err := f.Remote.Open(ctx, o.RemotePath)
+		if err != nil {
+			return nil, objectErr(o, err)
+		}
+		if obj.Size() != o.Packed {
+			obj.Close()
+			return nil, objectErr(o, fmt.Errorf("%w: remote holds %d bytes, catalog says %d", ErrMismatch, obj.Size(), o.Packed))
+		}
+		if _, isStream := obj.(remote.Streamer); isStream {
+			if hasLoc {
+				if id := loc.ObjectID(obj); id != "" {
+					_ = f.Catalog.SetState(remoteIDKey(o.ID), cachedRemoteID{
+						Scope: loc.Scope(), RemotePath: o.RemotePath, ID: id, Size: o.Packed,
+					})
+				}
+			}
+			oa := &openedArchive{obj: obj, counted: &countingReaderAt{r: obj}, archive: a, direct: true}
+			f.archives.put(o.ID, oa)
+			return oa, nil
+		}
+		counted := &countingReaderAt{r: obj}
+		full, err := f.openVerified(o, counted, obj.Size())
+		if err != nil {
+			obj.Close()
+			return nil, objectErr(o, err)
+		}
+		return &openedArchive{obj: obj, counted: counted, archive: full}, nil
 	}
 	oa, err := f.openArchive(ctx, o)
 	if err != nil {
@@ -832,25 +893,53 @@ func (f *Freezer) StreamMember(ctx context.Context, o *catalog.Object, member st
 	if err != nil {
 		return 0, err
 	}
-	oa, err := f.memberArchive(ctx, o)
+	wrapped, err := WrappedKey(o)
 	if err != nil {
-		return 0, err
+		return 0, objectErr(o, fmt.Errorf("%w: catalog wrapped_key is not base64", catalog.ErrBadSegment))
 	}
-	defer oa.obj.Close()
-	read, err := f.streamFrom(ctx, oa, o, member, want, dict, w)
-	if err != nil {
-		f.archives.drop(o.ID)
+	read, wrote, fromStored, err := f.streamOnce(ctx, o, member, want, wrapped, dict, true, w)
+	if err != nil && fromStored && !wrote && ctx.Err() == nil {
+		_ = f.Catalog.DeleteState(remoteIDKey(o.ID))
+		read2, _, _, err2 := f.streamOnce(ctx, o, member, want, wrapped, dict, false, w)
+		return read + read2, err2
 	}
 	return read, err
 }
 
-func (f *Freezer) streamFrom(ctx context.Context, oa *openedArchive, o *catalog.Object, member string, want *catalog.Member, dict []byte, w io.Writer) (int64, error) {
-	m := findMember(oa.archive, member)
-	if m == nil {
-		return oa.counted.n, objectErr(o, fmt.Errorf("%w: %s", ErrNoMember, member))
+func (f *Freezer) streamOnce(ctx context.Context, o *catalog.Object, member string, want *catalog.Member, wrapped, dict []byte, allowStoredID bool, w io.Writer) (int64, bool, bool, error) {
+	oa, err := f.memberArchive(ctx, o, want, wrapped, allowStoredID)
+	if err != nil {
+		return 0, false, false, err
 	}
-	if want != nil && !sameMember(*want, *m) {
-		return oa.counted.n, objectErr(o, fmt.Errorf("%w: archive index entry for %s differs from the catalog", ErrMismatch, member))
+	defer oa.obj.Close()
+	tw := &trackWriter{w: w}
+	read, err := f.streamFrom(ctx, oa, o, member, want, dict, tw)
+	if err != nil {
+		f.archives.drop(o.ID)
+	}
+	return read, tw.wrote, oa.fromStoredID, err
+}
+
+func (f *Freezer) streamFrom(ctx context.Context, oa *openedArchive, o *catalog.Object, member string, want *catalog.Member, dict []byte, w io.Writer) (int64, error) {
+	var m archive.Member
+	if oa.direct && want != nil {
+		m = archive.Member{
+			Path:   want.Path,
+			Offset: want.Offset,
+			Packed: want.Packed,
+			Size:   want.Size,
+			SHA256: want.SHA256,
+			Mode:   want.Mode,
+		}
+	} else {
+		found := findMember(oa.archive, member)
+		if found == nil {
+			return oa.counted.n, objectErr(o, fmt.Errorf("%w: %s", ErrNoMember, member))
+		}
+		if want != nil && !sameMember(*want, *found) {
+			return oa.counted.n, objectErr(o, fmt.Errorf("%w: archive index entry for %s differs from the catalog", ErrMismatch, member))
+		}
+		m = *found
 	}
 	layouts, err := f.Catalog.Layouts(o.ID)
 	if err != nil {
@@ -860,7 +949,7 @@ func (f *Freezer) streamFrom(ctx context.Context, oa *openedArchive, o *catalog.
 	section := oa.section(ctx, int64(m.Offset), int64(m.Packed))
 	defer section.Close()
 	src := bufio.NewReaderSize(io.TeeReader(section, sealedHash), copyBufferSize)
-	if err := oa.archive.DecodeFrom(src, *m, w, dict); err != nil {
+	if err := oa.archive.DecodeFrom(src, m, w, dict); err != nil {
 		return oa.counted.n, objectErr(o, err)
 	}
 	if l, ok := layouts[member]; ok && hex.EncodeToString(sealedHash.Sum(nil)) != l.SealedSHA256 {
