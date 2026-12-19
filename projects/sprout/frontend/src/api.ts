@@ -321,6 +321,13 @@ async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
+const PUBLIC_HTTP_ORIGIN = /^http:\/\/(?!(?:localhost|127\.0\.0\.1)(?:[:/]|$))/i;
+
+function withHttpsBaseUrl(ticket: FridgeTicket): FridgeTicket {
+  if (typeof ticket?.base_url !== "string") return ticket;
+  return { ...ticket, base_url: ticket.base_url.replace(PUBLIC_HTTP_ORIGIN, "https://") };
+}
+
 export const fridgeApi = {
   library: async (): Promise<FridgeLibraryItem[]> => {
     try {
@@ -347,5 +354,5 @@ export const fridgeApi = {
     fridgeRequest<FridgeTicket>(`/_commons/fridge/library/${encodeURIComponent(libraryId)}/ticket`, {
       method: "POST",
       body: "{}",
-    }),
+    }).then(withHttpsBaseUrl),
 };
