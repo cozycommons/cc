@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { joinNames, plural, shortNames } from '../format.js';
+import { sinksBy } from '../homeStats.js';
 import { AvatarPair, PlayerAvatar, Stepper } from './Primitives.jsx';
 
 const MAX_SCORE_PIPS = 8;
@@ -101,14 +102,15 @@ export function LiveGameCard({ game }) {
   );
 }
 
-function playerDetails(player) {
+function playerDetails(game, player) {
   const details = [];
   if (player.elo_before != null && player.elo_after != null) {
     const change = Math.round(player.elo_after) - Math.round(player.elo_before);
     details.push(`${change > 0 ? '+' : change < 0 ? '−' : ''}${Math.abs(change)} Elo`);
   }
-  if (player.sinks) details.push(plural(player.sinks, 'sink'));
-  if (player.self_sinks) details.push(plural(player.self_sinks, 'self-sink'));
+  const { sinks, selfSinks } = sinksBy(game, player);
+  if (sinks) details.push(plural(sinks, 'sink'));
+  if (selfSinks) details.push(plural(selfSinks, 'self-sink'));
   return details;
 }
 
@@ -131,7 +133,7 @@ export function FinalBoard({ game }) {
                     <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={34} />
                     <span className="dv-row-body">
                       <span className="dv-truncate block">{names[player.user_id]}</span>
-                      {playerDetails(player).map((detail) => <span key={detail} className="dv-player-detail">{detail}</span>)}
+                      {playerDetails(game, player).map((detail) => <span key={detail} className="dv-player-detail">{detail}</span>)}
                     </span>
                   </>
                 );

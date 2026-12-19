@@ -125,7 +125,7 @@ export default function PlayPage({ auth, openStartByDefault = false }) {
   const streaks = summaryQuery.data?.active_streaks;
   const photos = photosQuery.data || [];
   const matches = games || [];
-  const rankingRows = rankings || [];
+  const rankingRows = (rankings || []).filter((row) => row.rank != null);
   const home = useMemo(() => {
     const storyGames = (games || []).slice(0, STORY_GAMES);
     const people = [...(rankings || []), ...(streaks || []), ...storyGames.flatMap((game) => game.players || [])];
