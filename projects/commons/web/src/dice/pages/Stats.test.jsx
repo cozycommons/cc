@@ -65,7 +65,7 @@ describe('Dice Stats', () => {
     mocks.getAllGames.mockResolvedValue([]);
     render(<MemoryRouter><Stats auth={{}} /></MemoryRouter>);
 
-    expect(await screen.findByText('No stats yet! Play a game using the Live Game Feature.')).toBeInTheDocument();
+    expect(await screen.findByText('No stats yet. Play a live game to record stats.')).toBeInTheDocument();
   });
 
   it.each([2, 4])('shows every player in a %s-way tie for first', async (tieSize) => {

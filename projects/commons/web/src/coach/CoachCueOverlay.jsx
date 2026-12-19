@@ -75,7 +75,7 @@ export default function CoachCueOverlay({ token, gameId: propGameId = 'valorant'
               Sticky Cues · {gameId.toUpperCase()}
             </h1>
             <p className="coach-muted" style={{ margin: '3px 0 0' }}>
-              Keep 1–2 crisp reminders visible on a second monitor while you queue.
+              Keep 1–2 short reminders visible on a second monitor while you queue.
             </p>
           </div>
           <Link to="/tape" className="coach-btn">
@@ -118,7 +118,7 @@ export default function CoachCueOverlay({ token, gameId: propGameId = 'valorant'
               </li>
             ))}
             {!cues.length && (
-              <li className="coach-muted">No active cues yet — add 1–2 crisp reminders below.</li>
+              <li className="coach-muted">No active cues yet. Add 1–2 reminders below.</li>
             )}
           </ul>
         )}

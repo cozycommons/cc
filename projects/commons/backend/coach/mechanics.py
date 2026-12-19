@@ -46,7 +46,7 @@ METRICS: tuple[Metric, ...] = (
     Metric("first_err", "First shot off the head", "°", "lower", (0.0, 6.0), "Stop fully and make the first bullet the head."),
     Metric("track", "Later shots off the head", "°", "lower", (0.0, 6.0), "After the first shot, pull down with the recoil and stay on the head."),
     Metric("first_speed", "Speed at your first shot", "m/s", "lower", (0.0, 3.0), "Stop before you fire."),
-    Metric("kill_time", "First shot to kill", "ms", "lower", (0.0, 1000.0), "When the first shot hits the body, fire the next one straight away."),
+    Metric("kill_time", "First shot to kill", "ms", "lower", (0.0, 1000.0), "When the first shot hits the body, fire the next one right away."),
 )
 
 

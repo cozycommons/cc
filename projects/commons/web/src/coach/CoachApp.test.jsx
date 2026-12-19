@@ -483,7 +483,7 @@ describe('CoachApp', { timeout: 20000 }, () => {
     const { playlist } = mockRunViewer.mock.calls[0][2];
     act(() => playlist().onSight('3.6° low'));
     fireEvent.keyDown(document, { key: 'l' });
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toHaveAttribute('aria-pressed', 'true');
     const first = playlist();
     fireEvent.keyDown(screen.getByRole('button', { name: /next/ }), { key: ' ' });
     fireEvent.keyDown(document, { key: 'ArrowRight', ctrlKey: true });
@@ -494,7 +494,7 @@ describe('CoachApp', { timeout: 20000 }, () => {
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     expect(playlist().clip).toEqual(clips[1]);
     act(() => playlist().onSight('above you'));
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toBeDisabled();
     fireEvent.keyDown(document, { key: 'l' });
     expect(screen.getByRole('button', { name: /R3 · Vandal vs Sova above you/ })).toBeVisible();
     fireEvent.keyDown(document, { key: '?' });
@@ -514,7 +514,7 @@ describe('CoachApp', { timeout: 20000 }, () => {
     expect(screen.getByRole('button', { name: /Bind · R3 · Vandal vs Sova/ })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(3));

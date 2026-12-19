@@ -76,7 +76,7 @@ export function LevelSetDialog({ lane, current, onSave }: LevelSetDialogProps) {
               4-Axis Level-Set ({lane === "cantonese" ? "HK Cantonese" : "Taiwan Mandarin"})
             </DialogTitle>
             <DialogDescription className="sp-muted" style={{ margin: "4px 0 0" }}>
-              Measure your jagged profile across Ear, Tone, Reading, and Speaking instead of guessing a single label.
+              Set your current level separately for Ear, Tone, Reading, and Speaking.
             </DialogDescription>
           </div>
           <DialogClose className="sp-btn sp-btn--ghost" aria-label="Close level set">

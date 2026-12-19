@@ -184,8 +184,8 @@ export function diagnoseSyllableTones(
         tone: targets[i].tone,
         status: high ? "high" : "low",
         message: high
-          ? `${targets[i].char} (${targets[i].reading}, T${targets[i].tone}) sat slightly high — relax the pitch down a notch.`
-          : `${targets[i].char} (${targets[i].reading}, T${targets[i].tone}) dipped slightly low — lift it a touch cleaner.`,
+          ? `${targets[i].char} (${targets[i].reading}, T${targets[i].tone}) was slightly high. Try lowering your pitch.`
+          : `${targets[i].char} (${targets[i].reading}, T${targets[i].tone}) was slightly low. Try raising your pitch.`,
       });
     }
   }

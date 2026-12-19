@@ -228,7 +228,7 @@ function Fantasy() {
         </div>
 
         {status === 'empty' && <p className="fx-status">No predictions yet.</p>}
-        {status === 'error' && <div className="fx-status" role="alert"><p>Shot clock ran out.</p><button className="cc-button" onClick={() => { setState({ status: 'loading' }); setAttempt(value => value + 1); }}>Try again</button></div>}
+        {status === 'error' && <div className="fx-status" role="alert"><p>Could not load predictions.</p><button className="cc-button" onClick={() => { setState({ status: 'loading' }); setAttempt(value => value + 1); }}>Try again</button></div>}
         {(data || status === 'loading') && (
           <>
             <OwnersContext.Provider value={owners}><LeagueLinksContext.Provider value={links?.season === data?.year ? links : null}>

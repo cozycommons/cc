@@ -360,7 +360,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     placeCallouts(M);
     realGeometry = true;
     mapName = name;
-    $("about-map").textContent = "The map is drawn from your installed private 3D map pack, in one colour. Doors and other moving objects are left out.";
+    $("about-map").textContent = "The map is drawn from your installed private 3D map pack, in one color. Doors and other moving objects are left out.";
     $("msg").textContent = "";
   }
 

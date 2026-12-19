@@ -4872,7 +4872,7 @@ export function runViewer(game, opening = null, options = {}) {
       $("sentence").textContent = clock(moment.t) + "  " + moment.sentence;
       const names = Object.keys(moment.positions).map(id => (id === moment.me ? "You, " : "") + name(id));
       diagram.setAttribute("role", "img");
-      diagram.setAttribute("aria-label", names.join("; ") + (moment.mate ? ". Nearest teammate: " + moment.distance_m.toFixed(1) + " metres." : ""));
+      diagram.setAttribute("aria-label", names.join("; ") + (moment.mate ? ". Nearest teammate: " + moment.distance_m.toFixed(1) + " meters." : ""));
       renderMomentFilters();
       renderMomentStrip();
       syncReelButtons();

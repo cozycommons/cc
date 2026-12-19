@@ -765,11 +765,11 @@ export class SproutApp {
         ? `- **Measured 4-Axis Level:** Ear L${profile.ear_band} · Tone ${profile.tone_score}% · Read L${profile.read_band} · Speak L${profile.speak_band}${profile.summary ? ` (${profile.summary})` : ""}`
         : "- **Measured 4-Axis Level:** Not calibrated yet — run a quick 4-axis Level-Set check before pitching difficulty.",
       `- **Review Queue:** ${state.stats.due_cards} due / ${state.stats.total_cards} total cards (${state.stats.mastered_cards} mastered)`,
-      `- **Personal Corpus Lake:** ${state.stats.personal_corpus_count} saved real-life sentences`,
+      `- **Saved Phrases:** ${state.stats.personal_corpus_count} saved real-life sentences`,
       "",
       "## Coaching Style",
       "- Phrase-first, spoken cadence (natural Hong Kong Cantonese / Taiwan Mandarin).",
-      "- Explain meanings through character cohesion and figures of speech rather than dry textbook grammar jargon.",
+      "- Explain meanings through character structure and everyday usage.",
       "",
     ];
 

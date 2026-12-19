@@ -255,7 +255,7 @@ function profile(c){
     const pts=path.map(point),[x,y]=pts.at(-1),color=i?"#68e9b3":"#ffad63";
     return '<polyline fill="none" stroke="'+color+'" stroke-width="3" '+(i?'':'stroke-dasharray="6 5"')+' points="'+pts.join(" ")+'"/><circle cx="'+x+'" cy="'+y+'" r="6" stroke="'+color+'" stroke-width="3" fill="#131b23"/>';
   });
-  return '<div class="figure"><div class="key"><b>– – Recorded</b><strong>── Simulated</strong><span>Height vs distance from you</span></div><svg role="img" aria-label="Flash height and horizontal distance in metres, circles mark the pops" viewBox="0 0 550 183"><defs><pattern id="grid" width="'+k+'" height="'+k+'" patternUnits="userSpaceOnUse"><path d="M 0 '+k+' V 0 H '+k+'" stroke="#263440" fill="none"/></pattern></defs><rect width="100%" height="100%" fill="url(#grid)"/>'+lines.join("")+'<g fill="#a3afb9" font-size="12"><text x="24" y="172">Release</text><text x="520" text-anchor="end" y="172">1 square = 1 m</text></g></svg></div>';
+  return '<div class="figure"><div class="key"><b>– – Recorded</b><strong>── Simulated</strong><span>Height vs distance from you</span></div><svg role="img" aria-label="Flash height and horizontal distance in meters, circles mark the pops" viewBox="0 0 550 183"><defs><pattern id="grid" width="'+k+'" height="'+k+'" patternUnits="userSpaceOnUse"><path d="M 0 '+k+' V 0 H '+k+'" stroke="#263440" fill="none"/></pattern></defs><rect width="100%" height="100%" fill="url(#grid)"/>'+lines.join("")+'<g fill="#a3afb9" font-size="12"><text x="24" y="172">Release</text><text x="520" text-anchor="end" y="172">1 square = 1 m</text></g></svg></div>';
 }
 function choose(c){
 
