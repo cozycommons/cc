@@ -15,23 +15,31 @@ export function ScorePips({ score, target }) {
   );
 }
 
-function ChanceBar({ chance, leftTeam }) {
+function ChanceBar({ chance, testChance, leftTeam }) {
   const left = Math.round(chance * 100);
+  const testLeft = testChance === null ? null : Math.round(testChance * 100);
   return (
     <div
       className="dv-chance"
       data-flipped={leftTeam === 'clay'}
       role="img"
-      aria-label={`Left team has a ${left}% chance to win`}
+      aria-label={`Left team has a ${left}% chance to win${testLeft === null ? '' : `, ${testLeft}% by the throw-by-throw odds being tested`}`}
     >
       <span>{left}% to win</span>
       <span className="dv-chance-track"><i style={{ width: `${left}%` }} /></span>
       <span>{100 - left}%</span>
+      {testLeft !== null && (
+        <span className="dv-chance-test">
+          <span>{testLeft}%</span>
+          <span>Throw by throw, testing</span>
+          <span>{100 - testLeft}%</span>
+        </span>
+      )}
     </div>
   );
 }
 
-export function LiveBoard({ roster, score, target, chance, names, avatars, throwerId, onPickThrower }) {
+export function LiveBoard({ roster, score, target, chance, testChance = null, names, avatars, throwerId, onPickThrower }) {
   const sides = [
     { team: roster.leftTeam, players: roster.leftPlayers, score: score[0] },
     { team: roster.rightTeam, players: roster.rightPlayers, score: score[1] },
@@ -61,7 +69,7 @@ export function LiveBoard({ roster, score, target, chance, names, avatars, throw
           </div>
         ))}
       </div>
-      {chance !== null && <ChanceBar chance={chance} leftTeam={roster.leftTeam} />}
+      {chance !== null && <ChanceBar chance={chance} testChance={testChance} leftTeam={roster.leftTeam} />}
     </section>
   );
 }

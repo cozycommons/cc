@@ -38,5 +38,10 @@
       "fifa_actor_id": null
     }
   ],
+  "throw_odds": {
+    "model_id": "throw-by-throw",
+    "model_version": "1.0.0",
+    "team1_win_probability": 0.6589687532126514
+  },
   "virtual": null
 }

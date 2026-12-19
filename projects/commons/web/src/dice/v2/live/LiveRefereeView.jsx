@@ -80,7 +80,7 @@ function PlayLog({ plays, names, scoreByEventId, retossedIds, roster, onEdit }) 
 
 export default function LiveRefereeView({ controller }) {
   const {
-    isDemo, loading, busy, error, match, uiHints, leftChance, canScore, isJoined, lastToast, clearToast, actions,
+    isDemo, loading, busy, error, match, uiHints, leftChance, testOdds, canScore, isJoined, lastToast, clearToast, actions,
   } = controller;
 
   const [throwerId, setThrowerId] = useState('');
@@ -136,6 +136,7 @@ export default function LiveRefereeView({ controller }) {
   const playerStats = match.projection?.player_stats || match.projection?.recorded_stats?.players || {};
   const winBy = match.rules_snapshot?.win_by || 1;
   const chance = isCompleted ? null : leftChance;
+  const testChance = isCompleted ? null : testOdds;
   const teamNames = (ids) => joinNames(ids.map((id) => names[id] || 'Player'));
   const leftNames = teamNames(roster.leftPlayers);
   const rightNames = teamNames(roster.rightPlayers);
@@ -207,6 +208,7 @@ export default function LiveRefereeView({ controller }) {
             score={score}
             target={target}
             chance={chance}
+            testChance={testChance}
             names={names}
             avatars={avatars}
             throwerId={throwerId}

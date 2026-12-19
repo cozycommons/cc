@@ -297,6 +297,24 @@ class LivePulseVirtualOut(BaseModel):
     field_size: int | None = Field(default=None, ge=0)
 
 
+class ThrowOddsOut(BaseModel):
+    model_id: str
+    model_version: str
+    team1_win_probability: float = Field(ge=0, le=1)
+
+
+class ThrowOddsReportOut(BaseModel):
+    verdict: Literal["insufficient_data", "too_close", "better", "worse"]
+    finished_games: int = Field(ge=0)
+    games: int = Field(ge=0)
+    minimum_games: int = Field(gt=0)
+    throws: int = Field(ge=0)
+    score_only_error: float | None = None
+    throw_by_throw_error: float | None = None
+    improvement: float | None = None
+    improvement_margin: float | None = None
+
+
 class LivePulseOut(BaseModel):
     match_version: int = Field(ge=0)
     model_id: str
@@ -306,6 +324,7 @@ class LivePulseOut(BaseModel):
     pregame_model_version: str
     input_timestamp: datetime | None = None
     points: list[LivePulsePointOut]
+    throw_odds: ThrowOddsOut | None = None
     virtual: LivePulseVirtualOut | None = None
 
 
