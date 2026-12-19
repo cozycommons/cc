@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from supabase import Client
 
 from dice.live_projector import effective_event_roots, project_dice_live
-from dice.live_types import DiceLiveError, DiceLiveErrorCode as Code, SavedMatch, SavedRules
+from dice.live_types import OUTCOME_POINTS, DiceLiveError, DiceLiveErrorCode as Code, SavedMatch, SavedRules
 from dice.prediction_model import ACCEPTED_MODEL, predict_features
 from dice.rating_config import CANONICAL_RATING_VERSION
 from dice.rating_consistency import validate_canonical_rating_snapshot
@@ -116,7 +116,7 @@ def _delta(
     outcome: str,
     fifa: dict[str, Any] | None = None,
 ) -> list[int]:
-    points = {"miss": 0, "caught": 0, "point": 1, "sink": 1, "self_sink": 2, "fifa": 1, "invalid": 0}
+    points = OUTCOME_POINTS[row["rules_snapshot"]["scoring_version"]]
     if outcome == "fifa" and fifa and fifa.get("finish") == "goal_saved":
         return [0, 0]
     scoring = next(team for team in row["team_order"] if team != _team(row, player_id)) if outcome in {"self_sink", "fifa"} else _team(row, player_id)

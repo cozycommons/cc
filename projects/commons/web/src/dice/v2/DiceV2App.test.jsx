@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import DiceV2App from './DiceV2App.jsx';
+import livePulse from './live/livePulse.fixture.json';
 import { diceV2Api, DiceV2ApiError, resetDiceV2Cache } from './client.js';
 
 vi.mock('../../contexts/SupabaseContext', () => ({ useSupabase: () => ({ supabase: null }) }));
@@ -81,26 +82,52 @@ describe('Dice v2 (Roman ride)', () => {
       expect(pad().getByRole('heading', { name: 'Alex threw' })).toBeTruthy();
       tap('Point +1');
       expectScore(1, 0);
-      tap('Sink');
-      expectScore(2, 0);
-      expect(pad().getByRole('heading', { name: 'Jordan threw' })).toBeTruthy();
+      tap('Sink +2');
+      expectScore(3, 0);
       tap('Self-sink');
-      expectScore(4, 0);
+      expectScore(3, 2);
       tap('Undo');
-      expectScore(2, 0);
+      expectScore(3, 0);
       tap('Undo');
       expectScore(1, 0);
     });
 
     it('peeks the mascot over the table only while the last play is a sink', () => {
       expect(screen.queryByTestId('sink-peek')).toBeNull();
-      tap('Sink');
+      tap('Sink +2');
       expect(screen.getByTestId('sink-peek')).toBeTruthy();
       tap('Undo');
       expect(screen.queryByTestId('sink-peek')).toBeNull();
-      tap('Sink');
+      tap('Sink +2');
       tap('Miss');
       expect(screen.queryByTestId('sink-peek')).toBeNull();
+    });
+
+    it('gives the dice back only when both teammates score', () => {
+      tap('Point +1');
+      tap('Point +1');
+      expect(pad().getByRole('heading', { name: 'Dice back! Alex threw' })).toBeTruthy();
+      tap('Miss');
+      tap('Point +1');
+      expect(pad().getByRole('heading', { name: 'Jordan threw' })).toBeTruthy();
+    });
+
+    it('offers the trailing team a last chance, then finishes or plays on', () => {
+      tap('Game options');
+      tap(/^Fix the score/);
+      for (let count = 0; count < 5; count += 1) tap('Raise Alex & Sam score');
+      for (let count = 0; count < 4; count += 1) tap('Raise Jordan & Riley score');
+      tap('Set score to 5–4');
+      tap('Give Jordan & Riley a last chance');
+      expect(pad().getByRole('heading', { name: 'Jordan threw' })).toBeTruthy();
+      tap('Miss');
+      tap('No save, finish');
+      expect(screen.getByRole('button', { name: 'Finish game' })).toBeTruthy();
+      tap('Give Jordan & Riley a last chance');
+      expect(pad().getByRole('heading', { name: 'Riley threw' })).toBeTruthy();
+      tap('Point +1');
+      expectScore(5, 5);
+      expect(screen.queryByRole('button', { name: 'No save, finish' })).toBeNull();
     });
 
     it('credits the catcher on a table hit, or nobody', () => {
@@ -182,6 +209,45 @@ describe('Dice v2 (Roman ride)', () => {
       tap('Undo');
       expectScore(5, 0);
     });
+  });
+
+  it('shows the live odds and running score from the real server response', async () => {
+    vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(livePulse);
+    const sink = { id: 'e1', sequence: 1, kind: 'observation', thrower_id: 'a', outcome: 'sink' };
+    vi.spyOn(diceV2Api, 'getLiveGame').mockResolvedValue({
+      id: 'm1', version: 1, status: 'active', ranked: true, score: [2, 0], referees: [],
+      team_order: ['blue', 'clay'], teams: { blue: ['a', 'b'], clay: ['c', 'd'] },
+      player_names: { a: 'Ana', b: 'Ben', c: 'Cal', d: 'Dee' },
+      rules_snapshot: { target_score: 5, win_by: 2, scoring_version: 2 },
+      events: [sink],
+      ui_hints: { suggested_thrower_id: 'b', active_events: [sink], score_by_event_id: { e1: [2, 0] } },
+    });
+    renderV2('/dice/live/m1');
+    const chance = Math.round(livePulse.points.at(-1).team1_win_probability * 100);
+    expect(await screen.findByText(`${chance}% to win`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Ana sank it/ }).textContent).toMatch(/2.0/);
+    expect(screen.getByText('First to 5, win by 2, ranked')).toBeTruthy();
+  });
+
+  it('starts a live game with the chosen target and win-by', async () => {
+    const roster = ['Ana', 'Ben', 'Cal', 'Dee'].map((name, index) => ({ user_id: `p${index}`, display_name: name }));
+    vi.spyOn(diceV2Api, 'searchProfiles').mockResolvedValue(roster);
+    vi.spyOn(diceV2Api, 'getLiveGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getPhotos').mockResolvedValue([]);
+    const create = vi.spyOn(diceV2Api, 'createLiveGame').mockRejectedValue(new Error('stop here'));
+    renderV2('/dice');
+    fireEvent.click(screen.getByRole('button', { name: 'Start a game' }));
+    for (const { display_name: name } of roster) {
+      fireEvent.click(screen.getAllByRole('button', { name: /^Add (blue|clay) player/ })[0]);
+      const choices = await screen.findAllByRole('button', { name: new RegExp(name) });
+      fireEvent.click(choices.at(-1));
+    }
+    fireEvent.click(screen.getByRole('radio', { name: 'First to 11' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Win by 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start game' }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][1].rules_snapshot).toMatchObject({ target_score: 11, win_by: 2, scoring_version: 2 });
   });
 
   describe('logging matches', () => {

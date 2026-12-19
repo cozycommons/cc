@@ -70,7 +70,7 @@ The outcomes and scoring are:
 | `miss` | Legal throw with no table result | none |
 | `caught` | The throw hit the table without scoring; optional `catcher_id` identifies a receiving-team catch | none |
 | `point` | Ordinary point | throwing team +1 |
-| `sink` | Thrower sank the die | throwing team +1 |
+| `sink` | Thrower sank the die | throwing team +2 (`scoring_version` 1: +1) |
 | `self_sink` | Thrower caused a self-sink | opposing team +2 |
 | `fifa` | Receiving team completed a FIFA play | opposing team +1 |
 | `invalid` | Short, low, or both | none |
@@ -90,7 +90,8 @@ An `off_roof` event is a strict attributed terminal event with
 `responsible_player_id` and server-derived `losing_team_id`. It carries no
 client score and is not an observation. The responsible player must be in the
 saved roster, and the losing team must be that player's team. Projection
-immediately sets the absolute score to 0–5 in saved team order, records
+immediately sets the absolute score to 0 against the target in saved team order
+(`scoring_version` 1: always 0–5), records
 `termination_reason=off_roof`, and becomes `completed`; prior observed
 statistics and coverage remain unchanged. A retoss cannot target an off-roof
 event, and off-roof is rejected while a replay decision is pending.
@@ -142,7 +143,7 @@ A checkpoint or completion cannot simply disappear. Its correction and
 replacement are atomic. A checkpoint becomes a checkpoint. A completion
 becomes either another completion or a checkpoint that reopens play.
 An active off-roof may be hard-corrected to reopen the match; the event remains
-in the ledger, but its terminal effect and 0–5 score are removed when earlier
+in the ledger, but its terminal effect and absolute score are removed when earlier
 slots are reprojected.
 
 ## Retosses
@@ -236,6 +237,14 @@ It should not expose event kinds, replacement links, command indexes, or
 coverage-chain mechanics. During a dispute it should pause rather than publish
 a provisional score. Scoring requires a registered user to join as a referee;
 there is no rollout flag or classic Dice fallback.
+
+Teammates throw once each, then the dice pass to the other team. If both
+teammates score a `point` or `sink`, they get the dice back and throw again, for
+as long as both keep scoring.
+
+A game is over when the target and win-by are met. The table may still offer the
+trailing team a save: scoring continues, and the game reopens if the save brings
+the score back inside the win-by. A save is never automatic.
 
 Exact possession, attempt number, and next thrower are advisory in contract
 v1. Partial coverage can omit the facts needed to reconstruct them. The UI may

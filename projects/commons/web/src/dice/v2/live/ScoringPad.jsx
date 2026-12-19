@@ -16,7 +16,7 @@ function PersonButton({ id, names, avatars, team, onClick, disabled }) {
   );
 }
 
-export default function ScoringPad({ roster, names, avatars, throwerId, heading, disabled, onRecord }) {
+export default function ScoringPad({ roster, names, avatars, throwerId, heading, sinkPoints, action = null, disabled, onRecord }) {
   const [step, setStep] = useState('outcome');
   const [kickerId, setKickerId] = useState(null);
 
@@ -54,7 +54,7 @@ export default function ScoringPad({ roster, names, avatars, throwerId, heading,
     <section className="dv-pad" aria-label="Scoring">
       <div className="dv-pad-head">
         <h2 className="dv-h2 dv-truncate">{headings[step]}</h2>
-        {step !== 'outcome' && (
+        {step === 'outcome' ? action : (
           <button type="button" className="dv-pad-back" onClick={() => setStep(step === 'saver' ? 'fifa' : 'outcome')}>Back</button>
         )}
       </div>
@@ -63,7 +63,9 @@ export default function ScoringPad({ roster, names, avatars, throwerId, heading,
         {step === 'outcome' && (
           <>
             <div className="dv-pad-minor">
-              <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'sink' })}>Sink</button>
+              <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'sink' })}>
+                Sink <b>+{sinkPoints}</b>
+              </button>
               <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'self_sink' })}>Self-sink</button>
               <button type="button" className="dv-btn" disabled={disabled} onClick={() => setStep('invalid')}>Short or low</button>
             </div>

@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import pytest
+
 from dice import notifications, repository, routes
 from dice.live_service import create_live_match
 from dice.schemas import DiceGame, GamePlayerOut
@@ -229,7 +231,7 @@ def test_compute_live_ui_hints_suggests_turn_and_tracks_pending_retoss():
         "teams": {"blue": ["p1", "p2"], "clay": ["p3", "p4"]},
     }
     events = [
-        {"id": "e1", "sequence": 1, "kind": "observation", "thrower_id": "p1", "outcome": "point"},
+        {"id": "e1", "sequence": 1, "kind": "observation", "thrower_id": "p1", "outcome": "point", "score_delta": [1, 0]},
     ]
     hints = compute_live_ui_hints(row, events)
     assert hints["suggested_thrower_id"] == "p2"
@@ -243,6 +245,42 @@ def test_compute_live_ui_hints_suggests_turn_and_tracks_pending_retoss():
     assert hints_retoss["pending_retoss"]["event_id"] == "e2"
     assert hints_retoss["suggested_thrower_id"] == "p1"
     assert hints_retoss["retossed_event_ids"] == ["e1"]
+
+
+@pytest.mark.parametrize(
+    ("throws", "thrower_id", "dice_back"),
+    [
+        ([], "p1", False),
+        ([("p1", "miss"), ("p2", "point")], "p3", False),
+        ([("p1", "point"), ("p2", "sink")], "p1", True),
+        ([("p1", "point"), ("p2", "sink"), ("p1", "miss")], "p2", False),
+        ([("p1", "point"), ("p2", "sink"), ("p1", "miss"), ("p2", "point")], "p3", False),
+        ([("p1", "point"), ("p2", "self_sink")], "p3", False),
+        ([("p1", "point"), ("p2", "caught")], "p3", False),
+    ],
+)
+def test_turn_passes_after_both_teammates_unless_both_score(throws, thrower_id, dice_back):
+    row = {"team_order": ["blue", "clay"], "teams": {"blue": ["p1", "p2"], "clay": ["p3", "p4"]}}
+    events = [
+        {"id": f"e{sequence}", "sequence": sequence, "kind": "observation", "thrower_id": thrower,
+         "outcome": outcome, "score_delta": [0, 0]}
+        for sequence, (thrower, outcome) in enumerate(throws, start=1)
+    ]
+    hints = compute_live_ui_hints(row, events)
+    assert (hints["suggested_thrower_id"], hints["dice_back"]) == (thrower_id, dice_back)
+
+
+def test_score_after_each_play_restarts_from_a_fixed_score_and_skips_retossed_throws():
+    row = {"team_order": ["blue", "clay"], "teams": {"blue": ["p1", "p2"], "clay": ["p3", "p4"]}}
+    events = [
+        {"id": "e1", "sequence": 1, "kind": "observation", "thrower_id": "p1", "outcome": "sink", "score_delta": [2, 0]},
+        {"id": "e2", "sequence": 2, "kind": "score_checkpoint", "score": [2, 3]},
+        {"id": "e3", "sequence": 3, "kind": "observation", "thrower_id": "p3", "outcome": "point", "score_delta": [0, 1]},
+        {"id": "e4", "sequence": 4, "kind": "retoss_decision", "target_event_id": "e3"},
+        {"id": "e5", "sequence": 5, "kind": "observation", "thrower_id": "p3", "outcome": "point",
+         "score_delta": [0, 1], "replay_of": "e4"},
+    ]
+    assert compute_live_ui_hints(row, events)["score_by_event_id"] == {"e1": [2, 0], "e2": [2, 3], "e5": [2, 4]}
 
 
 def test_stats_summary_route_scrubs_anonymous_players(monkeypatch):

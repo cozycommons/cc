@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { describePlay } from '../format.js';
+import { nextTurn } from './nextTurn.js';
 
 const DEMO_ROSTER = {
   team_order: ['blue', 'clay'],
@@ -77,7 +78,7 @@ function projectDemoEvents(events, targetScore = 5) {
     }
   }
 
-  const history = [];
+  const scoreByEventId = {};
   for (const event of events) {
     if (event.kind === 'observation') {
       if (retossedIds.has(event.id)) {
@@ -92,7 +93,8 @@ function projectDemoEvents(events, targetScore = 5) {
       }
 
       if (event.outcome === 'point' || event.outcome === 'sink') {
-        score = teamIdx === 0 ? [score[0] + 1, score[1]] : [score[0], score[1] + 1];
+        const gained = event.outcome === 'sink' ? 2 : 1;
+        score = teamIdx === 0 ? [score[0] + gained, score[1]] : [score[0], score[1] + gained];
       } else if (event.outcome === 'self_sink') {
         score = oppIdx === 0 ? [score[0] + 2, score[1]] : [score[0], score[1] + 2];
       } else if (event.outcome === 'caught') {
@@ -133,58 +135,28 @@ function projectDemoEvents(events, targetScore = 5) {
         : 'active';
     }
 
-    history.push({
-      sequence: event.sequence,
-      score: [...score],
-      team1_probability: estimateWinProb(score, targetScore),
-    });
+    scoreByEventId[event.id] = [...score];
   }
 
   if (pendingRetoss && status !== 'completed') {
     status = 'awaiting_replay';
   }
 
-  let suggestedThrowerId = DEMO_ROSTER.teams.blue[0];
-  if (pendingRetoss?.thrower_id) {
-    suggestedThrowerId = pendingRetoss.thrower_id;
-  } else {
-    const throwsSinceCheckpoint = [];
-    for (const ev of events) {
-      if (ev.kind === 'score_checkpoint') throwsSinceCheckpoint.length = 0;
-      else if (ev.kind === 'observation' && !retossedIds.has(ev.id)) throwsSinceCheckpoint.push(ev);
-    }
-    if (throwsSinceCheckpoint.length > 0) {
-      const last = throwsSinceCheckpoint[throwsSinceCheckpoint.length - 1];
-      const lastTeam = teamForPlayer(DEMO_ROSTER.teams, last.thrower_id);
-      let consecutive = 0;
-      for (let i = throwsSinceCheckpoint.length - 1; i >= 0; i -= 1) {
-        if (teamForPlayer(DEMO_ROSTER.teams, throwsSinceCheckpoint[i].thrower_id) === lastTeam) {
-          consecutive += 1;
-        } else {
-          break;
-        }
-      }
-      const otherTeam = lastTeam === 'blue' ? 'clay' : 'blue';
-      const nextTeam = consecutive < 2 ? lastTeam : otherTeam;
-      const members = DEMO_ROSTER.teams[nextTeam];
-      const lastOnNext = [...throwsSinceCheckpoint]
-        .reverse()
-        .find((ev) => teamForPlayer(DEMO_ROSTER.teams, ev.thrower_id) === nextTeam);
-      if (lastOnNext && members.includes(lastOnNext.thrower_id)) {
-        suggestedThrowerId = members[(members.indexOf(lastOnNext.thrower_id) + 1) % members.length];
-      } else {
-        suggestedThrowerId = members[0];
-      }
-    }
+  const throwsSinceCheckpoint = [];
+  for (const ev of events) {
+    if (ev.kind === 'score_checkpoint') throwsSinceCheckpoint.length = 0;
+    else if (ev.kind === 'observation' && !retossedIds.has(ev.id)) throwsSinceCheckpoint.push(ev);
   }
+  const turn = nextTurn(DEMO_ROSTER.team_order, DEMO_ROSTER.teams, throwsSinceCheckpoint);
 
   return {
     score,
     status,
     playerStats,
     probability: estimateWinProb(score, targetScore),
-    history,
-    suggestedThrowerId,
+    scoreByEventId,
+    suggestedThrowerId: pendingRetoss?.thrower_id || turn.throwerId,
+    diceBack: turn.diceBack && !pendingRetoss,
     pendingRetoss,
     retossedIds: [...retossedIds],
   };
@@ -207,7 +179,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
     teams: DEMO_ROSTER.teams,
     player_names: DEMO_ROSTER.player_names,
     player_avatars: DEMO_ROSTER.player_avatars,
-    rules_snapshot: { target_score: targetScore, win_by: 1 },
+    rules_snapshot: { target_score: targetScore, win_by: 1, scoring_version: 2 },
     version: events.length,
     status: projected.status,
     detail_coverage: 'complete',
@@ -224,16 +196,13 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
 
   const uiHints = useMemo(() => ({
     suggested_thrower_id: projected.suggestedThrowerId,
+    dice_back: projected.diceBack,
+    score_by_event_id: projected.scoreByEventId,
     pending_retoss: projected.pendingRetoss,
     retossed_event_ids: projected.retossedIds,
     latest_active_event_id: events.length ? events[events.length - 1].id : null,
     active_events: events,
-  }), [events, projected.pendingRetoss, projected.retossedIds, projected.suggestedThrowerId]);
-
-  const pulse = useMemo(() => ({
-    team1_probability: projected.probability,
-    history: projected.history,
-  }), [projected.history, projected.probability]);
+  }), [events, projected]);
 
   const undo = useCallback(async () => {
     setEvents((prev) => prev.slice(0, -1));
@@ -389,7 +358,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
     error: null,
     match,
     uiHints,
-    pulse,
+    leftChance: projected.probability,
     canScore: projected.status !== 'completed',
     isJoined: true,
     lastToast,

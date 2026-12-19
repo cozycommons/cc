@@ -160,6 +160,69 @@ def _team_for_player(teams: dict[str, list[str]], player_id: str | None) -> str 
     return None
 
 
+def _next_turn(
+    team_order: list[str],
+    teams: dict[str, list[str]],
+    active_events: Sequence[dict[str, Any]],
+    retossed_event_ids: set[str],
+) -> dict[str, Any]:
+    unknown = {"thrower_id": None, "dice_back": False}
+    if len(team_order) != 2 or not all(teams.get(team) for team in team_order):
+        return unknown
+
+    throws: list[dict[str, Any]] = []
+    score_was_set = False
+    for event in active_events:
+        if event.get("kind") == "score_checkpoint":
+            throws = []
+            score_was_set = True
+        elif event.get("kind") == "observation" and event.get("id") not in retossed_event_ids:
+            throws.append(event)
+    if not throws:
+        return unknown if score_was_set else {"thrower_id": teams[team_order[0]][0], "dice_back": False}
+
+    throwing_team = None
+    turn_outcomes: list[str] = []
+    last_thrower_by_team: dict[str, str] = {}
+    for throw in throws:
+        team = _team_for_player(teams, throw.get("thrower_id"))
+        if team not in team_order:
+            return unknown
+        if team != throwing_team or len(turn_outcomes) == len(teams[team]):
+            turn_outcomes = []
+        throwing_team = team
+        turn_outcomes.append(throw["outcome"])
+        last_thrower_by_team[team] = throw["thrower_id"]
+
+    turn_is_over = len(turn_outcomes) == len(teams[throwing_team])
+    dice_back = turn_is_over and len(turn_outcomes) > 1 and all(
+        outcome in {"point", "sink"} for outcome in turn_outcomes
+    )
+    next_team = throwing_team
+    if turn_is_over and not dice_back:
+        next_team = next(team for team in team_order if team != throwing_team)
+    members = teams[next_team]
+    last_thrower = last_thrower_by_team.get(next_team)
+    next_index = (members.index(last_thrower) + 1) % len(members) if last_thrower else 0
+    return {"thrower_id": members[next_index], "dice_back": dice_back}
+
+
+def _score_by_event_id(
+    active_events: Sequence[dict[str, Any]], retossed_event_ids: set[str]
+) -> dict[str, list[int]]:
+    score = [0, 0]
+    scores: dict[str, list[int]] = {}
+    for event in active_events:
+        if event.get("kind") in {"score_checkpoint", "completion"}:
+            score = list(event["score"])
+        elif event.get("kind") == "observation" and event["id"] not in retossed_event_ids:
+            score = [total + gained for total, gained in zip(score, event["score_delta"], strict=True)]
+        else:
+            continue
+        scores[event["id"]] = score
+    return scores
+
+
 def compute_live_ui_hints(row: dict[str, Any], events: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Derive UI hints (turn suggestion, pending retoss, active log) from canonical events."""
     team_order: list[str] = list(row.get("team_order") or [])
@@ -206,55 +269,13 @@ def compute_live_ui_hints(row: dict[str, Any], events: Sequence[dict[str, Any]])
 
     latest_active_event_id = active_events[-1]["id"] if active_events else None
 
-    # Advisory turn suggestion: after the latest score checkpoint, alternate
-    # teams every 2 non-retossed throws and rotate between teammates.
-    suggested_thrower_id = None
-    if pending_retoss and pending_retoss.get("thrower_id"):
-        suggested_thrower_id = pending_retoss["thrower_id"]
-    elif len(team_order) == 2:
-        throws_since_checkpoint: list[dict[str, Any]] = []
-        for event in active_events:
-            if event.get("kind") == "score_checkpoint":
-                throws_since_checkpoint = []
-                continue
-            if event.get("kind") == "observation" and event.get("id") not in retossed_event_ids:
-                throws_since_checkpoint.append(event)
-
-        if throws_since_checkpoint:
-            last_throw = throws_since_checkpoint[-1]
-            last_thrower = last_throw.get("thrower_id")
-            last_team = _team_for_player(teams, last_thrower)
-            if last_team in team_order:
-                consecutive_on_team = 0
-                for item in reversed(throws_since_checkpoint):
-                    if _team_for_player(teams, item.get("thrower_id")) == last_team:
-                        consecutive_on_team += 1
-                    else:
-                        break
-                other_team = team_order[1] if last_team == team_order[0] else team_order[0]
-                next_team = last_team if consecutive_on_team < 2 else other_team
-                next_members = teams.get(next_team) or []
-                if next_members:
-                    last_on_next_team = next(
-                        (
-                            item.get("thrower_id")
-                            for item in reversed(throws_since_checkpoint)
-                            if _team_for_player(teams, item.get("thrower_id")) == next_team
-                        ),
-                        None,
-                    )
-                    if last_on_next_team in next_members and len(next_members) > 1:
-                        idx = next_members.index(last_on_next_team)
-                        suggested_thrower_id = next_members[(idx + 1) % len(next_members)]
-                    else:
-                        suggested_thrower_id = next_members[0]
-        elif latest_score_checkpoint_sequence is None:
-            first_members = teams.get(team_order[0]) or []
-            if first_members:
-                suggested_thrower_id = first_members[0]
+    turn = _next_turn(team_order, teams, active_events, set(retossed_event_ids))
+    suggested_thrower_id = (pending_retoss or {}).get("thrower_id") or turn["thrower_id"]
 
     return {
         "suggested_thrower_id": suggested_thrower_id,
+        "dice_back": turn["dice_back"] and not pending_retoss,
+        "score_by_event_id": _score_by_event_id(active_events, set(retossed_event_ids)),
         "pending_retoss": pending_retoss,
         "corrected_event_ids": corrected_event_ids,
         "retossed_event_ids": retossed_event_ids,

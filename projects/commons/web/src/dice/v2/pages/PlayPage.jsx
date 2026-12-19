@@ -4,7 +4,7 @@ import { diceV2Api, useDiceQuery } from '../client.js';
 import { LiveGameCard } from '../components/Board.jsx';
 import MatchList from '../components/MatchList.jsx';
 import PhotoStrip from '../components/PhotoStrip.jsx';
-import { BottomSheet, Empty, ErrorBanner, QueryState } from '../components/Primitives.jsx';
+import { BottomSheet, Empty, ErrorBanner, QueryState, SegmentedControl } from '../components/Primitives.jsx';
 import RankedRow from '../components/RankedRow.jsx';
 import TeamPicker from '../components/TeamPicker.jsx';
 import { slotsFor, teamsAreComplete } from '../components/teamSlots.js';
@@ -13,13 +13,13 @@ import { newRequestKey } from '../format.js';
 const FIRST_PAGE = 15;
 const PAGE_STEP = 20;
 const SLOTS = slotsFor('2v2');
+const TARGET_OPTIONS = [5, 11].map((value) => ({ value, label: `First to ${value}` }));
+const WIN_BY_OPTIONS = [1, 2].map((value) => ({ value, label: `Win by ${value}` }));
 
-const DEFAULT_RULES = {
+const BASE_RULES = {
   contract_version: 1,
   ruleset_version: 1,
-  scoring_version: 1,
-  target_score: 5,
-  win_by: 1,
+  scoring_version: 2,
   call_policy: {
     low_call_deadline: 'before_surface_contact',
     low_call_exceptions: [],
@@ -34,6 +34,8 @@ function StartGameForm({ auth }) {
   const navigate = useNavigate();
   const [players, setPlayers] = useState([null, null, null, null]);
   const [ranked, setRanked] = useState(true);
+  const [target, setTarget] = useState(5);
+  const [winBy, setWinBy] = useState(1);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState(null);
   const requestKey = useRef(newRequestKey());
@@ -49,7 +51,7 @@ function StartGameForm({ auth }) {
       const created = await diceV2Api.createLiveGame(auth.token, {
         team_order: ['blue', 'clay'],
         teams: { blue: ids.slice(0, 2), clay: ids.slice(2) },
-        rules_snapshot: DEFAULT_RULES,
+        rules_snapshot: { ...BASE_RULES, target_score: target, win_by: winBy },
         ranked,
       }, requestKey.current);
       navigate(`/dice/live/${created.id}`);
@@ -67,6 +69,8 @@ function StartGameForm({ auth }) {
   return (
     <form className="dv-stack-md" onSubmit={start}>
       <TeamPicker slots={SLOTS} players={players} onChangePlayers={changeAnd(setPlayers)} />
+      <SegmentedControl role="radiogroup" ariaLabel="Play to" options={TARGET_OPTIONS} value={target} onChange={changeAnd(setTarget)} />
+      <SegmentedControl role="radiogroup" ariaLabel="Win by" options={WIN_BY_OPTIONS} value={winBy} onChange={changeAnd(setWinBy)} />
       <RankedRow ranked={ranked} onChange={changeAnd(setRanked)} />
       <ErrorBanner error={error} title="Couldn’t start the game" />
       <button type="submit" disabled={!ready || starting} className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block">

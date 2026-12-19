@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from dice.live_types import (
     DICE_LIVE_EVENT_ADAPTER,
+    OUTCOME_POINTS,
     DiceLiveError,
     DiceLiveErrorCode as Code,
     DiceLiveEvent,
@@ -20,6 +21,7 @@ from dice.live_types import (
     EventEnvelope,
     SavedMatch,
     SavedRules,
+    off_roof_winning_score,
 )
 
 Event = dict[str, Any]
@@ -291,15 +293,7 @@ def _project(
         _duplicate_event(targeted_retosses, "target_event_id"),
     )
 
-    points = {
-        "miss": 0,
-        "caught": 0,
-        "point": 1,
-        "sink": 1,
-        "self_sink": 2,
-        "fifa": 1,
-        "invalid": 0,
-    }
+    points = OUTCOME_POINTS[rules["scoring_version"]]
     for event in ordered:
         if event["kind"] != "observation":
             continue
@@ -859,7 +853,8 @@ def _project(
                     fifa_saves[event["fifa"]["saver_id"]] += 1
             observations += 1
         elif event["kind"] == "off_roof":
-            score = [0, 5] if event["losing_team_id"] == team_order[0] else [5, 0]
+            winning_score = off_roof_winning_score(rules["scoring_version"], rules["target_score"])
+            score = [0, winning_score] if event["losing_team_id"] == team_order[0] else [winning_score, 0]
             termination_reason = "off_roof"
         elif event["kind"] in {"score_checkpoint", "completion"}:
             score = event["score"][:]

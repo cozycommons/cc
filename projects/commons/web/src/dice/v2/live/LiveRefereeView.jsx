@@ -48,14 +48,14 @@ function LiveHeader({ title, subtitle, onMenu, children }) {
   );
 }
 
-function PlayLog({ plays, names, scoreBySequence, retossedIds, roster, onEdit }) {
+function PlayLog({ plays, names, scoreByEventId, retossedIds, roster, onEdit }) {
   if (plays.length === 0) return <p className="dv-note" style={{ paddingLeft: 8 }}>Every throw you record shows up here. Tap one to fix it.</p>;
   return (
     <ol className="dv-list dv-plays">
       {[...plays].reverse().slice(0, MAX_SHOWN_PLAYS).map((play) => {
         const index = plays.indexOf(play);
-        const score = scoreBySequence[play.sequence];
-        const previous = scoreBySequence[plays[index - 1]?.sequence] || [0, 0];
+        const score = scoreByEventId[play.id];
+        const previous = scoreByEventId[plays[index - 1]?.id] || [0, 0];
         const scoringTeam = score && (score[0] > previous[0] ? roster.leftTeam : score[1] > previous[1] ? roster.rightTeam : undefined);
         const playerId = leadPlayerId(play);
         return (
@@ -80,7 +80,7 @@ function PlayLog({ plays, names, scoreBySequence, retossedIds, roster, onEdit })
 
 export default function LiveRefereeView({ controller }) {
   const {
-    isDemo, loading, busy, error, match, uiHints, pulse, canScore, isJoined, lastToast, clearToast, actions,
+    isDemo, loading, busy, error, match, uiHints, leftChance, canScore, isJoined, lastToast, clearToast, actions,
   } = controller;
 
   const [throwerId, setThrowerId] = useState('');
@@ -134,15 +134,24 @@ export default function LiveRefereeView({ controller }) {
   const pendingRetoss = uiHints?.pending_retoss || null;
   const retossedIds = new Set(uiHints?.retossed_event_ids || []);
   const playerStats = match.projection?.player_stats || match.projection?.recorded_stats?.players || {};
-  const scoreBySequence = Object.fromEntries((pulse?.history || []).filter((point) => point.score).map((point) => [point.sequence, point.score]));
-  const chance = !isCompleted && typeof pulse?.team1_probability === 'number' ? pulse.team1_probability : null;
+  const winBy = match.rules_snapshot?.win_by || 1;
+  const sinkPoints = match.rules_snapshot?.scoring_version === 1 ? 1 : 2;
+  const chance = isCompleted ? null : leftChance;
   const teamNames = (ids) => joinNames(ids.map((id) => names[id] || 'Player'));
   const leftNames = teamNames(roster.leftPlayers);
   const rightNames = teamNames(roster.rightPlayers);
   const leaders = score[0] > score[1] ? leftNames : rightNames;
+  const trailers = score[0] > score[1] ? rightNames : leftNames;
   const leadingScore = `${Math.max(...score)}–${Math.min(...score)}`;
   const canManage = isDemo || isJoined;
   const showFinish = isReady && !keepScoring;
+
+  const offerSave = () => {
+    const trailingPlayers = score[0] > score[1] ? roster.rightPlayers : roster.leftPlayers;
+    const lastToThrow = plays.findLast((play) => trailingPlayers.includes(play.thrower_id))?.thrower_id;
+    setKeepScoring(true);
+    setThrowerId(trailingPlayers.find((id) => id !== lastToThrow));
+  };
 
   const recordPlay = (play) => actions.recordThrow({
     throwerId,
@@ -177,11 +186,16 @@ export default function LiveRefereeView({ controller }) {
   else if (latestPlay) lastPlayText = describePlay(latestPlay, names);
   else if (!canScore) lastPlayText = 'No throws yet';
 
+  const throwerName = names[throwerId] || 'Player';
+  let padHeading = `${throwerName} threw`;
+  if (pendingRetoss) padHeading = `${throwerName} retosses`;
+  else if (uiHints?.dice_back && throwerId === suggestedId) padHeading = `Dice back! ${throwerName} threw`;
+
   return (
     <div data-busy={busy}>
       <LiveHeader
         title={isDemo ? 'Demo game' : isCompleted ? 'Final score' : 'Live game'}
-        subtitle={isDemo ? 'Nothing here is saved' : `First to ${target}, ${match.ranked ? 'ranked' : 'unranked'}`}
+        subtitle={isDemo ? 'Nothing here is saved' : `First to ${target}, win by ${winBy}, ${match.ranked ? 'ranked' : 'unranked'}`}
         onMenu={canManage ? () => setSheet('menu') : null}
       >
         {latestPlay?.outcome === 'sink' && <SinkPeek key={latestPlay.sequence} />}
@@ -208,7 +222,9 @@ export default function LiveRefereeView({ controller }) {
               names={names}
               avatars={avatars}
               throwerId={throwerId}
-              heading={pendingRetoss ? `${names[throwerId]} retosses` : `${names[throwerId] || 'Player'} threw`}
+              heading={padHeading}
+            sinkPoints={sinkPoints}
+            action={isReady && <button type="button" className="dv-pad-back" disabled={busy} onClick={() => setKeepScoring(false)}>No save, finish</button>}
               disabled={busy}
               onRecord={recordPlay}
             />
@@ -218,7 +234,7 @@ export default function LiveRefereeView({ controller }) {
             <div className="dv-result">
               <h2>{leaders} win {leadingScore}</h2>
               <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" disabled={busy} onClick={actions.finish}>Finish game</button>
-              <button type="button" className="dv-btn dv-btn-plain dv-btn-block" onClick={() => setKeepScoring(true)}>Keep scoring</button>
+              <button type="button" className="dv-btn dv-btn-plain dv-btn-block" onClick={offerSave}>Give {trailers} a last chance</button>
             </div>
           )}
 
@@ -236,7 +252,7 @@ export default function LiveRefereeView({ controller }) {
           <PlayLog
             plays={plays}
             names={{ full: fullNames, short: names, avatars }}
-            scoreBySequence={scoreBySequence}
+            scoreByEventId={uiHints?.score_by_event_id || {}}
             retossedIds={retossedIds}
             roster={roster}
             onEdit={canScore ? openEdit : null}
@@ -286,6 +302,7 @@ export default function LiveRefereeView({ controller }) {
                 avatars={avatars}
                 throwerId={editThrowerId}
                 heading="What happened?"
+                sinkPoints={sinkPoints}
                 disabled={busy}
                 onRecord={(play) => thenClose(() => actions.changeThrow({ targetEventId: editingPlay.id, throwerId: editThrowerId, ...play }))()}
               />
