@@ -11,6 +11,7 @@ import re
 import tempfile
 import threading
 import time
+from urllib.error import HTTPError
 import urllib.request
 import webbrowser
 
@@ -23,21 +24,48 @@ class Blob(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("data", ctypes.c_void_p)]
 
 
+def _atomic_replace(tmp: Path, path: Path, *, attempts: int = 8, delay: float = 0.05) -> None:
+    for attempt in range(attempts):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(delay * (attempt + 1))
+
+
 def dpapi(value: bytes, *, protect: bool) -> bytes:
     buffer = ctypes.create_string_buffer(value)
     source = Blob(len(value), ctypes.addressof(buffer))
     output = Blob()
     crypt = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     transform = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
+    transform.argtypes = [
+        ctypes.POINTER(Blob),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(Blob),
+    ]
+    transform.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
     if not transform(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(output)):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         return ctypes.string_at(output.data, output.size)
     finally:
-        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(output.data))
+        if output.data:
+            kernel.LocalFree(ctypes.c_void_p(output.data))
 
 
 def save_token(path: Path, token: str) -> None:
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("Device token cannot be empty")
     data = token.encode("ascii")
     if os.name == "nt":
         data = dpapi(data, protect=True)
@@ -47,7 +75,7 @@ def save_token(path: Path, token: str) -> None:
     try:
         with file:
             file.write(data)
-        tmp.replace(path)
+        _atomic_replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -120,7 +148,16 @@ class TapeDevice:
                 time.sleep(3)
                 if generation != self.generation:
                     return
-                result = post(f"/devices/enroll/{eid}/poll", {"poll_secret": info["poll_secret"]})
+                try:
+                    result = post(f"/devices/enroll/{eid}/poll", {"poll_secret": info["poll_secret"]})
+                except HTTPError as err:
+                    code = err.code
+                    err.close()
+                    if 400 <= code < 500 and code not in (408, 429):
+                        return
+                    continue
+                except (OSError, HTTPException):
+                    continue
                 if result["state"] == "pending":
                     continue
                 if result["state"] == "denied":
@@ -134,6 +171,9 @@ class TapeDevice:
                     return
                 break
             error = "Request expired. Connect again."
+        except HTTPError as err:
+            err.close()
+            return
         except (OSError, HTTPException, ValueError, KeyError, TypeError, webbrowser.Error):
             return
         finally:

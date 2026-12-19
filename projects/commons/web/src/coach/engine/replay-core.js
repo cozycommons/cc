@@ -32,12 +32,16 @@ function weaponRank(name) {
 }
 
 export function runViewer(game, opening = null, options = {}) {
-  const $ = (id) => document.getElementById(id);
   const qs = new URLSearchParams(options.query ?? location.search);
   const hostEl = options.rootEl || document.body;
+  const $ = (id) => {
+    const esc = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(id) : id;
+    return hostEl.querySelector(`#${esc}`) || document.getElementById(id);
+  };
   const lifecycle = new AbortController();
   let disposed = false;
   let animId = 0;
+  let modeSeq = 0;
   const guided = game.flashLessons && qs.get("lesson") === "flashes";
   let guide = null;
   const reference = !!game.sourceCamera && qs.has("map") && qs.has("cam") && !qs.has("replay");
@@ -1359,13 +1363,14 @@ export function runViewer(game, opening = null, options = {}) {
     n = round.round;
     R = round;
     if (!game.source && roundChanged && matchId && !guided && !embed) {
-      options.onRecordingChanged?.({ id: matchId, round: n, map: round.map });
+      options.onRecordingChanged?.({ id: String(matchId).replace(/::r\d+$/, ""), round: n, map: round.map });
     }
     if (game.source && round.id) {
       if (switching || round.id !== matchId) {
         matchId = round.id;
+        const canonicalId = String(matchId).replace(/::r\d+$/, "");
         if (typeof options.onRecordingChanged === "function") {
-          options.onRecordingChanged({ id: matchId, round: n, map: round.map });
+          options.onRecordingChanged({ id: canonicalId, round: n, map: round.map });
         } else {
           history.replaceState(history.state, "", replayURL(matchId));
         }
@@ -1714,7 +1719,7 @@ export function runViewer(game, opening = null, options = {}) {
       } else if (msg.cmd === "ping") {
         emitEmbedState(false);
       }
-    });
+    }, { signal: lifecycle.signal });
   }
 
   function escapeText(value) {
@@ -4765,6 +4770,7 @@ export function runViewer(game, opening = null, options = {}) {
 
   async function setViewerMode(nextMode) {
     if (disposed || game.source || !R) return;
+    const seq = ++modeSeq;
     const wantStudy = nextMode === "study";
     if (wantStudy === studying) {
       if (!wantStudy && nextMode === "lab" && flashLab && !flashLab.isOpen) flashLab.toggle(true, "lab");
@@ -4788,7 +4794,7 @@ export function runViewer(game, opening = null, options = {}) {
       xrayOn = pipOn = false;
       elNames.checked = elCalls.checked = false;
       const inst = await ensureStudyInstance();
-      if (!inst || disposed) return;
+      if (!inst || disposed || seq !== modeSeq) return;
       studying = true;
       study = inst;
       hostEl.classList.add("study");
@@ -4853,6 +4859,7 @@ export function runViewer(game, opening = null, options = {}) {
       resize();
       xrayOn = false;
       const { flashCourse } = await game.flashLessons();
+      if (disposed) return;
       guide = await flashCourse({
         async load(id, round) {
           playing = false;
@@ -4870,10 +4877,12 @@ export function runViewer(game, opening = null, options = {}) {
           speed = rate || 1;
         },
       });
+      if (disposed) return;
       return guide.start();
     }
     opening?.advance(2,"Reading the recording","Finding rounds and key moments");
     const data = await game.moments(matchId, qs);
+    if (disposed) return;
     if (data.title) $("title").textContent = data.title;
     if (data.message) { $("msg").textContent = data.message; return; }
     allMoments = data.moments;
@@ -4892,7 +4901,9 @@ export function runViewer(game, opening = null, options = {}) {
         return openMoment(i);
       }
     }
-    await loadRound(game.source && !qs.has("round") ? undefined : n); setMode(false);
+    await loadRound(game.source && !qs.has("round") ? undefined : n);
+    if (disposed) return;
+    setMode(false);
     if (autoPlayOnOpen && !embed) elPlay.click();
     if (game.expectMoments && !qs.has("round") && !moments.length) $("msg").textContent = "There are no measured moments for this game yet.";
   }
@@ -4992,12 +5003,13 @@ export function runViewer(game, opening = null, options = {}) {
   };
   $("step-back").onclick = () => stepBy(-0.1);
   $("step-fwd").onclick = () => stepBy(0.1);
-  $("speed").onchange = (e) => { speed = Number(e.target.value); };
+  $("speed").onchange = (e) => { speed = Number(e.target.value); e.target.blur(); };
   elSeek.addEventListener("pointerdown", () => { scrubbing = true; }, { signal: lifecycle.signal });
   addEventListener("pointerup", () => {
     if (scrubbing) {
       scrubbing = false;
       if (elSeekTip) elSeekTip.hidden = true;
+      elSeek.blur();
     }
   }, { signal: lifecycle.signal });
   elSeek.oninput = (e) => {
@@ -5020,7 +5032,10 @@ export function runViewer(game, opening = null, options = {}) {
       const row = R.rounds.find(r => r.n === n);
       chooseRound({ id: row.id || matchId, round: n, map: R.map });
       e.target.blur();
-    } else loadRound(n).catch(showError);
+    } else {
+      loadRound(n).catch(showError);
+      e.target.blur();
+    }
   };
   $("follow").onchange = (e) => {
     follow = e.target.value || null;
@@ -5028,11 +5043,32 @@ export function runViewer(game, opening = null, options = {}) {
     overview = false;
     hasFollowPos = false;
     applyEyes();
+    e.target.blur();
   };
   addEventListener("keydown", (e) => {
     if (guided || studying) return;
+    if ($("round-picker")?.open) return;
+    if (e.key === "Escape") {
+      if (flashInspectMode) {
+        e.preventDefault();
+        flashLab.clear3d();
+        flashInspectMode = false;
+        resetOrbitDefaults();
+        eyes = true;
+        applyEyes();
+        if (moment && !playing && !quizOn) showCoachCard();
+        return;
+      }
+      if (drawerOpen) { e.preventDefault(); closeDrawer(); return; }
+      if (hostEl.classList.contains("expanded")) {
+        e.preventDefault();
+        hostEl.classList.remove("expanded");
+        elBarExpand?.setAttribute("aria-pressed", "false");
+        resize();
+        return;
+      }
+    }
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
-    if ($("round-picker").open) return;
     if (!reference) {
       const k = e.key.toLowerCase();
       if (flashLab && k === "f") { e.preventDefault(); flashLab.toggle(); frozenFrame = ""; return; }
@@ -5071,27 +5107,7 @@ export function runViewer(game, opening = null, options = {}) {
         return;
       }
     }
-    if (e.key === "Escape") {
-      if (flashInspectMode) {
-        e.preventDefault();
-        flashLab.clear3d();
-        flashInspectMode = false;
-        resetOrbitDefaults();
-        eyes = true;
-        applyEyes();
-        if (moment && !playing && !quizOn) showCoachCard();
-        return;
-      }
-      if (drawerOpen) { e.preventDefault(); closeDrawer(); return; }
-      if (hostEl.classList.contains("expanded")) {
-        e.preventDefault();
-        hostEl.classList.remove("expanded");
-        elBarExpand?.setAttribute("aria-pressed", "false");
-        resize();
-        return;
-      }
-    }
-    if (e.target.tagName === "BUTTON" && !e.target.closest(".player-card")) return;
+    if (e.target.closest?.("button,summary,a") && !e.target.closest(".player-card")) return;
     if (moment) {
       const mk = e.key.toLowerCase();
       if (e.key === "Enter" && elCoachCard && !elCoachCard.hidden) {
@@ -5218,17 +5234,28 @@ export function runViewer(game, opening = null, options = {}) {
     frozenFrame = "";
   }).catch((err) => { if (!disposed) showError(err); });
 
+  const kayo3dHandle = window.kayo3d;
   function dispose() {
     if (disposed) return;
     disposed = true;
     loadSeq++;
+    modeSeq++;
     lifecycle.abort();
     stageResizeObserver.disconnect();
     if (animId) cancelAnimationFrame(animId);
     if (reelHoldTimer) clearTimeout(reelHoldTimer);
+    if (window.kayo3d === kayo3dHandle) delete window.kayo3d;
     try { studyInstance?.deactivate?.(); } catch {}
+    try { map?.dispose?.(); } catch {}
+    try { sourceFx?.dispose?.(); } catch {}
     sandbox?.dispose();
     try { flashLab?.dispose?.(); } catch {}
+    try {
+      scene.traverse((o) => {
+        o.geometry?.dispose?.();
+        for (const m of [o.material].flat()) m?.dispose?.();
+      });
+    } catch {}
     try { worldGlowTex.dispose(); } catch {}
     try { controls.dispose(); } catch {}
     try { replayAudio?.dispose?.(); } catch {}
@@ -5256,6 +5283,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (disposed) return;
     const targetRound = Number(roundNum);
     const targetT = Number(tSec);
+    if (moment) setMode(false);
     if (R && Number.isInteger(targetRound) && targetRound !== R.round) {
       await loadRound(targetRound);
       if (disposed) return;

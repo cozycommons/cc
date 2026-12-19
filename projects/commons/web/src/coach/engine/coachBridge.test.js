@@ -954,4 +954,54 @@ describe('coachBridge contracts', () => {
     const radarRes = await coachFetch('/api/csgo-radar/de_mirage');
     expect(radarRes.status).toBe(404);
   });
+
+  it('infers Source start/end defaults, survives offline local node fetch errors, and preserves localNodeUrl on prefetch', async () => {
+    const cs2Doc = {
+      game: 'cs2',
+      map: 'de_mirage',
+      players: { p1: { name: 'Matt', team: 'CT' } },
+      tracks: { p1: [[4.5, 1, 2, 0, 90, 0, 0], [32.25, 3, 4, 0, 90, 0, 0]] },
+    };
+    configureCoachBridge({
+      getToken: () => '',
+      gameId: 'cs2',
+      localNodeUrl: 'http://127.0.0.1:8765',
+      maps: [],
+      matches: [{ match_id: 'offline-m1', public_id: 'offline-m1', map_id: 'de_mirage' }],
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.startsWith('http://127.0.0.1:8765/')) {
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      if (s.includes('/coach/public/matches/offline-m1/replay?game_id=cs2')) {
+        return Promise.resolve(new Response(JSON.stringify(cs2Doc), { status: 200 }));
+      }
+      if (s.includes('/coach/public/matches/offline-m1?game_id=cs2')) {
+        return Promise.resolve(new Response(JSON.stringify({ match: { match_id: 'offline-m1', map_id: 'de_mirage' } }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    // Offline local node gracefully falls back to 404 for map geometry instead of throwing
+    const mapRes = await coachFetch('/api/cs2-maps/de_mirage');
+    expect(mapRes.status).toBe(404);
+
+    // Offline local node gracefully returns 503 for /api/viewer-rounds listing
+    const listRes = await coachFetch('/api/viewer-rounds');
+    expect(listRes.status).toBe(503);
+
+    // Cloud Source round defaults start/end from track timestamps
+    const roundRes = await coachFetch('/api/viewer-rounds/offline-m1');
+    expect(roundRes.ok).toBe(true);
+    const round = await roundRes.json();
+    expect(round.start).toBe(4.5);
+    expect(round.end).toBe(32.25);
+
+    // Prefetch preserves configured localNodeUrl rather than wiping it
+    prefetchCoach3DSession({ token: '', gameId: 'cs2', maps: [], matchId: 'offline-m1' });
+    const listAfter = await coachFetch('/api/viewer-rounds');
+    expect(listAfter.status).toBe(503);
+  });
 });

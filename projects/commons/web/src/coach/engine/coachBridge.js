@@ -121,21 +121,29 @@ export function configureCoachBridge({
   maps = [],
   mapMeta = null,
   matches = [],
+  preserveMatches = false,
+  preserveLocalNode = false,
 }) {
   const prevShare = bridgeState.shareToken;
   const prevNode = bridgeState.localNodeUrl;
+  const prevGame = bridgeState.gameId;
   bridgeState.getToken = getToken;
   bridgeState.shareToken = shareToken || null;
   bridgeState.sharedMatch = sharedMatch || null;
   bridgeState.gameId = gameId;
-  bridgeState.localNodeUrl =
-    localNodeUrl != null ? normalizeLocalNodeUrl(localNodeUrl) : getSavedLocalNodeUrl();
-  if (prevShare !== bridgeState.shareToken || prevNode !== bridgeState.localNodeUrl) {
+  if (!preserveLocalNode) {
+    bridgeState.localNodeUrl =
+      localNodeUrl != null ? normalizeLocalNodeUrl(localNodeUrl) : getSavedLocalNodeUrl();
+  }
+  if (prevShare !== bridgeState.shareToken || prevNode !== bridgeState.localNodeUrl || prevGame !== bridgeState.gameId) {
     bridgeState.replayCache.clear();
     bridgeState.matchCache.clear();
     for (const fn of bridgeState.cacheClearers) fn(null);
   }
-  bridgeState.mapsByKey.clear();
+  if (!preserveMatches) {
+    bridgeState.mapsByKey.clear();
+    bridgeState.cloudMatchIds.clear();
+  }
   for (const m of maps || []) {
     if (m?.map_id) bridgeState.mapsByKey.set(String(m.map_id).toLowerCase(), m);
     if (m?.display_name) bridgeState.mapsByKey.set(String(m.display_name).toLowerCase(), m);
@@ -144,7 +152,6 @@ export function configureCoachBridge({
     bridgeState.mapsByKey.set(String(mapMeta.map_id).toLowerCase(), mapMeta);
     if (mapMeta.display_name) bridgeState.mapsByKey.set(String(mapMeta.display_name).toLowerCase(), mapMeta);
   }
-  bridgeState.cloudMatchIds.clear();
   if (sharedMatch?.match_id) bridgeState.cloudMatchIds.add(String(sharedMatch.match_id));
   if (sharedMatch?.public_id) bridgeState.cloudMatchIds.add(String(sharedMatch.public_id));
   for (const match of matches || []) {
@@ -356,7 +363,7 @@ async function getReplayAndMatch(matchId) {
   const token = bridgeState.getToken();
   const shareToken = bridgeState.shareToken;
   const gameId = bridgeState.gameId;
-  const cacheId = shareToken ? `shared:${shareToken}` : matchId;
+  const cacheId = shareToken ? `shared:${shareToken}` : `${gameId}:${matchId}`;
   if (!bridgeState.replayCache.has(cacheId)) {
     bridgeState.replayCache.set(
       cacheId,
@@ -402,6 +409,8 @@ export function prefetchCoach3DSession({ token = '', gameId = 'valorant', maps =
     maps,
     mapMeta,
     matches: matchId ? [{ match_id: matchId, replay_sha256: replaySha256 || undefined }] : [],
+    preserveMatches: true,
+    preserveLocalNode: true,
   });
   if (matchId) {
     getReplayAndMatch(matchId).catch(() => {});
@@ -1806,7 +1815,8 @@ async function handleMyFlashesGet(urlObj) {
   const focus = pickFocusPuuid(doc, rec);
   const flash = world.flashes.find((f) => f.puuid === focus && Math.abs(f.t - releaseT) <= 0.01);
   const casterRow = flash && sampleSlicedAt(world.tracks[focus], flash.t);
-  const startMs = doc.rounds[roundIdx].buy_end ?? doc.rounds[roundIdx].start;
+  const roundMeta = doc?.rounds?.[roundIdx];
+  const startMs = roundMeta ? (roundMeta.buy_end ?? roundMeta.start ?? 0) : 0;
   const matchedGrade = grades.find((g) => Math.abs(g.better_throw_json?.t_ms - startMs - releaseT * 1000) <= 10);
   if (!matchedGrade || !casterRow) {
     return jsonResponse({ choices: [], note: 'No matching grade for this release.' });
@@ -2015,6 +2025,22 @@ async function handleFlashLabSaved(method, urlObj, body) {
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
+function inferTrackRange(tracks) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const rows of Object.values(tracks || {})) {
+    if (!Array.isArray(rows) || !rows.length) continue;
+    const t0 = Number(rows[0]?.[0]);
+    const t1 = Number(rows[rows.length - 1]?.[0]);
+    if (Number.isFinite(t0) && t0 < lo) lo = t0;
+    if (Number.isFinite(t1) && t1 > hi) hi = t1;
+  }
+  return {
+    start: Number.isFinite(lo) ? lo : 0,
+    end: Number.isFinite(hi) ? hi : 0,
+  };
+}
+
 function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
   const mapName = String(doc?.map || doc?.map_id || rec?.map_id || '').trim();
   const bundledRounds = Array.isArray(doc?.rounds)
@@ -2024,6 +2050,10 @@ function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
     const idx = Math.max(0, Math.min(bundledRounds.length - 1, Number(roundIdx ?? 0) || 0));
     const chosen = bundledRounds[idx];
     const roundNum = Number.isInteger(chosen.round) ? chosen.round : Number.isInteger(chosen.n) ? chosen.n : idx;
+    const tracks = chosen.tracks || {};
+    const inferred = inferTrackRange(tracks);
+    const start = Number.isFinite(Number(chosen.start)) ? Number(chosen.start) : inferred.start;
+    const end = Number.isFinite(Number(chosen.end)) ? Number(chosen.end) : Math.max(start, inferred.end);
     const roundsMeta = bundledRounds.map((r, i) => ({
       n: Number.isInteger(r.round) ? r.round : Number.isInteger(r.n) ? r.n : i,
       id: `${baseId}::r${i}`,
@@ -2034,8 +2064,10 @@ function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
       game: chosen.game || doc.game || bridgeState.gameId,
       map: chosen.map || mapName,
       round: roundNum,
+      start,
+      end,
       players: chosen.players || doc.players || {},
-      tracks: chosen.tracks || {},
+      tracks,
       kills: chosen.kills || [],
       shots: chosen.shots || [],
       grenades: chosen.grenades || [],
@@ -2044,14 +2076,20 @@ function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
     };
   }
   const roundNum = Number.isInteger(doc?.round) ? doc.round : 0;
+  const tracks = doc?.tracks || {};
+  const inferred = inferTrackRange(tracks);
+  const start = Number.isFinite(Number(doc?.start)) ? Number(doc.start) : inferred.start;
+  const end = Number.isFinite(Number(doc?.end)) ? Number(doc.end) : Math.max(start, inferred.end);
   return {
     ...doc,
     id: baseId,
     game: doc?.game || bridgeState.gameId,
     map: mapName,
     round: roundNum,
+    start,
+    end,
     players: doc?.players || {},
-    tracks: doc?.tracks || {},
+    tracks,
     kills: doc?.kills || [],
     shots: doc?.shots || [],
     grenades: doc?.grenades || [],
@@ -2084,22 +2122,31 @@ async function handleSourceViewerRound(rawId, path, init) {
       if (res) return res;
     } catch (err) {
       if (origin && !splitMatch && LOCAL_SOURCE_ROUTE_RE.test(path)) {
-        return fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+        try {
+          return await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+        } catch {
+          // Fall through to clean 404 below when local node is offline.
+        }
       }
       return jsonResponse({ error: err?.message || 'Cloud replay unavailable.' }, 404);
     }
   }
 
   if (origin && LOCAL_SOURCE_ROUTE_RE.test(path)) {
-    const localRes = await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
-    if (localRes.ok) return localRes;
+    let localRes = null;
+    try {
+      localRes = await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      if (localRes.ok) return localRes;
+    } catch {
+      localRes = null;
+    }
     try {
       const cloudRes = await tryCloud();
       if (cloudRes) return cloudRes;
     } catch {
-      // Return original local error response when cloud lookup also misses.
+      // Return original local error response or 404 when cloud lookup also misses.
     }
-    return localRes;
+    if (localRes) return localRes;
   }
 
   return jsonResponse({ error: 'Round not found.' }, 404);
@@ -2140,7 +2187,11 @@ export async function coachFetch(input, init = {}) {
     }
     const origin = bridgeState.localNodeUrl;
     if (origin && LOCAL_SOURCE_ROUTE_RE.test(path)) {
-      return fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      try {
+        return await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      } catch {
+        return jsonResponse({ error: 'Local Tape node offline; using 3D grid.' }, 404);
+      }
     }
     return jsonResponse({ error: 'Map geometry not installed locally; using 3D grid.' }, 404);
   }
@@ -2158,7 +2209,12 @@ export async function coachFetch(input, init = {}) {
       return jsonResponse({ error: 'Optional local Source asset not available.' }, 404);
     }
     const target = `${origin}${path}`;
-    return fetch(target, { method: 'GET', mode: 'cors', signal: init?.signal });
+    try {
+      return await fetch(target, { method: 'GET', mode: 'cors', signal: init?.signal });
+    } catch {
+      const status = path === '/api/viewer-rounds' || path === '/api/health' ? 503 : 404;
+      return jsonResponse({ error: 'Local Tape node unreachable.' }, status);
+    }
   }
 
   // 1. Map assets: /api/maps3d/:name and /api/maps3d/:name/:part (SSD-cached via Cache API)

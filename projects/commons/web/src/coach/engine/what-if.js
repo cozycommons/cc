@@ -101,7 +101,7 @@ export function comparison(main, api, edit, resume) {
   }
   async function refresh(){
     clear();
-    if(!active)return;
+    if(!active || !context?.agent)return;
     const {round,flash,agent}=context;
     const body={index:round.flashes.indexOf(flash),observer:agent.id,reaction:input.value,
       kind:get("kind").value,yaw:+get("yaw").value,pitch:+get("pitch").value};
@@ -153,6 +153,7 @@ export function comparison(main, api, edit, resume) {
     }
   }
   find.onclick=async()=>{
+    if(!context?.agent)return;
     const {round,flash}=context;
     const current=request;
     find.disabled=true;
@@ -160,7 +161,7 @@ export function comparison(main, api, edit, resume) {
     verdict.textContent="Checking nearby throws against your recorded fight…";
     try{
       const query=new URLSearchParams({match:round.match_id,round:round.round,release:flash.t.toFixed(2),observer:context.agent.id});
-      const res=await coachFetch("/api/my-flashes?"+query,{signal:current.signal});
+      const res=await coachFetch("/api/my-flashes?"+query,{signal:current?.signal});
       const book=await res.json();
       if(current!==request)return;
       if(!res.ok || !book.choices)throw Error(book.error||"Search unavailable for this throw.");
@@ -226,7 +227,7 @@ export function comparison(main, api, edit, resume) {
       if(active)refresh();
     },
     start(reaction){
-      if(!context.agent)return;
+      if(!context?.agent)return;
       if([...input.options].some(o=>o.value===reaction))input.value=reaction;
       active=true;layout();refresh();
     },

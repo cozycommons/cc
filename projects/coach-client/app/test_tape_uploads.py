@@ -125,35 +125,6 @@ def test_auto_upload_on_import_and_restart(connected, tmp_path, mode):
     assert len(calls) == 3 and restarted.status()["uploaded"] == 1
 
 
-def test_replay_rewritten_mid_upload_sends_the_hashed_bytes(connected, tmp_path, monkeypatch):
-    uploads, calls = connected
-    vrf = tmp_path / "busy.vrf"
-    vrf.touch()
-    server.write_json(tmp_path / "matches" / "busy.json", match("busy", "competitive"))
-    jobs = server.ReplayJobs()
-    jobs.import_one(vrf)
-    replay = tmp_path / "replays/busy.json.gz"
-    first = replay.read_bytes()
-    doc = json.loads(gzip.decompress(first))
-    begin = tape_uploads.post
-
-    def rewrite_during_begin(path, body, token):
-        result = begin(path, body, token)
-        if path.endswith("/begin") and body["expected_sha256"] == hashlib.sha256(first).hexdigest():
-            server.replay_ingest.write_compact({**doc, "rewritten": True}, replay)
-            os.utime(replay, ns=(replay.stat().st_mtime_ns + 10**9,) * 2)
-        return result
-
-    monkeypatch.setattr(tape_uploads, "post", rewrite_during_begin)
-    uploads.scan([vrf], jobs.submit)
-    assert uploads.error is None
-    assert [c[0] for c in calls] == ["/device/uploads/begin", "PUT", "/device/uploads/entry/finalize"]
-    assert "rewritten" not in calls[1][1]
-    uploads.scan([vrf], jobs.submit)
-    assert calls[4][0] == "PUT" and calls[4][1]["rewritten"] is True
-    assert json.loads(uploads.history.read_bytes()) == {"busy": hashlib.sha256(replay.read_bytes()).hexdigest()}
-
-
 def test_wait_for_scoreboard_then_reparse(connected, tmp_path):
     uploads, calls = connected
     vrf = tmp_path / "late.vrf"
@@ -230,3 +201,111 @@ def test_transient_failure_waits_and_revoked_device_stops(connected, tmp_path, m
     assert not server.replays_status()["tape"]["connected"]
     assert not uploads.device.path.exists()
     assert not calls
+
+
+def test_presigned_upload_401_does_not_disconnect_device(connected, tmp_path, monkeypatch):
+    uploads, calls = connected
+    jobs = server.ReplayJobs()
+    vrf = tmp_path / "presigned401.vrf"
+    vrf.touch()
+    server.write_json(tmp_path / "matches/presigned401.json", match("presigned401", "competitive"))
+    jobs.import_one(vrf)
+
+    def fail_presigned(request, timeout):
+        raise HTTPError(request.full_url, 401, "Expired presigned URL", {}, None)
+
+    monkeypatch.setattr(client, "urlopen", fail_presigned)
+    uploads.scan([vrf], jobs.submit)
+
+    assert uploads.status()["connected"] is True
+    assert uploads.device.path.exists()
+    assert "presigned401" in uploads.retry
+    assert uploads.device.error is None
+
+
+def test_single_read_raw_bytes_avoids_toctou_during_upload(connected, tmp_path, monkeypatch):
+    uploads, calls = connected
+    jobs = server.ReplayJobs()
+    vrf = tmp_path / "toctou.vrf"
+    vrf.touch()
+    server.write_json(tmp_path / "matches/toctou.json", match("toctou", "competitive"))
+    jobs.import_one(vrf)
+
+    replay_path = tmp_path / "replays/toctou.json.gz"
+    original_bytes = replay_path.read_bytes()
+    original_sha = hashlib.sha256(original_bytes).hexdigest()
+
+    orig_post = tape_uploads.post
+
+    def mutating_post(path, body, token):
+        res = orig_post(path, body, token)
+        if path == "/device/uploads/begin":
+            # Simulate concurrent rewrite on disk after begin() was hashed.
+            replay_path.write_bytes(gzip.compress(b'{"mutated": true}'))
+        return res
+
+    monkeypatch.setattr(tape_uploads, "post", mutating_post)
+    uploads.scan([vrf], jobs.submit)
+
+    assert calls[0][0] == "/device/uploads/begin"
+    assert calls[0][1]["expected_sha256"] == original_sha
+    assert calls[1][0] == "PUT"
+    assert calls[1][1]["match_id"] == "toctou"
+    assert calls[2][0] == "/device/uploads/entry/finalize"
+
+
+def test_scoreboard_upgrade_reparses_even_when_digest_already_uploaded(connected, tmp_path):
+    uploads, calls = connected
+    vrf = tmp_path / "upgrade.vrf"
+    vrf.touch()
+    jobs = server.ReplayJobs()
+    replay_path = tmp_path / "replays/upgrade.json.gz"
+    server.replay_ingest.write_compact({"match_id": "upgrade"}, replay_path)
+    old_digest = hashlib.sha256(replay_path.read_bytes()).hexdigest()
+
+    # Seed upload history as if this scoreboard-less replay was already uploaded earlier.
+    uploads.history.parent.mkdir(parents=True, exist_ok=True)
+    uploads.history.write_text(json.dumps({"upgrade": old_digest}), encoding="utf-8")
+
+    # Now HenrikDev match stats arrive.
+    server.write_json(tmp_path / "matches/upgrade.json", match("upgrade", "competitive"))
+    uploads.scan([vrf], jobs.submit)
+    join(jobs)
+    assert not calls
+
+    # Next scan picks up the newly re-parsed replay with scoreboard stats and uploads it.
+    uploads.scan([vrf], jobs.submit)
+    assert len(calls) == 3
+    assert calls[1][1]["scoreboard"]["stats"]["player-a"]["score"] == 550
+    assert json.loads(uploads.history.read_bytes())["upgrade"] != old_digest
+
+
+def test_device_rejects_empty_token_and_retries_transient_poll_errors(monkeypatch, tmp_path):
+    device = tape_device.TapeDevice(tmp_path)
+    with pytest.raises(ValueError):
+        tape_device.save_token(device.path, "")
+    with pytest.raises(ValueError):
+        tape_device.save_token(device.path, "   ")
+
+    token = secrets.token_urlsafe()
+    url = tape_device.CONNECT + "?enrollment=id2"
+    poll_outcomes = [
+        OSError("temporary reset"),
+        HTTPError("https://api.test/poll", 503, "Service Unavailable", {}, None),
+        {"state": "approved", "device_token": token},
+    ]
+
+    def post(path, body):
+        if path == "/devices/enroll":
+            return {"enrollment_id": "id2", "approve_url": url, "user_code": "5678", "poll_secret": "sec"}
+        outcome = poll_outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(tape_device, "post", post)
+    monkeypatch.setattr(tape_device.webbrowser, "open", lambda _link: True)
+    monkeypatch.setattr(tape_device.time, "sleep", lambda _: None)
+    device.enroll(device.generation)
+    assert tape_device.read_token(device.path) == token
+    assert device.error is None

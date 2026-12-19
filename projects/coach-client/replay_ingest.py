@@ -4,9 +4,11 @@ import bisect
 import gzip
 import json
 import math
+import os
 import shutil
 import subprocess
 import tempfile
+import time
 from array import array
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
@@ -113,7 +115,8 @@ def background_creationflags() -> int:
 def export_replay(parser_command: Sequence[str], vrf: Path, out: Path, runner: Runner = subprocess.run) -> Json:
     result = runner(
         [*parser_command, "export", str(vrf), "-o", str(out)],
-        capture_output=True, text=True, timeout=EXPORT_TIMEOUT_S, check=False,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=EXPORT_TIMEOUT_S, check=False,
         creationflags=background_creationflags(),
     )
     manifest_path = out / "manifest.json"
@@ -499,6 +502,7 @@ def build(manifest: Json, match: Json, starts: list[int], buy_ends: list[int], e
                     "round": k["round"], "t": k.get("time_in_round_in_ms"),
                     "killer": (k.get("killer") or {}).get("puuid"), "victim": (k.get("victim") or {}).get("puuid"),
                     "assists": [a["puuid"] for a in k["assistants"] if a] if k.get("assistants") is not None else None,
+                    "weapon_type": (k.get("weapon") or {}).get("type"),
                 }
                 for k in match.get("kills") or []
             ],
@@ -565,14 +569,29 @@ def compact_replay(
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _atomic_replace(tmp: Path, out: Path, *, attempts: int = 8, delay: float = 0.05) -> None:
+    for attempt in range(attempts):
+        try:
+            tmp.replace(out)
+            return
+        except PermissionError:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(delay * (attempt + 1))
+
+
 def write_compact(doc: Json, out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_name(out.name + ".tmp")
     payload = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    with tmp.open("wb") as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=6) as gz:
-            gz.write(payload)
-    tmp.replace(out)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=6) as gz:
+                gz.write(payload)
+        _atomic_replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def summary(doc: Json) -> Json:

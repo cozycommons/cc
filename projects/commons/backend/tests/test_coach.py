@@ -1004,3 +1004,73 @@ def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
     })
     legacy_boot = client.get("/coach/public/bootstrap").json()
     assert [m["match_id"] for m in legacy_boot["matches"]] == ["legacy-pub"]
+
+
+def test_hardening_public_duplicate_dates_device_schema_and_shared_sim_order(tmp_path):
+    from coach import devices as coach_devices, replays as coach_replays
+    from coach.store import CoachStore
+
+    db = FakeSupabase()
+    app = FastAPI()
+    app.state.coach_supabase = db
+    app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "maps")
+    app.include_router(routes.router, prefix="/coach")
+    app.include_router(coach_devices.router, prefix="/coach")
+
+    user_a = str(uuid4())
+    user_b = str(uuid4())
+    db.tables.setdefault("commons_profiles", []).append({"user_id": user_a, "display_name": "Matt", "username": "matt"})
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=user_a, email="matt@cozy.test")
+    client = TestClient(app)
+
+    # upsert_profile includes commons username
+    prof = client.put("/coach/profile", json={"game_id": "valorant", "handle": "Matt#NA1"}).json()
+    assert prof["username"] == "matt"
+
+    # _normalize_played_at rejects absurd future/ancient ISO dates
+    assert coach_replays._normalize_played_at("9999-01-01T00:00:00Z") is None
+    assert coach_replays._normalize_played_at("1995-05-05T00:00:00Z") is None
+    assert coach_replays._normalize_played_at("2026-12-10T12:00:00Z") == "2026-12-10T12:00:00+00:00"
+
+    # Device Enrollment forbids extra fields
+    assert client.post("/coach/devices/enroll", json={"name": "Desk", "platform": "windows", "extra": 1}).status_code == 422
+
+    # Private duplicate by another user does not break public match resolution or notes
+    db.tables.setdefault("coach_matches", []).extend([
+        {
+            "user_id": user_a,
+            "game_id": "valorant",
+            "match_id": "dup-m1",
+            "map_id": "bind",
+            "has_replay": True,
+            "replay_object_key": f"replays/{user_a}/valorant/dup-m1/{'a' * 32}.json.gz",
+            "stats_json": {"visibility": "public"},
+        },
+        {
+            "user_id": user_b,
+            "game_id": "valorant",
+            "match_id": "dup-m1",
+            "map_id": "bind",
+            "has_replay": True,
+            "replay_object_key": f"replays/{user_b}/valorant/dup-m1/{'b' * 32}.json.gz",
+            "stats_json": {"visibility": "private"},
+        },
+    ])
+    store = CoachStore(db)
+    resolved = store.resolve_public_match("valorant", "dup-m1", include_details=False)
+    assert resolved is not None and resolved[0] == user_a
+    assert store.list_match_notes("valorant", "dup-m1") == []
+
+    # Invalid share token returns 404 BEFORE acquiring _SHARED_SIM_SEMAPHORE
+    acquired = []
+    while routes._SHARED_SIM_SEMAPHORE.acquire(blocking=False):
+        acquired.append(True)
+    try:
+        r_bad = client.post(
+            "/coach/shared/dup-m1.badsecretvalue/flash/simulate",
+            json={"game_id": "valorant", "map_id": "bind", "origin_cm": [0, 0, 160], "yaw_deg": 0, "pitch_deg": 0, "kind": "overhand"},
+        )
+        assert r_bad.status_code == 404
+    finally:
+        for _ in acquired:
+            routes._SHARED_SIM_SEMAPHORE.release()

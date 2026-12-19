@@ -164,7 +164,12 @@ class TapeLocalNodeTest(unittest.TestCase):
             self.assertEqual(resp.read(), b"WEBP")
 
     def test_traversal_and_unknown_routes_rejected(self):
+        (self.data / "viewer-rounds" / "manifest.json").write_text(
+            json.dumps({"rounds": [{"id": "highrise_r1"}]}),
+            encoding="utf-8",
+        )
         for bad in (
+            "/api/viewer-rounds/manifest",
             "/api/viewer-rounds/../secret",
             "/api/csgo-models/../../etc/passwd",
             "/api/csgo-models/weapons//ak47.glb",
@@ -175,6 +180,30 @@ class TapeLocalNodeTest(unittest.TestCase):
             with self.assertRaises(HTTPError) as ctx:
                 self._get(bad)
             self.assertEqual(ctx.exception.code, 404)
+
+    def test_non_loopback_handler_excludes_loopback_hosts(self):
+        server = tape_local.TapeLocalServer(
+            ("127.0.0.1", 0),
+            tape_local.make_handler(
+                self.data,
+                extra_hosts=("node.tail1234.ts.net",),
+                include_loopback=False,
+            ),
+        )
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{port}/api/health"
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(Request(url, headers={"Host": f"127.0.0.1:{port}"}))
+            self.assertEqual(ctx.exception.code, 403)
+            with urlopen(Request(url, headers={"Host": "node.tail1234.ts.net:8765"})) as resp:
+                self.assertEqual(resp.status, 200)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
 
 if __name__ == "__main__":
