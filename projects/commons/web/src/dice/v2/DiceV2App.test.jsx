@@ -1,0 +1,478 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import DiceV2App from './DiceV2App.jsx';
+import livePulse from './live/livePulse.fixture.json';
+import { diceV2Api, DiceV2ApiError, resetDiceV2Cache } from './client.js';
+
+vi.mock('../../contexts/SupabaseContext', () => ({ useSupabase: () => ({ supabase: null }) }));
+
+const mockAuth = {
+  user: { id: 'user-1', email: 'admin@dice.local' },
+  token: 'test-token',
+  profile: {
+    user_id: 'user-1',
+    display_name: 'Admin Tester',
+    avatar_url: null,
+    elo_rating: 1580,
+    games_played: 12,
+    wins: 8,
+    losses: 4,
+    ranked_wins: 8,
+    ranked_losses: 4,
+    sinks: 3,
+    self_sinks: 1,
+    is_anonymous: false,
+    phone_number: '+14155551234',
+    sms_notifications_enabled: true,
+    is_admin: true,
+  },
+  isAdmin: true,
+  loading: false,
+  refreshProfile: vi.fn().mockResolvedValue(null),
+  signIn: vi.fn(),
+  signOut: vi.fn(),
+};
+
+function renderV2(initialEntry = '/dice', auth = mockAuth, onSwitchClassic = vi.fn()) {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route
+          path="/dice/*"
+          element={<DiceV2App auth={auth} onSwitchClassic={onSwitchClassic} />}
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function expectScore(blue, clay) {
+  expect(screen.getByTestId('score-blue').textContent).toBe(String(blue));
+  expect(screen.getByTestId('score-clay').textContent).toBe(String(clay));
+}
+
+describe('Dice v2 (Roman ride)', () => {
+  beforeEach(() => {
+    resetDiceV2Cache();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  describe('demo game', () => {
+    const tap = (name, scope = screen) => fireEvent.click(scope.getByRole('button', { name }));
+    const pad = () => within(screen.getByRole('region', { name: 'Scoring' }));
+    const lastPlay = () => screen.getByRole('status').textContent;
+    let fetchSpy;
+
+    beforeEach(() => {
+      fetchSpy = vi.spyOn(globalThis, 'fetch');
+      renderV2('/dice/demo');
+    });
+
+    afterEach(() => {
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('records one-tap outcomes for the player up next and undoes each in one tap', () => {
+      expectScore(0, 0);
+      expect(pad().getByRole('heading', { name: 'Alex threw' })).toBeTruthy();
+      tap('Point +1');
+      expectScore(1, 0);
+      tap('Sink +1');
+      expectScore(2, 0);
+      tap('Self-sink');
+      expectScore(2, 2);
+      tap('Undo');
+      expectScore(2, 0);
+      tap('Undo');
+      expectScore(1, 0);
+    });
+
+    it('peeks the mascot over the table only while the last play is a sink', () => {
+      expect(screen.queryByTestId('sink-peek')).toBeNull();
+      tap('Sink +1');
+      expect(screen.getByTestId('sink-peek')).toBeTruthy();
+      tap('Undo');
+      expect(screen.queryByTestId('sink-peek')).toBeNull();
+      tap('Sink +1');
+      tap('Miss');
+      expect(screen.queryByTestId('sink-peek')).toBeNull();
+    });
+
+    it('gives the dice back only when both teammates score', () => {
+      tap('Point +1');
+      tap('Point +1');
+      expect(pad().getByRole('heading', { name: 'Dice back! Alex threw' })).toBeTruthy();
+      tap('Miss');
+      tap('Point +1');
+      expect(pad().getByRole('heading', { name: 'Jordan threw' })).toBeTruthy();
+    });
+
+    it('offers the trailing team a last chance, then finishes or plays on', () => {
+      tap('Game options');
+      tap(/^Fix the score/);
+      for (let count = 0; count < 5; count += 1) tap('Raise Alex & Sam score');
+      for (let count = 0; count < 4; count += 1) tap('Raise Jordan & Riley score');
+      tap('Set score to 5–4');
+      tap('Give Jordan & Riley a last chance');
+      expect(pad().getByRole('heading', { name: 'Jordan threw' })).toBeTruthy();
+      tap('Miss');
+      tap('No save, finish');
+      expect(screen.getByRole('button', { name: 'Finish game' })).toBeTruthy();
+      tap('Give Jordan & Riley a last chance');
+      expect(pad().getByRole('heading', { name: 'Riley threw' })).toBeTruthy();
+      tap('Point +1');
+      expectScore(5, 5);
+      expect(screen.queryByRole('button', { name: 'No save, finish' })).toBeNull();
+    });
+
+    it('credits the catcher on a table hit, or nobody', () => {
+      tap('Table hit');
+      tap('Riley', pad());
+      expect(lastPlay()).toBe('Alex hit the table, Riley caught it');
+      tap('Table hit');
+      tap('Nobody, dead ball');
+      expect(lastPlay()).toBe('Sam hit the table, dead ball');
+      expectScore(0, 0);
+    });
+
+    it('scores every FIFA finish for the right team and players', () => {
+      const row = (name) => within(screen.getByRole('group', { name }));
+      tap('FIFA');
+      tap('Riley', row('Goal, who kicked'));
+      expect(lastPlay()).toBe('Riley kicked a FIFA goal off Alex');
+      expectScore(0, 1);
+      tap('FIFA');
+      tap('Riley', row('Catch, who caught'));
+      expect(lastPlay()).toBe('Jordan kicked, Riley caught off Sam');
+      expectScore(0, 2);
+      tap('FIFA');
+      tap('Alex', row('Saved, who kicked'));
+      tap('Jordan', pad());
+      expect(lastPlay()).toBe('Jordan saved Alex’s kick');
+      expectScore(0, 2);
+    });
+
+    it('records short, low, and both', () => {
+      for (const [call, text] of [['Short', 'Alex threw short'], ['Low', 'Sam threw low'], ['Both', 'Jordan threw short and low']]) {
+        tap('Short or low');
+        tap(call);
+        expect(lastPlay()).toBe(text);
+      }
+    });
+
+    it('lets the scorer pick a different thrower on the board', () => {
+      tap('Riley');
+      tap('Point +1');
+      expect(lastPlay()).toBe('Riley scored');
+      expectScore(0, 1);
+    });
+
+    it('fixes a past play with one tap and undoes the fix', () => {
+      tap('Point +1');
+      tap(/Alex scored/);
+      const sheet = within(screen.getByRole('dialog', { name: 'Fix this play' }));
+      tap('Miss', sheet);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expectScore(0, 0);
+      tap('Undo');
+      expectScore(1, 0);
+    });
+
+    it('replays a retossed throw with the same player', () => {
+      tap('Point +1');
+      tap(/Alex scored/);
+      tap('Call a retoss');
+      expectScore(0, 0);
+      expect(pad().getByRole('heading', { name: 'Alex retosses' })).toBeTruthy();
+      tap('Point +1');
+      expectScore(1, 0);
+      expect(pad().getByRole('heading', { name: 'Sam threw' })).toBeTruthy();
+    });
+
+    it('finishes, reopens, and restores the game after starting over', () => {
+      tap('Game options');
+      tap(/^Fix the score/);
+      for (let count = 0; count < 5; count += 1) tap('Raise Alex & Sam score');
+      tap('Set score to 5–0');
+      expectScore(5, 0);
+      tap('Finish game');
+      expect(screen.getByRole('heading', { name: 'Alex & Sam won 5–0' })).toBeTruthy();
+      tap('Reopen to fix a call');
+      tap('Game options');
+      tap('Start over');
+      expectScore(0, 0);
+      tap('Undo');
+      expectScore(5, 0);
+    });
+  });
+
+  it('shows the live odds and running score from the real server response', async () => {
+    vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(livePulse);
+    const sink = { id: 'e1', sequence: 1, kind: 'observation', thrower_id: 'a', outcome: 'sink' };
+    vi.spyOn(diceV2Api, 'getLiveGame').mockResolvedValue({
+      id: 'm1', version: 1, status: 'active', ranked: true, score: [1, 0], referees: [],
+      team_order: ['blue', 'clay'], teams: { blue: ['a', 'b'], clay: ['c', 'd'] },
+      player_names: { a: 'Ana', b: 'Ben', c: 'Cal', d: 'Dee' },
+      rules_snapshot: { target_score: 5, win_by: 2, scoring_version: 1 },
+      events: [sink],
+      ui_hints: { suggested_thrower_id: 'b', active_events: [sink], score_by_event_id: { e1: [1, 0] } },
+    });
+    renderV2('/dice/live/m1');
+    const chance = Math.round(livePulse.points.at(-1).team1_win_probability * 100);
+    expect(await screen.findByText(`${chance}% to win`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Ana sank it/ }).textContent).toMatch(/1.0/);
+    expect(screen.getByText('First to 5, win by 2, ranked')).toBeTruthy();
+  });
+
+  describe('live scoring against the server', () => {
+    const gameAt = (version, score) => ({
+      id: 'm1', version, status: 'active', ranked: false, score, referees: [{ user_id: 'user-1' }],
+      team_order: ['blue', 'clay'], teams: { blue: ['a', 'b'], clay: ['c', 'd'] },
+      player_names: { a: 'Ana', b: 'Ben', c: 'Cal', d: 'Dee' },
+      rules_snapshot: { target_score: 11, win_by: 1, scoring_version: 1 },
+      events: [],
+      ui_hints: { suggested_thrower_id: 'a', active_events: [], score_by_event_id: {} },
+    });
+
+    beforeEach(() => {
+      vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(livePulse);
+    });
+
+    it('shows the new score when a refresh is already running as you tap', async () => {
+      let finishOldRefresh;
+      const load = vi.spyOn(diceV2Api, 'getLiveGame')
+        .mockResolvedValueOnce(gameAt(0, [0, 0]))
+        .mockReturnValueOnce(new Promise((resolve) => { finishOldRefresh = resolve; }))
+        .mockResolvedValue(gameAt(1, [1, 0]));
+      const send = vi.spyOn(diceV2Api, 'sendLiveCommand').mockResolvedValue({ last_sequence: 1 });
+      renderV2('/dice/live/m1');
+      const point = await screen.findByRole('button', { name: 'Point +1' });
+      fireEvent.focus(window);
+      expect(load).toHaveBeenCalledTimes(2);
+      fireEvent.click(point);
+      await waitFor(() => expectScore(1, 0));
+      await act(async () => finishOldRefresh(gameAt(0, [0, 0])));
+      expectScore(1, 0);
+      fireEvent.click(screen.getByRole('button', { name: 'Point +1' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls.map(([, , body]) => body.expected_version)).toEqual([0, 1]);
+    });
+
+    it('undoes a finish against the version the finish created', async () => {
+      vi.spyOn(diceV2Api, 'getLiveGame')
+        .mockResolvedValueOnce({ ...gameAt(4, [11, 3]), status: 'ready_to_finish' })
+        .mockResolvedValue({ ...gameAt(5, [11, 3]), status: 'completed' });
+      const send = vi.spyOn(diceV2Api, 'sendLiveCommand').mockResolvedValue({ last_sequence: 5 });
+      renderV2('/dice/live/m1');
+      fireEvent.click(await screen.findByRole('button', { name: 'Finish game' }));
+      await screen.findByRole('heading', { name: 'Ana & Ben won 11–3' });
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls.map(([, , body]) => [body.kind, body.expected_version])).toEqual([['finish', 4], ['reopen', 5]]);
+    });
+
+    it('says so when another scorer got there first', async () => {
+      vi.spyOn(diceV2Api, 'getLiveGame').mockResolvedValueOnce(gameAt(0, [0, 0])).mockResolvedValue(gameAt(1, [0, 1]));
+      vi.spyOn(diceV2Api, 'sendLiveCommand').mockRejectedValue(new DiceV2ApiError(409, 'stale', { code: 'dice_live.stale_version' }));
+      renderV2('/dice/live/m1');
+      fireEvent.click(await screen.findByRole('button', { name: 'Point +1' }));
+      await waitFor(() => expectScore(0, 1));
+      expect(screen.getByRole('alert').textContent).toMatch(/score changed before your tap landed/);
+    });
+  });
+
+  it('starts a live game with the chosen target and win-by', async () => {
+    const roster = ['Ana', 'Ben', 'Cal', 'Dee'].map((name, index) => ({ user_id: `p${index}`, display_name: name }));
+    vi.spyOn(diceV2Api, 'searchProfiles').mockResolvedValue(roster);
+    vi.spyOn(diceV2Api, 'getLiveGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getPhotos').mockResolvedValue([]);
+    const create = vi.spyOn(diceV2Api, 'createLiveGame').mockRejectedValue(new Error('stop here'));
+    renderV2('/dice');
+    fireEvent.click(screen.getByRole('button', { name: 'Start a game' }));
+    for (const { display_name: name } of roster) {
+      fireEvent.click(screen.getAllByRole('button', { name: /^Add (blue|clay) player/ })[0]);
+      const choices = await screen.findAllByRole('button', { name: new RegExp(name) });
+      fireEvent.click(choices.at(-1));
+    }
+    fireEvent.click(screen.getByRole('radio', { name: 'First to 11' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Win by 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start game' }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][1].rules_snapshot).toMatchObject({ target_score: 11, win_by: 2, scoring_version: 1 });
+  });
+
+  describe('logging matches', () => {
+    const roster = ['Ana Ray', 'Ben Oz', 'Cal Fox', 'Dee Lin'].map((name, index) => ({
+      user_id: `p${index}`, display_name: name, avatar_url: null,
+    }));
+
+    beforeEach(() => {
+      vi.spyOn(diceV2Api, 'searchProfiles').mockResolvedValue(roster);
+      vi.spyOn(diceV2Api, 'getComments').mockResolvedValue([]);
+    });
+
+    it('saves edits to the existing match and keeps its tournament details', async () => {
+      const game = {
+        id: 'g1',
+        ranked: true,
+        team1_score: 5,
+        team2_score: 2,
+        tournament_id: 't1',
+        updated_at: '2026-12-01T00:00:00Z',
+        created_at: '2026-12-01T00:00:00Z',
+        players: roster.map((player, index) => ({
+          ...player, team: index < 2 ? 1 : 2, sinks: index === 0 ? 2 : 0, self_sinks: 0, counts_for_group_stage: index !== 3,
+        })),
+      };
+      vi.spyOn(diceV2Api, 'getGame').mockResolvedValue(game);
+      const createSpy = vi.spyOn(diceV2Api, 'createGame');
+      const updateSpy = vi.spyOn(diceV2Api, 'updateGame').mockResolvedValue(game);
+
+      renderV2('/dice/game/g1/edit');
+      fireEvent.click(await screen.findByRole('button', { name: 'Raise Ben Oz sinks' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Raise clay score' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(updateSpy).toHaveBeenCalled());
+      const [, gameId, payload] = updateSpy.mock.calls[0];
+      expect(gameId).toBe('g1');
+      expect(payload).toMatchObject({
+        team1_score: 5, team2_score: 3, tournament_id: 't1', expected_updated_at: game.updated_at,
+      });
+      expect(payload.players.map((player) => player.sinks)).toEqual([2, 1, 0, 0]);
+      expect(payload.players[3].counts_for_group_stage).toBe(false);
+      expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    it('logs sinks, and reuses the request key when a failed save is retried', async () => {
+      const createSpy = vi.spyOn(diceV2Api, 'createGame').mockRejectedValue(new DiceV2ApiError(503, 'Try again soon'));
+      renderV2('/dice/log');
+      fireEvent.click(screen.getByRole('radio', { name: '1 on 1' }));
+      for (const [slot, name] of [['Add blue player', 'Ana Ray'], ['Add clay player', 'Cal Fox']]) {
+        fireEvent.click(screen.getByRole('button', { name: slot }));
+        fireEvent.click(await screen.findByRole('button', { name }));
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Raise Cal Fox self-sinks' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
+      expect(await screen.findByText('Try again soon')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
+      await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
+
+      expect(createSpy.mock.calls[0][1].players).toEqual([
+        { user_id: 'p0', team: 1, sinks: 0, self_sinks: 0 },
+        { user_id: 'p2', team: 2, sinks: 0, self_sinks: 1 },
+      ]);
+      expect(createSpy.mock.calls[1][2]).toBe(createSpy.mock.calls[0][2]);
+    });
+  });
+
+  it('displays community photos strip on Play and opens full-screen lightbox on tap', async () => {
+    vi.spyOn(diceV2Api, 'getLiveGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getPhotos').mockResolvedValue([
+      {
+        id: 'photo-1',
+        game_id: 'game-99',
+        author_name: 'Alice',
+        body: 'Roof sunset win',
+        image_url: 'https://example.test/dice-comment-photos/u1/abc/display.webp',
+      },
+    ]);
+
+    renderV2('/dice');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Open photo 1' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open photo 1' }));
+    expect(screen.getByRole('dialog', { name: 'Photo viewer' })).toBeTruthy();
+    expect(screen.getByText('Roof sunset win')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /View match/i })).toBeTruthy();
+  });
+
+  it('renders consolidated 4-tab bottom nav and server-derived streaks on Ranks', async () => {
+    vi.spyOn(diceV2Api, 'getEloLeaderboard').mockResolvedValue([
+      { user_id: 'user-1', display_name: 'Admin Tester', elo_rating: 1580, rank: 1, is_tied: false, ranked_wins: 8, ranked_losses: 4 },
+    ]);
+    vi.spyOn(diceV2Api, 'getStatsSummary').mockResolvedValue({
+      total_games: 12,
+      active_streaks: [
+        { user_id: 'user-1', display_name: 'Admin Tester', current_streak: 4, best_streak: 5, game_ids: ['g1', 'g2', 'g3', 'g4'] },
+      ],
+      best_streaks: [],
+      recorded_leaders: [
+        { user_id: 'user-1', display_name: 'Admin Tester', games: 3, throws: 20, table_hits: 10, points: 5, sinks: 1, table_hit_rate: 50 },
+      ],
+    });
+
+    renderV2('/dice/ranks');
+
+    const nav = screen.getByRole('navigation', { name: 'Dice navigation' });
+    expect(nav.textContent).toContain('Play');
+    expect(nav.textContent).toContain('Rankings');
+    expect(nav.textContent).toContain('Events');
+    expect(nav.textContent).toContain('You');
+
+    await waitFor(() => {
+      expect(screen.getByText('Admin Tester')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Streaks' }));
+    await waitFor(() => {
+      expect(screen.getByText('4 wins')).toBeTruthy();
+      expect(screen.getByText('5 points')).toBeTruthy();
+    });
+  });
+
+  it('unifies privacy and SMS settings on YouPage and clears phone numbers', async () => {
+    vi.spyOn(diceV2Api, 'getProfile').mockResolvedValue(mockAuth.profile);
+    vi.spyOn(diceV2Api, 'getProfileGames').mockResolvedValue([]);
+    const updateSpy = vi.spyOn(diceV2Api, 'updateMe').mockResolvedValue({
+      ...mockAuth.profile,
+      phone_number: null,
+      sms_notifications_enabled: false,
+    });
+
+    renderV2('/dice/you');
+
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'Text me ranked results' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove phone number' }));
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith('test-token', {
+        phone_number: '',
+        sms_notifications_enabled: false,
+      });
+    });
+
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Play anonymously' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('switch', { name: 'Play anonymously' }));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Play anonymously?' })).toBeTruthy();
+  });
+
+  it('surfaces real server errors instead of swallowing them into Not Found', async () => {
+    vi.spyOn(diceV2Api, 'getTournament').mockRejectedValue(
+      new DiceV2ApiError(500, 'Database connection timed out'),
+    );
+
+    renderV2('/dice/tournament/t-1');
+
+    await waitFor(() => {
+      expect(screen.getByText('Could not load tournament')).toBeTruthy();
+      expect(screen.getByText('Database connection timed out')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Retry/i })).toBeTruthy();
+    });
+  });
+});
