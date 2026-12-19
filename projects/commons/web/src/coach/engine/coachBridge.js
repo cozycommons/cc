@@ -751,6 +751,8 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     const s = rawShots[i];
     if (!s || s.t < lo || s.t > hi) continue;
     const hits = byShot.get(i) || [];
+    // Skip non-bullet null-weapon trigger rows (e.g. yaw=0, pitch=0, z=track.z) unless they carry actual hit impacts.
+    if (!s.weapon && !hits.length) continue;
     const row = [
       rel(s.t),
       s.puuid,
@@ -777,6 +779,96 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
       );
     }
     shots.push(row);
+  }
+
+  // Infer per-sample crouch [0..1] in VALORANT tracks[pid][i][6]:
+  // 1) Direct bullet-shot ground truth: standing shot.z - track.z ~= 76 cm; crouched ~= 58 cm (-18 cm extra eye drop).
+  // 2) Smooth crouch dips: track.z drops 14..24 cm over <= 0.45 s while moving slowly (<= 280 cm/s) and later recovers.
+  const shotsByPlayer = new Map();
+  for (const sh of shots) {
+    if (!sh[10]) continue;
+    let list = shotsByPlayer.get(sh[1]);
+    if (!list) {
+      list = [];
+      shotsByPlayer.set(sh[1], list);
+    }
+    list.push(sh);
+  }
+  for (const [pid, rows] of Object.entries(tracks)) {
+    if (!rows.length) continue;
+    // Pass 1: propagate direct crouched-shot observations onto contiguous same-Z track rows
+    const pShots = shotsByPlayer.get(pid) || [];
+    for (let si = 0; si < pShots.length; si += 1) {
+      const sh = pShots[si];
+      const st = sh[0];
+      let loIdx = 0;
+      let hiIdx = rows.length - 1;
+      while (loIdx < hiIdx) {
+        const mid = (loIdx + hiIdx) >> 1;
+        if (rows[mid][0] < st) loIdx = mid + 1;
+        else hiIdx = mid;
+      }
+      if (loIdx > 0 && Math.abs(rows[loIdx - 1][0] - st) < Math.abs(rows[loIdx][0] - st)) loIdx -= 1;
+      const near = rows[loIdx];
+      if (!near || Math.abs(near[0] - st) > 0.15) continue;
+      const dz = sh[4] - near[3];
+      if (dz >= 48 && dz <= 68) {
+        const duckVal = Math.max(0, Math.min(1, Number(((75.5 - dz) / 17.5).toFixed(2))));
+        const refZ = near[3];
+        if (duckVal > near[6]) near[6] = duckVal;
+        for (let j = loIdx - 1; j >= 0 && near[0] - rows[j][0] <= 2.5; j -= 1) {
+          if (Math.abs(rows[j][3] - refZ) > 3.5) break;
+          if (duckVal > rows[j][6]) rows[j][6] = duckVal;
+        }
+        for (let j = loIdx + 1; j < rows.length && rows[j][0] - near[0] <= 2.5; j += 1) {
+          if (Math.abs(rows[j][3] - refZ) > 3.5) break;
+          if (duckVal > rows[j][6]) rows[j][6] = duckVal;
+        }
+      }
+    }
+    // Pass 2: detect smooth -14..-24 cm crouch dips that hold & recover while moving slowly
+    let i = 1;
+    while (i < rows.length - 2) {
+      const baseZ = rows[i - 1][3];
+      const dropStart = rows[i][3] - baseZ;
+      if (dropStart < -1.0 && dropStart > -12.0 && (rows[i][7] ?? 0) <= 285) {
+        let minZ = rows[i][3];
+        let minIdx = i;
+        let k = i;
+        while (k < rows.length && rows[k][0] - rows[i - 1][0] <= 0.45) {
+          if (rows[k][3] < minZ) {
+            minZ = rows[k][3];
+            minIdx = k;
+          }
+          k += 1;
+        }
+        const totalDrop = baseZ - minZ;
+        if (totalDrop >= 14 && totalDrop <= 24) {
+          let endIdx = minIdx;
+          let recovered = false;
+          for (let m = minIdx + 1; m < rows.length && rows[m][0] - rows[minIdx][0] <= 12.0; m += 1) {
+            const zNow = rows[m][3];
+            if (Math.abs(zNow - minZ) <= 3.5 && (rows[m][7] ?? 0) <= 285) {
+              endIdx = m;
+            } else if (zNow - minZ >= 12 && Math.abs(zNow - baseZ) <= 6) {
+              recovered = true;
+              break;
+            } else {
+              break;
+            }
+          }
+          if (recovered && endIdx >= minIdx) {
+            for (let m = i; m <= endIdx; m += 1) {
+              const d = Math.max(0, Math.min(1, Number(((baseZ - rows[m][3]) / 20).toFixed(2))));
+              if (d > rows[m][6]) rows[m][6] = d;
+            }
+            i = endIdx + 1;
+            continue;
+          }
+        }
+      }
+      i += 1;
+    }
   }
 
   const flashes = [];
