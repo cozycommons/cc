@@ -3,10 +3,11 @@
     python deploy.py --games-repo PATH --state DIR --wsl-distro NAME --commons-checkout WSL_PATH [--player-active FILE]
 
 1. Skips the whole pass while the player-active marker is fresh, so no build or WSL call disturbs a game.
-2. arcade-games: fetches, fast-forwards main only when the checkout is clean and on main, builds the
+2. Refreshes the staging scripts checkout (`stack.py refresh origin/main`) and re-runs once if the scripts changed.
+3. arcade-games: fetches, fast-forwards main only when the checkout is clean and on main, builds the
    package with sdk/release.py at low priority when main moved, and publishes it to staging.
-3. Commons: runs `stack.py deploy origin/main` in WSL, which rebuilds and restarts only when main moved.
-4. Writes watchdog.json: lag is true when either deployed SHA differs from its origin/main, or the pass failed.
+4. Commons: runs `stack.py deploy origin/main` in WSL, which rebuilds and restarts only when main moved.
+5. Writes watchdog.json: lag is true when either deployed SHA differs from its origin/main, or the pass failed.
 Only the current and previous game packages are kept.
 """
 import argparse
@@ -68,6 +69,17 @@ def update_games(repo: Path, state: Path, wsl: list[str], stack: str) -> dict:
     return {"deployed": head, "main": main, "clean": clean, "branch": branch}
 
 
+def refresh_scripts(wsl: list[str], stack: str, state: Path) -> bool:
+    """Fast-forward the staging checkout; return True if scripts changed and this process should re-run."""
+    if os.environ.get("ARCADE_STAGING_REEXEC") == "1":
+        return False
+    refreshed = json.loads(run(*wsl, "python3", stack, "refresh", "origin/main", timeout=300).splitlines()[-1])
+    if refreshed.get("scripts_changed"):
+        log(state, f"scripts refreshed {refreshed['harness'][:12]}; re-running pass")
+        return True
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--games-repo", type=Path, required=True)
@@ -85,6 +97,10 @@ def main() -> None:
     stack = args.commons_checkout.rstrip("/") + "/scripts/arcade-staging/stack.py"
     report = {"checked_at": time.time()}
     try:
+        if refresh_scripts(wsl, stack, args.state):
+            reexec_env = dict(os.environ, ARCADE_STAGING_REEXEC="1")
+            result = subprocess.run([sys.executable, *sys.argv], env=reexec_env, creationflags=FLAGS)
+            raise SystemExit(result.returncode)
         report["games"] = update_games(args.games_repo, args.state, wsl, stack)
         commons = json.loads(run(*wsl, "python3", stack, "deploy", "origin/main", timeout=1800).splitlines()[-1])
         report["commons"] = {"deployed": commons["commons"], "main": commons["commons_main"],

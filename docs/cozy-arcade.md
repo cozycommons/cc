@@ -1309,11 +1309,13 @@ screenshots and the JSON log.
 
 **Auto-deploy.** A host scheduler runs `deploy.py` every 15 minutes at low
 priority. It skips the pass while the host's player-active marker is fresh. It
-fast-forwards a clean arcade-games `main` and, when it moved, builds the
-package with `sdk/release.py` and publishes it through `/arcade/package` as
-the staging admin. It then runs `stack.py deploy origin/main`, which
-fast-forwards this checkout when it is clean, builds both images for a new
-`main` and swaps the containers. If the new build fails its health checks, the
+first calls `stack.py refresh origin/main` to fast-forward a clean staging
+checkout (tracked branch or detached `HEAD`) and re-runs once if
+`scripts/arcade-staging/` changed. It then fast-forwards a clean arcade-games
+`main` and, when it moved, builds the package with `sdk/release.py` and
+publishes it through `/arcade/package` as the staging admin. Finally it runs
+`stack.py deploy origin/main`, which builds both images for a new `main` and
+swaps the containers. If the new build fails its health checks, the
 previous build is started again. Only the current and previous builds and
 packages are kept. `deployed.json` (WSL state) and `watchdog.json` (host
 state) record the SHAs; `watchdog.json` has `lag: true` when either deployment
