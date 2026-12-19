@@ -208,7 +208,8 @@ body:has(.bk-page){background:var(--paper,#f7f0e4);margin:0}
    search and the bike or dock choice float on top, and a sheet gives the call. */
 .bk-page.is-map{height:100dvh;min-height:0;display:flex;flex-direction:column;padding-bottom:0;overflow:hidden}
 .bk-page.is-map .bk-main{position:relative;flex:1;min-height:0;width:100%;max-width:none;padding:0;display:block}
-.bk-tabs{display:flex;gap:2px;margin-right:6px}
+.bk-tabs{display:flex;gap:2px;width:auto;margin-right:6px}
+@media (max-width:560px){.bk-tabs{margin-right:0}.bk-tabs .bk-tab{padding-inline:8px}}
 .bk-tab{min-height:36px;padding:6px 10px;border:0;border-radius:999px;background:none;color:var(--ink-soft,#6f6256);font:600 13px/1 var(--sans,system-ui);cursor:pointer}
 .bk-tab[aria-selected="true"]{background:var(--bk-accent-soft);color:var(--ink,#3d2f29)}
 .bk-mapview{position:absolute;inset:0;overflow:hidden;background:#fffaf2}
