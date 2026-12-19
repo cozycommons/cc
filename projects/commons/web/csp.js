@@ -47,6 +47,6 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
     general,
     arcade: general.replace("worker-src 'none'", "worker-src 'self'"),
     credentials,
-    fridge: `${common.replace("frame-src 'none'", `frame-src ${fridgeContent}`)}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/library ${api}/fridge/library/ ${api}/fridge/cache ${api}/fridge/cache/ ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com ${fridgeContent}; media-src ${fridgeContent}`,
+    fridge: `${common.replace("frame-src 'none'", `frame-src ${fridgeContent}`)}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/library ${api}/fridge/library/ ${api}/fridge/cache ${api}/fridge/cache/ ${api}/fridge/metrics ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com ${fridgeContent}; media-src ${fridgeContent}`,
   };
 }
