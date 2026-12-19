@@ -1,15 +1,13 @@
 import React, { useState } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
-import { getUrl } from '../api.js';
 import Explore from './Explore.jsx';
 import NearMe from './NearMe.jsx';
 import { modeOf, useNeed } from './Mode.jsx';
-import Plan from './Plan.jsx';
 import { useGeo, usePolling } from './live.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import './bikes.css';
 
-const TABS = [{ key: 'near', label: 'Map' }, { key: 'plan', label: 'Plan' }, { key: 'explore', label: 'Explore' }];
+const TABS = [{ key: 'near', label: 'Map' }, { key: 'explore', label: 'Explore' }];
 
 // A shared map link: /bikes?lat=&lng=&radius=&station= opens the map on that view.
 function initialFocus() {
@@ -20,30 +18,17 @@ function initialFocus() {
   return { lat, lng, radius: Number.isFinite(radius) && radius > 0 ? radius : undefined, station: query.get('station')?.split(',')[0] || null };
 }
 
-function initialTab() {
+function initialRoute() {
   const tab = new URLSearchParams(window.location.search).get('tab');
-  return TABS.some((t) => t.key === tab) ? tab : 'near';
-}
-
-function Siri() {
-  return (
-    <details className="cc-accordion bk-siri">
-      <summary>Siri Shortcut</summary>
-      <ol className="cc-body">
-        <li>Get Current Location.</li>
-        <li>Get Contents of URL, with Latitude and Longitude from the location:<br />
-          <code className="cc-mono">{`${getUrl()}/bikes/wait?format=text&lat=…&lng=…`}</code></li>
-        <li>Speak Text with the contents. Add <code className="cc-mono">&need=dock</code> for a version that finds a dock.</li>
-      </ol>
-    </details>
-  );
+  if (tab === 'explore') return { tab: 'explore', trip: false };
+  if (tab === 'plan') return { tab: 'near', trip: true };
+  return { tab: 'near', trip: false };
 }
 
 export default function BikesApp() {
-  const [tab, setTab] = useState(initialTab);
+  const [start] = useState(initialRoute);
+  const [tab, setTab] = useState(start.tab);
   const [focus] = useState(initialFocus);
-  const [planSeed, setPlanSeed] = useState(null);
-  const planFrom = (end, station) => { setPlanSeed({ [end]: station }); setTab('plan'); };
   const [need, setNeed] = useNeed();
   const [geo, locate] = useGeo();
   // Where Near me answers from: a searched place, station or dropped pin, else you.
@@ -51,7 +36,7 @@ export default function BikesApp() {
   const you = geo.status === 'ready' ? { kind: 'you', name: 'You', lat: geo.lat, lng: geo.lng } : null;
   const origin = place ?? you;
   const locateHere = () => { setPlace(null); locate(); };
-  // One live feed for the map and station search; Explore does not need it.
+  // One live feed for the map, station search, and trip planning; Explore does not need it.
   const live = usePolling('live', {}, tab !== 'explore');
   return (
     <div className={`bk-page${tab === 'near' ? ' is-map' : ''}`} data-mode={modeOf(need)}>
@@ -66,11 +51,9 @@ export default function BikesApp() {
       <main className="bk-main">
         {tab === 'near' && (
           <NearMe origin={origin} you={you} geo={geo} locate={locateHere} onOrigin={setPlace} need={need} setNeed={setNeed}
-            live={live} focus={focus} onPlan={planFrom} />
+            live={live} focus={focus} initialTrip={start.trip} />
         )}
-        {tab === 'plan' && <Plan geo={geo} locate={locate} live={live} seed={planSeed} />}
         {tab === 'explore' && <Explore />}
-        {tab === 'plan' && <Siri />}
       </main>
     </div>
   );

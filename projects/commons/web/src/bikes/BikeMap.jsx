@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Plus, MapPin } from 'lucide-react';
+import { Minus, Navigation, Plus, MapPin } from 'lucide-react';
 import { useBasemap } from './basemap.js';
+import LocateButton from './LocateButton.jsx';
+import { mins } from './live.js';
 
 // Default drawing size; the map takes its container's size once measured.
 const W = 360;
@@ -12,7 +14,7 @@ const MAX_R = 3000;
 const clampR = (r) => Math.min(MAX_R, Math.max(MIN_R, r));
 // Street names show at walking zoom; station names at street zoom.
 const NAMES_BELOW_R = 1300;
-const STATION_NAMES_BELOW_R = 520;
+const STATION_NAMES_BELOW_R = 600;
 
 // Status colors with a text label in the legend, never color alone.
 export const LEVELS = [
@@ -61,8 +63,8 @@ export function fitView(points, w, h, inset = {}) {
   const spanY = (Math.max(...lats) - Math.min(...lats)) * M_PER_DEG;
   const free = Math.max(80, h * (1 - bottom) - top);
   const freeW = Math.max(80, w - left);
-  // r is half the width in meters: fit the span in 75% of the free width and height.
-  const r = clampR(Math.max((spanX / (0.75 * freeW)) * w, (spanY / (0.75 * free)) * w) / 2);
+  // r is half the width in meters: fit the span in 72% of the free width and height.
+  const r = clampR(Math.max((spanX / (0.72 * freeW)) * w, (spanY / (0.72 * free)) * w) / 2);
   const mPerPx = (2 * r) / w;
   // Move the center so the points sit in the middle of the uncovered area.
   const shiftY = (h / 2 - (top + free / 2)) * mPerPx;
@@ -92,26 +94,65 @@ function placeNames(names, view, w, h) {
   return placed;
 }
 
-// A map you can drag, pinch, scroll and tap: live stations over the street tiles,
-// with street names. While a gesture runs, the drawing moves by a CSS transform; it
-// is redrawn for the new view when the gesture ends, so phones stay smooth.
-//
-// `home` is the point answers are from (you, a searched place, a dropped pin), or
-// null; `you` is your own location when known. `routes` draws lines from one
-// point to stations with a time on each ({ from, to: [{ lat, lng, id, label, tone,
-// best, ride }] }). `fit` ({ key, points }) moves the view to show those points
-// clear of the controls and sheet (`inset`, see fitView). Tapping a station
-// selects it (`onSelect`); tapping anywhere else drops a pin with "Check from
-// here" (`onPin`).
+function overlaps(a, b, pad = 3) {
+  return !(a.x2 + pad < b.x1 || a.x1 - pad > b.x2 || a.y2 + pad < b.y1 || a.y1 - pad > b.y2);
+}
+
+// Screen-space collision-free placement for route time pills and station name labels.
+function placeAnnotations(pills, labels, reserved, w, h) {
+  const occupied = [...reserved];
+  const placedPills = [];
+  for (const p of pills) {
+    const half = p.label.length * 3.6 + 8;
+    const candidates = [
+      { x: p.x, y: p.y - 24 },
+      { x: p.x, y: p.y + 26 },
+      { x: p.x + half + 14, y: p.y },
+      { x: p.x - half - 14, y: p.y },
+    ];
+    for (const c of candidates) {
+      const box = { x1: c.x - half, y1: c.y - 10, x2: c.x + half, y2: c.y + 10 };
+      if (box.x1 < 6 || box.x2 > w - 6 || box.y1 < 6 || box.y2 > h - 6) continue;
+      if (p.force || !occupied.some((o) => overlaps(box, o, 2))) {
+        occupied.push(box);
+        placedPills.push({ ...p, px: c.x, py: c.y, half });
+        break;
+      }
+    }
+  }
+
+  const placedLabels = [];
+  for (const l of labels) {
+    const half = l.text.length * 3.3 + 4;
+    const candidates = [
+      { x: l.x, y: l.y + 23 },
+      { x: l.x, y: l.y - 21 },
+    ];
+    for (const c of candidates) {
+      const box = { x1: c.x - half, y1: c.y - 7, x2: c.x + half, y2: c.y + 7 };
+      if (box.x1 < 6 || box.x2 > w - 6 || box.y1 < 6 || box.y2 > h - 6) continue;
+      if (l.force || !occupied.some((o) => overlaps(box, o, 2))) {
+        occupied.push(box);
+        placedLabels.push({ ...l, lx: c.x, ly: c.y });
+        break;
+      }
+    }
+  }
+  return { placedPills, placedLabels };
+}
+
+const sameSpot = (a, b) => a && b && Math.abs(a.lat - b.lat) < 0.00025 && Math.abs(a.lng - b.lng) < 0.00025;
+
+// Interactive street + live station map supporting browsing, station options, and full trip routes.
 export default function BikeMap({
-  stations, need, home, you = null, center, focus, highlight = [], selected = null, routes = null, fit = null,
-  inset = {}, onSelect, onPin,
+  stations, need, home, you = null, center, focus, highlight = [], selected = null,
+  routes = null, trip = null, fit = null, inset = {},
+  geo = null, onLocate = null, onSelect, onClearSelect, onPin, onPlanPin, onPanStart,
 }) {
-  const start = focus ?? home ?? center;
+  const start = focus ?? home ?? trip?.origin ?? center;
   const [view, setView] = useState(() => ({ lat: start.lat, lng: start.lng, r: clampR(focus?.radius ?? 700) }));
   const [size, setSize] = useState({ w: W, h: H });
   const [transform, setTransformState] = useState({ tx: 0, ty: 0, s: 1 });
-  // The live transform is also kept in a ref so commits read it without side effects in updaters.
   const live = useRef(transform);
   const setTransform = useCallback((next) => {
     live.current = typeof next === 'function' ? next(live.current) : next;
@@ -123,6 +164,7 @@ export default function BikeMap({
   const gesture = useRef(null);
   const pointers = useRef(new Map());
   const wheelTimer = useRef(null);
+  const lastTap = useRef(null);
   const { w, h } = size;
   const v = useMemo(() => ({ ...view, w, h }), [view, w, h]);
 
@@ -173,15 +215,22 @@ export default function BikeMap({
     const box = svg.current.getBoundingClientRect();
     return [((event.clientX - box.left) / box.width) * w, ((event.clientY - box.top) / box.height) * h];
   };
-  // Scale limits keep the committed view within MIN_R..MAX_R.
   const boundScale = (s) => Math.min(view.r / MIN_R, Math.max(view.r / MAX_R, s));
+
+  const zoomAt = (factor, cx = w / 2, cy = h / 2) => {
+    setTransform((t) => {
+      const s = Math.min(view.r / MIN_R, Math.max(view.r / MAX_R, t.s * factor));
+      const f = s / t.s;
+      return { s, tx: cx - (cx - t.tx) * f, ty: cy - (cy - t.ty) * f };
+    });
+  };
 
   const onPointerDown = (event) => {
     svg.current.setPointerCapture?.(event.pointerId);
     pointers.current.set(event.pointerId, svgPoint(event));
     const pts = [...pointers.current.values()];
     gesture.current = {
-      t0: live.current, moved: false,
+      t0: live.current, moved: false, notifiedPan: false,
       p0: pts[0],
       m0: pts.length === 2 ? [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2] : null,
       d0: pts.length === 2 ? Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) : null,
@@ -194,10 +243,22 @@ export default function BikeMap({
     const g = gesture.current;
     if (pts.length === 1 && !g.m0) {
       const dx = pts[0][0] - g.p0[0], dy = pts[0][1] - g.p0[1];
-      if (Math.hypot(dx, dy) > 4) g.moved = true;
+      if (Math.hypot(dx, dy) > 4) {
+        g.moved = true;
+        if (!g.notifiedPan) {
+          g.notifiedPan = true;
+          setPin(null);
+          onPanStart?.();
+        }
+      }
       setTransform({ ...g.t0, tx: g.t0.tx + dx, ty: g.t0.ty + dy });
     } else if (pts.length === 2 && g.m0) {
       g.moved = true;
+      if (!g.notifiedPan) {
+        g.notifiedPan = true;
+        setPin(null);
+        onPanStart?.();
+      }
       const m = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
       const s = boundScale(g.t0.s * (Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) / g.d0));
       const f = s / g.t0.s;
@@ -209,36 +270,44 @@ export default function BikeMap({
     const point = pointers.current.get(event.pointerId);
     pointers.current.delete(event.pointerId);
     if (pointers.current.size > 0) {
-      // A pinch became a drag: restart from the remaining finger.
-      gesture.current = { t0: live.current, moved: true, p0: [...pointers.current.values()][0], m0: null, d0: null };
+      gesture.current = { t0: live.current, moved: true, notifiedPan: true, p0: [...pointers.current.values()][0], m0: null, d0: null };
       return;
     }
     gesture.current = null;
     if (g && !g.moved && point) {
-      // A tap: the nearest station within reach, in the drawing's own coordinates.
       const t = live.current;
       const qx = (point[0] - t.tx) / t.s, qy = (point[1] - t.ty) / t.s;
-      let best = null, bestD = (22 / t.s) ** 2;
+      let best = null, bestD = (24 / t.s) ** 2;
       for (const [i, x, y] of near) {
         const d = (x - qx) ** 2 + (y - qy) ** 2;
         if (d < bestD) { best = i; bestD = d; }
       }
       if (best != null) {
+        lastTap.current = null;
         setPin(null);
         onSelect?.(stations.id[best]);
-      } else if (onPin) {
-        setPin(unproject(v, qx, qy));
+      } else {
+        const now = Date.now();
+        const prev = lastTap.current;
+        if (prev && now - prev.at < 280 && Math.hypot(prev.x - point[0], prev.y - point[1]) < 28) {
+          lastTap.current = null;
+          setPin(null);
+          zoomAt(1.75, point[0], point[1]);
+          setTimeout(commit, 0);
+          return;
+        }
+        lastTap.current = { at: now, x: point[0], y: point[1] };
+        if (selected && onClearSelect) {
+          setPin(null);
+          onClearSelect();
+        } else if (onPin) {
+          setPin(unproject(v, qx, qy));
+        }
       }
     }
     commit();
   };
-  const zoomAt = (factor, cx = w / 2, cy = h / 2) => {
-    setTransform((t) => {
-      const s = Math.min(view.r / MIN_R, Math.max(view.r / MAX_R, t.s * factor));
-      const f = s / t.s;
-      return { s, tx: cx - (cx - t.tx) * f, ty: cy - (cy - t.ty) * f };
-    });
-  };
+
   const onWheel = (event) => {
     event.preventDefault();
     const [cx, cy] = svgPoint(event);
@@ -246,7 +315,6 @@ export default function BikeMap({
     clearTimeout(wheelTimer.current);
     wheelTimer.current = setTimeout(commit, 180);
   };
-  // React registers wheel listeners as passive, so preventDefault needs a native listener.
   useEffect(() => {
     const node = svg.current;
     node.addEventListener('wheel', onWheel, { passive: false });
@@ -268,7 +336,7 @@ export default function BikeMap({
     setView((old) => ({ ...old, ...next, r: clampR(next.r ?? old.r) }));
   }, [setTransform]);
 
-  // A new starting point (search, pin, locate) recenters the map on it.
+  // Recenter when starting point changes (unless a fit overrides it).
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
@@ -276,28 +344,99 @@ export default function BikeMap({
     setPin(null);
     flyTo({ lat: home.lat, lng: home.lng });
   }, [home?.lat, home?.lng, flyTo]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Routes to show: fit them above the sheet once per key, then leave the view to the user.
+
+  // Fit routes or trip legs cleanly between top controls and bottom sheet.
   useEffect(() => {
     if (!fit?.points?.length) return;
     flyTo(fitView(fit.points, w, h, inset));
   }, [fit?.key, w, h]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const marked = new Set(highlight);
-  const routeIds = new Set(routes?.to.map((t) => t.id) ?? []);
-  const dot = Math.min(9, Math.max(3.5, 9 * (700 / view.r)));
+  const marked = useMemo(() => new Set(highlight), [highlight]);
+  const routeIds = useMemo(() => new Set(routes?.to.map((t) => t.id) ?? []), [routes]);
+  const tripStartId = trip?.start?.station_id ?? null;
+  const tripEndId = trip?.end?.station_id ?? null;
+  const tripAltIds = useMemo(() => new Set(trip?.altIds ?? []), [trip]);
+  const hasFocusOverlay = Boolean(routes || trip);
+
+  const selectedCoords = useMemo(() => {
+    if (!selected) return null;
+    const idx = stations.id.indexOf(selected);
+    return idx >= 0 ? { lat: stations.lat[idx], lng: stations.lng[idx] } : null;
+  }, [selected, stations]);
+
+  const dot = Math.min(9.5, Math.max(3.5, 9 * (700 / view.r)));
   const width = Math.min(1.6, Math.max(0.45, 700 / view.r));
   const noun = need === 'dock' ? 'open docks' : need === 'ebike' ? 'e-bikes' : 'bikes';
+
   const [hx, hy] = home ? project(v, home.lng, home.lat) : [null, null];
   const [yx, yy] = you ? project(v, you.lng, you.lat) : [null, null];
   const [px, py] = pin ? project(v, pin.lng, pin.lat) : [null, null];
-  const away = you && home && (Math.abs(you.lat - home.lat) > 1e-5 || Math.abs(you.lng - home.lng) > 1e-5);
+  const away = you && home && !sameSpot(you, home);
+  const homeOverSelected = selectedCoords && sameSpot(home, selectedCoords);
   const [fx, fy] = routes ? project(v, routes.from.lng, routes.from.lat) : [null, null];
+
+  // Build collision-free pills and station name labels.
+  const { placedPills, placedLabels, tripGeometry } = useMemo(() => {
+    const reserved = [];
+    const pills = [];
+    const labels = [];
+    const byId = new Map();
+    for (const [i, x, y] of near) byId.set(stations.id[i], { i, x, y });
+
+    let geometry = null;
+    if (trip && trip.start && trip.end) {
+      const [ox, oy] = project(v, trip.origin.lng, trip.origin.lat);
+      const [sx, sy] = project(v, trip.start.lng, trip.start.lat);
+      const [ex, ey] = project(v, trip.end.lng, trip.end.lat);
+      const [dx, dy] = project(v, trip.destination.lng, trip.destination.lat);
+      geometry = { ox, oy, sx, sy, ex, ey, dx, dy };
+      reserved.push(
+        { x1: sx - 14, y1: sy - 14, x2: sx + 14, y2: sy + 14 },
+        { x1: ex - 14, y1: ey - 14, x2: ex + 14, y2: ey + 14 },
+      );
+      pills.push({
+        id: 'trip-ride', x: (sx + ex) / 2, y: (sy + ey) / 2 + 24,
+        label: `${mins(trip.ride_min)} ride`, best: true, tone: 'go', force: true,
+      });
+      labels.push(
+        { id: trip.start.station_id, x: sx, y: sy, text: trip.start.station, force: true, role: 'start' },
+        { id: trip.end.station_id, x: ex, y: ey, text: trip.end.station, force: true, role: 'end' },
+      );
+    } else if (routes) {
+      const ordered = [...routes.to].sort((a, b) => Number(Boolean(b.best)) - Number(Boolean(a.best)));
+      for (const t of ordered) {
+        const [x, y] = project(v, t.lng, t.lat);
+        reserved.push({ x1: x - 12, y1: y - 12, x2: x + 12, y2: y + 12 });
+        // Skip redundant "Here" pill on top of an already-selected available station dot.
+        if (t.id === selected && t.label === 'Here') continue;
+        pills.push({ id: t.id, x, y, label: t.label, best: t.best, tone: t.tone, force: Boolean(t.best) });
+      }
+      if (selected && byId.has(selected)) {
+        const s = byId.get(selected);
+        labels.push({ id: selected, x: s.x, y: s.y, text: stations.name[s.i], force: true });
+      }
+      if (view.r <= STATION_NAMES_BELOW_R) {
+        for (const t of ordered) {
+          if (t.id === selected || !byId.has(t.id)) continue;
+          const s = byId.get(t.id);
+          labels.push({ id: t.id, x: s.x, y: s.y, text: stations.name[s.i], force: false });
+        }
+      }
+    } else if (selected && byId.has(selected)) {
+      const s = byId.get(selected);
+      reserved.push({ x1: s.x - 13, y1: s.y - 13, x2: s.x + 13, y2: s.y + 13 });
+      labels.push({ id: selected, x: s.x, y: s.y, text: stations.name[s.i], force: true });
+    }
+
+    const placed = placeAnnotations(pills, labels, reserved, w, h);
+    return { ...placed, tripGeometry: geometry };
+  }, [near, routes, selected, stations, trip, v, view.r, w, h]);
 
   return (
     <figure className="bk-map2">
       <div className="bk-map2__frame" ref={frame}>
         <svg ref={svg} viewBox={`0 0 ${w} ${h}`} role="img" tabIndex={0} onKeyDown={onKeyDown}
-          className={routes ? 'has-routes' : undefined}
+          className={hasFocusOverlay ? 'has-routes' : undefined}
           aria-label={`Map of Citi Bike stations colored by ${noun}. Drag to move, pinch or scroll to zoom, tap a station to check it, or anywhere else to check from there.`}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
           <g transform={`translate(${transform.tx} ${transform.ty}) scale(${transform.s})`} style={{ '--w': width }}>
@@ -308,65 +447,113 @@ export default function BikeMap({
               <text key={`${n.text}${n.x.toFixed(0)}${n.y.toFixed(0)}`} className="bk-street-name" x={n.x} y={n.y}
                 transform={`rotate(${n.deg} ${n.x} ${n.y})`} textAnchor="middle" dominantBaseline="central">{n.text}</text>
             ))}
-            {routes && routes.to.map((t) => {
+
+            {tripGeometry && (
+              <g className="bk-trip-lines">
+                <line className="bk-route bk-route--walk" x1={tripGeometry.ox} y1={tripGeometry.oy} x2={tripGeometry.sx} y2={tripGeometry.sy} />
+                <line className="bk-route bk-route--trip is-best is-ride" x1={tripGeometry.sx} y1={tripGeometry.sy} x2={tripGeometry.ex} y2={tripGeometry.ey} />
+                <line className="bk-route bk-route--walk" x1={tripGeometry.ex} y1={tripGeometry.ey} x2={tripGeometry.dx} y2={tripGeometry.dy} />
+              </g>
+            )}
+
+            {!tripGeometry && routes && routes.to.map((t) => {
               const [x, y] = project(v, t.lng, t.lat);
               return (
                 <line key={`line-${t.id}`} className={`bk-route${t.best ? ' is-best' : ''}${t.ride ? ' is-ride' : ''}`}
                   x1={fx} y1={fy} x2={x} y2={y} style={{ stroke: TONE[t.tone] ?? TONE.unknown }} />
               );
             })}
+
             {near.map(([i, x, y]) => {
               const id = stations.id[i];
-              const lvl = level(stations, i, need);
-              const inRoute = routeIds.has(id) || id === selected;
-              const labeled = marked.has(id) || inRoute || view.r <= 450;
-              const r = labeled ? 11 : dot;
+              const isTripStart = id === tripStartId;
+              const isTripEnd = id === tripEndId;
+              const isTripAlt = tripAltIds.has(id);
+              const stationNeed = isTripEnd ? 'dock' : isTripStart ? (trip?.ebike ? 'ebike' : 'bike') : need;
+              const lvl = level(stations, i, stationNeed);
+              const inRoute = routeIds.has(id) || id === selected || isTripStart || isTripEnd || isTripAlt;
+              const labeled = marked.has(id) || inRoute || view.r <= 520;
+              const r = isTripStart || isTripEnd || id === selected ? 13 : labeled ? 11 : dot;
+              const classes = [
+                'bk-dot',
+                id === selected ? 'is-selected' : '',
+                marked.has(id) ? 'is-marked' : '',
+                isTripStart ? 'is-trip-start' : '',
+                isTripEnd ? 'is-trip-end' : '',
+                hasFocusOverlay && !inRoute ? 'is-dim' : '',
+              ].filter(Boolean).join(' ');
               return (
-                <g key={id} className={`bk-dot${id === selected ? ' is-selected' : ''}${marked.has(id) ? ' is-marked' : ''}${routes && !inRoute ? ' is-dim' : ''}`}>
+                <g key={id} className={classes}>
+                  {(id === selected || isTripStart || isTripEnd) && (
+                    <circle className="bk-dot__halo" cx={x} cy={y} r={r + 5} />
+                  )}
                   {lvl === 'unknown'
                     ? <circle className="bk-local__unknown" cx={x} cy={y} r={r - 1} />
                     : <circle cx={x} cy={y} r={r} fill={COLOR[lvl]} />}
-                  {labeled && <text x={x} y={y + 4} textAnchor="middle">{stations[COUNT[need]][i]}</text>}
-                  {(id === selected || (inRoute && view.r <= STATION_NAMES_BELOW_R)) && (
-                    <text className="bk-dot__name" x={x} y={y + 24} textAnchor="middle">{stations.name[i]}</text>
-                  )}
+                  {labeled && <text x={x} y={y + 4} textAnchor="middle">{stations[COUNT[stationNeed]][i]}</text>}
                 </g>
               );
             })}
-            {routes && routes.to.map((t) => {
-              const [x, y] = project(v, t.lng, t.lat);
-              const label = t.label;
-              const half = label.length * 3.6 + 8;
-              return (
-                <g key={`pill-${t.id}`} className={`bk-pill-time${t.best ? ' is-best' : ''}`} transform={`translate(${x} ${y - 25})`}>
-                  <rect x={-half} y={-10} width={half * 2} height={20} rx={10} style={{ fill: t.best ? TONE[t.tone] : undefined }} />
-                  <text textAnchor="middle" y={4}>{label}</text>
-                </g>
-              );
-            })}
-            {away && <circle className="bk-local__you" cx={yx} cy={yy} r="7" />}
-            {home && (away || !you
+
+            {placedLabels.map((l) => (
+              <text key={`lbl-${l.id}`} className={`bk-dot__name${l.role ? ` is-${l.role}` : ''}`}
+                x={l.lx} y={l.ly} textAnchor="middle">{l.text}</text>
+            ))}
+
+            {placedPills.map((p) => (
+              <g key={`pill-${p.id}`} className={`bk-pill-time${p.best ? ' is-best' : ''}`} transform={`translate(${p.px} ${p.py})`}>
+                <rect x={-p.half} y={-10} width={p.half * 2} height={20} rx={10} style={{ fill: p.best ? TONE[p.tone] : undefined }} />
+                <text textAnchor="middle" y={4}>{p.label}</text>
+              </g>
+            ))}
+
+            {tripGeometry && (
+              <>
+                {!sameSpot(trip.origin, trip.start) && (
+                  <circle className="bk-local__you" cx={tripGeometry.ox} cy={tripGeometry.oy} r="6.5" />
+                )}
+                {!sameSpot(trip.destination, trip.end) && (
+                  <path className="bk-local__dest" d={`M${tripGeometry.dx} ${tripGeometry.dy}l-7 -15a8 8 0 1 1 14 0z`} />
+                )}
+              </>
+            )}
+
+            {!tripGeometry && away && <circle className="bk-local__you" cx={yx} cy={yy} r="7" />}
+            {!tripGeometry && home && !homeOverSelected && (away || !you
               ? <path className="bk-local__from" d={`M${hx} ${hy}l-7 -14a8 8 0 1 1 14 0z`} />
               : <circle className="bk-local__you" cx={hx} cy={hy} r="7" />)}
             {pin && <path className="bk-local__pin" d={`M${px} ${py}l-7 -14a8 8 0 1 1 14 0z`} />}
           </g>
         </svg>
+
         <div className="bk-map2__controls">
+          {geo && onLocate && <LocateButton geo={geo} locate={onLocate} compact />}
           <button type="button" onClick={() => button(1.5)} aria-label="Zoom in"><Plus size={18} aria-hidden="true" /></button>
           <button type="button" onClick={() => button(1 / 1.5)} aria-label="Zoom out"><Minus size={18} aria-hidden="true" /></button>
-          {home && (
+          {home && !trip && (
             <button type="button" onClick={() => flyTo({ lat: home.lat, lng: home.lng, r: 700 })} aria-label="Back to the starting point">
               <MapPin size={18} aria-hidden="true" />
             </button>
           )}
         </div>
+
         {pin && (
-          <button type="button" className="cc-button cc-button--small bk-pin-action"
-            style={{ left: `${(Math.min(w - 70, Math.max(70, transform.s * px + transform.tx)) / w) * 100}%`,
-              top: `${((transform.s * py + transform.ty) / h) * 100}%` }}
-            onClick={() => { onPin({ lat: Number(pin.lat.toFixed(5)), lng: Number(pin.lng.toFixed(5)) }); setPin(null); }}>
-            <MapPin size={16} aria-hidden="true" /> Check from here
-          </button>
+          <div className="bk-pin-pop"
+            style={{
+              left: `${(Math.min(w - 110, Math.max(110, transform.s * px + transform.tx)) / w) * 100}%`,
+              top: `${((transform.s * py + transform.ty) / h) * 100}%`,
+            }}>
+            <button type="button" className="cc-button cc-button--small"
+              onClick={() => { onPin({ lat: Number(pin.lat.toFixed(5)), lng: Number(pin.lng.toFixed(5)) }); setPin(null); }}>
+              <MapPin size={15} aria-hidden="true" /> Check from here
+            </button>
+            {onPlanPin && (
+              <button type="button" className="cc-button cc-button--small cc-button--secondary"
+                onClick={() => { onPlanPin({ name: 'Dropped pin', lat: Number(pin.lat.toFixed(5)), lng: Number(pin.lng.toFixed(5)) }); setPin(null); }}>
+                <Navigation size={15} aria-hidden="true" /> Plan to here
+              </button>
+            )}
+          </div>
         )}
         {streets && <p className="bk-map2__credit">© OpenStreetMap</p>}
       </div>

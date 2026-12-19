@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getUrl } from '../api.js';
 
 export const REFRESH_MS = 60000;
+const RECENTS_KEY = 'cozy-bikes.recents';
+const MAX_RECENTS = 5;
 
 export async function getJson(path, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== ''));
@@ -71,6 +73,50 @@ export function useNow(ms = 5000) {
     return () => clearInterval(timer);
   }, [ms]);
   return now;
+}
+
+// Recent searched places & stations stored locally for one-tap reuse.
+export function useRecents() {
+  const [recents, setRecents] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(RECENTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENTS) : [];
+    } catch {
+      return [];
+    }
+  });
+  const addRecent = useCallback((place) => {
+    if (!place || !place.name || place.kind === 'you' || place.kind === 'pin') return;
+    setRecents((prev) => {
+      const clean = {
+        name: place.name,
+        lat: place.lat,
+        lng: place.lng,
+        ...(place.station ? { station: place.station } : {}),
+        ...(place.detail ? { detail: place.detail } : {}),
+      };
+      const next = [clean, ...prev.filter((item) => item.name !== clean.name)].slice(0, MAX_RECENTS);
+      try { window.localStorage.setItem(RECENTS_KEY, JSON.stringify(next)); } catch { /* storage blocked */ }
+      return next;
+    });
+  }, []);
+  return [recents, addRecent];
+}
+
+// Deep-link to Apple Maps on iOS/iPadOS or Google Maps elsewhere.
+export function mapsDirectionsUrl(to, { from = null, mode = 'walking' } = {}) {
+  const dest = `${to.lat},${to.lng}`;
+  const isAppleTouch = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  if (isAppleTouch) {
+    const dirflg = mode === 'bicycling' ? 'b' : 'w';
+    const params = new URLSearchParams({ daddr: dest, dirflg });
+    if (from) params.set('saddr', `${from.lat},${from.lng}`);
+    return `https://maps.apple.com/?${params}`;
+  }
+  const params = new URLSearchParams({ api: '1', destination: dest, travelmode: mode });
+  if (from) params.set('origin', `${from.lat},${from.lng}`);
+  return `https://www.google.com/maps/dir/?${params}`;
 }
 
 // A chance as people say it, matching the API's wording: "about 7 in 10".

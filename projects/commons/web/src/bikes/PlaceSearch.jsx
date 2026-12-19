@@ -1,76 +1,175 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { MapPin, Search, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Clock, MapPin, Navigation, Route, Search, X } from 'lucide-react';
 import { getJson } from './live.js';
 
 // Same folding as the API's /bikes/stations search: "west 31st street" finds "W 31 St".
 const WORDS = { street: 'st', avenue: 'ave', av: 'ave', east: 'e', west: 'w', north: 'n', south: 's',
   place: 'pl', boulevard: 'blvd', road: 'rd', square: 'sq', and: '&' };
+const OSM_CITIBIKE = /^citi\s*bike\b/i;
+
 export const searchWords = (text) => (text.toLowerCase().match(/[a-z0-9&]+/g) || [])
   .map((w) => WORDS[w] ?? w.replace(/^(\d+)(st|nd|rd|th)$/, '$1'));
+
 export function matches(name, words) {
   const tokens = searchWords(name);
   return words.every((w) => (/^\d+$/.test(w) ? tokens.includes(w) : tokens.some((t) => t.startsWith(w))));
 }
 
-// Stations from the live feed first (they are what you came for), then addresses
-// and places from /bikes/places, which is built into our API from OpenStreetMap.
-export function usePlaceResults(text, stations, near = null) {
+function stationBadge(stations, i, need) {
+  if (stations.flags[i] & 4) return 'Stale';
+  if (need === 'dock') return `${stations.docks[i]} docks`;
+  if (need === 'ebike') return `${stations.ebikes[i]} e-bikes`;
+  return `${stations.bikes[i]} bikes · ${stations.docks[i]} docks`;
+}
+
+// Stations from the live feed first (with live counts), then deduplicated addresses
+// and places from /bikes/places (skipping OSM's duplicate "Citi Bike - ..." POIs).
+export function usePlaceResults(text, stations, near = null, need = 'bike') {
   const [places, setPlaces] = useState([]);
   const trimmed = text.trim();
   useEffect(() => {
     if (trimmed.length < 2) { setPlaces([]); return undefined; }
     let live = true;
     const timer = setTimeout(() => {
-      getJson('places', { q: trimmed, limit: 6, lat: near?.lat, lng: near?.lng }).then((body) => { if (live) setPlaces(body.places); }, () => {});
-    }, 180);
+      getJson('places', { q: trimmed, limit: 8, lat: near?.lat, lng: near?.lng })
+        .then((body) => { if (live) setPlaces(body.places ?? []); }, () => {});
+    }, 160);
     return () => { live = false; clearTimeout(timer); };
   }, [trimmed, near?.lat, near?.lng]);
+
   const found = useMemo(() => {
     const words = searchWords(trimmed);
     if (!words.length || !stations) return [];
-    return stations.name.map((name, i) => [name, i]).filter(([name]) => matches(name, words)).slice(0, 3)
-      .map(([name, i]) => ({ name, lat: stations.lat[i], lng: stations.lng[i], station: stations.id[i], detail: 'Station' }));
-  }, [trimmed, stations]);
-  return [...found, ...places.map((p) => ({ name: p.label, lat: p.lat, lng: p.lng, detail: p.area || null }))];
+    const out = [];
+    for (let i = 0; i < stations.name.length; i += 1) {
+      if (matches(stations.name[i], words)) {
+        out.push({
+          name: stations.name[i],
+          lat: stations.lat[i],
+          lng: stations.lng[i],
+          station: stations.id[i],
+          detail: stationBadge(stations, i, need),
+          kind: 'station',
+        });
+        if (out.length >= 4) break;
+      }
+    }
+    return out;
+  }, [trimmed, stations, need]);
+
+  const filteredPlaces = useMemo(() => (
+    places
+      .filter((p) => p.kind !== 'bicycle_rental' && !OSM_CITIBIKE.test(p.label))
+      .slice(0, 5)
+      .map((p) => ({ name: p.label, lat: p.lat, lng: p.lng, detail: p.area || null, kind: p.kind || 'place' }))
+  ), [places]);
+
+  return [...found, ...filteredPlaces];
 }
 
-// "From" for Near me: you, a searched address or place, a station, or a dropped pin.
-export default function PlaceSearch({ stations, origin, near = origin, onPick, onClear }) {
+// Floating map search bar with overlay autocomplete, recent places, and one-tap Trip mode.
+export default function PlaceSearch({
+  stations, origin, near = origin, need = 'bike', recents = [],
+  onPick, onPlanTo, onOpenPlan, onClear,
+}) {
   const [text, setText] = useState('');
-  const [open, setOpen] = useState(false);
-  const results = usePlaceResults(text, stations, near);
-  const pick = (place) => { onPick(place); setText(''); setOpen(false); };
-  if (!open && origin && origin.kind !== 'you') {
-    return (
-      <div className="bk-from">
-        <MapPin size={18} aria-hidden="true" />
-        <span className="bk-from__label">From <b>{origin.name}</b></span>
-        <button type="button" className="bk-link" onClick={() => setOpen(true)}>Change</button>
-        {onClear && (
-          <button type="button" className="bk-from__clear" onClick={onClear} aria-label="Back to my location">
-            <X size={16} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    );
-  }
+  const [focused, setFocused] = useState(false);
+  const wrap = useRef(null);
+  const input = useRef(null);
+  const results = usePlaceResults(text, stations, near, need);
+
+  useEffect(() => {
+    if (!focused) return undefined;
+    const onDown = (event) => {
+      if (wrap.current && !wrap.current.contains(event.target)) setFocused(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [focused]);
+
+  const pick = (place) => {
+    onPick(place);
+    setText('');
+    setFocused(false);
+  };
+
+  const planTo = (event, place) => {
+    event.stopPropagation();
+    onPlanTo?.(place);
+    setText('');
+    setFocused(false);
+  };
+
+  const showPicked = !focused && origin && origin.kind !== 'you';
+  const showRecents = focused && text.trim().length === 0 && recents.length > 0;
+  const showResults = focused && results.length > 0;
+
   return (
-    <div className="bk-search bk-from-search">
-      <div className="bk-from-search__box">
-        <Search size={18} aria-hidden="true" />
-        <input className="cc-input" type="search" autoComplete="off" aria-label="Search an address, place or station"
-          placeholder="Address, place or station" value={text} autoFocus={open}
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }} />
-      </div>
-      <ul className="bk-search__results">
-        {results.map((r) => (
-          <li key={`${r.station ?? ''}${r.name}${r.lat}`}>
-            <button type="button" onClick={() => pick(r)}>
-              <span>{r.name}</span>{r.detail && <small>{r.detail}</small>}
+    <div className="bk-search bk-search--overlay" ref={wrap}>
+      {showPicked ? (
+        <div className="bk-searchbar">
+          <button type="button" className="bk-searchbar__picked" onClick={() => { setFocused(true); setTimeout(() => input.current?.focus(), 0); }}>
+            <MapPin size={17} aria-hidden="true" />
+            <span>{origin.name}</span>
+          </button>
+          {onClear && (
+            <button type="button" className="bk-searchbar__icon" onClick={onClear} aria-label="Clear search">
+              <X size={17} aria-hidden="true" />
             </button>
-          </li>
-        ))}
-      </ul>
+          )}
+          {onOpenPlan && (
+            <button type="button" className="bk-searchbar__plan" onClick={onOpenPlan} aria-label="Plan a trip">
+              <Route size={16} aria-hidden="true" />
+              <span>Trip</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="bk-searchbar">
+          <Search size={17} className="bk-searchbar__lead" aria-hidden="true" />
+          <input ref={input} className="bk-searchbar__input" type="search" autoComplete="off"
+            aria-label="Search an address, place or station"
+            placeholder="Search place or station" value={text}
+            onFocus={() => setFocused(true)}
+            onChange={(e) => { setText(e.target.value); setFocused(true); }}
+            onKeyDown={(e) => { if (e.key === 'Escape') { setFocused(false); input.current?.blur(); } }} />
+          {text && (
+            <button type="button" className="bk-searchbar__icon" onClick={() => { setText(''); input.current?.focus(); }}
+              aria-label="Clear search text">
+              <X size={16} aria-hidden="true" />
+            </button>
+          )}
+          {onOpenPlan && (
+            <button type="button" className="bk-searchbar__plan" onClick={onOpenPlan} aria-label="Plan a trip">
+              <Route size={16} aria-hidden="true" />
+              <span>Trip</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {(showResults || showRecents) && (
+        <div className="bk-dropdown" role="region" aria-label="Search suggestions">
+          {showRecents && <p className="bk-dropdown__head">Recent</p>}
+          <ul className="bk-search__results">
+            {(showRecents ? recents : results).map((r) => (
+              <li key={`${r.station ?? ''}${r.name}${r.lat}`} className="bk-search__item">
+                <button type="button" className="bk-search__pick" onClick={() => pick(r)}>
+                  {showRecents ? <Clock size={14} aria-hidden="true" /> : <MapPin size={14} aria-hidden="true" />}
+                  <span className="bk-search__name">{r.name}</span>
+                  {r.detail && <small className={r.station ? 'is-station' : undefined}>{r.detail}</small>}
+                </button>
+                {onPlanTo && (
+                  <button type="button" className="bk-search__go" onClick={(e) => planTo(e, r)}
+                    aria-label={`Plan trip to ${r.name}`} title={`Plan trip to ${r.name}`}>
+                    <Navigation size={14} aria-hidden="true" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

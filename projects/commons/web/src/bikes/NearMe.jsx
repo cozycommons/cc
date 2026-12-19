@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import BikeMap, { LEVELS } from './BikeMap.jsx';
 import Conditions from './Conditions.jsx';
@@ -7,17 +7,14 @@ import LocateButton from './LocateButton.jsx';
 import ModeSwitch from './Mode.jsx';
 import PlaceSearch from './PlaceSearch.jsx';
 import StationSheet from './StationSheet.jsx';
-import { mins, odds, reportedLabel, usePolling } from './live.js';
+import { TripBar, TripSheet } from './TripPlanner.jsx';
+import { mins, odds, reportedLabel, usePolling, useRecents } from './live.js';
 
 export { reportedLabel };
 
 // Midtown, for a first look before you locate or search.
 const MIDTOWN = { lat: 40.7505, lng: -73.9894 };
-// What covers the map, for fitting routes into the rest: on a phone, search and
-// the bike or dock keys on top and the lowered sheet (42% of the height) below; on
-// a wide screen, the 400 px column on the left holding all three.
 const wide = () => typeof window !== 'undefined' && window.matchMedia?.('(min-width: 760px)').matches;
-const insets = () => (wide() ? { top: 16, left: 432 } : { top: 128, bottom: 0.42 });
 const plural = (n, word) => `${word}${n === 1 ? '' : 's'}`;
 
 // The data behind the verdict, in one line: walk, what is there now, and the odds.
@@ -35,7 +32,6 @@ export function dataLine(station, need, fromStation) {
   return parts.join(' · ');
 }
 
-// A nearby station as one tappable row: its verdict, the data behind it, and minutes until you have one.
 function StationRow({ station, need, best, fromStation, onSelect }) {
   const verdict = station.verdict ?? { tone: 'unknown', text: 'No live answer' };
   return (
@@ -89,84 +85,360 @@ function nearbyRoutes(result, origin) {
   };
 }
 
-// Near me, map first: the map fills the screen; search and the bike or dock choice
-// float on it; a sheet at the bottom gives the call. Tap a station to stand there.
-// `origin` is where answers are from ({ kind: 'you' | 'place' | 'pin' | 'station',
-// name, lat, lng }), or null before you locate or search.
-export default function NearMe({ origin, you, geo, locate, onOrigin, need, setNeed, live, focus, onPlan }) {
+// Unified mobile-first map: browse live docks, inspect stations, and plan door-to-door
+// trips on one full-bleed map with a 3-state draggable bottom sheet.
+export default function NearMe({
+  origin, you, geo, locate, onOrigin, need, setNeed, live, focus, initialTrip = false,
+}) {
   const [selected, setSelected] = useState(() => focus?.station ?? origin?.station ?? null);
-  const [full, setFull] = useState(false);
-  const wait = usePolling('wait', origin ? { lat: origin.lat, lng: origin.lng, need, limit: 5 } : null, Boolean(origin));
-  const options = usePolling('options', { station: selected, need }, Boolean(selected));
-  const result = origin ? wait.data : null;
-  const atStation = selected && options.data?.station?.station_id === selected ? options.data : null;
-  const pick = (place) => {
+  const [tripMode, setTripMode] = useState(initialTrip);
+  const [tripFrom, setTripFrom] = useState(null);
+  const [tripTo, setTripTo] = useState(null);
+  const [leave, setLeave] = useState(0);
+  const [ebike, setEbike] = useState(() => need === 'ebike');
+  const [altIndex, setAltIndex] = useState(0);
+  const [snap, setSnap] = useState(() => (initialTrip || focus?.station || origin ? 'half' : 'collapsed'));
+  const [recents, addRecent] = useRecents();
+  const drag = useRef(null);
+
+  const effectiveFrom = tripFrom ?? you;
+  const depart = leave ? new Date(Date.now() + leave * 60000).toISOString().slice(0, 16) + 'Z' : null;
+  const planParams = tripMode && effectiveFrom && tripTo ? {
+    from_lat: effectiveFrom.lat, from_lng: effectiveFrom.lng,
+    to_lat: tripTo.lat, to_lng: tripTo.lng,
+    ebike: ebike ? 'true' : null, depart,
+  } : null;
+
+  const wait = usePolling('wait', origin ? { lat: origin.lat, lng: origin.lng, need, limit: 5 } : null, Boolean(origin) && !tripMode);
+  const options = usePolling('options', { station: selected, need }, Boolean(selected) && !tripMode);
+  const plan = usePolling('plan', planParams, Boolean(planParams));
+
+  const result = !tripMode && origin ? wait.data : null;
+  const atStation = !tripMode && selected && options.data?.station?.station_id === selected ? options.data : null;
+  const planResult = tripMode ? plan.data : null;
+  const allTripOptions = useMemo(
+    () => (planResult?.best ? [planResult.best, ...(planResult.alternatives ?? [])] : []),
+    [planResult],
+  );
+  const safeAltIndex = altIndex < allTripOptions.length ? altIndex : 0;
+  const activeTripOption = allTripOptions[safeAltIndex] ?? null;
+
+  // Reset selected alternative when route endpoints change.
+  useEffect(() => { setAltIndex(0); }, [effectiveFrom?.lat, effectiveFrom?.lng, tripTo?.lat, tripTo?.lng, ebike, leave]);
+
+  // Expand sheet to half when location finishes resolving in browse mode.
+  const prevOrigin = useRef(origin);
+  useEffect(() => {
+    if (origin && !prevOrigin.current) setSnap('half');
+    prevOrigin.current = origin;
+  }, [origin]);
+
+  const openTrip = useCallback((overrides = {}) => {
+    setSelected(null);
+    setTripMode(true);
+    if ('from' in overrides) setTripFrom(overrides.from);
+    else if (!tripFrom && origin) setTripFrom(origin);
+    if ('to' in overrides) setTripTo(overrides.to);
+    if (need === 'ebike') setEbike(true);
+    setSnap('half');
+  }, [need, origin, tripFrom]);
+
+  const closeTrip = useCallback(() => {
+    setTripMode(false);
+    setSnap(origin ? 'half' : 'collapsed');
+  }, [origin]);
+
+  const pickPlace = (place) => {
+    addRecent(place);
     onOrigin({ kind: place.station ? 'station' : 'place', name: place.name, lat: place.lat, lng: place.lng });
     setSelected(place.station ?? null);
+    setSnap('half');
   };
-  const select = (id) => { setSelected(id); setFull(false); };
-  const routes = atStation ? stationRoutes(atStation, need) : result && !selected ? nearbyRoutes(result, origin) : null;
-  const fit = atStation
-    ? { key: `at:${selected}:${need}`, points: [atStation.station, ...atStation.options] }
-    : result && !selected ? { key: `near:${origin.lat},${origin.lng}:${need}`, points: [origin, ...result.stations] } : null;
+
+  const planFromStation = (end, stationPlace) => {
+    addRecent(stationPlace);
+    if (end === 'from') {
+      openTrip({ from: stationPlace, to: tripTo?.name === stationPlace.name ? null : tripTo });
+    } else {
+      openTrip({ from: tripFrom ?? origin ?? you, to: stationPlace });
+    }
+  };
+
+  const watchDestinationDocks = (dest) => {
+    setTripMode(false);
+    setSelected(null);
+    setNeed('dock');
+    onOrigin({ kind: 'place', name: dest.name, lat: dest.lat, lng: dest.lng });
+    setSnap('half');
+  };
+
+  const handleSelectStation = (id) => {
+    const stations = live.data?.stations;
+    if (tripMode && stations) {
+      const idx = stations.id.indexOf(id);
+      if (idx >= 0) {
+        const picked = { name: stations.name[idx], lat: stations.lat[idx], lng: stations.lng[idx], station: id };
+        if (!effectiveFrom) { setTripFrom(picked); setSnap('half'); return; }
+        if (!tripTo) { setTripTo(picked); setSnap('half'); return; }
+        const altMatch = allTripOptions.findIndex((o) => o.start.station_id === id || o.end.station_id === id);
+        if (altMatch >= 0) { setAltIndex(altMatch); setSnap('half'); return; }
+      }
+      setTripMode(false);
+    }
+    setSelected(id);
+    setSnap('half');
+  };
+
+  const mapTrip = useMemo(() => {
+    if (!tripMode || !activeTripOption || !effectiveFrom || !tripTo) return null;
+    const altIds = [];
+    for (const o of allTripOptions) {
+      if (o.start.station_id !== activeTripOption.start.station_id) altIds.push(o.start.station_id);
+      if (o.end.station_id !== activeTripOption.end.station_id) altIds.push(o.end.station_id);
+    }
+    return {
+      origin: effectiveFrom,
+      destination: tripTo,
+      start: activeTripOption.start,
+      end: activeTripOption.end,
+      ride_min: activeTripOption.ride_min,
+      ebike,
+      altIds,
+    };
+  }, [activeTripOption, allTripOptions, ebike, effectiveFrom, tripMode, tripTo]);
+
+  const routes = tripMode
+    ? null
+    : atStation ? stationRoutes(atStation, need)
+      : result && !selected ? nearbyRoutes(result, origin) : null;
+
+  const mapInsets = useMemo(() => {
+    if (wide()) return { top: 16, left: 432 };
+    const top = tripMode ? 156 : 108;
+    const bottom = snap === 'collapsed' ? 0.14 : 0.42;
+    return { top, bottom };
+  }, [snap, tripMode]);
+
+  const fit = useMemo(() => {
+    if (mapTrip) {
+      return {
+        key: `trip:${effectiveFrom.lat},${effectiveFrom.lng}:${tripTo.lat},${tripTo.lng}:${safeAltIndex}:${ebike}`,
+        points: [mapTrip.origin, mapTrip.start, mapTrip.end, mapTrip.destination],
+      };
+    }
+    if (atStation) {
+      return { key: `at:${selected}:${need}`, points: [atStation.station, ...atStation.options] };
+    }
+    if (result && !selected) {
+      return { key: `near:${origin.lat},${origin.lng}:${need}`, points: [origin, ...result.stations] };
+    }
+    return null;
+  }, [atStation, ebike, effectiveFrom, mapTrip, need, origin, result, safeAltIndex, selected, tripTo]);
+
+  // Drag-to-snap on mobile bottom sheet handle.
+  const onHandleDown = (event) => {
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    drag.current = { y0: event.clientY, moved: false };
+  };
+  const onHandleMove = (event) => {
+    if (!drag.current) return;
+    if (Math.abs(event.clientY - drag.current.y0) > 10) drag.current.moved = true;
+  };
+  const onHandleUp = (event) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    const dy = event.clientY - d.y0;
+    if (d.moved && Math.abs(dy) >= 28) {
+      if (dy < 0) setSnap((s) => (s === 'collapsed' ? 'half' : 'full'));
+      else setSnap((s) => (s === 'full' ? 'half' : 'collapsed'));
+    } else {
+      setSnap((s) => (s === 'collapsed' ? 'half' : s === 'half' ? 'full' : 'collapsed'));
+    }
+  };
+
+  // Collapsed one-line summary so mobile users see ~80% live map while keeping live status visible.
+  const collapsedSummary = useMemo(() => {
+    if (tripMode) {
+      if (activeTripOption) {
+        return {
+          title: `${mins(activeTripOption.expected_min)} by ${ebike ? 'e-bike' : 'bike'}`,
+          sub: `${activeTripOption.start.station} → ${activeTripOption.end.station}`,
+        };
+      }
+      return { title: 'Plan a trip', sub: !effectiveFrom ? 'Pick a starting point above' : 'Pick a destination above' };
+    }
+    if (atStation) {
+      const h = atStation.station;
+      return {
+        title: h.station,
+        sub: `${h.bikes} ${plural(h.bikes, 'bike')} · ${h.open_docks} ${plural(h.open_docks, 'dock')}`,
+      };
+    }
+    if (result?.best) {
+      const b = result.best;
+      return {
+        title: `Best: ${b.station}`,
+        sub: `${mins(b.expected_min ?? b.walk_min)} · ${need === 'dock' ? `${b.open_docks} docks` : need === 'ebike' ? `${b.ebikes} e-bikes` : `${b.bikes} bikes`}`,
+      };
+    }
+    return null;
+  }, [activeTripOption, atStation, ebike, effectiveFrom, need, result, tripMode]);
+
+  const sheetClass = `bk-sheet2 is-${snap}`;
+  const sheetHeightVar = snap === 'collapsed' ? '92px' : snap === 'full' ? '78%' : '42%';
+
   return (
-    <section className="bk-mapview" aria-label="Near me">
+    <section className={`bk-mapview${tripMode ? ' is-trip' : ''}`} aria-label="Near me"
+      style={{ '--bk-sheet-h': sheetHeightVar }}>
       {live.data ? (
-        <BikeMap stations={live.data.stations} home={origin} you={you} center={MIDTOWN} focus={focus} need={need}
-          highlight={result ? result.stations.map((s) => s.station_id) : []} selected={selected} onSelect={select}
-          routes={routes} fit={fit} inset={insets()}
-          onPin={(p) => { onOrigin({ kind: 'pin', name: 'Dropped pin', ...p }); setSelected(null); }} />
+        <BikeMap
+          stations={live.data.stations}
+          home={tripMode ? null : origin}
+          you={you}
+          center={MIDTOWN}
+          focus={focus}
+          need={need}
+          highlight={!tripMode && result ? result.stations.map((s) => s.station_id) : []}
+          selected={tripMode ? null : selected}
+          routes={routes}
+          trip={mapTrip}
+          fit={fit}
+          inset={mapInsets}
+          geo={geo}
+          onLocate={locate}
+          onSelect={handleSelectStation}
+          onClearSelect={() => setSelected(null)}
+          onPanStart={() => { if (!wide() && snap !== 'collapsed') setSnap('collapsed'); }}
+          onPin={(p) => { onOrigin({ kind: 'pin', name: 'Dropped pin', ...p }); setSelected(null); setTripMode(false); setSnap('half'); }}
+          onPlanPin={(p) => openTrip({ from: tripFrom ?? origin ?? you, to: p })}
+        />
       ) : (
         <p className="cc-caption bk-mapview__loading">{live.status === 'error' ? live.message : 'Loading stations…'}</p>
       )}
+
       <div className="bk-float">
-        <PlaceSearch stations={live.data?.stations} origin={origin} onPick={pick}
-          onClear={you && origin?.kind !== 'you' ? () => { onOrigin(null); setSelected(null); } : null} />
-        <div className="bk-float__row">
-          <ModeSwitch need={need} setNeed={setNeed} />
-          <LocateButton geo={geo} locate={locate} compact />
-        </div>
-      </div>
-      <div className={`bk-sheet2${full ? ' is-full' : ''}`}>
-        <button type="button" className="bk-sheet2__handle" onClick={() => setFull((f) => !f)}
-          aria-label={full ? 'Lower the panel' : 'Raise the panel'} aria-expanded={full}>
-          {full ? <ChevronDown size={18} aria-hidden="true" /> : <ChevronUp size={18} aria-hidden="true" />}
-        </button>
-        {selected ? (
-          atStation ? (
-            <StationSheet result={atStation} need={need} onClose={() => setSelected(null)} onPlan={onPlan}
-              onStartHere={(place) => { onOrigin({ kind: 'station', ...place }); setSelected(null); }} />
-          ) : options.status === 'error' ? (
-            <p className="cc-notice cc-notice--error" role="alert">{options.message}</p>
-          ) : <p className="cc-caption">Checking the station…</p>
-        ) : !origin ? (
-          <div className="bk-sheet2__intro">
-            <p className="bk-verdict">Where are you starting?</p>
-            <p className="bk-data">{geo.status === 'locating' ? 'Finding you…' : 'Locate yourself, search above, or tap a station on the map.'}</p>
-            {geo.status === 'error' && <p className="cc-notice cc-notice--error" role="alert">{geo.message}</p>}
-            <LocateButton geo={geo} locate={locate} label="Use my location" variant="primary" />
-          </div>
+        {tripMode ? (
+          <TripBar
+            from={effectiveFrom}
+            to={tripTo}
+            you={you}
+            geo={geo}
+            stations={live.data?.stations}
+            recents={recents}
+            leave={leave}
+            ebike={ebike}
+            onFrom={(p) => { if (p) addRecent(p); setTripFrom(p); }}
+            onTo={(p) => { if (p) addRecent(p); setTripTo(p); if (p) setSnap('half'); }}
+            onSwap={() => { setTripFrom(tripTo); setTripTo(effectiveFrom); }}
+            onLocate={locate}
+            onLeave={setLeave}
+            onEbike={setEbike}
+            onClose={closeTrip}
+          />
         ) : (
           <>
-            {wait.status === 'error' && !result && <p className="cc-notice cc-notice--error" role="alert">{wait.message}</p>}
-            {!result && wait.status === 'loading' && <p className="cc-caption">Checking stations…</p>}
-            {result && (
-              <div className={`bk-results${wait.status === 'error' ? ' is-stale' : ''}`}>
-                <p className="bk-answer-line" aria-live="polite">{result.answer ?? result.message}</p>
-                <Conditions conditions={result.conditions} />
-                <ol className="bk-options">
-                  {result.stations.map((s) => (
-                    <StationRow key={s.station_id} station={s} need={need} fromStation={origin.kind === 'station'}
-                      best={result.best?.station_id === s.station_id} onSelect={select} />
-                  ))}
-                </ol>
-                <Freshness state={wait} />
-              </div>
-            )}
+            <PlaceSearch
+              stations={live.data?.stations}
+              origin={origin}
+              need={need}
+              recents={recents}
+              onPick={pickPlace}
+              onPlanTo={(p) => { addRecent(p); openTrip({ from: origin ?? you, to: p }); }}
+              onOpenPlan={() => openTrip()}
+              onClear={origin && origin.kind !== 'you' ? () => { onOrigin(null); setSelected(null); } : null}
+            />
+            <ModeSwitch need={need} setNeed={setNeed} />
           </>
         )}
-        <Legend need={need} />
-        <p className="cc-caption bk-source">Odds use a year of Citi Bike trips. Map and places © OpenStreetMap contributors.</p>
+      </div>
+
+      <div className={sheetClass}>
+        <button type="button" className="bk-sheet2__handle"
+          onPointerDown={onHandleDown} onPointerMove={onHandleMove} onPointerUp={onHandleUp}
+          onClick={(e) => { if (e.detail === 0) setSnap((s) => (s === 'collapsed' ? 'half' : s === 'half' ? 'full' : 'collapsed')); }}
+          aria-label={snap === 'full' ? 'Lower the panel' : 'Raise the panel'}
+          aria-expanded={snap !== 'collapsed'}>
+          <span className="bk-sheet2__pill" aria-hidden="true" />
+          <span className="sr-only">{snap === 'full' ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</span>
+        </button>
+
+        {snap === 'collapsed' && (
+          <div className="bk-sheet2__peek">
+            {collapsedSummary ? (
+              <button type="button" className="bk-sheet2__peek-btn" onClick={() => setSnap('half')}>
+                <b>{collapsedSummary.title}</b>
+                <span>{collapsedSummary.sub}</span>
+              </button>
+            ) : (
+              <div className="bk-sheet2__peek-idle">
+                <div className="bk-sheet2__peek-copy">
+                  <b>Where are you starting?</b>
+                  <span>{geo.status === 'locating' ? 'Finding you…' : 'Tap a dock, search, or locate yourself.'}</span>
+                </div>
+                <LocateButton geo={geo} locate={locate} label="Use my location" variant="primary" />
+              </div>
+            )}
+            {geo.status === 'error' && <p className="cc-notice cc-notice--error" role="alert">{geo.message}</p>}
+          </div>
+        )}
+
+        <div className={`bk-sheet2__content${snap === 'collapsed' ? ' is-hidden-mobile' : ''}`}>
+          {tripMode ? (
+            <TripSheet
+              from={effectiveFrom}
+              to={tripTo}
+              geo={geo}
+              planState={plan}
+              activeOption={activeTripOption}
+              altIndex={safeAltIndex}
+              ebike={ebike}
+              onSelectAlt={setAltIndex}
+              onInspectStation={(id) => { setTripMode(false); setSelected(id); setSnap('half'); }}
+              onWatchDestinationDocks={watchDestinationDocks}
+            />
+          ) : selected ? (
+            atStation ? (
+              <StationSheet
+                result={atStation}
+                need={need}
+                onClose={() => setSelected(null)}
+                onSelectStation={(id) => { setSelected(id); setSnap('half'); }}
+                onPlan={planFromStation}
+                onStartHere={(place) => { onOrigin({ kind: 'station', ...place }); setSelected(null); }}
+              />
+            ) : options.status === 'error' ? (
+              <p className="cc-notice cc-notice--error" role="alert">{options.message}</p>
+            ) : <p className="cc-caption">Checking the station…</p>
+          ) : !origin ? (
+            <div className="bk-sheet2__intro">
+              <p className="bk-verdict">Where are you starting?</p>
+              <p className="bk-data">{geo.status === 'locating' ? 'Finding you…' : 'Locate yourself, search above, or tap a station on the map.'}</p>
+              {geo.status === 'error' && <p className="cc-notice cc-notice--error" role="alert">{geo.message}</p>}
+              <LocateButton geo={geo} locate={locate} label="Use my location" variant="primary" />
+            </div>
+          ) : (
+            <>
+              {wait.status === 'error' && !result && <p className="cc-notice cc-notice--error" role="alert">{wait.message}</p>}
+              {!result && wait.status === 'loading' && <p className="cc-caption">Checking stations…</p>}
+              {result && (
+                <div className={`bk-results${wait.status === 'error' ? ' is-stale' : ''}`}>
+                  <p className="bk-answer-line" aria-live="polite">{result.answer ?? result.message}</p>
+                  <Conditions conditions={result.conditions} />
+                  <ol className="bk-options">
+                    {result.stations.map((s) => (
+                      <StationRow key={s.station_id} station={s} need={need} fromStation={origin.kind === 'station'}
+                        best={result.best?.station_id === s.station_id} onSelect={handleSelectStation} />
+                    ))}
+                  </ol>
+                  <Freshness state={wait} />
+                </div>
+              )}
+            </>
+          )}
+          <Legend need={need} />
+          <p className="cc-caption bk-source">Odds use a year of Citi Bike trips. Map and places © OpenStreetMap contributors.</p>
+        </div>
       </div>
     </section>
   );
