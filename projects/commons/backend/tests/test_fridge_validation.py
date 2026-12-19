@@ -4,7 +4,9 @@ import json
 import math
 import re
 import struct
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fridge import agent_tools, cache, metrics, routes
+from fridge.bell import bytes_landed, thaw_queued
 from fridge.cache import CacheConfig
 from fridge.origin import ContentOriginGuard
 from fridge.store import Store
@@ -1167,3 +1170,54 @@ def test_a_node_may_ask_for_a_shorter_task_lease_but_not_a_longer_one():
     for bad in [1, routes.LEASE_SECONDS + 1, '30']:
         assert http.post(url, json={'lease_seconds': bad}).json() == {'error': {'code': 'invalid_request'}}
     assert len(leases) == 3
+
+
+def test_a_held_claim_answers_as_soon_as_a_thaw_is_queued(tmp_path):
+    owner = str(uuid4())
+    queue: list[dict] = []
+    leases: list[int] = []
+    asked = threading.Event()
+
+    class Tasks:
+        def claim(self, node_id, owner_user_id, kinds, lease_seconds):
+            leases.append(lease_seconds)
+            asked.set()
+            return queue.pop() if queue else None
+
+    application = FastAPI()
+    application.include_router(routes.router, prefix='/fridge')
+    application.dependency_overrides[routes.store] = Tasks
+    application.dependency_overrides[routes.current_node] = lambda: {'id': 'node', 'owner_user_id': owner}
+    with TestClient(application) as machine, ThreadPoolExecutor(1) as pool:
+        started = time.monotonic()
+        held = pool.submit(machine.post, '/fridge/node/tasks/claim?wait_seconds=20', json={'kinds': ['thaw']})
+        assert asked.wait(5)
+        queue.append({'id': 'task', 'kind': 'thaw', 'sha256': 'a' * 64, 'lease_until': 'soon', 'params': {}})
+        thaw_queued.ring(str(uuid4()))
+        thaw_queued.ring(owner)
+        assert held.result(5).json()['task_id'] == 'task'
+        assert time.monotonic() - started < 5
+        assert machine.post('/fridge/node/tasks/claim', json={'kinds': ['thaw']}).status_code == 204
+        assert machine.post('/fridge/node/tasks/claim?wait_seconds=1', json={'kinds': ['thaw']}).status_code == 204
+        assert machine.post('/fridge/node/tasks/claim?wait_seconds=21', json={'kinds': ['thaw']}).status_code == 422
+    assert leases[0] == routes.HELD_CLAIM_LEASE_SECONDS and leases[-2] == routes.LEASE_SECONDS
+
+
+def test_a_waiting_reader_wakes_when_bytes_land(monkeypatch):
+    monkeypatch.setattr(routes, 'POLL_SECONDS', 5.0)
+    row = {'state': 'queued', 'bytes_ready': 0}
+    read = threading.Event()
+
+    class Items:
+        def item(self, item_id):
+            read.set()
+            return dict(row)
+
+    with ThreadPoolExecutor(1) as pool:
+        started = time.monotonic()
+        waiting = pool.submit(routes.wait_for, Items(), 'item', 0)
+        assert read.wait(2)
+        row.update(state='filling', bytes_ready=10)
+        bytes_landed.ring('item')
+        assert waiting.result(2)['bytes_ready'] == 10
+    assert time.monotonic() - started < 2

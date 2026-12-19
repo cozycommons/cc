@@ -257,7 +257,11 @@ enforce:
   distinct Drive accounts, the other classes 1. `durable` turns true once.
 - The catalog mirror answers `objects` and `next` (a revision number to pass as
   `since`), 200 objects a page.
-- A claim leases a task for 300 seconds. A heartbeat resets the lease to its
+- A claim takes an optional `?wait_seconds=` (0 to 20). With it, the server
+  holds an empty answer until a thaw is queued for that owner or the time is
+  up, and the lease starts at 30 seconds. `fridge serve` holds 5 seconds, so it
+  starts a thaw as soon as a reader opens a cold member.
+- Without `wait_seconds` a claim leases a task for 300 seconds. A heartbeat resets the lease to its
   optional `lease_seconds` (15 to 300, default 300). `fridge serve` beats a
   thaw on claim and every 5 seconds with 30, so a thaw whose machine stops is
   claimable by another within about 30 seconds. `fail`
@@ -332,8 +336,10 @@ Rules:
   object and `params` `{"item_id", "path", "size", "offset"}`, eligible only
   for the owner's nodes with `has_drive`. One task per item. The node reads only
   the blocks covering the member and uploads in order.
-- **Upload.** Chunks are at most 64 MiB and must start at `bytes_ready`;
-  anything else is 409 `conflict` with `bytes_ready` in the error body's
+- **Upload.** Chunks are at most 64 MiB and must start at `bytes_ready`.
+  `fridge serve` sends 1 MiB first and then as much as is already ready, up to
+  16 MiB, so playback starts on the first piece. Anything else is 409
+  `conflict` with `bytes_ready` in the error body's
   `detail` integer, so the node resumes there. Writes past the item's size are
   `invalid_request`. The final chunk makes the server compare the member
   sha256 with the library row: a match sets `hot`; a mismatch deletes the bytes,

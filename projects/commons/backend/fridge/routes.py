@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -6,6 +7,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from functools import lru_cache
 from datetime import datetime, timezone
@@ -24,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from commons_account.routes import current_user
 
 from . import cache, metrics
+from .bell import bytes_landed, thaw_queued
 from .cache import CacheConfig
 from .store import Store, StoreRefusal
 
@@ -34,6 +37,8 @@ GRANT_LOOKUP_WINDOW_S = 3600
 GRANT_LOOKUP_PER_USER = 60
 PENDING_ENROLLMENT_CAP = 500
 LEASE_SECONDS = 300
+HELD_CLAIM_LEASE_SECONDS = 30
+MAX_CLAIM_WAIT_SECONDS = 20
 MAX_PENDING_HANDOFFS = 8
 MAX_SEALED_PAYLOAD = 16384
 MAX_WRAPPED_KEY = 4096
@@ -417,9 +422,26 @@ def mirror(since: int = 0, node=Depends(current_node), fridge: Store = Depends(s
 
 
 @router.post('/node/tasks/claim')
-async def claim(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
+async def claim(request: Request, wait_seconds: Annotated[int, Query(ge=0, le=MAX_CLAIM_WAIT_SECONDS)] = 0,
+                node=Depends(current_node), fridge: Store = Depends(store)):
     form = await body(request, Claim)
-    task = fridge.claim(node['id'], node['owner_user_id'], sorted(set(form.kinds)), LEASE_SECONDS)
+    kinds = sorted(set(form.kinds))
+    lease_seconds = HELD_CLAIM_LEASE_SECONDS if wait_seconds else LEASE_SECONDS
+    task = None
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait_seconds
+    queued = asyncio.Event()
+    with thaw_queued.listening(node['owner_user_id'], lambda: loop.call_soon_threadsafe(queued.set)):
+        while not await request.is_disconnected():
+            queued.clear()
+            task = await anyio.to_thread.run_sync(
+                fridge.claim, node['id'], node['owner_user_id'], kinds, lease_seconds)
+            if task:
+                break
+            try:
+                await asyncio.wait_for(queued.wait(), deadline - loop.time())
+            except TimeoutError:
+                break
     if not task:
         return Response(status_code=204)
     return {'task_id': task['id'], 'kind': task['kind'], 'sha256': task['sha256'],
@@ -597,6 +619,8 @@ def open_members(
     evicted = answer['evicted']
     cache.remove(config, evicted)
     items = answer['items']
+    if any(item['state'] == 'queued' for item in items):
+        thaw_queued.ring(owner_user_id)
     if endpoint and library_label:
         hot_hits = 0
         cold_thaws = 0
@@ -916,21 +940,9 @@ def close_at(handle) -> None:
 @router.put('/node/cache/{item_id}')
 async def upload(item_id: ItemId, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
     config = cache_config(request)
-    item = fridge.item(item_id)
-    if not item or item['owner_user_id'] != node['owner_user_id']:
-        raise FridgeError(404, 'not_found')
-    if not item['task_id'] or not fridge.task_lease(item['task_id'], node['id']):
-        raise FridgeError(409, 'lease_lost')
-    if item['state'] not in ('queued', 'filling'):
-        raise FridgeError(409, 'conflict', detail=item['bytes_ready'])
-    start, last = chunk_range(request.headers.get('content-range'), item['size'])
-    if start != item['bytes_ready']:
-        raise FridgeError(409, 'conflict', detail=item['bytes_ready'])
+    item, start, last = await anyio.to_thread.run_sync(
+        admit_chunk, fridge, config, node, item_id, request.headers.get('content-range'))
     path = config.item_path(item_id)
-    on_disk = path.stat().st_size if path.exists() else 0
-    if on_disk < start:
-        fridge.advance(item_id, item['task_id'], start, 0, 'queued')
-        raise FridgeError(409, 'conflict', detail=0)
     length = last - start + 1
     received = 0
     handle = await anyio.to_thread.run_sync(open_at, path, start)
@@ -944,19 +956,49 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
         await anyio.to_thread.run_sync(close_at, handle)
     if received != length:
         raise FridgeError(422, 'invalid_request')
-    ready = last + 1
+    return await anyio.to_thread.run_sync(accept_chunk, fridge, config, node, item, start, last + 1)
+
+
+def admit_chunk(fridge: Store, config: CacheConfig, node: dict, item_id: str,
+                content_range: str | None) -> tuple[dict, int, int]:
+    item = fridge.item(item_id)
+    if not item or item['owner_user_id'] != node['owner_user_id']:
+        raise FridgeError(404, 'not_found')
+    if not item['task_id'] or not fridge.task_lease(item['task_id'], node['id']):
+        raise FridgeError(409, 'lease_lost')
+    if item['state'] not in ('queued', 'filling'):
+        raise FridgeError(409, 'conflict', detail=item['bytes_ready'])
+    start, last = chunk_range(content_range, item['size'])
+    if start != item['bytes_ready']:
+        raise FridgeError(409, 'conflict', detail=item['bytes_ready'])
+    path = config.item_path(item_id)
+    on_disk = path.stat().st_size if path.exists() else 0
+    if on_disk < start:
+        fridge.advance(item_id, item['task_id'], start, 0, 'queued')
+        raise FridgeError(409, 'conflict', detail=0)
+    return item, start, last
+
+
+def accept_chunk(fridge: Store, config: CacheConfig, node: dict, item: dict, start: int, ready: int) -> dict:
+    item_id = item['item_id']
     if not fridge.advance(item_id, item['task_id'], start, ready, 'filling'):
         current = fridge.item(item_id)
         raise FridgeError(409, 'conflict', detail=current['bytes_ready'] if current else 0)
+    bytes_landed.ring(item_id)
     if ready < item['size']:
         return {'bytes_ready': ready, 'state': 'filling'}
-    if await anyio.to_thread.run_sync(cache.file_sha256, path) != item['sha256']:
+    if cache.file_sha256(config.item_path(item_id)) != item['sha256']:
         cache.remove(config, [item_id])
         fridge.chill(item_id, item['task_id'])
         raise FridgeError(409, 'replica_mismatch')
     fridge.advance(item_id, item['task_id'], ready, ready, 'hot')
+    record_thaw(fridge, node['owner_user_id'], item)
+    return {'bytes_ready': ready, 'state': 'hot'}
+
+
+def record_thaw(fridge: Store, owner_user_id: str, item: dict) -> None:
     try:
-        entry = fridge.library_entry(node['owner_user_id'], item['library_id'])
+        entry = fridge.library_entry(owner_user_id, item['library_id'])
         if entry:
             thaw_ms = 0
             thaw_samples = 0
@@ -972,7 +1014,7 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
             app_name = entry.get('app') or 'direct'
             record_usage(
                 fridge,
-                node['owner_user_id'],
+                owner_user_id,
                 app_name,
                 'arcade_map' if app_name == 'arcade' else 'fridge_content',
                 entry['label'],
@@ -981,8 +1023,7 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
                 thaw_samples=thaw_samples,
             )
     except Exception:
-        logger.warning('fridge upload metric recording failed for item_id=%s', item_id, exc_info=True)
-    return {'bytes_ready': ready, 'state': 'hot'}
+        logger.warning('fridge upload metric recording failed for item_id=%s', item['item_id'], exc_info=True)
 
 
 def thawing() -> FridgeError:
@@ -992,19 +1033,22 @@ def thawing() -> FridgeError:
 def wait_for(fridge: Store, item_id: str, position: int) -> dict:
     seen = None
     deadline = 0.0
-    while True:
-        row = fridge.item(item_id)
-        if row is None or row['state'] == 'cold':
-            raise thawing()
-        if row['state'] == 'hot' or row['bytes_ready'] > position:
-            return row
-        marker = (row['state'], row['bytes_ready'])
-        if marker != seen:
-            seen = marker
-            deadline = time.monotonic() + WAIT_SECONDS
-        if time.monotonic() >= deadline:
-            raise thawing()
-        time.sleep(POLL_SECONDS)
+    landed = threading.Event()
+    with bytes_landed.listening(item_id, landed.set):
+        while True:
+            landed.clear()
+            row = fridge.item(item_id)
+            if row is None or row['state'] == 'cold':
+                raise thawing()
+            if row['state'] == 'hot' or row['bytes_ready'] > position:
+                return row
+            marker = (row['state'], row['bytes_ready'])
+            if marker != seen:
+                seen = marker
+                deadline = time.monotonic() + WAIT_SECONDS
+            if time.monotonic() >= deadline:
+                raise thawing()
+            landed.wait(POLL_SECONDS)
 
 
 def ready_bytes(row: dict) -> int:
