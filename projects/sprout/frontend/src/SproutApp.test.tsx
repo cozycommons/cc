@@ -813,6 +813,15 @@ describe("Sprout frontend", () => {
                   fridgePath: "videos/aaaa1111.mp4",
                   thumbPath: "thumbs/aaaa1111.jpg",
                 },
+                {
+                  id: "v-2",
+                  mediaId: "bbbb2222",
+                  title: "The Best Decision of Your Life",
+                  seconds: 95,
+                  bytes: 9_000_000,
+                  fridgePath: "videos/bbbb2222.mp4",
+                  thumbPath: "thumbs/bbbb2222.jpg",
+                },
               ],
               pdfs: [
                 {
@@ -828,6 +837,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-2",
               title: "Four Tones Overview",
+              notes: ["Tone one stays high.", "  "],
               order: 2,
               week: 1,
               sourceModule: "Chapter 2: Tones",
@@ -929,6 +939,14 @@ describe("Sprout frontend", () => {
                 bytes_ready: 47_000_000,
                 pinned: false,
               },
+              {
+                path: "videos/bbbb2222.mp4",
+                size: 47_000_000,
+                content_type: "video/mp4",
+                state: "hot",
+                bytes_ready: 47_000_000,
+                pinned: false,
+              },
             ],
             next: null,
           });
@@ -1011,6 +1029,18 @@ describe("Sprout frontend", () => {
     const videoEl = container.querySelector('[data-testid="sprout-studio-video"]') as HTMLVideoElement | null;
     expect(videoEl?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
 
+    const secondPart = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Part 2 · 1:35"),
+    );
+    expect(secondPart?.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => {
+      secondPart?.click();
+    });
+    expect(secondPart?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector('[data-testid="sprout-studio-video"]')?.getAttribute("src")).toBe(
+      `${videoBase}videos/bbbb2222.mp4`,
+    );
+
     const pdfBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Week 1 Guide"),
     );
@@ -1044,6 +1074,13 @@ describe("Sprout frontend", () => {
     expect(home?.querySelector("a.trail-stop[data-finished='true']")?.textContent).toContain(
       "The Best Decision of Your Life",
     );
+
+    await clickLink('[data-testid="sprout-original-home"] a[href="#/lesson/l-2"]');
+    expect(container.querySelector('[data-testid="sprout-lesson-notes"]')?.textContent).toBe(
+      "NOTESTone one stays high.",
+    );
+    expect(container.querySelector('[data-testid="sprout-studio-video"]')).toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
 
     await act(async () => {
       root.unmount();

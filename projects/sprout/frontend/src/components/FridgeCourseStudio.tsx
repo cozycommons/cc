@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { ExternalLink, FileText, Snowflake, X } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
 import { loadFridgeCatalog } from "../fridgeData";
-import { findCatalogLibrary, type CatalogPdf, type SproutFridgeCatalog } from "../roadmapModel";
+import { findCatalogLibrary, type CatalogPdf, type CatalogVideo, type SproutFridgeCatalog } from "../roadmapModel";
 import {
   asCourse,
   courseModel,
@@ -177,6 +177,7 @@ export function FridgeCourseStudio({
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [playerMember, setPlayerMember] = useState<FridgeMember | undefined>(undefined);
   const [playerAttempt, setPlayerAttempt] = useState(0);
+  const [videoIndex, setVideoIndex] = useState(0);
 
   const [activePdf, setActivePdf] = useState<CatalogPdf | null>(null);
   const [pdfPhase, setPdfPhase] = useState<"idle" | "opening" | "thawing" | "ready" | "failed">("idle");
@@ -266,6 +267,7 @@ export function FridgeCourseStudio({
   const activeModel = lessonPlace?.model ?? null;
   const activeLesson = lessonPlace?.lesson ?? null;
   const activeLessonId = activeLesson?.id ?? null;
+  const activeVideo = activeLesson?.videos[videoIndex] ?? activeLesson?.videos[0];
 
   const chooseCourse = useCallback(
     (courseId: string) => {
@@ -300,6 +302,7 @@ export function FridgeCourseStudio({
 
   useEffect(() => {
     closeLessonPdf();
+    setVideoIndex(0);
     pollsRef.current = 0;
     setPlayerAttempt(0);
     setPlayerError(null);
@@ -360,6 +363,16 @@ export function FridgeCourseStudio({
     return undefined;
   }, []);
 
+  const selectVideo = useCallback((index: number) => {
+    pollsRef.current = 0;
+    setVideoIndex(index);
+    setPlayerAttempt(0);
+    setPlayerError(null);
+    setPlayerSrc("");
+    setPlayerMember(undefined);
+    setPlayerPhase("opening");
+  }, []);
+
   const openLessonPdf = useCallback((pdf: CatalogPdf) => {
     pdfPollsRef.current = 0;
     setPdfAttempt(0);
@@ -372,8 +385,12 @@ export function FridgeCourseStudio({
 
   useEffect(() => {
     if (playerPhase !== "opening" || !activeModel || !activeLesson) return;
-    const video = activeLesson.videos[0];
-    if (!video || !video.fridgePath) {
+    const video = activeVideo;
+    if (!video) {
+      setPlayerPhase("idle");
+      return;
+    }
+    if (!video.fridgePath) {
       setPlayerPhase("failed");
       setPlayerError("This lesson does not have a frozen video in Fridge yet.");
       return;
@@ -418,11 +435,11 @@ export function FridgeCourseStudio({
     return () => {
       cancelled = true;
     };
-  }, [playerPhase, activeModel, activeLesson, libsByLabel, getTicket, fetchMemberState]);
+  }, [playerPhase, activeModel, activeLesson, activeVideo, libsByLabel, getTicket, fetchMemberState]);
 
   useEffect(() => {
     if (playerPhase !== "thawing" || !activeModel || !activeLesson) return;
-    const video = activeLesson.videos[0];
+    const video = activeVideo;
     const courseLib = libsByLabel.get(activeModel.course.fridgeLabel);
     if (!video?.fridgePath || !courseLib) return;
 
@@ -447,7 +464,7 @@ export function FridgeCourseStudio({
       setPlayerAttempt((n) => n + 1);
     }, POLL_MS);
     return () => clearTimeout(timer);
-  }, [playerPhase, playerAttempt, activeModel, activeLesson, libsByLabel, fetchMemberState]);
+  }, [playerPhase, playerAttempt, activeModel, activeLesson, activeVideo, libsByLabel, fetchMemberState]);
 
   useEffect(() => {
     if (pdfPhase !== "opening" || !activeModel || !activePdf) return;
@@ -611,6 +628,8 @@ export function FridgeCourseStudio({
               error: playerError,
               member: playerMember,
               attempt: playerAttempt,
+              video: activeVideo,
+              select: selectVideo,
               onError: () => setPlayerPhase("thawing"),
             }}
             pdf={{
@@ -681,6 +700,8 @@ interface LessonPageProps {
     error: string | null;
     member: FridgeMember | undefined;
     attempt: number;
+    video: CatalogVideo | undefined;
+    select: (index: number) => void;
     onError: () => void;
   };
   pdf: {
@@ -695,10 +716,22 @@ interface LessonPageProps {
   };
 }
 
+function clock(seconds: number): string {
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+function partLabel(video: CatalogVideo, index: number, lesson: Lesson): string {
+  const name = video.title && video.title !== lesson.title ? `${index + 1}. ${video.title}` : `Part ${index + 1}`;
+  return video.seconds > 0 ? `${name} · ${clock(video.seconds)}` : name;
+}
+
 function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, pdf }: LessonPageProps) {
   const index = stop.lessons.findIndex((entry) => entry.id === lesson.id);
   const previous = stop.lessons[index - 1];
   const next = stop.lessons[index + 1];
+  const notes = lesson.notes ?? [];
+  const empty = lesson.videos.length === 0 && !lesson.pdfs?.length && notes.length === 0;
   return (
     <>
       <a className="sp-btn sp-btn--ghost sp-btn--sm sp-lesson-back" href={roadmapPage(model.course.id, stop.index)}>
@@ -714,9 +747,11 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
             </div>
           </div>
           <div className="sp-row">
-            <span className={player.member?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
-              {stateLabel(player.member)}
-            </span>
+            {player.video && (
+              <span className={player.member?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
+                {stateLabel(player.member)}
+              </span>
+            )}
             <Button className="sp-btn--sm" onClick={onToggleDone}>
               <Icon name="check" />
               {done ? "Completed" : "Mark done"}
@@ -736,7 +771,28 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
           </div>
         )}
 
-        {player.phase === "opening" && (
+        {lesson.videos.length > 1 && (
+          <div className="sp-row" role="group" aria-label="Lesson videos">
+            {lesson.videos.map((video, part) => (
+              <Button
+                key={video.id}
+                className={video === player.video ? "sp-btn--sm sp-btn--primary" : "sp-btn--sm"}
+                aria-pressed={video === player.video}
+                onClick={() => player.select(part)}
+              >
+                {partLabel(video, part, lesson)}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {empty && (
+          <p className="sp-muted" style={{ margin: 0 }}>
+            No video, PDF or notes are saved for this lesson.
+          </p>
+        )}
+
+        {player.phase === "opening" && player.video && (
           <p role="status" className="sp-muted" style={{ margin: 0 }}>
             Requesting playback ticket from Fridge…
           </p>
@@ -753,7 +809,7 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
         )}
         {player.phase === "playing" && player.src && (
           <video
-            key={`${lesson.id}#${player.attempt}`}
+            key={`${player.video?.id}#${player.attempt}`}
             className="sp-fridge-video"
             src={player.src}
             controls
@@ -781,6 +837,17 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
           )}
         </div>
       </div>
+
+      {notes.length > 0 && (
+        <section className="sp-card sp-stack" aria-label="Lesson notes" data-testid="sprout-lesson-notes">
+          <p className="sp-eyebrow">NOTES</p>
+          {notes.map((note, position) => (
+            <p key={position} style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+              {note}
+            </p>
+          ))}
+        </section>
+      )}
 
       {pdf.active && (
         <div className="sp-phrase-row sp-stack" data-testid="sprout-studio-pdf-panel" aria-label="Lesson PDF guide">
