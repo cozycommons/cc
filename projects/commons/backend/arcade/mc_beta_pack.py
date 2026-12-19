@@ -22,12 +22,14 @@ import struct
 import zipfile
 from typing import Any, Literal
 
-PackPreset = Literal["qol", "minimal"]
+PackPreset = Literal["qol", "shaders", "minimal"]
 
 PACK_VERSION = "2"
 PACK_FILENAME_QOL = "cozy-beta-1.7.3-qol-prism.zip"
+PACK_FILENAME_SHADERS = "cozy-beta-1.7.3-shaders-prism.zip"
 PACK_FILENAME_MINIMAL = "cozy-beta-1.7.3-minimal-prism.zip"
 INSTANCE_NAME = "Cozy Commons Beta 1.7.3"
+SHADER_PACK_FILENAME = "CozyGoldenHour.zip"
 
 # Pinned Modrinth artifacts (verified against Modrinth API & fabric.mod.json for b1.7.3)
 QOL_MOD_SPECS: list[dict[str, Any]] = [
@@ -134,6 +136,249 @@ MINIMAL_MOD_SPECS: list[dict[str, Any]] = [
         "size": 158817,
     },
 ]
+
+MACULA_MOD_SPEC: dict[str, Any] = {
+    "uid": "cozy.macula",
+    "name": "Macula (Beta 1.7.3 GLSL Shaders)",
+    "coord": "net.mine_diver:macula:1.1",
+    "version": "1.1",
+    "url": "https://cdn.modrinth.com/data/3PB429lb/versions/PQXdphNq/Macula-1.1.jar",
+    "sha1": "326d1f679c2b7e95040ef73495eb4a52f29b51c2",
+    "size": 58221,
+}
+
+# Original GLSL 120 shader pack ("Cozy Golden Hour") tailored for Macula 1.1 on Windows & macOS.
+COZY_SHADERS: dict[str, str] = {
+    "gbuffers_basic.vsh": """#version 120
+varying vec4 color;
+varying float fogFragCoord;
+void main() {
+    gl_Position = ftransform();
+    color = gl_Color;
+    fogFragCoord = length((gl_ModelViewMatrix * gl_Vertex).xyz);
+}
+""",
+    "gbuffers_basic.fsh": """#version 120
+uniform int fogMode;
+varying vec4 color;
+varying float fogFragCoord;
+void main() {
+    vec4 outColor = color;
+    if (fogMode == 9729) {
+        float fog = clamp((gl_Fog.end - fogFragCoord) * gl_Fog.scale, 0.0, 1.0);
+        outColor.rgb = mix(gl_Fog.color.rgb, outColor.rgb, fog);
+    } else if (fogMode == 2048) {
+        float fog = clamp(exp(-fogFragCoord * gl_Fog.density), 0.0, 1.0);
+        outColor.rgb = mix(gl_Fog.color.rgb, outColor.rgb, fog);
+    }
+    gl_FragData[0] = outColor;
+    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
+}
+""",
+    "gbuffers_textured.vsh": """#version 120
+varying vec4 color;
+varying vec4 texcoord;
+varying float fogFragCoord;
+void main() {
+    gl_Position = ftransform();
+    color = gl_Color;
+    texcoord = gl_MultiTexCoord0;
+    fogFragCoord = length((gl_ModelViewMatrix * gl_Vertex).xyz);
+}
+""",
+    "gbuffers_textured.fsh": """#version 120
+uniform sampler2D texture;
+uniform int fogMode;
+varying vec4 color;
+varying vec4 texcoord;
+varying float fogFragCoord;
+void main() {
+    vec4 outColor = texture2D(texture, texcoord.st) * color;
+    if (outColor.a < 0.1) discard;
+    if (fogMode == 9729) {
+        float fog = clamp((gl_Fog.end - fogFragCoord) * gl_Fog.scale, 0.0, 1.0);
+        outColor.rgb = mix(gl_Fog.color.rgb, outColor.rgb, fog);
+    } else if (fogMode == 2048) {
+        float fog = clamp(exp(-fogFragCoord * gl_Fog.density), 0.0, 1.0);
+        outColor.rgb = mix(gl_Fog.color.rgb, outColor.rgb, fog);
+    }
+    gl_FragData[0] = outColor;
+    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
+}
+""",
+    "gbuffers_terrain.vsh": """#version 120
+attribute vec4 mc_Entity;
+uniform int worldTime;
+uniform vec3 cameraPosition;
+varying vec4 color;
+varying vec4 texcoord;
+varying vec3 normal;
+varying float fogFragCoord;
+void main() {
+    vec4 pos = gl_Vertex;
+    int id = int(mc_Entity.x + 0.5);
+    float t = float(worldTime) * 0.09;
+    // Gently wave leaves (18), tall grass (31), flowers (37/38), wheat (59), saplings (6)
+    if (id == 18 || id == 31 || id == 37 || id == 38 || id == 59 || id == 6) {
+        vec3 wp = pos.xyz + cameraPosition;
+        float amp = (id == 18) ? 0.032 : 0.055;
+        pos.x += sin(t + wp.x * 1.3 + wp.z * 0.9 + wp.y * 0.7) * amp;
+        pos.z += cos(t * 0.85 + wp.z * 1.4 + wp.x * 0.6) * amp * 0.75;
+    }
+    vec4 viewPos = gl_ModelViewMatrix * pos;
+    gl_Position = gl_ProjectionMatrix * viewPos;
+    color = gl_Color;
+    texcoord = gl_MultiTexCoord0;
+    normal = normalize(gl_NormalMatrix * gl_Normal);
+    fogFragCoord = length(viewPos.xyz);
+}
+""",
+    "gbuffers_terrain.fsh": """#version 120
+uniform sampler2D texture;
+uniform vec3 sunPosition;
+uniform int fogMode;
+varying vec4 color;
+varying vec4 texcoord;
+varying vec3 normal;
+varying float fogFragCoord;
+void main() {
+    vec4 albedo = texture2D(texture, texcoord.st);
+    if (albedo.a < 0.1) discard;
+    vec3 sunDir = normalize(sunPosition);
+    float sunLift = 0.93 + 0.12 * max(dot(normalize(normal), sunDir), 0.0);
+    vec4 outColor = vec4(albedo.rgb * color.rgb * sunLift, albedo.a * color.a);
+    if (fogMode == 9729) {
+        float fog = clamp((gl_Fog.end - fogFragCoord) * gl_Fog.scale, 0.0, 1.0);
+        outColor.rgb = mix(gl_Fog.color.rgb, outColor.rgb, fog);
+    } else if (fogMode == 2048) {
+        float fog = clamp(exp(-fogFragCoord * gl_Fog.density), 0.0, 1.0);
+        outColor.rgb = mix(gl_Fog.color.rgb, outColor.rgb, fog);
+    }
+    gl_FragData[0] = outColor;
+    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
+    gl_FragData[2] = vec4(normalize(normal) * 0.5 + 0.5, 1.0);
+}
+""",
+    "gbuffers_water.vsh": """#version 120
+uniform int worldTime;
+uniform vec3 cameraPosition;
+varying vec4 color;
+varying vec4 texcoord;
+varying vec3 viewPos;
+varying vec3 worldPos;
+varying float fogFragCoord;
+void main() {
+    vec4 pos = gl_Vertex;
+    vec3 wp = pos.xyz + cameraPosition;
+    float t = float(worldTime) * 0.11;
+    pos.y += sin(t + wp.x * 1.7 + wp.z * 1.1) * 0.032 + cos(t * 0.7 + wp.z * 2.1) * 0.02;
+    vec4 vp = gl_ModelViewMatrix * pos;
+    gl_Position = gl_ProjectionMatrix * vp;
+    color = gl_Color;
+    texcoord = gl_MultiTexCoord0;
+    viewPos = vp.xyz;
+    worldPos = wp;
+    fogFragCoord = length(vp.xyz);
+}
+""",
+    "gbuffers_water.fsh": """#version 120
+uniform sampler2D texture;
+uniform vec3 sunPosition;
+uniform int worldTime;
+uniform int fogMode;
+varying vec4 color;
+varying vec4 texcoord;
+varying vec3 viewPos;
+varying vec3 worldPos;
+varying float fogFragCoord;
+void main() {
+    vec4 tex = texture2D(texture, texcoord.st);
+    float t = float(worldTime) * 0.12;
+    float wave = sin(worldPos.x * 2.4 + t) * cos(worldPos.z * 2.1 - t * 0.8);
+    vec3 n = normalize(vec3(wave * 0.09, 1.0, -wave * 0.07));
+    vec3 v = normalize(-viewPos);
+    vec3 l = normalize(sunPosition);
+    float spec = pow(max(dot(reflect(-l, n), v), 0.0), 28.0) * 0.35;
+    vec3 waterRgb = mix(tex.rgb * color.rgb, vec3(0.16, 0.48, 0.62), 0.22) + vec3(1.0, 0.95, 0.84) * spec;
+    vec4 outColor = vec4(waterRgb, clamp(tex.a * color.a * 0.86, 0.55, 0.92));
+    if (fogMode == 9729) {
+        float fog = clamp((gl_Fog.end - fogFragCoord) * gl_Fog.scale, 0.0, 1.0);
+        outColor.rgb = mix(gl_Fog.color.rgb, outColor.rgb, fog);
+    } else if (fogMode == 2048) {
+        float fog = clamp(exp(-fogFragCoord * gl_Fog.density), 0.0, 1.0);
+        outColor.rgb = mix(gl_Fog.color.rgb, outColor.rgb, fog);
+    }
+    gl_FragData[0] = outColor;
+    gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
+}
+""",
+    "composite.vsh": """#version 120
+varying vec4 texcoord;
+void main() {
+    gl_Position = ftransform();
+    texcoord = gl_MultiTexCoord0;
+}
+""",
+    "composite.fsh": """#version 120
+uniform sampler2D gcolor;
+uniform int worldTime;
+uniform float rainStrength;
+varying vec4 texcoord;
+void main() {
+    vec3 c = texture2D(gcolor, texcoord.st).rgb;
+    float dayAngle = float(worldTime) / 24000.0;
+    // Golden hour peaks near sunrise (~23000-1200) and sunset (~11500-13500)
+    float sunset = exp(-pow((dayAngle - 0.52) * 14.0, 2.0));
+    float sunrise = exp(-pow((dayAngle - 0.97) * 14.0, 2.0)) + exp(-pow((dayAngle - 0.03) * 14.0, 2.0));
+    float golden = clamp(sunset + sunrise, 0.0, 1.0) * (1.0 - rainStrength * 0.7);
+    float night = smoothstep(0.54, 0.62, dayAngle) * (1.0 - smoothstep(0.90, 0.98, dayAngle));
+
+    vec3 warmTint = vec3(1.10, 1.01, 0.88);
+    vec3 nightTint = vec3(0.88, 0.93, 1.08);
+    c *= mix(vec3(1.0), warmTint, golden * 0.75);
+    c *= mix(vec3(1.0), nightTint, night * 0.35);
+
+    // Subtle saturation boost to keep classic Beta grass lush
+    float luma = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(vec3(luma), c, 1.12 - rainStrength * 0.12);
+    gl_FragData[0] = vec4(c, 1.0);
+}
+""",
+    "final.vsh": """#version 120
+varying vec4 texcoord;
+void main() {
+    gl_Position = ftransform();
+    texcoord = gl_MultiTexCoord0;
+}
+""",
+    "final.fsh": """#version 120
+uniform sampler2D gcolor;
+uniform float viewWidth;
+uniform float viewHeight;
+varying vec4 texcoord;
+void main() {
+    vec2 uv = texcoord.st;
+    vec3 c = texture2D(gcolor, uv).rgb;
+
+    // Lightweight 4-tap warm bloom on bright torches/sunlight
+    vec2 px = vec2(2.0 / max(viewWidth, 1.0), 2.0 / max(viewHeight, 1.0));
+    vec3 blur = (
+        texture2D(gcolor, uv + vec2(px.x, px.y)).rgb +
+        texture2D(gcolor, uv + vec2(-px.x, px.y)).rgb +
+        texture2D(gcolor, uv + vec2(px.x, -px.y)).rgb +
+        texture2D(gcolor, uv + vec2(-px.x, -px.y)).rgb
+    ) * 0.25;
+    float bright = smoothstep(0.72, 1.15, max(blur.r, max(blur.g, blur.b)));
+    c += blur * bright * 0.24;
+
+    // Gentle filmic highlight rolloff + subtle cozy vignette
+    c = c / (vec3(1.0) + c * 0.16);
+    vec2 centered = uv - 0.5;
+    float vig = 1.0 - dot(centered, centered) * 0.26;
+    gl_FragColor = vec4(clamp(c * vig, 0.0, 1.0), 1.0);
+}
+""",
+}
 
 BASE_COMPONENTS: list[dict[str, Any]] = [
     {
@@ -419,8 +664,23 @@ def _json_bytes(obj: dict[str, Any]) -> bytes:
     return (json.dumps(obj, indent=2) + "\n").encode("utf-8")
 
 
+def build_cozy_shaderpack_zip() -> bytes:
+    """Build the original GLSL 120 CozyGoldenHour.zip shader pack for Macula 1.1."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for filename, source in COZY_SHADERS.items():
+            info = zipfile.ZipInfo(filename, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, source.encode("utf-8"))
+    return buf.getvalue()
+
+
 def pack_filename(preset: PackPreset = "qol") -> str:
-    return PACK_FILENAME_MINIMAL if preset == "minimal" else PACK_FILENAME_QOL
+    if preset == "minimal":
+        return PACK_FILENAME_MINIMAL
+    if preset == "shaders":
+        return PACK_FILENAME_SHADERS
+    return PACK_FILENAME_QOL
 
 
 def build_prism_pack_zip(
@@ -430,8 +690,15 @@ def build_prism_pack_zip(
     server_name: str = INSTANCE_NAME,
 ) -> bytes:
     """Return a deterministic Prism Launcher instance `.zip` ready to import via URL or drag-and-drop."""
-    mods = MINIMAL_MOD_SPECS if preset == "minimal" else QOL_MOD_SPECS
-    instance_name = f"{server_name} (Minimal)" if preset == "minimal" else server_name
+    if preset == "minimal":
+        mods = MINIMAL_MOD_SPECS
+        instance_name = f"{server_name} (Minimal)"
+    elif preset == "shaders":
+        mods = [*QOL_MOD_SPECS, MACULA_MOD_SPEC]
+        instance_name = f"{server_name} (Shaders)"
+    else:
+        mods = QOL_MOD_SPECS
+        instance_name = server_name
 
     mmc_pack: dict[str, Any] = {
         "formatVersion": 1,
@@ -462,6 +729,12 @@ def build_prism_pack_zip(
         ),
         (".minecraft/servers.dat", build_servers_dat(server_name, server_address)),
     ]
+    if preset == "shaders":
+        entries.append((f".minecraft/shaderpacks/{SHADER_PACK_FILENAME}", build_cozy_shaderpack_zip()))
+        entries.append((
+            ".minecraft/config/macula/shaders.properties",
+            f"shaderPack={SHADER_PACK_FILENAME}\nshadowResMul=1.0\n".encode("utf-8"),
+        ))
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:

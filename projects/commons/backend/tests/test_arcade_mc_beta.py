@@ -241,6 +241,21 @@ def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
         idx = raw.index(marker) + len(marker)
         assert struct.unpack(">i", raw[idx : idx + 4])[0] == 1
 
+    # Shaders preset adds Macula 1.1 + original CozyGoldenHour.zip GLSL shader pack + pre-selected config
+    sh_resp = api.get("/arcade/minecraft/prism-pack.zip?preset=shaders")
+    assert sh_resp.status_code == 200
+    assert "cozy-beta-1.7.3-shaders-prism.zip" in sh_resp.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(sh_resp.content)) as zf:
+        names = set(zf.namelist())
+        assert "patches/cozy.macula.json" in names
+        assert ".minecraft/shaderpacks/CozyGoldenHour.zip" in names
+        assert ".minecraft/config/macula/shaders.properties" in names
+        cfg = zf.read(".minecraft/config/macula/shaders.properties").decode("utf-8")
+        assert "shaderPack=CozyGoldenHour.zip" in cfg
+        with zipfile.ZipFile(io.BytesIO(zf.read(".minecraft/shaderpacks/CozyGoldenHour.zip"))) as szf:
+            snames = set(szf.namelist())
+            assert {"gbuffers_terrain.vsh", "gbuffers_water.fsh", "composite.fsh", "final.fsh"}.issubset(snames)
+
     # Minimal preset keeps just Babric + MojangFix 0.5.3 without StationAPI
     min_resp = api.get("/arcade/minecraft/prism-pack.zip?preset=minimal")
     assert min_resp.status_code == 200

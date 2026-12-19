@@ -195,6 +195,7 @@ export default function MinecraftLobby() {
   }
 
   const packUrl = `${api}/arcade/minecraft/prism-pack.zip`;
+  const shadersPackUrl = `${api}/arcade/minecraft/prism-pack.zip?preset=shaders`;
   const minimalPackUrl = `${api}/arcade/minecraft/prism-pack.zip?preset=minimal`;
 
   async function handleCopyPackUrl() {
@@ -365,6 +366,9 @@ export default function MinecraftLobby() {
               <a className="mc-btn mc-btn-primary" href={packUrl} download="cozy-beta-1.7.3-qol-prism.zip">
                 <Download size={15} /> Download Cozy QoL Pack
               </a>
+              <a className="mc-btn mc-btn-secondary" href={shadersPackUrl} download="cozy-beta-1.7.3-shaders-prism.zip">
+                <Download size={14} /> + Shaders Pack
+              </a>
               <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyPackUrl}>
                 {copiedPackUrl ? <><Check size={14} /> Copied URL</> : <><Copy size={14} /> Copy Import URL</>}
               </button>
@@ -389,7 +393,8 @@ export default function MinecraftLobby() {
               <code>{address}</code> is already saved!
               <span className="mc-mac-note">
                 Works on Windows and Apple Silicon Macs (Java 17/21 supported automatically by Babric).
-                Zero copyrighted game files are hosted by Cozy Commons.
+                The optional <strong>+ Shaders Pack</strong> adds Macula GLSL shaders + our Cozy Golden Hour shader pack
+                (toggleable anytime in Video Settings → Shaders). Zero copyrighted game files are hosted by Cozy Commons.
               </span>
             </li>
           </ol>

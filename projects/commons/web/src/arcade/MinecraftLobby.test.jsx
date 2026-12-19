@@ -85,6 +85,8 @@ describe('MinecraftLobby', () => {
     expect(await screen.findByText(/Asleep · 0 MB RAM/i)).toBeTruthy();
     const packLink = screen.getByRole('link', { name: /Download Cozy QoL Pack/i });
     expect(packLink.getAttribute('href')).toBe('https://api.cozycommons.dev/arcade/minecraft/prism-pack.zip');
+    const shadersLink = screen.getByRole('link', { name: /\+ Shaders Pack/i });
+    expect(shadersLink.getAttribute('href')).toBe('https://api.cozycommons.dev/arcade/minecraft/prism-pack.zip?preset=shaders');
     const minimalLink = screen.getByRole('link', { name: /Minimal vanilla pack/i });
     expect(minimalLink.getAttribute('href')).toBe('https://api.cozycommons.dev/arcade/minecraft/prism-pack.zip?preset=minimal');
 
