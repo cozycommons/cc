@@ -1,16 +1,19 @@
-import React, { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { diceV2Api, useDiceQuery } from '../client.js';
 import { LiveGameCard } from '../components/Board.jsx';
+import { RankingsPreview, SessionRecap, Storylines } from '../components/HomeStats.jsx';
 import MatchList from '../components/MatchList.jsx';
 import PhotoStrip from '../components/PhotoStrip.jsx';
 import { BottomSheet, Empty, ErrorBanner, QueryState, SegmentedControl } from '../components/Primitives.jsx';
 import RankedRow from '../components/RankedRow.jsx';
 import TeamPicker from '../components/TeamPicker.jsx';
 import { slotsFor, teamsAreComplete } from '../components/teamSlots.js';
-import { newRequestKey } from '../format.js';
+import { newRequestKey, shortNames } from '../format.js';
+import { latestSession, statsWindow, storylines } from '../homeStats.js';
 
-const FIRST_PAGE = 15;
+const STORY_GAMES = 100;
+const FIRST_PAGE = 6;
 const PAGE_STEP = 20;
 const SLOTS = slotsFor('2v2');
 const TARGET_OPTIONS = [5, 11].map((value) => ({ value, label: `First to ${value}` }));
@@ -83,7 +86,8 @@ function StartGameForm({ auth }) {
 export default function PlayPage({ auth, openStartByDefault = false }) {
   const navigate = useNavigate();
   const [startOpen, setStartOpen] = useState(openStartByDefault);
-  const [gameLimit, setGameLimit] = useState(FIRST_PAGE);
+  const [shownGames, setShownGames] = useState(FIRST_PAGE);
+  const gameLimit = Math.max(STORY_GAMES, shownGames);
   const viewer = auth.user?.id || 'anon';
   const isPlayer = Boolean(auth.token && auth.profile);
 
@@ -104,22 +108,69 @@ export default function PlayPage({ auth, openStartByDefault = false }) {
     ({ signal }) => diceV2Api.getPhotos(20, auth.token, { signal }),
   );
 
+  const summaryQuery = useDiceQuery(
+    'summary',
+    `stats:${viewer}`,
+    ({ signal }) => diceV2Api.getStatsSummary(auth.token, { signal }),
+  );
+  const rankingsQuery = useDiceQuery(
+    'leaderboards',
+    `elo:${viewer}`,
+    ({ signal }) => diceV2Api.getEloLeaderboard(250, true, auth.token, { signal }),
+  );
+
   const liveGames = liveQuery.data || [];
-  const games = gamesQuery.data || [];
+  const { data: games } = gamesQuery;
+  const { data: rankings } = rankingsQuery;
+  const streaks = summaryQuery.data?.active_streaks;
   const photos = photosQuery.data || [];
+  const matches = games || [];
+  const rankingRows = rankings || [];
+  const home = useMemo(() => {
+    const storyGames = (games || []).slice(0, STORY_GAMES);
+    const people = [...(rankings || []), ...(streaks || []), ...storyGames.flatMap((game) => game.players || [])];
+    const window = statsWindow(storyGames, STORY_GAMES);
+    return {
+      names: shortNames(Object.fromEntries(people.map((person) => [person.user_id, person.display_name]))),
+      session: latestSession(storyGames),
+      title: window.label,
+      stories: storylines(window.games, streaks, viewer),
+    };
+  }, [games, rankings, streaks, viewer]);
+  const sessionGameIds = new Set((home.session?.games || []).map((game) => game.id));
+  const sessionPhoto = photos.find((photo) => photo.image_url && sessionGameIds.has(photo.game_id));
+  const otherPhotos = photos.filter((photo) => photo !== sessionPhoto);
   const ifSignedIn = (action) => () => (isPlayer ? action() : auth.signIn());
 
   return (
     <div className="dv-stack dv-has-dock">
-      <div className="dv-stack-sm">
-        <ErrorBanner error={liveQuery.error} title="Couldn’t load live games" onRetry={liveQuery.reload} />
-        {liveGames.map((game) => <LiveGameCard key={game.id} game={game} />)}
-      </div>
+      {(liveQuery.error || liveGames.length > 0) && (
+        <div className="dv-stack-sm">
+          <ErrorBanner error={liveQuery.error} title="Couldn’t load live games" onRetry={liveQuery.reload} />
+          {liveGames.map((game) => <LiveGameCard key={game.id} game={game} />)}
+        </div>
+      )}
 
-      {photos.length > 0 && (
+      {home.session && <SessionRecap session={home.session} names={home.names} photo={sessionPhoto} />}
+
+      <Storylines title={home.title} stories={home.stories} names={home.names} viewerId={viewer} />
+
+      {(rankingsQuery.error || rankingRows.length > 0) && (
+        <section className="dv-section" aria-label="Rankings">
+          <div className="dv-section-head">
+            <h2 className="dv-h2">Rankings</h2>
+            <Link to="/dice/ranks" className="dv-more-link">See all</Link>
+          </div>
+          <QueryState query={rankingsQuery} errorTitle="Couldn’t load rankings">
+            <RankingsPreview rows={rankingRows} games={matches} names={home.names} viewerId={viewer} />
+          </QueryState>
+        </section>
+      )}
+
+      {otherPhotos.length > 0 && (
         <section className="dv-section" aria-label="Photos">
           <h2 className="dv-h2">Photos</h2>
-          <PhotoStrip photos={photos} />
+          <PhotoStrip photos={otherPhotos} />
         </section>
       )}
 
@@ -128,12 +179,12 @@ export default function PlayPage({ auth, openStartByDefault = false }) {
         <QueryState
           query={gamesQuery}
           errorTitle="Couldn’t load matches"
-          isEmpty={games.length === 0}
+          isEmpty={matches.length === 0}
           empty={<Empty title="No matches yet" message="Start a game or log a result, and it lands here." />}
         >
-          <MatchList games={games} photos={photos} />
-          {games.length >= gameLimit && (
-            <button type="button" className="dv-btn dv-btn-tonal dv-btn-block" style={{ marginTop: 16 }} onClick={() => setGameLimit((limit) => limit + PAGE_STEP)}>
+          <MatchList games={matches.slice(0, shownGames)} photos={photos} />
+          {(matches.length > shownGames || matches.length >= gameLimit) && (
+            <button type="button" className="dv-btn dv-btn-tonal dv-btn-block" style={{ marginTop: 16 }} onClick={() => setShownGames((shown) => shown + PAGE_STEP)}>
               Show older matches
             </button>
           )}
