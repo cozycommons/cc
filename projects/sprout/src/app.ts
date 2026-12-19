@@ -7,6 +7,7 @@ import {
   ApiError,
   CardCreateInput,
   CorpusIngestInput,
+  CourseProgressInput,
   LevelSetInput,
   PackImportInput,
   PrefsPatch,
@@ -249,6 +250,11 @@ export class SproutApp {
       return json(this.buildTutorBrief());
     }
 
+    if (method === "POST" && path === "/api/sprout/course-progress") {
+      const input = await parseBody(request, CourseProgressInput);
+      return json(this.setCourseProgress(input));
+    }
+
     return json({ detail: "Not Found" }, 404);
   }
 
@@ -291,12 +297,18 @@ export class SproutApp {
     const sessions = this.storage.query<TutorSessionRow>(
       "SELECT * FROM tutor_sessions ORDER BY created_at DESC LIMIT 12",
     );
+    const completedLessons = this.storage
+      .query<{ lesson_id: string }>(
+        "SELECT lesson_id FROM course_progress ORDER BY completed_at ASC, lesson_id ASC",
+      )
+      .map((row) => row.lesson_id);
 
     return {
       prefs,
       level_profiles: levelProfiles,
       ear_cards: cards,
       tutor_sessions: sessions,
+      completed_lessons: completedLessons,
       stats: {
         total_cards: cards.length,
         due_cards: dueCards.length,
@@ -304,6 +316,7 @@ export class SproutApp {
         total_reviews: reviewCount,
         personal_corpus_count: corpusCount,
         open_phrase_packs: phrasePacksData.packs.length,
+        completed_lessons: completedLessons.length,
       },
     };
   }
@@ -697,6 +710,36 @@ export class SproutApp {
         sessionId,
       )[0];
       return { session, extracted_lines: extracted.length, ingested, cards_added: cardsAdded };
+    });
+  }
+
+  private setCourseProgress(input: z.infer<typeof CourseProgressInput>) {
+    const nowIso = new Date(this.now()).toISOString();
+    return this.storage.transaction(() => {
+      if (input.completed) {
+        this.storage.query(
+          `INSERT INTO course_progress (lesson_id, course_id, completed_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(lesson_id) DO UPDATE SET
+             course_id = excluded.course_id`,
+          input.lesson_id,
+          input.course_id,
+          nowIso,
+        );
+      } else {
+        this.storage.query("DELETE FROM course_progress WHERE lesson_id = ?", input.lesson_id);
+      }
+      const completedLessons = this.storage
+        .query<{ lesson_id: string }>(
+          "SELECT lesson_id FROM course_progress ORDER BY completed_at ASC, lesson_id ASC",
+        )
+        .map((row) => row.lesson_id);
+      return {
+        lesson_id: input.lesson_id,
+        course_id: input.course_id,
+        completed: input.completed,
+        completed_lessons: completedLessons,
+      };
     });
   }
 

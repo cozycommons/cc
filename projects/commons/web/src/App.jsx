@@ -4,6 +4,9 @@ import { lazyWithRecovery } from './lazyWithRecovery.js';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 const Arcade = lazyWithRecovery(() => import('./arcade/Arcade.jsx'));
 const ArcadeShareBridge = lazyWithRecovery(() => import('./arcade/ArcadeShareBridge.jsx'));
+const HaloLobby = lazyWithRecovery(() => import('./arcade/HaloLobby.jsx'));
+const OpenbfLobby = lazyWithRecovery(() => import('./arcade/OpenbfLobby.jsx'));
+const MinecraftLobby = lazyWithRecovery(() => import('./arcade/MinecraftLobby.jsx'));
 const RouteAnalytics = React.lazy(() => import('./analytics/RouteAnalytics.jsx'));
 const SupabaseProvider = lazyWithRecovery(() => import('./contexts/LazySupabaseProvider.jsx'));
 // One shared import per chunk, used by both the route preload and the lazy
@@ -35,6 +38,7 @@ const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
 const CoachApp = lazyWithRecovery(loadCoachApp);
 const Account = lazyWithRecovery(() => import('./account/Account.jsx'));
+const FridgeLibrary = lazyWithRecovery(() => import('./fridge/FridgeLibrary.jsx'));
 const OAuthConsent = lazyWithRecovery(() => import('./auth/OAuthConsent.jsx'));
 
 const DesignIndex = lazyWithRecovery(() => import('./design/DesignIndex.jsx'));
@@ -87,6 +91,9 @@ export default function App() {
         <React.Suspense fallback={null}><RouteAnalytics /></React.Suspense>
         <Routes>
           <Route path="/arcade" element={<React.Suspense fallback={<p>Opening Arcade…</p>}><SupabaseProvider><Arcade /></SupabaseProvider></React.Suspense>} />
+          <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><SupabaseProvider><HaloLobby /></SupabaseProvider></React.Suspense>} />
+          <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><SupabaseProvider><OpenbfLobby /></SupabaseProvider></React.Suspense>} />
+          <Route path="/arcade/minecraft" element={<React.Suspense fallback={<p>Opening Beta Minecraft…</p>}><SupabaseProvider><MinecraftLobby /></SupabaseProvider></React.Suspense>} />
           <Route path="/arcade/s/:code" element={<React.Suspense fallback={null}><SupabaseProvider><ArcadeShareBridge /></SupabaseProvider></React.Suspense>} />
           <Route path="/admin/*" element={<React.Suspense fallback={<p>Loading…</p>}><Admin /></React.Suspense>} />
           <Route path="/" element={<React.Suspense fallback={null}><CozyWabiLanding /></React.Suspense>} />
@@ -94,6 +101,7 @@ export default function App() {
           <Route path="/floor-planner/*" element={<React.Suspense fallback={<p>Opening Floor Planner…</p>}><PreloadedSupabaseRoute load={loadFloorPlannerApp}><FloorPlannerApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/connect" element={<React.Suspense fallback={<p>Loading…</p>}><Connect /></React.Suspense>} />
           <Route path="/account" element={<React.Suspense fallback={<p>Loading…</p>}><Account /></React.Suspense>} />
+          <Route path="/fridge" element={<React.Suspense fallback={<p>Loading…</p>}><FridgeLibrary /></React.Suspense>} />
           <Route path="/oauth/consent" element={<React.Suspense fallback={<p>Loading connection request…</p>}><SupabaseProvider><OAuthConsent /></SupabaseProvider></React.Suspense>} />
           <Route path="/bikes" element={<React.Suspense fallback={null}><BikesApp /></React.Suspense>} />
           <Route path="/vital" element={<LegacyVitalRedirect />} />

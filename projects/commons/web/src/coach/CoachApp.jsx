@@ -7,10 +7,11 @@ import {
   ChevronRight,
   Compass,
   Crosshair,
-  Dumbbell,
   Edit3,
   Film,
   Flame,
+  Globe,
+  Lock,
   Pin,
   PinOff,
   Play,
@@ -29,7 +30,6 @@ import {
   addMatchNote,
   deleteMatchNote,
   listMatchNotes,
-  addPracticeRun,
   analyzeCoachMatch,
   getCoachBootstrap,
   getCoachInsights,
@@ -41,11 +41,11 @@ import {
   listCoachMaps,
   listCoachMatches,
   listPlaybooks,
-  listPracticeRuns,
   pinCoachReplay,
   saveCoachProfile,
   saveCues,
   savePlaybook,
+  setCoachMatchVisibility,
   uploadParsedReplayFile,
 } from './coachApi';
 import { formatMapTitle, getAgentIconUrl, getMapVisual } from './coachMaps.js';
@@ -60,16 +60,30 @@ import {
   saveLocalNodeUrl,
 } from './engine/coachBridge.js';
 import CoachCueOverlay from './CoachCueOverlay.jsx';
+import { ConnectedPCs, TapeConnect } from './TapeDevices.jsx';
 import TapeMark from './TapeMark.jsx';
 import CoachTrendChart from './CoachTrendChart.jsx';
+import { registerPageAgent } from '@/components/ui/agent';
+import { sightOffset } from './engine/study-analysis.js';
+import MechanicsCard from './MechanicsCard.jsx';
+import TapeToday, { TapeLab } from './TapeToday.jsx';
+import TapeReview from './TapeReview.jsx';
+import TapeWeek from './TapeWeek.jsx';
+import { comparisonText } from './tapeEvidence.js';
+import { headlinePills, matchTakeaway } from './matchSummary.js';
+import UsagePanel from './UsagePanel.jsx';
+import { installUsageCapture, recordUsage, usageWhere } from './usage.js';
 import { TapeFilmRoom, TapeSourceLinks } from './TapeFilmRoom.jsx';
+import '../design/commons-theme.css';
 import './coach.css';
+import './habit.css';
 
 const loadViewerChunk = () => import('./CoachViewer3D.jsx');
 const matchNotesApi = { addMatchNote, deleteMatchNote, listMatchNotes };
 const CoachViewer3D = lazyWithRecovery(loadViewerChunk);
 
-const TAB_ORDER = ['matches', 'queue', 'reels', 'trends', 'maps', 'playbooks', 'practice'];
+const TAB_ORDER = ['today', 'review', 'week', 'lab'];
+const OWNER_PAGES = [...TAB_ORDER, 'matches', 'queue', 'reels', 'trends', 'maps', 'playbooks'];
 const BOOTSTRAP_CACHE_PREFIX = 'cozy-coach-bootstrap-v1:';
 
 function readBootstrapCache(userId, gameId) {
@@ -114,38 +128,13 @@ function formatShortDate(iso) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+const REEL_LENS = { off_head_height: 'aim', missed_first_head: 'aim' };
+
 function clipVerb(clip) {
   const opp = clip.metrics_json?.opponent_agent || clip.metrics_json?.opponent_name || 'Enemy';
   if (clip.category === 'fall') return 'Fell off map';
   if (clip.metrics_json?.is_kill || clip.category === 'kill') return `Killed ${opp}`;
   return `Died to ${opp}`;
-}
-
-function matchTakeaway(m) {
-  const s = m?.study_summary_json || {};
-  const hs = Number(s.headshot_pct || 0);
-  const mv = Number(s.moving_shot_pct || 0);
-  const kills = Number(s.kills || 0);
-  const deaths = Number(s.deaths || 0);
-  const flashes = Number(s.flashes_thrown || 0);
-  const enemiesBlinded = Number(s.enemies_blinded || 0);
-  const alliesBlinded = Number(s.allies_blinded || 0);
-  if (mv >= 24) {
-    return { tone: 'warn', text: `You fired ${mv}% of shots while moving. Check your speed at the first shot.` };
-  }
-  if (hs < 15 && kills + deaths >= 8) {
-    return { tone: 'warn', text: `At first sight, was your crosshair already at head height?` };
-  }
-  if (alliesBlinded >= 4) {
-    return { tone: 'warn', text: `${alliesBlinded} teammate blinds. Check who was ready to peek at the pop.` };
-  }
-  if (flashes >= 10 && enemiesBlinded <= Math.floor(flashes * 0.35)) {
-    return { tone: 'neutral', text: `Check how early the flash was visible and whether anyone could peek off it.` };
-  }
-  if (mv <= 16 && hs >= 22) {
-    return { tone: 'good', text: `Watch the gap between first contact and the next teammate’s peek.` };
-  }
-  return { tone: 'neutral', text: `${s.fights_count || 0} duels and ${flashes} flashes to review.` };
 }
 
 const VIEWER_PARAM_KEYS = ['study', 'map', 'replay', 'mode', 'round', 't', 'clip', 'lens', 'throw'];
@@ -154,6 +143,11 @@ function CoachWorkspace({ token, userId }) {
   const isSignedIn = Boolean(token);
   const navigate = useNavigate();
   const location = useLocation();
+  useEffect(() => installUsageCapture(document), []);
+  useEffect(() => registerPageAgent(), []);
+  useEffect(() => {
+    recordUsage('view', usageWhere(location.search), usageWhere(location.search));
+  }, [location.search]);
   const [searchParams, setSearchParams] = useSearchParams();
   const gameId = (searchParams.get('game') || 'valorant').toLowerCase();
   const isSourceGame = gameId === 'csgo' || gameId === 'cs2';
@@ -163,8 +157,9 @@ function CoachWorkspace({ token, userId }) {
   const isOwnerView = isSignedIn && !playerParam && !publicLibrary;
   const gameQuery = gameId === 'valorant' ? '' : `?game=${encodeURIComponent(gameId)}`;
   const publicLibraryHref = `/tape/public${gameQuery}`;
-  const rawTab = (searchParams.get('tab') || 'matches').toLowerCase();
-  const allowedTabs = isSourceGame ? ['matches'] : isOwnerView ? TAB_ORDER : ['matches', 'maps'];
+  const habitView = isOwnerView && !isSourceGame;
+  const rawTab = (searchParams.get('tab') || (habitView ? 'today' : 'matches')).toLowerCase();
+  const allowedTabs = isSourceGame ? ['matches'] : isOwnerView ? OWNER_PAGES : ['matches', 'maps'];
   const tab = allowedTabs.includes(rawTab) ? rawTab : 'matches';
 
   const cachedInit = useMemo(
@@ -182,11 +177,39 @@ function CoachWorkspace({ token, userId }) {
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsError, setInsightsError] = useState('');
 
+  const [selectedHabit, setSelectedHabit] = useState(() => {
+    try { return localStorage.getItem('tape-habit:' + userId); } catch { return null; }
+  });
+  const marksKey = 'tape-review:' + userId;
+  const [marks, setMarks] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(marksKey));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+    } catch {}
+    return {};
+  });
+  function toggleMark(key, value) {
+    const next = { ...marks };
+    if (next[key] === value) delete next[key];
+    else next[key] = value;
+    setMarks(next);
+    try { localStorage.setItem(marksKey, JSON.stringify(next)); } catch {}
+  }
+  const week = insights?.week;
+  const habits = week?.habits || [];
+  const habit = habits.find(h => h.id === selectedHabit) || habits.find(h => h.id === week.focus[0]) || habits[0];
+  const reels = insights?.reels || [];
+  const habitReel = reels.find(r => r.tag === habit?.reel);
+  const latestClips = habitReel?.clips.filter(c => week.ids.includes(c.match_id));
+  const dailyReel = latestClips?.length
+    ? { ...habitReel, clips: latestClips.filter(c => c.match_id === latestClips[0].match_id) }
+    : null;
+  const reviewReel = reels.find(r => r.clips.length && r.tag === searchParams.get('reel')) || dailyReel || reels.find(r => r.clips.length && r.tag !== 'fall');
+  const showLibrary = tab === 'matches' || (tab === 'today' && !habit && Boolean(insights || insightsError));
+
   const [playbooks, setPlaybooks] = useState([]);
   const [playbooksLoaded, setPlaybooksLoaded] = useState(false);
   const [playbooksError, setPlaybooksError] = useState('');
-  const [practiceRuns, setPracticeRuns] = useState([]);
-  const [practiceLoaded, setPracticeLoaded] = useState(false);
 
   const [bootLoading, setBootLoading] = useState(() => !cachedInit);
   const [bootstrapFresh, setBootstrapFresh] = useState(false);
@@ -228,9 +251,6 @@ function CoachWorkspace({ token, userId }) {
   const [pbNotes, setPbNotes] = useState('');
   const pbDirtyRef = useRef(false);
 
-  // Practice quick log
-  const [drillType, setDrillType] = useState('guardian_dm');
-  const [drillScore, setDrillScore] = useState('');
   const [uploading, setUploading] = useState(false);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [analyzingAll, setAnalyzingAll] = useState(false);
@@ -259,12 +279,14 @@ function CoachWorkspace({ token, userId }) {
   }, [activeShare]);
 
   const setTab = useCallback(
-    (nextTab) => {
+    (nextTab, reel = null) => {
       pushedStudyRef.current = false;
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
           next.set('tab', nextTab);
+          next.delete('reel');
+          if (reel) next.set('reel', reel);
           for (const key of VIEWER_PARAM_KEYS) next.delete(key);
           return next;
         },
@@ -321,6 +343,7 @@ function CoachWorkspace({ token, userId }) {
           if (nextGame === 'valorant') next.delete('game');
           else next.set('game', nextGame);
           next.delete('tab');
+          next.delete('reel');
           for (const key of VIEWER_PARAM_KEYS) next.delete(key);
           return next;
         },
@@ -623,21 +646,6 @@ function CoachWorkspace({ token, userId }) {
     [gameId],
   );
 
-  const loadPractice = useCallback(
-    async (activeGame = gameId) => {
-      if (activeGameRef.current !== activeGame) return;
-      try {
-        const res = await listPracticeRuns(tokenRef.current, activeGame);
-        if (activeGameRef.current !== activeGame) return;
-        setPracticeRuns(res.runs || []);
-        setPracticeLoaded(true);
-      } catch {
-        // Leave existing runs intact on transient error.
-      }
-    },
-    [gameId],
-  );
-
   // Initial load: single fast bootstrap first, then insights in background (never blocks Matches!)
   useEffect(() => {
     setBootstrapFresh(false);
@@ -664,15 +672,13 @@ function CoachWorkspace({ token, userId }) {
     setPlaybooks([]);
     setPlaybooksLoaded(false);
     setPlaybooksError('');
-    setPracticeRuns([]);
-    setPracticeLoaded(false);
     loadBootstrap(gameId);
     if (isOwnerView) loadInsights(gameId);
     // Re-run when game, user, or public ?player= profile changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId, userId, playerParam, isOwnerView]);
 
-  const showPublicPlayers = isOwnerView && bootstrapFresh && tab === 'matches' && !matches.length;
+  const showPublicPlayers = isOwnerView && bootstrapFresh && showLibrary && !matches.length;
   useEffect(() => {
     if (!showPublicPlayers) return undefined;
     let current = true;
@@ -682,16 +688,13 @@ function CoachWorkspace({ token, userId }) {
     return () => { current = false; };
   }, [gameId, showPublicPlayers]);
 
-  // Lazy-load playbooks & practice when those tabs open (and playbooks on 3D Maps for saved-throw counts)
+  // Lazy-load playbooks when those tabs open (and playbooks on 3D Maps for saved-throw counts)
   useEffect(() => {
     if (!isOwnerView) return;
     if ((tab === 'playbooks' || tab === 'maps') && !playbooksLoaded && !playbooksError) {
       loadPlaybooks(gameId);
     }
-    if (tab === 'practice' && !practiceLoaded) {
-      loadPractice(gameId);
-    }
-  }, [tab, gameId, isOwnerView, playbooksLoaded, playbooksError, practiceLoaded, loadPlaybooks, loadPractice]);
+  }, [tab, gameId, isOwnerView, playbooksLoaded, playbooksError, loadPlaybooks]);
 
   useEffect(() => {
     if (maps.length && !maps.some((m) => m.map_id === pbMapId)) {
@@ -744,8 +747,11 @@ function CoachWorkspace({ token, userId }) {
     await processUploadedFiles(files);
   }
 
-  async function handleAnalyzeQueued() {
-    const queued = matches.filter((m) => m.has_replay && m.analysis_status !== 'ready');
+  function handleAnalyzeQueued() {
+    return analyzeMatches(matches.filter((m) => m.has_replay && m.analysis_status !== 'ready'));
+  }
+
+  async function analyzeMatches(queued) {
     if (!queued.length) return;
     setAnalyzingAll(true);
     setBootError('');
@@ -919,24 +925,6 @@ function CoachWorkspace({ token, userId }) {
     }
   }
 
-  async function handleLogPractice(e) {
-    e.preventDefault();
-    if (!drillType.trim()) return;
-    setBootError('');
-    try {
-      const created = await addPracticeRun(tokenRef.current, {
-        gameId,
-        source: 'coach_native',
-        drillType: drillType.trim(),
-        scoreJson: drillScore.trim() ? { note: drillScore.trim() } : {},
-      });
-      setDrillScore('');
-      setPracticeRuns((prev) => [created, ...prev]);
-    } catch (err) {
-      setBootError(err.message || 'Could not log practice');
-    }
-  }
-
   async function copyShareUrl(url) {
     try {
       if (navigator.clipboard?.writeText) {
@@ -953,10 +941,41 @@ function CoachWorkspace({ token, userId }) {
     return matches.find((m) => m.match_id === matchId)?.public_id || matchId;
   }
 
+  async function handleToggleVisibility(match) {
+    setBootError('');
+    const nextPublic = match.is_public === false;
+    setMatches((prev) =>
+      prev.map((m) => (m.match_id === match.match_id ? { ...m, is_public: nextPublic } : m)),
+    );
+    try {
+      await setCoachMatchVisibility(tokenRef.current, match.match_id, nextPublic, gameId);
+      const label = formatMapTitle(match.map_id);
+      setNotice(
+        nextPublic
+          ? `${label} is now public — visible on your profile and shareable links.`
+          : `${label} is now private — hidden from public profiles and Open Book.`,
+      );
+    } catch (err) {
+      setMatches((prev) =>
+        prev.map((m) => (m.match_id === match.match_id ? { ...m, is_public: !nextPublic } : m)),
+      );
+      setBootError(err.message || 'Could not update replay visibility');
+    }
+  }
+
   async function buildAndCopyShareLink(
     matchId,
     { mode = 'study', round = null, t = null, clip = null, lens = null, label = '' } = {},
   ) {
+    let published = false;
+    const targetMatch = matches.find((m) => m.match_id === matchId);
+    if (isOwnerView && targetMatch && targetMatch.is_public === false) {
+      await setCoachMatchVisibility(tokenRef.current, matchId, true, gameId);
+      published = true;
+      setMatches((prev) =>
+        prev.map((m) => (m.match_id === matchId ? { ...m, is_public: true } : m)),
+      );
+    }
     const params = new URLSearchParams();
     if (gameId !== 'valorant') params.set('game', gameId);
     params.set('study', publicMatchId(matchId));
@@ -973,7 +992,7 @@ function CoachWorkspace({ token, userId }) {
     const url = `${window.location.origin}/tape/public?${params.toString()}`;
     const copied = await copyShareUrl(url);
     setActiveShare({ matchId, label: label || matchId, url, copied });
-    return { url, copied };
+    return { url, copied, published };
   }
 
   async function handleShareMatch(match) {
@@ -981,11 +1000,17 @@ function CoachWorkspace({ token, userId }) {
     setBootError('');
     try {
       const label = `${formatMapTitle(match.map_id)}${match.agent ? ` (${match.agent})` : ''}`;
-      const { copied } = await buildAndCopyShareLink(match.match_id, {
+      const { copied, published } = await buildAndCopyShareLink(match.match_id, {
         mode: isSourceGame ? 'round' : 'study',
         label,
       });
-      setNotice(copied ? `Link copied for ${label}. Anyone with the link can watch.` : 'Select and copy the replay link below.');
+      setNotice(
+        copied
+          ? published
+            ? `Made ${label} public & copied link. Anyone with the link can watch.`
+            : `Link copied for ${label}. Anyone with the link can watch.`
+          : 'Select and copy the replay link below.',
+      );
     } catch (err) {
       setBootError(err.message || 'Could not copy replay link');
     } finally {
@@ -1043,6 +1068,7 @@ function CoachWorkspace({ token, userId }) {
     initialClip = null,
     initialMode = 'round',
     initialThrowId = null,
+    initialLens = null,
     replaySha256 = null,
   }) {
     if (isCloudMatch) {
@@ -1052,7 +1078,7 @@ function CoachWorkspace({ token, userId }) {
     }
     dismissedStudyRef.current = null;
     pushedStudyRef.current = true;
-    setViewerTarget({ mapMeta, matchId, isCloudMatch, initialClip, initialMode, initialThrowId });
+    setViewerTarget({ mapMeta, matchId, isCloudMatch, initialClip, initialMode, initialThrowId, initialLens });
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -1067,7 +1093,8 @@ function CoachWorkspace({ token, userId }) {
         next.delete('round');
         next.delete('t');
         next.delete('clip');
-        next.delete('lens');
+        if (initialLens) next.set('lens', initialLens);
+        else next.delete('lens');
         if (initialThrowId) next.set('throw', initialThrowId);
         else next.delete('throw');
         return next;
@@ -1093,7 +1120,7 @@ function CoachWorkspace({ token, userId }) {
     });
   }
 
-  function openReelClip(clip) {
+  function openReelClip(clip, tag, lens = REEL_LENS[tag]) {
     const mapKey = (clip.map_id || '').toLowerCase();
     const mapMeta = maps.find((m) => m.map_id === mapKey);
     if (!mapMeta) {
@@ -1106,6 +1133,7 @@ function CoachWorkspace({ token, userId }) {
       matchId: clip.match_id,
       initialClip: clip,
       initialMode: 'study',
+      initialLens: lens || null,
       replaySha256: matched?.replay_sha256 || null,
     });
   }
@@ -1121,8 +1149,8 @@ function CoachWorkspace({ token, userId }) {
   }
 
   function handleTouchStart(e) {
-    if (e.touches.length !== 1) return;
-    if (e.target.closest('.coach-clip-carousel, .coach-trends-table-wrap, .coach-tabs, input, textarea, select')) {
+    if (!habitView || e.touches.length !== 1) return;
+    if (e.target.closest('.loop-sheet, .loop-frame, .coach-clip-carousel, .coach-trends-table-wrap, .coach-tabs, input, textarea, select')) {
       swipeStartRef.current = null;
       return;
     }
@@ -1137,6 +1165,7 @@ function CoachWorkspace({ token, userId }) {
     const dy = e.changedTouches[0].clientY - start.y;
     if (Math.abs(dx) < 68 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     const idx = TAB_ORDER.indexOf(tab);
+    if (idx < 0) return;
     if (dx < 0 && idx < TAB_ORDER.length - 1) setTab(TAB_ORDER[idx + 1]);
     if (dx > 0 && idx > 0) setTab(TAB_ORDER[idx - 1]);
   }
@@ -1320,14 +1349,10 @@ function CoachWorkspace({ token, userId }) {
       ]
     : isOwnerView
       ? [
-          { id: 'matches', label: 'Matches', count: matches.length, icon: Play },
-          publicTab,
-          { id: 'queue', label: 'Before Queue', icon: Flame },
-          { id: 'reels', label: 'Reels', count: insights?.reels?.length || 0, icon: Film },
-          { id: 'trends', label: 'Trends', icon: TrendingUp },
-          { id: 'maps', label: '3D Maps', count: maps.length, icon: Compass },
-          { id: 'playbooks', label: 'Playbooks', icon: BookOpen },
-          { id: 'practice', label: 'Practice', count: practiceRuns.length, icon: Dumbbell },
+          { id: 'today', label: 'Today' },
+          { id: 'review', label: 'Review' },
+          { id: 'week', label: 'Week' },
+          { id: 'lab', label: 'Lab' },
         ]
       : [
           { id: 'matches', label: 'Replays', count: matches.length, icon: Play },
@@ -1345,7 +1370,7 @@ function CoachWorkspace({ token, userId }) {
     isOwnerView && (editingHandle || (!handleBannerDismissed && bootstrapFresh && profile && !profile.handle));
 
   return (
-    <div className="coach-shell" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
+    <div className="commons-theme coach-shell" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
       <SiteHeader
         product="Tape"
         to="/tape"
@@ -1390,6 +1415,10 @@ function CoachWorkspace({ token, userId }) {
               <Share2 size={13} />
               <span>Share Profile</span>
             </button>
+            {habitView && <>
+              <Button variant="outline" size="sm" onClick={() => setTab('matches')}>Matches</Button>
+              <Link to={publicLibraryHref} className="coach-btn coach-btn-sm">Public replays</Link>
+            </>}
             <Link to={`/tape/cue?game=${encodeURIComponent(gameId)}`} className="coach-btn coach-btn-sm">
               <StickyNote size={14} />
               <span>Sticky Note</span>
@@ -1601,8 +1630,10 @@ function CoachWorkspace({ token, userId }) {
                 {label}
               </Link>
             ) : (
-              <button
+              <Button
                 key={id}
+                variant="outline"
+                aria-current={tab === id ? 'page' : undefined}
                 ref={(node) => {
                   tabRefs.current[id] = node;
                 }}
@@ -1610,10 +1641,10 @@ function CoachWorkspace({ token, userId }) {
                 className={tab === id ? 'coach-tab is-active' : 'coach-tab'}
                 onClick={() => setTab(id)}
               >
-                <Icon size={15} />
+                {Icon && <Icon size={15} />}
                 <span>{label}</span>
                 {typeof count === 'number' && (bootstrapFresh || count > 0) && <span className="coach-tab-badge">{count}</span>}
-              </button>
+              </Button>
             ))}
           </nav>
           <div className="coach-game-switcher" role="group" aria-label="Game">
@@ -1682,7 +1713,51 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {tab === 'matches' && (bootstrapFresh || matches.length > 0) && (
+        {TAB_ORDER.includes(tab) && tab !== 'lab' && insightsError && (
+          <div className="coach-alert coach-alert-error" role="alert">
+            {insightsError} <Button variant="outline" onClick={() => loadInsights()}>Retry</Button>
+          </div>
+        )}
+        {tab === 'today' && !showLibrary && !habit && <p role="status">Loading your habit…</p>}
+        {tab === 'today' && habit && (
+          <TapeToday habit={habit} week={week} reel={dailyReel} watch={() => setTab('review')}
+            library={() => setTab('matches')} choose={id => {
+              setSelectedHabit(id);
+              try {
+                if (id) localStorage.setItem('tape-habit:' + userId, id);
+                else localStorage.removeItem('tape-habit:' + userId);
+              } catch {}
+            }} />
+        )}
+        {tab === 'review' && reviewReel && bootLoading && <p role="status">Loading maps…</p>}
+        {tab === 'review' && reviewReel && !bootLoading && (
+          <TapeReview key={searchParams.get('reel') || 'daily'} Viewer={CoachViewer3D} reel={reviewReel}
+            token={token} maps={maps} matches={matches}
+            marks={marks} toggleMark={toggleMark} choose={() => setTab('reels')}
+            open={clip => openReelClip(clip, reviewReel.tag, 'aim')} />
+        )}
+        {tab === 'week' && week && (
+          <TapeWeek insights={insights} habit={habit} marks={marks}
+            analyzing={analyzingAll} analyze={analyzeMatches} open={clip => openReelClip(clip, habit?.reel, 'aim')} trends={() => setTab('trends')} />
+        )}
+        {tab === 'week' && !week && !insightsError && (
+          <div role="status">{!insights ? 'Loading games…' : 'Analyze a match to see your week.'}</div>
+        )}
+        {tab === 'lab' && bootLoading && <p role="status">Loading maps and matches…</p>}
+        {tab === 'lab' && !bootLoading && (
+          <>
+            <TapeLab matches={matches} maps={maps} navigate={setTab} sandbox={openMapFlashLab} />
+            <ConnectedPCs token={token} />
+          </>
+        )}
+        {showLibrary && habitView && (
+          <div className="loop-actions loop-library">
+            <Button variant="outline" onClick={() => setTab('queue')}>Before Queue</Button>
+            <Button variant="outline" onClick={() => setTab('reels')}>Reels</Button>
+            <Button variant="outline" onClick={() => setTab('trends')}>Trends</Button>
+          </div>
+        )}
+        {showLibrary && (bootstrapFresh || matches.length > 0) && (
           <TapeFilmRoom
             matches={matches}
             maps={maps}
@@ -1691,7 +1766,7 @@ function CoachWorkspace({ token, userId }) {
             focus={sessionPulse?.topFocus || null}
             loading={bootLoading}
             watchLine={(m) => matchTakeaway(m).text}
-            hasMapsTab={tabsConfig.some((t) => t.id === 'maps')}
+            hasMapsTab={habitView || tabsConfig.some((t) => t.id === 'maps')}
             onMatchView={(m) => openMatchIn3D(m, 'round')}
             onStudy={(m) => openMatchIn3D(m, 'study')}
             onSandbox={(mapMeta) => openMapFlashLab(mapMeta)}
@@ -1818,16 +1893,33 @@ function CoachWorkspace({ token, userId }) {
                                   Share
                                 </button>
                                 {isOwnerView && (
-                                  <button
-                                    type="button"
-                                    className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
-                                    aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
-                                    aria-pressed={Boolean(m.replay_pinned)}
-                                    title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
-                                    onClick={() => handleTogglePin(m)}
-                                  >
-                                    {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      className={`coach-btn coach-btn-sm${m.is_public === false ? '' : ' is-pinned'}`}
+                                      aria-label={m.is_public === false ? 'Make replay public' : 'Make replay private'}
+                                      aria-pressed={m.is_public !== false}
+                                      title={
+                                        m.is_public === false
+                                          ? 'Private — click to publish to your profile & Open Book'
+                                          : 'Public — click to make private'
+                                      }
+                                      onClick={() => handleToggleVisibility(m)}
+                                    >
+                                      {m.is_public === false ? <Lock size={13} aria-hidden="true" /> : <Globe size={13} aria-hidden="true" />}
+                                      {m.is_public === false ? 'Private' : 'Public'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
+                                      aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
+                                      aria-pressed={Boolean(m.replay_pinned)}
+                                      title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
+                                      onClick={() => handleTogglePin(m)}
+                                    >
+                                      {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                                    </button>
+                                  </>
                                 )}
                               </>
                             )}
@@ -1936,7 +2028,7 @@ function CoachWorkspace({ token, userId }) {
                     Upload {gameId === 'csgo' ? 'CS:GO' : 'CS2'} Replays
                   </h2>
                   <p id="coach-source-upload-visibility" className="coach-muted" style={{ marginTop: 0 }}>
-                    Uploads are public and shareable via direct link or your profile. Plain <code>viewer-rounds/*.json</code> files are gzipped automatically in-browser.
+                    New uploads start private — only you see them until you click Share or Public. Plain <code>viewer-rounds/*.json</code> files are gzipped automatically in-browser.
                   </p>
                   <label
                     className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
@@ -2030,7 +2122,7 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {tab === 'matches' && !isSourceGame && (
+        {showLibrary && !isSourceGame && (
           <div className={isOwnerView ? "coach-grid" : "coach-grid tape-public-library"}>
             <section className="coach-card">
               <div className="coach-section-head">
@@ -2148,17 +2240,17 @@ function CoachWorkspace({ token, userId }) {
                                 <span className="coach-stat-pill">
                                   {s.kills ?? 0} / {s.deaths ?? 0} K/D
                                 </span>
-                                <span className={`coach-stat-pill${(s.headshot_pct || 0) >= 25 ? ' is-good' : ''}`}>
-                                  {s.headshot_pct ?? 0}% HS
-                                </span>
-                                <span className={`coach-stat-pill${(s.moving_shot_pct || 0) >= 22 ? ' is-warn' : ''}`}>
-                                  {s.moving_shot_pct ?? 0}% Moving
-                                </span>
+                                {headlinePills(s.mechanics).map((pill) => (
+                                  <span key={pill.key} className={`coach-stat-pill${pill.tone ? ` is-${pill.tone}` : ''}`} title={pill.title}>
+                                    {pill.text}
+                                  </span>
+                                ))}
                               </div>
                               {(() => {
                                 const tip = matchTakeaway(m);
                                 return <div className={`coach-match-takeaway is-${tip.tone}`}>{tip.text}</div>;
                               })()}
+                              {!isOwnerView && s.mechanics && <MechanicsCard mechanics={s.mechanics} />}
                             </>
                           ) : (
                             <div className="coach-meta">
@@ -2202,16 +2294,33 @@ function CoachWorkspace({ token, userId }) {
                                 Share
                               </button>
                               {isOwnerView && (
-                                <button
-                                  type="button"
-                                  className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
-                                  aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
-                                  aria-pressed={Boolean(m.replay_pinned)}
-                                  title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
-                                  onClick={() => handleTogglePin(m)}
-                                >
-                                  {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    className={`coach-btn coach-btn-sm${m.is_public === false ? '' : ' is-pinned'}`}
+                                    aria-label={m.is_public === false ? 'Make replay public' : 'Make replay private'}
+                                    aria-pressed={m.is_public !== false}
+                                    title={
+                                      m.is_public === false
+                                        ? 'Private — click to publish to your profile & Open Book'
+                                        : 'Public — click to make private'
+                                    }
+                                    onClick={() => handleToggleVisibility(m)}
+                                  >
+                                    {m.is_public === false ? <Lock size={13} aria-hidden="true" /> : <Globe size={13} aria-hidden="true" />}
+                                    {m.is_public === false ? 'Private' : 'Public'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`coach-btn coach-btn-sm coach-btn-icon${m.replay_pinned ? ' is-pinned' : ''}`}
+                                    aria-label={m.replay_pinned ? 'Unpin' : 'Pin'}
+                                    aria-pressed={Boolean(m.replay_pinned)}
+                                    title={m.replay_pinned ? 'Unpin replay' : 'Pin replay (keeps VOD from expiring)'}
+                                    onClick={() => handleTogglePin(m)}
+                                  >
+                                    {m.replay_pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                                  </button>
+                                </>
                               )}
                             </>
                           )}
@@ -2284,7 +2393,7 @@ function CoachWorkspace({ token, userId }) {
                       Sync Local Demos
                     </h2>
                     <p id="coach-upload-visibility" className="coach-muted" style={{ marginTop: 0 }}>
-                      Uploads are public. Tape keeps up to 15 recent replays and 5 pinned replays. Summaries never expire.
+                      New uploads start private until you click Share or Public. Tape keeps up to 15 recent replays and 5 pinned replays. Summaries never expire.
                     </p>
                     <label
                       className={`coach-upload-box${draggingFiles ? ' is-dragging' : ''}`}
@@ -2360,24 +2469,17 @@ function CoachWorkspace({ token, userId }) {
                   <strong>{insights?.before_queue?.playable_replays ?? (insightsLoading ? '…' : '—')}</strong>
                 </div>
                 <div className="coach-kpi">
-                  <span>7d Practice</span>
-                  <strong>{insights?.before_queue?.practice_runs_7d ?? (insightsLoading ? '…' : '—')}</strong>
-                </div>
-                <div className="coach-kpi">
-                  <span>Recent Moving %</span>
+                  <span>Duels won vs lobby</span>
                   <strong>
-                    {insights?.before_queue?.analyzed_matches
-                      ? `${insights.before_queue.avg_moving_shot_pct}%`
+                    {insights?.before_queue?.duels
+                      ? `${Math.round((100 * insights.before_queue.duels.you[0]) / insights.before_queue.duels.you[1])}% vs ${Math.round((100 * insights.before_queue.duels.lobby[0]) / insights.before_queue.duels.lobby[1])}%`
                       : '—'}
                   </strong>
-                </div>
-                <div className="coach-kpi">
-                  <span>Recent HS %</span>
-                  <strong>
-                    {insights?.before_queue?.analyzed_matches
-                      ? `${insights.before_queue.avg_headshot_pct}%`
-                      : '—'}
-                  </strong>
+                  {insights?.before_queue?.duels && (
+                    <small className="coach-meta">
+                      {comparisonText(insights.before_queue.duels.p, insights.before_queue.duels.you[1])}
+                    </small>
+                  )}
                 </div>
               </div>
               <ul className="coach-list">
@@ -2386,7 +2488,7 @@ function CoachWorkspace({ token, userId }) {
                     <button
                       type="button"
                       className="coach-focus-btn"
-                      onClick={() => setTab(item.id === 'keep-rolling' ? 'matches' : 'reels')}
+                      onClick={() => setTab(reels.some(r => r.tag === item.reel) ? 'review' : 'matches', item.reel)}
                     >
                       <div>
                         <strong>{item.title}</strong>
@@ -2424,20 +2526,20 @@ function CoachWorkspace({ token, userId }) {
           </div>
         )}
 
-        {tab === 'reels' && (
+        {(tab === 'reels' || (tab === 'review' && !reviewReel && !insightsError)) && (
           <section className="coach-card">
             <h2>
               <Film size={18} />
               Learning Reels
             </h2>
             {insightsError && <div className="coach-alert coach-alert-error">{insightsError}</div>}
-            {insightsLoading && !insights ? (
-              <div className="coach-skeleton-list">
+            {!insights && !insightsError ? (
+              <div className="coach-skeleton-list" role="status" aria-label="Loading reels">
                 <div className="coach-skeleton-line" />
                 <div className="coach-skeleton-line" />
               </div>
             ) : !(insights?.reels?.length) ? (
-              <p className="coach-muted">Upload and analyze a replay to build swipeable cross-match habit playlists.</p>
+              <p className="coach-muted">Analyze a replay to see clips here.</p>
             ) : (
               <div className="coach-stack">
                 {insights.reels.map((reel) => (
@@ -2448,19 +2550,22 @@ function CoachWorkspace({ token, userId }) {
                       </h3>
                       <span className="coach-meta">{reel.description}</span>
                     </div>
+                    {reel.tag !== 'fall' && <Button variant="outline" onClick={() => setTab('review', reel.tag)}>Watch reel</Button>}
                     <div className="coach-clip-carousel">
                       {reel.clips.slice(0, 12).map((clip) => {
                         const vis = getMapVisual(clip.map_id);
                         const mapMeta = maps.find((item) => item.map_id === (clip.map_id || '').toLowerCase());
                         const matched = matches.find((item) => item.match_id === clip.match_id);
                         const speed = Number(clip.metrics_json?.first_shot_speed_ms || 0);
+                        const offset = sightOffset(clip);
+                        const height = clip.metrics_json?.height_difference || (offset ? 'crosshair ' + offset : '–');
                         return (
                           <button
                             key={`${clip.match_id}-${clip.fight_id}`}
                             type="button"
                             className="coach-clip-item"
                             onMouseEnter={() => mapMeta && warm3D(mapMeta, clip.match_id, matched?.replay_sha256)}
-                            onClick={() => openReelClip(clip)}
+                            onClick={() => openReelClip(clip, reel.tag)}
                           >
                             {vis?.minimap && (
                               <img
@@ -2478,7 +2583,7 @@ function CoachWorkspace({ token, userId }) {
                               </div>
                               <div className="coach-clip-meta">
                                 {clip.metrics_json?.weapon || 'Weapon'}
-                                {speed > 0 ? ` · ${speed} m/s` : ''}
+                                {reel.tag === 'off_head_height' ? ' · ' + height : speed > 0 ? ` · ${speed} m/s` : ''}
                               </div>
                             </div>
                             <Play size={14} />
@@ -2517,8 +2622,9 @@ function CoachWorkspace({ token, userId }) {
                         <th>Map</th>
                         <th>Agent</th>
                         <th>K / D</th>
+                        <th>Duels (lobby)</th>
+                        <th>Kill time (lobby)</th>
                         <th>HS %</th>
-                        <th>Moving %</th>
                         <th>Flashes (Blinded)</th>
                       </tr>
                     </thead>
@@ -2531,10 +2637,19 @@ function CoachWorkspace({ token, userId }) {
                           </td>
                           <td>{t.agent || '—'}</td>
                           <td>
-                            {t.kills} / {t.deaths}
+                            {t.kills ?? '–'} / {t.deaths ?? '–'}
                           </td>
-                          <td>{t.headshot_pct}%</td>
-                          <td>{t.moving_shot_pct}%</td>
+                          <td>
+                            {t.duels_you?.[1] && t.duels_lobby?.[1]
+                              ? `${t.duels_you[0]}/${t.duels_you[1]} (${Math.round((100 * t.duels_lobby[0]) / t.duels_lobby[1])}%) · ${comparisonText(t.duels_p, t.duels_you[1])}`
+                              : '—'}
+                          </td>
+                          <td>
+                            {t.mechanics?.kill_time
+                              ? `${Math.round(t.mechanics.kill_time.you)} ms (${Math.round(t.mechanics.kill_time.lobby)}) · ${comparisonText(t.mechanics.kill_time.p, t.mechanics.kill_time.n)}`
+                              : '—'}
+                          </td>
+                          <td>{t.headshot_pct == null ? '–' : t.headshot_pct + '%'}</td>
                           <td>
                             {t.flashes_thrown} ({t.enemies_blinded})
                           </td>
@@ -2763,43 +2878,7 @@ function CoachWorkspace({ token, userId }) {
           </section>
         )}
 
-        {tab === 'practice' && (
-          <section className="coach-card">
-            <h2>
-              <Dumbbell size={18} />
-              Practice Log
-            </h2>
-            <form onSubmit={handleLogPractice} className="coach-inline-form">
-              <input
-                type="text"
-                value={drillType}
-                onChange={(e) => setDrillType(e.target.value)}
-                placeholder="Drill (e.g. guardian_dm)"
-              />
-              <input
-                type="text"
-                value={drillScore}
-                onChange={(e) => setDrillScore(e.target.value)}
-                placeholder="Result note (e.g. 42% HS, clean stops)"
-              />
-              <button type="submit" className="coach-btn coach-btn-accent">
-                Log Run
-              </button>
-            </form>
-            <ul className="coach-list">
-              {practiceRuns.map((run) => (
-                <li key={run.id} className="coach-list-row">
-                  <div>
-                    <strong>{run.drill_type}</strong> · <span className="coach-muted">{run.source}</span>
-                    {run.score_json?.note && <div className="coach-meta">{run.score_json.note}</div>}
-                  </div>
-                  <span className="coach-muted">{formatShortDate(run.played_at)}</span>
-                </li>
-              ))}
-              {!practiceRuns.length && <li className="coach-muted">No practice runs logged yet.</li>}
-            </ul>
-          </section>
-        )}
+        {isOwnerView && <UsagePanel />}
         <TapeSourceLinks />
       </main>
     </div>
@@ -2977,6 +3056,17 @@ function AuthenticatedCoachApp() {
 
   return (
     <Routes>
+      <Route
+        path="connect"
+        element={
+          <div className="commons-theme coach-shell">
+            <SiteHeader product="Tape" to="/tape" icon={<TapeMark />} />
+            <main className="coach-container">
+              <TapeConnect key={JSON.stringify([activeUserId, location.search])} token={session?.access_token} signInHref={signInHref} />
+            </main>
+          </div>
+        }
+      />
       <Route
         path="cue"
         element={

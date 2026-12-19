@@ -23,13 +23,15 @@ import hashlib
 import io
 import json
 import logging
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 import zlib
 
-from . import study
+from . import mechanics, study
 from .flash_service import replay_prep_slot
-from .store import CoachStore
+from .store import CoachStore, is_match_public
 from .constants import (
     MAX_PENDING_UPLOADS,
     MAX_PINNED_REPLAYS,
@@ -282,7 +284,13 @@ class CoachReplayStore:
         }
 
     @replay_prep_slot()
-    def analyze_match(self, uid: str, game_id: str, match_id: str) -> dict[str, Any]:
+    def analyze_match(
+        self,
+        uid: str,
+        game_id: str,
+        match_id: str,
+        collision_for: Callable[[str], Path | None] | None = None,
+    ) -> dict[str, Any]:
         raw_gz = self.download_replay(uid, game_id, match_id)
         doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
         store = CoachStore(self.supabase)
@@ -293,6 +301,14 @@ class CoachReplayStore:
             focus_handle=str(profile.get("handle") or ""),
             focus_handles=handles,
         )
+        summary = result["summary"]
+        focus = str(summary.get("focus_puuid") or "")
+        collision = collision_for(str(summary.get("map_id") or "")) if collision_for and focus else None
+        if collision is not None:
+            duels = mechanics.run_isolated(doc, collision, focus)
+            if duels is not None:
+                mechanics.tag_off_head_height(result["fights"], duels.pop("sightings"))
+                summary["mechanics"] = duels
         return store.save_match_analysis(
             uid,
             game_id,
@@ -374,10 +390,10 @@ class CoachReplayStore:
         # Per-upload key ensures a late retention sweep can never delete newer bytes.
         final_key = f"replays/{user_id}/{game_id}/{match_id}/{upload_id}.json.gz"
 
-        # Preserve existing pin flag & note any superseded replay object key before upsert.
+        # Preserve existing pin flag, visibility & note any superseded replay object key before upsert.
         existing_rows = (
             self.supabase.table("coach_matches")
-            .select("replay_object_key,played_at")
+            .select("replay_object_key,played_at,stats_json")
             .eq("user_id", user_id)
             .eq("game_id", game_id)
             .eq("match_id", match_id)
@@ -427,6 +443,7 @@ class CoachReplayStore:
                 "match_id": match_id,
                 "replay_pinned": False,
                 "study_summary_json": {},
+                "stats_json": {"visibility": "private"},
                 **replay_patch,
             }
             (
@@ -459,6 +476,7 @@ class CoachReplayStore:
             "replay_sha256": parsed["sha256"],
             "replay_bytes": parsed["bytes"],
             "analysis_status": "queued",
+            "is_public": is_match_public(existing) if existing is not None else False,
             "evicted_match_ids": evicted,
         }
 

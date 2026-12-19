@@ -7,7 +7,7 @@ define a separate repository or make a feature WSL-specific.
 ## Layout
 
 - Tape at https://cozycommons.dev/tape shares Commons accounts and hosting. Its React player lives in `projects/commons/web/src/coach` and its analysis engines in `projects/commons/backend/coach`.
-- `projects/coach-client` contains the replay importer, read-only Source node and local Studio. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. See `docs/tape-architecture.md`.
+- `projects/coach-client` contains the replay importer, read-only Source node and the Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. See `docs/tape-architecture.md`.
 
 - `projects/commons/web/`: Vite + React Cozy Commons home, Dice at `/dice`, and Cozy Trips at `/trips`.
 - `projects/commons/backend/`: FastAPI shared API with Dice routes under `/dice`, Trips under `/trips`, and other project integrations.
@@ -18,6 +18,7 @@ define a separate repository or make a feature WSL-specific.
 - `projects/vital/`: VITAL Brooklyn occupancy, a public Cozy App at `https://vital.cozycommons.dev` with a singleton SQLite Durable Object for the live headcount and a bundled weekly baseline. See [VITAL Brooklyn occupancy](docs/cozy-vital.md).
 - `projects/commons/backend/sousvide/`: sous vide steak planner (`docs/cozy-sous-vide.md`). `model.py` solves heat conduction through the steak (stdlib only); `calibrate.py` fits its constants to a probe log or to many finished cooks; `routes.py` serves `/sousvide/plan`, `/sousvide/calibrate`, `/sousvide/tune` and the cook's calendar alarm `/sousvide/alarm.ics`; `bridge.py` and `selfhost.py` are the self-hosted home server (page, planner and live probe readings on one port), never mounted by the public API; `experiments/` holds the offline 2-D solver and sweeps behind the planner's rules (stdlib only, not imported by the API). Frontend at `/chefs/sousvide`, part of Cozy Chefs; `/sousvide` redirects there.
 - `projects/commons/backend/chefs/`: Cozy Chefs (`docs/cozy-chefs.md`), kitchen planners beyond the bath. `roast.py` plans reverse sear and oven roasts on the sous vide heat model, and fits an oven's coefficient to probe logs; `store.py` keeps a signed-in cook's logged cooks (`chefs_cooks`, migration 0099); `routes.py` serves `/chefs/roast/plan`, `/chefs/roast/tune` and `/chefs/cooks`. Frontend at `/chefs`, `/chefs/sousvide`, `/chefs/roast` and `/chefs/science` (sources and model limits).
+- Cozy Fridge (`docs/cozy-fridge/PRODUCT.md`, `docs/cozy-fridge/TECH.md`): encrypted tiered storage. Each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants. The Go `fridge` CLI lives in `projects/fridge/`.
 - `projects/workout/`: reference Cozy App (`projects/workout/README.md`, `docs/apps/COZY-APP.md`), running on Cloudflare Workers + Workers Static Assets with 1 SQLite Durable Object per signed-in Commons user behind `infra/apps/edge/`, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`).
 - `projects/` also holds Chat (`projects/chat/`), Courtside, Maple Shipper, and the ESPN Connector.
 - `packages/design-system/` contains shared design styles and explorations.
@@ -97,14 +98,20 @@ Windows-path syntax to repository scripts or documented developer commands.
 - Record the concrete reason and operational tradeoffs in the project's docs
   when choosing a separate service. Reuse standard deployment patterns and
   automate repeated setup rather than copying bespoke configuration per project.
-- Follow the policy in `docs/deployment.md#project-placement-policy`. This policy
-  does not authorize consolidating, provisioning or redeploying existing services;
-  deployment changes need their own task scope.
+- Follow the policy in `docs/deployment.md#project-placement-policy` and the
+  lean runtime/container defaults in `docs/vps-resource-defaults.md` (prefer
+  zero-VPS Cozy Apps, lazy-import heavy optional Python deps, share service
+  client pools, use multi-stage slim/alpine/scratch Dockerfiles with
+  `MALLOC_ARENA_MAX=2` / `MALLOC_TRIM_THRESHOLD_=65536` or `NODE_OPTIONS`,
+  scale sporadic game/worker containers to zero, build heavy native images
+  off-VPS in GitHub Actions → GHCR, and never duplicate media into container
+  layers). This policy does not authorize consolidating, provisioning or
+  redeploying existing services; deployment changes need their own task scope.
 
 ## GitHub batching and CI cost
 
 - Distinguish branch backups from PR updates. This repository's CI runs on
-  `pull_request` events, merge queues, and pushes to `main`. Pushing a feature
+  `pull_request` events and merge queues (plus manual `workflow_dispatch`). Pushing a feature
   branch without an open PR does not trigger this workflow; frequent branch
   backups are fine when useful. Draft PRs still trigger CI.
 - Open a PR when a coherent delivery is ready for review and proportional local

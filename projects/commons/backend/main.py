@@ -1,6 +1,7 @@
 import logging
 import json
 import os
+import re
 import threading
 from time import perf_counter
 from contextlib import asynccontextmanager
@@ -38,7 +39,7 @@ from arcade.package_store import shared_store
 from arcade.shares import shared_web_shares
 from arcade.web_profiles import shared_web_profiles
 from arcade.origin import PlayerOriginGuard, player_origin
-from arcade.rooms import RoomHub, rooms_enabled
+from arcade.rooms import RoomHub, match_recorder, rooms_enabled
 from arcade.coop import CoopHub
 from runtime_policy import initialize_runtime_policy
 from request_telemetry import dice_live_request_tags
@@ -47,6 +48,8 @@ from trips.routes import router as trips_router
 from bikes.routes import router as bikes_router
 from sousvide.routes import router as sousvide_router
 from chefs.routes import router as chefs_router
+from fridge.origin import ContentOriginGuard
+from fridge.routes import env_cache_config, reconcile_cache, router as fridge_router
 from coach.assets import shared_asset_store as shared_coach_assets
 from coach.routes import router as coach_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
@@ -86,6 +89,7 @@ async def lifespan(_app: FastAPI):
     logger.info("Dice API starting")
     # The first Arcade launch after a deploy would otherwise wait for the package download.
     threading.Thread(target=_app.state.arcade_packages.warm, name="arcade-warm", daemon=True).start()
+    threading.Thread(target=reconcile_cache, args=(_app,), name="fridge-reconcile", daemon=True).start()
     async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
         yield
 
@@ -107,29 +111,27 @@ app.add_middleware(
 )
 # The Arcade player host answers only player routes, and carries no credentials.
 app.add_middleware(PlayerOriginGuard, origin=player_origin())
+app.add_middleware(ContentOriginGuard, origin=env_cache_config().content_origin)
 
+# Share one underlying service-role Supabase client (and one httpx pool) across
+# all uncached service handles; cached routes wrap it with SupabaseTTLCacheStore.
 cache_store = SupabaseTTLCacheStore(ttl_seconds=120)
-app.state.supabase: Client = CachedSupabaseClient(
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY), cache_store=cache_store
-)
-app.state.supabase_admin: Client = CachedSupabaseClient(
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY), cache_store=cache_store
-)
-app.state.analytics_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.readiness_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.trips_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.floor_planner_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-# Partiful credential reads must never be cached: /partiful/mcp and the /mcp
-# connector persist rotated refresh tokens through their own clients, and a
-# cached row would hand /partiful a refresh token Partiful has already retired.
-app.state.partiful_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-# Maple telemetry token reads must never be cached either: a deleted
-# account's token has to stop working on the next request.
-app.state.maple_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-# Spotify credential/token reads must never be cached either: a deleted
-# account's token (and a rotated refresh token) has to take effect on
-# the next request.
-app.state.spotify_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+_service_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+_cached_supabase: Client = CachedSupabaseClient(_service_supabase, cache_store=cache_store)
+app.state.supabase: Client = _cached_supabase
+app.state.supabase_admin: Client = _cached_supabase
+app.state.analytics_supabase: Client = _service_supabase
+app.state.readiness_supabase: Client = _service_supabase
+app.state.trips_supabase: Client = _service_supabase
+app.state.floor_planner_supabase: Client = _service_supabase
+# Partiful, Maple, and Spotify credential/token reads must never be cached so
+# rotated refresh tokens and deleted accounts take effect on the next request.
+app.state.partiful_supabase: Client = _service_supabase
+app.state.maple_supabase: Client = _service_supabase
+app.state.spotify_supabase: Client = _service_supabase
+
+
+_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets|player)/")
 
 
 @app.middleware("http")
@@ -137,7 +139,7 @@ async def private_admin_responses(request, call_next):
     response = await call_next(request)
     if (request.url.path == '/admin' or request.url.path.startswith('/admin/')
             or request.url.path == '/floor-planner' or request.url.path.startswith('/floor-planner/')
-            or request.url.path.startswith('/arcade/')
+            or (request.url.path.startswith('/arcade/') and not _ARCADE_IMMUTABLE_ASSET_RE.match(request.url.path))
             or (request.url.path.startswith('/coach/') and not request.url.path.startswith('/coach/assets/v/'))
             or request.url.path == '/account' or request.url.path.startswith('/account/')
             or request.url.path in {'/mcp', '/authorize', '/token', '/register', '/revoke', '/consent', '/auth/callback'}):
@@ -171,12 +173,14 @@ def root():
 app.include_router(health_router)
 app.include_router(arcade_router, prefix="/arcade")
 from venmo.routes import router as venmo_router
-app.state.venmo_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.state.venmo_supabase = _service_supabase
 app.include_router(venmo_router, prefix="/venmo")
 app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
 app.include_router(sousvide_router, prefix="/sousvide")
 app.include_router(chefs_router, prefix="/chefs")
+app.state.fridge_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.include_router(fridge_router, prefix="/fridge")
 app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")
 app.include_router(floor_planner_scans_router, prefix="/floor-planner")
@@ -197,14 +201,14 @@ app.include_router(maple_router, prefix="/telemetry")
 app.mount("/telemetry/mcp", maple_mcp.streamable_http_app())
 app.include_router(spotify_router, prefix="/spotify")
 
-app.state.mcp_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-app.state.coach_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.state.mcp_supabase = _service_supabase
+app.state.coach_supabase = _service_supabase
 app.state.coach_assets = shared_coach_assets(app.state.coach_supabase)
 app.state.arcade_packages = shared_store(app.state.mcp_supabase)
 app.state.arcade_web_shares = shared_web_shares(app.state.mcp_supabase)
 app.state.arcade_web_profiles = shared_web_profiles(app.state.mcp_supabase)
 # Live rooms are on by default on this single API process; set ARCADE_ROOMS=off to disable.
-app.state.arcade_rooms = RoomHub() if rooms_enabled() else None
+app.state.arcade_rooms = RoomHub(on_result=match_recorder(_service_supabase)) if rooms_enabled() else None
 app.state.arcade_coop = CoopHub()
 cc_mcp_app = create_agent_app(app.state.mcp_supabase, providers=cc_mcp_providers)
 # None when agent access is unconfigured; the account connection routes then return 503.

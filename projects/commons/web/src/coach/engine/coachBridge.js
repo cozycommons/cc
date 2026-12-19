@@ -1339,6 +1339,18 @@ async function handleRoundFlashesGet(matchId, roundIdx) {
   return jsonResponse({ match_id: matchId, round: roundIdx, map: mapName, flashes });
 }
 
+function releaseVelocity(rows, tSec) {
+  const near = (at) => {
+    const row = sampleSlicedAt(rows, at);
+    return row && Math.abs(row[0] - at) <= 0.15 ? row : null;
+  };
+  const origin = near(tSec);
+  const previous = near(tSec - 0.1);
+  if (!origin || !previous || origin[0] <= previous[0]) return undefined;
+  const velocity = [1, 2, 3].map((i) => (origin[i] - previous[i]) / 100 / (origin[0] - previous[0]));
+  return velocity.every((v) => Number.isFinite(v) && Math.abs(v) <= 30) ? velocity : undefined;
+}
+
 function recordedAim(flash, origin) {
   const kind = /^kayo_flash_drive_(overhand|underhand)$/.exec(flash.kind)?.[1];
   return kind ? { kind, yaw_deg: origin[4] || 0, pitch_deg: origin[5] || 0 } : undefined;
@@ -1410,6 +1422,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     mates,
     smokes,
     recorded_aim: recordedAim(flash, originRow),
+    thrower_velocity_m: releaseVelocity(casterTracks, flash.t),
     ...(recordedPath.length && recordedPop ? { recorded_path: recordedPath, recorded_pop: recordedPop } : {}),
   };
   const token = bridgeState.getToken();
@@ -1675,6 +1688,7 @@ async function handleRoundCoveragePost(matchId, roundIdx, body) {
     })),
     smokes,
     recorded_aim: recordedAim(flash, originRow),
+    thrower_velocity_m: releaseVelocity(casterTracks, flash.t),
     recorded_path: recordedPath.length ? recordedPath : [[0, ...eyeCm], recordedPop],
     recorded_pop: recordedPop,
   };
@@ -1890,7 +1904,7 @@ async function handleFlashLabSaved(method, urlObj, body) {
   if (bridgeState.shareToken || !token) {
     if (method === 'GET') {
       const mapKey = String(urlObj.searchParams.get('map') || '').trim().toLowerCase();
-      return jsonResponse({ map: mapKey, items: [] });
+      return jsonResponse({ map: mapKey, items: [], access: bridgeState.shareToken ? 'shared' : 'guest' });
     }
     return jsonResponse(
       { error: bridgeState.shareToken ? 'Read-only shared replay cannot save or delete throws.' : 'Sign in to save throws to your Playbook.' },

@@ -335,6 +335,37 @@ export function runViewer(game, opening = null, options = {}) {
   const pipCamera = new THREE.PerspectiveCamera(FOV_EYES, 16 / 9, 0.05, 2000);
   const pipEye = new THREE.Vector3(), pipDir = new THREE.Vector3(), pipLook = new THREE.Vector3();
 
+  const snapCamera = new THREE.PerspectiveCamera(FOV_EYES, 16 / 9, 0.05, 2000);
+  const SNAP_W = 480, SNAP_H = 270;
+
+  function snapshotFromEye(pose, zoom = 1) {
+    if (!pose || !stageW || !stageH) return "";
+    const w = Math.min(stageW, Math.round((stageH * 16) / 9));
+    const h = Math.round((w * 9) / 16);
+    const ratio = renderer.getPixelRatio();
+    const eye = W(pose.x, pose.y, pose.z);
+    snapCamera.fov = (2 * Math.atan(Math.tan((FOV_EYES * Math.PI) / 360) / zoom) * 180) / Math.PI;
+    snapCamera.updateProjectionMatrix();
+    snapCamera.position.copy(eye);
+    snapCamera.up.set(0, 1, 0);
+    snapCamera.lookAt(eye.clone().add(dir(pose.yaw, pose.pitch)));
+    snapCamera.updateMatrixWorld();
+    renderer.setScissorTest(true);
+    renderer.setViewport(0, 0, w, h);
+    renderer.setScissor(0, 0, w, h);
+    if (map.renderWorld) map.renderWorld(snapCamera);
+    else renderer.render(scene, snapCamera);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, stageW, stageH);
+    const out = document.createElement("canvas");
+    out.width = SNAP_W;
+    out.height = SNAP_H;
+    const ink = out.getContext("2d");
+    ink.drawImage(renderer.domElement, 0, (stageH - h) * ratio, w * ratio, h * ratio, 0, 0, SNAP_W, SNAP_H);
+    frozenFrame = "";
+    return out.toDataURL("image/jpeg", 0.86);
+  }
+
   function hidePipOverlay() {
     pipRectH = 0;
     if (!lastPipHidden) {
@@ -732,6 +763,7 @@ export function runViewer(game, opening = null, options = {}) {
     matchId,
     enabled: enableFlashLab,
     onInvalidate: () => { frozenFrame = ""; },
+    onSnapshot: snapshotFromEye,
     choosingSpot: () => !!sandbox?.picking,
     onInspectChange: (active) => {
       flashInspectMode = !!active;
@@ -896,7 +928,7 @@ export function runViewer(game, opening = null, options = {}) {
       elDrawerToggle.hidden = !anyTab || studying || embed || reference || guided;
       elDrawerToggle.setAttribute("aria-expanded", String(show));
       elDrawerToggle.classList.toggle("is-active", show);
-      elDrawerToggle.textContent = show ? "Hide panel" : (isMapOnly ? "Sandbox" : "Panel");
+      elDrawerToggle.textContent = show ? "Hide panel" : (isMapOnly && canFlash ? "Choose throw" : "Panel");
     }
     const tabs = [
       ["events", elDrawerTabEvents, elDrawerPaneEvents],
@@ -4411,6 +4443,7 @@ export function runViewer(game, opening = null, options = {}) {
   let firstFramePending = false;
   function showError(e) {
     const detail = e?.message || String(e || 'Unknown error');
+    if (options.playlist) return options.playlist()?.onError(detail);
     if (opening && !R) {
       opening.fail?.("Could not open 3D view", detail);
     } else {
@@ -4687,10 +4720,12 @@ export function runViewer(game, opening = null, options = {}) {
     if (!flashVisual) flashVisual = createFlashVisual(THREE, fx, setW);
     studyInstance = createStudy({
       qs, stage, hostEl, signal: lifecycle.signal, onBack: options.onBack, onToggleFullTools: options.onToggleFullTools, onShare: options.onShare,
+      playlist: options.playlist, initialClip: options.initialClip,
       visual: createStudyScene({scene, camera, W, controls, walls: () => map.walls}),
       async load(n) {
         await loadRound(n);
         if (qs.has("trial")) opening?.advance(4,"Preparing the flash comparison","Checking the flight and player viewpoints");
+        if (disposed) return;
         const current = R;
         if (n + 1 < R.rounds.length && !navigator.connection?.saveData) {
           map.details.then(() => {
@@ -5205,6 +5240,7 @@ export function runViewer(game, opening = null, options = {}) {
     hostEl.querySelector("#fs-shell")?.remove();
     hostEl.classList.remove("study", "moments", "guided", "gotv", "embed", "embed-roster", "reference", "focus-clean", "coach-open", "map-only", "quiz-hidden", "drawer-open", "expanded");
   }
+  dispose.reviewClip = () => study?.reviewClip();
   dispose.dispose = dispose;
   dispose.setViewerMode = setViewerMode;
   dispose.getShareState = () => {

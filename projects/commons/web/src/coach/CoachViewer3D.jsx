@@ -255,6 +255,7 @@ export default function CoachViewer3D({
   mapMeta,
   matchId = null,
   initialClip = null,
+  playlist = null,
   initialMode = null,
   initialRound = null,
   initialTimeSec = null,
@@ -271,6 +272,8 @@ export default function CoachViewer3D({
   onSelectRecording = null,
   onRecordingChanged = null,
 }) {
+  const playlistRef = useRef(playlist);
+  playlistRef.current = playlist;
   const rootRef = useRef(null);
   const controllerRef = useRef(null);
   const tokenRef = useRef(token);
@@ -363,7 +366,7 @@ export default function CoachViewer3D({
 
     rootEl.innerHTML = ENGINE_MARKUP;
 
-    const opening = createOpeningDialog(
+    const opening = playlistRef.current ? null : createOpeningDialog(
       rootEl,
       isSourceGame
         ? matchId
@@ -498,6 +501,8 @@ export default function CoachViewer3D({
     const notesEnabled = Boolean(matchId && notesApi) && (!isSourceGame || isCloudMatch);
     const controller = runViewer(activeGame, opening, {
       notesEnabled,
+      playlist: playlistRef.current ? () => playlistRef.current : null,
+      initialClip: initClipProp,
       query: localSession?.query ?? qs.toString(),
       rootEl,
       onBack: () => onBackRef.current?.(),
@@ -669,6 +674,10 @@ export default function CoachViewer3D({
       rootEl.innerHTML = '';
     };
   }, [matchId, mapKey, gameId, isCloudMatch, localNodeUrl, initialThrowId, shareToken, retryNonce, localSession, notesApi]);
+
+  useEffect(() => {
+    if (playlist) controllerRef.current?.reviewClip?.();
+  }, [playlist]);
 
   return <div ref={rootRef} className="coach-engine-root" />;
 }

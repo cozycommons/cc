@@ -4,20 +4,20 @@ import { Copy, ExternalLink, Search, Trash2, Upload } from "lucide-react";
 import {
   sproutApi,
   type CorpusSearchResult,
+  type FridgeLibraryItem,
   type Lane,
   type LearnShelfItem,
-  type PluginCorpusSentence,
   type TutorBrief,
   type TutorSession,
 } from "../api";
 import { parseChatGptExportClientSide, type ExportedLanguageChat } from "../exportParser";
+import { loadFridgeCorpusLane, searchFridgeCorpus, type FridgeCorpusHit } from "../fridgeData";
 
 interface CorpusViewProps {
   lane: Lane;
   tutorSessions: TutorSession[];
   learnShelf: LearnShelfItem[];
-  localPluginUrl?: string;
-  pluginConnected?: boolean;
+  fridgeCorpusLib?: FridgeLibraryItem | null;
   onRefreshState: () => Promise<void>;
 }
 
@@ -25,8 +25,7 @@ export function CorpusView({
   lane,
   tutorSessions,
   learnShelf,
-  localPluginUrl = "",
-  pluginConnected = false,
+  fridgeCorpusLib = null,
   onRefreshState,
 }: CorpusViewProps) {
   const [brief, setBrief] = useState<TutorBrief | null>(null);
@@ -34,8 +33,9 @@ export function CorpusView({
 
   const [query, setQuery] = useState("");
   const [searchResult, setSearchResult] = useState<CorpusSearchResult | null>(null);
-  const [pluginHits, setPluginHits] = useState<PluginCorpusSentence[]>([]);
-  const [pluginCorpusTotal, setPluginCorpusTotal] = useState(0);
+  const [fridgeHits, setFridgeHits] = useState<FridgeCorpusHit[]>([]);
+  const [fridgeCorpusTotal, setFridgeCorpusTotal] = useState(0);
+  const [fridgeCorpusThawing, setFridgeCorpusThawing] = useState(false);
 
   const [dumpText, setDumpText] = useState("");
   const [dumpReading, setDumpReading] = useState("");
@@ -53,46 +53,57 @@ export function CorpusView({
 
   useEffect(() => {
     void loadBriefAndCorpus("");
-  }, [lane, localPluginUrl, pluginConnected]);
+  }, [lane, fridgeCorpusLib]);
 
   async function loadBriefAndCorpus(q: string) {
     try {
-      const [b, c, p] = await Promise.all([
+      const [b, c] = await Promise.all([
         sproutApi.brief(),
         sproutApi.searchCorpus(q, lane),
-        pluginConnected && localPluginUrl && q.trim()
-          ? sproutApi.pluginCorpusSearch(localPluginUrl, q, lane)
-          : Promise.resolve(null),
       ]);
       setBrief(b);
       setSearchResult(c);
-      setPluginHits(p?.sentences ?? []);
-      setPluginCorpusTotal(p?.stats?.sentences ?? 0);
+
+      if (fridgeCorpusLib && q.trim()) {
+        setFridgeCorpusThawing(false);
+        try {
+          const rows = await loadFridgeCorpusLane(fridgeCorpusLib, lane, {
+            onThawing: () => setFridgeCorpusThawing(true),
+          });
+          setFridgeCorpusTotal(rows.length);
+          setFridgeHits(searchFridgeCorpus(rows, lane, q, 20));
+        } catch {
+          setFridgeHits([]);
+        } finally {
+          setFridgeCorpusThawing(false);
+        }
+      } else {
+        setFridgeHits([]);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not load corpus");
     }
   }
 
-  async function handleSavePluginHit(hit: PluginCorpusSentence) {
+  async function handleSaveFridgeHit(hit: FridgeCorpusHit) {
     setBusy(true);
     setErrorMsg(null);
     try {
-      const reading = lane === "cantonese" ? (hit.jyutping ?? "") : (hit.pinyin ?? "");
       const res = await sproutApi.ingestCorpus(
         [
           {
             language: lane,
             text: hit.text,
-            reading,
-            english: hit.english ?? "",
-            source_label: "local-plugin",
+            reading: hit.reading,
+            english: hit.english,
+            source_label: `fridge:${hit.source || "corpus"}`,
           },
         ],
         true,
       );
       setStatusMsg(
         res.inserted > 0
-          ? "Saved local corpus sentence to your personal lake and Ear Review."
+          ? "Saved Fridge corpus sentence to your personal lake and Ear Review."
           : "Already in your personal lake.",
       );
       await onRefreshState();
@@ -367,30 +378,32 @@ export function CorpusView({
               </div>
             )}
 
-            {pluginHits.length > 0 && (
+            {fridgeCorpusThawing && (
+              <div className="sp-banner" role="status">
+                Thawing {lane === "cantonese" ? "Cantonese" : "Mandarin"} corpus index from Cozy Fridge...
+              </div>
+            )}
+
+            {fridgeHits.length > 0 && (
               <div className="sp-stack">
                 <span className="sp-eyebrow">
-                  LOCAL PLUGIN CORPUS MATCHES
-                  {pluginCorpusTotal > 0 ? ` (${pluginCorpusTotal.toLocaleString()} indexed)` : ""}
+                  FRIDGE CORPUS MATCHES
+                  {fridgeCorpusTotal > 0 ? ` (${fridgeCorpusTotal.toLocaleString()} indexed)` : ""}
                 </span>
                 <div className="sp-phrase-list">
-                  {pluginHits.slice(0, 8).map((hit, idx) => (
-                    <div key={hit.id ?? `${hit.text}-${idx}`} className="sp-phrase-row">
+                  {fridgeHits.slice(0, 8).map((hit, idx) => (
+                    <div key={hit.id || `${hit.text}-${idx}`} className="sp-phrase-row">
                       <div className="sp-row sp-row--between">
                         <strong>{hit.text}</strong>
                         <Button
                           className="sp-btn--sm"
                           disabled={busy}
-                          onClick={() => handleSavePluginHit(hit)}
+                          onClick={() => handleSaveFridgeHit(hit)}
                         >
                           Save to lake
                         </Button>
                       </div>
-                      {(hit.jyutping || hit.pinyin) && (
-                        <div className="sp-reading">
-                          {lane === "cantonese" ? hit.jyutping || hit.pinyin : hit.pinyin || hit.jyutping}
-                        </div>
-                      )}
+                      {hit.reading && <div className="sp-reading">{hit.reading}</div>}
                       {hit.english && <div className="sp-muted">{hit.english}</div>}
                     </div>
                   ))}

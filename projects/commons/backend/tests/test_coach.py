@@ -89,6 +89,14 @@ class FakeQuery:
         self.filters.append(("in", col, list(values)))
         return self
 
+    def gt(self, col: str, val):
+        self.filters.append(("gt", col, val))
+        return self
+
+    def lt(self, col: str, val):
+        self.filters.append(("lt", col, val))
+        return self
+
     def gte(self, col: str, val):
         self.filters.append(("gte", col, val))
         return self
@@ -125,6 +133,10 @@ class FakeQuery:
             if op == "in" and row.get(k) not in v:
                 return False
             if op == "suffix" and not str(row.get(k)).endswith(str(v)):
+                return False
+            if op == "gt" and row[k] <= v:
+                return False
+            if op == "lt" and row[k] >= v:
                 return False
             if op == "gte":
                 rv = row.get(k)
@@ -315,6 +327,102 @@ def test_map_asset_store_publish_lru_and_private_stream(tmp_path: Path, monkeypa
     lotus_reopened, _, _ = store.resolve_map_file("valorant", "lotus", lotus_sha, "Lotus.tex.bin")
     assert lotus_reopened.is_file()
     assert lotus_reopened.parent.parent not in store._retired
+
+
+@pytest.fixture
+def tape_devices(tmp_path):
+    from coach import devices
+
+    devices.attempts.cache_clear()
+    app = FastAPI()
+    db = FakeSupabase()
+    owner = str(uuid4())
+    db.auth = SimpleNamespace(get_user=lambda token: SimpleNamespace(
+        user=SimpleNamespace(id=owner if token == "session" else "other") if token in ("session", "second") else None,
+    ))
+    app.state.coach_supabase = app.state.mcp_supabase = db
+    app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "cache")
+    app.include_router(routes.router, prefix="/coach")
+    client = TestClient(app, base_url="https://testserver/coach/")
+    response = client.post("devices/enroll", json={"name": "Study PC", "platform": "windows"})
+    assert response.status_code == 201
+    info = response.json()
+    assert info["poll_secret"] not in str(db.tables)
+    return client, db, owner, info
+
+
+def test_device_enrollment_upload_and_revocation(tape_devices):
+    client, db, owner, info = tape_devices
+    session = {"Authorization": "Bearer session"}
+    other = {"Authorization": "Bearer second"}
+    eid = info["enrollment_id"]
+    view = f"devices/enrollments/{eid}"
+    poll = f"devices/enroll/{eid}/poll"
+    secret = {"poll_secret": info["poll_secret"]}
+    assert client.post(poll, json=secret).json() == {"state": "pending"}
+    assert client.get(view).status_code == 401
+    assert client.get(view, headers=session).json()["user_code"] == info["user_code"]
+    assert client.post(view + "/approve").status_code == 401
+    assert client.post(view + "/approve", headers=session).status_code == 200
+    assert client.post(view + "/approve", headers=other).status_code == 409
+    assert client.get(view, headers=other).status_code == 404
+    assert client.post(poll, json={"poll_secret": "wrong"}).status_code == 401
+    token = client.post(poll, json=secret).json()["device_token"]
+    assert token not in str(db.tables)
+    assert client.post(poll, json=secret).status_code == 401
+    device = {"Authorization": f"Bearer {token}"}
+    for path in ("devices", "profile", "matches", view):
+        assert client.get(path, headers=device).status_code == 401
+    blob = gzip.compress(json.dumps({
+        "match_id": "demo", "map": "Bind", "rounds": [{"start": 0, "buy_end": 1000}],
+        "players": {"me": {"agent": "Jett", "team": "Blue", "tracked": True}, "foe": {"team": "Red"}},
+        "damage": [{"puuid": "me", "victim": "foe", "killed": True, "part": "head", "t": 2000, "round": 0}],
+        "scoreboard": {"stats": {"me": {"kills": 1, "score": 250}}, "winners": ["Blue"]},
+    }).encode())
+    payload = {"match_id": "demo", "expected_bytes": len(blob), "expected_sha256": hashlib.sha256(blob).hexdigest()}
+    assert client.post("uploads/begin", headers=device, json=payload).status_code == 401
+    begin = "device/uploads/begin"
+    upload = client.post(begin, headers=device, json=payload).json()["upload_id"]
+    db.objects[f"uploads/{owner}/{upload}.json.gz"] = blob
+    finalize = f"device/uploads/{upload}/finalize"
+    response = client.post(finalize, headers=device, json={"mode": "competitive"})
+    assert response.status_code == 200
+    assert "evicted_match_ids" not in response.json()
+    stored = db.tables["coach_matches"][0]
+    assert stored["user_id"] == owner
+    assert stored["analysis_status"] == "ready"
+    assert stored["study_summary_json"]["scoreboard"]["acs"] == 250
+    assert "headshot" in db.tables["coach_fights"][0]["reel_tags"]
+    assert client.get("devices", headers=other).json()["devices"] == []
+    pc = client.get("devices", headers=session).json()["devices"][0]
+    assert set(pc) == {"id", "name", "platform", "last_seen_at"} and pc["last_seen_at"]
+    revoke = f"devices/{eid}/revoke"
+    assert client.post(revoke, headers=device).status_code == 401
+    assert client.post(revoke, headers=other).status_code == 404
+    assert client.post(revoke, headers=session).status_code == 200
+    assert client.post(begin, headers=device, json=payload).status_code == 401
+    assert client.post(finalize, headers=device, json={}).status_code == 401
+
+
+@pytest.mark.parametrize("decision", ["deny", "expire", "expire_after_approval"])
+def test_device_cannot_claim_denied_or_expired_enrollment(tape_devices, decision):
+    client, db, _, info = tape_devices
+    session = {"Authorization": "Bearer session"}
+    eid = info["enrollment_id"]
+    view = f"devices/enrollments/{eid}"
+    if decision == "deny":
+        assert client.post(view + "/deny", headers=session).status_code == 200
+    else:
+        if decision == "expire_after_approval":
+            assert client.post(view + "/approve", headers=session).status_code == 200
+        db.tables["coach_devices"][0]["expires_at"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    assert client.post(view + "/approve", headers=session).status_code == 409
+    result = client.post(f"devices/enroll/{eid}/poll", json={"poll_secret": info["poll_secret"]})
+    assert result.json() == {"state": "denied" if decision == "deny" else "expired"}
+    for credential in [info["poll_secret"], "tape_unknown"]:
+        response = client.post("device/uploads/begin", headers={"Authorization": f"Bearer {credential}"},
+                               json={"match_id": "demo", "expected_bytes": 3, "expected_sha256": "a" * 64})
+        assert response.status_code == 401
 
 
 def test_replay_presigned_upload_isolation_and_ephemeral_retention():
@@ -578,7 +686,19 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
     assert alt_res["summary"]["focus_puuid"] == "p-alt"
     assert alt_res["summary"]["focus_name"] == "Smurf#ALT"
 
-    # Open-book public routes work without any auth or share token, while never leaking owner secrets
+    # Newly uploaded replays start private: hidden from Open Book until published by the owner
+    r_priv_boot = anon.get("/coach/public/bootstrap?game_id=valorant")
+    assert r_priv_boot.status_code == 200
+    assert r_priv_boot.json()["matches"] == []
+    assert anon.get("/coach/public/matches/share-m1?game_id=valorant").status_code == 404
+    assert anon.get("/coach/public/matches/share-m1/replay?game_id=valorant").status_code == 404
+
+    # Owner publishes share-m1 -> Open-book public routes work without auth or share token
+    app.dependency_overrides[current_user] = lambda: user
+    r_vis_on = client.post("/coach/matches/share-m1/visibility", json={"game_id": "valorant", "public": True})
+    assert r_vis_on.status_code == 200 and r_vis_on.json()["is_public"] is True
+    app.dependency_overrides.clear()
+
     r_pub_boot = anon.get("/coach/public/bootstrap?game_id=valorant")
     assert r_pub_boot.status_code == 200
     assert str(user.id) not in r_pub_boot.text
@@ -735,7 +855,7 @@ def test_public_replays_and_player_names_do_not_cross_owners() -> None:
     store.upsert_profile(first, "valorant", handle="Ace")
     replays_store = replays.CoachReplayStore(db)
 
-    def upload(owner: str, label: str) -> str:
+    def upload(owner: str, label: str, *, make_public: bool = True) -> str:
         raw = gzip.compress(json.dumps({"map": "Bind", "label": label}).encode())
         begun = replays_store.begin_upload(
             owner, "valorant", "m1", expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)
@@ -743,6 +863,8 @@ def test_public_replays_and_player_names_do_not_cross_owners() -> None:
         upload_id = begun["upload_id"]
         db.objects[f"uploads/{owner}/{upload_id}.json.gz"] = raw
         replays_store.finalize_upload(owner, upload_id)
+        if make_public:
+            store.set_match_visibility(owner, "valorant", "m1", public=True)
         return store.list_matches(owner)[0]["public_id"]
 
     original = upload(first, "one")
@@ -760,6 +882,34 @@ def test_public_replays_and_player_names_do_not_cross_owners() -> None:
         assert not client.get("/coach/public/bootstrap", params={"player": missing}).json()["matches"]
     upload(first, "replacement")
     assert client.get(f"/coach/public/matches/{original}/replay").status_code == 404
+
+
+def test_stats_writes_do_not_undo_a_concurrent_visibility_change() -> None:
+    db = FakeSupabase()
+    owner = str(uuid4())
+    store = routes.CoachStore(db)
+    raw = gzip.compress(json.dumps({"map": "Bind"}).encode())
+    replays_store = replays.CoachReplayStore(db)
+    begun = replays_store.begin_upload(
+        owner, "valorant", "m1", expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)
+    )
+    db.objects[f"uploads/{owner}/{begun['upload_id']}.json.gz"] = raw
+    replays_store.finalize_upload(owner, begun["upload_id"])
+    store.set_match_visibility(owner, "valorant", "m1", public=True)
+    attempts = []
+
+    def add_note_while_owner_hides(stats: dict) -> str:
+        if not attempts:
+            store.set_match_visibility(owner, "valorant", "m1", public=False)
+        attempts.append(dict(stats))
+        stats["review_notes"] = [*(stats.get("review_notes") or []), {"id": "note-1"}]
+        return "added"
+
+    assert store._change_stats(owner, "valorant", "m1", add_note_while_owner_hides) == "added"
+    stats = db.tables["coach_matches"][0]["stats_json"]
+    assert stats["visibility"] == "private"
+    assert stats["review_notes"] == [{"id": "note-1"}]
+    assert [a["visibility"] for a in attempts] == ["public", "private"]
 
 
 def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
@@ -788,6 +938,21 @@ def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
     public_id = f"m-notes~{uid}"
 
     client = TestClient(app)
+
+    # Private by default: Jason cannot see or pin notes until Matt publishes the replay
+    assert client.get(f"/coach/public/matches/{public_id}/notes").status_code == 404
+    assert (
+        client.post(
+            f"/coach/public/matches/{public_id}/notes",
+            json={"game_id": "valorant", "round_num": 1, "t_sec": 5.0, "mode": "round", "tag": "note", "text": "Nope"},
+        ).status_code
+        == 404
+    )
+    # Matt (owner) CAN read & manage notes on his own private replay, then publish it for Jason
+    active_user["user"] = SimpleNamespace(id=matt_id)
+    assert client.get(f"/coach/matches/{public_id}/notes").status_code == 200
+    assert client.post("/coach/matches/m-notes/visibility", json={"game_id": "valorant", "public": True}).status_code == 200
+    active_user["user"] = SimpleNamespace(id=jason_id)
 
     # Jason pins a timestamped note on Matt's public replay
     post_res = client.post(
@@ -821,3 +986,21 @@ def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
     del_res = client.delete(f"/coach/public/matches/{public_id}/notes/{note['id']}")
     assert del_res.status_code == 200
     assert del_res.json()["notes"] == []
+
+    # Switching back to private immediately hides the replay from public bootstrap & notes
+    assert client.post("/coach/matches/m-notes/visibility", json={"game_id": "valorant", "public": False}).status_code == 200
+    assert client.get("/coach/public/bootstrap").json()["matches"] == []
+    assert client.get(f"/coach/public/matches/{public_id}/notes").status_code == 404
+
+    # Legacy rows without stats_json["visibility"] stay public for backwards compatibility
+    db.tables["coach_matches"].append({
+        "user_id": matt_id,
+        "game_id": "valorant",
+        "match_id": "legacy-pub",
+        "map_id": "bind",
+        "has_replay": True,
+        "replay_object_key": f"replays/{matt_id}/valorant/legacy-pub/{'a' * 32}.json.gz",
+        "stats_json": {},
+    })
+    legacy_boot = client.get("/coach/public/bootstrap").json()
+    assert [m["match_id"] for m in legacy_boot["matches"]] == ["legacy-pub"]

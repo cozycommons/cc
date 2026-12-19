@@ -484,6 +484,25 @@ def build(manifest: Json, match: Json, starts: list[int], buy_ends: list[int], e
         "match_id": md["match_id"],
         "map": md["map"]["name"],
         "started_at": md.get("started_at"),
+        "mode": (md.get("queue") or {}).get("id"),
+        "scoreboard": {
+            "winners": [r.get("winning_team") for r in match.get("rounds") or []],
+            "stats": {
+                p["puuid"]: {
+                    **{key: stats.get(key) for key in ("score", "kills", "deaths", "assists", "headshots", "bodyshots", "legshots")},
+                    "damage": (stats.get("damage") or {}).get("dealt"),
+                }
+                for p in match["players"] if (stats := p.get("stats"))
+            },
+            "kills": [
+                {
+                    "round": k["round"], "t": k.get("time_in_round_in_ms"),
+                    "killer": (k.get("killer") or {}).get("puuid"), "victim": (k.get("victim") or {}).get("puuid"),
+                    "assists": [a["puuid"] for a in k["assistants"] if a] if k.get("assistants") is not None else None,
+                }
+                for k in match.get("kills") or []
+            ],
+        },
         "build": manifest.get("replay_build"),
         "parser": manifest.get("parser_version"),
         "rounds": [{"start": s, "buy_end": b} for s, b in zip(starts, buy_ends)],

@@ -1,0 +1,60 @@
+name: Fridge release
+
+on:
+  push:
+    tags: ["fridge-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fridge-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: projects/fridge/go.mod
+          cache: false
+      - name: Test
+        working-directory: projects/fridge
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -count=1 ./...
+      - name: Build
+        working-directory: projects/fridge
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          version="${GITHUB_REF_NAME#fridge-v}"
+          mkdir -p dist
+          for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            out="dist/fridge-$goos-$goarch"
+            if [ "$goos" = windows ]; then out="$out.exe"; fi
+            GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$out" ./cmd/fridge
+          done
+          cd dist
+          sha256sum fridge-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish release
+        working-directory: projects/fridge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "fridge ${GITHUB_REF_NAME#fridge-v}" \
+            --notes "Cozy Fridge CLI ${GITHUB_REF_NAME#fridge-v}. Verify downloads against SHA256SUMS." \
+            --verify-tag

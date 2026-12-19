@@ -8,9 +8,10 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -185,7 +186,8 @@ async def restrict_portal_requests(request: Request, call_next):
             hosted_auth.require_edge(request)
         except HTTPException as exc:
             return Response(exc.detail, status_code=exc.status_code, headers=PRIVATE_HEADERS)
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path != "/_commons/logout":
+    if (request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path != "/_commons/logout"
+            and not request.url.path.startswith("/_commons/fridge/")):
         origins = request.headers.getlist("origin")
         allowed_origins = {settings.url(settings.portal)} if settings.hosted else {
             "http://admin.localhost:8090", "http://127.0.0.1:8091",
@@ -598,3 +600,79 @@ def save_portal_visibility(name, service, public, who):
         record = authorized(name, who, "owner")
         viewers = record.get("routes", {}).get(service, {}).get("viewers", False)
         expose(name, service, Route(public=public, viewers=viewers), who)
+
+
+FRIDGE_RELAY_MAX_BODY = 65536
+
+
+def _fridge_upstream(method: str, url: str, headers: dict[str, str], payload: bytes | None) -> tuple[int, bytes]:
+    try:
+        with httpx.Client(timeout=15, follow_redirects=False) as client:
+            upstream = client.request(method, url, headers=headers, content=payload)
+        return upstream.status_code, upstream.content
+    except httpx.HTTPError:
+        raise HTTPException(502, "Fridge upstream unavailable") from None
+
+
+async def relay_fridge(request: Request, method: str, target_path: str, *, with_body: bool = False) -> Response:
+    if not hosted_auth or not settings.api_url:
+        raise HTTPException(404, "Not found")
+    host = hosted_auth.host(request)
+    if host == settings.portal:
+        raise HTTPException(400, "Use an app host")
+    record, route = route_for_host(store, host, settings) or (None, None)
+    if not record or not route:
+        raise HTTPException(404, "App not available")
+    app_slug = record["name"]
+    if not hosted_auth.same_app(request, app_slug):
+        raise HTTPException(403, "Origin denied")
+    if method != "GET" and request.headers.getlist("origin") != [settings.url(host)]:
+        raise HTTPException(403, "Origin denied")
+    entry = hosted_auth.session(request)
+    if not entry:
+        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+    who = await run_in_threadpool(hosted_auth.browser_user, request, entry)
+    if not who:
+        raise HTTPException(401, "Sign in to Cozy Commons Apps")
+    if not route.get("public") and not allowed(record, who):
+        raise HTTPException(403, "App not available")
+    payload = None
+    headers = {
+        "Authorization": "Bearer " + entry["token"],
+        "X-Commons-Apps-Caller": settings.caller_secret,
+        "X-Commons-App-Slug": app_slug,
+        "X-Commons-App-Origin": settings.url(host),
+    }
+    if with_body:
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > FRIDGE_RELAY_MAX_BODY:
+                raise HTTPException(413, "Request body too large")
+            raw.extend(chunk)
+        payload = bytes(raw) if raw else b"{}"
+        headers["Content-Type"] = "application/json"
+    status_code, content = await run_in_threadpool(
+        _fridge_upstream, method, settings.api_url + target_path, headers, payload
+    )
+    return Response(content=content, status_code=status_code, media_type="application/json", headers=PRIVATE_HEADERS)
+
+
+@app.get("/_commons/fridge/library", include_in_schema=False)
+async def commons_fridge_library(request: Request):
+    return await relay_fridge(request, "GET", "/fridge/library")
+
+
+@app.get("/_commons/fridge/library/{library_id}/members", include_in_schema=False)
+async def commons_fridge_members(library_id: UUID, request: Request, cursor: str | None = None):
+    qs = "?" + urlencode({"cursor": cursor}) if cursor else ""
+    return await relay_fridge(request, "GET", f"/fridge/library/{library_id}/members{qs}")
+
+
+@app.post("/_commons/fridge/library/{library_id}/warm", include_in_schema=False)
+async def commons_fridge_warm(library_id: UUID, request: Request):
+    return await relay_fridge(request, "POST", f"/fridge/library/{library_id}/warm", with_body=True)
+
+
+@app.post("/_commons/fridge/library/{library_id}/ticket", include_in_schema=False)
+async def commons_fridge_ticket(library_id: UUID, request: Request):
+    return await relay_fridge(request, "POST", f"/fridge/library/{library_id}/ticket", with_body=True)

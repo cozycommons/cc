@@ -158,3 +158,16 @@ class Store:
                 .select("runs_recorded,best_time_ms,best_score,best_level,rank,half_stars")
                 .eq("user_id", user_id).eq("game", game).limit(1).execute().data)
         return rows[0] if rows else None
+
+    def record_match(self, user_id: str, opponent_id: str, outcome: str):
+        self.client.rpc("arcade_record_match", {
+            "p_user_id": user_id, "p_opponent_id": opponent_id, "p_outcome": outcome,
+        }).execute()
+
+    def leaderboard(self, game: str, user_id: str, friends: bool, limit: int) -> list[dict]:
+        return self.client.rpc("arcade_leaderboard", {
+            "p_game": game, "p_user_id": user_id, "p_friends": friends, "p_limit": limit,
+        }).execute().data
+
+    def rivals(self, user_id: str, limit: int) -> list[dict]:
+        return self.client.rpc("arcade_rivals", {"p_user_id": user_id, "p_limit": limit}).execute().data

@@ -2,12 +2,15 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
+import {playerBase} from './playerOrigin';
 import Controls from './Controls';
 import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
 import ModeLobby, {rstrisHubFor} from './ModeLobby';
+import FridgeShelf from '../fridge/FridgeShelf.jsx';
 import RunHistory from './RunHistory';
+import Leaderboards, {BOARD_MODES} from './Leaderboards';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
 import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
@@ -16,6 +19,8 @@ import './arcade.css';
 const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements', 'battle-practice': 'Classic solid garbage against a bot'};
 
 const GUEST_SETTINGS = {sound: true};
+const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 'room']);
+const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)'};
 
 const FOCUS_KEY = 'arcade.practice.focus';
 const THEME_KEY = 'arcade.theme';
@@ -70,6 +75,8 @@ export default function Arcade() {
   const singleSprint = modes.length === 1 && !rstrisHub && defaultGame.id === 'sprint';
   const detail = requestedGame === 'rstris' ? rstrisHub :
     !requestedGame && singleSprint ? defaultGame : modes.find(entry => entry.id === requestedGame);
+  const xboxRequest = modes.find(entry => entry.id === requestedGame && entry.kind === 'web_bundle')
+    || (Object.hasOwn(XBOX_TITLES, requestedGame || '') ? {id: requestedGame, title: XBOX_TITLES[requestedGame]} : null);
   const current = detail && detail !== rstrisHub ? detail : rstrisHub?.shell ? rstrisHub : defaultGame;
   const game = current?.id ?? 'sprint';
   const coopCode = search.get('coop');
@@ -104,14 +111,15 @@ export default function Arcade() {
   const panelClose = useRef(null);
 
   const api = getUrl().replace(/\/$/, '');
+  const player = playerBase();
   // The server names the separate player origin when one is configured.
   const frameSource = launch?.frame || api + '/arcade/frame';
   const frameOrigin = new URL(frameSource, location.href).origin;
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
-  const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm';
-  const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || classicSelection;
-  const coopSupported = Boolean(launch?.coop || current?.coop);
+  const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm' || current?.kind === 'web_bundle';
+  const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || launch?.kind === 'web_bundle' || classicSelection;
+  const coopSupported = Boolean((launch?.coop && launch?.kind !== 'web_bundle') || (current?.coop && current?.kind !== 'web_bundle'));
   const historyPath = shell || shellSelection ? 'runs' : 'runs?game=' + game;
 
   useEffect(() => {
@@ -132,7 +140,7 @@ export default function Arcade() {
       if (!data.session) throw new Error('Sign in to save your runs and settings.');
       headers.Authorization = 'Bearer ' + data.session.access_token;
     }
-    const endpoint = path === '/account' ? path : '/arcade/' + path;
+    const endpoint = path.startsWith('/') ? path : '/arcade/' + path;
     const response = await fetch(api + endpoint, {
       method, headers, ...(body === undefined ? {} : {body: JSON.stringify(body)})
     });
@@ -159,15 +167,14 @@ export default function Arcade() {
       try {
         const issued = await request(`web-profiles/${linkWebGame}/token`, 'POST');
         if (cancelled || !issued?.token) return;
-        const playerBase = (import.meta.env.VITE_ARCADE_PLAYER_ORIGIN || '').trim().replace(/\/+$/, '') || api;
         const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(linkWebRoom || '') ? `?room=${encodeURIComponent(linkWebRoom)}` : '';
-        window.location.replace(`${playerBase}/arcade/s/${linkWebShare}/${safeRoom}#profile=${encodeURIComponent(issued.token)}`);
+        window.location.replace(`${player}/arcade/s/${linkWebShare}/${safeRoom}#profile=${encodeURIComponent(issued.token)}`);
       } catch (err) {
         if (!cancelled) setError(err?.message || 'Could not link your Cozy Commons profile.');
       }
     })();
     return () => {cancelled = true;};
-  }, [validLinkShare, linkWebShare, linkWebGame, linkWebRoom, session, signInHref, request, api]);
+  }, [validLinkShare, linkWebShare, linkWebGame, linkWebRoom, session, signInHref, request, player]);
 
   useEffect(() => {
     let cancelled = false;
@@ -226,6 +233,14 @@ export default function Arcade() {
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
   }, [session?.user.id, game, historyPath]);
+  const heldRoomChecked = useRef(false);
+  useEffect(() => {
+    if (heldRoomChecked.current || ephemeral || !session || !bundle || launch || joinRoom || !rstrisHub?.shell) return;
+    heldRoomChecked.current = true;
+    request('rooms/held').then(held => {
+      if (held?.room && owner.current === session.user.id) play({game: 'battle', room: held.room, rejoin: true});
+    }).catch(() => {});
+  }, [ephemeral, session, bundle, launch, joinRoom, rstrisHub?.shell]);
   const recipes = Array.isArray(bundle?.recipes) ? bundle.recipes : [];
   const coopRooms = Array.isArray(bundle?.coop_rooms) ? bundle.coop_rooms : [];
   // Replace the listener in the same commit as the iframe and its origin.
@@ -267,6 +282,7 @@ export default function Arcade() {
       const {type} = event.data || {};
       if (type === 'arcade-ready') send({type: 'arcade-launch', launch, settings: ephemeral ? GUEST_SETTINGS : settings});
       if (type === 'arcade-input-ready') setInputReady(true);
+      if (shell && type === 'arcade-shell-mode' && SHELL_VIEWS.has(event.data.mode)) setShellView(event.data.mode);
       if (type === 'arcade-result') {
         if (!shell) setFinished(true);
         if (!ephemeral) request(shell ? 'runs' : 'runs?game=' + launch.game)
@@ -353,12 +369,20 @@ export default function Arcade() {
         if (!stillHere()) return;
         setSettings(profile);
       }
-      const room = !ephemeral && /^[\w-]{1,64}\.[\w-]{1,64}$/.test(joinRoom || '') ? joinRoom : null;
+      const code = options.room || joinRoom;
+      const room = !ephemeral && /^[\w-]{1,64}\.[\w-]{1,64}$/.test(code || '') ? code : null;
       const payload = {game: targetGame};
       if (room) payload.room = room;
+      if (room && options.rejoin === true) payload.rejoin = true;
       if (targetVersion && !ephemeral) payload.version = targetVersion;
       const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload);
       if (!stillHere()) return;
+      if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
+        const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(joinRoom || '') ? `?room=${encodeURIComponent(joinRoom)}` : '';
+        const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
+        window.location.assign(`${next.launch_url}${safeRoom}${hash}`);
+        return;
+      }
       // The code is used once: Play again starts without it.
       if (joinRoom) setSearch(previous => {
         const kept = new URLSearchParams(previous);
@@ -455,8 +479,16 @@ export default function Arcade() {
     return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
       ? Math.min(best ?? Infinity, elapsed) : best;
   }, null);
-  const playLabel = detail?.id === 'rstris' ? 'Play Tetris Friends' : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
+  const playLabel = detail?.id === 'rstris'
+    ? 'Play Tetris Friends'
+    : detail?.kind === 'web_bundle'
+      ? `Play ${detail.title}`
+      : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
   const runHistory = <RunHistory runs={runs} game={game}/>;
+  const boardModes = ephemeral || !rstrisHub?.shell || !detail ? [] :
+    detail === rstrisHub ? BOARD_MODES : BOARD_MODES.filter(id => id === detail.id);
+  const boards = boardModes.length > 0 && <Leaderboards request={request} modes={boardModes}
+    avatarBase={bundle?.avatar_base ? player + bundle.avatar_base : null} />;
   const shellTabs = [{id: 'hub', label: 'Hub'}, {id: 'sprint', label: 'Sprint', key: '1'}, {id: 'marathon', label: 'Marathon', key: '2'}, {id: 'battle', label: 'Battle', key: '3'}, {id: 'practice', label: 'Practice', key: '4'}, ...(launch?.rooms ? [{id: 'room', label: '2P Room', key: 'F'}] : [])];
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
   const battleWins = runs.filter(run => run.game === 'battle' && run.complete && run.metrics?.won).length;
@@ -487,7 +519,7 @@ export default function Arcade() {
       <div className="arcade-shell-tools">
         {!ephemeral && settings && <button type="button" className="arcade-handle-btn" aria-expanded={panel === 'settings'} aria-controls="arcade-settings"
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('settings', event)}>
-          {bundle?.avatar_base && settings.avatar && <img className="arcade-tile-mini" src={api + bundle.avatar_base + settings.avatar} alt="" width="20" height="20" />}
+          {bundle?.avatar_base && settings.avatar && <img className="arcade-tile-mini" src={player + bundle.avatar_base + settings.avatar} alt="" width="20" height="20" />}
           {settings.nickname ? settings.nickname : 'In-game name'}
         </button>}
         {!ephemeral && <button type="button" aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel"
@@ -504,10 +536,16 @@ export default function Arcade() {
       (guest || settings) && <>
         {!launch ? <ModeLobby games={modes} hub={rstrisHub}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
-          guestSeat={invite && (session ? <CoopGuest key={invite} room={invite} request={request} /> :
-            <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)}
-          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
-          recipes={recipes} coopRooms={coopRooms} launching={launching}
+          guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
+            <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)
+            : guest && xboxRequest ? (
+              <section className="portal-panel portal-panel-body">
+                <strong>Xbox Games require a Cozy Commons account</strong>
+                <p><a href={signInHref}>Sign in with Cozy Commons</a> to play {xboxRequest.title}{joinRoom ? ' and join your friend’s room' : ''} with cloud profile sync.</p>
+              </section>
+            ) : null}
+          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
+          recipes={recipes} coopRooms={coopRooms} launching={launching} fridge={!guest && <FridgeShelf request={request} />}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
           {bundle && !bundle.installed && installer}
@@ -613,7 +651,7 @@ export default function Arcade() {
                   aria-label={'Avatar ' + tile.replace('.gif', '')}
                   aria-pressed={(settings.avatar || '1.gif') === tile}
                   onClick={() => update('avatar', tile)}>
-                  <img src={api + bundle.avatar_base + tile} alt="" width="34" height="34" loading="lazy" />
+                  <img src={player + bundle.avatar_base + tile} alt="" width="34" height="34" loading="lazy" />
                 </button>)}
               </div>
             </div>}

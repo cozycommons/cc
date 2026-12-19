@@ -10,12 +10,14 @@ import re
 import subprocess
 
 
-FRONTEND_PROJECTS = ("bikes", "chefs", "coach", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide")
-BACKEND_PROJECTS = ("api_egress", "beli", "bikes", "cc_mcp", "chefs", "coach", "commons", "dice", "espn", "floor_planner", "partiful", "resy", "sousvide", "trips")
+FRONTEND_PROJECTS = ("arcade", "bikes", "chefs", "coach", "crowdset", "dice", "design", "trips", "floor-planner", "fridge", "sousvide")
+BACKEND_PROJECTS = ("api_egress", "arcade", "beli", "bikes", "cc_mcp", "chefs", "coach", "commons", "dice", "espn", "floor_planner", "fridge", "maple", "partiful", "resy", "sousvide", "spotify", "trips")
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
-INTEGRATIONS = {"beli", "espn", "partiful", "resy"}
-JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients")
+BACKEND_DEPENDENTS = {**DEPENDENTS, "fridge": ("arcade", "cc_mcp")}
+INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
+BACKEND_SINGLE_SHARD_LIMIT = 20
+JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 SHARED_BACKEND_INPUTS = {
@@ -38,9 +40,10 @@ COURTSIDE_CONTRACT_INPUTS = {
     "frontend/home-integrity.js", "frontend/simulation-contract.js", "scripts/check-simulation-contract.mjs",
 }
 MCP_PROVIDER_TESTS = {
-    "test_beli_agent_tools.py", "test_espn_agent_tools.py",
-    "test_floor_planner_agent_integration.py", "test_mcp_validation.py",
-    "test_partiful_agent_tools.py", "test_resy_agent_tools.py",
+    "test_arcade_agent_tools.py", "test_beli_agent_tools.py", "test_espn_agent_tools.py",
+    "test_floor_planner_agent_integration.py", "test_fridge_mcp.py", "test_maple_mcp.py",
+    "test_mcp_validation.py", "test_partiful_agent_tools.py", "test_resy_agent_tools.py",
+    "test_spotify_agent_tools.py",
 }
 
 
@@ -78,6 +81,7 @@ def select(paths, test_files):
     courtside_backend = courtside_frontend = False
     clients = trips = mcp_providers = False
     chat = False
+    fridge = False
 
     for path in paths:
         app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
@@ -103,6 +107,12 @@ def select(paths, test_files):
             cozy_app_dirs.update({"projects/sprout", "projects/vital"} & cozy_apps)
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
             continue
+        if path.startswith(".github/workflows/") and path != ".github/workflows/ci.yml":
+            if path == ".github/workflows/ci-images.yml":
+                crowdset = True
+            elif path == ".github/workflows/deploy-workers.yml":
+                app_edge = True
+            continue
         if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
             app_edge = True
         if path in TRIPS_SHARED_INPUTS:
@@ -115,6 +125,8 @@ def select(paths, test_files):
                 courtside_frontend = True
             else:
                 courtside_backend = True
+        elif path.startswith("projects/fridge/"):
+            fridge = True
         elif path.startswith("projects/commons/backend/compute/") or path in {"projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"}:
             compute = True
             if not path.startswith("projects/commons/backend/compute/tests/"):
@@ -173,7 +185,7 @@ def select(paths, test_files):
                 apps = True
                 backend.update(BACKEND_PROJECTS)
             elif project:
-                backend.update({project, *DEPENDENTS.get(project, ())})
+                backend.update({project, *BACKEND_DEPENDENTS.get(project, ())})
                 if project == "trips" or path in {"projects/commons/backend/dice/routes.py", "projects/commons/backend/dice/repository.py", "projects/commons/backend/dice/schemas.py"}:
                     backend.add("trips")
                     trips = True
@@ -189,7 +201,7 @@ def select(paths, test_files):
                 migration = f"_{Path(path).stem.lower()}_"
                 for owner in BACKEND_PROJECTS:
                     if f"_{owner}_" in migration:
-                        backend.update({owner, *DEPENDENTS.get(owner, ())})
+                        backend.update({owner, *BACKEND_DEPENDENTS.get(owner, ())})
                 trips = True
             elif path.startswith("projects/commons/backend/migrations/") and "beli" in path.lower():
                 backend.update(INTEGRATIONS)
@@ -201,6 +213,8 @@ def select(paths, test_files):
             name = Path(path).name
             if "floor-planner" in name:
                 backend.add("floor_planner")
+            elif "fridge" in name:
+                backend.add("fridge")
             elif "trips" in name or path == "infra/supabase/dice-local-table-grants.sql":
                 backend.add("trips")
                 trips = True
@@ -216,13 +230,13 @@ def select(paths, test_files):
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
-                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
+                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = True
                 cozy_app_dirs.update(cozy_apps)
         elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
-            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = True
+            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = True
             cozy_app_dirs.update(cozy_apps)
 
     frontend_tests = sorted(
@@ -263,10 +277,12 @@ def select(paths, test_files):
         "courtside-frontend": courtside_frontend,
         "clients": clients,
         "chat": chat,
+        "fridge": fridge,
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,
         "backend_files": backend_tests,
+        "backend_shards": [1] if len(backend_tests) <= BACKEND_SINGLE_SHARD_LIMIT else [1, 2],
         "frontend_projects": sorted(frontend),
         "backend_projects": sorted(backend),
     }
@@ -286,6 +302,8 @@ def changed_paths(event_name, event):
         base, head = event["before"], event["after"]
         if base == "0" * 40:
             return git_paths("ls-files", "-z")
+    elif event_name == "workflow_dispatch":
+        return git_paths("ls-files", "-z")
     else:
         raise ValueError(f"Unsupported CI event: {event_name}")
     # Treat a rename as a deletion plus addition so both project owners run.

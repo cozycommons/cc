@@ -1,0 +1,235 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
+	"github.com/cozycommons/cc/projects/fridge/internal/tailnet"
+)
+
+const hostile = "HOSTILE<script>‮"
+
+func isolate(t *testing.T) string {
+	dir := t.TempDir()
+	t.Setenv("FRIDGE_HOME", dir)
+	t.Setenv("FRIDGE_IDENTITY", "")
+	t.Setenv("FRIDGE_RECIPIENTS", "")
+	t.Setenv("FRIDGE_KEYSTORE", "")
+	keychain = &keystore.Memory{}
+	t.Setenv("FRIDGE_SERVER", "")
+	t.Setenv("FRIDGE_OAUTH_CLIENT_ID", "")
+	t.Setenv("FRIDGE_OAUTH_CLIENT_SECRET", "")
+	var log bytes.Buffer
+	stderr = &log
+	browse = func(string) error { return nil }
+	pollEvery = time.Millisecond
+	t.Setenv("FRIDGE_FREEZER", "")
+	findTailscale = func() (tailnet.Tailscale, error) { return nil, tailnet.ErrAbsent }
+	t.Cleanup(func() {
+		stderr = os.Stderr
+		browse = openBrowser
+		pollEvery = 0
+		controlHTTP = nil
+		keychain = keystore.OS{Service: keystore.Service}
+		findTailscale = realFindTailscale
+	})
+	return dir
+}
+
+func runCLI(t *testing.T, args ...string) (map[string]any, int, string) {
+	var out bytes.Buffer
+	code := execute(args, &out)
+	var doc map[string]any
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %q", out.String())
+	}
+	return doc, code, out.String()
+}
+
+func TestHostileServerNeverReachesStdout(t *testing.T) {
+	responses := []func(w http.ResponseWriter, r *http.Request, origin string){
+		func(w http.ResponseWriter, r *http.Request, origin string) {
+			w.WriteHeader(500)
+			fmt.Fprintf(w, `{"error":{"code":%q,"message":%q}}`, hostile, hostile)
+		},
+		func(w http.ResponseWriter, r *http.Request, origin string) {
+			w.WriteHeader(418)
+			fmt.Fprintf(w, `{"error":{"code":%q}}`, hostile)
+		},
+		func(w http.ResponseWriter, r *http.Request, origin string) {
+			fmt.Fprintf(w, `{"enrollment_id":%q,"poll_token":"pollpollpoll","approve_url":"https://evil.example/","fingerprint":"x"}`, hostile)
+		},
+		func(w http.ResponseWriter, r *http.Request, origin string) {
+			if strings.HasSuffix(r.URL.Path, "/poll") {
+				fmt.Fprintf(w, `{"state":%q}`, hostile)
+				return
+			}
+			fmt.Fprintf(w, `{"enrollment_id":"e1","poll_token":"pollpollpoll","approve_url":%q,"fingerprint":%q}`, origin+"/approve", hostile)
+		},
+		func(w http.ResponseWriter, r *http.Request, origin string) {
+			if strings.HasSuffix(r.URL.Path, "/poll") {
+				fmt.Fprintf(w, `{"state":"approved","node_id":%q,"node_token":%q}`, hostile, "fnode_"+hostile)
+				return
+			}
+			fmt.Fprintf(w, `{"enrollment_id":"e1","poll_token":"pollpollpoll","approve_url":%q,"fingerprint":"ab"}`, origin+"/approve")
+		},
+		func(w http.ResponseWriter, r *http.Request, origin string) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/poll"):
+				fmt.Fprint(w, `{"state":"approved","node_id":"n1","node_token":"fnode_0123456789abcdef0123"}`)
+			case r.URL.Path == "/fridge/enroll":
+				fmt.Fprintf(w, `{"enrollment_id":"e1","poll_token":"pollpollpoll","approve_url":%q,"fingerprint":"ab"}`, origin+"/approve")
+			default:
+				fmt.Fprintf(w, `{"node_id":%q,"owner_drive_ready":true,"peers":[{"name":%q}]}`, hostile, hostile)
+			}
+		},
+	}
+	for i, respond := range responses {
+		isolate(t)
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { respond(w, r, srv.URL) }))
+		controlHTTP = srv.Client()
+		doc, code, raw := runCLI(t, "enroll", "--server", srv.URL, "--name", "box")
+		srv.Close()
+		if code == 0 || doc["error"] == nil {
+			t.Fatalf("case %d: expected an error, got %s", i, raw)
+		}
+		if strings.Contains(raw, "HOSTILE") || strings.Contains(raw, "evil") {
+			t.Fatalf("case %d leaked: %s", i, raw)
+		}
+		if log := stderr.(*bytes.Buffer).String(); strings.Contains(log, "HOSTILE") {
+			t.Fatalf("case %d leaked to stderr: %s", i, log)
+		}
+	}
+}
+
+func TestDriveAdoptNeverPrintsSecrets(t *testing.T) {
+	dir := isolate(t)
+	conf := filepath.Join(t.TempDir(), "rclone.conf")
+	os.WriteFile(conf, []byte("[gdrive]\ntype = drive\nclient_id = cid-SENTINEL\nclient_secret = secret-SENTINEL\ntoken = {\"access_token\":\"acc-SENTINEL\",\"refresh_token\":\"ref-SENTINEL\"}\n"), 0o600)
+	doc, code, raw := runCLI(t, "drive", "adopt", "--rclone-remote", "gdrive", "--rclone-config", conf)
+	if code != 0 || doc["root"] != "coldstore" {
+		t.Fatalf("%d %s", code, raw)
+	}
+	log := stderr.(*bytes.Buffer).String()
+	if strings.Contains(raw+log, "SENTINEL") {
+		t.Fatalf("secret printed: %s %s", raw, log)
+	}
+	stored, err := os.ReadFile(filepath.Join(dir, "drive.json"))
+	if err != nil || !strings.Contains(string(stored), "ref-SENTINEL") {
+		t.Fatalf("drive.json: %v", err)
+	}
+	_, code, raw = runCLI(t, "drive", "adopt", "--rclone-remote", "nope", "--rclone-config", conf)
+	if code != 2 || !strings.Contains(raw, "rclone_remote_invalid") {
+		t.Fatalf("%d %s", code, raw)
+	}
+}
+
+func TestDoctorExitCode(t *testing.T) {
+	isolate(t)
+	doc, code, raw := runCLI(t, "doctor")
+	if code != 9 || doc["ok"] != false {
+		t.Fatalf("%d %s", code, raw)
+	}
+	for _, c := range doc["checks"].([]any) {
+		check := c.(map[string]any)
+		if check["ok"] != false || check["code"] == "" || check["code"] == "failed" {
+			t.Fatalf("check without a specific code: %s", raw)
+		}
+	}
+}
+
+func TestUsage(t *testing.T) {
+	isolate(t)
+	for _, args := range [][]string{{"enroll", "extra"}, {"drive", "adopt"}, {"handoff"}, {"doctor", "x"}, {"enroll", "--bogus"}} {
+		if _, code, _ := runCLI(t, args...); code != 64 {
+			t.Fatalf("%v: exit %d", args, code)
+		}
+	}
+	if _, code, raw := runCLI(t, "enroll", "--server", "http://example.com"); code != 64 || !strings.Contains(raw, "bad_server") {
+		t.Fatalf("%d %s", code, raw)
+	}
+}
+
+func TestKeysMigrate(t *testing.T) {
+	dir := isolate(t)
+	doc, code, _ := runCLI(t, "keys", "migrate")
+	if code != 7 || doc["error"].(map[string]any)["code"] != "keystore_file" {
+		t.Fatalf("file backend: %d %v", code, doc)
+	}
+	t.Setenv("FRIDGE_KEYSTORE", "os")
+	memory := &keystore.Memory{}
+	keychain = memory
+	os.WriteFile(filepath.Join(dir, "machine.txt"), []byte("AGE-SECRET-KEY-MACHINE-SENTINEL\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "node.json"), []byte(`{"server":"https://api","node_id":"node-1","node_token":"fnode_SENTINEL","name":"pc"}`), 0o600)
+	doc, code, raw := runCLI(t, "keys", "migrate")
+	if code != 0 || strings.Contains(raw, "SENTINEL") {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if string(memory.Entries["node-token"]) != "fnode_SENTINEL" || doc["keystore"].(map[string]any)["backend"] != "os" {
+		t.Fatalf("%v %v", memory.Entries, doc)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "machine.txt")); !os.IsNotExist(err) {
+		t.Fatal("machine.txt left behind")
+	}
+	if _, code, _ := runCLI(t, "keys", "migrate"); code != 0 {
+		t.Fatal("second run must succeed")
+	}
+	doc, _, _ = runCLI(t, "doctor")
+	if doc["keystore"].(map[string]any)["backend"] != "os" {
+		t.Fatalf("%v", doc)
+	}
+}
+
+func TestVersionAndOfflineCatalogCommands(t *testing.T) {
+	isolate(t)
+	for _, flag := range []string{"version", "--version", "-v"} {
+		doc, code, raw := runCLI(t, flag)
+		if code != 0 || doc["version"] == "" || doc["os"] == "" || doc["arch"] == "" {
+			t.Fatalf("%s: %d %s", flag, code, raw)
+		}
+	}
+	// ls and stats work offline without Drive credentials or FRIDGE_FREEZER.
+	if doc, code, raw := runCLI(t, "ls"); code != 0 || len(doc["objects"].([]any)) != 0 {
+		t.Fatalf("offline ls: %d %s", code, raw)
+	}
+	if _, code, raw := runCLI(t, "stats"); code != 0 {
+		t.Fatalf("offline stats: %d %s", code, raw)
+	}
+
+	// Freeze without --name defaults from the source basename, and members lists files offline.
+	t.Setenv("FRIDGE_FREEZER", t.TempDir())
+	if _, code, raw := runCLI(t, "key", "init"); code != 0 {
+		t.Fatal(raw)
+	}
+	src := filepath.Join(t.TempDir(), "Rust Course (2026)")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "lesson1.mp4"), []byte("video"), 0o644)
+	frozen, code, raw := runCLI(t, "freeze", src, "--ns", "courses/rust")
+	if code != 0 || frozen["name"] != "rust-course-2026" {
+		t.Fatalf("default name freeze: %d %s", code, raw)
+	}
+	t.Setenv("FRIDGE_FREEZER", "")
+	mem, code, raw := runCLI(t, "members", "courses/rust/rust-course-2026")
+	if code != 0 || mem["name"] != "rust-course-2026" || len(mem["members"].([]any)) != 1 {
+		t.Fatalf("offline members: %d %s", code, raw)
+	}
+	for _, args := range [][]string{{"find", "--path", "lesson1"}, {"find", "--path=lesson1"}, {"find", "lesson1", "--path", "--limit", "5"}} {
+		found, code, raw := runCLI(t, args...)
+		if code != 0 || len(found["members"].([]any)) != 1 {
+			t.Fatalf("%v: %d %s", args, code, raw)
+		}
+	}
+	if _, code, _ := runCLI(t, "find", "--path"); code != 64 {
+		t.Fatalf("find --path without query: exit %d", code)
+	}
+}

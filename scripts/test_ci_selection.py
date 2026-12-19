@@ -199,6 +199,12 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["compute"])
 
+    def test_fridge_changes_select_only_the_fridge_suite(self):
+        for path in ["projects/fridge/internal/archive/archive.go", "projects/fridge/go.mod", "projects/fridge/testdata/cold/sealed.cold"]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["fridge"])
+
     def test_bikes_offline_and_api_suites(self):
         for path in ["projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py", "projects/commons/backend/bikes/tests/test_ingest.py", "projects/commons/backend/requirements-bikes.txt"]:
             with self.subTest(path=path):
@@ -233,7 +239,7 @@ class SelectionTests(unittest.TestCase):
             directory = "ig_logger/sinks/beli" if project == "beli" else project
             with self.subTest(project=project):
                 plan = ci.select([f"projects/commons/backend/{directory}/logic.py"], TEST_FILES)
-                selected = sorted([project, *ci.DEPENDENTS.get(project, ())])
+                selected = sorted([project, *ci.BACKEND_DEPENDENTS.get(project, ())])
                 self.assertEqual(plan["backend_projects"], selected)
                 expected = [
                     *(f"projects/commons/backend/tests/test_{p}.py" for p in selected),
@@ -244,7 +250,7 @@ class SelectionTests(unittest.TestCase):
                         "projects/commons/backend/tests/test_api_egress.py",
                         "projects/commons/backend/tests/test_api_egress_entrypoint.py",
                     ]
-                if project == "cc_mcp":
+                if "cc_mcp" in selected:
                     expected.extend([
                         "projects/commons/backend/tests/test_sprout_mcp.py",
                         "projects/commons/backend/tests/test_vital_mcp.py",
@@ -400,17 +406,46 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/commons/migrations/0013_commons_example.sql": ["commons"],
             "projects/commons/backend/trips/migrations/0003_trips_example.sql": ["trips"],
             "projects/commons/backend/floor_planner/migrations/0001_floor_planner_documents.sql": ["floor_planner"],
+            "projects/commons/backend/fridge/migrations/0001_fridge_control_plane.sql": ["arcade", "cc_mcp", "fridge"],
             "projects/commons/backend/migrations/0008_beli_espn_lineup.sql": sorted(ci.INTEGRATIONS),
             "projects/commons/backend/jobs/dice_rating_rebuild.py": ["dice"],
             "projects/commons/backend/jobs/espn_lineup.py": ["espn"],
             "scripts/trips-dev.py": ["trips"],
             "scripts/check-floor-planner-migration-contract.sh": ["floor_planner"],
+            "scripts/check-fridge-migration-contract.sh": ["fridge"],
+            "scripts/check-fridge-health.sh": ["fridge"],
             "scripts/start-local-dice-backend.sh": ["dice"],
             "scripts/verify-commons-schema.sh": ["commons"],
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
                 self.assertEqual(ci.select([path], TEST_FILES)["backend_projects"], expected)
+
+    def test_non_ci_workflows_do_not_trigger_the_full_matrix(self):
+        for path in (
+            ".github/workflows/publish-commons-images.yml",
+            ".github/workflows/fridge-release.yml",
+            ".github/workflows/codeql.yml",
+        ):
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], [])
+        self.assertEqual(
+            [j for j in ci.JOBS if ci.select([".github/workflows/ci-images.yml"], TEST_FILES)[j]],
+            ["crowdset", "crowdset-container"],
+        )
+        self.assertEqual(
+            [j for j in ci.JOBS if ci.select([".github/workflows/deploy-workers.yml"], TEST_FILES)[j]],
+            ["app-edge"],
+        )
+
+    def test_backend_shards_scale_down_for_small_selections(self):
+        small = ci.select(["projects/commons/backend/arcade/routes.py"], TEST_FILES)
+        self.assertEqual(small["backend_projects"], ["arcade"])
+        self.assertEqual(small["backend_shards"], [1])
+        many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(25))]
+        large = ci.select(["projects/commons/backend/main.py"], many_files)
+        self.assertEqual(large["backend_shards"], [1, 2])
 
     def test_ci_and_unmapped_infrastructure_skip_unrelated_media(self):
         for path in [".github/workflows/ci.yml", "scripts/ci-selection.py", "scripts/test_ci_selection.py", "scripts/new-build.sh", ".dockerignore", "new-runtime/config.json"]:
@@ -553,6 +588,12 @@ class DiffTests(unittest.TestCase):
     def test_missing_base_fails_instead_of_skipping(self):
         with self.assertRaises(subprocess.CalledProcessError):
             ci.changed_paths("push", {"before": "1" * 40, "after": self.base})
+
+    def test_workflow_dispatch_selects_tracked_files(self):
+        self.write("projects/commons/backend/arcade/routes.py")
+        self.commit()
+        paths = ci.changed_paths("workflow_dispatch", {})
+        self.assertIn("projects/commons/backend/arcade/routes.py", paths)
 
     def test_plan_and_gate_commands_use_github_output_format(self):
         self.write("projects/commons/web/src/dice/App.test.jsx")

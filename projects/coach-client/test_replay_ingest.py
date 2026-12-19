@@ -144,6 +144,23 @@ class FakeExportRunner:
 
 
 class ReplayIngestTests(unittest.TestCase):
+    def test_keeps_scoreboard_inputs_without_kill_locations(self) -> None:
+        match = fixture_match()
+        match["metadata"]["queue"] = {"id": "competitive"}
+        match["rounds"][0]["winning_team"] = "Red"
+        match["players"][0]["stats"] = {"score": 500, "damage": {"dealt": 275}}
+        match["kills"][0]["assistants"] = [{"puuid": "mate"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp)
+            write_export(export)
+            doc = replay_ingest.compact_from_export(export, match)
+        board = doc["scoreboard"]
+        self.assertEqual(doc["mode"], "competitive")
+        self.assertEqual(board["winners"], ["Red", None])
+        self.assertEqual(board["stats"]["player-a"]["damage"], 275)
+        self.assertEqual(board["stats"]["player-a"]["score"], 500)
+        self.assertEqual(board["kills"][0], {"round": 0, "t": 2000, "killer": "player-a", "victim": "player-b", "assists": ["mate"]})
+
     def test_build_produces_compact_recording(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             export = Path(tmp) / "export"

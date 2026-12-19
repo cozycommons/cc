@@ -6,6 +6,7 @@ import base64
 import json
 import time
 from contextlib import suppress
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -13,7 +14,8 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from arcade import wire
-from arcade.rooms import Limits, RoomHub, rooms_enabled, launch_keys, room_socket, router, sessions
+from commons_account.routes import current_user
+from arcade.rooms import Limits, RoomHub, judge, rooms_enabled, launch_keys, room_socket, router, sessions
 
 KEY = b"test-package-key"
 
@@ -25,6 +27,7 @@ class Sessions:
                      for name in ("a", "b", "c", "d")}
         # The same player from a reopened page: a new launch session, the same user.
         self.rows["token-b2"] = {"id": "launch-b2", "user_id": "user-b"}
+        self.rows["token-g"] = {"id": "launch-g", "user_id": "g.guest"}
 
     def session(self, token):
         if token == "token-outage":
@@ -262,6 +265,25 @@ def test_a_reopened_page_reclaims_the_players_seat_within_grace(make_client):
     assert [m["connected"] for m in members] == [True, True] and len(members) == 2
 
 
+def test_a_reloaded_page_learns_the_seat_held_for_it_until_grace_ends(make_client):
+    client = make_client(RoomHub(Limits(grace_s=0.5)))
+    as_user = lambda name: client.app.dependency_overrides.__setitem__(
+        current_user, lambda: SimpleNamespace(id=f"user-{name}"))
+    a, b, created, _ = pair(client)
+    as_user("b")
+    assert client.get("/arcade/rooms/held").json() == {"room": None}
+
+    b.close()
+    expect(a, "room.state")
+    assert client.get("/arcade/rooms/held").json() == {"room": f"{created['room']}.{created['invite']}"}
+    as_user("a")
+    assert client.get("/arcade/rooms/held").json() == {"room": None}
+
+    as_user("b")
+    time.sleep(0.8)
+    assert client.get("/arcade/rooms/held").json() == {"room": None}
+
+
 def test_a_reopened_page_replaces_a_socket_not_yet_seen_closing(make_client):
     client = make_client(RoomHub())
     a, b, created, joined = pair(client)
@@ -324,6 +346,106 @@ def test_leave_removes_member_and_empty_room(make_client):
     a.send_json({"t": "room.leave"})
     expect(a, "room.left")
     assert hub.rooms == {}
+
+
+def end(match, reason, **fields):
+    return b64(json.dumps({"k": "end", "m": match, "reason": reason, **fields}).encode())
+
+
+def start(a, b):
+    a.send_json({"t": "room.ready"})
+    b.send_json({"t": "room.ready"})
+    match = until(a, "room.start")["match"]
+    assert until(b, "room.start")["match"] == match
+    return match
+
+
+def until(socket, kind):
+    while (message := socket.receive_json())["t"] != kind:
+        assert message["t"] in {"room.state", "room.message"}, message
+    return message
+
+
+def say(socket, seq, data):
+    socket.send_json({"t": "room.send", "seq": seq, "data": data})
+    assert until(socket, "ack")["seq"] == seq
+
+
+def test_the_relay_records_each_decided_match_once_from_both_ends(make_client):
+    results = []
+    client = make_client(RoomHub(on_result=lambda *result: results.append(result)))
+    a, b, _, _ = pair(client)
+    match = start(a, b)
+    say(a, 1, end(match, "topout", t=5000))
+    assert results == []
+    say(b, 1, b64(b"\x01not json"))
+    say(b, 2, end(match, "won", t=5100))
+    assert results == [("user-a", "user-b", "lose")]
+    say(b, 3, end(match, "topout", t=6000))
+    assert len(results) == 1
+
+    match = start(a, b)
+    say(a, 2, end(match - 1, "topout", t=1))
+    say(a, 3, end(match, "time", t=120000, kod=0, sent=6, height=9))
+    say(b, 4, end(match, "time", t=120000, kod=0, sent=4, height=3))
+    assert results[1:] == [("user-a", "user-b", "win")]
+
+
+def test_leaving_or_never_coming_back_forfeits_and_rejoining_counts_as_a_quit(make_client):
+    results = []
+    client = make_client(RoomHub(Limits(grace_s=0.2), on_result=lambda *result: results.append(result)))
+    a, b, _, _ = pair(client, "a", "b")
+    start(a, b)
+    b.send_json({"t": "room.leave", "id": "bye"})
+    until(b, "room.left")
+    assert results == [("user-a", "user-b", "win")]
+
+    c, d, _, _ = pair(client, "c", "d")
+    start(c, d)
+    d.close()
+    until(c, "room.state")
+    time.sleep(0.4)
+    quiet(c)
+    assert results[1:] == [("user-c", "user-d", "win")]
+
+    a, b, created, _ = pair(client, "a", "b")
+    match = start(a, b)
+    b.close()
+    until(a, "room.state")
+    reopened = connect(client, "b2")
+    reopened.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    until(reopened, "room.joined")
+    reopened.send_json({"t": "room.ready"})
+    say(a, 1, end(match, "won"))
+    assert results[2:] == [("user-a", "user-b", "win")]
+
+
+def test_guest_matches_are_judged_but_never_recorded(make_client):
+    results = []
+    client = make_client(RoomHub(on_result=lambda *result: results.append(result)))
+    a, g, _, _ = pair(client, "a", "g")
+    match = start(a, g)
+    say(a, 1, end(match, "topout", t=10))
+    say(g, 1, end(match, "won", t=10))
+    a.send_json({"t": "room.leave"})
+    until(a, "room.left")
+    assert results == []
+
+
+@pytest.mark.parametrize("mine, theirs, outcome", [
+    ({"reason": "topout", "t": 10}, {"reason": "won"}, "lose"),
+    ({"reason": "won"}, {"reason": "ko", "t": 9}, "win"),
+    ({"reason": "quit"}, {"reason": "won"}, "lose"),
+    ({"reason": "topout", "t": 10}, {"reason": "topout", "t": 20}, "lose"),
+    ({"reason": "ko", "t": 20}, {"reason": "topout", "t": 20}, "draw"),
+    ({"reason": "time", "kod": 1}, {"reason": "time", "kod": 0}, "lose"),
+    ({"reason": "time", "kod": 2, "sent": 5}, {"reason": "time", "kod": 2, "sent": 3}, "win"),
+    ({"reason": "time", "sent": 5, "height": 4}, {"reason": "time", "sent": 5, "height": 6}, "win"),
+    ({"reason": "time", "sent": "5", "height": None}, {"reason": "time"}, "draw"),
+])
+def test_judge_matches_the_movie_and_agrees_from_both_sides(mine, theirs, outcome):
+    assert judge(mine, theirs) == outcome
+    assert judge(theirs, mine) == {"win": "lose", "lose": "win", "draw": "draw"}[outcome]
 
 
 # The framed byte stream, as a Flash Socket sees it through Ruffle's socketProxy.

@@ -1,8 +1,9 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import CoachApp from './CoachApp.jsx';
+import { getPageAgent } from '@/components/ui/agent';
 
 const mockRunViewer = vi.fn(() => vi.fn());
 vi.mock('./engine/replay-core.js', () => ({
@@ -35,7 +36,44 @@ describe('CoachApp', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
+    localStorage.removeItem('tape-review:player');
     mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+  });
+
+  it.each(['Approve', 'Deny'])('lets the owner choose %s for the PC shown in Tape Client', async action => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'session', user: { id: 'owner' } } } });
+    const requests = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true, json: async () => ({ name: 'Desk', platform: 'windows', user_code: 'ABCD-1234', state: 'pending' }),
+    }).mockResolvedValueOnce({ ok: true, json: async () => ({ state: action === 'Approve' ? 'approved' : 'denied' }) });
+    render(
+      <MemoryRouter initialEntries={['/tape/connect?enrollment=test-id']}>
+        <Routes><Route path="/tape/*" element={<CoachApp />} /></Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Desk')).toBeVisible();
+    expect(screen.getByText(/Windows/)).toBeVisible();
+    expect(screen.getByText('ABCD-1234')).toBeVisible();
+    const controls = JSON.stringify(await getPageAgent().snapshot());
+    expect(controls).toContain('Approve');
+    expect(controls).not.toContain('ABCD-1234');
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    expect(await screen.findByText(action === 'Approve' ? /Approved\./ : /Connection denied/)).toBeVisible();
+    expect(requests).toHaveBeenLastCalledWith(expect.stringContaining('/coach/devices/enrollments/test-id/' + action.toLowerCase()),
+      expect.objectContaining({ method: 'POST', headers: { Authorization: 'Bearer session' } }));
+  });
+
+  it('confirms revocation from Lab and removes the PC', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'session', user: { id: 'owner' } } } });
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => ({
+      ok: true, json: async () => String(url).endsWith('/devices')
+        ? { devices: [{ id: 'pc', name: 'Desk', platform: 'windows' }] }
+        : { maps: [], matches: [], profile: {} },
+    }));
+    render(<MemoryRouter initialEntries={['/tape?tab=lab']}><CoachApp /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke Desk' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }));
+    expect(await screen.findByText(/No connected PCs/)).toBeVisible();
+    expect(requests).toHaveBeenCalledWith(expect.stringContaining('/coach/devices/pc/revoke'), expect.objectContaining({ method: 'POST' }));
   });
 
   it('shows public recordings to Commons guests without sending their anonymous token to owner routes', async () => {
@@ -307,6 +345,24 @@ describe('CoachApp', () => {
             ],
             reels: [
               {
+                tag: 'off_head_height',
+                title: 'Crosshair Off Head Height',
+                description: 'Fights where your crosshair was above or below their head when they appeared.',
+                count: 1,
+                clips: [
+                  {
+                    match_id: 'm-1',
+                    map_id: 'bind',
+                    fight_id: 'f-2',
+                    round_num: 5,
+                    t_ms: 52000,
+                    category: 'death',
+                    metrics_json: { weapon: 'Vandal', opponent_agent: 'Sova', sight_v_deg: -2.46 },
+                    reel_tags: ['off_head_height'],
+                  },
+                ],
+              },
+              {
                 tag: 'moving_shot',
                 title: 'Moving Shots',
                 description: 'Fights where you fired above accurate stop-to-shoot speed.',
@@ -357,7 +413,7 @@ describe('CoachApp', () => {
     expect(await screen.findByText('Stop before firing')).toBeInTheDocument();
     expect(screen.getByText('bubbal#ooloo')).toBeInTheDocument();
     expect(screen.getAllByText(/KAY\/O/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByLabelText(/Drop or pick/)).toHaveAccessibleDescription(/^Uploads are public\./);
+    expect(screen.getByLabelText(/Drop or pick/)).toHaveAccessibleDescription(/^New uploads start private/);
     expect(screen.getByText('18 / 12 K/D')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Fight Study/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Full Replay/i })).toBeInTheDocument();
@@ -373,15 +429,95 @@ describe('CoachApp', () => {
     fireEvent.click(screen.getByRole('button', { name: /Before Queue/i }));
     expect(await screen.findByText(/Stop before firing \(24.5% moving shots\)/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Reels/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Watch Learning Reels/i }));
     expect(await screen.findByText(/Moving Shots \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Vandal · crosshair 2.5° low')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
     fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
     expect(await screen.findByText('18 / 12')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /3D Maps/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lab' }));
+    fireEvent.click(screen.getByRole('button', { name: /Map study/i }));
     expect(await screen.findByText('Bind')).toBeInTheDocument();
   });
+
+  it('takes one habit through Review, sends a doubtful clip to Week and opens its aim lens', async () => {
+    mockRunViewer.mockClear();
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'token', user: { id: 'player' } } } });
+    const habit = {
+      id: 'rate-head_height', label: 'Crosshair at head height when they appear', unit: '%', domain: [0, 100],
+      you: 38, lobby: 47, n: 100, p: 0.12, games: 3, reel: 'off_head_height',
+    };
+    const clips = [1, 2].map(i => ({
+      match_id: 'match', map_id: 'bind', fight_id: 'f' + i, round_num: i,
+      metrics_json: { weapon: 'Vandal', opponent_agent: 'Sova', t_in_round_ms: 11000 + i * 100, sight_v_deg: -3.6 },
+    }));
+    const game = {
+      match_id: 'match', map_id: 'bind', agent: 'Jett', has_replay: true, analysis_status: 'ready',
+      played_at: '2026-12-10T11:00:00Z', kills: 2, deaths: 1, headshot_pct: 50,
+      rates: { head_height: { you: [38, 100], lobby: [47, 100], p: 0.12 } },
+      scoreboard: { acs: 239, adr: 148, assists: 2, kast: 100, hs: 50,
+        timeline: [{ won: true, k: 2, d: 1, fk: true, fd: false }] },
+    };
+    const insights = {
+      trends: [{ match_id: 'expired', map_id: 'ascent', has_replay: false }, game],
+      week: { focus: [habit.id], habits: [habit], ids: ['expired', 'match'], ranked: true,
+        takeaways: [{ id: 'Rounds', label: 'Rounds', won: 2, lost: 0, n: 2, p: 0.5 }] },
+      reels: [{ tag: habit.reel, title: 'Crosshair off head height', clips }],
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url => ({
+      ok: true, json: async () => String(url).includes('insights') ? insights : {
+        profile: { handle: 'Player' }, maps: [{ map_id: 'bind', display_name: 'Bind' }], matches: [game],
+      },
+    }));
+    const view = render(<MemoryRouter initialEntries={['/tape']}><CoachApp /></MemoryRouter>);
+    expect(await screen.findByText(habit.label)).toBeVisible();
+    expect(screen.getByText(/lobby 47% · goal 50%/)).toBeVisible();
+    expect(JSON.stringify(await getPageAgent().snapshot())).toContain('Watch your 2 clips');
+    fireEvent.click(screen.getByRole('button', { name: /Watch your 2 clips/ }));
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(1));
+    const { playlist } = mockRunViewer.mock.calls[0][2];
+    act(() => playlist().onSight('3.6° low'));
+    fireEvent.keyDown(document, { key: 'l' });
+    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    const first = playlist();
+    fireEvent.keyDown(screen.getByRole('button', { name: /next/ }), { key: ' ' });
+    fireEvent.keyDown(document, { key: 'ArrowRight', ctrlKey: true });
+    expect(playlist()).toBe(first);
+    fireEvent.keyDown(document, { key: ' ' });
+    expect(playlist()).not.toBe(first);
+    expect(playlist().clip).toEqual(clips[0]);
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(playlist().clip).toEqual(clips[1]);
+    act(() => playlist().onSight('above you'));
+    expect(screen.getByRole('button', { name: /L yep, low/ })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'l' });
+    expect(screen.getByRole('button', { name: /R3 · Vandal vs Sova above you/ })).toBeVisible();
+    fireEvent.keyDown(document, { key: '?' });
+    act(() => playlist().onEnd());
+    expect(screen.getByText('Reel complete')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Watch again' })).toHaveFocus();
+    view.unmount();
+    render(<MemoryRouter initialEntries={['/tape?tab=week']}><CoachApp /></MemoryRouter>);
+    const expired = await screen.findByRole('row', { name: /Ascent.*no replay/ });
+    expect(within(expired).getAllByRole('cell').slice(3, -1).every(cell => cell.textContent === '–')).toBe(true);
+    expect(screen.getByText(/– K.D/)).toBeVisible();
+    expect(screen.getAllByText('p = 0.12 · n = 100 · leaning')).toHaveLength(2);
+    expect(screen.getByText('2 games')).toBeVisible();
+    expect(screen.getByText('leaning')).toBeVisible();
+    expect(screen.getByText('early call')).toBeVisible();
+    expect(screen.getAllByRole('img', { name: /Round 1 · won · 2 kills · you died · first kill/ })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /Bind · R3 · Vandal vs Sova/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(3));
+    const query = new URLSearchParams(mockRunViewer.mock.calls[2][2].query);
+    expect(Object.fromEntries(query)).toMatchObject({ replay: 'match', view: 'study', round: '2', fightAt: '11.2', lens: 'aim' });
+  }, 20000);
 
   it('opens 3D Fight Study on the very first click under BrowserRouter', async () => {
     mockRunViewer.mockClear();
@@ -633,8 +769,8 @@ describe('CoachApp', () => {
           json: async () => ({
             game_id: 'valorant',
             trends: [
-              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', kills: 10, deaths: 10, headshot_pct: 22, moving_shot_pct: 26, flashes_thrown: 5, enemies_blinded: 2 },
-              { match_id: 'm-2', map_id: 'abyss', agent: 'KAY/O', kills: 14, deaths: 9, headshot_pct: 29, moving_shot_pct: 17, flashes_thrown: 8, enemies_blinded: 5 },
+              { match_id: 'm-1', map_id: 'bind', agent: 'KAY/O', kills: 10, deaths: 10, headshot_pct: 22, moving_shot_pct: 26, flashes_thrown: 5, enemies_blinded: 2, duels_you: [8, 20], duels_lobby: [110, 200], duels_p: 0.25 },
+              { match_id: 'm-2', map_id: 'abyss', agent: 'KAY/O', kills: 14, deaths: 9, headshot_pct: 29, moving_shot_pct: 17, flashes_thrown: 8, enemies_blinded: 5, duels_you: [12, 22], duels_lobby: [100, 210] },
             ],
             reels: [],
             before_queue: {},
@@ -661,7 +797,8 @@ describe('CoachApp', () => {
     expect(document.activeElement).toBe(handleInput);
 
     fireEvent.click(screen.getByRole('button', { name: /Trends/i }));
-    expect(await screen.findByLabelText(/Headshot and moving shot trend/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/Duels won per game/i)).toBeInTheDocument();
+    expect(screen.getByText('8/20 (55%) · p = 0.25 · n = 20 · early call')).toBeInTheDocument();
   });
 
   it('opens a shared /coach/share/:token replay without requiring sign-in', async () => {
@@ -1135,5 +1272,77 @@ describe('CoachApp', () => {
     await waitFor(() => {
       expect(fetchSpy.mock.calls.filter(([u]) => String(u).includes('/coach/public/bootstrap')).length).toBe(before + 1);
     });
+  });
+
+  it('toggles match visibility between Private and Public and auto-publishes private matches on Share', async () => {
+    window.history.pushState({}, '', '/tape?tab=matches');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-vis', user: { id: 'u-vis' } } } });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const visCalls = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: 'Matt#NA1', username: 'matt', game_id: 'valorant' },
+            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', asset_root: '/coach/assets/v/a/valorant/bind' }],
+            matches: [
+              {
+                match_id: 'm-priv',
+                public_id: 'm-priv~a1b2',
+                map_id: 'bind',
+                agent: 'KAY/O',
+                has_replay: true,
+                is_public: false,
+                analysis_status: 'ready',
+                study_summary_json: { kills: 12, deaths: 8, headshot_pct: 28, moving_shot_pct: 14 },
+              },
+            ],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      if (target.includes('/coach/matches/m-priv/visibility') && init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        visCalls.push(body);
+        return Promise.resolve({ ok: true, json: async () => ({ match_id: 'm-priv', game_id: 'valorant', is_public: body.public }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    // Private replay renders the Private toggle button
+    const privBtn = await screen.findByRole('button', { name: /Make replay public/i });
+    expect(privBtn).toHaveTextContent('Private');
+
+    // Clicking Share on a private replay automatically publishes it and copies the link
+    fireEvent.click(screen.getByRole('button', { name: /Share replay/i }));
+    await waitFor(() => {
+      expect(visCalls).toEqual([{ game_id: 'valorant', public: true }]);
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const pubBtn = await screen.findByRole('button', { name: /Make replay private/i });
+    expect(pubBtn).toHaveTextContent('Public');
+
+    // Clicking Public switches it back to Private
+    fireEvent.click(pubBtn);
+    await waitFor(() => {
+      expect(visCalls).toEqual([
+        { game_id: 'valorant', public: true },
+        { game_id: 'valorant', public: false },
+      ]);
+    });
+    expect(await screen.findByRole('button', { name: /Make replay public/i })).toHaveTextContent('Private');
   });
 });

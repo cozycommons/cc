@@ -229,6 +229,38 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     const brief = (await briefRes.json()) as { markdown: string };
     expect(brief.markdown).toContain("Ear L2");
     expect(brief.markdown).toContain("Coffee chat");
+
+    const progAdd = await req("/api/sprout/course-progress", {
+      method: "POST",
+      user: USER_A,
+      body: { lesson_id: "lesson-1", course_id: "course-foundations", completed: true },
+    });
+    expect(progAdd.status).toBe(200);
+    expect(await progAdd.json()).toMatchObject({
+      lesson_id: "lesson-1",
+      completed: true,
+      completed_lessons: ["lesson-1"],
+    });
+
+    const stateAfterProg = (await (await req("/api/sprout/state", { user: USER_A })).json()) as {
+      completed_lessons: string[];
+      stats: { completed_lessons: number };
+    };
+    expect(stateAfterProg.completed_lessons).toEqual(["lesson-1"]);
+    expect(stateAfterProg.stats.completed_lessons).toBe(1);
+
+    const stateBAfterProg = (await (await req("/api/sprout/state", { user: USER_B })).json()) as {
+      completed_lessons: string[];
+    };
+    expect(stateBAfterProg.completed_lessons).toEqual([]);
+
+    const progDel = await req("/api/sprout/course-progress", {
+      method: "POST",
+      user: USER_A,
+      body: { lesson_id: "lesson-1", course_id: "course-foundations", completed: false },
+    });
+    expect(progDel.status).toBe(200);
+    expect(await progDel.json()).toMatchObject({ completed: false, completed_lessons: [] });
   });
 
   test("validates local_plugin_url protocol safely and handles malformed path encoding", async () => {
@@ -344,6 +376,197 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
       stats: { total_cards: number };
     };
     expect(stateB.stats.total_cards).toBe(dump.tables.ear_cards.length);
+  });
+
+  test("validates course_progress strictly, preserves idempotency, and round-trips bulk progress through export/import", async () => {
+    const USER_C = "10000000-0000-4000-8000-00000000000c";
+    const USER_D = "10000000-0000-4000-8000-00000000000d";
+
+    // Reject empty/whitespace, control characters, overlong IDs, extra fields, and bad types.
+    expect(
+      (
+        await req("/api/sprout/course-progress", {
+          method: "POST",
+          user: USER_C,
+          body: { lesson_id: "   ", course_id: "course-1", completed: true },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await req("/api/sprout/course-progress", {
+          method: "POST",
+          user: USER_C,
+          body: { lesson_id: "l-1\u0000evil", course_id: "course-1", completed: true },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await req("/api/sprout/course-progress", {
+          method: "POST",
+          user: USER_C,
+          body: { lesson_id: "l-1", course_id: "c\n1", completed: true },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await req("/api/sprout/course-progress", {
+          method: "POST",
+          user: USER_C,
+          body: { lesson_id: "x".repeat(129), course_id: "course-1", completed: true },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await req("/api/sprout/course-progress", {
+          method: "POST",
+          user: USER_C,
+          body: { lesson_id: "l-1", course_id: "course-1", completed: "yes" },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await req("/api/sprout/course-progress", {
+          method: "POST",
+          user: USER_C,
+          body: { lesson_id: "l-1", course_id: "course-1", completed: true, extra: 1 },
+        })
+      ).status,
+    ).toBe(422);
+
+    // Idempotent delete on nonexistent lesson succeeds cleanly.
+    const delMissing = await req("/api/sprout/course-progress", {
+      method: "POST",
+      user: USER_C,
+      body: { lesson_id: "never-completed", course_id: "course-1", completed: false },
+    });
+    expect(delMissing.status).toBe(200);
+    expect(await delMissing.json()).toMatchObject({ completed: false, completed_lessons: [] });
+
+    // Trims whitespace and keeps original completed_at + order on repeated completed: true.
+    const firstAdd = await req("/api/sprout/course-progress", {
+      method: "POST",
+      user: USER_C,
+      body: { lesson_id: "  l-01  ", course_id: "  course-alpha  ", completed: true },
+    });
+    expect(firstAdd.status).toBe(200);
+    expect(await firstAdd.json()).toMatchObject({
+      lesson_id: "l-01",
+      course_id: "course-alpha",
+      completed: true,
+      completed_lessons: ["l-01"],
+    });
+
+    const expBefore = (await (
+      await req("/_admin/export", {
+        headers: { Authorization: `Bearer ${MIGRATION_TOKEN}`, "X-Migration-User": USER_C },
+      })
+    ).json()) as { tables: { course_progress: Array<{ lesson_id: string; course_id: string; completed_at: string }> } };
+    const originalTimestamp = expBefore.tables.course_progress[0]?.completed_at;
+    expect(originalTimestamp).toBeTruthy();
+
+    // Add 24 more lessons across two courses to exercise bulk round-trip.
+    for (let i = 2; i <= 25; i++) {
+      const lessonId = `l-${String(i).padStart(2, "0")}`;
+      const courseId = i <= 12 ? "course-alpha" : "course-beta";
+      const res = await req("/api/sprout/course-progress", {
+        method: "POST",
+        user: USER_C,
+        body: { lesson_id: lessonId, course_id: courseId, completed: true },
+      });
+      expect(res.status).toBe(200);
+    }
+
+    // Re-marking l-01 complete is idempotent and keeps its original completed_at and first position.
+    const repeatFirst = await req("/api/sprout/course-progress", {
+      method: "POST",
+      user: USER_C,
+      body: { lesson_id: "l-01", course_id: "course-alpha-renamed", completed: true },
+    });
+    expect(repeatFirst.status).toBe(200);
+    const repeatBody = (await repeatFirst.json()) as { completed_lessons: string[] };
+    expect(repeatBody.completed_lessons).toHaveLength(25);
+    expect(repeatBody.completed_lessons[0]).toBe("l-01");
+
+    // Export User C and verify course_progress rows are intact.
+    const exportRes = await req("/_admin/export", {
+      headers: { Authorization: `Bearer ${MIGRATION_TOKEN}`, "X-Migration-User": USER_C },
+    });
+    expect(exportRes.status).toBe(200);
+    const dump = (await exportRes.json()) as {
+      version: number;
+      tables: {
+        course_progress: Array<{ lesson_id: string; course_id: string; completed_at: string }>;
+        [key: string]: unknown[];
+      };
+    };
+    expect(dump.tables.course_progress).toHaveLength(25);
+    expect(dump.tables.course_progress[0]).toEqual({
+      lesson_id: "l-01",
+      course_id: "course-alpha-renamed",
+      completed_at: originalTimestamp,
+    });
+
+    // Import into User D and verify exact round-trip preservation.
+    const importRes = await req("/_admin/import", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MIGRATION_TOKEN}`, "X-Migration-User": USER_D },
+      body: dump,
+    });
+    expect(importRes.status).toBe(200);
+    expect(await importRes.json()).toMatchObject({ imported: { course_progress: 25 } });
+
+    const stateD = (await (await req("/api/sprout/state", { user: USER_D })).json()) as {
+      completed_lessons: string[];
+      stats: { completed_lessons: number };
+    };
+    expect(stateD.stats.completed_lessons).toBe(25);
+    expect(stateD.completed_lessons).toEqual(repeatBody.completed_lessons);
+
+    // Re-importing the same dump into User D is idempotent.
+    const reimportRes = await req("/_admin/import", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MIGRATION_TOKEN}`, "X-Migration-User": USER_D },
+      body: dump,
+    });
+    expect(reimportRes.status).toBe(200);
+    const stateDAfter = (await (await req("/api/sprout/state", { user: USER_D })).json()) as {
+      completed_lessons: string[];
+    };
+    expect(stateDAfter.completed_lessons).toEqual(repeatBody.completed_lessons);
+
+    // Reject malformed course_progress imports atomically without altering existing rows.
+    const badTableType = await req("/_admin/import", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MIGRATION_TOKEN}`, "X-Migration-User": USER_D },
+      body: { version: 1, tables: { course_progress: "not-an-array" } },
+    });
+    expect(badTableType.status).toBe(422);
+
+    const badRowPayload = await req("/_admin/import", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MIGRATION_TOKEN}`, "X-Migration-User": USER_D },
+      body: {
+        version: 1,
+        tables: {
+          course_progress: [
+            { lesson_id: "l-99", course_id: "course-ok", completed_at: "2026-12-18T00:00:00.000Z" },
+            { lesson_id: "   ", course_id: "course-bad", completed_at: "2026-12-18T00:00:00.000Z" },
+          ],
+        },
+      },
+    });
+    expect(badRowPayload.status).toBe(422);
+
+    const stateDUnchanged = (await (await req("/api/sprout/state", { user: USER_D })).json()) as {
+      completed_lessons: string[];
+    };
+    expect(stateDUnchanged.completed_lessons).toEqual(repeatBody.completed_lessons);
+    expect(stateDUnchanged.completed_lessons).not.toContain("l-99");
   });
 
   test("serves published R2 release manifests and immutable Range-capable audio clips behind auth", async () => {

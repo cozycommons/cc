@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { getUrl } from '../api';
+import { playerBase } from './playerOrigin';
 
 const SHARE_CODE_RE = /^[A-Za-z0-9_-]{8,32}$/;
 const GAME_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -33,7 +34,7 @@ export default function ArcadeShareBridge({ navigateTo = (url) => window.locatio
     }
     let cancelled = false;
     const api = getUrl().replace(/\/+$/, '');
-    const playerOrigin = (import.meta.env.VITE_ARCADE_PLAYER_ORIGIN || '').replace(/\/+$/, '');
+    const playerOrigin = playerBase();
     const guestUrl = buildPlayerShareUrl(code, { playerOrigin, apiUrl: api, room });
     setFallbackUrl(guestUrl);
 

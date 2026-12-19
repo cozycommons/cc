@@ -357,3 +357,78 @@ def test_shell_results_follow_the_run_across_retries_and_modes(players):
     for fn in ("arcade_start_shell_run(uuid,uuid,text)", "arcade_save_shell_record(uuid,uuid,uuid,text,jsonb,text)"):
         for role in ("anon", "authenticated"):
             assert sql(f"SELECT has_function_privilege('{role}','public.{fn}','EXECUTE');") == "f"
+
+
+@pytest.fixture
+def ladder(players):
+    client, pair, execute = players
+    extra = [str(uuid4()) for _ in range(3)]
+    execute("INSERT INTO auth.users(id) VALUES " + ",".join(f"('{user}')" for user in extra) + ";")
+    try:
+        yield client, [*pair, *extra], execute
+    finally:
+        execute("DELETE FROM auth.users WHERE id IN (" + ",".join(f"'{user}'" for user in extra) + ");")
+
+
+def test_head_to_head_keeps_both_sides_of_every_match_and_refuses_a_self_match(ladder):
+    client, (ada, grace, linus, *_), sql = ladder
+    state = Store(client)
+    sql(f"INSERT INTO public.commons_profiles(user_id, display_name) VALUES ('{ada}', 'Ada'), ('{grace}', 'Grace'), ('{linus}', 'Linus');")
+    state.profile(grace)
+    client.table("arcade_profiles").update({"avatar": "12.gif"}).eq("user_id", grace).execute()
+    for outcome in ("win", "win", "lose", "draw"):
+        state.record_match(ada, grace, outcome)
+    state.record_match(linus, ada, "win")
+    rivals = state.rivals(ada, 20)
+    assert [(row["name"], row["wins"], row["losses"], row["draws"]) for row in rivals] == [
+        ("Linus", 0, 1, 0), ("Grace", 2, 1, 1)]
+    assert rivals[1]["avatar"] == "12.gif" and rivals[0]["avatar"] is None
+    assert [(row["name"], row["wins"], row["losses"]) for row in state.rivals(grace, 20)] == [("Ada", 1, 2)]
+    assert len(state.rivals(ada, 1)) == 1
+    for bad in ((ada, ada, "win"), (ada, grace, "forfeit")):
+        with pytest.raises(Exception, match="Arcade match unavailable"):
+            state.record_match(*bad)
+    assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+    for role in ("anon", "authenticated"):
+        assert sql(f"SELECT has_table_privilege('{role}','public.arcade_head_to_head','SELECT');") == "f"
+        for function in ("arcade_record_match(uuid,uuid,text)", "arcade_leaderboard(text,uuid,boolean,integer)",
+                         "arcade_rivals(uuid,integer)"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{function}','EXECUTE');") == "f"
+
+
+def test_leaderboards_rank_each_players_best_and_always_include_the_viewer(ladder):
+    client, users, sql = ladder
+    ada, grace, linus, kat, alan = sorted(users)
+    state = Store(client)
+    names = {ada: "Ada", grace: "Grace", linus: "Linus", kat: "Katherine", alan: "Alan"}
+    sql("INSERT INTO public.commons_profiles(user_id, display_name) VALUES "
+        + ",".join(f"('{user}', '{name}')" for user, name in names.items()) + ";")
+    state.profile(kat)
+    state.save_profile(kat, {**state.profile(kat)["settings"], "nickname": "  kat the great and powerful "})
+    sprint = {ada: 61230, grace: 49870, linus: 114010, kat: 49870}
+    marathon = {grace: 15366, linus: 14140, alan: 900}
+    battle = {ada: (3, 4), grace: (2, 9), linus: (3, 6)}
+    rows = ([f"('{u}','sprint',1,{t},NULL,NULL,NULL,NULL)" for u, t in sprint.items()]
+            + [f"('{u}','marathon',1,NULL,{s},4,NULL,NULL)" for u, s in marathon.items()]
+            + [f"('{u}','battle',1,NULL,NULL,NULL,{r},{h})" for u, (r, h) in battle.items()]
+            + [f"('{alan}','sprint',1,NULL,NULL,NULL,NULL,NULL)"])
+    sql("INSERT INTO public.arcade_standings(user_id,game,runs_recorded,best_time_ms,best_score,best_level,rank,half_stars) VALUES "
+        + ",".join(rows) + ";")
+
+    def board(game, viewer, friends=False, limit=10):
+        return [(row["place"], row["name"], row["me"]) for row in state.leaderboard(game, viewer, friends, limit)]
+
+    assert board("sprint", ada) == [(1, "Grace", False), (1, "kat the great an", False), (3, "Ada", True), (4, "Linus", False)]
+    assert board("sprint", linus, limit=2) == [(1, "Grace", False), (1, "kat the great an", False), (4, "Linus", True)]
+    assert board("sprint", alan, limit=1) == [(1, "Grace", False)]
+    assert [row["best_time_ms"] for row in state.leaderboard("sprint", linus, False, 1)] == [49870, 114010]
+    assert board("marathon", ada) == [(1, "Grace", False), (2, "Linus", False), (3, "Alan", False)]
+    top = state.leaderboard("marathon", ada, False, 1)[0]
+    assert (top["best_score"], top["best_level"]) == (15366, 4)
+    assert board("battle", grace) == [(1, "Linus", False), (2, "Ada", False), (3, "Grace", True)]
+
+    state.record_match(ada, grace, "win")
+    state.record_match(linus, alan, "lose")
+    assert board("sprint", ada, friends=True) == [(1, "Grace", False), (2, "Ada", True)]
+    assert board("battle", alan, friends=True) == [(1, "Linus", False)]
+    assert board("marathon", kat, friends=True) == []

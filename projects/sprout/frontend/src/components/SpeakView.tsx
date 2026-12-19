@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Check, ChevronDown, Plus, Square, Volume2 } from "lucide-react";
@@ -9,9 +9,11 @@ interface SpeakViewProps {
   lane: Lane;
   bridgeVisible: boolean;
   packs: PhrasePack[];
+  packSourceLabel?: string;
   minimalPairs: MinimalPair[];
   onImportPack: (packId: string, itemId?: string) => Promise<void>;
   onSelectTonePhrase: (hanzi: string, reading: string, units: [string, string][]) => void;
+  onWarmPack?: (pack: PhrasePack) => void;
 }
 
 const LEVELS = ["ALL", "L1", "L2", "L3", "L4"] as const;
@@ -20,9 +22,11 @@ export function SpeakView({
   lane,
   bridgeVisible,
   packs,
+  packSourceLabel = "OPEN CC-BY PHRASE PACKS",
   minimalPairs,
   onImportPack,
   onSelectTonePhrase,
+  onWarmPack,
 }: SpeakViewProps) {
   const [levelFilter, setLevelFilter] = useState<(typeof LEVELS)[number]>("ALL");
   const [selectedPackId, setSelectedPackId] = useState<string>(packs[0]?.id ?? "");
@@ -38,6 +42,12 @@ export function SpeakView({
   const activePack = useMemo(() => {
     return visiblePacks.find((p) => p.id === selectedPackId) ?? visiblePacks[0] ?? null;
   }, [visiblePacks, selectedPackId]);
+
+  useEffect(() => {
+    if (activePack && onWarmPack) {
+      onWarmPack(activePack);
+    }
+  }, [activePack, onWarmPack]);
 
   async function handlePlaySingle(id: string, text: string, targetLane: Lane, audioUrl?: string) {
     abortPlayRef.current = true;
@@ -85,7 +95,7 @@ export function SpeakView({
       <section className="sp-card sp-stack" aria-labelledby="speak-packs-heading">
         <div className="sp-row sp-row--between">
           <div>
-            <p className="sp-eyebrow">OPEN CC-BY PHRASE PACKS</p>
+            <p className="sp-eyebrow">{packSourceLabel}</p>
             <h2 id="speak-packs-heading">Speak by phrase and cadence</h2>
           </div>
           <div className="sp-seg" role="group" aria-label="Filter packs by level">

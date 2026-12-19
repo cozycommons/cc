@@ -1,0 +1,363 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { Check, Copy, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { useSupabase } from '../contexts/SupabaseContext';
+import { getUrl } from '../api';
+import './minecraft-lobby.css';
+
+const DEFAULT_ADDRESS = 'cozycommons.dev:25565';
+
+function statusCopy(server) {
+  if (!server || server.state === 'unconfigured') {
+    return { label: 'Not configured', tone: 'muted', detail: 'Wake hook is not configured yet.' };
+  }
+  if (server.state === 'unreachable') {
+    return { label: 'Unreachable', tone: 'warn', detail: 'Could not reach the VPS wake helper.' };
+  }
+  if (server.state === 'online' || server.ready) {
+    const count = Number(server.players_online || 0);
+    return {
+      label: count > 0 ? `Online · ${count} ${count === 1 ? 'player' : 'players'}` : 'Online · Ready',
+      tone: 'online',
+      detail: count > 0
+        ? 'World is live. Auto-hibernates 10 minutes after everyone leaves.'
+        : 'Server is awake and ready to join. Sleeps after 10 minutes idle.',
+    };
+  }
+  if (server.state === 'starting' || server.running) {
+    return { label: 'Waking up…', tone: 'starting', detail: 'Booting Beta 1.7.3 world (~3.5 seconds)…' };
+  }
+  return {
+    label: 'Asleep · 0 MB RAM',
+    tone: 'asleep',
+    detail: 'Hibernating to save VPS resources. Click Wake Server to boot in ~3.5 seconds.',
+  };
+}
+
+export default function MinecraftLobby() {
+  const { supabase } = useSupabase();
+  const route = useLocation();
+  const signInHref = '/account?next=' + encodeURIComponent(route.pathname + route.search);
+  const api = getUrl().replace(/\/$/, '');
+
+  const [session, setSession] = useState(undefined);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [username, setUsername] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [waking, setWaking] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getSession().then(({ data: res }) => {
+      if (active) setSession(res?.session ?? null);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_evt, next) => {
+      if (active) setSession(next ?? null);
+    });
+    return () => {
+      active = false;
+      sub?.subscription?.unsubscribe();
+    };
+  }, [supabase]);
+
+  const request = useCallback(async (path, method = 'GET', body) => {
+    const { data: res } = await supabase.auth.getSession();
+    const token = res?.session?.access_token;
+    if (!token) throw new Error('Sign in with Cozy Commons to manage your Minecraft access.');
+    const headers = { Authorization: `Bearer ${token}` };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const resp = await fetch(`${api}/arcade/minecraft/${path}`, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const payload = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(payload.detail || payload.error || `Request failed (${resp.status})`);
+    }
+    return payload;
+  }, [api, supabase]);
+
+  const loadStatus = useCallback(async ({ silent = false } = {}) => {
+    if (!session) {
+      setLoading(false);
+      return;
+    }
+    if (!silent) setError('');
+    try {
+      const payload = await request('status');
+      setData(payload);
+      if (payload?.me?.username) {
+        setUsername((prev) => prev || payload.me.username);
+      }
+    } catch (err) {
+      if (!silent) setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [request, session]);
+
+  useEffect(() => {
+    if (session === undefined) return;
+    loadStatus();
+  }, [session, loadStatus]);
+
+  useEffect(() => {
+    if (!session || !data?.server) return undefined;
+    const state = data.server.state;
+    const ms = state === 'starting' ? 2000 : state === 'online' ? 15000 : 0;
+    if (!ms) return undefined;
+    const id = setInterval(() => {
+      loadStatus({ silent: true });
+    }, ms);
+    return () => clearInterval(id);
+  }, [session, data?.server?.state, loadStatus]);
+
+  async function handleLink(event) {
+    event.preventDefault();
+    const trimmed = username.trim();
+    if (!trimmed) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await request('link', 'POST', { username: trimmed });
+      setUsername(res.me?.username || trimmed);
+      setData((prev) => ({
+        server: prev?.server || null,
+        me: res.me,
+        allowlist: res.allowlist,
+      }));
+      setNotice(
+        res.sync?.reloaded
+          ? `Linked ${res.me.username} and reloaded the live allowlist.`
+          : `Linked ${res.me.username} to the Cozy allowlist.`
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleUnlink() {
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await request('link', 'DELETE');
+      setUsername('');
+      setData((prev) => ({
+        server: prev?.server || null,
+        me: res.me,
+        allowlist: res.allowlist,
+      }));
+      setNotice('Removed your Minecraft account from the Cozy allowlist.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleWake() {
+    setWaking(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await request('wake', 'POST');
+      setData((prev) => ({
+        ...(prev || { me: { linked: false }, allowlist: [] }),
+        server: res.server,
+      }));
+      setNotice(res.server?.ready ? 'Server is online and ready to join!' : 'Waking server (~3.5s)…');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setWaking(false);
+    }
+  }
+
+  async function handleCopyAddress() {
+    const addr = data?.server?.address || DEFAULT_ADDRESS;
+    try {
+      await navigator.clipboard.writeText(addr);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setNotice(`Server address: ${addr}`);
+    }
+  }
+
+  const server = data?.server;
+  const status = statusCopy(server);
+  const address = server?.address || DEFAULT_ADDRESS;
+  const allowlist = data?.allowlist || [];
+  const me = data?.me;
+
+  return (
+    <main className="mc-lobby">
+      <div className="mc-shell">
+        <nav className="mc-nav" aria-label="Breadcrumb">
+          <Link to="/arcade">← Back to Cozy Arcade</Link>
+          <span className="mc-version-pill">Minecraft {server?.version || 'Beta 1.7.3'}</span>
+        </nav>
+
+        <header className="mc-hero">
+          <div className="mc-hero-copy">
+            <p className="mc-eyebrow">Cozy Survival · Scale-to-Zero</p>
+            <h1>Beta Minecraft Server</h1>
+            <p className="mc-lead">
+              Classic Beta 1.7.3 survival with real Mojang sign-in and a Cozy Commons allowlist.
+              Sleeps at 0 MB RAM when nobody is online and wakes in ~3.5 seconds.
+            </p>
+          </div>
+          <div className="mc-status-card" data-tone={status.tone}>
+            <div className="mc-status-top">
+              <span className="mc-dot" aria-hidden="true" />
+              <strong>{status.label}</strong>
+              {session && (
+                <button
+                  type="button"
+                  className="mc-icon-btn"
+                  onClick={() => loadStatus()}
+                  aria-label="Refresh server status"
+                  title="Refresh status"
+                >
+                  <RefreshCw size={14} />
+                </button>
+              )}
+            </div>
+            <p className="mc-status-detail">{status.detail}</p>
+            <div className="mc-address-row">
+              <code>{address}</code>
+              <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyAddress}>
+                {copied ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}
+              </button>
+            </div>
+            {session && (
+              <div className="mc-status-actions">
+                <button
+                  type="button"
+                  className="mc-btn mc-btn-primary"
+                  disabled={waking || server?.state === 'online' || server?.state === 'starting' || server?.state === 'unconfigured'}
+                  onClick={handleWake}
+                >
+                  <Power size={15} />
+                  {waking ? 'Waking…' : server?.state === 'online' ? 'Server Online' : server?.state === 'starting' ? 'Waking up…' : 'Wake Server'}
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
+
+        {error && <p className="mc-banner mc-banner-error" role="alert">{error}</p>}
+        {notice && <p className="mc-banner mc-banner-ok" role="status">{notice}</p>}
+
+        {session === null ? (
+          <section className="mc-card mc-signin">
+            <h2>Sign in to join the Cozy allowlist</h2>
+            <p>
+              This server is private to Cozy Commons members. Sign in to link your Minecraft Java
+              username and wake the server.
+            </p>
+            <a className="mc-btn mc-btn-primary" href={signInHref}>Sign in with Cozy Commons</a>
+          </section>
+        ) : (
+          <div className="mc-grid">
+            <section className="mc-card" aria-labelledby="mc-link-heading">
+              <h2 id="mc-link-heading"><ShieldCheck size={18} /> Your Minecraft Account</h2>
+              <p className="mc-muted">
+                Enter your Minecraft Java username. Cozy checks it with Mojang so typos are caught
+                right away and keeps the server allowlist synced automatically.
+              </p>
+              <form className="mc-link-form" onSubmit={handleLink}>
+                <label className="mc-sr-only" htmlFor="mc-username-input">Minecraft Java username</label>
+                <input
+                  id="mc-username-input"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="Minecraft Java username"
+                  minLength={3}
+                  maxLength={16}
+                  pattern="[A-Za-z0-9_]{3,16}"
+                  disabled={saving || loading}
+                  required
+                />
+                <button type="submit" className="mc-btn mc-btn-primary" disabled={saving || loading}>
+                  {saving ? 'Verifying…' : me?.linked ? 'Update name' : 'Verify & Allowlist'}
+                </button>
+              </form>
+              {me?.linked && (
+                <div className="mc-linked-pill">
+                  <span>
+                    Allowlisted as <strong>{me.username}</strong>
+                    {me.verified ? ' · Mojang verified' : ''}
+                  </span>
+                  <button
+                    type="button"
+                    className="mc-link-remove"
+                    onClick={handleUnlink}
+                    disabled={saving}
+                  >
+                    <Trash2 size={14} /> Unlink
+                  </button>
+                </div>
+              )}
+            </section>
+
+            <section className="mc-card" aria-labelledby="mc-allowlist-heading">
+              <h2 id="mc-allowlist-heading">
+                <Users size={18} /> Cozy Allowlist
+                <span className="mc-count">{allowlist.length}</span>
+              </h2>
+              {loading ? (
+                <p className="mc-muted">Loading allowlist…</p>
+              ) : allowlist.length === 0 ? (
+                <p className="mc-muted">No Cozy members have linked a Minecraft username yet.</p>
+              ) : (
+                <ul className="mc-roster">
+                  {allowlist.map((entry) => (
+                    <li key={entry.username} className={entry.is_me ? 'is-me' : ''}>
+                      <div>
+                        <strong>{entry.username}</strong>
+                        <span>{entry.display_name}{entry.is_me ? ' (you)' : ''}</span>
+                      </div>
+                      {entry.verified && <span className="mc-verified-tag">Mojang</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        )}
+
+        <section className="mc-card mc-guide" aria-labelledby="mc-guide-heading">
+          <h2 id="mc-guide-heading">How to join (Windows &amp; Apple Silicon Mac)</h2>
+          <ol className="mc-steps">
+            <li>
+              <strong>Install Prism Launcher</strong> and sign in with your own Microsoft / Minecraft account.
+            </li>
+            <li>
+              <strong>Create a Beta 1.7.3 instance</strong> using <strong>Ornithe</strong> or <strong>Babric</strong>,
+              then add <strong>RetroAuth</strong> from Modrinth so Beta 1.7.3 authenticates directly with Mojang
+              (restores real skins and online-mode login without any third-party proxy).
+            </li>
+            <li>
+              <strong>Wake &amp; Connect:</strong> Make sure your username is allowlisted above, click{' '}
+              <strong>Wake Server</strong>, and connect in Multiplayer to <code>{address}</code>.
+              <span className="mc-mac-note">
+                Apple Silicon Macs: use an ARM64 Java 8 runtime (e.g. Azul Zulu 8) in Prism instance settings.
+              </span>
+            </li>
+          </ol>
+        </section>
+      </div>
+    </main>
+  );
+}
