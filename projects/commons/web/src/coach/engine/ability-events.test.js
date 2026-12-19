@@ -9,6 +9,8 @@ import {
   classifyFlashAnim,
   classifyEventAbilityAnim,
   indexMovementBursts,
+  inferReviveTime,
+  isKnifeRunSpeed,
 } from "./ability-events.js";
 
 test("flash labels preserve direction and throw type without guessing", () => {
@@ -151,4 +153,37 @@ test("indexMovementBursts detects teleports and updrafts while ignoring spawns a
   assert.equal(updrafts.length, 1);
   assert.equal(updrafts[0].pid, "jett");
   assert.equal(updrafts[0].t, 3.2);
+});
+
+test("inferReviveTime ignores post-death corpse drift and detects real Clove/Sage revives", () => {
+  // Dead ragdoll drifts 190 cm with pitch locked to 0.0 -> must stay dead (null)
+  const corpseRows = [
+    [10.0, 1000, 1000, 100, 45, -2.5, 0, 400],
+    [10.5, 1060, 1040, 100, 45, 0.0, 0, 120],
+    [11.2, 1180, 1110, 100, 45, 0.0, 0, 0],
+    [12.5, 1190, 1115, 100, 45, 0.0, 0, 0],
+  ];
+  assert.equal(inferReviveTime(corpseRows, 10.0), null);
+
+  // Genuine Clove Not Dead Yet / Sage Res: active pitch resumes at t = 13.0
+  const revivedRows = [
+    ...corpseRows,
+    [13.0, 1190, 1115, 100, 52, -1.8, 0, 320],
+    [13.1, 1220, 1130, 100, 55, -2.1, 0, 540],
+  ];
+  assert.equal(inferReviveTime(revivedRows, 10.0), 13.0);
+});
+
+test("isKnifeRunSpeed switches to knife on sustained 6.75 m/s runs without firing", () => {
+  const rows = [
+    [1.0, 0, 0, 100, 0, 0, 0, 675],
+    [1.1, 67.5, 0, 100, 0, 0, 0, 675],
+    [1.2, 135, 0, 100, 0, 0, 0, 675],
+    [1.3, 202.5, 0, 100, 0, 0, 0, 675],
+    [2.0, 580, 0, 100, 0, 0, 0, 540], // Vandal run speed (5.4 m/s)
+    [2.2, 688, 0, 100, 0, 0, 0, 540],
+  ];
+  assert.equal(isKnifeRunSpeed(rows, 1.3, "Sage", 2.0, 100), true);
+  assert.equal(isKnifeRunSpeed(rows, 1.3, "Sage", 0.2, 100), false); // fired recently
+  assert.equal(isKnifeRunSpeed(rows, 2.2, "Sage", 2.0, 100), false); // rifle run speed
 });

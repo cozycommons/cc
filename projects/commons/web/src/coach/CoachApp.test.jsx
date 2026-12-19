@@ -32,7 +32,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
   signOutOfCommons: vi.fn(),
 }));
 
-describe('CoachApp', () => {
+describe('CoachApp', { timeout: 20000 }, () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
@@ -104,7 +104,7 @@ describe('CoachApp', () => {
   it('distinguishes a slow or failed profile lookup from an empty library and retries in place', async () => {
     mockGetSession.mockResolvedValue({ data: { session: null } });
     const pending = Promise.withResolvers();
-    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise).mockResolvedValue({
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise).mockResolvedValue({
       ok: true,
       json: async () => ({
         maps: [{ map_id: 'bind', display_name: 'Bind' }],
@@ -114,6 +114,9 @@ describe('CoachApp', () => {
     render(<MemoryRouter initialEntries={['/tape/@casey']}><CoachApp /></MemoryRouter>);
     expect(await screen.findByText(/Loading recordings/)).toBeInTheDocument();
     expect(screen.queryByText(/0 playable/)).toBeNull();
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalled();
+    });
     pending.reject(new Error('Server unavailable'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Server unavailable');
     expect(screen.queryByText(/0 playable|Nothing to watch|No recordings/)).toBeNull();

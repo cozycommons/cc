@@ -352,3 +352,68 @@ export function indexMovementBursts(tracks, players = {}, unitsPerMetre = 100) {
   updrafts.sort((a, b) => a.t - b.t);
   return { teleports, updrafts };
 }
+
+/**
+ * Determine if and when a player genuinely resurrected after `deathT` (Sage Res,
+ * Clove "Not Dead Yet", Phoenix "Run It Back"), without mistaking post-death
+ * ragdoll drift or next-round spawn rows (pitch === 0) for a live player.
+ */
+export function inferReviveTime(rows, deathT, roundEnd = Infinity) {
+  if (!Array.isArray(rows) || rows.length < 2 || !Number.isFinite(deathT)) return null;
+  const maxT = Number.isFinite(roundEnd) ? roundEnd - 0.5 : Infinity;
+  let startIdx = -1;
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i][0] >= deathT + 0.85) {
+      startIdx = i;
+      break;
+    }
+  }
+  if (startIdx < 0) return null;
+
+  // Dead corpses in VALORANT lock pitch to 0.0; genuine revives resume live aim pitch immediately.
+  let consecutiveActivePitch = 0;
+  let firstPitchT = null;
+  for (let i = startIdx; i < rows.length; i++) {
+    const r = rows[i];
+    if (r[0] > maxT) break;
+    const pitch = Number(r[5] || 0);
+    if (Math.abs(pitch) > 0.35) {
+      if (consecutiveActivePitch === 0) firstPitchT = r[0];
+      consecutiveActivePitch++;
+      if (consecutiveActivePitch >= 2) return firstPitchT;
+    } else {
+      consecutiveActivePitch = 0;
+      firstPitchT = null;
+    }
+  }
+  return null;
+}
+
+const SPEED_ABILITY_AGENTS = new Set(["neon", "jett", "raze", "reyna", "waylay"]);
+
+/**
+ * Detect sustained VALORANT knife-out running (~6.75 m/s, threshold >= 6.10 m/s)
+ * while not firing, excluding speed-ability agents whose abilities exceed 6.1 m/s.
+ */
+export function isKnifeRunSpeed(rows, t, agent, shotAge, unitsPerMetre = 100) {
+  if (!Array.isArray(rows) || rows.length < 2) return false;
+  if (shotAge < 0.45) return false;
+  const ag = String(agent || "").trim().toLowerCase();
+  const maxSpd = SPEED_ABILITY_AGENTS.has(ag) ? 6.95 : 7.35;
+  const minSpd = SPEED_ABILITY_AGENTS.has(ag) ? 6.45 : 6.10;
+  const invU = 1 / (unitsPerMetre || 100);
+
+  const speedAt = (ts) => {
+    const r = sampleTrackNear(rows, ts, 0.25);
+    if (!r) return 0;
+    if (r.length > 7 && r[7] != null) return Number(r[7]) * invU;
+    const prev = sampleTrackNear(rows, ts - 0.12, 0.25);
+    if (!prev || Math.abs(r[0] - prev[0]) < 0.02) return 0;
+    return (Math.hypot(r[1] - prev[1], r[2] - prev[2]) * invU) / Math.abs(r[0] - prev[0]);
+  };
+
+  const sNow = speedAt(t);
+  if (sNow < minSpd || sNow > maxSpd) return false;
+  const sPrev = speedAt(t - 0.20);
+  return sPrev >= minSpd && sPrev <= maxSpd;
+}

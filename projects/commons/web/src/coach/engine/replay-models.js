@@ -137,12 +137,12 @@ function weaponKind(name) {
   if (/operator|outlaw|marshal|awp|ssg|scar-20|g3sg1/.test(n)) return "sniper";
   if (/vandal|ak-47|ak47|galil/.test(n)) return "vandal";
   if (/phantom|m4a1|m4a4|aug|sg 553/.test(n)) return "phantom";
-  if (/guardian|bulldog|famas/.test(n)) return "guardian";
+  if (/guardian|bulldog|warden|famas/.test(n)) return "guardian";
   if (/spectre|mp5|mp7|mp9|p90|ump/.test(n)) return "spectre";
   if (/stinger|mac-10|pp-bizon/.test(n)) return "stinger";
   if (/bucky|judge|shorty|nova|xm1014|mag-7|sawed/.test(n)) return "shotgun";
   if (/ares|odin|negev|m249/.test(n)) return "lmg";
-  if (/sheriff|deagle|desert eagle|r8/.test(n)) return "sheriff";
+  if (/sheriff|bandit|deagle|desert eagle|r8/.test(n)) return "sheriff";
   if (/ghost|usp/.test(n)) return "ghost";
   if (/classic|frenzy|glock|p2000|p250|five-seven|tec-9|cz75|dual/.test(n)) return "pistol";
   return "vandal";

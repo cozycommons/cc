@@ -12,22 +12,29 @@ import { createObserverHud } from "./observer-hud.js";
 import { createFlashLab } from "./flash-lab.js";
 import { blindOpacity, visualFlight } from "./flash-view.js";
 import { createReplayAudio } from "./replay-audio.js";
-import { classifyFlashAnim, classifyEventAbilityAnim, agentFxColor, indexMovementBursts } from "./ability-events.js";
+import {
+  classifyFlashAnim,
+  classifyEventAbilityAnim,
+  agentFxColor,
+  indexMovementBursts,
+  inferReviveTime,
+  isKnifeRunSpeed,
+} from "./ability-events.js";
 
 const TEAM_COLOR = { CT: "#5ea8ff", T: "#f5b041" };
 const VIEW_PUNCH = 2 * 0.45; // Source weapon_recoil_scale × view_recoil_tracking
 const MAX_TRACERS = 128;
 const MAX_FLASH_PTS = 128;
-const RIFLE_RE = /vandal|phantom|guardian|bulldog|operator|outlaw|marshal|ak-47|ak47|m4a1|m4a4|awp|ssg|aug|sg 553|famas|galil|rifle/i;
+const RIFLE_RE = /vandal|phantom|guardian|bulldog|warden|operator|outlaw|marshal|ak-47|ak47|m4a1|m4a4|awp|ssg|aug|sg 553|famas|galil|rifle/i;
 
 function weaponRank(name) {
   const n = String(name || "").toLowerCase();
   if (!n) return 0;
   if (/operator|outlaw|marshal|awp|ssg/.test(n)) return 6;
-  if (/vandal|phantom|guardian|bulldog|ak-47|ak47|m4a1|m4a4|aug|sg 553|famas|galil/.test(n)) return 5;
+  if (/vandal|phantom|guardian|bulldog|warden|ak-47|ak47|m4a1|m4a4|aug|sg 553|famas|galil/.test(n)) return 5;
   if (/ares|odin|negev|m249|bucky|judge|nova|xm1014|mag-7/.test(n)) return 4;
   if (/spectre|stinger|mp5|mp7|mp9|p90|ump|mac-10|pp-bizon/.test(n)) return 3;
-  if (/sheriff|ghost|deagle|desert eagle|usp|glock|classic|frenzy|p2000|p250|five-seven|tec-9/.test(n)) return 2;
+  if (/sheriff|bandit|ghost|deagle|desert eagle|usp|glock|classic|frenzy|p2000|p250|five-seven|tec-9/.test(n)) return 2;
   if (/knife|melee/.test(n)) return 1;
   return 2;
 }
@@ -1185,6 +1192,12 @@ export function runViewer(game, opening = null, options = {}) {
       out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; out[3] = a[3]; out[4] = a[4]; out[5] = a[5]; out[6] = a[6] || 0;
       return out;
     }
+    // Never linearly smear across a teleport discontinuity (>= 4.5 m jump): snap cleanly at b[0].
+    if (Math.hypot(b[1] - a[1], b[2] - a[2]) >= 4.5 * unitsPerMetre) {
+      const src = t < b[0] ? a : b;
+      out[0] = t; out[1] = src[1]; out[2] = src[2]; out[3] = src[3]; out[4] = src[4]; out[5] = src[5]; out[6] = src[6] || 0;
+      return out;
+    }
     const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
     const dy = ((b[4] - a[4] + 540) % 360) - 180;
     out[0] = t;
@@ -1210,19 +1223,8 @@ export function runViewer(game, opening = null, options = {}) {
       else break;
     }
     if (!found) return null;
-    // Phoenix Run It Back return or Sage Resurrection: if tracked movement resumes > 0.8 s after death, player is alive again.
-    if (t > found.t + 0.8) {
-      const rows = R?.tracks?.[p];
-      if (rows?.length && sampleInto(rows, t, scratchPrev)) {
-        const prev = sampleInto(rows, found.t + 0.5, scratchFoe);
-        if (prev) {
-          const moved = Math.hypot(scratchPrev[1] - prev[1], scratchPrev[2] - prev[2]);
-          if (moved > 35) return null;
-        } else {
-          return null;
-        }
-      }
-    }
+    // Genuine Sage Res / Clove Ult / Phoenix Run It Back return (pre-indexed once per round; never triggered by corpse drift).
+    if (found.reviveT != null && t >= found.reviveT) return null;
     return found;
   }
 
@@ -1398,9 +1400,10 @@ export function runViewer(game, opening = null, options = {}) {
           }
         }
       }
+      const reviveT = game.source ? null : inferReviveTime(rows, k.t, R.end);
       let list = deathsByPlayer.get(k.victim);
       if (!list) { list = []; deathsByPlayer.set(k.victim, list); }
-      list.push({ kill: k, t: k.t, pose });
+      list.push({ kill: k, t: k.t, pose, reviveT });
     }
 
     // Detect environmental fall-off-map events (e.g. Abyss void falls) from R.intel.falls
@@ -2830,6 +2833,7 @@ export function runViewer(game, opening = null, options = {}) {
     const shotsAll = R.shots || [];
     for (let i = 0; i < shotsAll.length; i++) {
       const sh = shotsAll[i];
+      if (!game.source && !sh[10]) continue;
       const st = sh[0];
       if (st > T) continue;
       if (T - st <= 0.15) {
@@ -2847,7 +2851,14 @@ export function runViewer(game, opening = null, options = {}) {
       const state = R.states?.[p] ? stateAt(R.states[p], T) : null;
       if (p === vp) vpState = state;
       const isDead = game.source ? (!!death || state?.hp === 0) : (!!death || isFallen);
-      if (game.source || state?.weapon) a.setWeapon(state?.weapon || a.defaultWeapon);
+      if (game.source || state?.weapon) {
+        a.setWeapon(state?.weapon || a.defaultWeapon);
+      } else if (!isDead) {
+        const actorLast = lastShotByActor.get(p);
+        const actorAge = actorLast !== undefined ? T - actorLast : Infinity;
+        const knifeOut = isKnifeRunSpeed(rows, T, R.players[p]?.agent, actorAge, unitsPerMetre);
+        a.setWeapon(knifeOut ? "knife" : a.defaultWeapon);
+      }
       if (!isDead) {
         if (a.team === myTeam) aliveUs++;
         else aliveThem++;
@@ -2956,6 +2967,7 @@ export function runViewer(game, opening = null, options = {}) {
     const tMin = T - 0.18;
     for (let i = 0; i < shots.length; i++) {
       const sh = shots[i];
+      if (!game.source && !sh[10]) continue;
       const st = sh[0];
       if (st > T || st < tMin) continue;
       const age = T - st;
@@ -3403,10 +3415,13 @@ export function runViewer(game, opening = null, options = {}) {
     if (vp) {
       const shot = lastShotAt(myShots, T);
       shotAge = shot ? T - shot.t : Infinity;
-      heldWeapon = vpState?.weapon || shot?.weapon || defaultWeapon;
+      const baseHeldWeapon = vpState?.weapon || shot?.weapon || defaultWeapon;
       gunState.dead = !!deathAt(vp, T) || (csgoReplay && vpState?.hp === 0);
+      const vpKnifeRun = !csgoReplay && !gunState.dead && !vpState?.weapon &&
+        isKnifeRunSpeed(R.tracks[vp], T, R.players[vp]?.agent, shotAge, unitsPerMetre);
+      heldWeapon = vpKnifeRun ? "knife" : baseHeldWeapon;
       const zoom = csgoReplay && !gunState.dead ? scopeFov(vpState) : null;
-      scoped = csgoReplay ? !!zoom : !!vpState?.scoped && !gunState.dead && /^(awp|ssg08|scar20|g3sg1)$/i.test(heldWeapon);
+      scoped = csgoReplay ? !!zoom : !!vpState?.scoped && !gunState.dead && /^(operator|marshal|outlaw|awp|ssg08|scar20|g3sg1)$/i.test(heldWeapon);
       elHud.classList.toggle("scoped", scoped);
       elHud.classList.toggle("acog", !!zoom && /^(weapon_)?(aug|sg556)$/i.test(heldWeapon));
       if (csgoReplay) {
@@ -3416,9 +3431,9 @@ export function runViewer(game, opening = null, options = {}) {
           camera.updateProjectionMatrix();
         }
       } else if (!reference) {
-        const baseFov = eyesFov();
-        const fovKick = Math.min(7.5, scratchMoveFx.dash * 6.5 + scratchMoveFx.updraft * 4.2) - scratchMoveFx.warp * 6.0;
-        const targetFov = Math.max(52, Math.min(92, baseFov + fovKick));
+        const baseFov = scoped ? Math.max(24, eyesFov() * 0.48) : eyesFov();
+        const fovKick = scoped ? 0 : Math.min(7.5, scratchMoveFx.dash * 6.5 + scratchMoveFx.updraft * 4.2) - scratchMoveFx.warp * 6.0;
+        const targetFov = Math.max(24, Math.min(92, baseFov + fovKick));
         if (Math.abs(targetFov - camera.fov) > 0.08 || Number.isNaN(lastVpFov)) {
           camera.fov = targetFov;
           camera.updateProjectionMatrix();
@@ -3834,7 +3849,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (cached) return cached;
     const rows = R.tracks[playerId];
     if (!rows?.length) return null;
-    const fired = R.shots.filter((s) => s[1] === playerId);
+    const fired = R.shots.filter((s) => s[1] === playerId && (game.source || s[10]));
     const exact = [];
     for (const s of fired) {
       if (s[7] == null || (exact.length && s[0] - exact[exact.length - 1][0] < 0.03)) continue;
@@ -3901,9 +3916,12 @@ export function runViewer(game, opening = null, options = {}) {
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (K[mid][0] <= tc) lo = mid; else hi = mid; }
     const a = K[lo], b = K[hi], h = b[0] - a[0];
     if (h <= 0) return a;
+    const tpJump = 4.5 * unitsPerMetre;
+    const stepDist2d = Math.hypot(b[1] - a[1], b[2] - a[2]);
+    // Snap cleanly across teleport jumps instead of flying the POV camera through solid walls.
+    if (stepDist2d >= tpJump) return tc < b[0] ? a : b;
     if (h > 0.5) {
-      const dist2d = Math.hypot(b[1] - a[1], b[2] - a[2]);
-      if (h > 3.0 || dist2d > 3 * unitsPerMetre) return a;
+      if (h > 3.0 || stepDist2d > 3 * unitsPerMetre) return a;
       const f = (tc - a[0]) / h;
       return [
         tc,
@@ -3915,8 +3933,10 @@ export function runViewer(game, opening = null, options = {}) {
         (a[6] || 0) + ((b[6] || 0) - (a[6] || 0)) * f,
       ];
     }
-    const p = K[lo - 1] && a[0] - K[lo - 1][0] <= 0.5 ? K[lo - 1] : null;
-    const q = K[hi + 1] && K[hi + 1][0] - b[0] <= 0.5 ? K[hi + 1] : null;
+    const prevKey = K[lo - 1];
+    const nextKey = K[hi + 1];
+    const p = prevKey && a[0] - prevKey[0] <= 0.5 && Math.hypot(a[1] - prevKey[1], a[2] - prevKey[2]) < tpJump ? prevKey : null;
+    const q = nextKey && nextKey[0] - b[0] <= 0.5 && Math.hypot(nextKey[1] - b[1], nextKey[2] - b[2]) < tpJump ? nextKey : null;
     const f = (tc - a[0]) / h, f2 = f * f, f3 = f2 * f;
     const slope = (d0, h0, d1, h1) => d0 * d1 <= 0 ? 0 : (3 * (h0 + h1)) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1);
     const out = [tc];
@@ -3943,10 +3963,12 @@ export function runViewer(game, opening = null, options = {}) {
   }
 
   function placeEyes(vp, shot) {
-    const k = study ? study.aim(aimAt(T),T) : aimAt(T);
+    const vd = !study?.coverage && deathAt(vp, T);
+    // Clamp POV camera at the exact dying frame while dead so post-death ragdoll rows never slide the camera or snap pitch to 0.
+    const aimT = vd ? vd.t : T;
+    const k = study ? study.aim(aimAt(aimT), aimT) : aimAt(aimT);
     if (!k) return null;
     eyeInto(k, eyeScratch);
-    const vd = !study?.coverage && deathAt(vp, T);
     if (vd) {
       // Smoothly drop camera toward the floor with a subtle roll tilt when eliminated.
       const f = Math.min(1, Math.max(0, (T - vd.t) / 0.45));

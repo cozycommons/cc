@@ -1058,4 +1058,50 @@ describe('coachBridge contracts', () => {
     // Vyse wall without yaw: inferred from Vyse player's aim yaw (135 deg)
     expect(walls[2].yaw).toBe(135);
   });
+
+  it('infers VALORANT crouch state from crouched shots and smooth -20 cm dips, and drops null-weapon non-bullet shots', async () => {
+    const doc = sampleReplayDoc();
+    doc.tracks['p-me'] = [
+      [10000, 1000, 1000, 1000, 0, 0, 0],
+      [10200, 1000, 1000, 990, 0, 0, 0],
+      [10400, 1000, 1000, 980, 0, 0, 0], // crouched -20 cm -> shot.z = 980 + 58 = 1038
+      [10600, 1000, 1000, 980, 0, 0, 0],
+      [10800, 1000, 1000, 1000, 0, 0, 0], // stood back up
+      [11200, 1000, 1000, 1000, 0, 0, 0],
+      [11350, 1000, 1000, 990, 0, 0, 120], // smooth crouch dip without shots
+      [11500, 1000, 1000, 980, 0, 0, 100],
+      [11800, 1000, 1000, 980, 0, 0, 0],
+      [12000, 1000, 1000, 1000, 0, 0, 0], // recovered back to 1000
+    ];
+    doc.shots = [
+      { t: 10400, puuid: 'p-me', x: 1000, y: 1000, z: 1038, yaw: 0, pitch: 0, weapon: 'Vandal' },
+      { t: 10900, puuid: 'p-me', x: 1000, y: 1000, z: 1000, yaw: 0, pitch: 0, weapon: null }, // non-bullet trigger: must be dropped
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const s = String(url);
+      if (s.includes('/coach/matches/match-1/replay')) {
+        return Promise.resolve(new Response(JSON.stringify(doc), { status: 200 }));
+      }
+      if (s.includes('/coach/matches/match-1')) {
+        return Promise.resolve(new Response(JSON.stringify(sampleMatchRec()), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const res = await coachFetch('/api/replays/match-1/rounds/0?world=1');
+    expect(res.ok).toBe(true);
+    const round = await res.json();
+
+    // Null-weapon non-bullet shot filtered out; real Vandal shot retained
+    expect(round.shots).toHaveLength(1);
+    expect(round.shots[0][10]).toBe('Vandal');
+
+    // Standing row has duck=0; crouched-shot row (t=0.4s) & smooth-dip row (t=1.5s) have duck ~= 1
+    const tr = round.tracks['p-me'];
+    expect(tr[0][6]).toBe(0);
+    expect(tr[2][6]).toBeGreaterThanOrEqual(0.9);
+    expect(tr[4][6]).toBe(0);
+    expect(tr[7][6]).toBeGreaterThanOrEqual(0.9);
+  });
 });
