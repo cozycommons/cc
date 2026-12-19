@@ -41,6 +41,8 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge drive adopt --rclone-remote NAME[:ROOT] [--rclone-config PATH]
                             store an rclone Drive remote's client and token
   fridge drive login        sign in to Google Drive in the browser (drive.file)
+                            and share the login with your other enrolled machines
+  fridge drive share        share this machine's Drive login with them again
   fridge enroll [--server URL] [--name LABEL]
                             register this machine and wait for browser approval
   fridge handoff serve-once seal Drive access to one newly enrolled machine
@@ -384,7 +386,18 @@ func run(args []string) (any, error) {
 		}
 		return map[string]any{"drive": p.Drive, "rclone_config": conf, "root": creds.Root, "root_folder_id_set": creds.RootFolderID != ""}, nil
 	case args[0] == "drive" && len(args) == 2 && args[1] == "login":
-		return driveLogin(ctx, p)
+		out, err := driveLogin(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		shared, err := node.ShareDrive(ctx, nodeEnv(p))
+		if err != nil && !errors.Is(err, node.ErrNotEnrolled) {
+			out["share_error"] = code(err)
+		}
+		out["shared_with"], out["not_shared"] = shared.SharedWith, shared.NotShared
+		return out, nil
+	case args[0] == "drive" && len(args) == 2 && args[1] == "share":
+		return node.ShareDrive(ctx, nodeEnv(p))
 	case args[0] == "enroll":
 		f, err := flags(args[1:], "server", "name")
 		if err != nil {

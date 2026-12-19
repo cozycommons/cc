@@ -28,7 +28,7 @@ func Login(ctx context.Context, c Client, o LoginOptions) (*oauth2.Token, error)
 		return nil, ErrNoClient
 	}
 	if o.Timeout == 0 {
-		o.Timeout = 5 * time.Minute
+		o.Timeout = 30 * time.Minute
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

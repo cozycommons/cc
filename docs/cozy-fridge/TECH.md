@@ -420,6 +420,15 @@ A thaw task completes with `result` `{"bytes": <size>}` and a handoff task with
 `{"served": 1}`. An empty member is uploaded as one empty `PUT` with
 `Content-Range: bytes */0`.
 
+Every minute `fridge serve` also reads its handoffs. It replaces its Drive login
+only when the payload opens with its machine key and carries the same owner
+identity it already holds, then acknowledges the handoff either way. When the
+stored login differs from the one it started with, it finishes running thaws and
+reopens Drive. `fridge drive login` and `fridge drive share` post those handoffs
+to every other enrolled machine. When Drive rejects its login, the agent reports
+`has_drive` false and claims nothing until Drive answers again, so it does not
+spend the attempts of thaws another machine can finish.
+
 Fridge treats a Tailscale login as the ownership witness only together with
 an already enrolled node of the same Commons owner. Reachability alone never
 approves anything.

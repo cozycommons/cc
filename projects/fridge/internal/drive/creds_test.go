@@ -158,6 +158,32 @@ func TestRefreshPersists(t *testing.T) {
 	}
 }
 
+func TestRefreshKeepsANewerLogin(t *testing.T) {
+	f := newFakeDrive(t)
+	f.add("root", "coldstore", folderMime, nil)
+	ts := tokenServer(t, func(url.Values) {})
+	paths := testPaths(t, &keystore.Memory{}, "")
+	creds := Credentials{Client: Client{"cid", "csecret"}, Token: &oauth2.Token{AccessToken: "stale", RefreshToken: "old-refresh", Expiry: time.Now().Add(-time.Hour)}, Root: "coldstore"}
+	if err := SaveCredentials(paths, creds); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(context.Background(), paths, Endpoints{API: f.srv.URL, TokenURL: ts.URL, HTTP: f.srv.Client()}, Options{Interval: time.Microsecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds.Token = &oauth2.Token{AccessToken: "new-access", RefreshToken: "new-refresh"}
+	if err := SaveCredentials(paths, creds); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadCredentials(paths)
+	if err != nil || got.Token.RefreshToken != "new-refresh" || got.Token.AccessToken != "new-access" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
 const sampleConf = `# rclone config
 [other]
 type = s3
