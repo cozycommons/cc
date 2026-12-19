@@ -195,6 +195,7 @@ export default function MinecraftLobby() {
   }
 
   const packUrl = `${api}/arcade/minecraft/prism-pack.zip`;
+  const minimalPackUrl = `${api}/arcade/minecraft/prism-pack.zip?preset=minimal`;
 
   async function handleCopyPackUrl() {
     try {
@@ -355,17 +356,21 @@ export default function MinecraftLobby() {
             <div>
               <h2 id="mc-guide-heading">How to join (Windows &amp; Apple Silicon Mac)</h2>
               <p className="mc-muted mc-guide-sub">
-                1-click Prism pack includes Babric b1.7.3, Apple Silicon LWJGL 2, MojangFix
-                (official capes, modern skins &amp; direct Mojang login), and our saved server.
+                1-click Cozy QoL pack includes Babric b1.7.3, Apple Silicon LWJGL 2, MojangFix
+                (official capes, modern skins &amp; direct Mojang auth), Recipe Book (HowManyItems),
+                FOV Slider, InventoryTweaks (sort &amp; drag-craft), Entity Culling, Zume zoom, and our saved server.
               </p>
             </div>
             <div className="mc-pack-actions">
-              <a className="mc-btn mc-btn-primary" href={packUrl} download="cozy-beta-1.7.3-prism.zip">
-                <Download size={15} /> Download Prism Pack
+              <a className="mc-btn mc-btn-primary" href={packUrl} download="cozy-beta-1.7.3-qol-prism.zip">
+                <Download size={15} /> Download Cozy QoL Pack
               </a>
               <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyPackUrl}>
                 {copiedPackUrl ? <><Check size={14} /> Copied URL</> : <><Copy size={14} /> Copy Import URL</>}
               </button>
+              <a className="mc-minimal-link" href={minimalPackUrl} download="cozy-beta-1.7.3-minimal-prism.zip">
+                Minimal vanilla pack
+              </a>
             </div>
           </div>
           <ol className="mc-steps">
@@ -374,9 +379,9 @@ export default function MinecraftLobby() {
               and sign in with your Microsoft / Minecraft account.
             </li>
             <li>
-              <strong>Import the Cozy Pack:</strong> Click <strong>Download Prism Pack</strong> above and drag the{' '}
+              <strong>Import the Cozy Pack:</strong> Click <strong>Download Cozy QoL Pack</strong> above and drag the{' '}
               <code>.zip</code> onto Prism — or click <strong>Add Instance → Import</strong> and paste the import URL.
-              Prism downloads Beta 1.7.3 directly from Mojang and <strong>MojangFix</strong> directly from Modrinth.
+              Prism downloads Beta 1.7.3 directly from Mojang and all QoL mods directly from Modrinth.
             </li>
             <li>
               <strong>Wake &amp; Play:</strong> Link your Minecraft Java username above, click{' '}
@@ -388,6 +393,16 @@ export default function MinecraftLobby() {
               </span>
             </li>
           </ol>
+          <div className="mc-perks" aria-label="Server survival perks">
+            <p className="mc-perks-title">Active server survival perks (type <code>/cozyqol</code> in chat)</p>
+            <ul className="mc-perks-list">
+              <li><strong>Timber:</strong> Chop tree logs with an axe (hold Sneak for 1 log)</li>
+              <li><strong>VeinMiner:</strong> Hold Sneak + mine ores or clay to harvest the whole vein</li>
+              <li><strong>3×3 Clear:</strong> Hold Sneak + iron/diamond pickaxe or shovel on stone, dirt, sand, or netherrack</li>
+              <li><strong>1-Player Sleep:</strong> Any one player in bed skips the night</li>
+              <li><strong>Sturdy &amp; Ice Boats:</strong> Docks won&apos;t shatter boats, breaking drops a whole boat, and boats glide fast on Ice</li>
+            </ul>
+          </div>
         </section>
       </div>
     </main>
