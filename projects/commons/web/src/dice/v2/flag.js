@@ -19,7 +19,7 @@ export function writeDiceV2Enabled(enabled) {
       window.localStorage.removeItem(STORAGE_KEY);
     }
   } catch {
-    // Storage unavailable (private browsing / restricted context).
+    return;
   }
 }
 

@@ -1,5 +1,3 @@
-"""Regression tests for Dice settings, privacy, caching, and v2 server helpers."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone

@@ -1,10 +1,3 @@
-"""Server-derived Dice statistics summary and live referee UI hints.
-
-Keeps streak/recorded-stats aggregation and live event-chain traversal on the
-server so clients do not download full game histories or duplicate projector
-logic.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -224,7 +217,6 @@ def _score_by_event_id(
 
 
 def compute_live_ui_hints(row: dict[str, Any], events: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """Derive UI hints (turn suggestion, pending retoss, active log) from canonical events."""
     team_order: list[str] = list(row.get("team_order") or [])
     teams: dict[str, list[str]] = row.get("teams") or {}
 

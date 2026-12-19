@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import DiceV2App from './DiceV2App.jsx';
 import livePulse from './live/livePulse.fixture.json';
@@ -48,6 +48,11 @@ function renderV2(initialEntry = '/dice', auth = mockAuth, onSwitchClassic = vi.
   );
 }
 
+function expectScore(blue, clay) {
+  expect(screen.getByTestId('score-blue').textContent).toBe(String(blue));
+  expect(screen.getByTestId('score-clay').textContent).toBe(String(clay));
+}
+
 describe('Dice v2 (Roman ride)', () => {
   beforeEach(() => {
     resetDiceV2Cache();
@@ -60,10 +65,6 @@ describe('Dice v2 (Roman ride)', () => {
 
   describe('demo game', () => {
     const tap = (name, scope = screen) => fireEvent.click(scope.getByRole('button', { name }));
-    const expectScore = (blue, clay) => {
-      expect(screen.getByTestId('score-blue').textContent).toBe(String(blue));
-      expect(screen.getByTestId('score-clay').textContent).toBe(String(clay));
-    };
     const pad = () => within(screen.getByRole('region', { name: 'Scoring' }));
     const lastPlay = () => screen.getByRole('status').textContent;
     let fetchSpy;
@@ -215,7 +216,7 @@ describe('Dice v2 (Roman ride)', () => {
     vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(livePulse);
     const sink = { id: 'e1', sequence: 1, kind: 'observation', thrower_id: 'a', outcome: 'sink' };
     vi.spyOn(diceV2Api, 'getLiveGame').mockResolvedValue({
-      id: 'm1', version: 1, status: 'active', ranked: true, score: [2, 0], referees: [],
+      id: 'm1', version: 1, status: 'active', ranked: true, score: [1, 0], referees: [],
       team_order: ['blue', 'clay'], teams: { blue: ['a', 'b'], clay: ['c', 'd'] },
       player_names: { a: 'Ana', b: 'Ben', c: 'Cal', d: 'Dee' },
       rules_snapshot: { target_score: 5, win_by: 2, scoring_version: 1 },
@@ -227,6 +228,63 @@ describe('Dice v2 (Roman ride)', () => {
     expect(await screen.findByText(`${chance}% to win`)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Ana sank it/ }).textContent).toMatch(/1.0/);
     expect(screen.getByText('First to 5, win by 2, ranked')).toBeTruthy();
+  });
+
+  describe('live scoring against the server', () => {
+    const gameAt = (version, score) => ({
+      id: 'm1', version, status: 'active', ranked: false, score, referees: [{ user_id: 'user-1' }],
+      team_order: ['blue', 'clay'], teams: { blue: ['a', 'b'], clay: ['c', 'd'] },
+      player_names: { a: 'Ana', b: 'Ben', c: 'Cal', d: 'Dee' },
+      rules_snapshot: { target_score: 11, win_by: 1, scoring_version: 1 },
+      events: [],
+      ui_hints: { suggested_thrower_id: 'a', active_events: [], score_by_event_id: {} },
+    });
+
+    beforeEach(() => {
+      vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(livePulse);
+    });
+
+    it('shows the new score when a refresh is already running as you tap', async () => {
+      let finishOldRefresh;
+      const load = vi.spyOn(diceV2Api, 'getLiveGame')
+        .mockResolvedValueOnce(gameAt(0, [0, 0]))
+        .mockReturnValueOnce(new Promise((resolve) => { finishOldRefresh = resolve; }))
+        .mockResolvedValue(gameAt(1, [1, 0]));
+      const send = vi.spyOn(diceV2Api, 'sendLiveCommand').mockResolvedValue({ last_sequence: 1 });
+      renderV2('/dice/live/m1');
+      const point = await screen.findByRole('button', { name: 'Point +1' });
+      fireEvent.focus(window);
+      expect(load).toHaveBeenCalledTimes(2);
+      fireEvent.click(point);
+      await waitFor(() => expectScore(1, 0));
+      await act(async () => finishOldRefresh(gameAt(0, [0, 0])));
+      expectScore(1, 0);
+      fireEvent.click(screen.getByRole('button', { name: 'Point +1' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls.map(([, , body]) => body.expected_version)).toEqual([0, 1]);
+    });
+
+    it('undoes a finish against the version the finish created', async () => {
+      vi.spyOn(diceV2Api, 'getLiveGame')
+        .mockResolvedValueOnce({ ...gameAt(4, [11, 3]), status: 'ready_to_finish' })
+        .mockResolvedValue({ ...gameAt(5, [11, 3]), status: 'completed' });
+      const send = vi.spyOn(diceV2Api, 'sendLiveCommand').mockResolvedValue({ last_sequence: 5 });
+      renderV2('/dice/live/m1');
+      fireEvent.click(await screen.findByRole('button', { name: 'Finish game' }));
+      await screen.findByRole('heading', { name: 'Ana & Ben won 11–3' });
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls.map(([, , body]) => [body.kind, body.expected_version])).toEqual([['finish', 4], ['reopen', 5]]);
+    });
+
+    it('says so when another scorer got there first', async () => {
+      vi.spyOn(diceV2Api, 'getLiveGame').mockResolvedValueOnce(gameAt(0, [0, 0])).mockResolvedValue(gameAt(1, [0, 1]));
+      vi.spyOn(diceV2Api, 'sendLiveCommand').mockRejectedValue(new DiceV2ApiError(409, 'stale', { code: 'dice_live.stale_version' }));
+      renderV2('/dice/live/m1');
+      fireEvent.click(await screen.findByRole('button', { name: 'Point +1' }));
+      await waitFor(() => expectScore(0, 1));
+      expect(screen.getByRole('alert').textContent).toMatch(/score changed before your tap landed/);
+    });
   });
 
   it('starts a live game with the chosen target and win-by', async () => {

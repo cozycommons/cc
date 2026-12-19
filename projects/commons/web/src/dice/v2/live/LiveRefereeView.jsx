@@ -222,7 +222,9 @@ export default function LiveRefereeView({ controller }) {
               avatars={avatars}
               throwerId={throwerId}
               heading={padHeading}
-            action={isReady && <button type="button" className="dv-pad-back" disabled={busy} onClick={() => setKeepScoring(false)}>No save, finish</button>}
+              action={isReady && (
+                <button type="button" className="dv-pad-back" disabled={busy} onClick={() => setKeepScoring(false)}>No save, finish</button>
+              )}
               disabled={busy}
               onRecord={recordPlay}
             />
@@ -342,7 +344,7 @@ export default function LiveRefereeView({ controller }) {
               <button type="button" className="dv-row" onClick={() => setSheet('offroof')}>
                 <span className="dv-row-body">
                   <span className="dv-row-title block">Off the roof</span>
-                  <span className="dv-small">Ends the game as a 0–{target} loss</span>
+                  <span className="dv-small">Ends the game as a 0–5 loss</span>
                 </span>
                 <ChevronRight size={20} />
               </button>
@@ -377,7 +379,7 @@ export default function LiveRefereeView({ controller }) {
         </button>
       </BottomSheet>
 
-      <BottomSheet open={sheet === 'offroof'} onClose={closeSheet} title="Who threw it off the roof?" subtitle={`Their team loses 0–${target} right away. You can undo it.`}>
+      <BottomSheet open={sheet === 'offroof'} onClose={closeSheet} title="Who threw it off the roof?" subtitle="Their team loses 0–5 right away. You can undo it.">
         <div className="dv-list">
           {roster.all.map((id) => (
             <button key={id} type="button" className="dv-row" disabled={busy} onClick={thenClose(() => actions.offRoof(id))}>

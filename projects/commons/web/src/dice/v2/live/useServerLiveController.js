@@ -2,58 +2,66 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { diceV2Api } from '../client.js';
 import { describePlay, newRequestKey, shortNames } from '../format.js';
 
+const POLL_MS = 2500;
+const STALE_TAP = 'The score changed before your tap landed. Check it, then tap again.';
+
 export function useServerLiveController({ matchId, auth }) {
   const [match, setMatch] = useState(null);
   const [pulse, setPulse] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [actionError, setActionError] = useState(null);
   const [lastToast, setLastToast] = useState(null);
-  const inFlightRef = useRef(false);
+  const loadingRef = useRef(false);
+  const latestLoadRef = useRef(0);
+  const versionRef = useRef(null);
 
-  const load = useCallback(async ({ silent = false } = {}) => {
+  const load = useCallback(async () => {
     if (!auth?.token || !matchId) return;
-    if (inFlightRef.current && silent) return;
-    inFlightRef.current = true;
-    if (!silent) setLoading((prev) => prev || !match);
+    latestLoadRef.current += 1;
+    const thisLoad = latestLoadRef.current;
+    const isLatest = () => thisLoad === latestLoadRef.current;
+    loadingRef.current = true;
     try {
       const [detail, pulseRes] = await Promise.all([
         diceV2Api.getLiveGame(auth.token, matchId),
         diceV2Api.getLivePulse(auth.token, matchId).catch(() => null),
       ]);
+      if (!isLatest()) return;
+      versionRef.current = detail.version;
       setMatch(detail);
       if (pulseRes) setPulse(pulseRes);
-      setError(null);
+      setLoadError(null);
     } catch (err) {
-      setError(err);
+      if (isLatest()) setLoadError(err);
     } finally {
-      setLoading(false);
-      inFlightRef.current = false;
+      if (isLatest()) {
+        setLoading(false);
+        loadingRef.current = false;
+      }
     }
-  }, [auth?.token, match, matchId]);
+  }, [auth?.token, matchId]);
+
+  const poll = useCallback(() => {
+    if (document.visibilityState !== 'hidden' && !loadingRef.current) load();
+  }, [load]);
 
   useEffect(() => {
     load();
-  }, [matchId, auth?.token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [load]);
 
   useEffect(() => {
     if (!auth?.token || !matchId || match?.status === 'completed') return undefined;
-    const interval = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden') {
-        load({ silent: true });
-      }
-    }, 2500);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') load({ silent: true });
-    };
-    window.addEventListener('focus', onVisible);
-    document.addEventListener('visibilitychange', onVisible);
+    const interval = window.setInterval(poll, POLL_MS);
+    window.addEventListener('focus', poll);
+    document.addEventListener('visibilitychange', poll);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener('focus', onVisible);
-      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', poll);
+      document.removeEventListener('visibilitychange', poll);
     };
-  }, [auth?.token, load, match?.status, matchId]);
+  }, [auth?.token, match?.status, matchId, poll]);
 
   const isJoined = useMemo(() => {
     if (!match || !auth?.user?.id) return false;
@@ -61,29 +69,28 @@ export function useServerLiveController({ matchId, auth }) {
   }, [auth?.user?.id, match]);
 
   const sendCommand = useCallback(async (body, summary, onUndo = null) => {
-    if (!auth?.token || !match) return;
+    if (!auth?.token || versionRef.current === null) return;
     setBusy(true);
-    setError(null);
+    setActionError(null);
     try {
       const payload = {
         ...body,
         client_command_id: newRequestKey(),
-        expected_version: match.version,
+        expected_version: versionRef.current,
       };
-      const receipt = await diceV2Api.sendLiveCommand(auth.token, match.id, payload);
+      const receipt = await diceV2Api.sendLiveCommand(auth.token, matchId, payload);
       if (summary) {
         setLastToast({ id: receipt?.last_sequence || Date.now(), summary, onUndo });
       }
-      await load({ silent: true });
+      await load();
     } catch (err) {
-      setError(err);
-      if (err?.status === 409) {
-        await load({ silent: true });
-      }
+      const isStale = err?.code === 'dice_live.stale_version';
+      setActionError(isStale ? STALE_TAP : err);
+      if (err?.status === 409) await load();
     } finally {
       setBusy(false);
     }
-  }, [auth?.token, load, match]);
+  }, [auth?.token, load, matchId]);
 
   const recordThrow = useCallback(async ({
     throwerId,
@@ -200,9 +207,9 @@ export function useServerLiveController({ matchId, auth }) {
     setBusy(true);
     try {
       await diceV2Api.joinLiveGame(auth.token, matchId);
-      await load({ silent: true });
+      await load();
     } catch (err) {
-      setError(err);
+      setActionError(err);
     } finally {
       setBusy(false);
     }
@@ -213,9 +220,9 @@ export function useServerLiveController({ matchId, auth }) {
     setBusy(true);
     try {
       await diceV2Api.leaveLiveGame(auth.token, matchId);
-      await load({ silent: true });
+      await load();
     } catch (err) {
-      setError(err);
+      setActionError(err);
     } finally {
       setBusy(false);
     }
@@ -227,14 +234,14 @@ export function useServerLiveController({ matchId, auth }) {
     setBusy(true);
     try {
       await diceV2Api.updateLiveSettings(auth.token, matchId, { ranked: next });
-      await load({ silent: true });
+      await load();
       setLastToast({
         id: `ranked-${Date.now()}`,
         summary: next ? 'Now ranked' : 'Now unranked',
         onUndo: () => toggleRanked(!next),
       });
     } catch (err) {
-      setError(err);
+      setActionError(err);
     } finally {
       setBusy(false);
     }
@@ -244,7 +251,7 @@ export function useServerLiveController({ matchId, auth }) {
     isDemo: false,
     loading,
     busy,
-    error,
+    error: actionError || loadError,
     match,
     uiHints: match?.ui_hints || null,
     leftChance: pulse?.points?.at(-1)?.team1_win_probability ?? null,
@@ -265,7 +272,10 @@ export function useServerLiveController({ matchId, auth }) {
       toggleRanked,
       join,
       leave,
-      reload: () => load({ silent: false }),
+      reload: () => {
+        setActionError(null);
+        load();
+      },
     },
   };
 }
