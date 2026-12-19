@@ -1,4 +1,8 @@
 """Tests for Cozy Commons Beta Minecraft allowlist & scale-to-zero wake endpoints."""
+import io
+import json
+import struct
+import zipfile
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -171,3 +175,57 @@ def test_minecraft_allowlist_link_uniqueness_wake_and_unlink():
     assert unlinked.json()["me"]["linked"] is False
     assert unlinked.json()["sync"]["reloaded"] is True
     assert srv.synced[-1] == ["Notch"]
+
+
+def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
+    app = FastAPI()
+    app.include_router(mc_beta.router, prefix="/arcade")
+    app.state.arcade_mc_beta_server = mc_beta.McBetaServerClient(
+        wake_url="",
+        token="",
+        address="mc.cozycommons.dev:25565",
+    )
+    api = TestClient(app)
+
+    resp = api.get("/arcade/minecraft/prism-pack.zip")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/zip"
+    assert "cozy-beta-1.7.3-prism.zip" in resp.headers["content-disposition"]
+
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        names = set(zf.namelist())
+        assert {
+            "instance.cfg",
+            "mmc-pack.json",
+            "patches/org.lwjgl.json",
+            "patches/net.minecraft.json",
+            "patches/babric.json",
+            "patches/net.fabricmc.intermediary.json",
+            "patches/cozy.mojangfix.json",
+            ".minecraft/servers.dat",
+        }.issubset(names)
+        # Ensure zero JAR/class binaries are bundled inside the zip
+        assert not any(n.endswith((".jar", ".class")) for n in names)
+
+        pack = json.loads(zf.read("mmc-pack.json"))
+        uids = [c["uid"] for c in pack["components"]]
+        assert "babric" in uids
+        assert "cozy.mojangfix" in uids
+
+        mf = json.loads(zf.read("patches/cozy.mojangfix.json"))
+        artifact = mf["libraries"][0]["downloads"]["artifact"]
+        assert artifact["url"].startswith("https://cdn.modrinth.com/")
+        assert len(artifact["sha1"]) == 40
+
+        # Decode uncompressed NBT servers.dat and verify pre-saved server address
+        raw = zf.read(".minecraft/servers.dat")
+        assert raw[:3] == b"\x0a\x00\x00"  # root TAG_Compound with empty name
+        assert b"servers" in raw
+        assert b"Cozy Commons Beta 1.7.3" in raw
+        assert b"mc.cozycommons.dev:25565" in raw
+        assert raw[-1] == 0x00  # root TAG_End
+        # Verify TAG_List count = 1 immediately after TAG_List("servers") + TAG_Compound
+        marker = b"\x09\x00\x07servers\x0a"
+        idx = raw.index(marker) + len(marker)
+        assert struct.unpack(">i", raw[idx : idx + 4])[0] == 1
+

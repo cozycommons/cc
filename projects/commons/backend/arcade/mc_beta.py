@@ -18,10 +18,12 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
+from .mc_beta_pack import PACK_FILENAME, build_prism_pack_zip
 from .store import Store
 
 MC_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,16}$")
@@ -225,6 +227,21 @@ def list_allowlist_entries(store: Store) -> list[dict[str, Any]]:
 class LinkMinecraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str = Field(..., min_length=3, max_length=16)
+
+
+@router.get("/prism-pack.zip")
+async def download_prism_pack(request: Request):
+    """Return a zero-binary Prism Launcher instance zip (Babric b1.7.3 + MojangFix + pre-saved server)."""
+    srv = mc_server(request)
+    payload = build_prism_pack_zip(srv.address)
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{PACK_FILENAME}"',
+            "Cache-Control": "public, max-age=300",
+        },
+    )
 
 
 @router.get("/status")

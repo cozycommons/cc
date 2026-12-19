@@ -83,6 +83,8 @@ describe('MinecraftLobby', () => {
     );
 
     expect(await screen.findByText(/Asleep · 0 MB RAM/i)).toBeTruthy();
+    const packLink = screen.getByRole('link', { name: /Download Prism Pack/i });
+    expect(packLink.getAttribute('href')).toBe('https://api.cozycommons.dev/arcade/minecraft/prism-pack.zip');
 
     fireEvent.change(screen.getByPlaceholderText('Minecraft Java username'), { target: { value: 'notch' } });
     fireEvent.click(screen.getByRole('button', { name: /Verify & Allowlist/i }));
