@@ -403,11 +403,11 @@ def test_open_members_expired_hot_item_requeued_counts_as_cold_thaw(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_fridge_migration_v7_contract_and_readiness_are_aligned():
+def test_fridge_migration_v8_contract_and_readiness_are_aligned():
     contract_version = int((MIGRATIONS_DIR / 'FRIDGE_SCHEMA_CONTRACT_VERSION').read_text().strip())
     migration_files = sorted(MIGRATIONS_DIR.glob('[0-9][0-9][0-9][0-9]_fridge_*.sql'))
     latest_version = int(migration_files[-1].name[:4])
-    assert contract_version == latest_version == 7
+    assert contract_version == latest_version == 8
 
     latest_sql = migration_files[-1].read_text()
     assert f'fridge_schema_migrations WHERE version = {contract_version}' in latest_sql
@@ -1221,3 +1221,139 @@ def test_a_waiting_reader_wakes_when_bytes_land(monkeypatch):
         bytes_landed.ring('item')
         assert waiting.result(2)['bytes_ready'] == 10
     assert time.monotonic() - started < 2
+
+
+# ---------------------------------------------------------------------------
+# 10. Hot-content fast path, accurate bytes_served, prior_state, incremental SHA-256
+# ---------------------------------------------------------------------------
+
+
+def test_hot_content_cache_skips_db_roundtrips_for_owned_hits_and_never_caches_shared(tmp_path):
+    alice, bob = str(uuid4()), str(uuid4())
+    payload = b'HOT-VIDEO-CHUNK-' * 64
+    fake = SharedMetricsFakeStore(tmp_path)
+    lib_id = fake.add_library(alice, 'fast-pack', 'sprout', {'lesson.mp4': payload})
+    iid = cache.item_id(lib_id, 'lesson.mp4')
+    item_path = CacheConfig(tmp_path, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET, content_origin=None).item_path(iid)
+    item_path.parent.mkdir(parents=True, exist_ok=True)
+    item_path.write_bytes(payload)
+    fake.items[iid] = {
+        'item_id': iid, 'owner_user_id': alice, 'library_id': lib_id, 'path': 'lesson.mp4',
+        'size': len(payload), 'sha256': hashlib.sha256(payload).hexdigest(), 'state': 'hot',
+        'bytes_ready': len(payload), 'pinned': False, 'task_id': None,
+    }
+    fake.add_grant(alice, lib_id, bob)
+    settings = CacheConfig(tmp_path, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET, content_origin=None)
+    reader = make_client(fake, settings)
+
+    calls = {'accessible_library': 0, 'member': 0, 'open_items': 0, 'item': 0, 'record_usage': 0}
+    orig_acc = fake.accessible_library
+    orig_mem = fake.member
+    orig_open = fake.open_items
+    orig_item = fake.item
+    orig_rec = fake.record_usage
+    fake.accessible_library = lambda *a, **kw: (calls.__setitem__('accessible_library', calls['accessible_library'] + 1), orig_acc(*a, **kw))[1]
+    fake.member = lambda *a, **kw: (calls.__setitem__('member', calls['member'] + 1), orig_mem(*a, **kw))[1]
+    fake.open_items = lambda *a, **kw: (calls.__setitem__('open_items', calls['open_items'] + 1), orig_open(*a, **kw))[1]
+    fake.item = lambda *a, **kw: (calls.__setitem__('item', calls['item'] + 1), orig_item(*a, **kw))[1]
+    fake.record_usage = lambda *a, **kw: (calls.__setitem__('record_usage', calls['record_usage'] + 1), orig_rec(*a, **kw))[1]
+
+    alice_tok = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) + 300)
+    r1 = reader.get(f'/fridge/c/{alice_tok}/lesson.mp4', headers={'Range': 'bytes=0-31'})
+    assert r1.status_code == 206 and r1.content == payload[:32]
+    assert calls['open_items'] == 1
+    assert calls['item'] == 0
+    assert calls['record_usage'] == 1
+
+    # Second range chunk hits in-memory hot cache: zero DB metadata calls, single usage write.
+    r2 = reader.get(f'/fridge/c/{alice_tok}/lesson.mp4', headers={'Range': 'bytes=32-63'})
+    assert r2.status_code == 206 and r2.content == payload[32:64]
+    assert calls['accessible_library'] == 1
+    assert calls['member'] == 1
+    assert calls['open_items'] == 1
+    assert calls['item'] == 0
+    assert calls['record_usage'] == 2
+
+    # Shared grant reads are NEVER cached so revocation takes effect immediately.
+    bob_tok = cache.mint_ticket(SECRET, bob, lib_id, int(time.time()) + 300)
+    b1 = reader.get(f'/fridge/c/{bob_tok}/lesson.mp4', headers={'Range': 'bytes=0-15'})
+    assert b1.status_code == 206
+    fake.grants.clear()
+    b2 = reader.get(f'/fridge/c/{bob_tok}/lesson.mp4', headers={'Range': 'bytes=0-15'})
+    assert b2.status_code == 404
+
+
+def test_stream_on_done_records_actual_bytes_on_early_abort(tmp_path, monkeypatch):
+    monkeypatch.setattr(routes, 'READ_BLOCK', 16)
+    settings = CacheConfig(tmp_path, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET, content_origin=None)
+    iid = 'a' * 32
+    p = settings.item_path(iid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b'x' * 1024)
+    recorded = []
+    gen = routes.stream(None, settings, {'item_id': iid, 'state': 'hot', 'size': 1024, 'bytes_ready': 1024}, 0, 1023,
+                        on_done=recorded.append)
+    first = next(gen)
+    assert len(first) == 16
+    gen.close()
+    assert recorded == [16]
+
+
+def test_open_members_skips_items_between_when_store_returns_prior_state(tmp_path):
+    alice = str(uuid4())
+    fake = SharedMetricsFakeStore(tmp_path)
+    fake.open_items_returns_prior_state = True
+    lib_id = fake.add_library(alice, 'prior-pack', 'sprout', {'a.mp4': b'abc'})
+    settings = CacheConfig(tmp_path, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET, content_origin=None)
+
+    def forbidden_items_between(*_args, **_kwargs):
+        raise AssertionError('items_between should not be called when prior_state is returned')
+
+    fake.items_between = forbidden_items_between
+    orig_open = fake.open_items
+
+    def open_with_prior(owner_user_id, library_id, paths, item_ids, cap, item_cap):
+        before = {iid: (fake.items[iid]['state'] if iid in fake.items else None) for iid in item_ids}
+        res = orig_open(owner_user_id, library_id, paths, item_ids, cap, item_cap)
+        for item in res['items']:
+            item['prior_state'] = before[item['item_id']]
+        return res
+
+    fake.open_items = open_with_prior
+    opened = routes.open_members(fake, settings, alice, lib_id, ['a.mp4'],
+                                 endpoint='fridge_warm', app='sprout', library_label='prior-pack')
+    assert opened[0]['state'] == 'queued'
+    row = fake.usage_rows[(alice, 'sprout', 'fridge_warm', 'prior-pack')]
+    assert row['cold_thaws'] == 1 and row['hot_hits'] == 0
+
+
+def test_sequential_upload_hashes_incrementally_without_rereading_disk(tmp_path, monkeypatch):
+    alice = str(uuid4())
+    node_id = str(uuid4())
+    payload = b'INCREMENTAL-HASH-' * 40
+    fake = SharedMetricsFakeStore(tmp_path)
+    lib_id = fake.add_library(alice, 'inc-pack', 'sprout', {'video.mp4': payload})
+    settings = CacheConfig(tmp_path, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET, content_origin=None)
+    browser = make_client(fake, settings, user_id=alice)
+    node_http = make_client(fake, settings, node={'id': node_id, 'owner_user_id': alice})
+
+    assert browser.post(f'/fridge/library/{lib_id}/warm', json={'paths': ['video.mp4']}).status_code == 200
+    iid = cache.item_id(lib_id, 'video.mp4')
+
+    def fail_disk_hash(_path):
+        raise AssertionError('sequential upload should not re-read disk for sha256')
+
+    monkeypatch.setattr(cache, 'file_sha256', fail_disk_hash)
+    mid = len(payload) // 2
+    r1 = node_http.put(
+        f'/fridge/node/cache/{iid}',
+        content=payload[:mid],
+        headers={'Content-Range': f'bytes 0-{mid - 1}/{len(payload)}'},
+    )
+    assert r1.status_code == 200 and r1.json() == {'bytes_ready': mid, 'state': 'filling'}
+    r2 = node_http.put(
+        f'/fridge/node/cache/{iid}',
+        content=payload[mid:],
+        headers={'Content-Range': f'bytes {mid}-{len(payload) - 1}/{len(payload)}'},
+    )
+    assert r2.status_code == 200 and r2.json() == {'bytes_ready': len(payload), 'state': 'hot'}
