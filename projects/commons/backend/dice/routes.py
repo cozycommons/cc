@@ -26,6 +26,9 @@ from dice.live_service import append_command, create_live_match, set_membership
 from dice.live_types import DiceLiveError, DiceLiveProjection, SavedRules
 from dice.live_pregame import pregame_probability as _pregame_probability
 from dice.stats_summary import compute_live_ui_hints, compute_stats_summary
+from dice.throw_odds import MODEL_ID as THROW_MODEL_ID, MODEL_VERSION as THROW_MODEL_VERSION, current_win_probability
+from dice.throw_odds_report import compare_live_odds
+from dice.throw_records import throw_history_for_match
 from dice.virtual_currency import (
     fixed_winner_selections,
     reconcile_match_winner_markets,
@@ -116,6 +119,8 @@ from dice.schemas import (
     LivePulseOut,
     LivePulsePointOut,
     LivePulseVirtualOut,
+    ThrowOddsOut,
+    ThrowOddsReportOut,
     VirtualBankrollOut,
     VirtualLeaderboardEntry,
     VirtualMarketOut,
@@ -541,6 +546,7 @@ def get_live_pulse(request: Request, match_id: str, auth: AuthedUser = Depends(r
     except Exception:
         logger.warning("Live pulse pick context unavailable", exc_info=True)
         virtual = None
+    throw_odds = _throw_odds(request, row, events, pregame_probability)
     return _finished_live_out(request, auth, row, LivePulseOut(
         match_version=row["version"],
         model_id=MODEL_ID,
@@ -561,8 +567,34 @@ def get_live_pulse(request: Request, match_id: str, auth: AuthedUser = Depends(r
             fifa_finish=point.fifa_finish,
             fifa_actor_id=point.fifa_actor_id,
         ) for point in history],
+        throw_odds=throw_odds,
         virtual=virtual,
     ))
+
+
+def _throw_odds(request: Request, row: dict, events: list[dict], pregame: float) -> ThrowOddsOut | None:
+    if row.get("status") == "completed":
+        return None
+    try:
+        history = throw_history_for_match(request.app.state.supabase_admin, row["id"], row["created_at"])
+        probability = current_win_probability(row, events, history, pregame)
+    except Exception:
+        logger.warning("Throw-by-throw odds unavailable", exc_info=True)
+        return None
+    if probability is None:
+        return None
+    return ThrowOddsOut(
+        model_id=THROW_MODEL_ID, model_version=THROW_MODEL_VERSION, team1_win_probability=probability
+    )
+
+
+@router.get("/admin/live-odds-report", response_model=ThrowOddsReportOut)
+def get_live_odds_report(
+    request: Request, auth: AuthedUser = Depends(require_live_authenticated_user)
+) -> ThrowOddsReportOut:
+    if not auth.is_admin:
+        raise HTTPException(status_code=403, detail="Admins only")
+    return ThrowOddsReportOut(**compare_live_odds(request.app.state.supabase_admin))
 
 
 def _finished_live_out(request: Request, auth: AuthedUser, row: dict, payload):

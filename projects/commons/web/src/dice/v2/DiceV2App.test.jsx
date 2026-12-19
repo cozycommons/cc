@@ -226,6 +226,9 @@ describe('Dice v2 (Roman ride)', () => {
     renderV2('/dice/live/m1');
     const chance = Math.round(livePulse.points.at(-1).team1_win_probability * 100);
     expect(await screen.findByText(`${chance}% to win`)).toBeTruthy();
+    const throwChance = Math.round(livePulse.throw_odds.team1_win_probability * 100);
+    expect(screen.getByText('Throw by throw, testing').parentElement.textContent)
+      .toBe(`${throwChance}%Throw by throw, testing${100 - throwChance}%`);
     expect(screen.getByRole('button', { name: /Ana sank it/ }).textContent).toMatch(/1.0/);
     expect(screen.getByText('First to 5, win by 2, ranked')).toBeTruthy();
   });
@@ -432,9 +435,22 @@ describe('Dice v2 (Roman ride)', () => {
     });
   });
 
+  it('tells admins how the new live odds compare', async () => {
+    vi.spyOn(diceV2Api, 'getProfile').mockResolvedValue(mockAuth.profile);
+    vi.spyOn(diceV2Api, 'getProfileGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getLiveOddsReport').mockResolvedValue({
+      verdict: 'insufficient_data', finished_games: 31, games: 12, minimum_games: 40, throws: 480,
+      score_only_error: 0.2104, throw_by_throw_error: 0.1987, improvement: 0.0117, improvement_margin: 0.02,
+    });
+    renderV2('/dice/you');
+    expect(await screen.findByText('12 of 40 games needed. Too early to call.')).toBeTruthy();
+    expect(screen.getByText('0.199')).toBeTruthy();
+  });
+
   it('unifies privacy and SMS settings on YouPage and clears phone numbers', async () => {
     vi.spyOn(diceV2Api, 'getProfile').mockResolvedValue(mockAuth.profile);
     vi.spyOn(diceV2Api, 'getProfileGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getLiveOddsReport').mockRejectedValue(new Error('not needed here'));
     const updateSpy = vi.spyOn(diceV2Api, 'updateMe').mockResolvedValue({
       ...mockAuth.profile,
       phone_number: null,

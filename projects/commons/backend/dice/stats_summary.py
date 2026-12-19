@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from dice.live_projector import effective_event_roots
+from dice.live_turns import read_turn, without_retossed_throws
 from dice.schemas import DiceGame
 
 
@@ -153,53 +154,6 @@ def _team_for_player(teams: dict[str, list[str]], player_id: str | None) -> str 
     return None
 
 
-def _next_turn(
-    team_order: list[str],
-    teams: dict[str, list[str]],
-    active_events: Sequence[dict[str, Any]],
-    retossed_event_ids: set[str],
-) -> dict[str, Any]:
-    unknown = {"thrower_id": None, "dice_back": False}
-    if len(team_order) != 2 or not all(teams.get(team) for team in team_order):
-        return unknown
-
-    throws: list[dict[str, Any]] = []
-    score_was_set = False
-    for event in active_events:
-        if event.get("kind") == "score_checkpoint":
-            throws = []
-            score_was_set = True
-        elif event.get("kind") == "observation" and event.get("id") not in retossed_event_ids:
-            throws.append(event)
-    if not throws:
-        return unknown if score_was_set else {"thrower_id": teams[team_order[0]][0], "dice_back": False}
-
-    throwing_team = None
-    turn_outcomes: list[str] = []
-    last_thrower_by_team: dict[str, str] = {}
-    for throw in throws:
-        team = _team_for_player(teams, throw.get("thrower_id"))
-        if team not in team_order:
-            return unknown
-        if team != throwing_team or len(turn_outcomes) == len(teams[team]):
-            turn_outcomes = []
-        throwing_team = team
-        turn_outcomes.append(throw["outcome"])
-        last_thrower_by_team[team] = throw["thrower_id"]
-
-    turn_is_over = len(turn_outcomes) == len(teams[throwing_team])
-    dice_back = turn_is_over and len(turn_outcomes) > 1 and all(
-        outcome in {"point", "sink"} for outcome in turn_outcomes
-    )
-    next_team = throwing_team
-    if turn_is_over and not dice_back:
-        next_team = next(team for team in team_order if team != throwing_team)
-    members = teams[next_team]
-    last_thrower = last_thrower_by_team.get(next_team)
-    next_index = (members.index(last_thrower) + 1) % len(members) if last_thrower else 0
-    return {"thrower_id": members[next_index], "dice_back": dice_back}
-
-
 def _score_by_event_id(
     active_events: Sequence[dict[str, Any]], retossed_event_ids: set[str]
 ) -> dict[str, list[int]]:
@@ -261,12 +215,22 @@ def compute_live_ui_hints(row: dict[str, Any], events: Sequence[dict[str, Any]])
 
     latest_active_event_id = active_events[-1]["id"] if active_events else None
 
-    turn = _next_turn(team_order, teams, active_events, set(retossed_event_ids))
-    suggested_thrower_id = (pending_retoss or {}).get("thrower_id") or turn["thrower_id"]
+    counted_events = without_retossed_throws(active_events)
+    turn = read_turn(team_order, teams, counted_events)
+    no_play_recorded = not any(
+        event.get("kind") in {"score_checkpoint", "observation"} for event in counted_events
+    )
+    first_thrower_id = (
+        teams[team_order[0]][0]
+        if no_play_recorded and len(team_order) == 2 and all(teams.get(team) for team in team_order)
+        else None
+    )
+    next_thrower_id = turn.thrower_id if turn else first_thrower_id
+    suggested_thrower_id = (pending_retoss or {}).get("thrower_id") or next_thrower_id
 
     return {
         "suggested_thrower_id": suggested_thrower_id,
-        "dice_back": turn["dice_back"] and not pending_retoss,
+        "dice_back": bool(turn and turn.dice_back and not pending_retoss),
         "score_by_event_id": _score_by_event_id(active_events, set(retossed_event_ids)),
         "pending_retoss": pending_retoss,
         "corrected_event_ids": corrected_event_ids,

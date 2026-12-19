@@ -472,6 +472,14 @@ button.dv-player:active { transform: scale(0.98); }
   font-variant-numeric: tabular-nums;
 }
 
+.dv-chance:has(.dv-chance-test) { flex-wrap: wrap; row-gap: 4px; }
+.dv-chance-test {
+  display: flex;
+  flex: 1 0 100%;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
 .dv-chance[data-flipped='true'] { background: linear-gradient(90deg, var(--clay) 50%, var(--blue) 50%); }
 
 .dv-chance-track {
@@ -799,6 +807,7 @@ button.dv-player:active { transform: scale(0.98); }
   .dv-live-main .dv-pips { display: none; }
   .dv-live-main .dv-player { min-height: 46px; padding: 4px 10px; }
   .dv-live-main .dv-chance { padding-bottom: 8px; }
+  .dv-chance-test { display: none; }
   .dv-live-main .dv-pad-head { min-height: 32px; margin-bottom: 4px; }
   .dv-live-main .dv-pad-body { gap: 6px; min-height: 164px; }
   .dv-live-main .dv-pad-grid, .dv-live-main .dv-pad-minor { gap: 6px; }

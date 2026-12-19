@@ -235,6 +235,7 @@ export const diceV2Api = {
   getLiveGames: (token, opts = {}) => request('/live/games', { token, ...opts }),
   getLiveGame: (token, matchId, opts = {}) => request(`/live/games/${matchId}`, { token, ...opts }),
   getLivePulse: (token, matchId, opts = {}) => request(`/live/games/${matchId}/pulse`, { token, ...opts }),
+  getLiveOddsReport: (token, opts = {}) => request('/admin/live-odds-report', { token, ...opts }),
   createLiveGame: async (token, body, idempotencyKey) => {
     const created = await request('/live/games', {
       method: 'POST',

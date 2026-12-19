@@ -255,6 +255,7 @@ export function useServerLiveController({ matchId, auth }) {
     match,
     uiHints: match?.ui_hints || null,
     leftChance: pulse?.points?.at(-1)?.team1_win_probability ?? null,
+    testOdds: pulse?.throw_odds?.team1_win_probability ?? null,
     canScore: isJoined && match?.status !== 'completed',
     isJoined,
     lastToast,

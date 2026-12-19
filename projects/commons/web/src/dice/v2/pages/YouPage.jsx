@@ -155,6 +155,34 @@ function DiceSettings({ auth, profile, onSaved }) {
   );
 }
 
+const ODDS_VERDICTS = {
+  insufficient_data: (report) => `${report.games} of ${report.minimum_games} games needed. Too early to call.`,
+  better: (report) => `Throw-by-throw odds are better over ${report.games} games.`,
+  worse: (report) => `Throw-by-throw odds are worse over ${report.games} games.`,
+  too_close: (report) => `Too close to call after ${report.games} games.`,
+};
+
+function OddsReport({ auth }) {
+  const reportQuery = useDiceQuery('games', 'live-odds-report', ({ signal }) => diceV2Api.getLiveOddsReport(auth.token, { signal }));
+  const report = reportQuery.data;
+  if (!report) return <QueryState query={reportQuery} errorTitle="Couldn’t check the live odds" />;
+  return (
+    <section className="dv-section" aria-label="Live odds test">
+      <h2 className="dv-h2">Live odds test</h2>
+      <div className="dv-list">
+        <div className="dv-row"><span className="dv-row-body">{ODDS_VERDICTS[report.verdict](report)}</span></div>
+        {report.games > 0 && (
+          <>
+            <div className="dv-row"><span className="dv-row-body">Current odds, average error</span><span className="dv-num dv-row-value">{report.score_only_error.toFixed(3)}</span></div>
+            <div className="dv-row"><span className="dv-row-body">Throw by throw, average error</span><span className="dv-num dv-row-value">{report.throw_by_throw_error.toFixed(3)}</span></div>
+          </>
+        )}
+      </div>
+      <p className="dv-note" style={{ paddingInline: 16 }}>Lower is better. Counts games where every throw looks recorded: {report.games} of {report.finished_games} so far. Only admins see this.</p>
+    </section>
+  );
+}
+
 function AppLinks({ auth, isOwn, onSwitchClassic }) {
   if (!isOwn) return null;
   return (
@@ -218,6 +246,7 @@ export default function YouPage({ auth, onSwitchClassic }) {
           <MatchList games={games} />
         </QueryState>
       </section>
+      {isOwn && auth.isAdmin && auth.token && <OddsReport auth={auth} />}
       <AppLinks auth={auth} isOwn={isOwn} onSwitchClassic={onSwitchClassic} />
     </div>
   );

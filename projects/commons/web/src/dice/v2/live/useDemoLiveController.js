@@ -358,6 +358,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
     match,
     uiHints,
     leftChance: projected.probability,
+    testOdds: null,
     canScore: projected.status !== 'completed',
     isJoined: true,
     lastToast,
