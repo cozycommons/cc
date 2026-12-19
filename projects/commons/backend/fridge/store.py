@@ -60,6 +60,8 @@ def iso(moment: datetime) -> str:
 
 
 class Store:
+    open_items_returns_prior_state = True
+
     def __init__(self, client: Client):
         self.client = client
 

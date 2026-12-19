@@ -556,8 +556,8 @@ def _analyze_source_document(
                 "first_shot_speed_ms": 0.0,
                 "moving_shots": 0,
                 "total_shots": 0,
-                "in_smoke": bool(ev.get("thruSmoke") or ev.get("through_smoke")),
-                "had_flash": bool(ev.get("assistedFlash") or ev.get("attackerBlind")),
+                "in_smoke": bool(ev.get("throughSmoke") or ev.get("thruSmoke") or ev.get("through_smoke")),
+                "had_flash": bool(ev.get("flashAssist") or ev.get("assistedFlash") or ev.get("attackerBlind")),
                 "traded": traded,
                 "fell_off_map": fell_off,
                 "intel_clues": [],
@@ -597,38 +597,50 @@ def _analyze_source_document(
 
 
 def round_summary(doc: dict[str, Any], focus: str | None) -> dict[str, Any] | None:
-    count = len(doc.get("rounds") or [])
     board = doc.get("scoreboard") or {}
+    winners = board.get("winners") or []
+    count = max(len(doc.get("rounds") or []), len(winners))
     if not count or not focus or not (board or "damage" in doc):
         return None
-    team = {pid: p.get("team") for pid, p in doc["players"].items()}
+    players = doc.get("players") if isinstance(doc.get("players"), dict) else {}
+    team = {pid: (p or {}).get("team") for pid, p in players.items()}
     mine = team.get(focus)
-    stats = board.get("stats", {}).get(focus, {})
-    winners = board.get("winners") or []
+    stats = (board.get("stats") or {}).get(focus) or {}
     events = board.get("kills")
     if events is None:
         events = [
             {"round": d.get("round"), "t": d.get("t"), "killer": d.get("puuid"), "victim": d.get("victim")}
-            for d in doc["damage"] if isinstance(d, dict) and d.get("killed")
+            for d in (doc.get("damage") or []) if isinstance(d, dict) and d.get("killed")
         ]
     rounds: list[list[dict[str, Any]]] = [[] for _ in range(count)]
     for event in events:
+        if not isinstance(event, dict):
+            continue
         index = event.get("round")
         if isinstance(index, int) and 0 <= index < count:
             rounds[index].append(event)
     timeline = []
     kast = 0
-    complete = bool(board and mine) and all(e.get("assists") is not None and e.get("t") is not None for e in events)
+    has_recorded_events = bool(events) or (stats.get("kills") == 0 and stats.get("deaths") == 0)
+    complete = (
+        bool(board and mine)
+        and has_recorded_events
+        and all(e.get("assists") is not None and e.get("t") is not None for e in events)
+    )
     for i, kills in enumerate(rounds):
         kills.sort(key=lambda e: e.get("t") or 0)
-        duels = [e for e in kills if team.get(e["killer"]) and team.get(e["victim"]) and team[e["killer"]] != team[e["victim"]]]
+        duels = [e for e in kills if team.get(e.get("killer")) and team.get(e.get("victim")) and team[e["killer"]] != team[e["victim"]]]
         first = duels[0] if duels else {}
-        k = sum(e["killer"] == focus for e in duels)
-        deaths = [e for e in kills if e["victim"] == focus]
+        k = sum(e.get("killer") == focus for e in duels)
+        # Riot excludes spike detonation ("Bomb") deaths from player deaths & KAST
+        deaths = [
+            e for e in kills
+            if e.get("victim") == focus and str(e.get("weapon_type") or "").strip().lower() != "bomb"
+        ]
         assisted = any(focus in (e.get("assists") or []) for e in duels)
         traded = complete and any(
-            e["victim"] == death["killer"] and e["killer"] != focus and team[e["killer"]] == mine
-            and 0 <= e["t"] - death["t"] <= 5000
+            e.get("victim") == death.get("killer") and e.get("killer") != focus and team.get(e.get("killer")) == mine
+            and 0 <= (e.get("t") or 0) - (death.get("t") or 0) <= 5000
             for death in deaths for e in duels
         )
         kast += int(bool(k or assisted or not deaths or traded))

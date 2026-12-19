@@ -38,10 +38,27 @@ REEL_LABELS: dict[str, tuple[str, str]] = {
 
 
 def _fisher(k1: int, n1: int, k2: int, n2: int) -> float:
+    """Exact two-sided Fisher test in log-space (sub-millisecond at 50-match scale)."""
+    if n1 <= 0 or n2 <= 0 or not (0 <= k1 <= n1) or not (0 <= k2 <= n2):
+        return 1.0
     k = k1 + k2
-    observed = math.comb(n1, k1) * math.comb(n2, k2)
-    weights = (math.comb(n1, x) * math.comb(n2, k - x) for x in range(max(0, k - n2), min(k, n1) + 1))
-    return sum(w for w in weights if w <= observed) / math.comb(n1 + n2, k)
+    n = n1 + n2
+    lg = math.lgamma
+    log_denom = lg(n + 1) - lg(k + 1) - lg(n - k + 1)
+
+    def _log_num(x: int) -> float:
+        y = k - x
+        return (
+            lg(n1 + 1) - lg(x + 1) - lg(n1 - x + 1)
+            + lg(n2 + 1) - lg(y + 1) - lg(n2 - y + 1)
+        )
+
+    obs = _log_num(k1)
+    tol = obs + 1e-12
+    lo = max(0, k - n2)
+    hi = min(k, n1)
+    total = sum(math.exp(ln - log_denom) for x in range(lo, hi + 1) if (ln := _log_num(x)) <= tol)
+    return min(1.0, max(0.0, total))
 
 
 def _evidence_label(p: float) -> str:
@@ -53,9 +70,11 @@ def flash_peek_focus(trends: list[dict[str, Any]]) -> dict[str, Any] | None:
     you_n = sum(t["close_deaths"] for t in trends)
     lobby = sum(t["lobby_flash_peeks"] for t in trends)
     lobby_n = sum(t["lobby_close_deaths"] for t in trends)
-    if you < 2 or not you_n or not lobby_n:
+    if you < 2 or not you_n or not lobby_n or (you / you_n) <= (lobby / lobby_n):
         return None
     p = _fisher(you, you_n, lobby, lobby_n)
+    if p >= FOCUS_P:
+        return None
     return {
         "id": "flash-peek",
         "reel": "flash_peek",
@@ -171,7 +190,7 @@ def duels_vs_lobby(trends: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def week_summary(trends: list[dict[str, Any]]) -> dict[str, Any]:
-    ranked = [t for t in trends if t["mode"].lower() in {"competitive", "ranked"}]
+    ranked = [t for t in trends if (t.get("mode") or "").lower() in {"competitive", "ranked"}]
     games = (ranked or trends)[-7:]
     playable = [g for g in games if g["has_replay"]]
     habits = rate_focus(playable, include_all=True) + mechanics_focus(playable, include_all=True)
@@ -182,7 +201,7 @@ def week_summary(trends: list[dict[str, Any]]) -> dict[str, Any]:
     evidence = None
     if on[1] and off[1]:
         evidence = {"on": on, "off": off, "p": _fisher(*on, *off)}
-    takeaways = sorted((item for item in habits if item["n"]), key=lambda item: item["p"])
+    takeaways = [item for item in habits if item["n"]]
     for name, pairs in (
         ("Opening duels", [(sum(r["fk"] for r in b["timeline"]), sum(r["fd"] for r in b["timeline"]))
                             for g in games if (b := g.get("scoreboard"))]),
@@ -192,6 +211,7 @@ def week_summary(trends: list[dict[str, Any]]) -> dict[str, Any]:
         won, lost = sum(a for a, _ in pairs), sum(b for _, b in pairs)
         if won + lost:
             takeaways.append({"id": name, "label": name, "won": won, "lost": lost, "n": won + lost, "p": _sign_test(won, lost)})
+    takeaways.sort(key=lambda item: item["p"])
     return {
         "ids": [g["match_id"] for g in games], "ranked": bool(ranked), "habits": habits,
         "focus": [item["id"] for item in focus], "height_shots": evidence,
@@ -327,9 +347,10 @@ def build_insights(supabase, user_id: str, game_id: str = DEFAULT_GAME) -> dict[
             }
             duel = clip["metrics_json"].get("duel") or {}
             tags = list(clip["reel_tags"])
+            metric_defs = {m.key: m for m in mechanics.METRICS}
             for item in week["habits"]:
                 key = item["id"].removeprefix("mech-")
-                if key in duel and duel[key] > item["lobby"]:
+                if key in duel and key in metric_defs and _worse(duel[key], item["lobby"], metric_defs[key].better) is True:
                     tags.append(item["reel"])
             for tag in tags:
                 if tag not in reel_labels:

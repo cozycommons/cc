@@ -586,9 +586,6 @@ async def simulate_shared_flash_throw(
     """Allow bounded read-only Flash Lab single-throw simulation strictly on the shared match's map."""
     store = _store(request)
     assets_store = _assets(request)
-    if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
-        raise HTTPException(429, "Shared flash simulator is busy; please retry in a moment")
-
     def _run():
         resolved = store.resolve_shared_match(share_token, include_details=False)
         if resolved is None:
@@ -598,10 +595,15 @@ async def simulate_shared_flash_throw(
         map_id = str(match.get("map_id") or "").strip().lower()
         if payload.map_id.strip().lower() != map_id or payload.game_id != game_id:
             raise HTTPException(403, "Flash simulation is restricted to the shared match's map")
-        return flash_service.simulate_throw(
-            assets_store,
-            **payload.model_dump(exclude={"version_sha256"}),
-        )
+        if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
+            raise HTTPException(429, "Shared flash simulator is busy; please retry in a moment")
+        try:
+            return flash_service.simulate_throw(
+                assets_store,
+                **payload.model_dump(exclude={"version_sha256"}),
+            )
+        finally:
+            _SHARED_SIM_SEMAPHORE.release()
 
     try:
         return await run_in_threadpool(_run)
@@ -613,8 +615,6 @@ async def simulate_shared_flash_throw(
         raise HTTPException(404, str(err)) from None
     except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
         raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
-    finally:
-        _SHARED_SIM_SEMAPHORE.release()
 
 
 @router.get("/shared/{share_token}/notes")
@@ -645,9 +645,6 @@ async def check_shared_flash_hold(
     """Evaluate tucked cover sightlines strictly on the shared match's map."""
     store = _store(request)
     assets_store = _assets(request)
-    if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
-        raise HTTPException(429, "Shared flash simulator is busy; please retry in a moment")
-
     def _run():
         resolved = store.resolve_shared_match(share_token, include_details=False)
         if resolved is None:
@@ -657,10 +654,15 @@ async def check_shared_flash_hold(
         map_id = str(match.get("map_id") or "").strip().lower()
         if payload.map_id.strip().lower() != map_id or payload.game_id != game_id:
             raise HTTPException(403, "Hold check is restricted to the shared match's map")
-        return flash_service.check_hold_los(
-            assets_store,
-            **payload.model_dump(exclude={"version_sha256"}),
-        )
+        if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
+            raise HTTPException(429, "Shared flash simulator is busy; please retry in a moment")
+        try:
+            return flash_service.check_hold_los(
+                assets_store,
+                **payload.model_dump(exclude={"version_sha256"}),
+            )
+        finally:
+            _SHARED_SIM_SEMAPHORE.release()
 
     try:
         return await run_in_threadpool(_run)
@@ -672,8 +674,6 @@ async def check_shared_flash_hold(
         raise HTTPException(404, str(err)) from None
     except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
         raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
-    finally:
-        _SHARED_SIM_SEMAPHORE.release()
 
 
 def _public_map_descriptor(map_meta: dict[str, Any], game_id: str) -> dict[str, Any]:

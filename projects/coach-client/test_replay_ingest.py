@@ -150,6 +150,7 @@ class ReplayIngestTests(unittest.TestCase):
         match["rounds"][0]["winning_team"] = "Red"
         match["players"][0]["stats"] = {"score": 500, "damage": {"dealt": 275}}
         match["kills"][0]["assistants"] = [{"puuid": "mate"}]
+        match["kills"][0]["weapon"] = {"name": "Spike", "type": "Bomb"}
         with tempfile.TemporaryDirectory() as tmp:
             export = Path(tmp)
             write_export(export)
@@ -159,7 +160,18 @@ class ReplayIngestTests(unittest.TestCase):
         self.assertEqual(board["winners"], ["Red", None])
         self.assertEqual(board["stats"]["player-a"]["damage"], 275)
         self.assertEqual(board["stats"]["player-a"]["score"], 500)
-        self.assertEqual(board["kills"][0], {"round": 0, "t": 2000, "killer": "player-a", "victim": "player-b", "assists": ["mate"]})
+        self.assertEqual(
+            board["kills"][0],
+            {
+                "round": 0,
+                "t": 2000,
+                "killer": "player-a",
+                "victim": "player-b",
+                "assists": ["mate"],
+                "weapon_type": "Bomb",
+            },
+        )
+        self.assertIsNone(board["kills"][1]["weapon_type"])
 
     def test_build_produces_compact_recording(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

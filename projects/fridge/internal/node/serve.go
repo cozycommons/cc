@@ -41,7 +41,7 @@ type ServeOptions struct {
 
 func (o *ServeOptions) defaults() {
 	if o.Thaws <= 0 {
-		o.Thaws = 2
+		o.Thaws = 4
 	}
 	if o.Idle == 0 {
 		o.Idle = 5 * time.Second

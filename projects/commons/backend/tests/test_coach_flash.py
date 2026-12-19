@@ -380,3 +380,16 @@ def test_flash_routes_reject_invalid_coordinates_before_loading_maps(tmp_path: P
                 headers={"Content-Type": "application/json"},
             )
             assert response.status_code == 422, response.text
+
+
+def test_collision_mesh_nan_and_dodge_window_span_clamped() -> None:
+    wall = [400, -500, 0, 400, 500, 0, 400, 500, 500]
+    mesh = flash_sim.CollisionMesh.from_raw_cm(wall)
+    assert mesh.raycast((float("nan"), 0.0, 1.0), (1.0, 0.0, 0.0)) is None
+    assert mesh.raycast((0.0, 0.0, 1.0), (float("inf"), 0.0, 0.0)) is None
+    assert mesh.has_los((0.0, 0.0, 1.0), (float("nan"), 0.0, 1.0)) is False
+
+    # Extreme malformed timestamp span is clamped instead of spinning
+    huge_path = [[0.0, 0.0, 0.0, 160.0], [1e7, 100.0, 0.0, 160.0]]
+    res = flash_sim.dodge_window_ms(None, huge_path, [1e7, 100.0, 0.0, 160.0], (-200.0, 0.0, 160.0))
+    assert res is not None

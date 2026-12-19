@@ -37,6 +37,10 @@ CHANNELS = ("stable", "preview", "mod")
 MAX_RECIPE_BYTES = 128 * 1024
 MAX_RECIPES_PER_USER = 100
 _insert_lock = threading.Lock()
+PORTAL_LISTING_SECONDS = 30.0
+_portal_lock = threading.Lock()
+_portal_generation = 0
+_portal_listing: tuple[object, float, list[dict]] | None = None
 
 router = APIRouter()
 
@@ -200,6 +204,7 @@ class RecipeStore:
         expires_at = None if clean["channel"] == "stable" else now_s + int(ttl_days) * 86400
         payload = {**clean, "expires_at": expires_at, "updated_at": now_iso}
         row = self._update(existing, payload) if existing else self._insert(payload, actor_id)
+        forget_portal_recipes()
         return annotate_recipe(row, now=now_s)
 
     def attach(self, recipe_id: str, package_digest: str, *, actor_id: str | None,
@@ -225,6 +230,7 @@ class RecipeStore:
             "expires_at": expires_at,
             "updated_at": now_iso,
         })
+        forget_portal_recipes()
         return annotate_recipe(row, now=now_s)
 
     def delete(self, recipe_id: str, *, actor_id: str) -> bool:
@@ -234,7 +240,30 @@ class RecipeStore:
         query = self.client.table("arcade_recipes").delete().eq("recipe_id", recipe_id)
         if existing.get("created_by") is not None:
             query = query.eq("created_by", existing["created_by"])
-        return bool(query.execute().data)
+        deleted = bool(query.execute().data)
+        forget_portal_recipes()
+        return deleted
+
+
+def portal_recipes(client) -> list[dict]:
+    global _portal_listing
+    now = time.monotonic()
+    with _portal_lock:
+        cached, generation = _portal_listing, _portal_generation
+    if cached is not None and cached[0] is client and cached[1] > now:
+        return cached[2]
+    items = RecipeStore(client).list()
+    with _portal_lock:
+        if generation == _portal_generation:
+            _portal_listing = (client, now + PORTAL_LISTING_SECONDS, items)
+    return items
+
+
+def forget_portal_recipes() -> None:
+    global _portal_listing, _portal_generation
+    with _portal_lock:
+        _portal_generation += 1
+        _portal_listing = None
 
 
 def recipe_store(request: Request) -> RecipeStore:

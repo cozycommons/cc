@@ -169,6 +169,92 @@
 .loop-lab small { display: block; font-weight: normal; font-size: var(--text-xs); }
 .loop-lab [data-slot="button"]:hover, .loop-queue [data-slot="button"]:hover { background: var(--muted); }
 
+.loop-subview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.loop-subhint {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  margin-left: 4px;
+}
+
+.loop-row-link,
+.loop-round-game {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 5px;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--terra-ink) 55%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.loop-row-link:hover,
+.loop-round-game:hover {
+  color: var(--terra-ink);
+  background: var(--muted);
+}
+
+.loop-sheet tbody tr.is-playable-row:hover {
+  background: color-mix(in srgb, var(--muted) 65%, transparent);
+}
+
+.loop-round.is-interactive {
+  appearance: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+  color: inherit;
+  transition: transform 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.loop-round.is-interactive[data-round="lost"] {
+  border-color: var(--input);
+}
+
+.loop-round.is-interactive[data-round="unknown"] {
+  border-style: dashed;
+  border-color: var(--border);
+}
+
+.loop-round.is-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--terra-ink);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.loop-mark-tally {
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+
+.loop-complete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 4px;
+}
+
+.loop-complete-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 @media (max-width: 740px) {
   .loop-today, .loop-player, .loop-rounds { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .tape-loop { padding: 14px; }

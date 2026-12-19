@@ -418,10 +418,12 @@ export default function CoachViewer3D({
     }
 
     const shareBtn = rootEl.querySelector('#coach-share-btn');
+    let shareResetTimer = null;
     if (shareBtn && matchId && typeof onShareClipRef.current === 'function') {
       shareBtn.hidden = false;
+      shareBtn.textContent = 'Share';
       shareBtn.onclick = async () => {
-        const prev = shareBtn.textContent;
+        clearTimeout(shareResetTimer);
         shareBtn.disabled = true;
         shareBtn.textContent = 'Copying…';
         try {
@@ -436,12 +438,13 @@ export default function CoachViewer3D({
             },
           );
           const copied = typeof result === 'object' ? result?.copied : Boolean(result);
+          const published = typeof result === 'object' ? Boolean(result?.published) : false;
           const url = typeof result === 'object' ? result?.url : '';
           if (copied) {
-            shareBtn.textContent = 'Link copied!';
+            shareBtn.textContent = published ? 'Made public · Copied!' : 'Link copied!';
           } else if (url) {
             window.prompt('Copy public replay link', url);
-            shareBtn.textContent = 'Link ready';
+            shareBtn.textContent = published ? 'Made public · Ready' : 'Link ready';
           } else {
             shareBtn.textContent = 'Copy failed';
           }
@@ -449,9 +452,9 @@ export default function CoachViewer3D({
           shareBtn.textContent = 'Copy failed';
         } finally {
           shareBtn.disabled = false;
-          setTimeout(() => {
-            if (shareBtn.isConnected) shareBtn.textContent = prev;
-          }, 2200);
+          shareResetTimer = setTimeout(() => {
+            if (shareBtn.isConnected) shareBtn.textContent = 'Share';
+          }, 2400);
         }
       };
     }
@@ -516,8 +519,10 @@ export default function CoachViewer3D({
 
     // Collaborative timestamped film-review notes inside #notes-panel (imperative, zero 60fps React renders)
     let notesCancelled = false;
+    let notesStampTimer = null;
     const notesPanel = rootEl.querySelector('#notes-panel');
     const notesTab = rootEl.querySelector('#drawer-tab-notes');
+    const notesPane = rootEl.querySelector('#drawer-pane-notes');
     const fmtNoteTime = (sec) => {
       const a = Math.max(0, Number(sec) || 0);
       return `${String(Math.floor(a / 60)).padStart(2, '0')}:${(a % 60).toFixed(2).padStart(5, '0')}`;
@@ -533,13 +538,18 @@ export default function CoachViewer3D({
     let notesBusy = false;
 
     if (notesTab) notesTab.hidden = !notesEnabled;
-    const renderNotes = () => {
-      if (!notesPanel || notesCancelled) return;
-      if (notesTab) {
-        notesTab.hidden = !notesEnabled;
-        notesTab.textContent = notesState.length ? `Notes (${notesState.length})` : 'Notes';
-      }
-      if (!notesEnabled) return;
+
+    const updateLiveStamp = () => {
+      if (notesCancelled || !notesPanel || !notesPane || notesPane.hidden) return;
+      const stampEl = notesPanel.querySelector('#note-live-stamp');
+      if (!stampEl) return;
+      const live = controllerRef.current?.getShareState?.() || { round: startRound, t: 0, mode: viewerModeRef.current };
+      const label = `R${(live.round ?? 0) + 1} · ${fmtNoteTime(live.t ?? 0)}`;
+      if (stampEl.textContent !== label) stampEl.textContent = label;
+    };
+
+    const mountNotesShell = () => {
+      if (!notesPanel || !notesEnabled) return;
       const canPost = Boolean(tokenRef.current) && !shareToken;
       const live = controllerRef.current?.getShareState?.() || { round: startRound, t: 0, mode: viewerModeRef.current };
       const stampLabel = `R${(live.round ?? 0) + 1} · ${fmtNoteTime(live.t ?? 0)}`;
@@ -548,11 +558,67 @@ export default function CoachViewer3D({
           `<div class="note-form-top"><span class="note-stamp-pill" id="note-live-stamp">${escNote(stampLabel)}</span>` +
           `<select id="note-tag" aria-label="Note category"><option value="note">Note</option><option value="timing">Timing</option><option value="utility">Utility</option><option value="callout">Callout</option><option value="good">Good play</option></select></div>` +
           `<textarea id="note-text" rows="2" maxlength="500" placeholder="Pin a note at this moment…"></textarea>` +
-          `<div class="note-form-actions"><button type="submit" class="fl-btn primary"${notesBusy ? ' disabled' : ''}>${notesBusy ? 'Saving…' : 'Pin note'}</button></div>` +
+          `<div class="note-form-actions"><button type="submit" id="note-submit" class="fl-btn primary">Pin note</button></div>` +
           `</form>`
         : `<p class="fl-empty">Sign in to Cozy Commons to pin timestamped film-review notes on this replay.</p>`;
-      const errHtml = notesErr ? `<p class="fl-empty" role="alert">${escNote(notesErr)}</p>` : '';
-      const listHtml = notesState.length
+      notesPanel.innerHTML = composerHtml + `<p class="fl-empty" id="note-err" role="alert" hidden></p><div class="note-list" id="note-list"></div>`;
+
+      const form = notesPanel.querySelector('#note-form');
+      if (form) {
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          const txtEl = notesPanel.querySelector('#note-text');
+          const tagEl = notesPanel.querySelector('#note-tag');
+          const text = String(txtEl?.value || '').trim();
+          if (!text || notesBusy) return;
+          const snap = controllerRef.current?.getShareState?.() || { round: startRound, t: 0, mode: viewerModeRef.current };
+          notesBusy = true;
+          notesErr = '';
+          renderNotesList();
+          try {
+            const res = await notesApi.addMatchNote(tokenRef.current, matchId, {
+              gameId,
+              roundNum: Number(snap.round ?? 0),
+              tSec: Number(snap.t ?? 0),
+              mode: snap.mode === 'study' ? 'study' : snap.mode === 'lab' ? 'lab' : 'round',
+              tag: tagEl?.value || 'note',
+              text,
+            });
+            if (notesCancelled) return;
+            notesState = Array.isArray(res?.notes) ? res.notes : notesState;
+            if (txtEl) txtEl.value = '';
+          } catch (err) {
+            if (!notesCancelled) notesErr = err?.message || 'Could not save note.';
+          } finally {
+            notesBusy = false;
+            renderNotesList();
+          }
+        };
+      }
+      notesStampTimer = setInterval(updateLiveStamp, 250);
+    };
+
+    const renderNotesList = () => {
+      if (!notesPanel || notesCancelled) return;
+      if (notesTab) {
+        notesTab.hidden = !notesEnabled;
+        notesTab.textContent = notesState.length ? `Notes (${notesState.length})` : 'Notes';
+      }
+      if (!notesEnabled) return;
+      const submitBtn = notesPanel.querySelector('#note-submit');
+      if (submitBtn) {
+        submitBtn.disabled = notesBusy;
+        submitBtn.textContent = notesBusy ? 'Saving…' : 'Pin note';
+      }
+      const errEl = notesPanel.querySelector('#note-err');
+      if (errEl) {
+        errEl.hidden = !notesErr;
+        errEl.textContent = notesErr || '';
+      }
+      const listEl = notesPanel.querySelector('#note-list');
+      if (!listEl) return;
+      const canCopy = typeof onShareClipRef.current === 'function';
+      listEl.innerHTML = notesState.length
         ? notesState
             .map((n) => {
               const author = n.author_username ? `@${n.author_username}` : n.author_name || 'Player';
@@ -566,7 +632,7 @@ export default function CoachViewer3D({
                 `</div>` +
                 `<p class="note-body">${escNote(n.text)}</p>` +
                 `<div class="note-card-actions">` +
-                `<button type="button" class="fl-btn" data-copy-note="${escNote(n.id)}">Copy link</button>` +
+                (canCopy ? `<button type="button" class="fl-btn" data-copy-note="${escNote(n.id)}">Copy link</button>` : '') +
                 (n.can_delete ? `<button type="button" class="fl-del" data-del-note="${escNote(n.id)}" aria-label="Delete note">✕</button>` : '') +
                 `</div>` +
                 `</article>`
@@ -575,67 +641,40 @@ export default function CoachViewer3D({
             .join('')
         : `<p class="fl-empty">No review notes yet. Pause at a key play and pin a note so anyone opening this link can jump straight to it.</p>`;
 
-      notesPanel.innerHTML = composerHtml + errHtml + `<div class="note-list">${listHtml}</div>`;
-
-      const form = notesPanel.querySelector('#note-form');
-      if (form) {
-        form.onsubmit = async (e) => {
-          e.preventDefault();
-          const txtEl = notesPanel.querySelector('#note-text');
-          const tagEl = notesPanel.querySelector('#note-tag');
-          const text = String(txtEl?.value || '').trim();
-          if (!text || notesBusy) return;
-          const snap = controllerRef.current?.getShareState?.() || { round: startRound, t: 0, mode: viewerModeRef.current };
-          notesBusy = true;
-          notesErr = '';
-          renderNotes();
-          try {
-            const res = await notesApi.addMatchNote(tokenRef.current, matchId, {
-              gameId,
-              roundNum: Number(snap.round ?? 0),
-              tSec: Number(snap.t ?? 0),
-              mode: snap.mode === 'study' ? 'study' : snap.mode === 'lab' ? 'lab' : 'round',
-              tag: tagEl?.value || 'note',
-              text,
-            });
-            if (notesCancelled) return;
-            notesState = Array.isArray(res?.notes) ? res.notes : notesState;
-          } catch (err) {
-            if (!notesCancelled) notesErr = err?.message || 'Could not save note.';
-          } finally {
-            notesBusy = false;
-            renderNotes();
-          }
-        };
-      }
-      for (const btn of notesPanel.querySelectorAll('[data-jump-round]')) {
+      for (const btn of listEl.querySelectorAll('[data-jump-round]')) {
         btn.onclick = () => {
           const rNum = Number(btn.dataset.jumpRound);
           const tSec = Number(btn.dataset.jumpT);
-          controllerRef.current?.jumpTo?.(rNum, tSec);
+          Promise.resolve(controllerRef.current?.jumpTo?.(rNum, tSec)).catch(() => {});
         };
       }
-      for (const btn of notesPanel.querySelectorAll('[data-copy-note]')) {
+      for (const btn of listEl.querySelectorAll('[data-copy-note]')) {
         btn.onclick = async () => {
           const note = notesState.find((n) => n.id === btn.dataset.copyNote);
           if (!note || typeof onShareClipRef.current !== 'function') return;
-          const prev = btn.textContent;
+          btn.disabled = true;
           btn.textContent = 'Copying…';
           try {
             const r = await onShareClipRef.current({ round: note.round_num, t: note.t_sec, mode: note.mode || 'round' });
             const copied = typeof r === 'object' ? r?.copied : Boolean(r);
+            const published = typeof r === 'object' ? Boolean(r?.published) : false;
             const url = typeof r === 'object' ? r?.url : '';
-            if (copied) btn.textContent = 'Copied!';
+            if (copied) btn.textContent = published ? 'Made public · Copied!' : 'Copied!';
             else if (url) {
               window.prompt('Copy timestamped replay link', url);
               btn.textContent = 'Ready';
+            } else {
+              btn.textContent = 'Copy failed';
             }
+          } catch {
+            btn.textContent = 'Copy failed';
           } finally {
-            setTimeout(() => { if (btn.isConnected) btn.textContent = prev; }, 1800);
+            btn.disabled = false;
+            setTimeout(() => { if (btn.isConnected) btn.textContent = 'Copy link'; }, 1800);
           }
         };
       }
-      for (const btn of notesPanel.querySelectorAll('[data-del-note]')) {
+      for (const btn of listEl.querySelectorAll('[data-del-note]')) {
         btn.onclick = async () => {
           const id = btn.dataset.delNote;
           if (!id || !tokenRef.current) return;
@@ -643,12 +682,12 @@ export default function CoachViewer3D({
             const res = await notesApi.deleteMatchNote(tokenRef.current, matchId, id, { gameId });
             if (!notesCancelled) {
               notesState = Array.isArray(res?.notes) ? res.notes : notesState.filter((n) => n.id !== id);
-              renderNotes();
+              renderNotesList();
             }
           } catch (err) {
             if (!notesCancelled) {
               notesErr = err?.message || 'Could not delete note.';
-              renderNotes();
+              renderNotesList();
             }
           }
         };
@@ -656,18 +695,21 @@ export default function CoachViewer3D({
     };
 
     if (notesEnabled && notesPanel) {
-      renderNotes();
+      mountNotesShell();
+      renderNotesList();
       notesApi.listMatchNotes(matchId, { token: tokenRef.current, gameId, shareToken })
         .then((res) => {
           if (notesCancelled) return;
           notesState = Array.isArray(res?.notes) ? res.notes : [];
-          renderNotes();
+          renderNotesList();
         })
         .catch(() => {});
     }
 
     return () => {
       notesCancelled = true;
+      clearTimeout(shareResetTimer);
+      clearInterval(notesStampTimer);
       controllerRef.current = null;
       opening?.finish();
       controller?.();

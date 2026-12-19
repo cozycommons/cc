@@ -239,6 +239,7 @@ class CoachStore:
             **row,
             "accounts": norm_accounts,
             "display_name": commons_info.get("display_name") or "",
+            "username": commons_info.get("username") or "",
             "avatar_url": commons_info.get("avatar_url"),
         }
 
@@ -547,7 +548,7 @@ class CoachStore:
         limit = max(1, min(100, int(limit)))
         clean_query = str(player_handle or "").strip()
 
-        all_rows = (
+        query = (
             self.supabase.table("coach_matches")
             .select(
                 "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
@@ -555,7 +556,11 @@ class CoachStore:
             )
             .eq("game_id", game_id)
             .eq("has_replay", True)
-            .order("played_at", desc=True, nullsfirst=False)
+        )
+        if hasattr(query, "or_"):
+            query = query.or_("stats_json->>visibility.is.null,stats_json->>visibility.neq.private")
+        all_rows = (
+            query.order("played_at", desc=True, nullsfirst=False)
             .order("updated_at", desc=True)
             .limit(max(limit, 100))
             .execute()
@@ -688,10 +693,11 @@ class CoachStore:
         )
         if separator:
             query = query.like("replay_object_key", f"%/{validate_upload_id(upload_id)}.json.gz")
-        rows = query.limit(2).execute().data or []
-        if len(rows) != 1 or not rows[0].get("has_replay") or not is_match_public(rows[0]):
+        rows = query.limit(2 if separator else 10).execute().data or []
+        public_rows = [r for r in rows if r.get("has_replay") and is_match_public(r)]
+        if len(public_rows) != 1:
             return None
-        row = rows[0]
+        row = public_rows[0]
         owner_uid = str(row["user_id"])
         sanitized = _sanitize_match_row(row, include_owner=False)
         return owner_uid, self._hydrate_public_match(owner_uid, game_id, match_id, sanitized, include_details)
@@ -715,14 +721,24 @@ class CoachStore:
         )
         if separator:
             query = query.like("replay_object_key", f"%/{validate_upload_id(upload_id)}.json.gz")
-        rows = query.limit(2).execute().data or []
-        if len(rows) != 1 or not rows[0].get("has_replay"):
-            return None
-        row = rows[0]
-        if not allow_private and not is_match_public(row):
-            if not allow_private_for_uid or str(row.get("user_id") or "") != str(allow_private_for_uid):
-                return None
-        return row
+        rows = query.limit(2 if separator else 10).execute().data or []
+        visible = [
+            r
+            for r in rows
+            if r.get("has_replay")
+            and (
+                allow_private
+                or is_match_public(r)
+                or (allow_private_for_uid is not None and str(r.get("user_id") or "") == str(allow_private_for_uid))
+            )
+        ]
+        if len(visible) == 1:
+            return visible[0]
+        if len(visible) > 1 and not separator and allow_private_for_uid is not None:
+            own = [r for r in visible if str(r.get("user_id") or "") == str(allow_private_for_uid)]
+            if len(own) == 1:
+                return own[0]
+        return None
 
     def list_match_notes(
         self,
