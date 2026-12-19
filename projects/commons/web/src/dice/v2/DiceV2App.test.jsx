@@ -401,6 +401,33 @@ describe('Dice v2 (Roman ride)', () => {
     expect(screen.getByRole('link', { name: /View match/i })).toBeTruthy();
   });
 
+  it('leads the home page with the last session, stats and rankings', async () => {
+    const seat = (name, team, before, after, sinks = 0) => ({
+      user_id: name, display_name: name, avatar_url: null, team, sinks, self_sinks: 0, elo_before: before, elo_after: after,
+    });
+    const game = (id, minutesAgo, sinks) => ({
+      id, ranked: true, team1_score: 5, team2_score: 3, played_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+      players: [seat('Ana', 1, 1500, 1512, sinks), seat('Ben', 1, 1500, 1512), seat('Cal', 2, 1500, 1488), seat('Dee', 2, 1500, 1488)],
+    });
+    vi.spyOn(diceV2Api, 'getLiveGames').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getGames').mockResolvedValue([game('g2', 10, 3), game('g1', 40, 1)]);
+    vi.spyOn(diceV2Api, 'getPhotos').mockResolvedValue([]);
+    vi.spyOn(diceV2Api, 'getStatsSummary').mockRejectedValue(new Error('summary down'));
+    vi.spyOn(diceV2Api, 'getEloLeaderboard').mockResolvedValue([
+      { user_id: 'Ana', display_name: 'Ana', elo_rating: 1524, rank: 1 },
+      { user_id: 'user-1', display_name: 'Admin Tester', elo_rating: 1500, rank: 2 },
+    ]);
+
+    renderV2('/dice');
+
+    const recap = within(await screen.findByRole('region', { name: 'Last session' }));
+    expect(recap.getByRole('heading', { name: 'Ana & Ben went 2–0' })).toBeTruthy();
+    expect(recap.getAllByRole('img', { name: '0 won, 2 lost' })).toHaveLength(2);
+    const stats = within(screen.getByRole('region', { name: 'Last 2 games' }));
+    expect(stats.getByRole('link', { name: /Most sinks/ }).textContent).toMatch(/4 in 2 games.*Ana/);
+    expect(await screen.findByText('24 behind Ana')).toBeTruthy();
+  });
+
   it('renders consolidated 4-tab bottom nav and server-derived streaks on Ranks', async () => {
     vi.spyOn(diceV2Api, 'getEloLeaderboard').mockResolvedValue([
       { user_id: 'user-1', display_name: 'Admin Tester', elo_rating: 1580, rank: 1, is_tied: false, ranked_wins: 8, ranked_losses: 4 },
