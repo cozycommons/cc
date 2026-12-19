@@ -7,7 +7,7 @@ import { FridgeCourseStudio } from "./FridgeCourseStudio";
 import { findCatalogLibrary } from "../roadmapModel";
 
 const CATALOG_PACK_RE =
-  /^(sprout-catalog(?:-v\d+)?|sprout-pdfs|sprout-packs|sprout-corpus|sprout-canto-mando-|sprout-cantonese-)/;
+  /^(sprout-catalog(?:-v\d+)?|sprout-pdfs|sprout-extra-videos|sprout-packs|sprout-corpus|sprout-canto-mando-|sprout-cantonese-)/;
 const DATA_ONLY_LIB_RE = /^(sprout-packs|sprout-corpus)$/;
 
 interface RoadmapViewProps {

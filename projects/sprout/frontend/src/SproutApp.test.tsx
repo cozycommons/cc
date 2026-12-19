@@ -782,6 +782,7 @@ describe("Sprout frontend", () => {
   test("renders Sprout Course Library, winding SVG roadmap, thumbnails, PDFs, DO progress sync, and Fridge video player from sprout-catalog", async () => {
     const catalogBase = "https://api.cozycommons.dev/fridge/c/v2_cat_tok/";
     const videoBase = "https://api.cozycommons.dev/fridge/c/v2_vid_tok/";
+    const extraBase = "https://api.cozycommons.dev/fridge/c/v2_extra_tok/";
     const pdfBase = "https://api.cozycommons.dev/fridge/c/v2_pdf_tok/";
     const warmed: Array<{ lib: string; paths: string[] }> = [];
     const progressCalls: Array<{ lesson_id: string; course_id: string; completed: boolean }> = [];
@@ -820,6 +821,7 @@ describe("Sprout frontend", () => {
                   seconds: 95,
                   bytes: 9_000_000,
                   fridgePath: "videos/bbbb2222.mp4",
+                  fridgeLabel: "sprout-extra-videos",
                   thumbPath: "thumbs/bbbb2222.jpg",
                 },
               ],
@@ -907,6 +909,16 @@ describe("Sprout frontend", () => {
                 published_at: "2026-12-17T00:05:00Z",
               },
               {
+                library_id: "lib-extra",
+                label: "sprout-extra-videos",
+                kind: "media",
+                entry: "",
+                app: "sprout",
+                member_count: 132,
+                bytes: 3_500_000_000,
+                published_at: "2026-12-17T00:05:00Z",
+              },
+              {
                 library_id: "lib-pdfs",
                 label: "sprout-pdfs",
                 kind: "media",
@@ -939,6 +951,16 @@ describe("Sprout frontend", () => {
                 bytes_ready: 47_000_000,
                 pinned: false,
               },
+            ],
+            next: null,
+          });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-extra/ticket")) {
+          return Response.json({ base_url: extraBase, expires_at: "2099-01-01T00:00:00Z" });
+        }
+        if (url.endsWith("/_commons/fridge/library/lib-extra/members")) {
+          return Response.json({
+            members: [
               {
                 path: "videos/bbbb2222.mp4",
                 size: 47_000_000,
@@ -1038,7 +1060,7 @@ describe("Sprout frontend", () => {
     });
     expect(secondPart?.getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelector('[data-testid="sprout-studio-video"]')?.getAttribute("src")).toBe(
-      `${videoBase}videos/bbbb2222.mp4`,
+      `${extraBase}videos/bbbb2222.mp4`,
     );
 
     const pdfBtn = Array.from(container.querySelectorAll("button")).find((b) =>
