@@ -604,6 +604,14 @@ describe("Sprout frontend", () => {
     });
 
     expect(warmed).toEqual([["unit1/lesson1.mp4", "unit1/lesson1.vtt"]]);
+    const coldVideo = container.querySelector('[data-testid="sprout-fridge-video"]');
+    expect(coldVideo?.getAttribute("src")).toBe(`${ticketBase}unit1/lesson1.mp4`);
+    expect(container.textContent).toContain("Fetching video…");
+
+    await act(async () => {
+      coldVideo?.dispatchEvent(new Event("error"));
+    });
+    expect(container.querySelector('[data-testid="sprout-fridge-video"]')).toBeNull();
     expect(container.textContent).toContain("Thawing from your freezer");
 
     members = members.map((m) => ({
@@ -785,6 +793,7 @@ describe("Sprout frontend", () => {
     const extraBase = "https://api.cozycommons.dev/fridge/c/v2_extra_tok/";
     const pdfBase = "https://api.cozycommons.dev/fridge/c/v2_pdf_tok/";
     const warmed: Array<{ lib: string; paths: string[] }> = [];
+    let firstPartState = "queued";
     const progressCalls: Array<{ lesson_id: string; course_id: string; completed: boolean }> = [];
 
     const mockCatalog = {
@@ -947,7 +956,7 @@ describe("Sprout frontend", () => {
                 path: "videos/aaaa1111.mp4",
                 size: 47_000_000,
                 content_type: "video/mp4",
-                state: "hot",
+                state: firstPartState,
                 bytes_ready: 47_000_000,
                 pinned: false,
               },
@@ -1054,8 +1063,27 @@ describe("Sprout frontend", () => {
 
     await clickLink('a.desk-part-card[href="#/lesson/l-1"]');
     expect(container.querySelector('[data-testid="sprout-lesson-view"]')).toBeTruthy();
-    const videoEl = container.querySelector('[data-testid="sprout-studio-video"]') as HTMLVideoElement | null;
-    expect(videoEl?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
+    const studioVideo = () => container.querySelector('[data-testid="sprout-studio-video"]');
+    expect(studioVideo()?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
+    expect(container.textContent).toContain("Queued");
+    expect(container.textContent).toContain("Fetching video…");
+
+    vi.useFakeTimers();
+    await act(async () => {
+      studioVideo()?.dispatchEvent(new Event("error"));
+    });
+    expect(studioVideo()).toBeNull();
+    expect(container.textContent).toContain("Thawing from your Google Drive freezer");
+    firstPartState = "filling";
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3600);
+    });
+    vi.useRealTimers();
+    expect(studioVideo()?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
+    await act(async () => {
+      studioVideo()?.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(container.textContent).not.toContain("Fetching video…");
 
     const secondPart = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Part 2 · 1:35"),

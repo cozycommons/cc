@@ -1091,6 +1091,22 @@ button {
   display: block;
 }
 
+.sp-fridge-video-frame {
+  position: relative;
+}
+
+.sp-fridge-video-status {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--color-media-surface-2);
+  color: var(--color-media-text);
+  pointer-events: none;
+}
+
 .sp-fridge-audio {
   width: 100%;
 }
