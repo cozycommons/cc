@@ -48,27 +48,6 @@
   -webkit-font-smoothing: antialiased;
 }
 
-@media (prefers-color-scheme: dark) {
-  .dice-v2 {
-    --roof: #1B1512;
-    --surface: #2A221D;
-    --surface-2: #3B302A;
-    --ink: #F8F0E2;
-    --ink-2: #CFC0AC;
-    --ink-3: #B5A591;
-    --line: #43372F;
-    --on-ink: #1B1512;
-    --blue: #4A709F;
-    --blue-text: #A5C2E4;
-    --clay: #B0512E;
-    --clay-text: #EFA483;
-    --pip-soft: #453619;
-    --danger: #F0A097;
-    --danger-soft: #452622;
-    color-scheme: dark;
-  }
-}
-
 .dice-v2 :focus-visible {
   outline: 3px solid var(--blue);
   outline-offset: 2px;

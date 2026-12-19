@@ -40,7 +40,7 @@ export default function DiceV2Shell({ auth }) {
               <ArrowLeft size={24} />
             </button>
           )}
-          <Link to="/" className="dv-home-link" aria-label="Cozy Commons home"><CozyMascot size={32} animated /></Link>
+          <Link to="/" className="dv-home-link" aria-label="Cozy Commons home"><CozyMascot size={32} tone="light" animated /></Link>
           <h1 className="dv-title dv-header-text">
             {title || <span className="dv-title-mark"><DiceLogo />Dice</span>}
           </h1>
