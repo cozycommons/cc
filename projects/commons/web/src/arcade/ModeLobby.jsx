@@ -1,7 +1,7 @@
-import React, {useState} from 'react';
-import {Gamepad2, Users, Trophy, Wrench, Keyboard, UserRound, ChevronRight, LayoutGrid, Star, X, Info, Play} from 'lucide-react';
-import {Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle} from '@/components/ui/dialog';
+import React, {Suspense, useState} from 'react';
+import {Gamepad2, Users, Trophy, Keyboard, UserRound, ChevronRight, LayoutGrid, Star, Info, Play, Smartphone, Monitor, MousePointer2} from 'lucide-react';
 import {Link} from 'react-router-dom';
+import {lazyWithRecovery} from '../lazyWithRecovery.js';
 import {playerAssetUrl} from './playerOrigin';
 import ModeArt from './ModeArt';
 import RecipesShelf from './RecipesShelf';
@@ -98,6 +98,23 @@ function rendererOf(game) {
 function xboxBadge(game) {
   return game.coop ? rendererOf(game) + ' · Co-op' : rendererOf(game);
 }
+
+const POINTER_GAMES = new Set(['armor-mayhem', 'strike-force-heroes-2']);
+
+function inputOf(game) {
+  if (game.id === 'rstris' || MODES[game.id]) return {label: 'Touch', Icon: Smartphone};
+  if (game.id === 'minecraft-beta') return {label: 'PC launcher', Icon: Monitor};
+  if (isXbox(game) || POINTER_GAMES.has(game.id)) return {label: 'Keyboard & mouse', Icon: MousePointer2};
+  if (isClassic(game)) return {label: 'Keyboard', Icon: Keyboard};
+  return null;
+}
+
+function InputPill({game}) {
+  const input = inputOf(game);
+  if (!input) return null;
+  const {label, Icon} = input;
+  return <span className="portal-input"><Icon size={12} aria-hidden="true" />{label}</span>;
+}
 const MODES = {
   sprint: ['40 lines', 'Clear 40 lines as fast as you can.'],
   marathon: ['High score', 'Keep clearing lines as the speed climbs.'],
@@ -116,15 +133,15 @@ export function rstrisHubFor(games) {
 
 const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
 
-function Cover({game, transparent = false}) {
+function Cover({game, transparent = false, priority = false}) {
   const thumb = resolveThumb(game);
   return <span className="portal-cover" data-mode={game.id}>
     {game.id === 'rstris' && !thumb ? <BlockBoard /> :
-      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={thumb} transparent={transparent} />}
+      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={thumb} transparent={transparent} priority={priority} />}
   </span>;
 }
 
-function GameCard({game, modeCount, onLaunch, launching}) {
+function GameCard({game, modeCount, onLaunch, launching, priority = false}) {
   const info = CLASSICS[game.id];
   const mode = MODES[game.id];
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
@@ -139,10 +156,13 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   }
   return <li>
     <Link className="portal-card" to={modeLink(game.id)} aria-label={game.title} onClick={handleClick}>
-      <Cover game={game} />
+      <Cover game={game} priority={priority} />
       <span className="portal-card-head">
         <strong>{game.title}</strong>
-        {badge && <span className="portal-tag">{badge}</span>}
+        <span className="portal-tags">
+          {badge && <span className="portal-tag">{badge}</span>}
+          <InputPill game={game} />
+        </span>
       </span>
       <span className="portal-summary">{info?.summary || game.description || mode?.[1]}</span>
       <span className="portal-card-foot">
@@ -153,32 +173,49 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   </li>;
 }
 
-const GUEST_SPOTLIGHT = {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true};
+const GUEST_SPOTLIGHTS = [
+  {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true},
+  {id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false},
+];
 
-function SpotlightActions({game, guest, signInHref, onPlay, launching}) {
+const loadSpotlightInfoDialog = () => import('./SpotlightInfoDialog.jsx');
+const SpotlightInfoDialog = lazyWithRecovery(loadSpotlightInfoDialog);
+
+function preloadSpotlightInfoDialog() {
+  loadSpotlightInfoDialog().catch(() => {});
+}
+
+function SpotlightActions({game, guest, signInHref, onPlay, launching, ready}) {
   return guest
     ? <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>
-    : <button type="button" className="portal-spot-play" disabled={launching} onClick={() => onPlay(game.id)}>
+    : <button type="button" className="portal-spot-play" disabled={launching || !ready} onClick={() => onPlay(game.id)}>
       <Play size={16} aria-hidden="true" />{launching ? 'Starting…' : 'Play now'}
     </button>;
 }
 
-function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
+function XboxSpotlight({games, guest, signInHref, onPlay, launching, ready}) {
   const [picked, setPicked] = useState(0);
   const [open, setOpen] = useState(false);
+  const [requested, setRequested] = useState(false);
   const game = games[Math.min(picked, games.length - 1)];
   const info = CLASSICS[game.id];
   const highlights = info?.highlights || [rendererOf(game), ...(game.coop ? ['Multiplayer'] : [])];
-  const actions = <SpotlightActions game={game} guest={guest} signInHref={signInHref} onPlay={onPlay} launching={launching} />;
+  const actions = <SpotlightActions game={game} guest={guest} signInHref={signInHref} onPlay={onPlay} launching={launching} ready={ready} />;
+  const preload = {onMouseEnter: preloadSpotlightInfoDialog, onFocus: preloadSpotlightInfoDialog};
+  function showInfo() {
+    setRequested(true);
+    setOpen(true);
+  }
   return <section className="portal-spotlight" aria-labelledby="portal-spotlight-title">
-    <button type="button" className="portal-spot-art" onClick={() => setOpen(true)} aria-label={'About ' + game.title}>
-      <Cover game={game} />
+    <button type="button" className="portal-spot-art" onClick={showInfo} {...preload} aria-label={'About ' + game.title}>
+      <Cover game={game} priority />
     </button>
     <div className="portal-spot-copy">
       <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Featured · Xbox Games</p>
       <h2 id="portal-spotlight-title">{game.title}</h2>
       <p className="portal-spot-summary">{info?.summary || game.description}</p>
       <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
+      <p className="portal-spot-inputs"><InputPill game={game} /><span className="portal-input">{rendererOf(game)}</span></p>
       <div className="portal-spot-actions">
         {actions}
         {!guest && LOBBY_PATHS[game.id] && (
@@ -186,7 +223,7 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
             <Users size={16} aria-hidden="true" />Multiplayer Lobby
           </Link>
         )}
-        <button type="button" className="portal-spot-more" onClick={() => setOpen(true)}><Info size={16} aria-hidden="true" />Game info</button>
+        <button type="button" className="portal-spot-more" onClick={showInfo} {...preload}><Info size={16} aria-hidden="true" />Game info</button>
       </div>
       {guest && <p className="portal-spot-note">Xbox Games need a Cozy Commons account for cloud saves.</p>}
       {games.length > 1 && <nav className="portal-spot-picker" aria-label="Xbox Games">
@@ -195,31 +232,14 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
         </button>)}
       </nav>}
     </div>
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogBackdrop className="portal-spot-backdrop" />
-      <DialogContent className="portal-spot-dialog max-w-3xl p-0 gap-0 border-0 bg-transparent shadow-none">
-        <div className="portal-spot-dialog-art"><Cover game={game} /></div>
-        <div className="portal-spot-dialog-body">
-          <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Xbox · {rendererOf(game)}</p>
-          <DialogTitle className="portal-spot-dialog-title">{game.title}</DialogTitle>
-          {info && <p className="portal-spot-byline">{info.by} · {info.year}</p>}
-          <DialogDescription className="portal-spot-dialog-summary">{info?.summary || game.description}</DialogDescription>
-          <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
-          {info?.controls && <dl className="portal-spot-keys">
-            {Object.entries(info.controls).map(([action, value]) => <div key={action}><dt>{action}</dt><dd><kbd>{value}</kbd></dd></div>)}
-          </dl>}
-          <div className="portal-spot-actions">
-            {actions}
-            <Link className="portal-spot-more" to={modeLink(game.id)}>Game page <ChevronRight size={15} aria-hidden="true" /></Link>
-          </div>
-        </div>
-        <DialogClose variant="ghost" size="icon" className="portal-spot-close" aria-label="Close"><X aria-hidden="true" /></DialogClose>
-      </DialogContent>
-    </Dialog>
+    {requested && <Suspense fallback={null}>
+      <SpotlightInfoDialog open={open} onOpenChange={setOpen} game={game} info={info} renderer={rendererOf(game)}
+        highlights={highlights} cover={<Cover game={game} />} actions={actions} href={modeLink(game.id)} />
+    </Suspense>}
   </section>;
 }
 
-function ModePicker({modes, extras, onPlay, launching}) {
+function ModePicker({modes, extras, onPlay, launching, ready}) {
   return <section className="portal-panel" aria-labelledby="portal-modes">
     <h2 id="portal-modes"><Gamepad2 />Choose a mode</h2>
     <ul className="portal-modes">
@@ -239,7 +259,7 @@ function ModePicker({modes, extras, onPlay, launching}) {
         </>;
         const cls = cardUrl ? 'portal-mode portal-mode--sprite' : 'portal-mode';
         return <li key={mode.id}>
-          {mode.shell ? <button className={cls} data-mode={mode.id} aria-label={'Play ' + title} disabled={launching}
+          {mode.shell ? <button className={cls} data-mode={mode.id} aria-label={'Play ' + title} disabled={launching || !ready}
             onClick={() => onPlay(mode.id)}>{contents}</button> :
             <Link className={cls} data-mode={mode.id} to={modeLink(mode.id)} aria-label={title}>{contents}</Link>}
         </li>;
@@ -272,16 +292,16 @@ function KeyGuide({game}) {
 function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, launching, invite}) {
   const coop = games.find(game => game.coop && !isXbox(game));
   const detailCoop = Boolean(detail?.coop && !isXbox(detail));
-  if (!coop && !rooms.length) return null;
+  if (!rooms.length && !invite && !detailCoop) return null;
   return <section className="portal-panel" aria-labelledby="portal-coop-rooms">
     <h2 id="portal-coop-rooms"><Users />Live Co-op Rooms</h2>
     <div className="portal-panel-body">
-      {rooms.length ? <ul className="portal-coop-list">
+      {rooms.length > 0 && <ul className="portal-coop-list">
         {rooms.map(room => <li key={room.room}>
           <span><strong>{room.host_name}</strong><br />{games.find(game => game.id === room.game_id)?.title || room.game_id}</span>
           <Link to={modeLink(room.game_id) + '&coop=' + encodeURIComponent(room.room) + '&role=guest'}>Join P2</Link>
         </li>)}
-      </ul> : !invite && <p>No open rooms right now.</p>}
+      </ul>}
       {detailCoop ? guest ? <p>{canSignIn ? <><a href={signInHref}>Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
         <button type="button" className="portal-host" disabled={launching} onClick={onHost}>Host Co-op</button>
         : coop && <p><Link to={modeLink(coop.id)}>Play {coop.title} ›</Link></p>}
@@ -289,14 +309,19 @@ function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, laun
   </section>;
 }
 
+function gridClass(count) {
+  return count === 1 ? 'portal-grid portal-grid--single' : 'portal-grid';
+}
+
 export default function ModeLobby({
   games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
-  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, fridge, children,
+  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, fridge, children, ready = true,
 }) {
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
   const xboxGames = games.filter(game => isXbox(game));
-  const spotlight = xboxGames.length ? xboxGames : guest && canSignIn ? [GUEST_SPOTLIGHT] : [];
+  const spotlight = xboxGames.length ? xboxGames : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
+  const priorityCovers = spotlight.length && !detail ? 1 : 2;
   const classicCatalog = hub
     ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
     : games.filter(game => !isXbox(game));
@@ -311,16 +336,17 @@ export default function ModeLobby({
       {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={modeLink(hub.id)}>{hub.title}</Link></>}
       {detail && <><ChevronRight size={14} /><Link to={modeLink(detail.id)} aria-current="page">{detail.title}</Link></>}
     </nav>
-    {!detail && spotlight.length > 0 && <XboxSpotlight games={spotlight} guest={guest} signInHref={signInHref} onPlay={onMode} launching={launching} />}
+    {!detail && spotlight.length > 0 && <XboxSpotlight games={spotlight} guest={guest} signInHref={signInHref} onPlay={onMode} launching={launching} ready={ready} />}
     <div className="portal-columns">
       <div className="portal-main">
         {!detail && classicCatalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
           <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{classicCatalog.length} {classicCatalog.length === 1 ? 'game' : 'games'}</span></h2>
-          <ul className="portal-grid">{classicCatalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
+          <ul className={gridClass(classicCatalog.length)}>{classicCatalog.map((game, index) => <GameCard key={game.id} game={game} modeCount={modes.length}
+            onLaunch={ready ? onMode : undefined} launching={launching} priority={index < priorityCovers} />)}</ul>
         </section>}
         {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-servers">
           <h2 id="portal-servers"><Users />Friends Servers <span aria-hidden="true">1 server</span></h2>
-          <ul className="portal-grid"><GameCard game={MINECRAFT_BETA_ENTRY} modeCount={0} /></ul>
+          <ul className={gridClass(1)}><GameCard game={MINECRAFT_BETA_ENTRY} modeCount={0} /></ul>
         </section>}
         {guestSeat}
         {!detail && fridge}
@@ -338,7 +364,7 @@ export default function ModeLobby({
             </div>
           </div>
         </section> : !catalog.length && <div className="portal-panel portal-panel-body">{children}</div>}
-        {hub && detail === hub && <ModePicker modes={modes} extras={extras} onPlay={onMode} launching={launching} />}
+        {hub && detail === hub && <ModePicker modes={modes} extras={extras} onPlay={onMode} launching={launching} ready={ready} />}
         {detail && !classic && (history || (guest && canSignIn && <section className="portal-panel">
           <h2><Trophy />Your runs</h2>
           <div className="portal-panel-body"><a href={signInHref}>Sign in</a> to track your personal bests and recent runs.</div>
@@ -372,10 +398,7 @@ export default function ModeLobby({
         </section>
         {detail && <KeyGuide game={detail} />}
         <Rooms rooms={coopRooms} games={games} detail={detail} guest={guest} canSignIn={canSignIn} signInHref={signInHref} onHost={onHost} launching={launching} invite={invite} />
-        {recipes.length ? <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} /> :
-          <section className="portal-panel"><h2><Wrench />Mods &amp; Previews</h2>
-            <div className="portal-panel-body">No builds available right now.</div>
-          </section>}
+        {recipes.length > 0 && <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} />}
       </aside>
     </div>
   </div>;

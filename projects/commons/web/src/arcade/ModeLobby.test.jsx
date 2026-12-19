@@ -46,10 +46,21 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/halo');
   });
 
-  it('shows guests a sign-in spotlight for Halo', () => {
+  it('shows guests a sign-in spotlight for Halo and Battlefront', () => {
     renderLobby({ games: GAMES.filter((g) => g.kind !== 'web_bundle'), guest: true, signInHref: '/account?next=arcade' });
     expect(screen.getByRole('heading', { name: 'Halo: Combat Evolved' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Sign in to play' }).getAttribute('href')).toBe('/account?next=arcade');
+    const picker = screen.getByRole('navigation', { name: 'Xbox Games' });
+    fireEvent.click(within(picker).getByRole('button', { name: /Star Wars: Battlefront/ }));
+    expect(screen.getByRole('heading', { name: 'Star Wars: Battlefront (openbf)' })).toBeTruthy();
+  });
+
+  it('keeps launch controls disabled and hides empty rail panels until the account is ready', () => {
+    renderLobby({ ready: false });
+    expect(screen.getByRole('button', { name: 'Play now' }).disabled).toBe(true);
+    expect(screen.queryByRole('heading', { name: /Live Co-op Rooms/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /Mods & Previews/ })).toBeNull();
+    expect(screen.getAllByText('Touch').length).toBeGreaterThan(0);
   });
 
   it('renders the Halo detail view with FPS controls and no Flash co-op host button', () => {

@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useSearchParams} from 'react-router-dom';
+import {Moon, Sun} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
 import {playerBase} from './playerOrigin';
@@ -14,6 +15,8 @@ import Leaderboards, {BOARD_MODES} from './Leaderboards';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
 import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
+import ArcadeSkeleton, {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
+import {takeGuestCatalog} from './guestCatalog';
 import './arcade.css';
 
 const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements', 'battle-practice': 'Classic solid garbage against a bot'};
@@ -23,7 +26,6 @@ const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 
 const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)'};
 
 const FOCUS_KEY = 'arcade.practice.focus';
-const THEME_KEY = 'arcade.theme';
 function savedFocus() {
   try {
     const stored = localStorage.getItem(FOCUS_KEY);
@@ -32,15 +34,6 @@ function savedFocus() {
     // Storage can be unavailable, including within a privacy-restricted frame.
   }
   return 'balanced';
-}
-function savedTheme() {
-  try {
-    const stored = localStorage.getItem(THEME_KEY);
-    if (stored === 'light' || stored === 'dark') return stored;
-  } catch {
-    // Storage can be unavailable, including within a privacy-restricted frame.
-  }
-  return 'dark';
 }
 
 export default function Arcade() {
@@ -57,6 +50,8 @@ export default function Arcade() {
   const [launch, setLaunch] = useState(null);
   const [saved, setSaved] = useState(false);
   const [bundle, setBundle] = useState(null);
+  const [catalog, setCatalog] = useState(null);
+  const [catalogError, setCatalogError] = useState('');
   const [coopRoom, setCoopRoom] = useState(null);
   const [creatingCoop, setCreatingCoop] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -68,7 +63,9 @@ export default function Arcade() {
   const requestedGame = search.get('game');
   // A challenge link's join code (the frame builds the link as ?game=...&room={code}).
   const joinRoom = search.get('room');
-  const modes = bundle?.games?.length ? bundle.games : bundle?.installed ? [{id: 'sprint', title: 'Sprint'}] : [];
+  const listing = bundle ?? catalog;
+  const ready = guest ? Boolean(bundle) : Boolean(session && settings && bundle);
+  const modes = listing?.games?.length ? listing.games : listing?.installed ? [{id: 'sprint', title: 'Sprint'}] : [];
   const rstrisHub = rstrisHubFor(modes);
   const defaultGame = modes.find(entry => entry.id === 'sprint') || modes[0];
   // Older packages expose individual modes but cannot launch a shell session.
@@ -106,7 +103,7 @@ export default function Arcade() {
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
   const [panel, setPanel] = useState(null);
   const [shellView, setShellView] = useState('hub');
-  const [theme, setTheme] = useState(savedTheme);
+  const [theme, setTheme] = useState(savedArcadeTheme);
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
@@ -197,17 +194,25 @@ export default function Arcade() {
     return () => {cancelled = true; subscription.unsubscribe();};
   }, [supabase]);
   useEffect(() => {
-    if (session === undefined) return;
     let cancelled = false;
-    const load = guest
-      ? request('guest/catalog').then(installed => [null, installed])
-      : Promise.all([request('profile'), request('package')]);
-    load.then(([profile, installed]) => {
+    takeGuestCatalog().then(listed => {if (!cancelled) setCatalog(listed);})
+      .catch(err => {if (!cancelled) setCatalogError(err.message);});
+    return () => {cancelled = true;};
+  }, []);
+  useEffect(() => {
+    if (!guest) return;
+    if (catalog) setBundle(catalog);
+    else if (catalogError) setError(catalogError);
+  }, [guest, catalog, catalogError]);
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    Promise.all([request('profile'), request('package')]).then(([profile, installed]) => {
       if (cancelled) return;
       setSettings(profile); setBundle(installed);
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
-  }, [guest, session?.user.id]);
+  }, [session?.user.id]);
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
@@ -501,7 +506,7 @@ export default function Arcade() {
       <button type="button" className="arcade-theme-toggle" aria-pressed={theme === 'light'}
         onMouseDown={event => event.preventDefault()} onClick={toggleTheme}
         title={theme === 'dark' ? 'Switch to light daylight skyline' : 'Switch to dark starfall skyline'}>
-        {theme === 'dark' ? 'Light' : 'Dark'}
+        {theme === 'dark' ? <><Sun size={15} aria-hidden="true" />Light</> : <><Moon size={15} aria-hidden="true" />Dark</>}
       </button>
       {session ? <a className="arcade-account" href="/account">
         {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
@@ -531,10 +536,9 @@ export default function Arcade() {
       </div>
     </div>}
     {error && <p className="arcade-error" role="alert">{error}</p>}
-    {session === undefined || (guest ? !bundle && !error : !settings && !error) ?
-      <p className="arcade-loading" role="status">Opening Arcade…</p> :
-      (guest || settings) && <>
-        {!launch ? <ModeLobby games={modes} hub={rstrisHub}
+    {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
+      (listing || guest || settings) && <>
+        {!launch ? <ModeLobby games={modes} hub={rstrisHub} ready={ready}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
           guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
             <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)
@@ -547,6 +551,7 @@ export default function Arcade() {
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching} fridge={!guest && <FridgeShelf request={request} />}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
+          {ready && <>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}
           {bundle && !bundle.installed && installer}
           <button className="arcade-play" onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : playLabel}</button>
@@ -559,6 +564,7 @@ export default function Arcade() {
           {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
+          </>}
         </ModeLobby> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined} data-centered={shell || undefined}>
         <div className="arcade-stage" ref={stage} data-touch={!classicLaunch && touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}
           style={launch?.aspect ? {'--stage-aspect': launch.aspect} : undefined}>
