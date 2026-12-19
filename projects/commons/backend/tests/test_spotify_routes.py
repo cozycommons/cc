@@ -41,7 +41,7 @@ def client(db):
     app = FastAPI()
     app.state.spotify_supabase = db
     app.include_router(routes.router, prefix="/spotify")
-    app.dependency_overrides[routes.current_user] = fake_current_user
+    app.dependency_overrides[routes.current_user_live] = fake_current_user
     routes._ONBOARD_ATTEMPTS.clear()
     routes._OAUTH_STATES.clear()
     return TestClient(app)
@@ -212,7 +212,7 @@ def test_account_page_oauth_flow_redirects_without_exposing_token(db, monkeypatc
     app.state.mcp_supabase = db
     app.include_router(routes.router, prefix="/spotify")
     app.include_router(account_routes.router, prefix="/account")
-    app.dependency_overrides[account_routes.current_user] = fake_current_user
+    app.dependency_overrides[account_routes.current_user_live] = fake_current_user
     routes._OAUTH_STATES.clear()
     account_routes._CONNECT_ATTEMPTS.clear()
     tc = TestClient(app)

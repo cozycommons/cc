@@ -23,7 +23,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, FiniteFloat, St
 from starlette.concurrency import run_in_threadpool
 
 from arcade import github_releases
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
 from commons_roles import user_role
 
 from .assets import CoachMapAssetStore, MapPackageBusyError, shared_asset_store
@@ -1317,7 +1317,7 @@ def create_practice(request: Request, payload: PracticeRunCreate, user=Depends(c
 def admin_publish_map_github(
     payload: PublishMapGitHubRequest,
     request: Request,
-    user=Depends(current_user),
+    user=Depends(current_user_live),
 ):
     _require_verified_admin(request, user)
     assets = _assets(request)

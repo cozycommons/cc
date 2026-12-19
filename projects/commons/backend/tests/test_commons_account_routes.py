@@ -1,44 +1,40 @@
 """GET /account and PATCH /account/profile: the identity every project header shows."""
-from types import SimpleNamespace
-
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from gotrue.errors import AuthApiError
 
 from commons_account.routes import router
+from tests.jwt_helpers import JwtTestIssuer
 from tests.test_commons_account_profile import Client, account
+
+SAM_ID = '00000000-0000-4000-8000-000000000001'
+ANON_ID = '00000000-0000-4000-8000-000000000002'
+JWT = JwtTestIssuer()
 
 
 class SessionClient(Client):
     def __init__(self, **tables):
-        super().__init__(accounts=[account(full_name='Google Sam')], **tables)
-        users = {'session-sam': account(full_name='Google Sam'),
-                 'session-anonymous': SimpleNamespace(id='u2', email=None, user_metadata={}, is_anonymous=True)}
-
-        def get_user(token):
-            if token not in users:
-                raise AuthApiError('invalid JWT', 401, None)
-            return SimpleNamespace(user=users[token])
-        self.auth.get_user = get_user
+        super().__init__(accounts=[account(id=SAM_ID, full_name='Google Sam')], **tables)
 
 
 def app(**tables):
     root = FastAPI()
+    root.state.supabase_jwt = JWT.verifier()
     root.state.mcp_supabase = SessionClient(**tables)
     root.include_router(router, prefix='/account')
     return TestClient(root), root.state.mcp_supabase
 
 
-SAM = {'Authorization': 'Bearer session-sam'}
+SAM = JWT.auth_header(SAM_ID, email='sam@example.test', user_metadata={'full_name': 'Google Sam'})
+ANON = JWT.auth_header(ANON_ID, email=None, is_anonymous=True)
 
 
 def test_first_read_creates_the_profile_and_returns_only_identity_fields():
-    client, db = app(dice_profiles=[{'user_id': 'u1', 'display_name': 'Dice Sam', 'avatar_url': None}],
+    client, db = app(dice_profiles=[{'user_id': SAM_ID, 'display_name': 'Dice Sam', 'avatar_url': None}],
                      commons_profiles=[])
     response = client.get('/account', headers=SAM)
     assert response.status_code == 200
     # Venmo stays out of the header payload; only Trips shows it.
-    assert response.json() == {'user_id': 'u1', 'email': 'sam@example.test', 'display_name': 'Dice Sam',
+    assert response.json() == {'user_id': SAM_ID, 'email': 'sam@example.test', 'display_name': 'Dice Sam',
                                'username': 'dice-sam', 'avatar_url': None}
     assert len(db.db['commons_profiles']) == 1
 
@@ -80,5 +76,5 @@ def test_account_needs_a_real_signed_in_session():
     client, _ = app(commons_profiles=[])
     assert client.get('/account').status_code == 401
     assert client.get('/account', headers={'Authorization': 'Bearer expired'}).status_code == 401
-    assert client.get('/account', headers={'Authorization': 'Bearer session-anonymous'}).status_code == 403
+    assert client.get('/account', headers=ANON).status_code == 403
     assert client.patch('/account/profile', json={'display_name': 'x'}).status_code == 401

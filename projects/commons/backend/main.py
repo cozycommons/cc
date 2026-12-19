@@ -53,6 +53,7 @@ from fridge.routes import env_cache_config, reconcile_cache, router as fridge_ro
 from coach.assets import shared_asset_store as shared_coach_assets
 from coach.routes import router as coach_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
+from supabase_jwt import SupabaseJwtVerifier
 import mcp_validation
 import request_validation
 
@@ -89,6 +90,7 @@ async def lifespan(_app: FastAPI):
     logger.info("Dice API starting")
     # The first Arcade launch after a deploy would otherwise wait for the package download.
     threading.Thread(target=_app.state.arcade_packages.warm, name="arcade-warm", daemon=True).start()
+    threading.Thread(target=_app.state.supabase_jwt.warm, name="supabase-jwt-warm", daemon=True).start()
     threading.Thread(target=reconcile_cache, args=(_app,), name="fridge-reconcile", daemon=True).start()
     async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
         yield
@@ -117,6 +119,7 @@ app.add_middleware(ContentOriginGuard, origin=env_cache_config().content_origin)
 # all uncached service handles; cached routes wrap it with SupabaseTTLCacheStore.
 cache_store = SupabaseTTLCacheStore(ttl_seconds=120)
 _service_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.state.supabase_jwt = SupabaseJwtVerifier(SUPABASE_URL)
 _cached_supabase: Client = CachedSupabaseClient(_service_supabase, cache_store=cache_store)
 app.state.supabase: Client = _cached_supabase
 app.state.supabase_admin: Client = _cached_supabase
