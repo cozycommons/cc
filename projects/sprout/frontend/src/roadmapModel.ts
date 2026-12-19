@@ -30,6 +30,7 @@ export interface CatalogLesson {
   available?: boolean;
   videos: CatalogVideo[];
   pdfs?: CatalogPdf[];
+  notes?: string[];
 }
 
 export interface CatalogCourse {

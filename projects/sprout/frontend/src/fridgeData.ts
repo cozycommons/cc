@@ -306,6 +306,9 @@ function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | nu
   const pdfs = Array.isArray(raw.pdfs)
     ? raw.pdfs.map(normalizeCatalogPdf).filter((p): p is CatalogPdf => p !== null)
     : [];
+  const notes = Array.isArray(raw.notes)
+    ? raw.notes.filter((note): note is string => typeof note === "string" && note.trim() !== "").map((note) => note.trim())
+    : [];
   return {
     id: raw.id.trim(),
     title: raw.title.trim(),
@@ -317,6 +320,7 @@ function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | nu
     available: typeof raw.available === "boolean" ? raw.available : true,
     videos,
     pdfs,
+    ...(notes.length > 0 ? { notes } : {}),
   };
 }
 
