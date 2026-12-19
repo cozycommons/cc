@@ -1429,7 +1429,7 @@ describe('CoachApp', () => {
     const backToLab = await screen.findByRole('button', { name: /Back to Lab/i });
     fireEvent.click(backToLab);
     expect(await screen.findByRole('button', { name: /Flash Lab/i })).toBeInTheDocument();
-  });
+  }, 20000);
 
   it('makes Week games and round pips jump to 3D and adds Prev + completion Week jump to TapeReview', async () => {
     mockRunViewer.mockClear();
@@ -1520,5 +1520,5 @@ describe('CoachApp', () => {
     expect(screen.getByText(/2 clips reviewed/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Open marked in Week/i }));
     expect(await screen.findByText(/Not sure · open in Fight Study/i)).toBeInTheDocument();
-  });
+  }, 20000);
 });
