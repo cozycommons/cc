@@ -18,6 +18,7 @@ import {
 import { CourseLibrary, CourseRoadmap, CourseStop } from "../original/course-pages";
 import { DailyHome } from "../original/daily-home";
 import { Icon } from "../original/primitives";
+import { FridgeVideo } from "./FridgeVideo";
 import "../original/courses.css";
 import "../original/cozy.css";
 
@@ -209,6 +210,7 @@ export function FridgeCourseStudio({
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [playerMember, setPlayerMember] = useState<FridgeMember | undefined>(undefined);
   const [playerAttempt, setPlayerAttempt] = useState(0);
+  const [memberChecks, setMemberChecks] = useState(0);
   const [videoIndex, setVideoIndex] = useState(0);
 
   const [activePdf, setActivePdf] = useState<CatalogPdf | null>(null);
@@ -401,6 +403,7 @@ export function FridgeCourseStudio({
   const selectVideo = useCallback((index: number) => {
     pollsRef.current = 0;
     setVideoIndex(index);
+    setMemberChecks((n) => n + 1);
     setPlayerAttempt(0);
     setPlayerError(null);
     setPlayerSrc("");
@@ -443,24 +446,22 @@ export function FridgeCourseStudio({
     let cancelled = false;
     (async () => {
       try {
-        const [baseUrl, member] = await Promise.all([
+        const [baseUrl, warmError] = await Promise.all([
           getTicket(courseLib.library_id),
-          fetchMemberState(courseLib.library_id, video.fridgePath),
+          fridgeApi.warm(courseLib.library_id, [video.fridgePath]).then(
+            () => null,
+            (err: unknown) => err ?? new Error("Could not fetch lesson video"),
+          ),
         ]);
+        if (warmError && !cancelled) {
+          const member = await fetchMemberState(courseLib.library_id, video.fridgePath);
+          if (!member || !READY_STATES.has(member.state)) throw warmError;
+        }
         if (cancelled) return;
         const url = safeMemberUrl(baseUrl, video.fridgePath);
         if (!url) throw new Error("Invalid video path");
         setPlayerSrc(url);
-        setPlayerMember(member);
-        if (!member || member.state === "cold") {
-          await fridgeApi.warm(courseLib.library_id, [video.fridgePath]);
-          if (cancelled) return;
-          const refreshed = await fetchMemberState(courseLib.library_id, video.fridgePath);
-          if (!cancelled) setPlayerMember(refreshed);
-          if (!cancelled) setPlayerPhase(refreshed && READY_STATES.has(refreshed.state) ? "playing" : "thawing");
-        } else {
-          setPlayerPhase(READY_STATES.has(member.state) ? "playing" : "thawing");
-        }
+        setPlayerPhase("playing");
       } catch (err) {
         if (!cancelled) {
           setPlayerPhase("failed");
@@ -472,6 +473,24 @@ export function FridgeCourseStudio({
       cancelled = true;
     };
   }, [playerPhase, activeModel, activeLesson, activeVideo, libsByLabel, getTicket, fetchMemberState]);
+
+  const activeVideoPath = activeVideo?.fridgePath;
+  const activeVideoLib = libsByLabel.get(
+    activeVideo?.fridgeLabel ?? activeModel?.course.fridgeLabel ?? "",
+  )?.library_id;
+  useEffect(() => {
+    if (!activeVideoLib || !activeVideoPath) return;
+    let cancelled = false;
+    fetchMemberState(activeVideoLib, activeVideoPath).then(
+      (member) => {
+        if (!cancelled) setPlayerMember(member);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideoLib, activeVideoPath, memberChecks, fetchMemberState]);
 
   useEffect(() => {
     if (playerPhase !== "thawing" || !activeModel || !activeLesson) return;
@@ -666,6 +685,7 @@ export function FridgeCourseStudio({
               attempt: playerAttempt,
               video: activeVideo,
               select: selectVideo,
+              onReady: () => setMemberChecks((n) => n + 1),
               onError: () => setPlayerPhase("thawing"),
             }}
             pdf={{
@@ -738,6 +758,7 @@ interface LessonPageProps {
     attempt: number;
     video: CatalogVideo | undefined;
     select: (index: number) => void;
+    onReady: () => void;
     onError: () => void;
   };
   pdf: {
@@ -844,15 +865,12 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
           </div>
         )}
         {player.phase === "playing" && player.src && (
-          <video
+          <FridgeVideo
             key={`${player.video?.id}#${player.attempt}`}
-            className="sp-fridge-video"
             src={player.src}
-            controls
-            crossOrigin="anonymous"
-            preload="metadata"
+            testId="sprout-studio-video"
+            onReady={player.onReady}
             onError={player.onError}
-            data-testid="sprout-studio-video"
           />
         )}
 

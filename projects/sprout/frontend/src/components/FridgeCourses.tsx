@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { ExternalLink, Film, Globe, Snowflake } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
 import { isSafeFridgeBaseUrl, safeFridgeMemberUrl } from "../fridgeData";
+import { FridgeVideo } from "./FridgeVideo";
 
 const READY_STATES = new Set(["filling", "hot"]);
 const POLL_MS = 4000;
@@ -215,26 +216,31 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
     let cancelled = false;
     (async () => {
       try {
-        const ticket = await getTicket(activeCourse.library_id);
-        const mediaUrl = safeFridgeMemberUrl(ticket.base_url, activeMember.path);
+        const toWarm = [activeMember, activeSubtitle]
+          .filter((member): member is FridgeMember => member?.state === "cold")
+          .map((member) => member.path);
+        const [ticket] = await Promise.all([
+          getTicket(activeCourse.library_id),
+          toWarm.length > 0 ? fridgeApi.warm(activeCourse.library_id, toWarm) : null,
+        ]);
         if (cancelled) return;
+        const mediaUrl = safeFridgeMemberUrl(ticket.base_url, activeMember.path);
         if (!mediaUrl) {
           setPhase("failed");
           setError("This file path cannot be opened safely.");
           return;
         }
         setSrc(mediaUrl);
-        const toWarm: string[] = [];
-        if (activeMember.state === "cold") toWarm.push(activeMember.path);
         if (activeSubtitle) {
           const subUrl = safeFridgeMemberUrl(ticket.base_url, activeSubtitle.path);
           if (subUrl) setSubtitleSrc(subUrl);
-          if (activeSubtitle.state === "cold") toWarm.push(activeSubtitle.path);
         }
-        if (toWarm.length > 0) {
-          await fridgeApi.warm(activeCourse.library_id, toWarm);
-          if (!cancelled) await refreshMembers();
+        if (mediaKind(activeMember.content_type) === "video") {
+          setPhase("playing");
+          void refreshMembers();
+          return;
         }
+        if (toWarm.length > 0) await refreshMembers();
         if (!cancelled) {
           setPhase(READY_STATES.has(activeMember.state) ? "playing" : "thawing");
         }
@@ -496,15 +502,12 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
           )}
           {phase === "playing" && src && (
             activeKind === "video" ? (
-              <video
+              <FridgeVideo
                 key={`${activeMember.path}#${attempt}`}
-                className="sp-fridge-video"
                 src={src}
-                controls
-                crossOrigin="anonymous"
-                preload="metadata"
+                testId="sprout-fridge-video"
+                onReady={() => void refreshMembers()}
                 onError={handleMediaError}
-                data-testid="sprout-fridge-video"
               >
                 {subtitleSrc && (
                   <track
@@ -514,7 +517,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
                     default
                   />
                 )}
-              </video>
+              </FridgeVideo>
             ) : activeKind === "audio" ? (
               <audio
                 key={`${activeMember.path}#${attempt}`}
