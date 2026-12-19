@@ -310,12 +310,22 @@ function renderFightList() {
   if (state.layer === "hits" && !state.rp) return renderHitsPanel();
   if (state.layer === "sim" && !state.rp) return state.coverage ? renderSimPanel() : undefined;
   if (state.layer !== "fights" || state.rp) { el.innerHTML = ""; return; }
-  const f = state.fights;
-  if (!f?.lanes.length) { el.innerHTML = `<div class="muted">No ranked fight data for ${state.map}${$("#metaRank").value ? " at " + $("#metaRank").value : ""} yet.</div>`; return; }
+  const f = state.fights, rank = $("#metaRank").value;
+  if (!f?.lanes.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.textContent = `No ranked fight data for ${state.map}${rank ? " at " + rank : ""} yet.`;
+    el.replaceChildren(empty);
+    return;
+  }
   const pct = (x) => `${Math.round(x * 100)}%`, clock = (s) => (s == null ? "–" : `0:${String(Math.round(s)).padStart(2, "0")}`);
   el.innerHTML = `<table class="bench"><tr><th>#</th><th>Attacker at</th><th>Defender at</th><th>Share of kills</th><th>Attackers win</th><th>Typical time</th></tr>${f.lanes.slice(0, 15).map((l, i) =>
-    `<tr><td>${i + 1}</td><td>${l.attacker}</td><td>${l.defender}</td><td>${pct(l.share)}</td><td class="${l.attacker_wins / l.n < 0.4 ? "strength" : l.attacker_wins / l.n > 0.6 ? "weakness" : ""}">${pct(l.attacker_wins / l.n)}</td><td>${clock(l.seconds)}</td></tr>`).join("")}</table>
-    <div class="muted" style="font-size:12px;margin-top:4px">${f.kills} ranked kills on ${state.map}${$("#metaRank").value ? " in " + $("#metaRank").value + " lobbies" : ""}. Orange dot = where the attacker stood, blue = the defender. Lane width = how common; teal lanes favor defenders, red lanes favor attackers. Time is after barriers drop (the round clock shows 1:40 minus this). This uses the rank picker next to the heatmap.</div>`;
+    `<tr><td>${i + 1}</td><td>${l.attacker}</td><td>${l.defender}</td><td>${pct(l.share)}</td><td class="${l.attacker_wins / l.n < 0.4 ? "strength" : l.attacker_wins / l.n > 0.6 ? "weakness" : ""}">${pct(l.attacker_wins / l.n)}</td><td>${clock(l.seconds)}</td></tr>`).join("")}</table>`;
+  const note = document.createElement("div");
+  note.className = "muted";
+  note.style.cssText = "font-size:12px;margin-top:4px";
+  note.textContent = `${f.kills} ranked kills on ${state.map}${rank ? " in " + rank + " lobbies" : ""}. Orange dot = where the attacker stood, blue = the defender. Lane width = how common; teal lanes favor defenders, red lanes favor attackers. Time is after barriers drop (the round clock shows 1:40 minus this). This uses the rank picker next to the heatmap.`;
+  el.append(note);
 }
 
 // ---------- utility simulator ----------
