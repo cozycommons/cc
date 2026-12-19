@@ -444,7 +444,7 @@ def test_versioned_files_are_cached_privately_and_the_runtime_is_sent_gzipped(tm
     assert "content-encoding" not in plain.headers and plain.headers["vary"] == "Accept-Encoding"
     assert client.get(root + "/player/ruffle.js.gz").status_code == 404
     asset = client.get(root + "/assets/main/m.swf")
-    assert asset.content == movie and asset.headers["cache-control"].startswith("private")
+    assert asset.content == movie and asset.headers["cache-control"] == "private, max-age=31536000, immutable"
     # The unversioned routes stay uncached; they follow whichever version is active.
     assert "cache-control" not in client.get("/arcade/assets/main/m.swf").headers
     routes.load_package.cache_clear()

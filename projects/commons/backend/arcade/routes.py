@@ -396,8 +396,8 @@ def _portal_extras(request: Request) -> dict:
     client = getattr(request.app.state, "mcp_supabase", None)
     if client is not None:
         try:
-            from .recipes import RecipeStore
-            items = RecipeStore(client).list()
+            from .recipes import portal_recipes
+            items = portal_recipes(client)
             if items:
                 extras["recipes"] = items
         except Exception:
@@ -410,11 +410,25 @@ def _portal_extras(request: Request) -> dict:
     return extras
 
 
+GUEST_CATALOG_CACHE = "public, max-age=30, stale-while-revalidate=300"
+
+
+def etag_matches(if_none_match: str, etag: str) -> bool:
+    candidates = {candidate.strip().removeprefix("W/") for candidate in if_none_match.split(",")}
+    return "*" in candidates or etag in candidates
+
+
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
     games = catalog_games(request, bundle, guests=True) if bundle and bundle.trusted else []
-    return {"installed": bool(games), "games": games, **_portal_extras(request)}
+    response = JSONResponse({"installed": bool(games), "games": games, **_portal_extras(request)})
+    etag = '"' + hashlib.sha256(response.body).hexdigest()[:32] + '"'
+    headers = {"Cache-Control": GUEST_CATALOG_CACHE, "ETag": etag}
+    if etag_matches(request.headers.get("if-none-match", ""), etag):
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return response
 
 
 @router.post("/guest/sessions")
@@ -453,11 +467,12 @@ def guest_session(payload: dict, session: dict) -> dict:
 # `private` keeps shared caches out: these are private packages, and access grants
 # (arcade-1nv.20) will scope the URLs per player. Six hours matches a game session.
 IMMUTABLE = {"Cache-Control": "private, max-age=21600, immutable"}
+IMMUTABLE_ASSET = {"Cache-Control": "private, max-age=31536000, immutable"}
 # Open-source WebGL/WASM engine binaries (content-addressed by package digest)
 # are redirected from per-launch tickets to `/arcade/v/{digest}/assets/web/...`
 # so repeat launches and new tickets hit browser disk cache (0 B over the wire).
 IMMUTABLE_WEB_ENGINE = {
-    "Cache-Control": "private, max-age=2592000, immutable",
+    **IMMUTABLE_ASSET,
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
     "Cross-Origin-Resource-Policy": "same-origin",
@@ -523,7 +538,7 @@ def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
 @router.get("/v/{digest}/assets/{key:path}")
 def pinned_asset(key: str, request: Request, bundle=Depends(pinned)):
     if not key.startswith("web/"):
-        return serve_asset(bundle, key, IMMUTABLE, request.headers.get("accept-encoding", ""))
+        return serve_asset(bundle, key, IMMUTABLE_ASSET, request.headers.get("accept-encoding", ""))
     found = bundle.file(key)
     if not found:
         raise HTTPException(404, "Asset absent from the installed package")
