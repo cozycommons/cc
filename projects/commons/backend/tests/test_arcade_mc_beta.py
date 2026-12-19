@@ -187,10 +187,11 @@ def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
     )
     api = TestClient(app)
 
+    # Default QoL preset includes StationAPI, MojangFix StationAPI, HMI, FOV Slider, InventoryTweaks, Entity Culling, Zume, My Movement Fix
     resp = api.get("/arcade/minecraft/prism-pack.zip")
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/zip"
-    assert "cozy-beta-1.7.3-prism.zip" in resp.headers["content-disposition"]
+    assert "cozy-beta-1.7.3-qol-prism.zip" in resp.headers["content-disposition"]
 
     with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
         names = set(zf.namelist())
@@ -201,21 +202,33 @@ def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
             "patches/net.minecraft.json",
             "patches/babric.json",
             "patches/net.fabricmc.intermediary.json",
-            "patches/cozy.mojangfix.json",
+            "patches/cozy.stationapi.json",
+            "patches/cozy.glass-networking.json",
+            "patches/cozy.glass-config-api.json",
+            "patches/cozy.mojangfix-stationapi.json",
+            "patches/cozy.howmanyitems.json",
+            "patches/cozy.fov-slider.json",
+            "patches/cozy.inventorytweaks.json",
+            "patches/cozy.entityculling.json",
+            "patches/cozy.zume.json",
+            "patches/cozy.my-movement-fix.json",
             ".minecraft/servers.dat",
         }.issubset(names)
-        # Ensure zero JAR/class binaries are bundled inside the zip
         assert not any(n.endswith((".jar", ".class")) for n in names)
 
         pack = json.loads(zf.read("mmc-pack.json"))
         uids = [c["uid"] for c in pack["components"]]
         assert "babric" in uids
-        assert "cozy.mojangfix" in uids
+        assert "cozy.mojangfix-stationapi" in uids
+        assert "cozy.howmanyitems" in uids
+        assert "cozy.fov-slider" in uids
+        assert "cozy.inventorytweaks" in uids
 
-        mf = json.loads(zf.read("patches/cozy.mojangfix.json"))
-        artifact = mf["libraries"][0]["downloads"]["artifact"]
-        assert artifact["url"].startswith("https://cdn.modrinth.com/")
-        assert len(artifact["sha1"]) == 40
+        for mod_uid in ("cozy.mojangfix-stationapi", "cozy.howmanyitems", "cozy.fov-slider", "cozy.inventorytweaks"):
+            mod_patch = json.loads(zf.read(f"patches/{mod_uid}.json"))
+            artifact = mod_patch["libraries"][0]["downloads"]["artifact"]
+            assert artifact["url"].startswith("https://cdn.modrinth.com/")
+            assert len(artifact["sha1"]) == 40
 
         # Decode uncompressed NBT servers.dat and verify pre-saved server address
         raw = zf.read(".minecraft/servers.dat")
@@ -224,8 +237,31 @@ def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
         assert b"Cozy Commons Beta 1.7.3" in raw
         assert b"mc.cozycommons.dev:25565" in raw
         assert raw[-1] == 0x00  # root TAG_End
-        # Verify TAG_List count = 1 immediately after TAG_List("servers") + TAG_Compound
         marker = b"\x09\x00\x07servers\x0a"
         idx = raw.index(marker) + len(marker)
         assert struct.unpack(">i", raw[idx : idx + 4])[0] == 1
+
+    # Shaders preset adds Macula 1.1 + original CozyGoldenHour.zip GLSL shader pack + pre-selected config
+    sh_resp = api.get("/arcade/minecraft/prism-pack.zip?preset=shaders")
+    assert sh_resp.status_code == 200
+    assert "cozy-beta-1.7.3-shaders-prism.zip" in sh_resp.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(sh_resp.content)) as zf:
+        names = set(zf.namelist())
+        assert "patches/cozy.macula.json" in names
+        assert ".minecraft/shaderpacks/CozyGoldenHour.zip" in names
+        assert ".minecraft/config/macula/shaders.properties" in names
+        cfg = zf.read(".minecraft/config/macula/shaders.properties").decode("utf-8")
+        assert "shaderPack=CozyGoldenHour.zip" in cfg
+        with zipfile.ZipFile(io.BytesIO(zf.read(".minecraft/shaderpacks/CozyGoldenHour.zip"))) as szf:
+            snames = set(szf.namelist())
+            assert {"gbuffers_terrain.vsh", "gbuffers_water.fsh", "composite.fsh", "final.fsh"}.issubset(snames)
+
+    # Minimal preset keeps just Babric + MojangFix 0.5.3 without StationAPI
+    min_resp = api.get("/arcade/minecraft/prism-pack.zip?preset=minimal")
+    assert min_resp.status_code == 200
+    assert "cozy-beta-1.7.3-minimal-prism.zip" in min_resp.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(min_resp.content)) as zf:
+        names = set(zf.namelist())
+        assert "patches/cozy.mojangfix.json" in names
+        assert "patches/cozy.stationapi.json" not in names
 
