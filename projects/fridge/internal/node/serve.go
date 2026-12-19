@@ -8,10 +8,13 @@ import (
 	"io"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/drive"
 )
+
+var ErrDriveChanged = errors.New("node: Drive credentials changed")
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -82,6 +85,7 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 	creds, driveErr := drive.LoadCredentials(e.Paths)
 	owner, idErr := readIdentity(e.Paths)
 	hasDrive := idErr == nil && o.Members != nil
+	var driveRejected atomic.Bool
 	kinds := []string{"thaw"}
 	if driveErr == nil && idErr == nil {
 		kinds = append(kinds, "handoff")
@@ -98,7 +102,7 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 	}
 	go func() {
 		for {
-			_, err := c.Heartbeat(ctx, hasDrive, e.Version)
+			_, err := c.Heartbeat(ctx, hasDrive && !driveRejected.Load(), e.Version)
 			if errors.Is(err, ErrUnauthorized) {
 				stop(err)
 				return
@@ -111,15 +115,45 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 			}
 		}
 	}()
+	driveChanged := make(chan struct{})
+	go func() {
+		for wait(ctx, o.Beat) == nil {
+			received, err := receiveDrive(ctx, e.Paths, c)
+			if received || (err != nil && !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrRateLimited) && ctx.Err() == nil) {
+				log.event(map[string]any{"event": "drive_login", "ok": received, "code": eventCode(o, err)})
+			}
+			stored, err := drive.LoadCredentials(e.Paths)
+			if err == nil && (driveErr != nil || stored.Token.RefreshToken != creds.Token.RefreshToken) {
+				close(driveChanged)
+				return
+			}
+			if driveRejected.Load() && driveAnswers(ctx, e) {
+				driveRejected.Store(false)
+			}
+		}
+	}()
 	log.event(map[string]any{"event": "serve", "node_id": state.NodeID, "has_drive": hasDrive})
 	if !hasDrive {
-		<-ctx.Done()
-		return firstErr(fatal)
+		select {
+		case <-ctx.Done():
+			return firstErr(fatal)
+		case <-driveChanged:
+			return ErrDriveChanged
+		}
 	}
 	slots := make(chan struct{}, o.Thaws)
 	var running sync.WaitGroup
 	defer running.Wait()
 	for ctx.Err() == nil {
+		select {
+		case <-driveChanged:
+			return ErrDriveChanged
+		default:
+		}
+		if driveRejected.Load() {
+			wait(ctx, o.Idle)
+			continue
+		}
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
@@ -149,6 +183,9 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 				defer running.Done()
 				defer func() { <-slots }()
 				err := runThaw(ctx, c, t, o)
+				if errors.Is(err, drive.ErrUnauthorized) {
+					driveRejected.Store(true)
+				}
 				log.event(map[string]any{"event": "thaw", "task_id": t.ID, "ok": err == nil, "code": eventCode(o, err)})
 			}(*task)
 		default:
@@ -157,6 +194,11 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 		}
 	}
 	return firstErr(fatal)
+}
+
+func driveAnswers(ctx context.Context, e Env) bool {
+	f, err := e.OpenFreezer(ctx)
+	return err == nil && f.Ping(ctx) == nil
 }
 
 func firstErr(fatal chan error) error {

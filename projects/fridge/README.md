@@ -52,10 +52,16 @@ $v='0.1.0'; $base="https://github.com/cozycommons/cc/releases/download/fridge-v$
 ```sh
 fridge drive adopt --rclone-remote gdrive   # reuse an rclone Drive remote's client and token
 fridge drive login                          # or sign in: drive.file scope, PKCE, loopback redirect
+fridge drive share                          # send this machine's login to your other enrolled machines again
 fridge enroll                               # register, approve in the browser, receive Drive access
 fridge handoff serve-once                   # on a machine with Drive: hand access to a new machine
 fridge doctor                               # identity, node token, Drive, freezer and clock checks
 ```
+
+On an enrolled machine, `drive login` also seals the new login to each of your
+other machines. Their running `fridge serve` installs it within a minute and
+reloads; a machine that is off picks it up if it starts within 24 hours, after
+which run `drive share` again. The link stays valid for 30 minutes.
 
 `drive login` needs the Cozy Fridge OAuth client in `drive.json` or in
 `FRIDGE_OAUTH_CLIENT_ID` and `FRIDGE_OAUTH_CLIENT_SECRET`; no client secret is
