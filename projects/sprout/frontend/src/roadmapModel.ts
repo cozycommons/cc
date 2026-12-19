@@ -7,6 +7,7 @@ export interface CatalogVideo {
   seconds: number;
   bytes: number;
   fridgePath: string;
+  fridgeLabel?: string;
   thumbPath: string;
 }
 

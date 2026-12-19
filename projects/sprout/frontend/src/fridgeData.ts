@@ -277,6 +277,7 @@ function normalizeCatalogVideo(raw: unknown): CatalogVideo | null {
     seconds: typeof raw.seconds === "number" && Number.isFinite(raw.seconds) && raw.seconds >= 0 ? raw.seconds : 0,
     bytes: typeof raw.bytes === "number" && Number.isFinite(raw.bytes) && raw.bytes >= 0 ? raw.bytes : 0,
     fridgePath,
+    ...(typeof raw.fridgeLabel === "string" && raw.fridgeLabel.trim() ? { fridgeLabel: raw.fridgeLabel.trim() } : {}),
     thumbPath: typeof raw.thumbPath === "string" ? raw.thumbPath.trim() : "",
   };
 }

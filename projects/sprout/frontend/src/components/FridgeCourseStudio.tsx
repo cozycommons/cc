@@ -395,11 +395,12 @@ export function FridgeCourseStudio({
       setPlayerError("This lesson does not have a frozen video in Fridge yet.");
       return;
     }
-    const courseLib = libsByLabel.get(activeModel.course.fridgeLabel);
+    const label = video.fridgeLabel ?? activeModel.course.fridgeLabel;
+    const courseLib = libsByLabel.get(label);
     if (!courseLib) {
       setPlayerPhase("failed");
       setPlayerError(
-        `Video pack "${activeModel.course.fridgeLabel}" is still freezing into Fridge. Check back in a moment.`,
+        `Video pack "${label}" is still freezing into Fridge. Check back in a moment.`,
       );
       return;
     }
@@ -440,7 +441,7 @@ export function FridgeCourseStudio({
   useEffect(() => {
     if (playerPhase !== "thawing" || !activeModel || !activeLesson) return;
     const video = activeVideo;
-    const courseLib = libsByLabel.get(activeModel.course.fridgeLabel);
+    const courseLib = libsByLabel.get(video?.fridgeLabel ?? activeModel.course.fridgeLabel);
     if (!video?.fridgePath || !courseLib) return;
 
     const timer = setTimeout(async () => {
