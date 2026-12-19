@@ -35,7 +35,7 @@ export function ReviewMarks({ marks, reels, open }) {
   );
 }
 
-export default function TapeReview({ Viewer, reel, token, maps, matches, marks, toggleMark, open, choose }) {
+export default function TapeReview({ Viewer, reel, token, maps, matches, marks, toggleMark, open, choose, onGoWeek }) {
   const queueRef = useRef(null);
   const restartRef = useRef(null);
   const [index, setIndex] = useState(0);
@@ -61,8 +61,9 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
   }), [clip, index, key, repeat]);
 
   function play(i) {
+    const nextIdx = Math.max(0, i);
     setStatus('Loading clip…');
-    setIndex(i);
+    setIndex(nextIdx);
     setRepeat(n => n + 1);
   }
 
@@ -76,18 +77,24 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
     else if (top + current.offsetHeight > queue.clientHeight) queue.scrollTop += top + current.offsetHeight - queue.clientHeight;
   }, [index]);
 
-  const canMarkLow = offset?.endsWith(' low') && Boolean(offsets[key]);
+  const isHeadHeightReel = reel.tag === 'off_head_height';
+  const canMarkLow = isHeadHeightReel && offset?.endsWith(' low') && Boolean(offsets[key]);
+  const lowCount = reel.clips.filter(c => marks[clipKey(c)] === 'yep, low').length;
+  const notSureCount = reel.clips.filter(c => marks[clipKey(c)] === 'not sure').length;
+
   useEffect(() => {
     if (!clip) return;
     function handleKey(event) {
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented ||
-          event.target.closest?.('input, select, textarea, [contenteditable], [role=tablist], [role=dialog]') ||
-          (event.key === ' ' && event.target.closest?.('button, a, summary'))) return;
+          event.target.closest?.('input, select, textarea, [contenteditable], [role=tablist], [role=dialog], [role=menu]') ||
+          ((event.key === ' ' || event.key === 'Enter') && event.target.closest?.('button, a, summary'))) return;
       switch (event.key.toLowerCase()) {
         case ' ': play(index); break;
+        case 'arrowleft': if (index > 0) play(index - 1); else return; break;
         case 'arrowright': play(index + 1); break;
-        case 'l': if (canMarkLow) toggleMark(key, 'yep, low'); break;
+        case 'l': if (canMarkLow) toggleMark(key, 'yep, low'); else return; break;
         case '?': toggleMark(key, 'not sure'); break;
+        case 'enter':
         case 'escape': open(clip); break;
         default: return;
       }
@@ -101,7 +108,14 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
     <Card className="tape-loop">
       <div className="loop-heading">
         <h2>Review · {reel.title}</h2>
-        <Button size="sm" variant="outline" onClick={choose}>All reels</Button>
+        <div className="loop-actions">
+          {(lowCount > 0 || notSureCount > 0) && (
+            <small className="loop-mark-tally">
+              {[lowCount ? `${lowCount} confirmed low` : '', notSureCount ? `${notSureCount} sent to Week` : ''].filter(Boolean).join(' · ')}
+            </small>
+          )}
+          <Button size="sm" variant="outline" onClick={choose}>All reels</Button>
+        </div>
       </div>
       {clip ? (
         <div className="loop-player">
@@ -119,11 +133,14 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
               {(!map || status) && <div className="loop-status" role="status">{map ? status : 'Map unavailable. Choose another clip.'}</div>}
             </div>
             <div className="loop-actions loop-keys">
+              <Button variant="ghost" disabled={index <= 0} onClick={() => play(index - 1)}><kbd>←</kbd> prev</Button>
               <Button variant="ghost" onClick={() => play(index)}><kbd>Space</kbd> replay</Button>
               <Button variant="ghost" onClick={() => play(index + 1)}><kbd>→</kbd> next</Button>
-              <Button variant="ghost" disabled={!canMarkLow} aria-pressed={marks[key] === 'yep, low'} onClick={() => toggleMark(key, 'yep, low')}><kbd>L</kbd> yep, low</Button>
+              {isHeadHeightReel && (
+                <Button variant="ghost" disabled={!canMarkLow} aria-pressed={marks[key] === 'yep, low'} onClick={() => toggleMark(key, 'yep, low')}><kbd>L</kbd> yep, low</Button>
+              )}
               <Button variant="ghost" aria-pressed={marks[key] === 'not sure'} onClick={() => toggleMark(key, 'not sure')}><kbd>?</kbd> not sure, send to Week</Button>
-              <Button variant="ghost" onClick={() => open(clip)}><kbd>Esc</kbd> open full Fight Study</Button>
+              <Button variant="ghost" onClick={() => open(clip)}><kbd>Enter</kbd> open full Fight Study</Button>
             </div>
           </div>
           <div className="loop-queue" ref={queueRef}>
@@ -139,9 +156,24 @@ export default function TapeReview({ Viewer, reel, token, maps, matches, marks, 
           </div>
         </div>
       ) : (
-        <div className="loop-actions">
-          <strong role="status">Reel complete</strong>
-          <Button ref={restartRef} variant="outline" onClick={() => play(0)}>Watch again</Button>
+        <div className="loop-complete">
+          <div className="loop-complete-copy">
+            <strong role="status">Reel complete</strong>
+            <small>
+              {[
+                `${reel.clips.length} ${reel.clips.length === 1 ? 'clip' : 'clips'} reviewed`,
+                lowCount ? `${lowCount} confirmed low` : '',
+                notSureCount ? `${notSureCount} marked "not sure" for Week` : '',
+              ].filter(Boolean).join(' · ')}
+            </small>
+          </div>
+          <div className="loop-actions">
+            {notSureCount > 0 && onGoWeek && (
+              <Button className="loop-watch" onClick={onGoWeek}>Open marked in Week →</Button>
+            )}
+            <Button ref={restartRef} variant="outline" onClick={() => play(0)}>Watch again</Button>
+            <Button variant="outline" onClick={choose}>All reels</Button>
+          </div>
         </div>
       )}
     </Card>

@@ -59,6 +59,7 @@ describe('usage', () => {
 
   it('labels views from the URL', () => {
     expect(usageWhere('?study=m1&mode=study')).toBe('viewer:study');
+    expect(usageWhere('?map=bind')).toBe('viewer:lab');
     expect(usageWhere('?tab=trends')).toBe('tab:trends');
     const el = document.createElement('button');
     el.setAttribute('data-usage', 'Fight Study');

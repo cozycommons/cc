@@ -51,6 +51,7 @@ export function usageLabel(el) {
 export function usageWhere(search) {
   const qs = new URLSearchParams(search);
   if (qs.get('study') || qs.get('replay')) return `viewer:${qs.get('mode') || 'round'}`;
+  if (qs.get('map')) return 'viewer:lab';
   return `tab:${qs.get('tab') || 'matches'}`;
 }
 
