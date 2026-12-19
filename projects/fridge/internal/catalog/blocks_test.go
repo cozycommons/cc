@@ -42,6 +42,13 @@ func checkLayouts(t *testing.T, c *Catalog, id string) {
 	if err := a.Check(); err != nil {
 		t.Fatal(err)
 	}
+	single, ok, err := c.Layout(id, "a.bin")
+	if err != nil || !ok || single.Block != a.Block || single.Offset != a.Offset || single.Size != a.Size || !slices.Equal(single.Lens, a.Lens) || single.SealedSHA256 != a.SealedSHA256 {
+		t.Fatalf("Layout(a.bin) = %+v, %v, %v", single, ok, err)
+	}
+	if _, ok, err := c.Layout(id, "missing.bin"); err != nil || ok {
+		t.Fatalf("Layout(missing.bin) = %v, %v", ok, err)
+	}
 }
 
 func TestBlocksSurviveSegmentsAndColdSnapshots(t *testing.T) {
