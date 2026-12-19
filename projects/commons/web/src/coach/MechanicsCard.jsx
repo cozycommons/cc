@@ -24,7 +24,7 @@ export function MechanicsRow({ metric }) {
           You <b>{fmt(metric.you, metric.unit)}</b> · lobby {fmt(mid, metric.unit)} · {BETTER[metric.better]} · n = {metric.n}
         </span>
       </div>
-      <div className="coach-mech-strip" aria-label={tip}>
+      <div className="coach-mech-strip" role="img" aria-label={tip}>
         <div className="coach-mech-axis" />
         {hi > lo && (
           <div
@@ -60,7 +60,7 @@ export function RateRow({ rate }) {
           You <b>{rate.you[0]}/{rate.you[1]} ({you}%)</b> · lobby {lobby}% · n = {rate.you[1]}
         </span>
       </div>
-      <div className="coach-mech-strip" aria-label={tip}>
+      <div className="coach-mech-strip" role="img" aria-label={tip}>
         <div className="coach-mech-axis" />
         <div className="coach-mech-med" style={{ left: `${lobby}%` }} />
         <div className="coach-mech-you" style={{ left: `${you}%` }} />
@@ -73,14 +73,14 @@ export function RateRow({ rate }) {
   );
 }
 
-export default function MechanicsCard({ mechanics }) {
+export default function MechanicsCard({ mechanics, defaultOpen = false }) {
   if (!mechanics?.metrics?.length) return null;
   const [won, total] = mechanics.duels.you;
   const [, lobbyTotal] = mechanics.duels.lobby;
   const youMove = mechanics.movement?.you || {};
   const pct = x => Number.isFinite(x) ? Math.round(x * 100) + '%' : '–';
   return (
-    <details className="coach-mech">
+    <details className="coach-mech" open={defaultOpen || undefined}>
       <summary>
         Mechanics vs your lobby · duels won {total && lobbyTotal ? `${won}/${total} vs ${share(mechanics.duels.lobby)}% · n = ${total}` : '–'}
         <span className={`coach-mech-chip is-${mechanics.duels.evidence.replace(' ', '-')}`}>

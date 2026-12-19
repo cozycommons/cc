@@ -328,6 +328,25 @@
   border-color: var(--coach-walnut);
 }
 
+.coach-btn.is-shared {
+  background: #e7f0e2;
+  border-color: rgba(82, 117, 68, 0.35);
+  color: var(--coach-moss-deep);
+}
+
+.coach-visibility-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--coach-line);
+  background: var(--coach-raised);
+  color: var(--coach-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
 .coach-btn-icon.is-shared {
   background: #e7f0e2;
   color: #2f4a28;
@@ -1700,7 +1719,10 @@
 }
 
 .coach-mech { margin-top: 8px; border: 1.5px solid var(--coach-line); border-radius: 10px; background: var(--coach-raised); padding: 6px 10px; font-size: 12px; }
-.coach-mech > summary { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.coach-mech > summary { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; list-style: none; }
+.coach-mech > summary::-webkit-details-marker { display: none; }
+.coach-mech > summary::before { content: "▸"; font-size: 0.75em; color: var(--coach-muted); transition: transform 0.14s ease; }
+.coach-mech[open] > summary::before { transform: rotate(90deg); }
 .coach-mech-legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--coach-muted); margin: 8px 0 2px; font-size: 11px; }
 .coach-mech-legend i { display: inline-block; vertical-align: -1px; margin-right: 5px; }
 .coach-mech-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--coach-terra); }
@@ -1720,8 +1742,16 @@
 .coach-mech-chip.is-solid { border-color: var(--coach-ink); }
 .coach-mech-move, .coach-mech-note { color: var(--coach-muted); margin: 6px 0 2px; }
 @media (max-width: 560px) {
-  .coach-mech-row { grid-template-columns: 1fr 70px; }
+  .coach-mech-row { grid-template-columns: minmax(0, 1fr) auto; }
   .coach-mech-strip { grid-column: 1 / -1; grid-row: 2; }
+}
+
+@media (pointer: coarse) {
+  .coach-btn-sm,
+  .coach-header-handle,
+  .coach-game-pill {
+    min-height: 44px;
+  }
 }
 
 .coach-usage { margin: 18px 0 6px; font-size: 12px; color: var(--coach-muted); }

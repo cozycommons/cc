@@ -59,7 +59,7 @@ export default function TapeToday({ week, habit, reel, choose, watch, library })
   const height = habit.id === 'rate-head_height';
   const goal = height ? Math.max(50, Math.ceil(habit.lobby)) : habit.lobby;
   const max = Math.max(habit.domain[1], habit.you, habit.lobby, goal);
-  const position = v => (100 * v / max) + '%';
+  const position = v => `${max > 0 ? Math.max(0, Math.min(100, (100 * v) / max)) : 0}%`;
   const count = reel?.clips.length;
   const action = height ? 'While you walk, keep your crosshair on a head-height line along door tops and box edges.' : habit.action;
   return (
@@ -138,8 +138,8 @@ export function TapeLab({ matches, maps, navigate, sandbox }) {
       {tool === 'mechanics' && (!games.length ? <p>Analyze a replay on an installed map to see your mechanics.</p> :
         games.map((game, i) => (
           <details key={game.match_id} open={i === 0}>
-            <summary>{game.played_at?.slice(0, 10)} · {formatMapTitle(game.map_id)} · {game.agent}</summary>
-            <MechanicsCard mechanics={game.study_summary_json.mechanics} />
+            <summary>{[game.played_at?.slice(0, 10), game.map_id ? formatMapTitle(game.map_id) : '', game.agent].filter(Boolean).join(' · ')}</summary>
+            <MechanicsCard mechanics={game.study_summary_json.mechanics} defaultOpen />
           </details>
         ))
       )}
