@@ -1,9 +1,7 @@
 import React from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, CalendarDays, Dices, Trophy, UserRound } from 'lucide-react';
-import CozyMascot from '../../components/CozyMascot.jsx';
+import { ArrowLeft, House, CalendarDays, Dices, Trophy, UserRound } from 'lucide-react';
 import '../../components/SiteHeader.css';
-import DiceLogo from './components/DiceLogo.jsx';
 
 const TABS = [
   { id: 'play', label: 'Play', to: '/dice', icon: Dices, roots: ['/dice', '/dice/live', '/dice/history'] },
@@ -40,9 +38,9 @@ export default function DiceV2Shell({ auth }) {
               <ArrowLeft size={24} />
             </button>
           )}
-          <Link to="/" className="dv-home-link" aria-label="Cozy Commons home"><CozyMascot size={32} tone="light" animated /></Link>
+          <Link to="/" className="dv-home-link" aria-label="Cozy Commons home"><House size={19} /></Link>
           <h1 className="dv-title dv-header-text">
-            {title || <span className="dv-title-mark"><DiceLogo />Dice</span>}
+            {title || 'Dice'}
           </h1>
           {!title && <Link to="/dice/demo" className="dv-btn dv-btn-tonal dv-btn-sm">Try a demo</Link>}
           {!auth.loading && !auth.user && (
