@@ -166,14 +166,19 @@ clay for docks.
   (`verdict`), and odds are said as "about N in 10", never percents.
   `?lat=&lng=` sets the starting point and `&station=` selects a station.
 - **Trip planning on the map**: tap **Trip**, **Plan from**, **Plan to**, or
-  open `?tab=plan` to switch the top card into a compact From/To bar with a
-  swap button, departure offset (`Now`, `15m`, `30m`, `1h`), and `E-bike`
-  toggle right over the map. The map draws the full walk → pickup dock → ride →
-  dropoff dock → walk route with live counts and arrival odds, lets you switch
-  between alternative dock pairs in the sheet or on the map, shows concise NYC
-  one-way/corridor/bridge riding tips for the ride leg, offers optional Maps
-  links, and includes a one-tap **Watch destination docks** handoff that
-  switches the live map to Docks mode centered on your destination.
+  open `?tab=plan` (optionally with `&from=lat,lng,name&to=lat,lng,name&ebike=1`)
+  to switch the top card into a compact From/To bar with a swap button,
+  departure offset (`Now`, `15m`, `30m`, `1h`), and `E-bike` toggle right over
+  the map. The map draws the full walk → pickup dock → ride → dropoff dock →
+  walk route with live counts and arrival odds, lets you switch between
+  alternative dock pairs in the sheet or on the map, shows concise NYC
+  one-way/corridor/bridge riding tips for the ride leg, offers optional Maps and
+  Share links, and includes a one-tap **Watch destination docks** handoff that
+  switches the live map to Docks mode centered on your destination with live GPS
+  tracking (`watchPosition`).
+- **Commute shortcuts & auto-locate**: revisiting `/bikes` silently locates you
+  when geolocation permission is already granted; you can pin **Home** and
+  **Work** on the device for one-tap access from search and trip fields.
 - **Explore**: every dock by hour and trips per month (below).
 
 On a wide screen the search/trip bar and sheet form a 400 px column on the left.

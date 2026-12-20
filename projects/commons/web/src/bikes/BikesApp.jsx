@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
+import { registerPageAgent } from '../components/ui/agent.js';
 import Explore from './Explore.jsx';
 import NearMe from './NearMe.jsx';
 import { modeOf, useNeed } from './Mode.jsx';
-import { useGeo, usePolling } from './live.js';
+import { decodePlaceParam, useGeo, usePolling } from './live.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import './bikes.css';
 
@@ -19,23 +20,32 @@ function initialFocus() {
 }
 
 function initialRoute() {
-  const tab = new URLSearchParams(window.location.search).get('tab');
-  if (tab === 'explore') return { tab: 'explore', trip: false };
-  if (tab === 'plan') return { tab: 'near', trip: true };
-  return { tab: 'near', trip: false };
+  const query = new URLSearchParams(window.location.search);
+  const tab = query.get('tab');
+  const from = decodePlaceParam(query.get('from'));
+  const to = decodePlaceParam(query.get('to'));
+  const ebike = query.get('ebike') === '1' || query.get('ebike') === 'true';
+  if (tab === 'explore') return { tab: 'explore', trip: false, from: null, to: null, ebike: false };
+  if (tab === 'plan' || from || to) return { tab: 'near', trip: true, from, to, ebike };
+  return { tab: 'near', trip: false, from: null, to: null, ebike: false };
 }
 
 export default function BikesApp() {
+  useEffect(() => registerPageAgent(), []);
   const [start] = useState(initialRoute);
   const [tab, setTab] = useState(start.tab);
   const [focus] = useState(initialFocus);
   const [need, setNeed] = useNeed();
-  const [geo, locate] = useGeo();
+  const [geo, locate, gps] = useGeo();
   // Where Near me answers from: a searched place, station or dropped pin, else you.
   const [place, setPlace] = useState(null);
   const you = geo.status === 'ready' ? { kind: 'you', name: 'You', lat: geo.lat, lng: geo.lng } : null;
   const origin = place ?? you;
-  const locateHere = () => { setPlace(null); locate(); };
+  const locateHere = () => {
+    setPlace(null);
+    if (geo.status === 'ready' && !gps.watching) gps.startWatch();
+    locate();
+  };
   // One live feed for the map, station search, and trip planning; Explore does not need it.
   const live = usePolling('live', {}, tab !== 'explore');
   return (
@@ -50,8 +60,10 @@ export default function BikesApp() {
       </SiteHeader>
       <main className="bk-main">
         {tab === 'near' && (
-          <NearMe origin={origin} you={you} geo={geo} locate={locateHere} onOrigin={setPlace} need={need} setNeed={setNeed}
-            live={live} focus={focus} initialTrip={start.trip} />
+          <NearMe origin={origin} you={you} geo={geo} watching={gps.watching}
+            locate={locateHere} onStartWatch={gps.startWatch} onOrigin={setPlace}
+            need={need} setNeed={setNeed} live={live} focus={focus}
+            initialTrip={start.trip} initialTripFrom={start.from} initialTripTo={start.to} initialEbike={start.ebike} />
         )}
         {tab === 'explore' && <Explore />}
       </main>

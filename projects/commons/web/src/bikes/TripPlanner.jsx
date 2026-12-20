@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpDown, Bike, Clock, Compass, ExternalLink, LocateFixed, MapPin, SquareParking, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, Bike, Briefcase, Check, Clock, Compass, ExternalLink, Home, LocateFixed, MapPin, Share2, SquareParking, X, Zap } from 'lucide-react';
 import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
 import { mapsDirectionsUrl, mins, odds } from './live.js';
@@ -15,7 +15,7 @@ export const LEAVE = [
 
 // Single compact field inside the floating From/To trip bar, with overlay autocomplete.
 function TripField({
-  id, label, placeholder, value, stations, near, you, geo, onLocate, recents, autoFocus, onPick,
+  id, label, placeholder, value, stations, near, you, geo, onLocate, recents, saved = {}, autoFocus, onPick,
 }) {
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
@@ -45,10 +45,15 @@ function TripField({
     setFocused(false);
   };
 
+  const savedEntries = [
+    saved.home ? { slot: 'home', label: 'Home', Icon: Home, place: saved.home } : null,
+    saved.work ? { slot: 'work', label: 'Work', Icon: Briefcase, place: saved.work } : null,
+  ].filter(Boolean);
   const showMyLocation = focused && !text && (you || onLocate);
+  const showSaved = focused && !text && savedEntries.length > 0;
   const showRecents = focused && !text && recents.length > 0;
   const showResults = focused && results.length > 0;
-  const showDropdown = showMyLocation || showRecents || showResults;
+  const showDropdown = showMyLocation || showSaved || showRecents || showResults;
 
   return (
     <div className="bk-tripfield" ref={wrap}>
@@ -85,6 +90,15 @@ function TripField({
                 </button>
               </li>
             )}
+            {showSaved && savedEntries.map(({ slot, label: slotLabel, Icon, place }) => (
+              <li key={slot} className="bk-search__item">
+                <button type="button" className="bk-search__pick" onClick={() => choose(place)}>
+                  <Icon size={14} aria-hidden="true" />
+                  <span className="bk-search__name">{slotLabel}</span>
+                  <small>{place.name}</small>
+                </button>
+              </li>
+            ))}
             {(showResults ? results : showRecents ? recents : []).map((r) => (
               <li key={`${r.station ?? ''}${r.name}${r.lat}`} className="bk-search__item">
                 <button type="button" className="bk-search__pick" onClick={() => choose(r)}>
@@ -103,7 +117,7 @@ function TripField({
 
 // Floating top trip planner card over the live map.
 export function TripBar({
-  from, to, you, geo, stations, recents, leave, ebike,
+  from, to, you, geo, stations, recents, saved = {}, leave, ebike,
   onFrom, onTo, onSwap, onLocate, onLeave, onEbike, onClose,
 }) {
   return (
@@ -114,11 +128,11 @@ export function TripBar({
         </button>
         <div className="bk-tripbar__fields">
           <TripField id="from" label="From" placeholder="Starting point" value={from}
-            stations={stations} near={you} you={you} geo={geo} onLocate={onLocate} recents={recents}
+            stations={stations} near={you} you={you} geo={geo} onLocate={onLocate} recents={recents} saved={saved}
             autoFocus={!from} onPick={onFrom} />
           <div className="bk-tripbar__divider" aria-hidden="true" />
           <TripField id="to" label="To" placeholder="Where to?" value={to}
-            stations={stations} near={from ?? you} you={you} geo={geo} onLocate={onLocate} recents={recents}
+            stations={stations} near={from ?? you} you={you} geo={geo} onLocate={onLocate} recents={recents} saved={saved}
             autoFocus={Boolean(from && !to)} onPick={onTo} />
         </div>
         <button type="button" className="bk-tripbar__btn bk-tripbar__swap" onClick={onSwap} aria-label="Swap start and destination">
@@ -156,13 +170,26 @@ function TripLeg({ kind, station, noun, onInspect }) {
   );
 }
 
-// Bottom-sheet trip result with selectable dock pairs, Maps directions, and "Watch destination docks".
+// Bottom-sheet trip result with selectable dock pairs, Maps directions, share link, and "Watch destination docks".
 export function TripSheet({
-  from, to, geo, planState, activeOption, altIndex, ebike,
+  from, to, geo, planState, activeOption, altIndex, ebike, shareUrl,
   onSelectAlt, onInspectStation, onWatchDestinationDocks,
 }) {
+  const [copied, setCopied] = useState(false);
   const result = planState.data;
   const allOptions = result?.best ? [result.best, ...(result.alternatives ?? [])] : [];
+
+  const shareTrip = async () => {
+    if (!shareUrl) return;
+    if (navigator.share) {
+      try { await navigator.share({ title: `Citi Bike: ${from.name} → ${to.name}`, url: shareUrl }); return; } catch { /* fall back to clipboard */ }
+    }
+    try {
+      await navigator.clipboard?.writeText(shareUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch { /* clipboard unavailable */ }
+  };
 
   if (!from || !to) {
     return (
@@ -215,6 +242,12 @@ export function TripSheet({
           target="_blank" rel="noopener noreferrer">
           <Bike size={15} aria-hidden="true" /> Ride route
         </a>
+        {shareUrl && (
+          <button type="button" className="bk-chip-btn" onClick={shareTrip} aria-label="Share trip link">
+            {copied ? <Check size={15} aria-hidden="true" /> : <Share2 size={15} aria-hidden="true" />}
+            {copied ? 'Copied' : 'Share'}
+          </button>
+        )}
       </div>
 
       <ol className="bk-steps">

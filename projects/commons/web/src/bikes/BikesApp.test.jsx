@@ -219,12 +219,34 @@ describe('Cozy Bikes', () => {
     expect(screen.getByText('W 37 St & Broadway', { selector: '.bk-searchbar__picked span' })).toBeTruthy();
   });
 
-  it('opens directly in on-map trip mode for ?tab=plan links', async () => {
-    api();
-    window.history.replaceState({}, '', '/bikes?tab=plan');
+  it('opens directly in on-map trip mode for ?tab=plan links and restores shared ?from=&to= trips', async () => {
+    const calls = api();
+    window.history.replaceState({}, '', '/bikes?tab=plan&from=40.75021,-73.99161,Start&to=40.7546,-73.9876,End&ebike=1');
     view();
     expect(await screen.findByRole('region', { name: 'Plan a trip' })).toBeTruthy();
-    expect(document.querySelector('.bk-page.is-map')).toBeTruthy();
+    await waitFor(() => expect(calls.some((u) => u.includes('/bikes/plan?from_lat=40.75021&from_lng=-73.99161&to_lat=40.7546&to_lng=-73.9876&ebike=true'))).toBe(true));
+    expect(await screen.findByRole('button', { name: 'Share trip link' })).toBeTruthy();
+  });
+
+  it('auto-locates when geolocation permission is already granted and lets you pin Home/Work', async () => {
+    const calls = api();
+    const watchPosition = vi.fn((ok) => { ok({ coords: { latitude: 40.75021, longitude: -73.99161 } }); return 7; });
+    const clearWatch = vi.fn();
+    vi.stubGlobal('navigator', {
+      geolocation: {
+        getCurrentPosition: (ok) => ok({ coords: { latitude: 40.75021, longitude: -73.99161 } }),
+        watchPosition,
+        clearWatch,
+      },
+      permissions: { query: async () => ({ state: 'granted' }) },
+    });
+    view();
+    await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=bike&limit=5'));
+    fireEvent.click(await screen.findByText('W 37 St & Broadway', { selector: '.bk-station b' }));
+    const homeBtn = await screen.findByRole('button', { name: /Set Home/ });
+    fireEvent.click(homeBtn);
+    expect(await screen.findByRole('button', { name: /Pinned Home/ })).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem('cozy-bikes.saved')).home.name).toBe('W 37 St & Broadway');
   });
 
   it('explains a blocked location', async () => {

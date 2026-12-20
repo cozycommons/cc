@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { Briefcase, ChevronDown, ChevronUp, Home } from 'lucide-react';
 import BikeMap, { LEVELS } from './BikeMap.jsx';
 import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
@@ -8,7 +8,7 @@ import ModeSwitch from './Mode.jsx';
 import PlaceSearch from './PlaceSearch.jsx';
 import StationSheet from './StationSheet.jsx';
 import { TripBar, TripSheet } from './TripPlanner.jsx';
-import { mins, odds, reportedLabel, usePolling, useRecents } from './live.js';
+import { encodePlaceParam, mins, odds, reportedLabel, usePolling, useRecents, useSavedPlaces } from './live.js';
 
 export { reportedLabel };
 
@@ -88,17 +88,19 @@ function nearbyRoutes(result, origin) {
 // Unified mobile-first map: browse live docks, inspect stations, and plan door-to-door
 // trips on one full-bleed map with a 3-state draggable bottom sheet.
 export default function NearMe({
-  origin, you, geo, locate, onOrigin, need, setNeed, live, focus, initialTrip = false,
+  origin, you, geo, watching = false, locate, onStartWatch, onOrigin, need, setNeed, live, focus,
+  initialTrip = false, initialTripFrom = null, initialTripTo = null, initialEbike = false,
 }) {
   const [selected, setSelected] = useState(() => focus?.station ?? origin?.station ?? null);
   const [tripMode, setTripMode] = useState(initialTrip);
-  const [tripFrom, setTripFrom] = useState(null);
-  const [tripTo, setTripTo] = useState(null);
+  const [tripFrom, setTripFrom] = useState(initialTripFrom);
+  const [tripTo, setTripTo] = useState(initialTripTo);
   const [leave, setLeave] = useState(0);
-  const [ebike, setEbike] = useState(() => need === 'ebike');
+  const [ebike, setEbike] = useState(() => initialEbike || need === 'ebike');
   const [altIndex, setAltIndex] = useState(0);
   const [snap, setSnap] = useState(() => (initialTrip || focus?.station || origin ? 'half' : 'collapsed'));
   const [recents, addRecent] = useRecents();
+  const [saved, savePlace] = useSavedPlaces();
   const drag = useRef(null);
 
   const effectiveFrom = tripFrom ?? you;
@@ -125,6 +127,38 @@ export default function NearMe({
 
   // Reset selected alternative when route endpoints change.
   useEffect(() => { setAltIndex(0); }, [effectiveFrom?.lat, effectiveFrom?.lng, tripTo?.lat, tripTo?.lng, ebike, leave]);
+
+  // Keep shareable trip URL in sync when a trip is active.
+  const shareUrl = useMemo(() => {
+    if (!tripMode || !effectiveFrom || !tripTo || typeof window === 'undefined') return null;
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.searchParams.set('tab', 'plan');
+    const fromStr = encodePlaceParam(effectiveFrom);
+    const toStr = encodePlaceParam(tripTo);
+    if (fromStr) url.searchParams.set('from', fromStr);
+    if (toStr) url.searchParams.set('to', toStr);
+    if (ebike) url.searchParams.set('ebike', '1');
+    return url.toString();
+  }, [ebike, effectiveFrom, tripMode, tripTo]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    if (shareUrl) {
+      const next = new URL(shareUrl);
+      if (window.location.search !== next.search) window.history.replaceState({}, '', `${next.pathname}${next.search}`);
+    } else if (!tripMode) {
+      const cur = new URLSearchParams(window.location.search);
+      if (cur.has('from') || cur.has('to') || cur.get('tab') === 'plan') {
+        cur.delete('from');
+        cur.delete('to');
+        cur.delete('ebike');
+        if (cur.get('tab') === 'plan') cur.delete('tab');
+        const qs = cur.toString();
+        window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+      }
+    }
+  }, [shareUrl, tripMode]);
 
   // Expand sheet to half when location finishes resolving in browse mode.
   const prevOrigin = useRef(origin);
@@ -169,6 +203,7 @@ export default function NearMe({
     setSelected(null);
     setNeed('dock');
     onOrigin({ kind: 'place', name: dest.name, lat: dest.lat, lng: dest.lng });
+    if (you) onStartWatch?.();
     setSnap('half');
   };
 
@@ -306,6 +341,7 @@ export default function NearMe({
           fit={fit}
           inset={mapInsets}
           geo={geo}
+          watching={watching}
           onLocate={locate}
           onSelect={handleSelectStation}
           onClearSelect={() => setSelected(null)}
@@ -326,6 +362,7 @@ export default function NearMe({
             geo={geo}
             stations={live.data?.stations}
             recents={recents}
+            saved={saved}
             leave={leave}
             ebike={ebike}
             onFrom={(p) => { if (p) addRecent(p); setTripFrom(p); }}
@@ -343,10 +380,12 @@ export default function NearMe({
               origin={origin}
               need={need}
               recents={recents}
+              saved={saved}
               onPick={pickPlace}
               onPlanTo={(p) => { addRecent(p); openTrip({ from: origin ?? you, to: p }); }}
               onOpenPlan={() => openTrip()}
               onClear={origin && origin.kind !== 'you' ? () => { onOrigin(null); setSelected(null); } : null}
+              onClearSaved={(slot) => savePlace(slot, null)}
             />
             <ModeSwitch need={need} setNeed={setNeed} />
           </>
@@ -393,6 +432,7 @@ export default function NearMe({
               activeOption={activeTripOption}
               altIndex={safeAltIndex}
               ebike={ebike}
+              shareUrl={shareUrl}
               onSelectAlt={setAltIndex}
               onInspectStation={(id) => { setTripMode(false); setSelected(id); setSnap('half'); }}
               onWatchDestinationDocks={watchDestinationDocks}
@@ -402,6 +442,8 @@ export default function NearMe({
               <StationSheet
                 result={atStation}
                 need={need}
+                saved={saved}
+                onSavePlace={savePlace}
                 onClose={() => setSelected(null)}
                 onSelectStation={(id) => { setSelected(id); setSnap('half'); }}
                 onPlan={planFromStation}
@@ -415,7 +457,19 @@ export default function NearMe({
               <p className="bk-verdict">Where are you starting?</p>
               <p className="bk-data">{geo.status === 'locating' ? 'Finding you…' : 'Locate yourself, search above, or tap a station on the map.'}</p>
               {geo.status === 'error' && <p className="cc-notice cc-notice--error" role="alert">{geo.message}</p>}
-              <LocateButton geo={geo} locate={locate} label="Use my location" variant="primary" />
+              <div className="bk-action-row">
+                <LocateButton geo={geo} locate={locate} label="Use my location" variant="primary" />
+                {saved.home && (
+                  <button type="button" className="bk-chip-btn" onClick={() => pickPlace(saved.home)}>
+                    <Home size={14} aria-hidden="true" /> Home
+                  </button>
+                )}
+                {saved.work && (
+                  <button type="button" className="bk-chip-btn" onClick={() => pickPlace(saved.work)}>
+                    <Briefcase size={14} aria-hidden="true" /> Work
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <>

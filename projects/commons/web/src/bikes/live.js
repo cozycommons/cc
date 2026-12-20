@@ -3,6 +3,7 @@ import { getUrl } from '../api.js';
 
 export const REFRESH_MS = 60000;
 const RECENTS_KEY = 'cozy-bikes.recents';
+const SAVED_KEY = 'cozy-bikes.saved';
 const MAX_RECENTS = 5;
 
 export async function getJson(path, params = {}) {
@@ -14,7 +15,27 @@ export async function getJson(path, params = {}) {
   return body;
 }
 
-// A location from ?lat=&lng= (shareable links), else the browser's, on request.
+// Compact URL encoding for shareable trip endpoints: "40.74964,-73.98805,6 Ave & W 34 St".
+export function encodePlaceParam(place) {
+  if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)) return null;
+  const lat = Number(place.lat.toFixed(5));
+  const lng = Number(place.lng.toFixed(5));
+  return place.name ? `${lat},${lng},${place.name}` : `${lat},${lng}`;
+}
+
+export function decodePlaceParam(raw) {
+  if (!raw) return null;
+  const parts = raw.split(',');
+  if (parts.length < 2) return null;
+  const lat = Number(parts[0]);
+  const lng = Number(parts[1]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const name = parts.slice(2).join(',').trim() || 'Pinned place';
+  return { name, lat, lng };
+}
+
+// Location from ?lat=&lng= (shareable links), else browser geolocation.
+// Auto-locates silently on load when permission is already granted, and supports live watchPosition.
 export function useGeo() {
   const [state, setState] = useState(() => {
     const query = new URLSearchParams(window.location.search);
@@ -22,6 +43,17 @@ export function useGeo() {
     return query.has('lat') && query.has('lng') && Number.isFinite(lat) && Number.isFinite(lng)
       ? { status: 'ready', lat, lng } : { status: 'idle' };
   });
+  const [watching, setWatching] = useState(false);
+  const watchId = useRef(null);
+
+  const stopWatch = useCallback(() => {
+    if (watchId.current != null && navigator.geolocation?.clearWatch) {
+      navigator.geolocation.clearWatch(watchId.current);
+      watchId.current = null;
+    }
+    setWatching(false);
+  }, []);
+
   const locate = useCallback(() => {
     if (!navigator.geolocation) {
       setState({ status: 'error', message: 'This browser has no location access.' });
@@ -33,7 +65,41 @@ export function useGeo() {
       () => setState({ status: 'error', message: 'Allow location to find stations near you.' }),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
   }, []);
-  return [state, locate];
+
+  const startWatch = useCallback(() => {
+    if (!navigator.geolocation) {
+      setState({ status: 'error', message: 'This browser has no location access.' });
+      return;
+    }
+    if (typeof navigator.geolocation.watchPosition !== 'function') {
+      locate();
+      return;
+    }
+    if (watchId.current != null) return;
+    setWatching(true);
+    setState((s) => ({ ...s, status: s.lat != null ? 'ready' : 'locating' }));
+    watchId.current = navigator.geolocation.watchPosition(
+      ({ coords }) => setState({ status: 'ready', lat: Number(coords.latitude.toFixed(5)), lng: Number(coords.longitude.toFixed(5)) }),
+      () => {
+        stopWatch();
+        setState({ status: 'error', message: 'Allow location to find stations near you.' });
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+  }, [locate, stopWatch]);
+
+  // Silently locate on revisit if permission was already granted (never prompts unasked).
+  useEffect(() => {
+    if (state.status !== 'idle' || !navigator.permissions?.query || !navigator.geolocation) return undefined;
+    let active = true;
+    navigator.permissions.query({ name: 'geolocation' }).then((perm) => {
+      if (active && perm?.state === 'granted') locate();
+    }, () => {});
+    return () => { active = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => stopWatch, [stopWatch]);
+
+  return [state, locate, { watching, startWatch, stopWatch }];
 }
 
 // Fetch with `params`, then again every minute while the page is visible.
@@ -102,6 +168,38 @@ export function useRecents() {
     });
   }, []);
   return [recents, addRecent];
+}
+
+// Pinned Home & Work shortcuts stored locally for one-tap commutes.
+export function useSavedPlaces() {
+  const [saved, setSaved] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(SAVED_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const savePlace = useCallback((slot, place) => {
+    if (slot !== 'home' && slot !== 'work') return;
+    setSaved((prev) => {
+      const next = { ...prev };
+      if (!place) {
+        delete next[slot];
+      } else {
+        next[slot] = {
+          name: place.name,
+          lat: place.lat,
+          lng: place.lng,
+          ...(place.station ? { station: place.station } : {}),
+        };
+      }
+      try { window.localStorage.setItem(SAVED_KEY, JSON.stringify(next)); } catch { /* storage blocked */ }
+      return next;
+    });
+  }, []);
+  return [saved, savePlace];
 }
 
 // Deep-link to Apple Maps on iOS/iPadOS or Google Maps elsewhere.

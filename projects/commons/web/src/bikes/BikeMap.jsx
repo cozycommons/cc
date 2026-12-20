@@ -147,7 +147,7 @@ const sameSpot = (a, b) => a && b && Math.abs(a.lat - b.lat) < 0.00025 && Math.a
 export default function BikeMap({
   stations, need, home, you = null, center, focus, highlight = [], selected = null,
   routes = null, trip = null, fit = null, inset = {},
-  geo = null, onLocate = null, onSelect, onClearSelect, onPin, onPlanPin, onPanStart,
+  geo = null, watching = false, onLocate = null, onSelect, onClearSelect, onPin, onPlanPin, onPanStart,
 }) {
   const start = focus ?? home ?? trip?.origin ?? center;
   const [view, setView] = useState(() => ({ lat: start.lat, lng: start.lng, r: clampR(focus?.radius ?? 700) }));
@@ -165,8 +165,17 @@ export default function BikeMap({
   const pointers = useRef(new Map());
   const wheelTimer = useRef(null);
   const lastTap = useRef(null);
+  const inertiaRaf = useRef(null);
   const { w, h } = size;
   const v = useMemo(() => ({ ...view, w, h }), [view, w, h]);
+
+  const stopInertia = useCallback(() => {
+    if (inertiaRaf.current != null) {
+      cancelAnimationFrame(inertiaRaf.current);
+      inertiaRaf.current = null;
+    }
+  }, []);
+  useEffect(() => stopInertia, [stopInertia]);
 
   useLayoutEffect(() => {
     const node = frame.current;
@@ -226,22 +235,34 @@ export default function BikeMap({
   };
 
   const onPointerDown = (event) => {
+    stopInertia();
     svg.current.setPointerCapture?.(event.pointerId);
-    pointers.current.set(event.pointerId, svgPoint(event));
+    const pt = svgPoint(event);
+    pointers.current.set(event.pointerId, pt);
     const pts = [...pointers.current.values()];
+    const now = performance.now();
     gesture.current = {
       t0: live.current, moved: false, notifiedPan: false,
-      p0: pts[0],
+      p0: pts[0], lastPt: pts[0], lastT: now, vx: 0, vy: 0,
       m0: pts.length === 2 ? [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2] : null,
       d0: pts.length === 2 ? Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) : null,
     };
   };
   const onPointerMove = (event) => {
     if (!pointers.current.has(event.pointerId) || !gesture.current) return;
-    pointers.current.set(event.pointerId, svgPoint(event));
+    const pt = svgPoint(event);
+    pointers.current.set(event.pointerId, pt);
     const pts = [...pointers.current.values()];
     const g = gesture.current;
     if (pts.length === 1 && !g.m0) {
+      const now = performance.now();
+      const dt = now - g.lastT;
+      if (dt >= 8 && dt <= 120) {
+        g.vx = (pts[0][0] - g.lastPt[0]) / dt;
+        g.vy = (pts[0][1] - g.lastPt[1]) / dt;
+      }
+      g.lastPt = pts[0];
+      g.lastT = now;
       const dx = pts[0][0] - g.p0[0], dy = pts[0][1] - g.p0[1];
       if (Math.hypot(dx, dy) > 4) {
         g.moved = true;
@@ -254,6 +275,8 @@ export default function BikeMap({
       setTransform({ ...g.t0, tx: g.t0.tx + dx, ty: g.t0.ty + dy });
     } else if (pts.length === 2 && g.m0) {
       g.moved = true;
+      g.vx = 0;
+      g.vy = 0;
       if (!g.notifiedPan) {
         g.notifiedPan = true;
         setPin(null);
@@ -270,7 +293,8 @@ export default function BikeMap({
     const point = pointers.current.get(event.pointerId);
     pointers.current.delete(event.pointerId);
     if (pointers.current.size > 0) {
-      gesture.current = { t0: live.current, moved: true, notifiedPan: true, p0: [...pointers.current.values()][0], m0: null, d0: null };
+      const rem = [...pointers.current.values()][0];
+      gesture.current = { t0: live.current, moved: true, notifiedPan: true, p0: rem, lastPt: rem, lastT: performance.now(), vx: 0, vy: 0, m0: null, d0: null };
       return;
     }
     gesture.current = null;
@@ -304,6 +328,32 @@ export default function BikeMap({
           setPin(unproject(v, qx, qy));
         }
       }
+      commit();
+      return;
+    }
+    const speed = g ? Math.hypot(g.vx, g.vy) : 0;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (g && g.moved && !g.m0 && !reduced && speed >= 0.25 && speed <= 4 && typeof requestAnimationFrame === 'function') {
+      const startTx = live.current.tx;
+      const startTy = live.current.ty;
+      const scale = live.current.s;
+      const glideX = Math.max(-180, Math.min(180, g.vx * 110));
+      const glideY = Math.max(-180, Math.min(180, g.vy * 110));
+      const tStart = performance.now();
+      const duration = 220;
+      const step = (now) => {
+        const p = Math.min(1, (now - tStart) / duration);
+        const ease = 1 - (1 - p) ** 3;
+        setTransform({ s: scale, tx: startTx + glideX * ease, ty: startTy + glideY * ease });
+        if (p < 1) {
+          inertiaRaf.current = requestAnimationFrame(step);
+        } else {
+          inertiaRaf.current = null;
+          commit();
+        }
+      };
+      inertiaRaf.current = requestAnimationFrame(step);
+      return;
     }
     commit();
   };
@@ -518,16 +568,26 @@ export default function BikeMap({
               </>
             )}
 
-            {!tripGeometry && away && <circle className="bk-local__you" cx={yx} cy={yy} r="7" />}
+            {!tripGeometry && away && (
+              <>
+                {watching && <circle className="bk-local__you-pulse" cx={yx} cy={yy} r="14" />}
+                <circle className="bk-local__you" cx={yx} cy={yy} r="7" />
+              </>
+            )}
             {!tripGeometry && home && !homeOverSelected && (away || !you
               ? <path className="bk-local__from" d={`M${hx} ${hy}l-7 -14a8 8 0 1 1 14 0z`} />
-              : <circle className="bk-local__you" cx={hx} cy={hy} r="7" />)}
+              : (
+                <>
+                  {watching && <circle className="bk-local__you-pulse" cx={hx} cy={hy} r="14" />}
+                  <circle className="bk-local__you" cx={hx} cy={hy} r="7" />
+                </>
+              ))}
             {pin && <path className="bk-local__pin" d={`M${px} ${py}l-7 -14a8 8 0 1 1 14 0z`} />}
           </g>
         </svg>
 
         <div className="bk-map2__controls">
-          {geo && onLocate && <LocateButton geo={geo} locate={onLocate} compact />}
+          {geo && onLocate && <LocateButton geo={geo} locate={onLocate} watching={watching} compact />}
           <button type="button" onClick={() => button(1.5)} aria-label="Zoom in"><Plus size={18} aria-hidden="true" /></button>
           <button type="button" onClick={() => button(1 / 1.5)} aria-label="Zoom out"><Minus size={18} aria-hidden="true" /></button>
           {home && !trip && (

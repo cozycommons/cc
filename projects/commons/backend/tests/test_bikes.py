@@ -547,6 +547,14 @@ def test_places_find_addresses_streets_and_landmarks(place_index):
     assert search('empire sta')[0] == ('Empire State Building', 'Manhattan')
     assert search('w 14')[0] == ('West 14th Street', 'Manhattan')
     assert place_index.search('nowhere at all') == []
+    # Neighborhoods and iconic NYC shorthands resolve cleanly.
+    assert search('williamsburg')[0] == ('Williamsburg', 'Brooklyn')
+    assert search('fidi')[0] == ('Financial District', 'Manhattan')
+    assert search('msg')[0] == ('Madison Square Garden', 'Manhattan')
+    assert search('wash sq')[0] == ('Washington Square Park', 'Manhattan')
+    assert search('barclays')[0] == ('Barclays Center', 'Brooklyn')
+    assert search('vital brooklyn')[0] == ('VITAL Climbing Gym', 'Brooklyn')
+    assert search('lindustrie')[0][0].startswith("L'Industrie Pizzeria")
 
 
 def test_places_route(client, place_index):

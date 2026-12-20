@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowUpRight, Bike, ExternalLink, MapPin, Navigation, SquareParking, X, Zap } from 'lucide-react';
+import { ArrowUpRight, Bike, Briefcase, ExternalLink, Home, MapPin, Navigation, SquareParking, X, Zap } from 'lucide-react';
 import { mapsDirectionsUrl, mins, odds, reportedLabel } from './live.js';
 
 const KEY = { bike: 'bikes', ebike: 'ebikes', dock: 'open_docks' };
@@ -63,10 +63,14 @@ export function comparison(result) {
 
 // Action-first station card: live counts & trip/directions actions above the fold,
 // plus expanded wait-vs-move comparison whenever this dock is empty, full, or risky.
-export default function StationSheet({ result, need, onClose, onSelectStation, onStartHere, onPlan }) {
+export default function StationSheet({
+  result, need, saved = {}, onSavePlace, onClose, onSelectStation, onStartHere, onPlan,
+}) {
   const here = result.station;
   const classic = Math.max(0, here.bikes - here.ebikes);
   const place = { name: here.station, lat: here.lat, lng: here.lng, station: here.station_id };
+  const isHome = saved.home?.name === place.name;
+  const isWork = saved.work?.name === place.name;
   const needsFallback = here.status !== 'available' || (result.best && result.best.station_id !== here.station_id);
   const nearbyOptions = result.options.filter((o) => o.how !== 'here');
   const dirMode = need === 'dock' ? 'bicycling' : 'walking';
@@ -136,6 +140,20 @@ export default function StationSheet({ result, need, onClose, onSelectStation, o
             ))}
           </ol>
         </details>
+      )}
+      {onSavePlace && (
+        <div className="bk-pin-slots" role="group" aria-label="Save station as Home or Work">
+          <button type="button" className={`bk-slot-btn${isHome ? ' is-saved' : ''}`}
+            aria-pressed={isHome}
+            onClick={() => onSavePlace('home', isHome ? null : place)}>
+            <Home size={13} aria-hidden="true" /> {isHome ? 'Pinned Home' : 'Set Home'}
+          </button>
+          <button type="button" className={`bk-slot-btn${isWork ? ' is-saved' : ''}`}
+            aria-pressed={isWork}
+            onClick={() => onSavePlace('work', isWork ? null : place)}>
+            <Briefcase size={13} aria-hidden="true" /> {isWork ? 'Pinned Work' : 'Set Work'}
+          </button>
+        </div>
       )}
     </div>
   );

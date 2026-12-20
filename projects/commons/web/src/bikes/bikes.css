@@ -114,6 +114,9 @@ body:has(.bk-page){background:var(--paper,#f7f0e4);margin:0}
 .bk-pill-time.is-best text{fill:#fff}
 
 .bk-local__you{fill:#2a78d6;stroke:#fffaf2;stroke-width:3}
+.bk-local__you-pulse{fill:rgba(42,120,214,.22);stroke:rgba(42,120,214,.45);stroke-width:1.5;animation:bk-pulse 2s ease-out infinite}
+@keyframes bk-pulse{0%{opacity:.9}70%{opacity:.2}100%{opacity:.9}}
+.bk-map2__controls .bk-locate.is-watching{background:#e7eef6;border-color:#2a78d6;color:#2a78d6}
 .bk-local__unknown{fill:#fffaf2;stroke:#9a8f82;stroke-width:2;stroke-dasharray:3 2}
 .bk-local__from{fill:#3d2f29;stroke:#fffaf2;stroke-width:2}
 .bk-local__pin{fill:#d03b3b;stroke:#fffaf2;stroke-width:2}
@@ -163,6 +166,8 @@ body:has(.bk-page){background:var(--paper,#f7f0e4);margin:0}
 .bk-search__pick small.is-station{color:var(--bk-accent);font-weight:600}
 .bk-search__go{display:grid;place-items:center;flex:none;width:40px;border:0;border-radius:10px;background:var(--paper-light,#f2eadb);color:var(--bk-accent);cursor:pointer}
 .bk-search__go:hover{background:var(--bk-accent-soft)}
+.bk-search__remove{display:grid;place-items:center;flex:none;width:30px;border:0;border-radius:8px;background:transparent;color:var(--ink-soft,#6f6256);cursor:pointer}
+.bk-search__remove:hover{background:var(--paper-light,#f2eadb);color:var(--ink,#3d2f29)}
 
 /* Single-row 3-way mode pills (Bikes / E-bikes / Docks) */
 .bk-mode{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:3px;border:1px solid var(--line-strong,#d6c5a7);border-radius:13px;background:rgba(255,250,242,.95);box-shadow:0 3px 12px rgba(70,47,32,.14)}
@@ -286,9 +291,14 @@ body:has(.bk-page){background:var(--paper,#f7f0e4);margin:0}
 .bk-tips svg{flex:none;margin-top:1px;color:var(--bk-accent)}
 .bk-alts summary{font-size:13px;font-weight:600;color:var(--ink,#3d2f29);cursor:pointer;padding:4px 0}
 .bk-alts--station .bk-options{margin-top:6px}
+.bk-pin-slots{display:flex;gap:6px;padding-top:2px}
+.bk-slot-btn{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:4px 10px;border:1px dashed var(--line-strong,#d6c5a7);border-radius:999px;background:transparent;color:var(--ink-soft,#6f6256);font:600 12px/1 var(--sans,system-ui,sans-serif);cursor:pointer}
+.bk-slot-btn:hover{background:var(--paper-light,#f2eadb);color:var(--ink,#3d2f29)}
+.bk-slot-btn.is-saved{border-style:solid;border-color:var(--bk-accent);background:var(--bk-accent-soft);color:var(--bk-accent)}
 
 @media (prefers-reduced-motion:reduce){
   .bk-sheet2,.bk-map2__controls,.bk-map2__credit{transition:none}
+  .bk-local__you-pulse{animation:none}
 }
 
 /* Desktop floating side column */

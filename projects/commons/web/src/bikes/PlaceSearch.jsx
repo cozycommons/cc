@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, MapPin, Navigation, Route, Search, X } from 'lucide-react';
+import { Briefcase, Clock, Home, MapPin, Navigation, Route, Search, X } from 'lucide-react';
 import { getJson } from './live.js';
 
 // Same folding as the API's /bikes/stations search: "west 31st street" finds "W 31 St".
@@ -67,10 +67,11 @@ export function usePlaceResults(text, stations, near = null, need = 'bike') {
   return [...found, ...filteredPlaces];
 }
 
-// Floating map search bar with overlay autocomplete, recent places, and one-tap Trip mode.
+// Floating map search bar with overlay autocomplete, pinned Home/Work shortcuts,
+// recent places, and one-tap Trip mode.
 export default function PlaceSearch({
-  stations, origin, near = origin, need = 'bike', recents = [],
-  onPick, onPlanTo, onOpenPlan, onClear,
+  stations, origin, near = origin, need = 'bike', recents = [], saved = {},
+  onPick, onPlanTo, onOpenPlan, onClear, onClearSaved,
 }) {
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
@@ -100,8 +101,15 @@ export default function PlaceSearch({
     setFocused(false);
   };
 
+  const savedEntries = [
+    saved.home ? { slot: 'home', label: 'Home', Icon: Home, place: saved.home } : null,
+    saved.work ? { slot: 'work', label: 'Work', Icon: Briefcase, place: saved.work } : null,
+  ].filter(Boolean);
+
   const showPicked = !focused && origin && origin.kind !== 'you';
-  const showRecents = focused && text.trim().length === 0 && recents.length > 0;
+  const isIdleEmpty = focused && text.trim().length === 0;
+  const showSaved = isIdleEmpty && savedEntries.length > 0;
+  const showRecents = isIdleEmpty && recents.length > 0;
   const showResults = focused && results.length > 0;
 
   return (
@@ -148,26 +156,56 @@ export default function PlaceSearch({
         </div>
       )}
 
-      {(showResults || showRecents) && (
+      {(showResults || showSaved || showRecents) && (
         <div className="bk-dropdown" role="region" aria-label="Search suggestions">
+          {showSaved && (
+            <>
+              <p className="bk-dropdown__head">Saved</p>
+              <ul className="bk-search__results">
+                {savedEntries.map(({ slot, label, Icon, place }) => (
+                  <li key={slot} className="bk-search__item">
+                    <button type="button" className="bk-search__pick" onClick={() => pick(place)}>
+                      <Icon size={14} aria-hidden="true" />
+                      <span className="bk-search__name">{label}</span>
+                      <small>{place.name}</small>
+                    </button>
+                    {onPlanTo && (
+                      <button type="button" className="bk-search__go" onClick={(e) => planTo(e, place)}
+                        aria-label={`Plan trip to ${label}`} title={`Plan trip to ${label}`}>
+                        <Navigation size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                    {onClearSaved && (
+                      <button type="button" className="bk-search__remove" onClick={(e) => { e.stopPropagation(); onClearSaved(slot); }}
+                        aria-label={`Remove ${label}`}>
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {showRecents && <p className="bk-dropdown__head">Recent</p>}
-          <ul className="bk-search__results">
-            {(showRecents ? recents : results).map((r) => (
-              <li key={`${r.station ?? ''}${r.name}${r.lat}`} className="bk-search__item">
-                <button type="button" className="bk-search__pick" onClick={() => pick(r)}>
-                  {showRecents ? <Clock size={14} aria-hidden="true" /> : <MapPin size={14} aria-hidden="true" />}
-                  <span className="bk-search__name">{r.name}</span>
-                  {r.detail && <small className={r.station ? 'is-station' : undefined}>{r.detail}</small>}
-                </button>
-                {onPlanTo && (
-                  <button type="button" className="bk-search__go" onClick={(e) => planTo(e, r)}
-                    aria-label={`Plan trip to ${r.name}`} title={`Plan trip to ${r.name}`}>
-                    <Navigation size={14} aria-hidden="true" />
+          {(showResults || showRecents) && (
+            <ul className="bk-search__results">
+              {(showRecents ? recents : results).map((r) => (
+                <li key={`${r.station ?? ''}${r.name}${r.lat}`} className="bk-search__item">
+                  <button type="button" className="bk-search__pick" onClick={() => pick(r)}>
+                    {showRecents ? <Clock size={14} aria-hidden="true" /> : <MapPin size={14} aria-hidden="true" />}
+                    <span className="bk-search__name">{r.name}</span>
+                    {r.detail && <small className={r.station ? 'is-station' : undefined}>{r.detail}</small>}
                   </button>
-                )}
-              </li>
-            ))}
-          </ul>
+                  {onPlanTo && (
+                    <button type="button" className="bk-search__go" onClick={(e) => planTo(e, r)}
+                      aria-label={`Plan trip to ${r.name}`} title={`Plan trip to ${r.name}`}>
+                      <Navigation size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>
