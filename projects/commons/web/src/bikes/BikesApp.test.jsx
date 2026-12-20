@@ -15,9 +15,14 @@ function locate(coords) {
 const LIVE = {
   age_s: 12,
   stations: {
-    id: ['6331.01', '6364.07'], name: ['W 31 St & 7 Ave', 'W 37 St & Broadway'],
-    lat: [40.74916, 40.7546], lng: [-73.9916, -73.9876],
-    bikes: [0, 6], ebikes: [0, 4], docks: [40, 2], flags: [3, 3 | 4],
+    id: ['6331.01', '6364.07', '5492.05'],
+    name: ['W 31 St & 7 Ave', 'W 37 St & Broadway', 'Washington Pl & Greene St'],
+    lat: [40.74916, 40.7546, 40.7318],
+    lng: [-73.9916, -73.9876, -73.9963],
+    bikes: [0, 6, 12],
+    ebikes: [0, 4, 5],
+    docks: [40, 2, 9],
+    flags: [3, 3 | 4, 3],
   },
 };
 const station = (over) => ({
@@ -38,14 +43,20 @@ const PLAN = {
   message: 'Walk 7 minutes to W 37 St & Broadway, ride 12 minutes to Washington Pl & Greene St, then walk 2 minutes. About 21 minutes; walking is about 38 minutes.',
   best: {
     start: station({ station: 'W 37 St & Broadway', station_id: '6364.07', walk_min: 7, bikes: 6, ebikes: 4, chance: 0.97 }),
-    end: station({ station: 'Washington Pl & Greene St', station_id: '5492.05', walk_min: 2, open_docks: 9, chance: 0.81 }),
+    end: station({ station: 'Washington Pl & Greene St', station_id: '5492.05', walk_min: 2, open_docks: 9, chance: 0.81, lat: 40.7318, lng: -73.9963 }),
     ride_min: 12, expected_min: 21.4,
   },
-  alternatives: [],
+  alternatives: [
+    {
+      start: station({ station: 'W 31 St & 7 Ave', station_id: '6331.01', walk_min: 2, bikes: 5, ebikes: 2, chance: 0.91 }),
+      end: station({ station: 'Washington Pl & Greene St', station_id: '5492.05', walk_min: 2, open_docks: 9, chance: 0.81, lat: 40.7318, lng: -73.9963 }),
+      ride_min: 14, expected_min: 23.1,
+    },
+  ],
 };
 
-// A search result's button. (findByRole with a name is very slow on this page.)
-const result = async (name) => (await screen.findByText(name, { selector: '.bk-search__results span' })).closest('button');
+// A search result's pick button.
+const result = async (name) => (await screen.findByText(name, { selector: '.bk-search__name' })).closest('button');
 
 const HERE = station({ station: 'W 37 St & Broadway', station_id: '6364.07', how: 'here', travel_min: 0, walk_back_min: 0,
   wait_min: 13, expected_min: 13, chance: 0, lat: 40.7546, lng: -73.9876 });
@@ -61,61 +72,78 @@ const OPTIONS = {
 };
 OPTIONS.best = OPTIONS.options[1];
 
-const PLACES = { places: [{ label: '350 5th Avenue', area: 'Manhattan', kind: 'address', lat: 40.74844, lng: -73.98566 }] };
+const PLACES = {
+  places: [
+    { label: 'Citi Bike - W 37 St & Broadway', area: 'Manhattan', kind: 'bicycle_rental', lat: 40.7546, lng: -73.9876 },
+    { label: '350 5th Avenue', area: 'Manhattan', kind: 'address', lat: 40.74844, lng: -73.98566 },
+  ],
+};
 
 function api() {
   const calls = [];
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     calls.push(url);
     const path = new URL(url).pathname;
-    const body = { '/bikes/live': LIVE, '/bikes/wait': WAIT, '/bikes/plan': PLAN, '/bikes/places': PLACES,
-      '/bikes/options': { ...OPTIONS, answer: OPTIONS.message } }[path];
+    const body = {
+      '/bikes/live': LIVE,
+      '/bikes/wait': WAIT,
+      '/bikes/plan': PLAN,
+      '/bikes/places': PLACES,
+      '/bikes/options': { ...OPTIONS, answer: OPTIONS.message },
+      '/bikes/resolve-map-link': {
+        kind: 'route',
+        from: { name: 'Penn Station', lat: 40.75021, lng: -73.99161 },
+        to: { name: 'W 37 St & Broadway', lat: 40.7546, lng: -73.9876 },
+      },
+    }[path];
     return body ? { ok: true, status: 200, json: async () => body } : { ok: false, status: 404, json: async () => ({}) };
   }));
   return calls;
 }
 
 describe('Cozy Bikes', () => {
-  afterEach(() => { vi.unstubAllGlobals(); window.localStorage.clear(); });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    window.history.replaceState({}, '', '/bikes');
+  });
 
-  it('starts on the map in the mode you picked last, and locates from the sheet', async () => {
+  it('starts on the map collapsed in the saved mode, and switches cleanly between Bikes, E-bikes and Docks', async () => {
     const calls = api();
     window.localStorage.setItem('cozy-bikes.need', 'dock');
     locate({ latitude: 40.750212, longitude: -73.991612 });
     view();
     expect(document.querySelector('.bk-page.is-map')).toBeTruthy();
-    expect(document.querySelector('.bk-mode__choice--dock').getAttribute('aria-checked')).toBe('true');
-    expect(await screen.findByText('Where are you starting?')).toBeTruthy();
-    fireEvent.click(screen.getByText('Use my location').closest('button'));
+    expect(document.querySelector('.bk-sheet2.is-collapsed')).toBeTruthy();
+    expect(document.querySelector('.bk-mode__pill--dock').getAttribute('aria-checked')).toBe('true');
+    const locateBtns = await screen.findAllByText('Use my location');
+    fireEvent.click(locateBtns[0].closest('button'));
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=dock&limit=5'));
-    fireEvent.click(document.querySelector('.bk-mode__choice--bike'));
+    fireEvent.click(document.querySelector('.bk-mode__pill--bike'));
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=bike&limit=5'));
     expect(window.localStorage.getItem('cozy-bikes.need')).toBe('bike');
-    fireEvent.click(screen.getByText('E-bikes only'));
+    fireEvent.click(document.querySelector('.bk-mode__pill--ebike'));
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=ebike&limit=5'));
   });
 
-  it('draws a route to each nearby station, ranks them in the sheet, and asks again for docks', async () => {
+  it('draws routes to nearby stations, ranks them in the sheet, and relocates from the map controls', async () => {
     const calls = api();
     locate({ latitude: 40.750212, longitude: -73.991612 });
     view();
-    fireEvent.click(screen.getByText('Use my location').closest('button'));
+    fireEvent.click((await screen.findAllByText('Use my location'))[0].closest('button'));
     expect(await screen.findByText(WAIT.message)).toBeTruthy();
     const rows = [...document.querySelectorAll('.bk-sheet2 .bk-station')];
     expect(rows.map((r) => r.querySelector('b').textContent)).toEqual(['W 31 St & 7 Ave', 'Best · W 37 St & Broadway']);
-    // A verdict, then the data behind it, in words rather than percents.
     expect(within(rows[1]).getByText('Go: it will be there')).toBeTruthy();
     expect(within(rows[1]).getByText('7 min walk · 2 classic, 4 e-bikes, 2 docks')).toBeTruthy();
     expect(within(rows[0]).getByText('1 min walk · 0 classic, 0 e-bikes, 40 docks · about 2 in 10 it refills in time')).toBeTruthy();
-    // On the map: a line from you to each, the best one bold, with its minutes.
     await waitFor(() => expect(document.querySelectorAll('.bk-route')).toHaveLength(2));
     expect(document.querySelectorAll('.bk-route.is-best')).toHaveLength(1);
-    expect([...document.querySelectorAll('.bk-pill-time text')].map((t) => t.textContent)).toEqual(['7 min', '7 min']);
-    expect(document.querySelectorAll('.bk-local__unknown')).toHaveLength(1);  // the stale one, drawn hollow
+    expect(document.querySelectorAll('.bk-local__unknown')).toHaveLength(1);
 
-    // Relocating asks again from the new position.
+    // Relocating from the thumb-zone map control asks again from the new position.
     locate({ latitude: 40.7359, longitude: -73.9911 });
-    fireEvent.click(document.querySelector('.bk-float .bk-locate'));
+    fireEvent.click(document.querySelector('.bk-map2__controls .bk-locate'));
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.7359&lng=-73.9911&need=bike&limit=5'));
     expect(screen.getByRole('status').textContent).toMatch(/^Citi Bike data from \d+:\d\d [AP]M · checked just now/);
 
@@ -127,33 +155,55 @@ describe('Cozy Bikes', () => {
     expect(document.querySelector('.bk-results.is-stale')).toBeTruthy();
     vi.stubGlobal('fetch', working);
 
-    fireEvent.click(document.querySelector('.bk-mode__choice--dock'));
+    fireEvent.click(document.querySelector('.bk-mode__pill--dock'));
     expect(document.querySelector('.bk-page').dataset.mode).toBe('dock');
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.7359&lng=-73.9911&need=dock&limit=5'));
   });
 
-  it('plans a trip from your location to a searched station', async () => {
+  it('plans a trip right on the map, lets you switch dock pairs, and hands off to watch destination docks', async () => {
     const calls = api();
     locate({ latitude: 40.750212, longitude: -73.991612 });
     view();
-    fireEvent.click(screen.getByText('Plan', { selector: '.bk-tab' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Use my location' }));
-    fireEvent.change(await screen.findByLabelText('To'), { target: { value: '37 broad' } });
+    fireEvent.click((await screen.findAllByText('Use my location'))[0].closest('button'));
+    await waitFor(() => expect(calls.some((u) => u.includes('/bikes/wait'))).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Plan a trip' }));
+    const toInput = await screen.findByLabelText('To');
+    fireEvent.focus(toInput);
+    fireEvent.change(toInput, { target: { value: '37 broad' } });
     fireEvent.click(await result('W 37 St & Broadway'));
-    expect(await screen.findByText(PLAN.message)).toBeTruthy();
-    expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/plan?from_lat=40.75021&from_lng=-73.99161&to_lat=40.7546&to_lng=-73.9876'))).toBe(true);
-    expect(screen.getByText('6 bikes now · odds on arrival very likely')).toBeTruthy();
+
+    await waitFor(() => expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/plan?from_lat=40.75021&from_lng=-73.99161&to_lat=40.7546&to_lng=-73.9876'))).toBe(true));
+    expect(await screen.findByText('6 bikes now · odds on arrival very likely')).toBeTruthy();
     expect(screen.getByText('9 docks now · odds on arrival about 8 in 10')).toBeTruthy();
+    // Route legs and local NYC one-way riding tips render cleanly.
+    await waitFor(() => expect(document.querySelector('.bk-trip-lines')).toBeTruthy());
+    expect(document.querySelector('.bk-route--trip')).toBeTruthy();
+    expect(screen.getByText(/Heading downtown/i)).toBeTruthy();
+
+    // Selecting an alternative dock pair updates the timeline.
+    fireEvent.click(screen.getByText('W 31 St & 7 Ave → Washington Pl & Greene St').closest('button'));
+    expect(await screen.findByText('5 bikes now · odds on arrival about 9 in 10')).toBeTruthy();
+
+    // Inline "Nearby docks" on the dropoff leg hands off to live Dock mode around the destination.
+    fireEvent.click(screen.getByRole('button', { name: /Nearby docks/ }));
+    expect(document.querySelector('.bk-page').dataset.mode).toBe('dock');
+    await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.7546&lng=-73.9876&need=dock&limit=5'));
   });
 
-  it('answers from a searched address without your location; a tapped station draws its options', async () => {
+  it('deduplicates OSM Citi Bike search results and renders action-first station sheets', async () => {
     const calls = api();
     view();
-    fireEvent.change(await screen.findByLabelText('Search an address, place or station'), { target: { value: '350 5th' } });
+    const search = await screen.findByLabelText('Search an address, place or station');
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: '350 5th' } });
     fireEvent.click(await result('350 5th Avenue'));
+    // Duplicate "Citi Bike - ..." OSM POI should never appear.
+    expect(screen.queryByText('Citi Bike - W 37 St & Broadway')).toBeNull();
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.74844&lng=-73.98566&need=bike&limit=5'));
-    expect(await screen.findByText('350 5th Avenue', { selector: '.bk-from b' })).toBeTruthy();
-    // Tapping a station's row (or its dot) stands you there: wait, or walk on?
+    expect(await screen.findByText('350 5th Avenue', { selector: '.bk-searchbar__picked span' })).toBeTruthy();
+
+    // Tapping a station opens its sheet with counts, Maps link, Plan buttons, and tappable fallback options.
     fireEvent.click(await screen.findByText('W 37 St & Broadway', { selector: '.bk-station b' }));
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/options?station=6364.07&need=bike'));
     const sheet = await waitFor(() => {
@@ -163,26 +213,73 @@ describe('Cozy Bikes', () => {
     });
     expect(within(sheet).getByText('Walk to W 31 St & 7 Ave')).toBeTruthy();
     expect(within(sheet).getByText('About 6 min in all, vs about 13 min waiting here.')).toBeTruthy();
+    expect(within(sheet).getByRole('link', { name: /Maps/ }).getAttribute('href')).toContain('40.7546%2C-73.9876');
     const rows = sheet.querySelectorAll('.bk-option');
     expect([...rows].map((r) => r.textContent)).toEqual([
       'Wait here0 bikes now · next in about 13 min13 min',
       'W 31 St & 7 AveWalk 4 min · 6 bikes now · about 8 in 10 one is left6 min',
     ]);
     expect(rows[1].classList.contains('is-best')).toBe(true);
-    // The map draws the same options: waiting here, and the walk to the other.
-    await waitFor(() => expect([...document.querySelectorAll('.bk-pill-time text')].map((t) => t.textContent)).toEqual(['Wait 13 min', '6 min']));
-    expect(document.querySelector('.bk-dot.is-selected .bk-dot__name').textContent).toBe('W 37 St & Broadway');
-    fireEvent.click(within(sheet).getByText('Start from here'));
+    // Nearby alternative row is tappable to jump straight to that station.
+    expect(rows[1].querySelector('button.bk-option__body')).toBeTruthy();
+    expect(document.querySelector('.bk-dot__name').textContent).toBe('W 37 St & Broadway');
+
+    fireEvent.click(within(sheet).getByRole('button', { name: /Nearby/ }));
     await waitFor(() => expect(document.querySelector('.bk-sheet__station')).toBeNull());
-    expect(screen.getByText('W 37 St & Broadway', { selector: '.bk-from b' })).toBeTruthy();
+    expect(screen.getByText('W 37 St & Broadway', { selector: '.bk-searchbar__picked span' })).toBeTruthy();
+  });
+
+  it('opens directly in on-map trip mode for ?tab=plan links and restores shared ?from=&to= trips', async () => {
+    const calls = api();
+    window.history.replaceState({}, '', '/bikes?tab=plan&from=40.75021,-73.99161,Start&to=40.7546,-73.9876,End&ebike=1');
+    view();
+    expect(await screen.findByRole('region', { name: 'Plan a trip' })).toBeTruthy();
+    await waitFor(() => expect(calls.some((u) => u.includes('/bikes/plan?from_lat=40.75021&from_lng=-73.99161&to_lat=40.7546&to_lng=-73.9876&ebike=true'))).toBe(true));
+    expect(await screen.findByRole('button', { name: 'Share trip link' })).toBeTruthy();
+  });
+
+  it('auto-locates when geolocation permission is already granted and lets you pin Home/Work', async () => {
+    const calls = api();
+    const watchPosition = vi.fn((ok) => { ok({ coords: { latitude: 40.75021, longitude: -73.99161 } }); return 7; });
+    const clearWatch = vi.fn();
+    vi.stubGlobal('navigator', {
+      geolocation: {
+        getCurrentPosition: (ok) => ok({ coords: { latitude: 40.75021, longitude: -73.99161 } }),
+        watchPosition,
+        clearWatch,
+      },
+      permissions: { query: async () => ({ state: 'granted' }) },
+    });
+    view();
+    await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=bike&limit=5'));
+    fireEvent.click(await screen.findByText('W 37 St & Broadway', { selector: '.bk-station b' }));
+    const homeBtn = await screen.findByRole('button', { name: /Set Home/ });
+    fireEvent.click(homeBtn);
+    expect(await screen.findByRole('button', { name: /Pinned Home/ })).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem('cozy-bikes.saved')).home.name).toBe('W 37 St & Broadway');
+  });
+
+  it('imports a Google Maps link via ?import= and via pasting a short link into search', async () => {
+    const calls = api();
+    const gmaps = 'https://www.google.com/maps/dir/Start/End/@40.75,-73.99,14z/data=!1m5!2m2!1d-73.99161!2d40.75021!1m5!2m2!1d-73.9876!2d40.7546';
+    window.history.replaceState({}, '', `/bikes?import=${encodeURIComponent(gmaps)}`);
+    view();
+    await waitFor(() => expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/plan?from_lat=40.75021&from_lng=-73.99161&to_lat=40.7546&to_lng=-73.9876'))).toBe(true));
+
+    // Closing trip mode and pasting a short maps.app.goo.gl link resolves via /bikes/resolve-map-link.
+    fireEvent.click(screen.getByRole('button', { name: 'Close trip planner' }));
+    const search = await screen.findByLabelText('Search an address, place or station');
+    fireEvent.paste(search, { clipboardData: { getData: () => 'https://maps.app.goo.gl/short123' } });
+    await waitFor(() => expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/resolve-map-link?url='))).toBe(true));
+    expect(await screen.findByText('6 bikes now · odds on arrival very likely')).toBeTruthy();
   });
 
   it('explains a blocked location', async () => {
     api();
     locate(null);
     view();
-    fireEvent.click(screen.getByText('Use my location').closest('button'));
-    expect((await screen.findByRole('alert')).textContent).toBe('Allow location to find stations near you.');
+    fireEvent.click((await screen.findAllByText('Use my location'))[0].closest('button'));
+    expect((await screen.findAllByRole('alert'))[0].textContent).toBe('Allow location to find stations near you.');
   });
 });
 

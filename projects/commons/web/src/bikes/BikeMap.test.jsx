@@ -81,8 +81,33 @@ describe('interactive map', () => {
     expect(onPin).toHaveBeenCalledWith({ lat: Number(spot.lat.toFixed(5)), lng: Number(spot.lng.toFixed(5)) });
   });
 
-  it('opens on a shared view', async () => {
-    setup({ focus: { lat: 40.7546, lng: -73.9876, radius: 400, station: 'b' }, selected: 'b' });
+  it('opens on a shared view without covering the selected station with a pin', async () => {
+    setup({
+      home: { lat: 40.7546, lng: -73.9876 },
+      focus: { lat: 40.7546, lng: -73.9876, radius: 400, station: 'b' },
+      selected: 'b',
+    });
     expect(document.querySelector('.bk-dot.is-selected')).toBeTruthy();
+    expect(document.querySelector('.bk-local__from')).toBeNull();
+  });
+
+  it('draws a full walk-ride-walk trip on the map', () => {
+    setup({
+      home: null,
+      trip: {
+        origin: { lat: 40.749, lng: -73.992, name: 'Start' },
+        destination: { lat: 40.755, lng: -73.987, name: 'End' },
+        start: { station_id: 'a', station: 'W 31 St & 7 Ave', lat: 40.7497, lng: -73.9915 },
+        end: { station_id: 'b', station: 'W 37 St & Broadway', lat: 40.7546, lng: -73.9876 },
+        ride_min: 6,
+        ebike: false,
+        altIds: [],
+      },
+    });
+    expect(document.querySelector('.bk-trip-lines')).toBeTruthy();
+    expect(document.querySelector('.bk-route--trip')).toBeTruthy();
+    expect(document.querySelector('.bk-dot.is-trip-start')).toBeTruthy();
+    expect(document.querySelector('.bk-dot.is-trip-end')).toBeTruthy();
+    expect(screen.getByText('6 min ride')).toBeTruthy();
   });
 });
