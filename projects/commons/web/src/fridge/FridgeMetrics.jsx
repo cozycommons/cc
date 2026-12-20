@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { commonsRequest } from '../components/commonsIdentity.js';
-import { formatBytes, problem } from './fridgeContent.js';
+import { formatBytes, libraryTitle, problem } from './fridgeContent.js';
 
 const WINDOWS = [7, 30, 90];
 const ENDPOINTS = {
@@ -181,7 +181,7 @@ export default function FridgeMetrics() {
                 <tr key={`${row.app}:${row.endpoint}:${row.library_label}:${index}`}>
                   <td className="cc-fridge-app-cell">{appName(row.app)}</td>
                   <td>{endpointName(row.endpoint)}</td>
-                  <td className="cc-fridge-path">{row.library_label}</td>
+                  <td className="cc-fridge-path">{libraryTitle(row.library_label)}</td>
                   <td className="cc-fridge-num">{Number(row.hot_hits) || 0}</td>
                   <td className="cc-fridge-num">{Number(row.cold_thaws) || 0}</td>
                   <td className="cc-fridge-num">{formatBytes(row.bytes_served)}</td>

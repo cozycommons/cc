@@ -3,7 +3,7 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import { commonsRequest, signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
 import FridgeCache from './FridgeCache.jsx';
 import FridgeMetrics from './FridgeMetrics.jsx';
-import { NO_CONTENT_ORIGIN, formatBytes, mediaKind, memberUrl, openEntry, problem } from './fridgeContent.js';
+import { NO_CONTENT_ORIGIN, formatBytes, libraryTitle, mediaKind, memberUrl, openEntry, problem } from './fridgeContent.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import '../account/account.css';
 import './fridge.css';
@@ -145,8 +145,8 @@ function Members({ item, ticket, onOpenEntry }) {
   return <div className="cc-fridge-members">
     <div className="cc-account-confirm">
       {item.kind === 'media'
-        ? <button type="button" className="cc-button cc-button--primary" disabled={members.length === 0} onClick={openFirst}>Open {item.label}</button>
-        : <button type="button" className="cc-button cc-button--primary" onClick={() => onOpenEntry(item)}>Open {item.label} in a new tab</button>}
+        ? <button type="button" className="cc-button cc-button--primary" disabled={members.length === 0} onClick={openFirst}>Open {libraryTitle(item.label)}</button>
+        : <button type="button" className="cc-button cc-button--primary" onClick={() => onOpenEntry(item)}>Open {libraryTitle(item.label)} in a new tab</button>}
     </div>
     {error && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
     {shown && <Player item={item} member={shown} ticket={ticket} refresh={refresh} videos={videos} onPick={(member) => setCurrent(member.path)} />}
@@ -230,8 +230,8 @@ function Shares({ item }) {
     }
   };
 
-  return <section className="cc-fridge-shares" aria-label={`Share ${item.label}`}>
-    <h3 className="cc-fridge-subheading">Scoped access · {item.label}</h3>
+  return <section className="cc-fridge-shares" aria-label={`Share ${libraryTitle(item.label)}`}>
+    <h3 className="cc-fridge-subheading">Scoped access · {libraryTitle(item.label)}</h3>
     <p className="cc-account-muted">
       Granted members can browse and stream this library through Cozy Commons without accessing your Drive, keys, or other libraries. Revoking takes effect immediately.
     </p>
@@ -299,7 +299,7 @@ function Library({ onLabels }) {
     try {
       const listed = (await commonsRequest('/fridge/library')).items || [];
       setItems(listed);
-      onLabels(Object.fromEntries(listed.map((entry) => [entry.library_id, entry.label])));
+      onLabels(Object.fromEntries(listed.map((entry) => [entry.library_id, libraryTitle(entry.label)])));
     } catch (err) { setError(problem(err)); }
   }, [onLabels]);
   useEffect(() => { load(); }, [load]);
@@ -320,7 +320,7 @@ function Library({ onLabels }) {
         : <ul className="cc-account-connections">
           {items.map((item) => <li key={item.library_id} className="cc-account-connection">
             <div>
-              <strong>{item.label}</strong>
+              <strong>{libraryTitle(item.label)}</strong>
               <span className="cc-account-muted">
                 {' '}· {KINDS[item.kind] || item.kind} · {formatBytes(item.bytes)} · {item.member_count} {item.member_count === 1 ? 'file' : 'files'}
                 {item.shared ? ` · Shared${item.owner_name ? ` by ${item.owner_name}` : ''}` : ''}
@@ -328,11 +328,11 @@ function Library({ onLabels }) {
             </div>
             <div className="cc-fridge-actions">
               {!item.shared && <button type="button" className="cc-button cc-button--ghost" aria-expanded={sharing === item.library_id}
-                aria-label={`${sharing === item.library_id ? 'Hide sharing for' : 'Share'} ${item.label}`}
+                aria-label={`${sharing === item.library_id ? 'Hide sharing for' : 'Share'} ${libraryTitle(item.label)}`}
                 onClick={() => setSharing((value) => (value === item.library_id ? null : item.library_id))}>
                 Share</button>}
               <button type="button" className="cc-button cc-button--secondary" aria-expanded={selected === item.library_id}
-                aria-label={`${selected === item.library_id ? 'Hide' : 'Browse'} ${item.label}`}
+                aria-label={`${selected === item.library_id ? 'Hide' : 'Browse'} ${libraryTitle(item.label)}`}
                 onClick={() => setSelected((value) => (value === item.library_id ? null : item.library_id))}>
                 {selected === item.library_id ? 'Hide' : 'Browse'}</button>
             </div>

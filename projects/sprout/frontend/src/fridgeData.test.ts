@@ -5,6 +5,7 @@ import {
   getFridgeTicket,
   isSafeFridgeBaseUrl,
   isSafeFridgeMemberPath,
+  libraryTitle,
   loadFridgeCatalog,
   loadFridgeCorpusLane,
   loadFridgePacks,
@@ -357,4 +358,9 @@ describe("fridgeData hardening", () => {
     expect(second.base_url).toBe(baseUrl);
     expect(peekFridgeTicket(LIB_ID)?.base_url).toBe(baseUrl);
   });
+});
+
+test("titles course libraries without changing other labels", () => {
+  expect(libraryTitle("sprout-canto-mando-foundations")).toBe("Sprout Foundations");
+  expect(libraryTitle("sprout-pdfs")).toBe("sprout-pdfs");
 });

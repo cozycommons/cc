@@ -434,7 +434,7 @@ it('renders storage summary, per-app and per-endpoint breakdowns, benchmark foot
 
   const table = within(panel).getByRole('table', { name: 'Endpoint activity (last 30 days)' });
   expect(within(table).getByText('Content stream (/fridge/c)')).toBeInTheDocument();
-  expect(within(table).getByText('sprout-canto-mando-foundations')).toBeInTheDocument();
+  expect(within(table).getByText('Sprout Foundations')).toBeInTheDocument();
 
   expect(panel).toHaveTextContent('$0.10/GiB·mo VPS block · $0.023 S3 · $0.015 R2 · $0.09 S3 egress');
 

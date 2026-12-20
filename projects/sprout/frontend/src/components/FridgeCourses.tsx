@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@ui-sdk/react/button";
 import { ExternalLink, Film, Globe, Snowflake } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
-import { isSafeFridgeBaseUrl, safeFridgeMemberUrl } from "../fridgeData";
+import { isSafeFridgeBaseUrl, libraryTitle, safeFridgeMemberUrl } from "../fridgeData";
 import { FridgeVideo } from "./FridgeVideo";
 
 const READY_STATES = new Set(["filling", "hot"]);
@@ -430,7 +430,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
               )}
             </span>
             <div>
-              <strong>{course.label}</strong>
+              <strong>{libraryTitle(course.label)}</strong>
               <div className="sp-muted" style={{ marginTop: 2 }}>
                 {courseKindLabel(course.kind)} · {course.member_count} {course.member_count === 1 ? "file" : "files"} · {formatBytes(course.bytes)}
               </div>
@@ -449,7 +449,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
         <div className="sp-phrase-row sp-stack" aria-label="Interactive course launch">
           <div className="sp-row sp-row--between">
             <div>
-              <strong>{activeCourse.label}</strong>
+              <strong>{libraryTitle(activeCourse.label)}</strong>
               <div className="sp-muted" style={{ marginTop: 2 }}>
                 Entry: {siteEntryPath || "index.html"} · opens on the isolated content origin without Commons cookies
               </div>
