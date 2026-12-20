@@ -20,6 +20,8 @@ PIN_3D4D_RE = re.compile(r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)')
 WAYPOINT_1D2D_RE = re.compile(r'!1d(-?\d+\.\d+)!2d(-?\d+\.\d+)')
 
 SHORT_HOSTS = {'maps.app.goo.gl', 'goo.gl'}
+SHORT_APP_PATH_RE = re.compile(r'^/([A-Za-z0-9_-]{4,64})/?$')
+SHORT_GOO_PATH_RE = re.compile(r'^/maps/([A-Za-z0-9_-]{4,64})/?$')
 GOOGLE_HOSTS = {'www.google.com', 'google.com', 'maps.google.com'}
 APPLE_HOSTS = {'maps.apple.com'}
 ALLOWED_REDIRECT_HOSTS = SHORT_HOSTS | GOOGLE_HOSTS
@@ -96,15 +98,31 @@ def _point(name, lat, lng):
     return {'name': (name or 'Pinned place').strip() or 'Pinned place', 'lat': round(lat, 5), 'lng': round(lng, 5)}
 
 
+def _canonical_short_url(parsed, host: str) -> str:
+    """Reconstruct short Google Maps URLs from literal origins and strict token paths."""
+    if host == 'maps.app.goo.gl':
+        m = SHORT_APP_PATH_RE.match(parsed.path)
+        if not m:
+            raise MapLinkError('That Google Maps short link is not valid.')
+        return f'https://maps.app.goo.gl/{m.group(1)}'
+    if host == 'goo.gl':
+        m = SHORT_GOO_PATH_RE.match(parsed.path)
+        if not m:
+            raise MapLinkError('Only Google Maps links are supported.')
+        return f'https://goo.gl/maps/{m.group(1)}'
+    raise MapLinkError('Unsupported short Maps host.')
+
+
 @lru_cache(maxsize=256)
 def expand_short_url(url: str) -> str:
     """Follow at most MAX_HOPS allowlisted HTTPS redirects, reading only Location headers."""
     current = url
     for _ in range(MAX_HOPS):
-        _, host = _validate_url(current)
+        parsed, host = _validate_url(current)
         if host not in SHORT_HOSTS:
             return current
-        req = Request(current, method='HEAD', headers={'User-Agent': 'CozyBikes/1.0'})
+        safe_url = _canonical_short_url(parsed, host)
+        req = Request(safe_url, method='HEAD', headers={'User-Agent': 'CozyBikes/1.0'})
         location = None
         try:
             with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
@@ -115,7 +133,7 @@ def expand_short_url(url: str) -> str:
             elif err.code == 405:
                 # Fallback to GET header read only if a redirector rejects HEAD.
                 try:
-                    with _OPENER.open(Request(current, headers={'User-Agent': 'CozyBikes/1.0'}), timeout=TIMEOUT_S) as resp:
+                    with _OPENER.open(Request(safe_url, headers={'User-Agent': 'CozyBikes/1.0'}), timeout=TIMEOUT_S) as resp:
                         location = resp.headers.get('Location')
                 except HTTPError as get_err:
                     if 300 <= get_err.code < 400:
@@ -130,7 +148,7 @@ def expand_short_url(url: str) -> str:
             raise MapLinkError('Could not reach Google Maps to expand that link.') from None
         if not location:
             raise MapLinkError('That short link did not redirect to a Google Maps location.')
-        next_url = urljoin(current, location)
+        next_url = urljoin(safe_url, location)
         next_parsed, next_host = _validate_url(next_url)
         if next_host not in ALLOWED_REDIRECT_HOSTS:
             raise MapLinkError('That short link redirected outside Google Maps.')
