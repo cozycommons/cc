@@ -75,7 +75,7 @@ def test_halo_waiting_room_lifecycle_start_and_join_in_progress(monkeypatch):
     assert joined["is_host"] is False
     assert joined["launch_url"] is None
     assert api.patch(f"/arcade/halo/rooms/{code}", json={"map": "hangemhigh"}).status_code == 403
-    assert api.post(f"/arcade/halo/rooms/{code}/ready", json={"ready": True}).status_code == 200
+    assert api.post(f"/arcade/halo/rooms/{code}/ready", json={"ready": True, "local_players": 2}).status_code == 200
 
     # Alice switches map and starts the match -> configures dedicated server and mints personal launch URL.
     active_user["u"] = alice
@@ -94,7 +94,7 @@ def test_halo_waiting_room_lifecycle_start_and_join_in_progress(monkeypatch):
     bstate = api.get(f"/arcade/halo/rooms/{code}").json()
     assert bstate["status"] == "in_progress"
     assert bstate["launch_url"].startswith(f"{PLAYER}/arcade/w/wl.")
-    assert f"?play=1&join={FAKE_INVITE}&lobby={code}&map=hangemhigh#profile=wp." in bstate["launch_url"]
+    assert f"?play=1&join={FAKE_INVITE}&lobby={code}&map=hangemhigh&couch=2#profile=wp." in bstate["launch_url"]
     assert bstate["launch_url"] != sbody["launch_url"]
 
     # Host can return room to waiting for next round.

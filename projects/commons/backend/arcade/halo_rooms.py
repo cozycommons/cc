@@ -667,6 +667,10 @@ def _packages(request: Request) -> PackageStore:
     return request.app.state.arcade_packages
 
 
+def _couch_players(room: dict[str, Any], user_id: str) -> int:
+    return next((m["local_players"] for m in room["members"] if m["user_id"] == user_id), 1)
+
+
 def _member_launch_url(
     request: Request,
     user_id: str,
@@ -674,6 +678,7 @@ def _member_launch_url(
     invite: str | None,
     lobby_code: str | None = None,
     map_name: str | None = None,
+    couch_players: int = 1,
 ) -> str | None:
     if not invite:
         return None
@@ -685,7 +690,8 @@ def _member_launch_url(
     base = player_origin() or str(request.base_url).rstrip("/")
     lobby_qs = f"&lobby={lobby_code}" if lobby_code and ROOM_CODE_RE.fullmatch(lobby_code) else ""
     map_qs = f"&map={map_name}" if map_name and map_name in ALLOWED_MAPS else ""
-    return f"{base}/arcade/w/{ticket['ticket']}/?play=1&join={invite}{lobby_qs}{map_qs}#profile={profile_tok['token']}"
+    couch_qs = f"&couch={couch_players}" if couch_players > 1 else ""
+    return f"{base}/arcade/w/{ticket['ticket']}/?play=1&join={invite}{lobby_qs}{map_qs}{couch_qs}#profile={profile_tok['token']}"
 
 
 class CreateHaloRoomRequest(BaseModel):
@@ -798,6 +804,7 @@ async def get_halo_room(
             invite,
             lobby_code=code,
             map_name=room["settings"]["map"],
+            couch_players=_couch_players(room, str(user.id)),
         )
     return {
         **room,
@@ -867,6 +874,7 @@ async def start_halo_match(
         started["invite"],
         lobby_code=code,
         map_name=cfg["map_name"],
+        couch_players=_couch_players(room, str(user.id)),
     )
     return {
         **room,
@@ -902,6 +910,7 @@ async def join_halo_match(
             invite,
             lobby_code=code,
             map_name=room["settings"]["map"],
+            couch_players=_couch_players(room, str(user.id)),
         )
         return {
             **room,
@@ -923,6 +932,7 @@ async def join_halo_match(
         started["invite"],
         lobby_code=code,
         map_name=cfg["map_name"],
+        couch_players=_couch_players(updated, str(user.id)),
     )
     return {
         **updated,
