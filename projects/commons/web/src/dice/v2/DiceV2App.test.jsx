@@ -93,15 +93,11 @@ describe('Dice v2 (Roman ride)', () => {
       expectScore(1, 0);
     });
 
-    it('peeks the mascot over the table only while the last play is a sink', () => {
-      expect(screen.queryByTestId('sink-peek')).toBeNull();
+    it('shows the sink in the play log until undone', () => {
       tap('Sink +1');
-      expect(screen.getByTestId('sink-peek')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Alex sank it/ })).toBeTruthy();
       tap('Undo');
-      expect(screen.queryByTestId('sink-peek')).toBeNull();
-      tap('Sink +1');
-      tap('Miss');
-      expect(screen.queryByTestId('sink-peek')).toBeNull();
+      expect(screen.queryByRole('button', { name: /Alex sank it/ })).toBeNull();
     });
 
     it('gives the dice back only when both teammates score', () => {

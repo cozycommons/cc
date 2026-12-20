@@ -13,7 +13,6 @@ import {
 import { describePlay, isThrow, joinNames, leadPlayerId, shortNames } from '../format.js';
 import PlayerStatsTable from './PlayerStatsTable.jsx';
 import ScoringPad from './ScoringPad.jsx';
-import SinkPeek from './SinkPeek.jsx';
 
 const MAX_SHOWN_PLAYS = 50;
 const TOAST_MS = 6000;
@@ -25,7 +24,7 @@ function readRoster(match) {
   return { leftTeam, rightTeam, leftPlayers, rightPlayers, all: [...leftPlayers, ...rightPlayers] };
 }
 
-function LiveHeader({ title, subtitle, onMenu, children }) {
+function LiveHeader({ title, subtitle, onMenu }) {
   const navigate = useNavigate();
   return (
     <header className="dv-header">
@@ -37,7 +36,6 @@ function LiveHeader({ title, subtitle, onMenu, children }) {
           <h1 className="dv-title dv-title-live">{title}</h1>
           {subtitle && <p className="dv-header-sub">{subtitle}</p>}
         </div>
-        {children}
         {onMenu && (
           <button type="button" aria-label="Game options" className="dv-icon-btn dv-icon-btn-end" onClick={onMenu}>
             <MoreHorizontal size={24} />
@@ -67,7 +65,7 @@ function PlayLog({ plays, names, scoreByEventId, retossedIds, roster, onEdit }) 
               disabled={!onEdit || !isThrow(play)}
               onClick={() => onEdit(play)}
             >
-              {playerId && <PlayerAvatar id={playerId} name={names.full[playerId]} url={names.avatars[playerId]} size={30} />}
+              {names.avatars[playerId] && <PlayerAvatar id={playerId} name={names.full[playerId]} url={names.avatars[playerId]} size={24} />}
               <span className="dv-row-body">{describePlay(play, names.short)}</span>
               {score && <span className="dv-num dv-play-score" data-team={scoringTeam}>{score[0]}–{score[1]}</span>}
             </button>
@@ -197,16 +195,13 @@ export default function LiveRefereeView({ controller }) {
         title={isDemo ? 'Demo game' : isCompleted ? 'Final score' : 'Live game'}
         subtitle={isDemo ? 'Nothing here is saved' : `First to ${target}, win by ${winBy}, ${match.ranked ? 'ranked' : 'unranked'}`}
         onMenu={canManage ? () => setSheet('menu') : null}
-      >
-        {latestPlay?.outcome === 'sink' && <SinkPeek key={latestPlay.sequence} />}
-      </LiveHeader>
+      />
 
       <main className="dv-live-main">
-        <div className="dv-live-table" data-fill={canScore || isCompleted}>
+        <div className="dv-live-table" data-scoring={canScore && !showFinish}>
           <LiveBoard
             roster={roster}
             score={score}
-            target={target}
             chance={chance}
             testChance={testChance}
             names={names}
@@ -247,19 +242,19 @@ export default function LiveRefereeView({ controller }) {
               {canManage && <button type="button" className="dv-btn dv-btn-plain dv-btn-block" disabled={busy} onClick={actions.reopen}>Reopen to fix a call</button>}
             </div>
           )}
-        </div>
 
-        <section className="dv-section" style={{ marginTop: 32 }}>
-          <h2 className="dv-h2" style={{ paddingLeft: 8 }}>Plays</h2>
-          <PlayLog
-            plays={plays}
-            names={{ full: fullNames, short: names, avatars }}
-            scoreByEventId={uiHints?.score_by_event_id || {}}
-            retossedIds={retossedIds}
-            roster={roster}
-            onEdit={canScore ? openEdit : null}
-          />
-        </section>
+          <section className="dv-section dv-history">
+            <h2 className="dv-h2" style={{ paddingLeft: 8 }}>Plays</h2>
+            <PlayLog
+              plays={plays}
+              names={{ full: fullNames, short: names, avatars }}
+              scoreByEventId={uiHints?.score_by_event_id || {}}
+              retossedIds={retossedIds}
+              roster={roster}
+              onEdit={canScore ? openEdit : null}
+            />
+          </section>
+        </div>
 
         <section className="dv-section" style={{ marginTop: 32 }}>
           <h2 className="dv-h2" style={{ paddingLeft: 8 }}>Player stats</h2>

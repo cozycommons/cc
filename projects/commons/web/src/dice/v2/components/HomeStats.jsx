@@ -7,7 +7,6 @@ import { rankingsPreview, recentForm, teamOf, winningTeam } from '../homeStats.j
 import { AvatarPair, PlayerAvatar } from './Primitives.jsx';
 
 const MAX_PIPS = 10;
-const MAX_CUPS = 8;
 const MAX_SESSION_ROWS = 6;
 
 function signed(value) {
@@ -108,22 +107,12 @@ function Sparkline({ values }) {
   );
 }
 
-function Cups({ count, spilled = false }) {
+function StatTile({ to, label, value, unit, players, names, children }) {
   return (
-    <span className="dv-cups" data-spilled={spilled} aria-hidden="true">
-      {Array.from({ length: Math.min(count, MAX_CUPS) }, (_, index) => (
-        <svg key={index} viewBox="0 0 12 14"><path d="M1 1h10l-1.6 12H2.6z" /></svg>
-      ))}
-    </span>
-  );
-}
-
-function StatTile({ to, tone, label, value, unit, players, names, children }) {
-  return (
-    <Link to={to} className="dv-tile" data-tone={tone}>
+    <Link to={to} className="dv-tile">
       <span className="dv-tile-label">{label}</span>
       <span className="dv-tile-value"><b className="dv-num">{value}</b> {unit}</span>
-      <span className="dv-tile-art">{children}</span>
+      {children && <span className="dv-tile-art">{children}</span>}
       <span className="dv-tile-who">
         <AvatarPair players={players} size={24} />
         <span className="dv-truncate">{joinNames(players.map((player) => names[player.user_id]))}</span>
@@ -173,24 +162,20 @@ export function Storylines({ title, stories, names, viewerId }) {
   const { streak, climb, sinks, selfSinks, upset, matchup } = stories;
   const tiles = [
     streak && (
-      <StatTile key="streak" to="/dice/ranks?tab=streaks" tone="gold" label="Win streak" value={streak.value} unit="in a row" players={streak.players} names={names}>
+      <StatTile key="streak" to="/dice/ranks?tab=streaks" label="Win streak" value={streak.value} unit="in a row" players={streak.players} names={names}>
         <ResultPips results={Array(Math.min(streak.value, MAX_PIPS)).fill(true)} label={plural(streak.value, 'win')} />
       </StatTile>
     ),
     climb && (
-      <StatTile key="climb" to="/dice/ranks" tone="plain" label="Biggest climb" value={signed(climb.value)} unit="Elo" players={climb.players} names={names}>
+      <StatTile key="climb" to="/dice/ranks" label="Biggest climb" value={signed(climb.value)} unit="Elo" players={climb.players} names={names}>
         <Sparkline values={climb.players[0].ratings} />
       </StatTile>
     ),
     sinks && (
-      <StatTile key="sinks" to="/dice/ranks?tab=sinks" tone="blue" label="Most sinks" value={sinks.value} unit={sinkUnit(sinks.players)} players={sinks.players} names={names}>
-        <Cups count={sinks.value} />
-      </StatTile>
+      <StatTile key="sinks" to="/dice/ranks?tab=sinks" label="Most sinks" value={sinks.value} unit={sinkUnit(sinks.players)} players={sinks.players} names={names} />
     ),
     selfSinks && (
-      <StatTile key="selfSinks" to="/dice/ranks?tab=sinks" tone="clay" label="Most self-sinks" value={selfSinks.value} unit={sinkUnit(selfSinks.players)} players={selfSinks.players} names={names}>
-        <Cups count={selfSinks.value} spilled />
-      </StatTile>
+      <StatTile key="selfSinks" to="/dice/ranks?tab=sinks" label="Most self-sinks" value={selfSinks.value} unit={sinkUnit(selfSinks.players)} players={selfSinks.players} names={names} />
     ),
   ].filter(Boolean);
   if (tiles.length === 0 && !upset && !matchup) return null;
