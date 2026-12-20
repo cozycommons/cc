@@ -84,8 +84,18 @@ function api() {
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     calls.push(url);
     const path = new URL(url).pathname;
-    const body = { '/bikes/live': LIVE, '/bikes/wait': WAIT, '/bikes/plan': PLAN, '/bikes/places': PLACES,
-      '/bikes/options': { ...OPTIONS, answer: OPTIONS.message } }[path];
+    const body = {
+      '/bikes/live': LIVE,
+      '/bikes/wait': WAIT,
+      '/bikes/plan': PLAN,
+      '/bikes/places': PLACES,
+      '/bikes/options': { ...OPTIONS, answer: OPTIONS.message },
+      '/bikes/resolve-map-link': {
+        kind: 'route',
+        from: { name: 'Penn Station', lat: 40.75021, lng: -73.99161 },
+        to: { name: 'W 37 St & Broadway', lat: 40.7546, lng: -73.9876 },
+      },
+    }[path];
     return body ? { ok: true, status: 200, json: async () => body } : { ok: false, status: 404, json: async () => ({}) };
   }));
   return calls;
@@ -247,6 +257,21 @@ describe('Cozy Bikes', () => {
     fireEvent.click(homeBtn);
     expect(await screen.findByRole('button', { name: /Pinned Home/ })).toBeTruthy();
     expect(JSON.parse(window.localStorage.getItem('cozy-bikes.saved')).home.name).toBe('W 37 St & Broadway');
+  });
+
+  it('imports a Google Maps link via ?import= and via pasting a short link into search', async () => {
+    const calls = api();
+    const gmaps = 'https://www.google.com/maps/dir/Start/End/@40.75,-73.99,14z/data=!1m5!2m2!1d-73.99161!2d40.75021!1m5!2m2!1d-73.9876!2d40.7546';
+    window.history.replaceState({}, '', `/bikes?import=${encodeURIComponent(gmaps)}`);
+    view();
+    await waitFor(() => expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/plan?from_lat=40.75021&from_lng=-73.99161&to_lat=40.7546&to_lng=-73.9876'))).toBe(true));
+
+    // Closing trip mode and pasting a short maps.app.goo.gl link resolves via /bikes/resolve-map-link.
+    fireEvent.click(screen.getByRole('button', { name: 'Close trip planner' }));
+    const search = await screen.findByLabelText('Search an address, place or station');
+    fireEvent.paste(search, { clipboardData: { getData: () => 'https://maps.app.goo.gl/short123' } });
+    await waitFor(() => expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/resolve-map-link?url='))).toBe(true));
+    expect(await screen.findByText('6 bikes now · odds on arrival very likely')).toBeTruthy();
   });
 
   it('explains a blocked location', async () => {

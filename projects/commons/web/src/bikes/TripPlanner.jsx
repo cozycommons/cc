@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpDown, Bike, Briefcase, Check, Clock, Compass, ExternalLink, Home, LocateFixed, MapPin, Share2, SquareParking, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, Bike, Briefcase, Check, Clock, Compass, ExternalLink, Home, Link2, LocateFixed, MapPin, Share2, SquareParking, X, Zap } from 'lucide-react';
 import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
 import { mapsDirectionsUrl, mins, odds } from './live.js';
+import { isMapLink } from './mapLink.js';
 import { usePlaceResults } from './PlaceSearch.jsx';
 import { ridingTips } from './tips.js';
 
@@ -15,13 +16,14 @@ export const LEAVE = [
 
 // Single compact field inside the floating From/To trip bar, with overlay autocomplete.
 function TripField({
-  id, label, placeholder, value, stations, near, you, geo, onLocate, recents, saved = {}, autoFocus, onPick,
+  id, label, placeholder, value, stations, near, you, geo, onLocate, recents, saved = {}, autoFocus, onPick, onImportLink,
 }) {
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
   const wrap = useRef(null);
   const input = useRef(null);
-  const results = usePlaceResults(text, stations, near);
+  const linkDetected = Boolean(onImportLink && isMapLink(text));
+  const results = usePlaceResults(linkDetected ? '' : text, stations, near);
 
   useEffect(() => {
     if (autoFocus && !value) {
@@ -45,6 +47,13 @@ function TripField({
     setFocused(false);
   };
 
+  const importText = (raw) => {
+    onImportLink?.(raw, id);
+    setText('');
+    setFocused(false);
+    input.current?.blur();
+  };
+
   const savedEntries = [
     saved.home ? { slot: 'home', label: 'Home', Icon: Home, place: saved.home } : null,
     saved.work ? { slot: 'work', label: 'Work', Icon: Briefcase, place: saved.work } : null,
@@ -53,7 +62,7 @@ function TripField({
   const showSaved = focused && !text && savedEntries.length > 0;
   const showRecents = focused && !text && recents.length > 0;
   const showResults = focused && results.length > 0;
-  const showDropdown = showMyLocation || showSaved || showRecents || showResults;
+  const showDropdown = linkDetected || showMyLocation || showSaved || showRecents || showResults;
 
   return (
     <div className="bk-tripfield" ref={wrap}>
@@ -68,7 +77,17 @@ function TripField({
           aria-label={label} placeholder={placeholder} value={text}
           onFocus={() => setFocused(true)}
           onChange={(e) => { setText(e.target.value); setFocused(true); }}
-          onKeyDown={(e) => { if (e.key === 'Escape') { setFocused(false); input.current?.blur(); } }} />
+          onPaste={(e) => {
+            const pasted = e.clipboardData?.getData('text');
+            if (onImportLink && isMapLink(pasted)) {
+              e.preventDefault();
+              importText(pasted);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { setFocused(false); input.current?.blur(); }
+            else if (e.key === 'Enter' && linkDetected) { e.preventDefault(); importText(text); }
+          }} />
       )}
       {value && !focused && (
         <button type="button" className="bk-tripfield__clear" aria-label={`Clear ${label}`}
@@ -79,6 +98,14 @@ function TripField({
       {showDropdown && (
         <div className="bk-dropdown bk-dropdown--trip" role="region" aria-label={`${label} suggestions`}>
           <ul className="bk-search__results">
+            {linkDetected && (
+              <li className="bk-search__item">
+                <button type="button" className="bk-search__pick" onClick={() => importText(text)}>
+                  <Link2 size={14} aria-hidden="true" />
+                  <span className="bk-search__name">Import Google / Apple Maps link</span>
+                </button>
+              </li>
+            )}
             {showMyLocation && (
               <li className="bk-search__item">
                 <button type="button" className="bk-search__pick" onClick={() => {
@@ -118,7 +145,7 @@ function TripField({
 // Floating top trip planner card over the live map.
 export function TripBar({
   from, to, you, geo, stations, recents, saved = {}, leave, ebike,
-  onFrom, onTo, onSwap, onLocate, onLeave, onEbike, onClose,
+  onFrom, onTo, onSwap, onLocate, onLeave, onEbike, onClose, onImportLink,
 }) {
   return (
     <div className="bk-tripbar" role="region" aria-label="Plan a trip">
@@ -127,13 +154,13 @@ export function TripBar({
           <ArrowLeft size={18} aria-hidden="true" />
         </button>
         <div className="bk-tripbar__fields">
-          <TripField id="from" label="From" placeholder="Starting point" value={from}
+          <TripField id="from" label="From" placeholder="Starting point or Maps link" value={from}
             stations={stations} near={you} you={you} geo={geo} onLocate={onLocate} recents={recents} saved={saved}
-            autoFocus={!from} onPick={onFrom} />
+            autoFocus={!from} onPick={onFrom} onImportLink={onImportLink} />
           <div className="bk-tripbar__divider" aria-hidden="true" />
-          <TripField id="to" label="To" placeholder="Where to?" value={to}
+          <TripField id="to" label="To" placeholder="Where to, or paste Maps link" value={to}
             stations={stations} near={from ?? you} you={you} geo={geo} onLocate={onLocate} recents={recents} saved={saved}
-            autoFocus={Boolean(from && !to)} onPick={onTo} />
+            autoFocus={Boolean(from && !to)} onPick={onTo} onImportLink={onImportLink} />
         </div>
         <button type="button" className="bk-tripbar__btn bk-tripbar__swap" onClick={onSwap} aria-label="Swap start and destination">
           <ArrowUpDown size={17} aria-hidden="true" />
@@ -197,8 +224,8 @@ export function TripSheet({
         <p className="bk-verdict">{!from ? 'Pick a starting point' : 'Where are you headed?'}</p>
         <p className="bk-data">
           {!from
-            ? 'Type an address above, tap My location, or tap any dock on the map.'
-            : 'Type a destination above or tap a dock on the map to see the best pickup and dropoff docks.'}
+            ? 'Type an address above, tap My location, tap any dock, or paste a Google/Apple Maps link.'
+            : 'Type a destination above, tap a dock, or paste a Google/Apple Maps link to see pickup and dropoff docks.'}
         </p>
         {geo?.status === 'error' && <p className="cc-notice cc-notice--error" role="alert">{geo.message}</p>}
       </div>

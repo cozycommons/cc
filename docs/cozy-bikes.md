@@ -179,6 +179,14 @@ clay for docks.
 - **Commute shortcuts & auto-locate**: revisiting `/bikes` silently locates you
   when geolocation permission is already granted; you can pin **Home** and
   **Work** on the device for one-tap access from search and trip fields.
+- **Import from Google Maps & Apple Maps**: paste any Google Maps or Apple Maps
+  route/place link directly into the search bar or Trip `From`/`To` fields, open
+  `/bikes?import=<url>` (via Android's installed PWA Share Sheet from
+  `bikes.webmanifest`, or an iOS Share Sheet Shortcut using *Expand URL → Open
+  URL*). Direct URLs parse client-side; short `maps.app.goo.gl` / `goo.gl/maps`
+  links expand via `GET /bikes/resolve-map-link` using strict allowlisted HTTPS
+  `Location` headers only (`maps.app.goo.gl` and `goo.gl` in
+  `infra/api-egress/hosts.txt`).
 - **Explore**: every dock by hour and trips per month (below).
 
 On a wide screen the search/trip bar and sheet form a 400 px column on the left.

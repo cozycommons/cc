@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, Clock, Home, MapPin, Navigation, Route, Search, X } from 'lucide-react';
+import { Briefcase, Clock, Home, Link2, MapPin, Navigation, Route, Search, X } from 'lucide-react';
 import { getJson } from './live.js';
+import { isMapLink } from './mapLink.js';
 
 // Same folding as the API's /bikes/stations search: "west 31st street" finds "W 31 St".
 const WORDS = { street: 'st', avenue: 'ave', av: 'ave', east: 'e', west: 'w', north: 'n', south: 's',
@@ -71,13 +72,14 @@ export function usePlaceResults(text, stations, near = null, need = 'bike') {
 // recent places, and one-tap Trip mode.
 export default function PlaceSearch({
   stations, origin, near = origin, need = 'bike', recents = [], saved = {},
-  onPick, onPlanTo, onOpenPlan, onClear, onClearSaved,
+  onPick, onPlanTo, onOpenPlan, onClear, onClearSaved, onImportLink,
 }) {
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
   const wrap = useRef(null);
   const input = useRef(null);
-  const results = usePlaceResults(text, stations, near, need);
+  const linkDetected = Boolean(onImportLink && isMapLink(text));
+  const results = usePlaceResults(linkDetected ? '' : text, stations, near, need);
 
   useEffect(() => {
     if (!focused) return undefined;
@@ -105,6 +107,13 @@ export default function PlaceSearch({
     saved.home ? { slot: 'home', label: 'Home', Icon: Home, place: saved.home } : null,
     saved.work ? { slot: 'work', label: 'Work', Icon: Briefcase, place: saved.work } : null,
   ].filter(Boolean);
+
+  const importText = (raw) => {
+    onImportLink?.(raw);
+    setText('');
+    setFocused(false);
+    input.current?.blur();
+  };
 
   const showPicked = !focused && origin && origin.kind !== 'you';
   const isIdleEmpty = focused && text.trim().length === 0;
@@ -137,10 +146,20 @@ export default function PlaceSearch({
           <Search size={17} className="bk-searchbar__lead" aria-hidden="true" />
           <input ref={input} className="bk-searchbar__input" type="search" autoComplete="off"
             aria-label="Search an address, place or station"
-            placeholder="Search place or station" value={text}
+            placeholder="Place, station, or Maps link" value={text}
             onFocus={() => setFocused(true)}
             onChange={(e) => { setText(e.target.value); setFocused(true); }}
-            onKeyDown={(e) => { if (e.key === 'Escape') { setFocused(false); input.current?.blur(); } }} />
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.getData('text');
+              if (onImportLink && isMapLink(pasted)) {
+                e.preventDefault();
+                importText(pasted);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') { setFocused(false); input.current?.blur(); }
+              else if (e.key === 'Enter' && linkDetected) { e.preventDefault(); importText(text); }
+            }} />
           {text && (
             <button type="button" className="bk-searchbar__icon" onClick={() => { setText(''); input.current?.focus(); }}
               aria-label="Clear search text">
@@ -156,8 +175,18 @@ export default function PlaceSearch({
         </div>
       )}
 
-      {(showResults || showSaved || showRecents) && (
+      {(linkDetected || showResults || showSaved || showRecents) && (
         <div className="bk-dropdown" role="region" aria-label="Search suggestions">
+          {linkDetected && (
+            <ul className="bk-search__results">
+              <li className="bk-search__item">
+                <button type="button" className="bk-search__pick" onClick={() => importText(text)}>
+                  <Link2 size={14} aria-hidden="true" />
+                  <span className="bk-search__name">Import Google / Apple Maps link</span>
+                </button>
+              </li>
+            </ul>
+          )}
           {showSaved && (
             <>
               <p className="bk-dropdown__head">Saved</p>

@@ -9,6 +9,7 @@ import PlaceSearch from './PlaceSearch.jsx';
 import StationSheet from './StationSheet.jsx';
 import { TripBar, TripSheet } from './TripPlanner.jsx';
 import { encodePlaceParam, mins, odds, reportedLabel, usePolling, useRecents, useSavedPlaces } from './live.js';
+import { importMapLink } from './mapLink.js';
 
 export { reportedLabel };
 
@@ -89,16 +90,17 @@ function nearbyRoutes(result, origin) {
 // trips on one full-bleed map with a 3-state draggable bottom sheet.
 export default function NearMe({
   origin, you, geo, watching = false, locate, onStartWatch, onOrigin, need, setNeed, live, focus,
-  initialTrip = false, initialTripFrom = null, initialTripTo = null, initialEbike = false,
+  initialTrip = false, initialTripFrom = null, initialTripTo = null, initialEbike = false, initialImport = null,
 }) {
   const [selected, setSelected] = useState(() => focus?.station ?? origin?.station ?? null);
-  const [tripMode, setTripMode] = useState(initialTrip);
+  const [tripMode, setTripMode] = useState(initialTrip || Boolean(initialImport));
   const [tripFrom, setTripFrom] = useState(initialTripFrom);
   const [tripTo, setTripTo] = useState(initialTripTo);
   const [leave, setLeave] = useState(0);
   const [ebike, setEbike] = useState(() => initialEbike || need === 'ebike');
   const [altIndex, setAltIndex] = useState(0);
-  const [snap, setSnap] = useState(() => (initialTrip || focus?.station || origin ? 'half' : 'collapsed'));
+  const [snap, setSnap] = useState(() => (initialTrip || initialImport || focus?.station || origin ? 'half' : 'collapsed'));
+  const [importState, setImportState] = useState({ status: 'idle', message: null });
   const [recents, addRecent] = useRecents();
   const [saved, savePlace] = useSavedPlaces();
   const drag = useRef(null);
@@ -179,8 +181,50 @@ export default function NearMe({
 
   const closeTrip = useCallback(() => {
     setTripMode(false);
+    setImportState({ status: 'idle', message: null });
     setSnap(origin ? 'half' : 'collapsed');
   }, [origin]);
+
+  const handleImportLink = useCallback(async (rawText, targetField = null) => {
+    setImportState({ status: 'loading', message: 'Importing Maps link…' });
+    setSelected(null);
+    setTripMode(true);
+    setSnap('half');
+    try {
+      const imported = await importMapLink(rawText);
+      setImportState({ status: 'idle', message: null });
+      if (imported.kind === 'route') {
+        if (imported.from) {
+          addRecent(imported.from);
+          setTripFrom(imported.from);
+        } else if (!tripFrom && origin) {
+          setTripFrom(origin);
+        }
+        if (imported.to) {
+          addRecent(imported.to);
+          setTripTo(imported.to);
+        }
+      } else if (imported.destination) {
+        addRecent(imported.destination);
+        if (targetField === 'from') {
+          setTripFrom(imported.destination);
+        } else {
+          if (!tripFrom && origin) setTripFrom(origin);
+          setTripTo(imported.destination);
+        }
+      }
+    } catch (error) {
+      setImportState({ status: 'error', message: error.message || 'Could not import that Maps link.' });
+    }
+  }, [addRecent, origin, tripFrom]);
+
+  // Run one-shot ?import= from PWA Share Target or iOS Share Sheet Shortcut.
+  const importedOnMount = useRef(false);
+  useEffect(() => {
+    if (!initialImport || importedOnMount.current) return;
+    importedOnMount.current = true;
+    handleImportLink(initialImport);
+  }, [initialImport, handleImportLink]);
 
   const pickPlace = (place) => {
     addRecent(place);
@@ -372,6 +416,7 @@ export default function NearMe({
             onLeave={setLeave}
             onEbike={setEbike}
             onClose={closeTrip}
+            onImportLink={handleImportLink}
           />
         ) : (
           <>
@@ -386,6 +431,7 @@ export default function NearMe({
               onOpenPlan={() => openTrip()}
               onClear={origin && origin.kind !== 'you' ? () => { onOrigin(null); setSelected(null); } : null}
               onClearSaved={(slot) => savePlace(slot, null)}
+              onImportLink={(raw) => handleImportLink(raw)}
             />
             <ModeSwitch need={need} setNeed={setNeed} />
           </>
@@ -423,6 +469,8 @@ export default function NearMe({
         )}
 
         <div className={`bk-sheet2__content${snap === 'collapsed' ? ' is-hidden-mobile' : ''}`}>
+          {importState.status === 'loading' && <p className="cc-caption" role="status">{importState.message}</p>}
+          {importState.status === 'error' && <p className="cc-notice cc-notice--error" role="alert">{importState.message}</p>}
           {tripMode ? (
             <TripSheet
               from={effectiveFrom}

@@ -565,6 +565,55 @@ def test_places_route(client, place_index):
     assert http.get('/bikes/places', params={'q': 'x'}).status_code == 422
 
 
+def test_resolve_map_link_parses_google_apple_and_blocks_unsafe_hosts(client, monkeypatch):
+    from bikes import maplink
+    http, _ = client
+
+    # Direct Google Maps route with !1d/!2d waypoints
+    dir_url = (
+        'https://www.google.com/maps/dir/6+Ave+%26+W+34+St/Union+Square/'
+        '@40.742,-73.989,14z/data=!4m14!4m13!1m5!1m1!1s0x0!2m2!1d-73.98805!2d40.74964'
+        '!1m5!1m1!1s0x0!2m2!1d-73.99036!2d40.73460!3e1'
+    )
+    res = http.get('/bikes/resolve-map-link', params={'url': f'Shared route {dir_url}'}).json()
+    assert res == {
+        'kind': 'route',
+        'from': {'name': '6 Ave & W 34 St', 'lat': 40.74964, 'lng': -73.98805},
+        'to': {'name': 'Union Square', 'lat': 40.7346, 'lng': -73.99036},
+    }
+
+    # Direct Google Maps place pin (!3d/!4d overrides viewport @)
+    place_url = (
+        "https://www.google.com/maps/place/L'Industrie+Pizzeria/@40.71,-73.95,17z/"
+        'data=!3m1!4b1!4m6!3m5!1s0x0!8m2!3d40.71160!4d-73.95780'
+    )
+    res_place = http.get('/bikes/resolve-map-link', params={'url': place_url}).json()
+    assert res_place == {
+        'kind': 'place',
+        'destination': {'name': "L'Industrie Pizzeria", 'lat': 40.7116, 'lng': -73.9578},
+    }
+
+    # Apple Maps directions
+    apple_url = 'https://maps.apple.com/?saddr=40.74964,-73.98805&daddr=40.73460,-73.99036'
+    res_apple = http.get('/bikes/resolve-map-link', params={'url': apple_url}).json()
+    assert res_apple['kind'] == 'route'
+    assert res_apple['from']['lat'] == 40.74964 and res_apple['to']['lat'] == 40.7346
+
+    # Short maps.app.goo.gl link expands via Location header
+    monkeypatch.setattr(maplink, 'expand_short_url', lambda u: place_url)
+    res_short = http.get('/bikes/resolve-map-link', params={'url': 'https://maps.app.goo.gl/abc123XYZ'}).json()
+    assert res_short['destination']['name'] == "L'Industrie Pizzeria"
+
+    # Rejects arbitrary hosts, non-HTTPS, non-/maps goo.gl paths, and out-of-area pins
+    for bad in [
+        'https://evil.example.com/maps/place/foo/@40.75,-73.99,15z',
+        'http://www.google.com/maps/place/foo/@40.75,-73.99,15z',
+        'https://goo.gl/not-maps',
+        'https://www.google.com/maps/place/Eiffel+Tower/@48.8584,2.2945,17z',
+    ]:
+        assert http.get('/bikes/resolve-map-link', params={'url': bad}).status_code == 422
+
+
 def test_at_an_empty_station_walk_on_when_it_beats_waiting():
     from bikes.wait import options_at
     empty = Dock('6230.04', 'W 33 St & 7 Ave', 40.7502, -73.9916, 10, True, bikes=0)

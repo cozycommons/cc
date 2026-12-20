@@ -25,13 +25,29 @@ function initialRoute() {
   const from = decodePlaceParam(query.get('from'));
   const to = decodePlaceParam(query.get('to'));
   const ebike = query.get('ebike') === '1' || query.get('ebike') === 'true';
-  if (tab === 'explore') return { tab: 'explore', trip: false, from: null, to: null, ebike: false };
-  if (tab === 'plan' || from || to) return { tab: 'near', trip: true, from, to, ebike };
-  return { tab: 'near', trip: false, from: null, to: null, ebike: false };
+  const imported = query.get('import') || query.get('import_text') || null;
+  if (tab === 'explore') return { tab: 'explore', trip: false, from: null, to: null, ebike: false, imported: null };
+  if (tab === 'plan' || from || to || imported) return { tab: 'near', trip: true, from, to, ebike, imported };
+  return { tab: 'near', trip: false, from: null, to: null, ebike: false, imported: null };
 }
 
 export default function BikesApp() {
   useEffect(() => registerPageAgent(), []);
+  useEffect(() => {
+    let link = document.querySelector('link[rel="manifest"]');
+    const created = !link;
+    const prevHref = link?.getAttribute('href') ?? null;
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'manifest';
+      document.head.appendChild(link);
+    }
+    link.href = '/bikes.webmanifest';
+    return () => {
+      if (created) link.remove();
+      else if (prevHref) link.href = prevHref;
+    };
+  }, []);
   const [start] = useState(initialRoute);
   const [tab, setTab] = useState(start.tab);
   const [focus] = useState(initialFocus);
@@ -63,7 +79,8 @@ export default function BikesApp() {
           <NearMe origin={origin} you={you} geo={geo} watching={gps.watching}
             locate={locateHere} onStartWatch={gps.startWatch} onOrigin={setPlace}
             need={need} setNeed={setNeed} live={live} focus={focus}
-            initialTrip={start.trip} initialTripFrom={start.from} initialTripTo={start.to} initialEbike={start.ebike} />
+            initialTrip={start.trip} initialTripFrom={start.from} initialTripTo={start.to}
+            initialEbike={start.ebike} initialImport={start.imported} />
         )}
         {tab === 'explore' && <Explore />}
       </main>
