@@ -31,8 +31,8 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
   const isBoxhead = BOXHEAD_GAMES.has(options.game);
   const isBoxhead2P = options.game === 'boxhead-2play';
   const hasAimMod = BOXHEAD_AIM_GAMES.has(options.game);
-  let keys = {...initialKeys};
-  let buttons = {...initialButtons};
+  let keys = new Map(Object.entries(initialKeys || {}));
+  let buttons = new Map(Object.entries(initialButtons || {}));
   let mouseAssist = Boolean(isBoxhead && options.mouseAssist === true);
   let autoPause = Boolean(isBoxhead && options.game !== 'boxhead-zombie-wars' && options.autoPause === true);
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
@@ -208,7 +208,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       const source = 'key:' + event.code;
       const direct = native.get(event.code);
       if (direct && transition(type, direct, source, event.repeat)) return; // Keep the normal native fast path.
-      const action = keys[event.code];
+      const action = keys.get(event.code);
       if (!direct && !action) return;
       event.preventDefault(); event.stopImmediatePropagation();
       if (action) press(type, action, source, event.repeat);
@@ -312,19 +312,20 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       syncFallbackAim(new Set());
       releaseAll();
       if (data.keys && typeof data.keys === 'object') {
-        const nextKeys = {};
+        const nextKeys = new Map();
         for (const [code, action] of Object.entries(data.keys)) {
-          if (typeof code === 'string' && typeof action === 'string' && Object.hasOwn(targets, action) && !native.has(code)) {
-            nextKeys[code] = action;
+          if (typeof code === 'string' && /^[A-Za-z0-9]{1,24}$/.test(code) &&
+              typeof action === 'string' && Object.hasOwn(targets, action) && !native.has(code)) {
+            nextKeys.set(code, action);
           }
         }
         keys = nextKeys;
       }
       if (data.buttons && typeof data.buttons === 'object') {
-        const nextButtons = {};
+        const nextButtons = new Map();
         for (const [btn, action] of Object.entries(data.buttons)) {
-          if (typeof action === 'string' && Object.hasOwn(targets, action) && /^\d+$/.test(btn)) {
-            nextButtons[btn] = action;
+          if (typeof action === 'string' && Object.hasOwn(targets, action) && /^\d{1,2}$/.test(btn)) {
+            nextButtons.set(btn, action);
           }
         }
         buttons = nextButtons;
@@ -413,7 +414,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
     touchReady = true;
     if (touchMode) tellTouchMode(true);
   };
-  if ((!Object.keys(buttons).length && !isBoxhead) || !navigator.getGamepads) return enableTouch;
+  if ((!buttons.size && !isBoxhead) || !navigator.getGamepads) return enableTouch;
   // The left stick doubles as the d-pad (standard buttons 12-15).
   const stick = (pad, axis, sign) => sign * (pad.axes[axis] || 0) > 0.5;
   const pressed = pad => button => pad.buttons[button]?.pressed ||
@@ -435,10 +436,10 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
     if (isBoxhead && pads.length) {
       const p1 = pads[0];
       const isDown1 = pressed(p1);
-      for (const button of Object.keys(buttons)) if (isDown1(Number(button))) now.add(p1.index + ':' + button);
+      for (const button of buttons.keys()) if (isDown1(Number(button))) now.add(p1.index + ':' + button);
       if (Object.hasOwn(targets, 'fire')) {
         for (const extraBtn of [7, 2]) {
-          if (!Object.hasOwn(buttons, String(extraBtn)) && isDown1(extraBtn)) now.add(p1.index + ':fire:' + extraBtn);
+          if (!buttons.has(String(extraBtn)) && isDown1(extraBtn)) now.add(p1.index + ':fire:' + extraBtn);
         }
         // Right stick twin-stick aim & fire (Amber style) + R3 / unbound Y Brawl Stars auto-aim.
         const rx = p1.axes[2] || 0;
@@ -447,7 +448,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
         if (rAim.length) {
           setAim('pad', rAim);
           now.add(p1.index + ':fire:rstick');
-        } else if (hasAimMod && (isDown1(11) || (!Object.hasOwn(buttons, '3') && isDown1(3)))) {
+        } else if (hasAimMod && (isDown1(11) || (!buttons.has('3') && isDown1(3)))) {
           setAim('pad', ['auto_aim']);
           now.add(p1.index + ':fire:autoaim');
         } else {
@@ -476,12 +477,12 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       padRbWasDown = false;
       for (const pad of pads) {
         const isDown = pressed(pad);
-        for (const button of Object.keys(buttons)) if (isDown(Number(button))) now.add(pad.index + ':' + button);
+        for (const button of buttons.keys()) if (isDown(Number(button))) now.add(pad.index + ':' + button);
       }
     }
     const actionFor = id => {
       const parts = id.split(':');
-      return parts[1] === 'fire' ? 'fire' : buttons[parts[1]];
+      return parts[1] === 'fire' ? 'fire' : buttons.get(parts[1]);
     };
     for (const id of now) if (!down.has(id)) {
       const action = actionFor(id);
