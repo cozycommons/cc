@@ -322,8 +322,10 @@ export default function Arcade() {
     setPanel(null); setCoopRoom(null);
   }, [requestedGame, invite]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
+  const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
+  const showPad = touch && touchAvailable && inputReady && !finished;
   useEffect(() => {
-    if (!inputReady) {setAway(false); return;}
+    if (!inputReady || showPad) {setAway(false); return;}
     frame.current?.contentWindow?.focus();
     let timer;
     // Focus moves into the frame after the page's blur, so read it once the move settles.
@@ -336,7 +338,7 @@ export default function Arcade() {
       clearTimeout(timer);
       removeEventListener('focus', check); removeEventListener('blur', check); document.removeEventListener('focusin', check);
     };
-  }, [inputReady, launch]);
+  }, [inputReady, launch, showPad]);
   function refocus() {frame.current?.contentWindow?.focus(); frame.current?.focus(); setAway(false);}
   useEffect(() => {
     if (!panel) return;
@@ -457,7 +459,7 @@ export default function Arcade() {
   function touchInput(action, down) {
     const player = frame.current;
     if (!player?.contentWindow) return;
-    if (down && document.activeElement !== player) player.contentWindow.focus();
+    setAway(false);
     player.contentWindow.postMessage({type: 'arcade-touch', action, down}, frameOrigin);
   }
   function shellGo(target) {
@@ -477,8 +479,6 @@ export default function Arcade() {
   const installer = bundle?.can_install && <label className="arcade-install">Install game package
     <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
     {installing && <span role="status">Installing…</span>}</label>;
-  const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
-  const showPad = touch && touchAvailable && inputReady && !finished;
   const recentBest = runs.reduce((best, run) => {
     const elapsed = run.metrics?.elapsed_ms;
     return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0

@@ -15,11 +15,12 @@ it('delivers key releases immediately for native and remapped keys', async () =>
   inner.tabIndex = 0;
   host.attachShadow({mode: 'open'}).append(inner);
   const loaded = vi.fn(async () => {});
+  const touchActive = vi.fn();
   const pad = {index: 0, connected: true, buttons: [{pressed: false}], axes: []};
   let tick;
   vi.stubGlobal('navigator', {...navigator, getGamepads: () => [pad]});
   vi.stubGlobal('requestAnimationFrame', callback => {tick = callback; return 1;});
-  window.RufflePlayer = {newest: () => ({createPlayer: () => Object.assign(host, {ruffle: () => ({load: loaded})})})};
+  window.RufflePlayer = {newest: () => ({createPlayer: () => Object.assign(host, {as3_touchActive: touchActive, ruffle: () => ({load: loaded})})})};
   new Function(source)();
   const launch = {entry: 'game.swf', session: 's', origins: {}, callbacks: {}, frame_rate: 60,
     input: {targets: {left: {code: 'ArrowLeft', key: 'ArrowLeft', key_code: 37}}, keys: {KeyJ: 'left'}, buttons: {0: 'left'}}};
@@ -91,5 +92,15 @@ it('delivers key releases immediately for native and remapped keys', async () =>
     ['keydown', 'ArrowLeft', 37]]);
   touch('left', false);
   expect(seen.at(-1)).toEqual(['keyup', 'ArrowLeft', 37]);
+
+  // A window blur while holding an on-screen touch button must not release the touch
+  // or break subsequent touches, and touch down notifies as3_touchActive(true).
+  seen.length = 0;
+  touch('left', true);
+  window.dispatchEvent(new Event('blur'));
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37]]);
+  expect(touchActive).toHaveBeenCalledWith(true);
+  touch('left', false);
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
   vi.unstubAllGlobals();
 });

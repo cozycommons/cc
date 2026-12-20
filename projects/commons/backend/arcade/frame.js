@@ -44,7 +44,11 @@ const bindInput = ({targets, keys, buttons}) => {
       cancelable: true, composed: true, repeat});
     // KeyboardEvent ignores keyCode/which in its init dictionary; Flash games read them.
     for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => target.key_code});
-    (gameTarget?.isConnected ? gameTarget : deepestFocus()).dispatchEvent(event);
+    const receiver = (gameTarget?.isConnected ? gameTarget : null)
+      || player?.shadowRoot?.activeElement
+      || player?.shadowRoot?.querySelector?.('#container, canvas')
+      || deepestFocus();
+    receiver.dispatchEvent(event);
   };
   const press = (type, action, source, repeat = false) => {
     if (transition(type, action, source, repeat)) dispatch(type, action, repeat);
@@ -65,31 +69,48 @@ const bindInput = ({targets, keys, buttons}) => {
   // The parent sends actions, never raw DOM input or an arbitrary key code.
   // A held touch is one game keydown; the movie owns DAS/ARR timing.
   let touchReady = false;
+  let touchMode = false;
+  const tellTouchMode = active => {
+    touchMode = Boolean(active);
+    if (player && typeof player.as3_touchActive === 'function') {
+      try { player.as3_touchActive(touchMode); } catch {}
+    }
+  };
   addEventListener('message', event => {
-    const {type, action, down} = event.data || {};
-    if (!touchReady || finished || event.source !== parent || event.origin !== commons ||
-        type !== 'arcade-touch' || typeof action !== 'string' ||
+    const {type, action, down, active} = event.data || {};
+    if (event.source !== parent || event.origin !== commons) return;
+    if (type === 'arcade-touch-mode' && typeof active === 'boolean') {
+      tellTouchMode(active);
+      return;
+    }
+    if (!touchReady || finished || type !== 'arcade-touch' || typeof action !== 'string' ||
         typeof down !== 'boolean' || !Object.hasOwn(targets, action)) return;
     if (down) {
-      if (!document.hasFocus() || document.activeElement !== player) {
-        player.focus({preventScroll: true});
-        const target = deepestFocus();
-        if (target !== document.body) gameTarget = target;
-      }
+      if (!touchMode) tellTouchMode(true);
     }
     press(down ? 'keydown' : 'keyup', action, 'touch:' + action);
   });
-  // A key released while another window has focus never reports its keyup here.
-  // Release held actions on blur, or the stuck count swallows every later press.
+  // A physical key released while another window has focus never reports its keyup here.
+  // Release non-touch sources on blur, while keeping held on-screen touch buttons intact
+  // (TouchControls owns pointerup/pointercancel/pagehide cleanup in the parent).
   addEventListener('blur', () => {
-    for (const action of held.keys()) dispatch('keyup', action);
-    held.clear();
+    for (const [action, sources] of held.entries()) {
+      for (const source of sources) {
+        if (source.startsWith('touch:')) continue;
+        sources.delete(source);
+      }
+      if (!sources.size) {
+        held.delete(action);
+        dispatch('keyup', action);
+      }
+    }
   });
   const enableTouch = host => {
     player = host;
     const target = deepestFocus();
     if (target !== document.body) gameTarget = target;
     touchReady = true;
+    if (touchMode) tellTouchMode(true);
   };
   if (!Object.keys(buttons).length || !navigator.getGamepads) return enableTouch;
   // The left stick doubles as the d-pad (standard buttons 12-15).

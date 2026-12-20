@@ -740,3 +740,28 @@ it('shows leaderboards and head-to-head on the Tetris Friends lobby for a signed
  expect(screen.queryByRole('region', {name: /leaderboard/})).toBeNull();
  expect(fetch.mock.calls.some(([url]) => url.includes('leaderboards'))).toBe(false);
 });
+
+it('does not show the focus-loss overlay while on-screen touch controls are active', async () => {
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'launch-touch-away', frame: 'http://localhost:8000/arcade/frame',
+    input: {targets: {left: {code: 'ArrowLeft'}, hard: {code: 'Space'}}}})}
+  : base(url, options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ const frame = await screen.findByTitle('Sprint game');
+ vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+ vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+ fireEvent.click(await screen.findByRole('button', {name: 'Touch controls'}));
+ await act(async () => window.dispatchEvent(new MessageEvent('message', {
+  origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'}
+ })));
+ expect(await screen.findByRole('group', {name: 'On-screen controls'})).toBeVisible();
+ const outside = screen.getByRole('button', {name: 'Touch controls'});
+ outside.focus();
+ await act(async () => {
+  window.dispatchEvent(new Event('focus'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+ });
+ expect(screen.queryByRole('button', {name: /Click to keep playing/})).toBeNull();
+});

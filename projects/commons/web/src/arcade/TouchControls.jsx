@@ -10,6 +10,7 @@ const MIN_TAP_MS = 50;
 
 export default function TouchControls({targets, onInput, haptics}) {
   const pointers = useRef(new Map());
+  const root = useRef(null);
   const send = useRef(onInput);
   send.current = onInput;
 
@@ -38,10 +39,15 @@ export default function TouchControls({targets, onInput, haptics}) {
   useEffect(() => {
     const reset = () => {for (const id of pointers.current.keys()) release(id);};
     const hidden = () => {if (document.hidden) reset();};
+    const element = root.current;
+    // Non-passive touchstart stops mobile Safari from shifting focus out of the game frame on tap.
+    const blockTouch = event => {if (event.cancelable) event.preventDefault();};
+    element?.addEventListener('touchstart', blockTouch, {passive: false});
     window.addEventListener('pagehide', reset);
     document.addEventListener('visibilitychange', hidden);
     return () => {
       reset();
+      element?.removeEventListener('touchstart', blockTouch);
       window.removeEventListener('pagehide', reset);
       document.removeEventListener('visibilitychange', hidden);
     };
@@ -50,8 +56,9 @@ export default function TouchControls({targets, onInput, haptics}) {
   function group(entries, side) {
     return <div className={'arcade-pad arcade-pad--' + side}>
       {entries.filter(([action]) => targets[action]).map(([action, label]) => <button
-        key={action} type="button" aria-label={label} data-action={action}
+        key={action} type="button" tabIndex={-1} aria-label={label} data-action={action}
         onContextMenu={event => event.preventDefault()}
+        onMouseDown={event => event.preventDefault()}
         onPointerDown={event => {
           if (event.button !== 0) return;
           event.preventDefault();
@@ -77,7 +84,11 @@ export default function TouchControls({targets, onInput, haptics}) {
     </div>;
   }
 
-  return <div className="arcade-touch" role="group" aria-label="On-screen controls">
+  return <div ref={root} className="arcade-touch" role="group" aria-label="On-screen controls"
+    onMouseDown={event => event.preventDefault()}
+    onPointerDown={event => {
+      if (event.target === event.currentTarget || event.target.classList?.contains('arcade-pad')) event.preventDefault();
+    }}>
     {group(MOVEMENT, 'movement')}{group(ACTIONS, 'actions')}
   </div>;
 }
