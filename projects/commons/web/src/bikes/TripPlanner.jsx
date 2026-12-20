@@ -26,7 +26,9 @@ function TripField({
   const results = usePlaceResults(linkDetected ? '' : text, stations, near);
 
   useEffect(() => {
-    if (autoFocus && !value) {
+    if (value) {
+      setFocused(false);
+    } else if (autoFocus) {
       setFocused(true);
       setTimeout(() => input.current?.focus(), 0);
     }
