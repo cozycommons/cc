@@ -659,6 +659,12 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                     {meta.bot_skills.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
                   </select>
                 </label>
+                <label>Phone Aim Help
+                  <select className="halo-select" value={draft.phone_aim_help === false ? 'off' : 'on'} onChange={(e) => setDraft({ ...draft, phone_aim_help: e.target.value === 'on' })}>
+                    <option value="on">On</option>
+                    <option value="off">Off for everyone</option>
+                  </select>
+                </label>
               </div>
               <div className="halo-lobby-actions">
                 <button type="button" className="halo-btn halo-btn-primary" data-halo-primary="create" onClick={createRoom} disabled={busy}>
@@ -725,6 +731,12 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                 <label>Bot Skill
                   <select className="halo-select" value={room.settings.bots_skill} disabled={!room.is_host || !botsSupported || room.settings.bots_count === 0} onChange={(e) => updateSettings({ bots_skill: e.target.value })}>
                     {meta.bot_skills.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+                  </select>
+                </label>
+                <label>Phone Aim Help
+                  <select className="halo-select" value={room.settings.phone_aim_help === false ? 'off' : 'on'} disabled={!room.is_host} onChange={(e) => updateSettings({ phone_aim_help: e.target.value === 'on' })}>
+                    <option value="on">On</option>
+                    <option value="off">Off for everyone</option>
                   </select>
                 </label>
               </div>

@@ -130,6 +130,39 @@ describe('HaloLobby', () => {
     await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(startedRoom.launch_url));
   });
 
+  it('lets the host turn phone aim help off before and after opening a room', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const sent = [];
+    const helpOff = makeRoom({ settings: { ...makeRoom().settings, phone_aim_help: false } });
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (opts.body) sent.push({ method, body: JSON.parse(opts.body) });
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [] }) };
+      return { ok: true, json: async () => helpOff };
+    }));
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={vi.fn()} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const draftSetting = await screen.findByLabelText(/Phone Aim Help/i);
+    expect(draftSetting.value).toBe('on');
+    fireEvent.change(draftSetting, { target: { value: 'off' } });
+    fireEvent.click(screen.getByRole('button', { name: /Open Waiting Room/i }));
+    await screen.findByText(/Squad Roster/i);
+    expect(sent.find(({ method }) => method === 'POST').body.phone_aim_help).toBe(false);
+
+    const roomSetting = screen.getByLabelText(/Phone Aim Help/i);
+    expect(roomSetting.value).toBe('off');
+    fireEvent.change(roomSetting, { target: { value: 'on' } });
+    await waitFor(() => expect(sent.find(({ method }) => method === 'PATCH')?.body).toEqual({ phone_aim_help: true }));
+  });
+
   it('shows Join Match Now for late joiners entering an in-progress room', async () => {
     mockGetSession.mockResolvedValue({
       data: { session: { access_token: 'supa-jwt', user: { id: 'u-friend', is_anonymous: false } } },

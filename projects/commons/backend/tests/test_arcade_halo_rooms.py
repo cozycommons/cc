@@ -97,6 +97,13 @@ def test_halo_waiting_room_lifecycle_start_and_join_in_progress(monkeypatch):
     assert f"?play=1&join={FAKE_INVITE}&lobby={code}&map=hangemhigh&couch=2#profile=wp." in bstate["launch_url"]
     assert bstate["launch_url"] != sbody["launch_url"]
 
+    assert bstate["settings"]["phone_aim_help"] is True
+    assert api.patch(f"/arcade/halo/rooms/{code}", json={"phone_aim_help": False}).status_code == 403
+    active_user["u"] = alice
+    assert api.patch(f"/arcade/halo/rooms/{code}", json={"phone_aim_help": False}).status_code == 200
+    active_user["u"] = bob
+    assert "&couch=2&aimhelp=off#profile=" in api.get(f"/arcade/halo/rooms/{code}").json()["launch_url"]
+
     # Host can return room to waiting for next round.
     active_user["u"] = alice
     ended = api.post(f"/arcade/halo/rooms/{code}/end")
