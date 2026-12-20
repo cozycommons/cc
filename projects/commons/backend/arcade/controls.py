@@ -10,12 +10,64 @@ import re
 # Until games carry action metadata, the actions of the games we know are named
 # here. Sprint, Marathon and Battle share one engine and its seven actions.
 SPRINT = "sprint"
+BOXHEAD = "boxhead-2play"
+BOXHEAD_ZOMBIE_WARS = "boxhead-zombie-wars"
+BOXHEAD_MORE_ROOMS = "boxhead-more-rooms"
+BOXHEAD_ROOMS = "boxhead-rooms"
+BOXHEAD_HALLOWEEN = "boxhead-halloween"
 SPRINT_ACTIONS = {"left": "Move left", "right": "Move right", "soft": "Soft drop", "hard": "Hard drop",
                   "cw": "Rotate right", "ccw": "Rotate left", "hold": "Hold"}
-ACTIONS = {"sprint": SPRINT_ACTIONS, "marathon": SPRINT_ACTIONS, "battle": SPRINT_ACTIONS}
-# Standard gamepad layout: 0 A, 1 B, 4 LB, 12-15 d-pad up/down/left/right.
+BOXHEAD_ACTIONS = {"up": "Move up", "down": "Move down", "left": "Move left", "right": "Move right",
+                   "fire": "Shoot / Use", "prev_weapon": "Prev weapon", "next_weapon": "Next weapon",
+                   "pause": "Pause"}
+BOXHEAD_CLASSIC_ACTIONS = {"up": "Move up", "down": "Move down", "left": "Move left", "right": "Move right",
+                           "fire": "Shoot / Use", "pause": "Pause"}
+BOXHEAD_GAMES = frozenset({BOXHEAD, BOXHEAD_ZOMBIE_WARS, BOXHEAD_MORE_ROOMS, BOXHEAD_ROOMS, BOXHEAD_HALLOWEEN})
+ACTIONS = {
+    "sprint": SPRINT_ACTIONS,
+    "marathon": SPRINT_ACTIONS,
+    "battle": SPRINT_ACTIONS,
+    BOXHEAD: BOXHEAD_ACTIONS,
+    BOXHEAD_ZOMBIE_WARS: BOXHEAD_ACTIONS,
+    BOXHEAD_MORE_ROOMS: BOXHEAD_CLASSIC_ACTIONS,
+    BOXHEAD_ROOMS: BOXHEAD_CLASSIC_ACTIONS,
+    BOXHEAD_HALLOWEEN: BOXHEAD_CLASSIC_ACTIONS,
+}
+# Native Player 1 Flash keyCodes per Boxhead title.
+BOXHEAD_GAME_KEYS = {
+    "up": 38, "down": 40, "left": 37, "right": 39,
+    "fire": 191, "prev_weapon": 188, "next_weapon": 190, "pause": 80,
+}
+BOXHEAD_ZW_GAME_KEYS = {
+    "up": 38, "down": 40, "left": 37, "right": 39,
+    "fire": 32, "prev_weapon": 90, "next_weapon": 88, "pause": 80,
+}
+BOXHEAD_CLASSIC_GAME_KEYS = {
+    "up": 38, "down": 40, "left": 37, "right": 39,
+    "fire": 32, "pause": 80,
+}
+# Standard gamepad layout: 0 A, 1 B, 4 LB, 5 RB, 9 Start, 12-15 d-pad up/down/left/right.
 DEFAULT_PAD = {"left": 14, "right": 15, "soft": 13, "hard": 12, "ccw": 0, "cw": 1, "hold": 4}
 DEFAULT_KEYS = {"left": "KeyJ", "right": "KeyL", "soft": "KeyK"}
+BOXHEAD_DEFAULT_KEYS = {
+    "up": "KeyW", "down": "KeyS", "left": "KeyA", "right": "KeyD",
+    "fire": "Space", "prev_weapon": "KeyQ", "next_weapon": "KeyE",
+}
+BOXHEAD_ZW_DEFAULT_KEYS = {
+    "up": "KeyW", "down": "KeyS", "left": "KeyA", "right": "KeyD",
+    "prev_weapon": "KeyQ", "next_weapon": "KeyE",
+}
+BOXHEAD_CLASSIC_DEFAULT_KEYS = {
+    "up": "KeyW", "down": "KeyS", "left": "KeyA", "right": "KeyD",
+}
+BOXHEAD_DEFAULT_PAD = {
+    "up": 12, "down": 13, "left": 14, "right": 15,
+    "fire": 0, "prev_weapon": 4, "next_weapon": 5, "pause": 9,
+}
+BOXHEAD_CLASSIC_DEFAULT_PAD = {
+    "up": 12, "down": 13, "left": 14, "right": 15,
+    "fire": 0, "pause": 9,
+}
 MAX_BUTTON = 31
 
 GAME_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -30,13 +82,34 @@ PUNCTUATION = {"Semicolon": ";", "Equal": "=", "Comma": ",", "Minus": "-", "Peri
                "Backquote": "`", "BracketLeft": "[", "Backslash": "\\", "BracketRight": "]", "Quote": "'"}
 
 
-def default_binding() -> dict:
-    return {"keys": dict(DEFAULT_KEYS), "pad": dict(DEFAULT_PAD)}
+def default_binding(game: str = SPRINT) -> dict:
+    if game == BOXHEAD:
+        return {"keys": dict(BOXHEAD_DEFAULT_KEYS), "pad": dict(BOXHEAD_DEFAULT_PAD)}
+    if game == BOXHEAD_ZOMBIE_WARS:
+        return {"keys": dict(BOXHEAD_ZW_DEFAULT_KEYS), "pad": dict(BOXHEAD_DEFAULT_PAD)}
+    if game in BOXHEAD_GAMES:
+        return {"keys": dict(BOXHEAD_CLASSIC_DEFAULT_KEYS), "pad": dict(BOXHEAD_CLASSIC_DEFAULT_PAD)}
+    if game in ACTIONS:
+        return {"keys": dict(DEFAULT_KEYS), "pad": dict(DEFAULT_PAD)}
+    return {"keys": {}, "pad": {}}
+
+
+def game_keys_for(game: str, legacy_keys: dict[str, int]) -> dict[str, int]:
+    """Native Flash keyCodes for one game (empty for games without an action map)."""
+    if game == BOXHEAD:
+        return dict(BOXHEAD_GAME_KEYS)
+    if game == BOXHEAD_ZOMBIE_WARS:
+        return dict(BOXHEAD_ZW_GAME_KEYS)
+    if game in BOXHEAD_GAMES:
+        return dict(BOXHEAD_CLASSIC_GAME_KEYS)
+    if game in ACTIONS or game in ("practice", "battle-practice", "blocks-shell", ""):
+        return legacy_keys
+    return {}
 
 
 def binding_for(settings: dict, game: str) -> dict:
     """The caller's binding for one game, or the defaults when none is saved."""
-    return settings.get("controls", {}).get(game) or default_binding()
+    return settings.get("controls", {}).get(game) or default_binding(game)
 
 
 def code_of(key_code: int) -> str | None:

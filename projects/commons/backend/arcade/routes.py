@@ -174,7 +174,7 @@ def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=
     if not controls.GAME_ID.match(game):
         raise HTTPException(400, "Invalid game")
     profile = state.profile(str(user.id))
-    return controls.describe(game, controls_for(profile["legacy_settings"]),
+    return controls.describe(game, controls.game_keys_for(game, controls_for(profile["legacy_settings"])),
                              controls.binding_for(profile["settings"], game))
 
 @router.get("/runs")
@@ -241,7 +241,7 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
             "entry": game["entry"], "origins": bundle.manifest["origins"],
             "api_hosts": bundle.manifest.get("api_hosts", []),
             "callbacks": game["callbacks"],
-            "input": controls.resolve(controls_for(profile["legacy_settings"]),
+            "input": controls.resolve(controls.game_keys_for(game_id, controls_for(profile["legacy_settings"])),
                                       controls.binding_for(profile["settings"], game_id)),
             **extra}
 
