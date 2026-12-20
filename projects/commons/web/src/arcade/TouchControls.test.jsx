@@ -96,3 +96,15 @@ it('renders dual Amber-style sticks with drag aiming and tap-to-auto-aim for Box
     [{dx: 0, dy: 0, firing: false, autoAim: false}],
   ]);
 });
+
+it('keeps touch buttons unfocusable and prevents mouse/touch focus theft', () => {
+  render(<TouchControls targets={ALL} onInput={vi.fn()}/>);
+  const left = screen.getByRole('button', {name: 'Move left'});
+  expect(left).toHaveAttribute('tabindex', '-1');
+  expect(fireEvent.mouseDown(left)).toBe(false);
+  const group = screen.getByRole('group', {name: 'On-screen controls'});
+  expect(fireEvent.mouseDown(group)).toBe(false);
+  const touchStart = new Event('touchstart', {bubbles: true, cancelable: true});
+  left.dispatchEvent(touchStart);
+  expect(touchStart.defaultPrevented).toBe(true);
+});

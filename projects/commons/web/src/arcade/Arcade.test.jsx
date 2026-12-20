@@ -5,15 +5,17 @@ import {MemoryRouter} from 'react-router-dom';
 import Arcade from './Arcade';
 const shared=vi.hoisted(()=>({session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
-vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:{
+const mockSupabase=vi.hoisted(()=>({
  auth:{getSession:async()=>({data:{session:shared.session}}),
  onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}), signInWithOAuth:vi.fn()}
-}})}));
+}));
+vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:mockSupabase})}));
 vi.mock('../api',()=>({getUrl:()=> 'http://localhost:8000'}));
 beforeEach(()=>{
  shared.bundle={installed:true,can_install:false};
  shared.profile=null;
  shared.session={user:{id:'alice'},access_token:'test-access'};
+ mockSupabase.auth.signInWithOAuth.mockClear();
  vi.stubGlobal('fetch',vi.fn(async(url,options={})=>({ok:true,json:async()=>{
   if(url.endsWith('/account'))return shared.profile ?? {user_id:'alice'};
   if(url.split('?')[0].endsWith('/runs'))return [];
@@ -750,4 +752,29 @@ it('shows leaderboards and head-to-head on the Tetris Friends lobby for a signed
  await screen.findByRole('button', {name: 'Play Sprint'});
  expect(screen.queryByRole('region', {name: /leaderboard/})).toBeNull();
  expect(fetch.mock.calls.some(([url]) => url.includes('leaderboards'))).toBe(false);
+});
+
+it('does not show the focus-loss overlay while on-screen touch controls are active', async () => {
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'launch-touch-away', frame: 'http://localhost:8000/arcade/frame',
+    input: {targets: {left: {code: 'ArrowLeft'}, hard: {code: 'Space'}}}})}
+  : base(url, options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ const frame = await screen.findByTitle('Sprint game');
+ vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+ vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+ fireEvent.click(await screen.findByRole('button', {name: 'Touch controls'}));
+ await act(async () => window.dispatchEvent(new MessageEvent('message', {
+  origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'}
+ })));
+ expect(await screen.findByRole('group', {name: 'On-screen controls'})).toBeVisible();
+ const outside = screen.getByRole('button', {name: 'Touch controls'});
+ outside.focus();
+ await act(async () => {
+  window.dispatchEvent(new Event('focus'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+ });
+ expect(screen.queryByRole('button', {name: /Click to keep playing/})).toBeNull();
 });

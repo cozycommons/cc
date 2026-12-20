@@ -12,6 +12,8 @@ function resolveThumb(game) {
 
 const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft'};
 
+const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1'};
+
 function modeLink(id) {
   if (LOBBY_PATHS[id]) return LOBBY_PATHS[id];
   return '/arcade?game=' + encodeURIComponent(id);
@@ -221,8 +223,9 @@ function preloadSpotlightInfoDialog() {
 }
 
 function SpotlightActions({game, guest, signInHref, onPlay, launching, ready}) {
-  return guest
-    ? <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>
+  if (guest) return <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>;
+  return ready && MATCH_PATHS[game.id]
+    ? <Link className="portal-spot-play" to={MATCH_PATHS[game.id]}><Play size={16} aria-hidden="true" />Play now</Link>
     : <button type="button" className="portal-spot-play" disabled={launching || !ready} onClick={() => onPlay(game.id)}>
       <Play size={16} aria-hidden="true" />{launching ? 'Starting…' : 'Play now'}
     </button>;

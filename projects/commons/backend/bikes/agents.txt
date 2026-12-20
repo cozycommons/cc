@@ -35,6 +35,13 @@ GET /places?q=350 5th ave&lat=40.75&lng=-73.99  ties nearest the user first
 From OpenStreetMap, built into the API: only addresses and places within about
 a kilometer of a Citi Bike station.
 
+## Import a Google Maps or Apple Maps link
+
+GET /resolve-map-link?url=https://maps.app.goo.gl/...
+-> {kind: "route", from, to} or {kind: "place", destination}
+   Each point is {name, lat, lng}. Expands short Google Maps share links via
+   allowlisted HTTPS redirects only.
+
 ## One station now and soon
 
 GET /stations/{station_id}

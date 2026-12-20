@@ -14,6 +14,7 @@ import {
   type PhrasePack,
   type SproutState,
 } from "./api";
+import { ScreeningLibrary, screeningLabel } from "./components/ScreeningLibrary";
 import { CorpusView } from "./components/CorpusView";
 import { prefetchSavedProgress } from "./components/FridgeCourseStudio";
 import { LevelSetDialog } from "./components/LevelSetDialog";
@@ -69,8 +70,9 @@ export default function SproutApp() {
   const packSource: PackSource = fridgePacks ? "fridge" : fallbackPacks.source;
   const activeReleaseId = fridgePacks ? null : fallbackPacks.releaseId;
 
+  const screening = fridgeItems.find((item) => item.label === screeningLabel);
   const fridgeCourseItems = useMemo(
-    () => fridgeItems.filter((it) => it.label !== "sprout-packs" && it.label !== "sprout-corpus"),
+    () => fridgeItems.filter((it) => it.label !== screeningLabel && it.label !== "sprout-packs" && it.label !== "sprout-corpus"),
     [fridgeItems],
   );
   const fridgeCorpusLib = useMemo(
@@ -486,7 +488,7 @@ export default function SproutApp() {
                   </span>
                 </TabsTab>
                 <TabsTab className="sp-tab" value="library">
-                  Library <span className="sp-tab-badge">Soon</span>
+                  Library <span className="sp-tab-badge">{screening ? "Movies & TV" : "Soon"}</span>
                 </TabsTab>
               </TabsList>
 
@@ -562,6 +564,9 @@ export default function SproutApp() {
                 </TabsPanel>
 
                 <TabsPanel value="library">
+                  {screening && tab === "library" && (
+                    <ScreeningLibrary key={screening.library_id} libraryId={screening.library_id} />
+                  )}
                   <LibraryView onJumpCorpus={() => handleTabChange("corpus")} />
                 </TabsPanel>
               </div>

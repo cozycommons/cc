@@ -15,6 +15,7 @@ const AUTO_AIM_TAP_MS = 95;
 
 export default function TouchControls({targets, onInput, onAim, haptics}) {
   const pointers = useRef(new Map());
+  const root = useRef(null);
   const stickPointer = useRef(null);
   const stickDirs = useRef(new Set());
   const stickEl = useRef(null);
@@ -188,10 +189,15 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
       setAimKnob({x: 0, y: 0, active: false, autoAim: false});
     };
     const hidden = () => {if (document.hidden) reset();};
+    const element = root.current;
+    // Non-passive touchstart stops mobile Safari from shifting focus out of the game frame on tap.
+    const blockTouch = event => {if (event.cancelable) event.preventDefault();};
+    element?.addEventListener('touchstart', blockTouch, {passive: false});
     window.addEventListener('pagehide', reset);
     document.addEventListener('visibilitychange', hidden);
     return () => {
       reset();
+      element?.removeEventListener('touchstart', blockTouch);
       window.removeEventListener('pagehide', reset);
       document.removeEventListener('visibilitychange', hidden);
     };
@@ -203,8 +209,9 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
 
   function renderButton([action, label, text]) {
     return <button
-      key={action} type="button" aria-label={label} data-action={action}
+      key={action} type="button" tabIndex={-1} aria-label={label} data-action={action}
       onContextMenu={event => event.preventDefault()}
+      onMouseDown={event => event.preventDefault()}
       onPointerDown={event => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -235,7 +242,11 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
     </div>;
   }
 
-  return <div className="arcade-touch" data-layout={isBoxhead ? 'boxhead' : undefined} role="group" aria-label="On-screen controls">
+  return <div ref={root} className="arcade-touch" data-layout={isBoxhead ? 'boxhead' : undefined} role="group" aria-label="On-screen controls"
+    onMouseDown={event => event.preventDefault()}
+    onPointerDown={event => {
+      if (event.target === event.currentTarget || event.target.classList?.contains('arcade-pad')) event.preventDefault();
+    }}>
     {isBoxhead ? <>
       <div className="arcade-pad arcade-pad--movement arcade-pad--stick">
         <div ref={stickEl} className="arcade-stick" data-active={knob.active || undefined}
@@ -315,7 +326,8 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
             style={{transform: `translate(${aimKnob.x.toFixed(1)}px, ${aimKnob.y.toFixed(1)}px)`}}>
             <ArcadeGlyph action="fire" size={24} />
           </span>
-          <button type="button" className="arcade-aim-sr" aria-label="Shoot / Use" data-action="fire"
+          <button type="button" tabIndex={-1} className="arcade-aim-sr" aria-label="Shoot / Use" data-action="fire"
+            onMouseDown={event => event.preventDefault()}
             onClick={event => {
               if (event.detail !== 0) return;
               clearAimTimers();

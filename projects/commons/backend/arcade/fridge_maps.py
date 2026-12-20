@@ -1,11 +1,12 @@
 """Serve Arcade web-bundle map assets on demand from the signed-in owner's Cozy Fridge library.
 
-When a member launches a web_bundle game (such as Halo CE) through ``/arcade/w/{ticket}/``,
+When a member launches a web_bundle game (such as Halo CE or openbf) through ``/arcade/w/{ticket}/``,
 the launch ticket carries their verified Commons ``user_id`` and ``game`` id. If a map file
-is not present in the local ephemeral cache, Arcade checks the member's own ``app='arcade'``
-Fridge libraries whose label matches the game id (``<game>`` or ``<game>-*``), reserves and
-thaws the requested ``.map`` / ``loading.tga`` member into Fridge's bounded VPS hot cache,
-and streams it with Range support.
+is not present in the local ephemeral cache, Arcade checks the member's own (or shared)
+``app='arcade'`` Fridge libraries whose label matches the game id (``<game>`` or ``<game>-*``),
+reserves and thaws the requested game-allowed member (such as ``.map`` / ``loading.tga`` for
+Halo CE, or ``paks.json`` / ``catalog.json`` / ``.pak`` chunks for openbf) into Fridge's
+bounded VPS hot cache, and streams it with Range support.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 ARCADE_APP_SLUG = "arcade"
 MAX_FRIDGE_MEMBERS_PER_LIBRARY = 2000
-MAX_WARM_MAPS = 32
+MAX_WARM_MAPS = 64
 _EPOCH_MIN = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -132,7 +133,7 @@ def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id
                     member_path = member["path"]
                     name = _member_basename(member_path)
                     lower = name.lower()
-                    if not is_allowed_asset_name(name) or lower in seen_lower:
+                    if not is_allowed_asset_name(name, game_id) or lower in seen_lower:
                         continue
                     cached = cache_rows.get(member_path)
                     seen_lower.add(lower)
@@ -167,7 +168,7 @@ def serve_fridge_map(
     base_headers: dict[str, str],
 ) -> Response | None:
     """Serve a map file from the owner's Fridge library, thawing into the VPS hot cache on demand."""
-    if not owner_user_id or not controls.GAME_ID.fullmatch(game_id) or not is_allowed_asset_name(filename):
+    if not owner_user_id or not controls.GAME_ID.fullmatch(game_id) or not is_allowed_asset_name(filename, game_id):
         return None
     fridge = _fridge_store(request)
     if fridge is None:
@@ -270,7 +271,7 @@ def warm_fridge_maps(
         or not isinstance(filenames, list)
         or not filenames
         or len(filenames) > MAX_WARM_MAPS
-        or any(not isinstance(name, str) or not is_allowed_asset_name(name) for name in filenames)
+        or any(not isinstance(name, str) or not is_allowed_asset_name(name, game_id) for name in filenames)
     ):
         return JSONResponse({"error": {"code": "invalid_request"}}, status_code=422, headers=response_headers)
 

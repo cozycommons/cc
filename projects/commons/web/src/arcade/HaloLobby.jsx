@@ -271,6 +271,9 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
   const [toast, setToast] = useState('');
   const launchedSeqRef = useRef(null);
   const sawWaitingRef = useRef(false);
+  const playOnArrivalRef = useRef(false);
+  const handledPlayLinkRef = useRef(null);
+  const [quickPlaying, setQuickPlaying] = useState(false);
   const music = useOrbitalChoirMusic();
 
   const handleGamepadStart = useCallback(() => {
@@ -338,6 +341,46 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
     }
   }, [localPlayers, room?.code, session, request]);
 
+  const openLiveMatch = useCallback(async (roomCode) => {
+    const path = `halo/rooms/${encodeURIComponent(roomCode)}`;
+    const state = await request(path);
+    if (state.status !== 'in_progress' || state.needs_relaunch) {
+      await request(`${path}/leave`, 'POST');
+      return null;
+    }
+    if (localPlayers > 1) await request(`${path}/ready`, 'POST', { local_players: localPlayers });
+    return state.launch_url && localPlayers === 1 ? state : request(`${path}/join`, 'POST');
+  }, [request, localPlayers]);
+
+  const startOwnMatch = useCallback(async () => {
+    const created = await request('halo/rooms', 'POST', { ...draft, local_players: localPlayers });
+    return request(`halo/rooms/${encodeURIComponent(created.code)}/start`, 'POST');
+  }, [request, draft, localPlayers]);
+
+  const quickPlay = useCallback(async () => {
+    setBusy(true); setQuickPlaying(true); setError('');
+    try {
+      const { rooms: open = [] } = await request('halo/rooms');
+      const live = open.find((r) => r.status === 'in_progress');
+      const match = (live && await openLiveMatch(live.code)) || await startOwnMatch();
+      launchedSeqRef.current = match.match_seq;
+      navigate(`/arcade/halo/${match.code}`, { replace: true });
+      navigateTo(match.launch_url);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false); setQuickPlaying(false);
+    }
+  }, [request, openLiveMatch, startOwnMatch, navigate, navigateTo]);
+
+  useEffect(() => {
+    if (!session || !new URLSearchParams(route.search).has('play') || handledPlayLinkRef.current === route.key) return;
+    handledPlayLinkRef.current = route.key;
+    navigate(route.pathname, { replace: true });
+    if (code) playOnArrivalRef.current = true;
+    else quickPlay();
+  }, [session, code, route.key, route.pathname, route.search, navigate, quickPlay]);
+
   // Load metadata & room list when on /arcade/halo
   useEffect(() => {
     if (!session) return undefined;
@@ -377,6 +420,14 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
         setError('');
         if (state.status === 'waiting') {
           sawWaitingRef.current = true;
+          playOnArrivalRef.current = false;
+        } else if (state.status === 'in_progress' && playOnArrivalRef.current) {
+          playOnArrivalRef.current = false;
+          setToast('Dropping you into the match…');
+          const match = state.launch_url ? state : await request(`halo/rooms/${encodeURIComponent(code)}/join`, 'POST');
+          if (cancelled) return;
+          launchedSeqRef.current = match.match_seq;
+          navigateTo(match.launch_url);
         } else if (
           state.status === 'in_progress'
           && state.launch_url
@@ -516,7 +567,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
   }
 
   async function copyInvite() {
-    const url = `${window.location.origin}/arcade/halo/${room.code}`;
+    const url = `${window.location.origin}/arcade/halo/${room.code}?play=1`;
     try {
       await navigator.clipboard.writeText(url);
       setToast('Copied waiting room invite link — send it to your friends!');
@@ -525,6 +576,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
     }
   }
 
+  const liveRoom = rooms.find((r) => r.status === 'in_progress');
   const serverInfo = room?.server || meta.server;
   const serverOnline = Boolean(serverInfo?.online);
   const currentSettings = room?.settings || draft;
@@ -633,11 +685,18 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
               <a href={signInHref} className="halo-btn halo-btn-primary">Sign in with Cozy Commons</a>
             </div>
           </section>
+        ) : quickPlaying ? (
+          <section className="halo-card halo-card-live" role="status">
+            <h2>Getting you into a match…</h2>
+            <p>This takes a few seconds longer if the server was asleep.</p>
+          </section>
         ) : !code ? (
           <div className="halo-grid">
             <section className="halo-card halo-card-live">
-              <h2>Create a Waiting Room</h2>
-              <p>Pick your map, mode, and AI bots here in Cozy Commons. When you hit Start Match, everyone drops straight into the match — no 2001 Xbox menus.</p>
+              <h2>Play Multiplayer</h2>
+              <p>{liveRoom
+                ? `A ${liveRoom.settings.map_label} match is running. Play Now joins it; the settings below are for a new waiting room.`
+                : 'Play Now starts a match with these settings. To wait for friends first, open a waiting room.'}</p>
               <div className="halo-fields">
                 <label>Map
                   <select className="halo-select" value={draft.map} onChange={(e) => setDraft({ ...draft, map: e.target.value })}>
@@ -659,10 +718,19 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                     {meta.bot_skills.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
                   </select>
                 </label>
+                <label>Phone Aim Help
+                  <select className="halo-select" value={draft.phone_aim_help === false ? 'off' : 'on'} onChange={(e) => setDraft({ ...draft, phone_aim_help: e.target.value === 'on' })}>
+                    <option value="on">On</option>
+                    <option value="off">Off for everyone</option>
+                  </select>
+                </label>
               </div>
               <div className="halo-lobby-actions">
-                <button type="button" className="halo-btn halo-btn-primary" data-halo-primary="create" onClick={createRoom} disabled={busy}>
-                  {busy ? 'Creating…' : 'Open Waiting Room'}
+                <button type="button" className="halo-btn halo-btn-primary" data-halo-primary="create" onClick={quickPlay} disabled={busy}>
+                  Play Now
+                </button>
+                <button type="button" className="halo-btn" onClick={createRoom} disabled={busy}>
+                  Open Waiting Room
                 </button>
                 <button type="button" className="halo-btn" onClick={launchSoloCampaign} disabled={busy}>
                   Local Couch Split-Screen / Campaign
@@ -682,7 +750,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                         <strong>{r.settings.map_label} · {r.settings.gametype_label}</strong>
                         <p>{r.member_count} player(s){r.settings.bots_count > 0 ? ` + ${r.settings.bots_count} bots` : ''} · {r.status === 'in_progress' ? 'In Match' : 'Waiting'}</p>
                       </div>
-                      <Link to={`/arcade/halo/${r.code}`} className="halo-btn halo-btn-primary">
+                      <Link to={`/arcade/halo/${r.code}${r.status === 'in_progress' ? '?play=1' : ''}`} className="halo-btn halo-btn-primary">
                         {r.status === 'in_progress' ? 'Join Match' : 'Enter Room'}
                       </Link>
                     </li>
@@ -725,6 +793,12 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
                 <label>Bot Skill
                   <select className="halo-select" value={room.settings.bots_skill} disabled={!room.is_host || !botsSupported || room.settings.bots_count === 0} onChange={(e) => updateSettings({ bots_skill: e.target.value })}>
                     {meta.bot_skills.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+                  </select>
+                </label>
+                <label>Phone Aim Help
+                  <select className="halo-select" value={room.settings.phone_aim_help === false ? 'off' : 'on'} disabled={!room.is_host} onChange={(e) => updateSettings({ phone_aim_help: e.target.value === 'on' })}>
+                    <option value="on">On</option>
+                    <option value="off">Off for everyone</option>
                   </select>
                 </label>
               </div>

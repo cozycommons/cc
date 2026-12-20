@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from . import conditions, gbfs, places, render
+from . import conditions, gbfs, maplink, places, render
 from .forecast import HORIZON_MIN, chance
 from .model import SERVICE_AREA
 from .plan import plan
@@ -139,6 +139,16 @@ def stations(
         found.sort(key=lambda d: d.name)
     now = datetime.now(NEW_YORK)
     return {**freshness(), 'stations': [live_counts(d, now) for d in found[:limit]]}
+
+
+@router.get('/resolve-map-link')
+def resolve_map_link(url: str = Query(..., min_length=8, max_length=2000,
+                                      description='A Google Maps or Apple Maps share URL or share text')):
+    """Resolve a Google Maps or Apple Maps link into Citi Bike route or destination coordinates."""
+    try:
+        return maplink.resolve_map_link(url)
+    except maplink.MapLinkError as error:
+        raise HTTPException(422, str(error)) from None
 
 
 @router.get('/places')

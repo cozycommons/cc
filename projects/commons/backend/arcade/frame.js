@@ -62,6 +62,10 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
     held.delete(action);
     return true;
   };
+  const eventReceiver = () => (gameTarget?.isConnected ? gameTarget : null)
+    || player?.shadowRoot?.activeElement
+    || player?.shadowRoot?.querySelector?.('#container, canvas')
+    || deepestFocus();
   const dispatch = (type, action, repeat = false) => {
     const target = targets[action];
     if (!target) return;
@@ -69,14 +73,12 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       cancelable: true, composed: true, repeat});
     // KeyboardEvent ignores keyCode/which in its init dictionary; Flash games read them.
     for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => target.key_code});
-    const host = player?.shadowRoot?.activeElement || player?.shadowRoot?.querySelector('canvas');
-    (gameTarget?.isConnected ? gameTarget : host || deepestFocus()).dispatchEvent(event);
+    eventReceiver().dispatchEvent(event);
   };
   const dispatchRaw = (type, code, key, keyCode) => {
     const event = new KeyboardEvent(type, {code, key, bubbles: true, cancelable: true, composed: true});
     for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => keyCode});
-    const host = player?.shadowRoot?.activeElement || player?.shadowRoot?.querySelector('canvas');
-    (gameTarget?.isConnected ? gameTarget : host || deepestFocus()).dispatchEvent(event);
+    eventReceiver().dispatchEvent(event);
   };
   const press = (type, action, source, repeat = false) => {
     if (type === 'keydown') {
@@ -280,6 +282,13 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
   // The parent sends actions, never raw DOM input or an arbitrary key code.
   // A held touch is one game keydown; the movie owns DAS/ARR timing.
   let touchReady = false;
+  let touchMode = false;
+  const tellTouchMode = active => {
+    touchMode = Boolean(active);
+    if (player && typeof player.as3_touchActive === 'function') {
+      try { player.as3_touchActive(touchMode); } catch {}
+    }
+  };
   const fallbackAimDirs = new Set();
   const syncFallbackAim = next => {
     for (const dir of next) if (!fallbackAimDirs.has(dir) && Object.hasOwn(targets, dir)) {
@@ -294,6 +303,10 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
   addEventListener('message', event => {
     const data = event.data || {};
     if (event.source !== parent || event.origin !== commons) return;
+    if (data.type === 'arcade-touch-mode' && typeof data.active === 'boolean') {
+      tellTouchMode(data.active);
+      return;
+    }
     if (data.type === 'arcade-controls' && !finished) {
       rightMouseDown = false;
       syncFallbackAim(new Set());
@@ -328,7 +341,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       const dy = typeof data.dy === 'number' && Number.isFinite(data.dy) ? data.dy : 0;
       const firing = data.firing === true;
       const autoAim = data.autoAim === true;
-      if (firing || autoAim) focusPlayer();
+      if ((firing || autoAim) && !touchMode) tellTouchMode(true);
       if (hasAimMod) {
         setAim('touch', autoAim ? ['auto_aim'] : vectorToAim(dx, dy, 0.24));
       } else {
@@ -350,21 +363,38 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
         typeof down !== 'boolean') return;
     if (isBoxhead && !Object.hasOwn(targets, action) && (action === 'prev_weapon' || action === 'next_weapon')) {
       if (down) {
-        focusPlayer();
+        if (!touchMode) tellTouchMode(true);
         cycleWeapon(action === 'next_weapon' ? 1 : -1);
       }
       return;
     }
     if (!Object.hasOwn(targets, action)) return;
-    if (down) focusPlayer();
+    if (down && !touchMode) tellTouchMode(true);
     press(down ? 'keydown' : 'keyup', action, 'touch:' + action);
   });
-  // A key released while another window has focus never reports its keyup here.
-  // Release held actions on blur, or the stuck count swallows every later press.
+  // A physical key released while another window has focus never reports its keyup here.
+  // Release non-touch sources on blur, while keeping held on-screen touch buttons intact
+  // (TouchControls owns pointerup/pointercancel/pagehide cleanup in the parent).
   addEventListener('blur', () => {
     rightMouseDown = false;
-    syncFallbackAim(new Set());
-    releaseAll();
+    aimSources.delete('mouse');
+    aimSources.delete('pad');
+    syncAim();
+    for (const [action, timer] of latchTimers) {
+      clearTimeout(timer);
+      if (!held.has(action)) dispatch('keyup', action, false);
+    }
+    latchTimers.clear();
+    for (const [action, sources] of held.entries()) {
+      for (const source of sources) {
+        if (source.startsWith('touch:')) continue;
+        sources.delete(source);
+      }
+      if (!sources.size) {
+        held.delete(action);
+        dispatch('keyup', action);
+      }
+    }
     releaseP2();
   });
   // Opt-in auto-pause on tab hide for zero-mod Boxhead titles (Zombie Wars handles DEACTIVATE natively).
@@ -381,6 +411,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
     const target = deepestFocus();
     if (target !== document.body) gameTarget = target;
     touchReady = true;
+    if (touchMode) tellTouchMode(true);
   };
   if ((!Object.keys(buttons).length && !isBoxhead) || !navigator.getGamepads) return enableTouch;
   // The left stick doubles as the d-pad (standard buttons 12-15).

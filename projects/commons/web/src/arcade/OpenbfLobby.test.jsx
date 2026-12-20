@@ -176,6 +176,7 @@ describe('OpenbfLobby', () => {
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const url = new URL(navigateTo.mock.calls[0][0]);
     expect(url.searchParams.get('room')).toBe('bf2-kas2-abc123');
+    expect(url.searchParams.get('map')).toBe('bf2_kas2');
     const hash = new URLSearchParams(url.hash.slice(1));
     expect(hash.get('role')).toBe('host');
     expect(hash.get('relay')).toBe(room.relay.url);

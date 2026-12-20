@@ -5,17 +5,6 @@ import { joinNames, plural, shortNames } from '../format.js';
 import { sinksBy } from '../homeStats.js';
 import { AvatarPair, PlayerAvatar, Stepper } from './Primitives.jsx';
 
-const MAX_SCORE_PIPS = 8;
-
-export function ScorePips({ score, target }) {
-  if (!target || target > MAX_SCORE_PIPS) return null;
-  return (
-    <div className="dv-pips" aria-hidden="true">
-      {Array.from({ length: target }, (_, index) => <i key={index} data-on={index < score} />)}
-    </div>
-  );
-}
-
 function ChanceBar({ chance, testChance, leftTeam }) {
   const left = Math.round(chance * 100);
   const testLeft = testChance === null ? null : Math.round(testChance * 100);
@@ -40,7 +29,7 @@ function ChanceBar({ chance, testChance, leftTeam }) {
   );
 }
 
-export function LiveBoard({ roster, score, target, chance, testChance = null, names, avatars, throwerId, onPickThrower }) {
+export function LiveBoard({ roster, score, chance, testChance = null, names, avatars, throwerId, onPickThrower }) {
   const sides = [
     { team: roster.leftTeam, players: roster.leftPlayers, score: score[0] },
     { team: roster.rightTeam, players: roster.rightPlayers, score: score[1] },
@@ -50,13 +39,12 @@ export function LiveBoard({ roster, score, target, chance, testChance = null, na
       <div className="dv-board-sides">
         {sides.map((side) => (
           <div key={side.team} className="dv-side" data-team={side.team}>
-            <p className="dv-num dv-score" data-testid={`score-${side.team}`}><span key={side.score}>{side.score}</span></p>
-            <ScorePips score={side.score} target={target} />
+            <p className="dv-num dv-score" data-testid={`score-${side.team}`}>{side.score}</p>
             <div className="dv-side-players">
               {side.players.map((id) => {
                 const content = (
                   <>
-                    <PlayerAvatar id={id} name={names[id]} url={avatars[id]} size={32} />
+                    <PlayerAvatar id={id} name={names[id]} url={avatars[id]} size={24} />
                     <span className="dv-truncate">{names[id] || 'Player'}</span>
                   </>
                 );
@@ -84,7 +72,7 @@ export function LiveGameCard({ game }) {
       <div className="dv-side" data-team={team}>
         <p className="dv-num dv-score">{score}</p>
         <AvatarPair
-          size={32}
+          size={24}
           players={ids.map((id) => ({ user_id: id, display_name: names[id], avatar_url: game.player_avatars?.[id] }))}
         />
         <p className="dv-side-names">{joinNames(ids.map((id) => names[id] || 'Player'))}</p>
@@ -125,12 +113,12 @@ export function FinalBoard({ game }) {
       <div className="dv-board-sides">
         {[[1, 'blue', game.team1_score], [2, 'clay', game.team2_score]].map(([number, team, score]) => (
           <div key={team} className="dv-side" data-team={team}>
-            <p className="dv-num dv-score" style={{ marginBottom: 14 }}>{score}</p>
+            <p className="dv-num dv-score">{score}</p>
             <div className="dv-side-players">
               {(game.players || []).filter((player) => player.team === number).map((player) => {
                 const content = (
                   <>
-                    <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={34} />
+                    <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={24} />
                     <span className="dv-row-body">
                       <span className="dv-truncate block">{names[player.user_id]}</span>
                       {playerDetails(game, player).map((detail) => <span key={detail} className="dv-player-detail">{detail}</span>)}
@@ -156,7 +144,7 @@ export function TeamPickerBoard({ slots, players, onPickSlot, scores = null, onC
       <div className="dv-board-sides">
         {['blue', 'clay'].map((team, sideIndex) => (
           <div key={team} className="dv-side" data-team={team}>
-            <p className="dv-small" style={{ marginBottom: 10, color: '#FFFFFF', fontWeight: 600 }}>
+            <p className="dv-small" style={{ color: 'var(--side-text)', fontWeight: 600 }}>
               {team === 'blue' ? 'Blue team' : 'Clay team'}
             </p>
             {scores && (
@@ -178,7 +166,7 @@ export function TeamPickerBoard({ slots, players, onPickSlot, scores = null, onC
                   >
                     {player ? (
                       <>
-                        <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={32} />
+                        <PlayerAvatar id={player.user_id} name={player.display_name} url={player.avatar_url} size={24} />
                         <span className="dv-truncate">{names[player.user_id]}</span>
                       </>
                     ) : (

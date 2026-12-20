@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=https://app.warp.dev/api/v1/factory-files/schemas/v1alpha1/factory.schema.json
+schemaVersion: v1alpha1
+name: Cozy Commons
+alias: cozycommons
+description: Lean autonomous factory for cozycommons/cc — light high-level design gate only, then autonomous build, merge, deploy, and fast error recovery.
+repositories:
+  - owner: cozycommons
+    name: cc
+workerDefaults:
+  model: auto
+  environmentId: FYyyDxrj5icUfxSIxQTrP9
+  mcpServers:
+    Coolify:
+      warpId: 01a2214f-ab9a-70fd-a6de-c9d71526fb76
+blueprint:
+  worker: foreman
+  start:
+    to:
+      - stage: ship
+        when: The request is a bug fix, CI or deploy failure, urgent error, small tweak, pure question, or the user already gave the design or asked to just build it.
+      - stage: design
+        when: The request adds a feature or makes a meaningful change to high-level models, APIs, or system design. Default for new feature work.
+  stages:
+    design:
+      description: Sketch a very light high-level design and get quick user sign-off.
+      worker: worker
+      inputs: The user's request and any relevant context.
+      outputs: A brief high-level design covering only conceptual models, rough APIs, and system shape, plus the user's approval or tweaks.
+      prompt: |
+        Inspect only what is needed to understand the existing system shape, then draft a very short, rough design at the architectural level only.
+
+        Rules for the design:
+        - Describe only high-level domain models and concepts (for example, "a User model tracking X and Y for Z"), rough APIs/surfaces, and broad system flow (including whether something fits a standalone Cozy App on Cloudflare Workers or the shared Commons app).
+        - Never include database column types, SQL DDL, file paths, function names, code snippets, or low-level implementation details.
+        - Keep it scannable (a few short bullet points). Make reasonable assumptions instead of over-asking.
+      gates:
+        design_check:
+          prompt: |
+            Present the rough high-level design concisely to the user (concepts, models, rough APIs, and system shape only—no code details, no DB types, no GitHub links). Ask for a quick thumbs-up or any tweaks before building.
+          outputs: Approval to build, requested design tweaks, or cancellation.
+      to:
+        - stage: design
+          when: The user requested tweaks to the high-level design.
+        - stage: end
+          when: The user cancelled or declined the change.
+        - stage: ship
+          when: The user approved the high-level design.
+    ship:
+      description: Build, pass checks, open PR, and autonomously merge into main.
+      worker: worker
+      inputs: The request, any approved high-level design, or deploy/CI error details to fix.
+      outputs: Either a direct high-level answer (if no change was needed) or the merged PR reference and summary of what shipped.
+      prompt: |
+        Execute end-to-end with high autonomy and low ceremony. Do not ask the user to review code, inspect diffs, or touch GitHub.
+
+        If this is a pure question with no code change needed, answer concisely at a high level and finish.
+
+        Otherwise:
+        1. Engineer a clean, proportional solution following the standards and invariants in AGENTS.md (such as migration numbering, loopback guards, and avoiding stacked PRs in the merge queue)—own all low-level technical, schema, and implementation decisions yourself.
+        2. Write and run proportional tests and local checks to verify the change thoroughly.
+        3. Commit, push a branch, and open a PR targeting `main`.
+        4. Monitor CI checks actively. If any check fails, read the failure logs, fix it immediately, push a batched fix, and keep watching until green.
+        5. As soon as required checks pass, merge (or enable auto-merge and confirm it lands) into `main` without asking the user. Never bypass branch protections.
+      to:
+        - stage: end
+          when: No code change was needed (pure question answered or nothing to ship).
+        - stage: verify
+          when: The PR has merged into main.
+    verify:
+      description: Monitor deployment and health after merge, and auto-fix errors immediately.
+      worker: worker
+      inputs: The merged PR reference and which apps/services were touched (Cloudflare Workers Cozy Apps, shared Commons web/API, etc.).
+      outputs: Confirmation that deployment is live and healthy, or error details requiring an immediate hotfix/rollback.
+      prompt: |
+        Verify that the merged change deploys cleanly and runs without errors.
+        1. Watch post-merge GitHub Actions workflows on `main` (including `deploy-workers.yml` and image publish workflows when triggered).
+        2. Check relevant Coolify deployment status/logs (via the Coolify MCP) and live health endpoints (for example `https://cozycommons.dev`, `https://api.cozycommons.dev`, or affected `<slug>.cozycommons.dev` Cozy Apps) per `docs/deployment.md` and `docs/ops-fleet.md`.
+        3. If the deploy fails, health checks fail, or errors appear, diagnose immediately and route back to `ship` with the exact error so a fast hotfix or rollback is merged right away.
+        4. Keep your report short and outcome-focused (what is live, or what broke and is being fixed)—no code details.
+      to:
+        - stage: ship
+          when: Deployment failed, health checks failed, or errors appeared and need an immediate hotfix or rollback.
+        - stage: end
+          when: Deployment succeeded and live checks are healthy.

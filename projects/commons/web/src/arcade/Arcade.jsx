@@ -458,8 +458,11 @@ export default function Arcade() {
     setPanel(null); setCoopRoom(null);
   }, [requestedGame, invite]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
+  const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
+  const padSupported = !classicLaunch || boxheadCabinet;
+  const showPad = touch && padSupported && touchAvailable && inputReady && !finished;
   useEffect(() => {
-    if (!inputReady) {setAway(false); return;}
+    if (!inputReady || showPad) {setAway(false); return;}
     frame.current?.contentWindow?.focus();
     let timer;
     // Focus moves into the frame after the page's blur, so read it once the move settles.
@@ -472,7 +475,7 @@ export default function Arcade() {
       clearTimeout(timer);
       removeEventListener('focus', check); removeEventListener('blur', check); document.removeEventListener('focusin', check);
     };
-  }, [inputReady, launch]);
+  }, [inputReady, launch, showPad]);
   function refocus() {frame.current?.contentWindow?.focus(); frame.current?.focus(); setAway(false);}
   useEffect(() => {
     if (!panel) return;
@@ -654,13 +657,13 @@ export default function Arcade() {
   function touchInput(action, down) {
     const player = frame.current;
     if (!player?.contentWindow) return;
-    if (down && document.activeElement !== player) player.contentWindow.focus();
+    setAway(false);
     player.contentWindow.postMessage({type: 'arcade-touch', action, down}, frameOrigin);
   }
   function touchAim(aim) {
     const player = frame.current;
     if (!player?.contentWindow) return;
-    if ((aim.firing || aim.autoAim) && document.activeElement !== player) player.contentWindow.focus();
+    setAway(false);
     player.contentWindow.postMessage({type: 'arcade-aim', ...aim}, frameOrigin);
   }
   function shellGo(target) {
@@ -680,9 +683,6 @@ export default function Arcade() {
   const installer = bundle?.can_install && <label className="arcade-install">Install game package
     <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
     {installing && <span role="status">Installing…</span>}</label>;
-  const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
-  const padSupported = !classicLaunch || boxheadCabinet;
-  const showPad = touch && padSupported && touchAvailable && inputReady && !finished;
   const recentBest = runs.reduce((best, run) => {
     const elapsed = run.metrics?.elapsed_ms;
     return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
@@ -694,7 +694,7 @@ export default function Arcade() {
       ? `Play ${detail.title}`
       : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
   const runHistory = <RunHistory runs={runs} game={game}/>;
-  const boardModes = ephemeral || !rstrisHub?.shell || !detail ? [] :
+  const boardModes = !session || ephemeral || !rstrisHub?.shell || !detail ? [] :
     detail === rstrisHub ? BOARD_MODES : BOARD_MODES.filter(id => id === detail.id);
   const boards = boardModes.length > 0 && <Leaderboards request={request} modes={boardModes}
     avatarBase={bundle?.avatar_base ? player + bundle.avatar_base : null} />;

@@ -624,3 +624,106 @@ def test_warm_fridge_maps_validation_caps_origin_isolation_and_shared_owner(monk
     assert warm_fridge_maps(fake_req, ctx.owner_id, "halo-ce", ["../bad.map"], {}).status_code == 422
     assert warm_fridge_maps(fake_req, ctx.owner_id, "halo-ce", ["a10.map"], {}).status_code == 503
     assert list_fridge_maps(fake_req, ctx.owner_id, "../bad") == {}
+
+
+def test_openbf_discovers_warms_and_streams_individual_web_paks_from_fridge(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    openbf_ticket = issue_launch_ticket(ctx.owner_id, "openbf", ctx.env.digest)["ticket"]
+
+    paks_bytes = b'{"v":1,"chunks":[],"maps":{}}'
+    catalog_bytes = b'{"v":1,"maps":{}}'
+    core_bytes = b"OPENBF-CORE-SHELL-BYTES"
+    kas2_bytes = b"OPENBF-KAS2-MAP-BYTES-0123456789"
+    music_bytes = b"OPENBF-OPTIONAL-MUSIC-SHOULD-STAY-COLD"
+
+    lib_id = ctx.fridge.add_library(
+        ctx.owner_id,
+        "openbf",
+        "arcade",
+        [
+            ("paks.json", paks_bytes, "application/json"),
+            ("catalog.json", catalog_bytes, "application/json"),
+            ("core-shell-0123456789abcdef.pak", core_bytes, "application/octet-stream"),
+            ("bf2_kas2-fedcba9876543210.pak", kas2_bytes, "application/octet-stream"),
+            ("music-bf2-aaaaaaaaaaaaaaaa.pak", music_bytes, "application/octet-stream"),
+            ("notes.txt", b"ignored", "text/plain"),
+        ],
+        hot=False,
+    )
+    # Mark paks.json and kas2 hot while keeping core + music cold.
+    ctx.fridge.set_item_state(lib_id, ctx.owner_id, "paks.json", paks_bytes, state="hot", bytes_ready=len(paks_bytes))
+    ctx.fridge.set_item_state(
+        lib_id,
+        ctx.owner_id,
+        "bf2_kas2-fedcba9876543210.pak",
+        kas2_bytes,
+        state="hot",
+        bytes_ready=len(kas2_bytes),
+    )
+
+    manifest = ctx.player.get(f"/arcade/w/{openbf_ticket}/data/maps.json")
+    assert manifest.status_code == 200
+    body = manifest.json()
+    assert body["available"] is True
+    assert body["fridge_available"] is True
+    by_name = {item["name"]: item for item in body["files"]}
+    assert set(by_name) == {
+        "paks.json",
+        "catalog.json",
+        "core-shell-0123456789abcdef.pak",
+        "bf2_kas2-fedcba9876543210.pak",
+        "music-bf2-aaaaaaaaaaaaaaaa.pak",
+    }
+    assert by_name["paks.json"]["category"] == "manifest"
+    assert by_name["paks.json"]["sha256"] == hashlib.sha256(paks_bytes).hexdigest()
+    assert by_name["catalog.json"]["category"] == "manifest"
+    assert by_name["core-shell-0123456789abcdef.pak"]["category"] == "core"
+    assert by_name["bf2_kas2-fedcba9876543210.pak"]["category"] == "chunk"
+
+    # Warming only the requested map's chunks leaves optional music untouched (cold).
+    warm = ctx.player.post(
+        f"/arcade/w/{openbf_ticket}/data/maps/warm",
+        json={"files": ["paks.json", "core-shell-0123456789abcdef.pak", "bf2_kas2-fedcba9876543210.pak"]},
+    )
+    assert warm.status_code == 200
+    warm_items = {item["name"]: item for item in warm.json()["items"]}
+    assert warm_items["paks.json"]["state"] == "hot"
+    assert warm_items["core-shell-0123456789abcdef.pak"]["state"] == "queued"
+    assert warm_items["bf2_kas2-fedcba9876543210.pak"]["state"] == "hot"
+    assert ctx.fridge.opened_calls == [
+        (ctx.owner_id, lib_id, ["paks.json", "core-shell-0123456789abcdef.pak", "bf2_kas2-fedcba9876543210.pak"])
+    ]
+    music_iid = fridge_cache.item_id(lib_id, "music-bf2-aaaaaaaaaaaaaaaa.pak")
+    assert music_iid not in ctx.fridge.items
+
+    # Streaming works for paks.json and .pak chunks (including byte ranges).
+    got_paks = ctx.player.get(f"/arcade/w/{openbf_ticket}/data/maps/paks.json")
+    assert got_paks.status_code == 200
+    assert got_paks.content == paks_bytes
+    assert got_paks.headers["x-content-type-options"] == "nosniff"
+
+    got_range = ctx.player.get(
+        f"/arcade/w/{openbf_ticket}/data/maps/bf2_kas2-fedcba9876543210.pak",
+        headers={"Range": "bytes=0-11"},
+    )
+    assert got_range.status_code == 206
+    assert got_range.content == kas2_bytes[:12]
+
+    # Per-game allowlist isolation: Halo rejects openbf files, openbf rejects Halo .map files.
+    assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/paks.json").status_code == 404
+    assert ctx.player.post(f"/arcade/w/{ctx.ticket}/data/maps/warm", json={"files": ["paks.json"]}).status_code == 422
+    assert ctx.player.post(
+        f"/arcade/w/{ctx.ticket}/data/maps/warm",
+        json={"files": ["bf2_kas2-fedcba9876543210.pak"]},
+    ).status_code == 422
+    assert ctx.player.get(f"/arcade/w/{openbf_ticket}/data/maps/bloodgulch.map").status_code == 404
+    assert ctx.player.post(f"/arcade/w/{openbf_ticket}/data/maps/warm", json={"files": ["bloodgulch.map"]}).status_code == 422
+
+    # Shared friend grant works for openbf too.
+    friend_id = str(uuid4())
+    friend_ticket = issue_launch_ticket(friend_id, "openbf", ctx.env.digest)["ticket"]
+    ctx.fridge.grants[lib_id] = {friend_id}
+    friend_manifest = ctx.player.get(f"/arcade/w/{friend_ticket}/data/maps.json")
+    assert friend_manifest.status_code == 200
+    assert friend_manifest.json()["fridge_available"] is True
+    assert ctx.player.get(f"/arcade/w/{friend_ticket}/data/maps/paks.json").content == paks_bytes
