@@ -320,10 +320,7 @@ export default function SproutApp() {
                 className="sp-auth-logo"
               />
               <div>
-                <div className="sp-auth-title-row">
-                  <h1>Sprout</h1>
-                  <span className="sp-auth-badge">Canto → Mando</span>
-                </div>
+                <h1>Sprout</h1>
                 <p className="sp-auth-sub">Hong Kong Cantonese &amp; Taiwan Mandarin studio</p>
               </div>
             </div>
