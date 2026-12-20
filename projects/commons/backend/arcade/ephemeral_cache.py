@@ -33,6 +33,12 @@ TOUCH_FLUSH_INTERVAL_SECONDS = 30           # Batch access-timestamp disk writes
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 ALLOWED_EXTENSIONS = (".map",)
 ALLOWED_EXACT_NAMES = frozenset({"loading.tga"})
+GAME_ALLOWED_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    "openbf": (".pak",),
+}
+GAME_ALLOWED_EXACT_NAMES: dict[str, frozenset[str]] = {
+    "openbf": frozenset({"paks.json", "catalog.json"}),
+}
 INDEX_FILENAME = ".cache-index.json"
 
 
@@ -47,10 +53,15 @@ def _parse_int_env(name: str, default: int, *, minimum: int) -> int:
     return max(minimum, val)
 
 
-def is_allowed_asset_name(name: str) -> bool:
+def is_allowed_asset_name(name: str, game_id: str | None = None) -> bool:
     if not SAFE_FILENAME_RE.fullmatch(name) or name.startswith(".") or ".." in name:
         return False
     lower = name.lower()
+    if game_id is not None:
+        normalized = game_id.strip().lower()
+        exts = GAME_ALLOWED_EXTENSIONS.get(normalized, ALLOWED_EXTENSIONS)
+        exact = GAME_ALLOWED_EXACT_NAMES.get(normalized, ALLOWED_EXACT_NAMES)
+        return lower.endswith(exts) or lower in exact
     return lower.endswith(ALLOWED_EXTENSIONS) or lower in ALLOWED_EXACT_NAMES
 
 
@@ -181,7 +192,7 @@ class EphemeralAssetCache:
                 if entry.is_symlink() or not entry.is_file():
                     continue
                 name = entry.name
-                if not is_allowed_asset_name(name):
+                if not is_allowed_asset_name(name, game_id):
                     continue
                 try:
                     st = entry.stat()
@@ -430,7 +441,7 @@ class EphemeralAssetCache:
 
     def touch(self, game_id: str, filename: str, *, now: float | None = None) -> None:
         """Record a read hit to refresh sliding TTL and LRU recency."""
-        if not controls.GAME_ID.fullmatch(game_id) or not is_allowed_asset_name(filename):
+        if not controls.GAME_ID.fullmatch(game_id) or not is_allowed_asset_name(filename, game_id):
             return
         ts = time.time() if now is None else float(now)
         key = f"{game_id}/{filename}"

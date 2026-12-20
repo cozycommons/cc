@@ -955,8 +955,14 @@ def _ephemeral_map_files(game_id: str) -> dict[str, Path]:
     return found
 
 
-def _classify_map(name: str) -> str:
+def _classify_map(name: str, game_id: str | None = None) -> str:
     lower = name.lower()
+    if (game_id or "").strip().lower() == "openbf":
+        if lower in {"paks.json", "catalog.json"}:
+            return "manifest"
+        if lower.startswith(("core-", "load-screens-")):
+            return "core"
+        return "chunk"
     if lower in _HALO_CORE_MAPS:
         return "core"
     if lower in _HALO_MP_MAPS:
@@ -1052,8 +1058,8 @@ class WarmMapsRequest(BaseModel):
     @classmethod
     def valid_map_names(cls, value: list[str]) -> list[str]:
         for name in value:
-            if not is_allowed_asset_name(name):
-                raise ValueError(f"Invalid map filename: {name}")
+            if not isinstance(name, str) or not name:
+                raise ValueError("Invalid map filename")
         return value
 
 
@@ -1099,7 +1105,7 @@ def _serve_web_bundle_maps_manifest(
         size = path.stat().st_size
         total_bytes += size
         seen_names.add(name)
-        category = _classify_map(name)
+        category = _classify_map(name, game_id)
         items.append({"name": name, "size": size, "category": category, "url": f"data/maps/{name}"})
         if category in {"core", "multiplayer"}:
             mp_files.append(name)
@@ -1111,7 +1117,7 @@ def _serve_web_bundle_maps_manifest(
         if name in seen_names:
             continue
         size = asset.size
-        category = _classify_map(name)
+        category = _classify_map(name, game_id)
         items.append({
             "name": name,
             "size": size,
@@ -1120,6 +1126,7 @@ def _serve_web_bundle_maps_manifest(
             "source": "fridge",
             "state": asset.state,
             "bytes_ready": asset.bytes_ready,
+            "sha256": asset.sha256,
         })
         if category in {"core", "multiplayer"}:
             mp_files.append(name)
@@ -1156,7 +1163,7 @@ def _serve_web_bundle_map_file(
     request: Request | None = None,
     owner_user_id: str | None = None,
 ) -> Response:
-    if not is_allowed_asset_name(filename):
+    if not is_allowed_asset_name(filename, game_id):
         raise HTTPException(404)
     path = cache.game_maps(game_id).get(filename)
     if path is not None:
@@ -1364,6 +1371,13 @@ def member_web_launch_warm_maps(
         raise HTTPException(404)
     game_id = claims["game"]
     requested = list(dict.fromkeys(payload.files))
+    base_headers = dict(WEB_BUNDLE_HEADERS)
+    if any(not is_allowed_asset_name(name, game_id) for name in requested):
+        return JSONResponse(
+            {"error": {"code": "invalid_request"}},
+            status_code=422,
+            headers={**base_headers, "X-Content-Type-Options": "nosniff"},
+        )
     local_maps = cache.game_maps(game_id)
     local_hits: dict[str, dict] = {}
     fridge_needed: list[str] = []
@@ -1378,7 +1392,6 @@ def member_web_launch_warm_maps(
             }
         else:
             fridge_needed.append(name)
-    base_headers = dict(WEB_BUNDLE_HEADERS)
     if not fridge_needed:
         return JSONResponse(
             {"items": [local_hits[name] for name in requested], "missing": []},

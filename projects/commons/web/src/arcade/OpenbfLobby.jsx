@@ -240,12 +240,14 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
     const next = await request('sessions', 'POST', { game: 'openbf' });
     if (!next?.launch_url) return;
     const sep = next.launch_url.includes('?') ? '&' : '?';
+    const queryParams = new URLSearchParams({ room: room.code });
+    if (room.settings?.map) queryParams.set('map', room.settings.map);
     const hashParams = new URLSearchParams();
     if (next.profile_token) hashParams.set('profile', next.profile_token);
     hashParams.set('relay', room.relay.url);
     hashParams.set('relay_ticket', room.relay.ticket);
     hashParams.set('role', room.is_host ? 'host' : 'guest');
-    navigateTo(`${next.launch_url}${sep}room=${encodeURIComponent(room.code)}#${hashParams.toString()}`);
+    navigateTo(`${next.launch_url}${sep}${queryParams.toString()}#${hashParams.toString()}`);
   });
 
   async function copyText(text, done) {
