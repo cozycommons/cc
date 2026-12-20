@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { ridingTips } from './tips.js';
 
 describe('NYC riding tips', () => {
-  it('gives southbound avenue tip for Midtown downtown rides', () => {
+  it('gives one sharp Midtown downtown avenue tip without spurious crosstown noise', () => {
     const tips = ridingTips(
       { lat: 40.74964, lng: -73.98805 }, // 6 Ave & W 34 St
       { lat: 40.73455, lng: -73.99074 }, // Broadway & E 14 St
     );
-    expect(tips[0]).toMatch(/Heading downtown/i);
+    expect(tips).toHaveLength(1);
+    expect(tips[0]).toMatch(/Broadway, 7th Ave, or 5th Ave/i);
   });
 
   it('gives eastbound even-street rule for crosstown east rides', () => {

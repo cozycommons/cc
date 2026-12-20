@@ -6,8 +6,9 @@ follow ONLY strict allowlisted HTTPS Location headers (no HTML scraping, no arbi
 """
 from functools import lru_cache
 import re
+import string
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, unquote_plus, urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote_plus, urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from . import places
@@ -22,6 +23,7 @@ WAYPOINT_1D2D_RE = re.compile(r'!1d(-?\d+\.\d+)!2d(-?\d+\.\d+)')
 SHORT_HOSTS = {'maps.app.goo.gl', 'goo.gl'}
 SHORT_APP_PATH_RE = re.compile(r'^/([A-Za-z0-9_-]{4,64})/?$')
 SHORT_GOO_PATH_RE = re.compile(r'^/maps/([A-Za-z0-9_-]{4,64})/?$')
+_TOKEN_ALPHABET = {ch: ch for ch in (string.ascii_letters + string.digits + '_-')}
 GOOGLE_HOSTS = {'www.google.com', 'google.com', 'maps.google.com'}
 APPLE_HOSTS = {'maps.apple.com'}
 ALLOWED_REDIRECT_HOSTS = SHORT_HOSTS | GOOGLE_HOSTS
@@ -98,18 +100,23 @@ def _point(name, lat, lng):
     return {'name': (name or 'Pinned place').strip() or 'Pinned place', 'lat': round(lat, 5), 'lng': round(lng, 5)}
 
 
+def _untainted_token(raw: str) -> str:
+    """Reconstruct a validated short-link token from a fixed character table."""
+    return quote(''.join(_TOKEN_ALPHABET[ch] for ch in raw), safe='')
+
+
 def _canonical_short_url(parsed, host: str) -> str:
     """Reconstruct short Google Maps URLs from literal origins and strict token paths."""
     if host == 'maps.app.goo.gl':
         m = SHORT_APP_PATH_RE.match(parsed.path)
         if not m:
             raise MapLinkError('That Google Maps short link is not valid.')
-        return f'https://maps.app.goo.gl/{m.group(1)}'
+        return 'https://maps.app.goo.gl/' + _untainted_token(m.group(1))
     if host == 'goo.gl':
         m = SHORT_GOO_PATH_RE.match(parsed.path)
         if not m:
             raise MapLinkError('Only Google Maps links are supported.')
-        return f'https://goo.gl/maps/{m.group(1)}'
+        return 'https://goo.gl/maps/' + _untainted_token(m.group(1))
     raise MapLinkError('Unsupported short Maps host.')
 
 

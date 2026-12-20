@@ -91,18 +91,15 @@ export default function StationSheet({
 
       <div className="bk-stats" aria-label="Live station counts">
         <div className={`bk-stat${need === 'bike' ? ' is-active' : ''}`}>
-          <Bike size={15} aria-hidden="true" />
-          <b>{classic}</b>
+          <span className="bk-stat__val"><Bike size={15} aria-hidden="true" /><b>{classic}</b></span>
           <span>Classic</span>
         </div>
         <div className={`bk-stat${need === 'ebike' ? ' is-active' : ''}`}>
-          <Zap size={15} aria-hidden="true" />
-          <b>{here.ebikes}</b>
+          <span className="bk-stat__val"><Zap size={15} aria-hidden="true" /><b>{here.ebikes}</b></span>
           <span>E-bikes</span>
         </div>
         <div className={`bk-stat${need === 'dock' ? ' is-active' : ''}`}>
-          <SquareParking size={15} aria-hidden="true" />
-          <b>{here.open_docks}</b>
+          <span className="bk-stat__val"><SquareParking size={15} aria-hidden="true" /><b>{here.open_docks}</b></span>
           <span>Docks</span>
         </div>
       </div>

@@ -66,8 +66,8 @@ export function ridingTips(start, end) {
 
     if (Math.abs(along) >= 350) {
       const uptown = along > 0;
-      const westSide = midLng < -73.984;
-      const eastSide = midLng > -73.972;
+      const westSide = midLng < -73.993;
+      const eastSide = midLng > -73.978;
       if (uptown) {
         const lanes = westSide
           ? '8th Ave, 10th Ave, or the Hudson River Greenway'
@@ -85,7 +85,8 @@ export function ridingTips(start, end) {
       }
     }
 
-    if (Math.abs(cross) >= 300 && (inManhattanGrid(start.lat, start.lng) || inManhattanGrid(end.lat, end.lng))) {
+    const meaningfulCross = Math.abs(cross) >= 500 && (Math.abs(along) < 350 || Math.abs(cross) >= Math.abs(along) * 0.5);
+    if (meaningfulCross && (inManhattanGrid(start.lat, start.lng) || inManhattanGrid(end.lat, end.lng))) {
       if (cross > 0) {
         tips.push('Going east: even-numbered streets run eastbound (14th, 23rd, 34th, 42nd & 57th are two-way).');
       } else {

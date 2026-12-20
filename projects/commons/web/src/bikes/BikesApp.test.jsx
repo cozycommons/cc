@@ -185,8 +185,8 @@ describe('Cozy Bikes', () => {
     fireEvent.click(screen.getByText('W 31 St & 7 Ave → Washington Pl & Greene St').closest('button'));
     expect(await screen.findByText('5 bikes now · odds on arrival about 9 in 10')).toBeTruthy();
 
-    // "Watch destination docks" hands off to live Dock mode around the destination.
-    fireEvent.click(screen.getByRole('button', { name: /Watch destination docks/ }));
+    // Inline "Nearby docks" on the dropoff leg hands off to live Dock mode around the destination.
+    fireEvent.click(screen.getByRole('button', { name: /Nearby docks/ }));
     expect(document.querySelector('.bk-page').dataset.mode).toBe('dock');
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.7546&lng=-73.9876&need=dock&limit=5'));
   });

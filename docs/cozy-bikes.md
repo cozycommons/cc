@@ -172,10 +172,10 @@ clay for docks.
   the map. The map draws the full walk → pickup dock → ride → dropoff dock →
   walk route with live counts and arrival odds, lets you switch between
   alternative dock pairs in the sheet or on the map, shows concise NYC
-  one-way/corridor/bridge riding tips for the ride leg, offers optional Maps and
-  Share links, and includes a one-tap **Watch destination docks** handoff that
-  switches the live map to Docks mode centered on your destination with live GPS
-  tracking (`watchPosition`).
+  one-way/corridor/bridge riding tips for the ride leg, offers a header Share
+  action, inline pickup Maps directions, and an inline **Nearby docks** handoff
+  on the dropoff leg that switches the live map to Docks mode centered on your
+  destination with live GPS tracking (`watchPosition`).
 - **Commute shortcuts & auto-locate**: revisiting `/bikes` silently locates you
   when geolocation permission is already granted; you can pin **Home** and
   **Work** on the device for one-tap access from search and trip fields.

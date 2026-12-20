@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpDown, Bike, Briefcase, Check, Clock, Compass, ExternalLink, Home, Link2, LocateFixed, MapPin, Share2, SquareParking, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, Briefcase, Check, Clock, Compass, ExternalLink, Home, Link2, LocateFixed, MapPin, Share2, SquareParking, X, Zap } from 'lucide-react';
 import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
 import { mapsDirectionsUrl, mins, odds } from './live.js';
@@ -186,15 +186,18 @@ export function TripBar({
   );
 }
 
-function TripLeg({ kind, station, noun, onInspect }) {
+function TripLeg({ kind, station, noun, onInspect, action }) {
   const count = noun === 'dock' ? station.open_docks : noun === 'ebike' ? station.ebikes : station.bikes;
   const what = noun === 'dock' ? 'docks' : noun === 'ebike' ? 'e-bikes' : 'bikes';
   return (
     <li className={`bk-step bk-step--${kind}`}>
-      <button type="button" className="bk-step__btn" onClick={() => onInspect?.(station.station_id)}>
-        <b>{station.station}</b>
-        <span>{count} {what} now{station.chance != null ? ` · odds on arrival ${odds(station.chance)}` : ''}</span>
-      </button>
+      <div className="bk-step__row">
+        <button type="button" className="bk-step__btn" onClick={() => onInspect?.(station.station_id)}>
+          <b>{station.station}</b>
+          <span>{count} {what} now{station.chance != null ? ` · odds on arrival ${odds(station.chance)}` : ''}</span>
+        </button>
+        {action}
+      </div>
     </li>
   );
 }
@@ -250,40 +253,39 @@ export function TripSheet({
   return (
     <div className={`bk-results bk-trip-sheet${planState.status === 'error' ? ' is-stale' : ''}`} aria-live="polite">
       <div className="bk-trip-sheet__head">
-        <p className="bk-plan__total">
-          <b>{mins(activeOption.expected_min)}</b> by {ebike ? 'e-bike' : 'bike'}
-          <span> · {mins(result.walk_only_min)} walking</span>
-        </p>
-        {walkFaster && <span className="bk-pill bk-pill--walk">Walking is faster</span>}
-      </div>
-
-      <Conditions conditions={result.conditions} />
-
-      <div className="bk-action-row">
-        <button type="button" className="bk-chip-btn bk-chip-btn--dock" onClick={() => onWatchDestinationDocks(to)}>
-          <SquareParking size={15} aria-hidden="true" /> Watch destination docks
-        </button>
-        <a className="bk-chip-btn" href={mapsDirectionsUrl(activeOption.start, { from, mode: 'walking' })}
-          target="_blank" rel="noopener noreferrer">
-          <ExternalLink size={15} aria-hidden="true" /> Walk to dock
-        </a>
-        <a className="bk-chip-btn" href={mapsDirectionsUrl(activeOption.end, { from: activeOption.start, mode: 'bicycling' })}
-          target="_blank" rel="noopener noreferrer">
-          <Bike size={15} aria-hidden="true" /> Ride route
-        </a>
+        <div className="bk-trip-sheet__summary">
+          <p className="bk-plan__total">
+            <b>{mins(activeOption.expected_min)}</b> by {ebike ? 'e-bike' : 'bike'}
+            <span> · {mins(result.walk_only_min)} walk</span>
+          </p>
+          {walkFaster && <span className="bk-pill bk-pill--walk">Walking is faster</span>}
+        </div>
         {shareUrl && (
-          <button type="button" className="bk-chip-btn" onClick={shareTrip} aria-label="Share trip link">
+          <button type="button" className="bk-trip-share" onClick={shareTrip} aria-label="Share trip link">
             {copied ? <Check size={15} aria-hidden="true" /> : <Share2 size={15} aria-hidden="true" />}
-            {copied ? 'Copied' : 'Share'}
+            <span>{copied ? 'Copied' : 'Share'}</span>
           </button>
         )}
       </div>
 
+      <Conditions conditions={result.conditions} compact />
+
       <ol className="bk-steps">
         <li className="bk-step bk-step--walk">Walk {mins(activeOption.start.walk_min)}</li>
-        <TripLeg kind="start" station={activeOption.start} noun={ebike ? 'ebike' : 'bike'} onInspect={onInspectStation} />
+        <TripLeg kind="start" station={activeOption.start} noun={ebike ? 'ebike' : 'bike'} onInspect={onInspectStation}
+          action={(
+            <a className="bk-step__action" href={mapsDirectionsUrl(activeOption.start, { from, mode: 'walking' })}
+              target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${activeOption.start.station}`}>
+              <ExternalLink size={13} aria-hidden="true" /> Maps
+            </a>
+          )} />
         <li className="bk-step bk-step--ride">Ride {mins(activeOption.ride_min)}</li>
-        <TripLeg kind="end" station={activeOption.end} noun="dock" onInspect={onInspectStation} />
+        <TripLeg kind="end" station={activeOption.end} noun="dock" onInspect={onInspectStation}
+          action={(
+            <button type="button" className="bk-step__action bk-step__action--dock" onClick={() => onWatchDestinationDocks(to)}>
+              <SquareParking size={13} aria-hidden="true" /> Nearby docks
+            </button>
+          )} />
         <li className="bk-step bk-step--walk">Walk {mins(activeOption.end.walk_min)}</li>
       </ol>
 

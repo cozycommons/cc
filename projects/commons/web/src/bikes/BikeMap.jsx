@@ -522,8 +522,10 @@ export default function BikeMap({
               const stationNeed = isTripEnd ? 'dock' : isTripStart ? (trip?.ebike ? 'ebike' : 'bike') : need;
               const lvl = level(stations, i, stationNeed);
               const inRoute = routeIds.has(id) || id === selected || isTripStart || isTripEnd || isTripAlt;
-              const labeled = marked.has(id) || inRoute || view.r <= 520;
-              const r = isTripStart || isTripEnd || id === selected ? 13 : labeled ? 11 : dot;
+              const labeled = tripGeometry
+                ? (isTripStart || isTripEnd || (isTripAlt && view.r <= 400))
+                : (marked.has(id) || inRoute || view.r <= 520);
+              const r = isTripStart || isTripEnd || id === selected ? 13 : labeled ? 11 : isTripAlt ? Math.max(dot, 6) : dot;
               const classes = [
                 'bk-dot',
                 id === selected ? 'is-selected' : '',
