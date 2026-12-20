@@ -94,8 +94,8 @@ const bindInput = ({targets, keys, buttons}) => {
   // Release non-touch sources on blur, while keeping held on-screen touch buttons intact
   // (TouchControls owns pointerup/pointercancel/pagehide cleanup in the parent).
   addEventListener('blur', () => {
-    for (const [action, sources] of [...held.entries()]) {
-      for (const source of [...sources]) {
+    for (const [action, sources] of held.entries()) {
+      for (const source of sources) {
         if (source.startsWith('touch:')) continue;
         sources.delete(source);
       }
