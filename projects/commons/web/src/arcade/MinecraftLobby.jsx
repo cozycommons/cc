@@ -364,7 +364,8 @@ export default function MinecraftLobby() {
               <p className="mc-muted mc-guide-sub">
                 1-click Cozy QoL pack includes Babric b1.7.3, Apple Silicon LWJGL 2, MojangFix
                 (official capes, modern skins &amp; direct Mojang auth), Recipe Book (HowManyItems),
-                FOV Slider, InventoryTweaks (sort &amp; drag-craft), Entity Culling, Zume zoom, and our saved server.
+                FOV Slider, InventoryTweaks (sort &amp; drag-craft), Entity Culling, Zume zoom,
+                EnviroSoundBeta (cave reverb &amp; acoustics), native HD texture pack support, and our saved server.
               </p>
             </div>
             <div className="mc-pack-actions">
@@ -398,8 +399,10 @@ export default function MinecraftLobby() {
               <code>{address}</code> is already saved!
               <span className="mc-mac-note">
                 Works on Windows and Apple Silicon Macs (Java 17/21 supported automatically by Babric).
-                The optional <strong>+ Shaders Pack</strong> adds Macula GLSL shaders + our Cozy Golden Hour shader pack
-                (toggleable anytime in Video Settings → Shaders). Zero copyrighted game files are hosted by Cozy Commons.
+                The optional <strong>+ Shaders Pack</strong> adds Macula GLSL shaders + 3 switchable shader profiles
+                (<strong>CozyGoldenHour</strong>, <strong>CozyClassicShadows</strong> with dynamic sun shadows, and
+                high-FPS <strong>CozyVanillaPlus</strong> — swap anytime in Video Settings → Shaders, or drop in any
+                Beta 1.7.3 HD texture pack). Zero copyrighted game files are hosted by Cozy Commons.
               </span>
             </li>
           </ol>

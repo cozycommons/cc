@@ -212,6 +212,7 @@ def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
             "patches/cozy.entityculling.json",
             "patches/cozy.zume.json",
             "patches/cozy.my-movement-fix.json",
+            "patches/cozy.envirosound.json",
             ".minecraft/servers.dat",
         }.issubset(names)
         assert not any(n.endswith((".jar", ".class")) for n in names)
@@ -224,7 +225,13 @@ def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
         assert "cozy.fov-slider" in uids
         assert "cozy.inventorytweaks" in uids
 
-        for mod_uid in ("cozy.mojangfix-stationapi", "cozy.howmanyitems", "cozy.fov-slider", "cozy.inventorytweaks"):
+        for mod_uid in (
+            "cozy.mojangfix-stationapi",
+            "cozy.howmanyitems",
+            "cozy.fov-slider",
+            "cozy.inventorytweaks",
+            "cozy.envirosound",
+        ):
             mod_patch = json.loads(zf.read(f"patches/{mod_uid}.json"))
             artifact = mod_patch["libraries"][0]["downloads"]["artifact"]
             assert artifact["url"].startswith("https://cdn.modrinth.com/")
@@ -241,7 +248,7 @@ def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
         idx = raw.index(marker) + len(marker)
         assert struct.unpack(">i", raw[idx : idx + 4])[0] == 1
 
-    # Shaders preset adds Macula 1.1 + original CozyGoldenHour.zip GLSL shader pack + pre-selected config
+    # Shaders preset adds Macula 1.1 + 3 switchable GLSL 120 shader packs + pre-selected config
     sh_resp = api.get("/arcade/minecraft/prism-pack.zip?preset=shaders")
     assert sh_resp.status_code == 200
     assert "cozy-beta-1.7.3-shaders-prism.zip" in sh_resp.headers["content-disposition"]
@@ -249,12 +256,19 @@ def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
         names = set(zf.namelist())
         assert "patches/cozy.macula.json" in names
         assert ".minecraft/shaderpacks/CozyGoldenHour.zip" in names
+        assert ".minecraft/shaderpacks/CozyClassicShadows.zip" in names
+        assert ".minecraft/shaderpacks/CozyVanillaPlus.zip" in names
         assert ".minecraft/config/macula/shaders.properties" in names
         cfg = zf.read(".minecraft/config/macula/shaders.properties").decode("utf-8")
         assert "shaderPack=CozyGoldenHour.zip" in cfg
-        with zipfile.ZipFile(io.BytesIO(zf.read(".minecraft/shaderpacks/CozyGoldenHour.zip"))) as szf:
-            snames = set(szf.namelist())
-            assert {"gbuffers_terrain.vsh", "gbuffers_water.fsh", "composite.fsh", "final.fsh"}.issubset(snames)
+        for pack_file in ("CozyGoldenHour.zip", "CozyClassicShadows.zip", "CozyVanillaPlus.zip"):
+            with zipfile.ZipFile(io.BytesIO(zf.read(f".minecraft/shaderpacks/{pack_file}"))) as szf:
+                snames = set(szf.namelist())
+                assert {"gbuffers_terrain.vsh", "gbuffers_water.fsh", "composite.fsh", "final.fsh"}.issubset(snames)
+                if pack_file == "CozyClassicShadows.zip":
+                    comp = szf.read("composite.fsh").decode("utf-8")
+                    assert "/* SHADOWRES:2048 */" in comp
+                    assert "uniform sampler2D shadow;" in comp
 
     # Minimal preset keeps just Babric + MojangFix 0.5.3 without StationAPI
     min_resp = api.get("/arcade/minecraft/prism-pack.zip?preset=minimal")
