@@ -21,6 +21,12 @@ export function formatBytes(value) {
   return `${unit === 0 ? size : size.toFixed(size < 10 ? 1 : 0)} ${UNITS[unit]}`;
 }
 
+export function libraryTitle(label) {
+  const topic = /^sprout-canto-mando-(.+)$/.exec(label)?.[1];
+  if (!topic) return label;
+  return `Sprout ${topic.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')}`;
+}
+
 export function contentBase(baseUrl) {
   if (typeof baseUrl !== 'string') return null;
   let url;

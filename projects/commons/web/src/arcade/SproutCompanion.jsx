@@ -261,7 +261,7 @@ export default function SproutCompanion({ api, supabase, request }) {
         setStatusMsg(
           loaded.connected
             ? `Synced with Sprout · ${loaded.stats?.due_cards ?? 0} due FSRS cards.`
-            : (loaded.reason || 'Using built-in HK Cantonese ↔ TW Mandarin survival phrases.')
+            : (loaded.reason || 'Using built-in HK Cantonese and TW Mandarin survival phrases.')
         );
       } catch (err) {
         if (!cancelled) {
