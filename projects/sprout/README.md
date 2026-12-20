@@ -16,3 +16,17 @@ Run from `projects/sprout/`:
 - `npm run deploy:check` — TypeScript check, Worker + frontend Vitest suites, and Vite production build
 - `npm run build` — frontend build + credential-free `wrangler deploy --dry-run`
 - `npm run dev` — local Worker dev server
+
+### Private movies and TV
+
+Library reads the signed-in user's Fridge media library labeled `sprout-movies-tv`.
+Include a root-level `screening.json` containing an array of records with
+`id` (Drive file ID), `title`, `group` (show or folder), and `kind` (`Movie`,
+`TV`, or `Other`). Set `file` to a root-level MP4 filename such as
+`episode-01.mp4` to enable playback inside Sprout. Leave it out for an
+Open in Drive link that uses the viewer's existing Drive permissions.
+
+Freeze the folder outside the repository, then run
+`fridge publish OBJECT_ID --app sprout --kind media --label sprout-movies-tv`.
+Keep the index private along with the videos. It is a snapshot and needs
+republishing when the source collection changes.

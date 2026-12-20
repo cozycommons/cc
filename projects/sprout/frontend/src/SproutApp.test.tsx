@@ -155,6 +155,54 @@ describe("Sprout frontend", () => {
     });
   });
 
+  test("opens the private media index only in Library and warms only the chosen video", async () => {
+    const fallback = globalThis.fetch;
+    const base = "https://files.example/fridge/c/test/";
+    const calls: string[] = [];
+    const warm: string[][] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith("/_commons/fridge/library")) {
+        return Response.json({ items: [{ library_id: "media", label: "sprout-movies-tv", kind: "media" }] });
+      }
+      if (url.endsWith("/media/ticket")) {
+        return Response.json({ base_url: base, expires_at: "2099-01-01T00:00:00Z" });
+      }
+      if (url.endsWith("/media/warm")) {
+        warm.push(JSON.parse(String(init?.body)).paths);
+        return Response.json({ items: [] });
+      }
+      if (url === base + "screening.json") return Response.json([
+        { id: "sample_movie_1", title: "Market", group: "Family", kind: "Movie", file: "sample.mp4" },
+        { id: "sample_show_2", title: "Morning", group: "Season 1", kind: "TV" },
+      ]);
+      return fallback(input, init);
+    }));
+    const root = createRoot(container);
+    await act(async () => { root.render(<SproutApp />); });
+    const click = async (text: string) => {
+      const button = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes(text));
+      expect(button).toBeTruthy();
+      await act(async () => { button?.click(); });
+    };
+    await click("Courses");
+    expect(container.textContent).not.toContain("Your Fridge Courses");
+    expect(calls).not.toContain(base + "screening.json");
+    await click("Library");
+    expect(container.querySelector("a[href='https://drive.google.com/file/d/sample_show_2/view']")).toBeTruthy();
+    expect(warm).toEqual([]);
+    await click("In Sprout");
+    expect(container.textContent).not.toContain("Morning");
+    await click("Market");
+    expect(warm).toEqual([["sample.mp4"]]);
+    expect(container.querySelector("video")?.src).toBe(base + "sample.mp4");
+    await click("Back to results");
+    expect(container.textContent).not.toContain("Morning");
+    expect(container.querySelector("video")).toBeNull();
+    await act(async () => { root.unmount(); });
+  });
+
   test("parses ChatGPT conversations.json strictly client-side and filters non-Chinese chats", () => {
     const sample = JSON.stringify([
       {
