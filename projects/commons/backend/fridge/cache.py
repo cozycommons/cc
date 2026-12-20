@@ -98,6 +98,8 @@ def open_ticket_with_origin(secret: bytes, ticket: str) -> tuple[str, str, int, 
             raw = base64.urlsafe_b64decode(body + '=' * (-len(body) % 4))
         except ValueError:
             return None
+        if base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=') != body:
+            return None
         min_size = TICKET_LAYOUT.size + TICKET_ORIGIN_LEN.size + 32
         if len(raw) < min_size:
             return None

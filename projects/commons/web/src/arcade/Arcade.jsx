@@ -490,7 +490,7 @@ export default function Arcade() {
       ? `Play ${detail.title}`
       : unranked ? 'Start practice' : guest ? 'Play as guest' : 'Play';
   const runHistory = <RunHistory runs={runs} game={game}/>;
-  const boardModes = ephemeral || !rstrisHub?.shell || !detail ? [] :
+  const boardModes = !session || ephemeral || !rstrisHub?.shell || !detail ? [] :
     detail === rstrisHub ? BOARD_MODES : BOARD_MODES.filter(id => id === detail.id);
   const boards = boardModes.length > 0 && <Leaderboards request={request} modes={boardModes}
     avatarBase={bundle?.avatar_base ? player + bundle.avatar_base : null} />;
