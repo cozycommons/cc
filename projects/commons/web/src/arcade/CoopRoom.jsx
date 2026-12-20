@@ -52,7 +52,14 @@ export function CoopHost({room, player, origin, request}) {
   return <p role="status">{status}</p>;
 }
 
-const PLAYER_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyQ', 'KeyE']);
+const GUEST_KEY_MAP = {
+  KeyW: 'KeyW', KeyA: 'KeyA', KeyS: 'KeyS', KeyD: 'KeyD', Space: 'Space', KeyQ: 'KeyQ', KeyE: 'KeyE',
+  ArrowUp: 'KeyW', ArrowLeft: 'KeyA', ArrowDown: 'KeyS', ArrowRight: 'KeyD', Slash: 'Space', Comma: 'KeyQ', Period: 'KeyE',
+};
+const GUEST_PAD_MAP = [
+  [12, 'KeyW'], [13, 'KeyS'], [14, 'KeyA'], [15, 'KeyD'],
+  [0, 'Space'], [2, 'Space'], [7, 'Space'], [4, 'KeyQ'], [5, 'KeyE'],
+];
 
 export function CoopGuest({room, request}) {
   const video = useRef(null);
@@ -64,6 +71,7 @@ export function CoopGuest({room, request}) {
     const {signal} = controller;
     const stage = video.current;
     const peer = new RTCPeerConnection();
+    let padRaf = null;
     function leave(message) {
       if (signal.aborted) return;
       setStatus(message);
@@ -74,31 +82,64 @@ export function CoopGuest({room, request}) {
     };
     peer.ontrack = ({streams}) => { stage.srcObject = streams[0]; };
     peer.ondatachannel = ({channel}) => {
-      const held = new Set();
+      const held = new Map(); // mapped code -> Set of sources
       const send = (code, down) => {
         if (channel.readyState === 'open') channel.send(JSON.stringify({code, down}));
       };
+      const setSource = (code, source, down) => {
+        const sources = held.get(code);
+        if (down) {
+          if (sources) { sources.add(source); return; }
+          held.set(code, new Set([source]));
+          send(code, true);
+        } else if (sources?.delete(source) && !sources.size) {
+          held.delete(code);
+          send(code, false);
+        }
+      };
+      const releaseAll = () => {
+        for (const code of held.keys()) send(code, false);
+        held.clear();
+      };
       channel.onopen = () => {
         stage.focus();
-        setStatus('Connected as Player 2. Click the game to focus your controls.');
+        setStatus('Connected as Player 2. Use WASD, Arrows, or a Gamepad.');
       };
       channel.onclose = () => leave('The host disconnected.');
       for (const type of ['keydown', 'keyup']) {
         stage.addEventListener(type, event => {
-          if (!PLAYER_KEYS.has(event.code)) return;
+          const mapped = GUEST_KEY_MAP[event.code];
+          if (!mapped) return;
           if (type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey)) return;
           event.preventDefault();
           if (event.repeat) return;
-          const down = type === 'keydown';
-          if (down) held.add(event.code);
-          else held.delete(event.code);
-          send(event.code, down);
+          setSource(mapped, 'key:' + event.code, type === 'keydown');
         }, {signal});
       }
-      stage.addEventListener('blur', () => {
-        for (const code of held) send(code, false);
-        held.clear();
-      }, {signal});
+      stage.addEventListener('blur', releaseAll, {signal});
+      if (navigator.getGamepads) {
+        const padHeld = new Set();
+        const stick = (pad, axis, sign) => sign * (pad.axes[axis] || 0) > 0.5;
+        const pressed = pad => btn => pad.buttons[btn]?.pressed ||
+          (btn === 12 && stick(pad, 1, -1)) || (btn === 13 && stick(pad, 1, 1)) ||
+          (btn === 14 && stick(pad, 0, -1)) || (btn === 15 && stick(pad, 0, 1));
+        const poll = () => {
+          if (signal.aborted) return;
+          const pads = [...navigator.getGamepads()].filter(p => p?.connected);
+          const now = new Set();
+          if (pads[0]) {
+            const isDown = pressed(pads[0]);
+            for (const [btn, code] of GUEST_PAD_MAP) if (isDown(btn)) now.add(code);
+          }
+          for (const code of now) if (!padHeld.has(code)) { padHeld.add(code); setSource(code, 'pad', true); }
+          for (const code of [...padHeld]) if (!now.has(code)) { padHeld.delete(code); setSource(code, 'pad', false); }
+          padRaf = pads.length ? requestAnimationFrame(poll) : null;
+        };
+        window.addEventListener('gamepadconnected', () => {
+          if (padRaf === null) padRaf = requestAnimationFrame(poll);
+        }, {signal});
+        poll();
+      }
     };
     peer.onicecandidate = async ({candidate}) => {
       if (candidate || signal.aborted) return;
@@ -114,6 +155,7 @@ export function CoopGuest({room, request}) {
     connect().catch(error => leave(error.message));
     return () => {
       controller.abort();
+      if (padRaf !== null) cancelAnimationFrame(padRaf);
       peer.close();
       stage.srcObject = null;
     };

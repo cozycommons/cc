@@ -1,5 +1,5 @@
 import React from 'react';
-import {render, screen, fireEvent, cleanup} from '@testing-library/react';
+import {render, screen, fireEvent, cleanup, act} from '@testing-library/react';
 import {afterEach, it, expect, vi} from 'vitest';
 import TouchControls from './TouchControls';
 
@@ -57,4 +57,42 @@ it('releases a canceled pointer immediately', () => {
   expect(onInput.mock.calls).toEqual([['left', true], ['left', false]]);
   vi.advanceTimersByTime(50);
   expect(onInput).toHaveBeenCalledTimes(2);
+});
+
+it('renders dual Amber-style sticks with drag aiming and tap-to-auto-aim for Boxhead', () => {
+  vi.useFakeTimers();
+  const bhTargets = Object.fromEntries(['up', 'down', 'left', 'right', 'fire', 'prev_weapon', 'next_weapon', 'pause'].map(k => [k, {}]));
+  const onInput = vi.fn();
+  const onAim = vi.fn();
+  render(<TouchControls targets={bhTargets} onInput={onInput} onAim={onAim}/>);
+  expect(screen.getByRole('group', {name: 'On-screen controls'})).toHaveAttribute('data-layout', 'boxhead');
+  expect(screen.getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual([
+    'Move up', 'Move left', 'Move down', 'Move right', 'Prev weapon', 'Next weapon', 'Pause', 'Shoot / Use',
+  ]);
+  const moveStick = screen.getByLabelText('8-way movement stick');
+  moveStick.getBoundingClientRect = () => ({left: 0, top: 0, width: 160, height: 160});
+  // Dragging top-right engages both up and right simultaneously
+  fireEvent.pointerDown(moveStick, {button: 0, pointerId: 9, clientX: 130, clientY: 30});
+  expect(onInput.mock.calls).toEqual([['right', true], ['up', true]]);
+  fireEvent.pointerUp(moveStick, {pointerId: 9});
+  expect(onInput.mock.calls).toEqual([['right', true], ['up', true], ['right', false], ['up', false]]);
+
+  // Right Amber aim stick: drag right aims & fires continuously, lifts on release
+  const aimStick = screen.getByLabelText('Aim and shoot stick');
+  aimStick.getBoundingClientRect = () => ({left: 200, top: 0, width: 160, height: 160});
+  fireEvent.pointerDown(aimStick, {button: 0, pointerId: 10, clientX: 340, clientY: 80});
+  expect(onAim).toHaveBeenLastCalledWith({dx: 1, dy: 0, firing: true, autoAim: false});
+  fireEvent.pointerUp(aimStick, {pointerId: 10});
+  expect(onAim).toHaveBeenLastCalledWith({dx: 0, dy: 0, firing: false, autoAim: false});
+
+  // Quick tap inside deadzone: Brawl Stars auto-aim snap + fire pulse
+  onAim.mockClear();
+  fireEvent.pointerDown(aimStick, {button: 0, pointerId: 11, clientX: 280, clientY: 80});
+  fireEvent.pointerUp(aimStick, {pointerId: 11});
+  expect(onAim.mock.calls).toEqual([[{dx: 0, dy: 0, firing: true, autoAim: true}]]);
+  act(() => { vi.advanceTimersByTime(100); });
+  expect(onAim.mock.calls).toEqual([
+    [{dx: 0, dy: 0, firing: true, autoAim: true}],
+    [{dx: 0, dy: 0, firing: false, autoAim: false}],
+  ]);
 });

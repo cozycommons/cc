@@ -1,4 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Arcade player</title><link rel="stylesheet" href="frame.css"><body>
-<div id="game"></div><p id="status" role="status">Starting game…</p>
+<svg class="arcade-filters" aria-hidden="true" focusable="false"><defs>
+<filter id="arcade-sharp" color-interpolation-filters="sRGB"><feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="0 -0.22 0 -0.22 1.88 -0.22 0 -0.22 0"/></filter>
+</defs></svg>
+<div id="game"></div><div id="perf" hidden aria-live="off"></div><p id="status" role="status">Starting game…</p>
 <script src="frame.js"></script></body></html>

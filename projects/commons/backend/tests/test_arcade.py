@@ -922,3 +922,66 @@ def test_leaderboards_and_head_to_head_are_per_signed_in_player():
     assert calls == [(game, "ada", True, boards["size"]) for game in ("sprint", "marathon", "battle")]
     assert client.get("/arcade/leaderboards?scope=world").status_code == 422
     assert client.get("/arcade/head-to-head").json()["rivals"][0]["avatar"] == "12.gif"
+
+
+def test_boxhead_controls_and_classic_launch_input_isolation(tmp_path):
+    import hashlib
+    from arcade.controls import BOXHEAD, BOXHEAD_DEFAULT_KEYS, BOXHEAD_GAME_KEYS
+    from arcade.package import Package
+
+    pkg_dir = tmp_path / "pkg"
+    (pkg_dir / "files").mkdir(parents=True)
+    bh_bytes = b"FWS\x08BOX"
+    am_bytes = b"FWS\x0aARM"
+    bh_sha = hashlib.sha256(bh_bytes).hexdigest()
+    am_sha = hashlib.sha256(am_bytes).hexdigest()
+    (pkg_dir / "files" / bh_sha).write_bytes(bh_bytes)
+    (pkg_dir / "files" / am_sha).write_bytes(am_bytes)
+    (pkg_dir / "manifest.json").write_text(json.dumps({
+        "version": 3,
+        "wire_key": "testkey1234",
+        "origins": {},
+        "assets": {
+            "boxhead.swf": {"file": bh_sha, "content_type": "application/x-shockwave-flash"},
+            "armor.swf": {"file": am_sha, "content_type": "application/x-shockwave-flash"},
+        },
+        "games": {
+            BOXHEAD: {
+                "title": "Boxhead 2Play Rooms", "entry": "boxhead.swf", "frame_rates": [0],
+                "callbacks": {}, "kind": "flash", "aspect": "640/480", "coop": True,
+            },
+            "armor-mayhem": {
+                "title": "Armor Mayhem", "entry": "armor.swf", "frame_rates": [0],
+                "callbacks": {}, "kind": "flash", "aspect": "800/500", "coop": False,
+            },
+        },
+    }))
+    bundle = Package(pkg_dir)
+
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    state = Profiles()
+    app.dependency_overrides[store] = lambda: state
+    app.dependency_overrides[package] = lambda: bundle
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    client = TestClient(app)
+
+    described = client.get(f"/arcade/controls?game={BOXHEAD}").json()
+    assert described["game"] == BOXHEAD
+    assert described["binding"]["keys"] == BOXHEAD_DEFAULT_KEYS
+    assert {a["id"]: a["game_key"] for a in described["actions"]}["fire"] == "Slash"
+    assert len(described["actions"]) == len(BOXHEAD_GAME_KEYS)
+
+    bh_launch = client.post("/arcade/sessions", json={"game": BOXHEAD}).json()
+    assert bh_launch["input"]["targets"]["fire"] == {"code": "Slash", "key": "/", "key_code": 191}
+    assert bh_launch["input"]["keys"]["KeyW"] == "up"
+    assert bh_launch["input"]["keys"]["Space"] == "fire"
+    assert bh_launch["input"]["buttons"]["0"] == "fire"
+
+    am_launch = client.post("/arcade/sessions", json={"game": "armor-mayhem"}).json()
+    assert am_launch["input"] == {"targets": {}, "keys": {}, "buttons": {}}
+
+    zw_desc = client.get("/arcade/controls?game=boxhead-zombie-wars").json()
+    assert {a["id"]: a["game_key"] for a in zw_desc["actions"]}["fire"] == "Space"
+    assert zw_desc["binding"]["keys"]["prev_weapon"] == "KeyQ"
+    assert zw_desc["binding"]["keys"]["next_weapon"] == "KeyE"

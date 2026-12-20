@@ -546,7 +546,20 @@ it('renders classic Flash/WASM games with authentic controls, aspect ratio, and 
  expect(screen.queryByRole('button', {name: 'Settings'})).toBeNull();
  fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
  const iframe = await screen.findByTitle('Boxhead 2Play Rooms game');
- expect(iframe.closest('.arcade-stage').style.getPropertyValue('--stage-aspect')).toBe('640/480');
+ const stageEl = iframe.closest('.arcade-stage');
+ expect(stageEl.style.getPropertyValue('--stage-aspect')).toBe('640/480');
+ expect(Number(stageEl.style.getPropertyValue('--stage-ratio'))).toBeCloseTo(640 / 480, 4);
+ expect(iframe.closest('main.arcade')).toHaveAttribute('data-shell-cabinet');
+ // Live upscaling preset switcher, FPS HUD toggle, and Boxhead Controls drawer
+ const postMessage = vi.fn();
+ Object.defineProperty(iframe, 'contentWindow', {value: {postMessage, focus: vi.fn()}, configurable: true});
+ fireEvent.click(screen.getByRole('button', {name: 'Pixel'}));
+ expect(postMessage).toHaveBeenCalledWith({type: 'arcade-display', upscale: 'pixel', perfHud: false}, 'http://localhost:8000');
+ fireEvent.click(screen.getByRole('button', {name: 'FPS'}));
+ expect(postMessage).toHaveBeenCalledWith({type: 'arcade-display', upscale: 'pixel', perfHud: true}, 'http://localhost:8000');
+ fireEvent.click(screen.getByRole('button', {name: 'Controls'}));
+ expect(screen.getByRole('complementary', {name: 'Boxhead controls and display'})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button', {name: 'Close'}));
  fireEvent.click(screen.getByRole('button', {name: 'Host Co-op'}));
  fireEvent.click(await screen.findByRole('button', {name: 'Open Co-op Room'}));
  expect(await screen.findByDisplayValue(/coop=zomb1234&role=guest/)).toBeInTheDocument();

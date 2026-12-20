@@ -98,4 +98,38 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(within(dialog).queryByText(/Co-op/)).toBeNull();
     expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/openbf');
   });
+
+  it('filters Classic Games by category and lets players launch any Boxhead Series game from the detail picker', () => {
+    const onMode = vi.fn();
+    const multiGames = [
+      { id: 'sprint', title: 'Sprint', shell: true },
+      { id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash' },
+      { id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', coop: true },
+      { id: 'boxhead-zombie-wars', title: 'Boxhead: The Zombie Wars', kind: 'flash' },
+    ];
+    const hub = rstrisHubFor(multiGames);
+    const { rerender } = render(
+      <MemoryRouter>
+        <ModeLobby games={multiGames} hub={hub} detail={null} guest={false} canSignIn
+          recipes={[]} coopRooms={[]} onMode={onMode} />
+      </MemoryRouter>,
+    );
+    const filterGroup = screen.getByRole('group', { name: 'Filter games' });
+    fireEvent.click(within(filterGroup).getByRole('button', { name: 'Boxhead' }));
+    const shelf = screen.getByRole('region', { name: /Classic Games/i });
+    expect(within(shelf).getByText('Boxhead 2Play Rooms')).toBeTruthy();
+    expect(within(shelf).getByText('Boxhead: The Zombie Wars')).toBeTruthy();
+    expect(within(shelf).queryByText('Armor Mayhem')).toBeNull();
+
+    rerender(
+      <MemoryRouter>
+        <ModeLobby games={multiGames} hub={hub} detail={multiGames[2]} guest={false} canSignIn
+          recipes={[]} coopRooms={[]} onMode={onMode} />
+      </MemoryRouter>,
+    );
+    const series = screen.getByRole('region', { name: /Boxhead Series/i });
+    const zwCard = within(series).getByText('Zombie Wars').closest('.portal-series-card');
+    fireEvent.click(within(zwCard).getByRole('button', { name: 'Play' }));
+    expect(onMode).toHaveBeenCalledWith('boxhead-zombie-wars');
+  });
 });

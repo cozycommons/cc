@@ -4,11 +4,11 @@ import {Moon, Sun} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
 import {playerBase} from './playerOrigin';
-import Controls from './Controls';
+import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
 import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
-import ModeLobby, {rstrisHubFor} from './ModeLobby';
+import ModeLobby, {rstrisHubFor, BOXHEAD_ORDER} from './ModeLobby';
 import FridgeShelf from '../fridge/FridgeShelf.jsx';
 import RunHistory from './RunHistory';
 import Leaderboards, {BOARD_MODES} from './Leaderboards';
@@ -26,6 +26,111 @@ const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 
 const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)'};
 
 const FOCUS_KEY = 'arcade.practice.focus';
+const CLASSIC_DISPLAY_KEY = 'arcade.classic.display';
+const BOXHEAD_GUEST_CONTROLS_KEY = 'arcade.boxhead.controls';
+const UPSCALE_OPTIONS = [
+  {id: 'crisp', label: 'HD Sharp', title: 'Crisp contrast-sharpened upscale for 640×480 sprites'},
+  {id: 'pixel', label: 'Pixel', title: 'Nearest-neighbor crisp pixel upscale'},
+  {id: 'smooth', label: 'Smooth', title: 'Maximum Flash vector anti-aliasing'},
+  {id: 'perf', label: 'Max FPS', title: 'Lightweight low-detail path for big zombie waves'},
+];
+const DEFAULT_CLASSIC_DISPLAY = {v: 2, upscale: 'crisp', frameRate: 60, perfHud: false, mouseAssist: false, autoPause: false};
+const BOXHEAD_GAMES = new Set(BOXHEAD_ORDER);
+const BOXHEAD_TAB_LABELS = {
+  'boxhead-2play': '2Play',
+  'boxhead-zombie-wars': 'Zombie Wars',
+  'boxhead-more-rooms': 'More Rooms',
+  'boxhead-rooms': 'The Rooms',
+  'boxhead-halloween': 'Halloween',
+};
+const BOXHEAD_ACTIONS_BY_GAME = {
+  'boxhead-2play': [
+    {id: 'up', name: 'Move up', game_key: 'ArrowUp'},
+    {id: 'down', name: 'Move down', game_key: 'ArrowDown'},
+    {id: 'left', name: 'Move left', game_key: 'ArrowLeft'},
+    {id: 'right', name: 'Move right', game_key: 'ArrowRight'},
+    {id: 'fire', name: 'Shoot / Use', game_key: 'Slash'},
+    {id: 'prev_weapon', name: 'Prev weapon', game_key: 'Comma'},
+    {id: 'next_weapon', name: 'Next weapon', game_key: 'Period'},
+    {id: 'pause', name: 'Pause', game_key: 'KeyP'},
+  ],
+  'boxhead-zombie-wars': [
+    {id: 'up', name: 'Move up', game_key: 'ArrowUp'},
+    {id: 'down', name: 'Move down', game_key: 'ArrowDown'},
+    {id: 'left', name: 'Move left', game_key: 'ArrowLeft'},
+    {id: 'right', name: 'Move right', game_key: 'ArrowRight'},
+    {id: 'fire', name: 'Shoot / Use', game_key: 'Space'},
+    {id: 'prev_weapon', name: 'Prev weapon', game_key: 'KeyZ'},
+    {id: 'next_weapon', name: 'Next weapon', game_key: 'KeyX'},
+    {id: 'pause', name: 'Pause', game_key: 'KeyP'},
+  ],
+};
+const BOXHEAD_CLASSIC_ACTIONS = [
+  {id: 'up', name: 'Move up', game_key: 'ArrowUp'},
+  {id: 'down', name: 'Move down', game_key: 'ArrowDown'},
+  {id: 'left', name: 'Move left', game_key: 'ArrowLeft'},
+  {id: 'right', name: 'Move right', game_key: 'ArrowRight'},
+  {id: 'fire', name: 'Shoot / Use', game_key: 'Space'},
+  {id: 'pause', name: 'Pause', game_key: 'KeyP'},
+];
+function boxheadActionsFor(id) {
+  return BOXHEAD_ACTIONS_BY_GAME[id] || BOXHEAD_CLASSIC_ACTIONS;
+}
+function boxheadSoloKeysFor(id) {
+  if (id === 'boxhead-2play') return {...BOXHEAD_PRESETS.solo.keys};
+  if (id === 'boxhead-zombie-wars') return {...BOXHEAD_ZW_PRESETS.solo.keys};
+  return {...BOXHEAD_CLASSIC_PRESETS.solo.keys};
+}
+function boxheadDefaultBindingFor(id) {
+  const pad = id === 'boxhead-2play' || id === 'boxhead-zombie-wars'
+    ? {up: 12, down: 13, left: 14, right: 15, fire: 0, prev_weapon: 4, next_weapon: 5, pause: 9}
+    : {up: 12, down: 13, left: 14, right: 15, fire: 0, pause: 9};
+  return {keys: boxheadSoloKeysFor(id), pad};
+}
+
+function savedClassicDisplay() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CLASSIC_DISPLAY_KEY) || 'null');
+    if (raw && typeof raw === 'object') {
+      return {
+        v: 2,
+        upscale: UPSCALE_OPTIONS.some(o => o.id === raw.upscale) ? raw.upscale : DEFAULT_CLASSIC_DISPLAY.upscale,
+        frameRate: [0, 60, 100, 120, 144].includes(raw.frameRate) ? raw.frameRate : DEFAULT_CLASSIC_DISPLAY.frameRate,
+        perfHud: Boolean(raw.perfHud),
+        mouseAssist: raw.v === 2 && raw.mouseAssist === true,
+        autoPause: Boolean(raw.autoPause),
+      };
+    }
+  } catch { /* ignore */ }
+  return {...DEFAULT_CLASSIC_DISPLAY};
+}
+
+function savedGuestBoxheadControls() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BOXHEAD_GUEST_CONTROLS_KEY) || 'null');
+    if (raw && typeof raw === 'object') {
+      if (raw.keys && raw.pad) return {'boxhead-2play': raw};
+      return raw;
+    }
+  } catch { /* ignore */ }
+  return {};
+}
+
+function aspectStyle(aspect) {
+  if (!aspect) return undefined;
+  const [w, h] = String(aspect).split('/').map(Number);
+  if (w > 0 && h > 0) return {'--stage-aspect': aspect, '--stage-ratio': String(w / h)};
+  return {'--stage-aspect': aspect};
+}
+
+function invertBinding(binding) {
+  const keys = {};
+  for (const [action, code] of Object.entries(binding?.keys || {})) keys[code] = action;
+  const buttons = {};
+  for (const [action, button] of Object.entries(binding?.pad || {})) buttons[String(button)] = action;
+  return {keys, buttons};
+}
+
 function savedFocus() {
   try {
     const stored = localStorage.getItem(FOCUS_KEY);
@@ -98,12 +203,20 @@ export default function Arcade() {
   const [inputReady, setInputReady] = useState(false);
   // The page, not the game, has keyboard focus: keys would be lost while the run goes on.
   const [away, setAway] = useState(false);
-  const [touch, setTouch] = useState(() => window.matchMedia?.('(pointer: coarse)').matches ?? navigator.maxTouchPoints > 0);
+  const isTouchDevice = useRef(Boolean(window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0)).current;
+  const [touch, setTouch] = useState(isTouchDevice);
   const [haptics, setHaptics] = useState(false);
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
   const [panel, setPanel] = useState(null);
   const [shellView, setShellView] = useState('hub');
   const [theme, setTheme] = useState(savedArcadeTheme);
+  const [classicDisplay, setClassicDisplay] = useState(savedClassicDisplay);
+  const classicDisplayRef = useRef(classicDisplay);
+  classicDisplayRef.current = classicDisplay;
+  const [guestBoxhead, setGuestBoxhead] = useState(savedGuestBoxheadControls);
+  const guestBoxheadRef = useRef(guestBoxhead);
+  guestBoxheadRef.current = guestBoxhead;
+  const [padCount, setPadCount] = useState(0);
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
@@ -116,6 +229,14 @@ export default function Arcade() {
   const shellSelection = Boolean(current?.shell);
   const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm' || current?.kind === 'web_bundle';
   const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || launch?.kind === 'web_bundle' || classicSelection;
+  const classicCabinet = Boolean(launch && (launch.kind === 'flash' || launch.kind === 'wasm'));
+  const boxheadGameId = BOXHEAD_GAMES.has(launch?.game) ? launch.game : null;
+  const boxheadCabinet = Boolean(classicCabinet && boxheadGameId);
+  const installedBoxhead = BOXHEAD_ORDER.map(id => modes.find(m => m.id === id)).filter(Boolean);
+  const switchableGames = [
+    ...(rstrisHub?.shell ? [{id: 'rstris', title: 'Tetris Friends'}] : []),
+    ...modes.filter(m => m.kind === 'flash' || m.kind === 'wasm'),
+  ];
   const coopSupported = Boolean((launch?.coop && launch?.kind !== 'web_bundle') || (current?.coop && current?.kind !== 'web_bundle'));
   const historyPath = shell || shellSelection ? 'runs' : 'runs?game=' + game;
 
@@ -285,8 +406,23 @@ export default function Arcade() {
     const receive = event => {
       if (event.origin !== frameOrigin || event.source !== frame.current?.contentWindow) return;
       const {type} = event.data || {};
-      if (type === 'arcade-ready') send({type: 'arcade-launch', launch, settings: ephemeral ? GUEST_SETTINGS : settings});
-      if (type === 'arcade-input-ready') setInputReady(true);
+      if (type === 'arcade-ready') {
+        const baseSettings = ephemeral ? GUEST_SETTINGS : settings;
+        const launchSettings = classicCabinet ? {...baseSettings, display: classicDisplayRef.current} : baseSettings;
+        send({type: 'arcade-launch', launch, settings: launchSettings});
+      }
+      if (type === 'arcade-input-ready') {
+        setInputReady(true);
+        if (guest && BOXHEAD_GAMES.has(launch?.game)) {
+          const binding = guestBoxheadRef.current[launch.game] || boxheadDefaultBindingFor(launch.game);
+          send({
+            type: 'arcade-controls', ...invertBinding(binding),
+            mouseAssist: classicDisplayRef.current.mouseAssist,
+            autoPause: classicDisplayRef.current.autoPause,
+          });
+        }
+      }
+      if (type === 'arcade-pads' && Number.isInteger(event.data.count)) setPadCount(event.data.count);
       if (shell && type === 'arcade-shell-mode' && SHELL_VIEWS.has(event.data.mode)) setShellView(event.data.mode);
       if (type === 'arcade-result') {
         if (!shell) setFinished(true);
@@ -434,8 +570,69 @@ export default function Arcade() {
   }
   function update(name, value) {setSettings(previous => ({...previous, [name]: value})); setSaved(false);}
   function returnToModes() {
-    setInputReady(false); setLaunch(null); setFinished(false); setError('');
+    setInputReady(false); setLaunch(null); setFinished(false); setError(''); setPadCount(0);
     if (stage.current && document.fullscreenElement === stage.current) void document.exitFullscreen();
+  }
+  function updateClassicDisplay(patch) {
+    setClassicDisplay(prev => {
+      const next = {...prev, ...patch};
+      try { localStorage.setItem(CLASSIC_DISPLAY_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      if (frame.current?.contentWindow && classicCabinet) {
+        if ('upscale' in patch || 'perfHud' in patch) {
+          frame.current.contentWindow.postMessage({type: 'arcade-display', upscale: next.upscale, perfHud: next.perfHud}, frameOrigin);
+        }
+        if ('mouseAssist' in patch || 'autoPause' in patch) {
+          frame.current.contentWindow.postMessage({
+            type: 'arcade-controls', mouseAssist: next.mouseAssist, autoPause: next.autoPause,
+          }, frameOrigin);
+        }
+      }
+      return next;
+    });
+  }
+  function pushLiveControls(binding, display = classicDisplay) {
+    if (frame.current?.contentWindow && inputReady) {
+      frame.current.contentWindow.postMessage({
+        type: 'arcade-controls', ...invertBinding(binding),
+        mouseAssist: display.mouseAssist, autoPause: display.autoPause,
+      }, frameOrigin);
+    }
+  }
+  const boxheadKey = boxheadGameId || 'boxhead-2play';
+  const activeBoxheadBinding = !guest && controls?.game === boxheadKey
+    ? controls.binding : (guestBoxhead[boxheadKey] || boxheadDefaultBindingFor(boxheadKey));
+  const activeBoxheadActions = !guest && controls?.game === boxheadKey && controls.actions?.length
+    ? controls.actions : boxheadActionsFor(boxheadKey);
+  const isBoxheadSolo = Boolean(activeBoxheadBinding?.keys?.up === 'KeyW');
+  function rebindBoxhead(binding) {
+    if (guest) {
+      setGuestBoxhead(prev => {
+        const next = {...prev, [boxheadKey]: binding};
+        try { localStorage.setItem(BOXHEAD_GUEST_CONTROLS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+        return next;
+      });
+    } else {
+      setControls(previous => previous?.game === boxheadKey
+        ? {...previous, binding}
+        : {game: boxheadKey, actions: boxheadActionsFor(boxheadKey), binding});
+      setSettings(previous => previous ? {...previous, controls: {...previous.controls, [boxheadKey]: binding}} : previous);
+      setSaved(false);
+    }
+    pushLiveControls(binding);
+  }
+  function toggleBoxheadPreset() {
+    const nextKeys = isBoxheadSolo ? {} : boxheadSoloKeysFor(boxheadKey);
+    rebindBoxhead({keys: nextKeys, pad: {...(activeBoxheadBinding?.pad || boxheadDefaultBindingFor(boxheadKey).pad)}});
+  }
+  function switchClassicGame(nextId) {
+    if (!nextId || nextId === launch?.game) return;
+    setSearch(previous => {
+      const next = new URLSearchParams(previous);
+      next.set('game', nextId);
+      next.delete('coop'); next.delete('role');
+      return next;
+    }, {replace: true});
+    play({game: nextId});
   }
   function goToCatalog() {
     returnToModes();
@@ -460,6 +657,12 @@ export default function Arcade() {
     if (down && document.activeElement !== player) player.contentWindow.focus();
     player.contentWindow.postMessage({type: 'arcade-touch', action, down}, frameOrigin);
   }
+  function touchAim(aim) {
+    const player = frame.current;
+    if (!player?.contentWindow) return;
+    if ((aim.firing || aim.autoAim) && document.activeElement !== player) player.contentWindow.focus();
+    player.contentWindow.postMessage({type: 'arcade-aim', ...aim}, frameOrigin);
+  }
   function shellGo(target) {
     const win = frame.current?.contentWindow;
     if (!win) return;
@@ -478,7 +681,8 @@ export default function Arcade() {
     <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
     {installing && <span role="status">Installing…</span>}</label>;
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
-  const showPad = touch && touchAvailable && inputReady && !finished;
+  const padSupported = !classicLaunch || boxheadCabinet;
+  const showPad = touch && padSupported && touchAvailable && inputReady && !finished;
   const recentBest = runs.reduce((best, run) => {
     const elapsed = run.metrics?.elapsed_ms;
     return run.game === 'sprint' && run.complete && run.metrics?.lines >= 40 && elapsed > 0
@@ -497,11 +701,12 @@ export default function Arcade() {
   const shellTabs = [{id: 'hub', label: 'Hub'}, {id: 'sprint', label: 'Sprint', key: '1'}, {id: 'marathon', label: 'Marathon', key: '2'}, {id: 'battle', label: 'Battle', key: '3'}, {id: 'practice', label: 'Practice', key: '4'}, ...(launch?.rooms ? [{id: 'room', label: '2P Room', key: 'F'}] : [])];
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
   const battleWins = runs.filter(run => run.game === 'battle' && run.complete && run.metrics?.won).length;
-  return <main className="arcade" data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={shell || undefined}>
+  const unifiedCabinet = shell || classicCabinet;
+  return <main className="arcade" data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={unifiedCabinet || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/">Cozy Commons</a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}><PortalLogo /></Link></h1>
-      {launch && !shell && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
+      {launch && !unifiedCabinet && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
       {!shell && !unranked && !classicSelection && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
       <button type="button" className="arcade-theme-toggle" aria-pressed={theme === 'light'}
         onMouseDown={event => event.preventDefault()} onClick={toggleTheme}
@@ -531,6 +736,62 @@ export default function Arcade() {
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('runs', event)}>Your runs</button>}
         {touchAvailable && touch && navigator.vibrate && <button type="button" aria-pressed={haptics}
           onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
+        {document.fullscreenEnabled && <button type="button" onMouseDown={event => event.preventDefault()}
+          onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
+      </div>
+    </div>}
+    {classicCabinet && <div className="arcade-shell-subbar arcade-classic-subbar">
+      <div className="arcade-classic-head">
+        <button type="button" className="arcade-shell-back" onClick={goToCatalog} disabled={launching}>← All Games</button>
+        {switchableGames.length > 1 ? (
+          <select className="arcade-game-jump" aria-label="Switch game" value={launch.game} disabled={launching}
+            onChange={e => switchClassicGame(e.target.value)}>
+            {switchableGames.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+        ) : (
+          <strong className="arcade-classic-title">{launch.title || current?.title}</strong>
+        )}
+      </div>
+      {boxheadCabinet && installedBoxhead.length > 1 && <nav className="arcade-shell-tabs" aria-label="Boxhead Series games">
+        {installedBoxhead.map(item => <button key={item.id} type="button"
+          className={launch.game === item.id ? 'active' : undefined}
+          disabled={launching}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => switchClassicGame(item.id)}>
+          {BOXHEAD_TAB_LABELS[item.id] || item.title}
+        </button>)}
+      </nav>}
+      {launch.kind === 'flash' && <div className="arcade-shell-tabs" role="group" aria-label="Upscaling and performance">
+        {UPSCALE_OPTIONS.map(opt => <button key={opt.id} type="button"
+          className={classicDisplay.upscale === opt.id ? 'active' : undefined}
+          aria-pressed={classicDisplay.upscale === opt.id} title={opt.title}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => updateClassicDisplay({upscale: opt.id})}>
+          {opt.label}
+        </button>)}
+      </div>}
+      <div className="arcade-shell-tools">
+        {boxheadCabinet && <button type="button"
+          aria-pressed={isBoxheadSolo}
+          title={isBoxheadSolo ? 'Switch to Classic Arrows keyboard' : 'Switch to Modern WASD + Space'}
+          onMouseDown={event => event.preventDefault()}
+          onClick={toggleBoxheadPreset}>
+          {isBoxheadSolo ? 'Solo WASD' : (boxheadKey === 'boxhead-2play' ? 'Classic 2P' : 'Arrows')}
+        </button>}
+        {boxheadCabinet && <button type="button" aria-expanded={panel === 'classic-controls'} aria-controls="arcade-classic-controls"
+          onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('classic-controls', event)}>
+          Controls
+        </button>}
+        {launch.kind === 'flash' && <button type="button" aria-pressed={classicDisplay.perfHud}
+          title="Toggle live FPS and frame-time HUD"
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => updateClassicDisplay({perfHud: !classicDisplay.perfHud})}>
+          FPS
+        </button>}
+        {coopSupported && session && <button type="button" aria-expanded={panel === 'coop'} aria-controls="arcade-coop-panel"
+          onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('coop', event)}>Host Co-op</button>}
+        {!finished && <button type="button" onMouseDown={event => event.preventDefault()}
+          onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
         {document.fullscreenEnabled && <button type="button" onMouseDown={event => event.preventDefault()}
           onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
       </div>
@@ -565,9 +826,9 @@ export default function Arcade() {
           {touch && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
           </>}
-        </ModeLobby> : <div className="arcade-layout" data-touch={!classicLaunch && touch && touchAvailable || undefined} data-centered={shell || undefined}>
-        <div className="arcade-stage" ref={stage} data-touch={!classicLaunch && touch && touchAvailable || undefined} data-shell-pad={shell && touchAvailable || undefined}
-          style={launch?.aspect ? {'--stage-aspect': launch.aspect} : undefined}>
+        </ModeLobby> : <div className="arcade-layout" data-touch={padSupported && touch && touchAvailable || undefined} data-centered={unifiedCabinet || undefined}>
+        <div className="arcade-stage" ref={stage} data-touch={padSupported && touch && touchAvailable || undefined} data-shell-pad={(shell || boxheadCabinet) && touchAvailable || undefined}
+          style={aspectStyle(launch?.aspect || current?.aspect)}>
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
             {away && !finished && <button className="arcade-refocus" onClick={refocus}>
@@ -587,8 +848,8 @@ export default function Arcade() {
           </div>
           <button className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
             onClick={() => void document.exitFullscreen()}>Exit fullscreen</button>
-          {!classicLaunch && showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} haptics={haptics}/>}
-          {shell && touchAvailable && <div className="arcade-shell-pad-toggle">
+          {padSupported && showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} onAim={boxheadCabinet ? touchAim : undefined} haptics={haptics}/>}
+          {(shell || (boxheadCabinet && (isTouchDevice || touch))) && touchAvailable && <div className="arcade-shell-pad-toggle">
             <button type="button" aria-expanded={touch} onMouseDown={event => event.preventDefault()}
               onClick={() => setTouch(value => !value)}>{touch ? 'Hide buttons' : 'Show buttons'}</button>
           </div>}
@@ -601,6 +862,28 @@ export default function Arcade() {
             {handling && <div><dt>Handling</dt><dd>{handling.das_ms} / {handling.arr_ms} ms</dd></div>}
           </dl> : <p className="arcade-shell-guest">Sign in to sync personal bests, HHKB keys &amp; Coaching v2</p>}
           <p className="arcade-shell-keys">1–4 Modes · F Friend Room · H Help · Esc Pause</p>
+        </section> : classicCabinet ? <section className="arcade-shell-strip arcade-classic-strip" aria-label={(launch.title || 'Game') + ' controls and status'}>
+          <div className="arcade-classic-meta">
+            {boxheadCabinet ? (
+              <p className="arcade-shell-keys">
+                {isBoxheadSolo
+                  ? `WASD Move · Space${classicDisplay.mouseAssist ? ' / Right-click' : ''} Shoot · ${boxheadKey === 'boxhead-2play' || boxheadKey === 'boxhead-zombie-wars' ? 'Q/E' : '1–9'}${classicDisplay.mouseAssist ? ' / Scroll' : ''} Weapons · 0–9 Direct · P Pause`
+                  : boxheadKey === 'boxhead-2play'
+                    ? 'P1 Arrows + / + ,/. · P2 WASD + Space + Q/E · P Pause'
+                    : boxheadKey === 'boxhead-zombie-wars'
+                      ? 'Arrows Move · Space Shoot · Z/X Weapons · 1–9 Direct · P Pause'
+                      : 'Arrows Move · Space Shoot · 1–9 Weapons · P Pause'}
+              </p>
+            ) : (
+              <p className="arcade-shell-keys">{launch.controls_hint || current?.controls_hint || 'Use keyboard and mouse inside the game.'}</p>
+            )}
+            {padCount > 0 && <span className="arcade-pad-pill">{padCount >= 2 ? '2P Couch Gamepads' : 'Gamepad Ready'}</span>}
+          </div>
+          {coopRoom && inputReady && coopSupported && session && (
+            <div className="arcade-classic-coop-status">
+              <CoopHost room={coopRoom.room} player={frame} origin={frameOrigin} request={request} />
+            </div>
+          )}
         </section> : <aside className="arcade-side">
           {current && <div className="arcade-mode"><h2>{current.title}</h2>{(current.description || TAGLINES[current.id]) && <p>{current.description || TAGLINES[current.id]}</p>}</div>}
           <div className="arcade-actions">
@@ -642,6 +925,35 @@ export default function Arcade() {
         {launch && coopSupported && session && panel === 'coop' && <CoopDrawer
           gameId={launch.game || game} room={coopRoom} creating={creatingCoop}
           onCreateRoom={openCoopRoom} onClose={closePanel} closeRef={panelClose} />}
+        {boxheadCabinet && panel === 'classic-controls' && <aside id="arcade-classic-controls" className="arcade-drawer" aria-label="Boxhead controls and display">
+          <div className="arcade-drawer-head"><h2>Controls &amp; Display</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
+          <section className="arcade-settings" aria-label="Display and performance">
+            <label>Upscaling
+              <select value={classicDisplay.upscale} onChange={e => updateClassicDisplay({upscale: e.target.value})}>
+                {UPSCALE_OPTIONS.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
+              </select>
+            </label>
+            <label>Frame pacing
+              <select value={classicDisplay.frameRate} onChange={e => updateClassicDisplay({frameRate: Number(e.target.value)})}>
+                <option value={60}>60 fps (Smooth)</option>
+                <option value={120}>120 fps (Low latency)</option>
+                <option value={144}>144 fps</option>
+                <option value={0}>50 fps (Original)</option>
+              </select>
+            </label>
+            <label className="arcade-check"><input type="checkbox" checked={classicDisplay.mouseAssist} onChange={e => updateClassicDisplay({mouseAssist: e.target.checked})}/>Experimental: Mouse aim &amp; fire (Right-click + cursor · Scroll weapons)</label>
+            {boxheadKey !== 'boxhead-zombie-wars' ? (
+              <label className="arcade-check"><input type="checkbox" checked={classicDisplay.autoPause} onChange={e => updateClassicDisplay({autoPause: e.target.checked})}/>Auto-pause when switching tabs</label>
+            ) : (
+              <p className="arcade-note" style={{gridColumn: '1 / -1'}}>Native auto-pause on tab/window switch is built into Zombie Wars.</p>
+            )}
+            <label className="arcade-check"><input type="checkbox" checked={classicDisplay.perfHud} onChange={e => updateClassicDisplay({perfHud: e.target.checked})}/>Performance HUD</label>
+            {!guest && settings && <label className="arcade-check"><input type="checkbox" checked={settings.sound} onChange={e => update('sound', e.target.checked)}/>Sound</label>}
+          </section>
+          <Controls game={boxheadKey} actions={activeBoxheadActions} binding={activeBoxheadBinding} onChange={rebindBoxhead}/>
+          <p className="arcade-note">Sub-tick tap latching, keyboard/gamepad bindings, upscaling, and mouse assist apply immediately. Frame pacing and Max FPS quality apply on next game launch.</p>
+          {!guest && settings && <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save controls</button>{saved && <span role="status">Saved</span>}</div>}
+        </aside>}
         {!unranked && session && settings && panel === 'settings' && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <section className="arcade-settings" aria-label="Player & Handling">
@@ -669,7 +981,7 @@ export default function Arcade() {
             {!shell && !shellSelection && <label>Frame rate <select value={settings.frame_rate} onChange={e => update('frame_rate', Number(e.target.value))}>{[0,60,100,144,240].map(rate => <option key={rate} value={rate}>{rate ? rate + ' fps' : 'Game default'}</option>)}</select></label>}
             <label className="arcade-check"><input type="checkbox" checked={settings.sound} onChange={e => update('sound', e.target.checked)}/>Sound</label>
           </section>
-          {!shell && controls?.game === game && <Controls actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
+          {!shell && controls?.game === game && <Controls game={game} actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
           <p className="arcade-note">{shell || shellSelection
             ? 'In-game name applies on next game launch. DAS, ARR and frame rate are set in the game’s own Settings, from its pause menu.'
             : 'Settings and controls apply to the next game.'}</p>
