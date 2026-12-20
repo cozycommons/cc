@@ -56,8 +56,8 @@ blueprint:
         If this is a pure question with no code change needed, answer concisely at a high level and finish.
 
         Otherwise:
-        1. Implement the change following hard invariants in AGENTS.md (such as migration numbering, loopback guards, and avoiding stacked PRs in the merge queue), keeping changes pragmatic and lean.
-        2. Run only the proportional local checks needed to be confident CI will pass.
+        1. Engineer a clean, proportional solution following the standards and invariants in AGENTS.md (such as migration numbering, loopback guards, and avoiding stacked PRs in the merge queue)—own all low-level technical, schema, and implementation decisions yourself.
+        2. Write and run proportional tests and local checks to verify the change thoroughly.
         3. Commit, push a branch, and open a PR targeting `main`.
         4. Monitor CI checks actively. If any check fails, read the failure logs, fix it immediately, push a batched fix, and keep watching until green.
         5. As soon as required checks pass, merge (or enable auto-merge and confirm it lands) into `main` without asking the user. Never bypass branch protections.
