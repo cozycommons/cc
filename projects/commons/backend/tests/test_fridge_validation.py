@@ -668,6 +668,11 @@ def test_ticket_v1_and_v2_forgery_tampering_and_domain_separation(tmp_path):
         flipped = v2[:idx] + ('A' if v2[idx] != 'A' else 'B') + v2[idx + 1:]
         assert cache.open_ticket_with_origin(SECRET, flipped) is None
 
+    # Non-canonical trailing base64url pad bits on the final character must also fail
+    alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    non_canonical = v2[:-1] + alphabet[alphabet.index(v2[-1]) ^ 1]
+    assert cache.open_ticket_with_origin(SECRET, non_canonical) is None
+
     # Truncated and malformed v2 tickets
     assert cache.open_ticket_with_origin(SECRET, v2[:-4]) is None
     assert cache.open_ticket_with_origin(SECRET, 'v2_' + 'A' * 95) is None

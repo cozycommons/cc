@@ -5,15 +5,17 @@ import {MemoryRouter} from 'react-router-dom';
 import Arcade from './Arcade';
 const shared=vi.hoisted(()=>({session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
-vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:{
+const mockSupabase=vi.hoisted(()=>({
  auth:{getSession:async()=>({data:{session:shared.session}}),
  onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}), signInWithOAuth:vi.fn()}
-}})}));
+}));
+vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:mockSupabase})}));
 vi.mock('../api',()=>({getUrl:()=> 'http://localhost:8000'}));
 beforeEach(()=>{
  shared.bundle={installed:true,can_install:false};
  shared.profile=null;
  shared.session={user:{id:'alice'},access_token:'test-access'};
+ mockSupabase.auth.signInWithOAuth.mockClear();
  vi.stubGlobal('fetch',vi.fn(async(url,options={})=>({ok:true,json:async()=>{
   if(url.endsWith('/account'))return shared.profile ?? {user_id:'alice'};
   if(url.split('?')[0].endsWith('/runs'))return [];
