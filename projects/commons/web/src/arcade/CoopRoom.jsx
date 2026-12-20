@@ -132,7 +132,7 @@ export function CoopGuest({room, request}) {
             for (const [btn, code] of GUEST_PAD_MAP) if (isDown(btn)) now.add(code);
           }
           for (const code of now) if (!padHeld.has(code)) { padHeld.add(code); setSource(code, 'pad', true); }
-          for (const code of [...padHeld]) if (!now.has(code)) { padHeld.delete(code); setSource(code, 'pad', false); }
+          for (const code of padHeld) if (!now.has(code)) { padHeld.delete(code); setSource(code, 'pad', false); }
           padRaf = pads.length ? requestAnimationFrame(poll) : null;
         };
         window.addEventListener('gamepadconnected', () => {

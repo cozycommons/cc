@@ -31,8 +31,8 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
   const isBoxhead = BOXHEAD_GAMES.has(options.game);
   const isBoxhead2P = options.game === 'boxhead-2play';
   const hasAimMod = BOXHEAD_AIM_GAMES.has(options.game);
-  let keys = {...(initialKeys || {})};
-  let buttons = {...(initialButtons || {})};
+  let keys = {...initialKeys};
+  let buttons = {...initialButtons};
   let mouseAssist = Boolean(isBoxhead && options.mouseAssist === true);
   let autoPause = Boolean(isBoxhead && options.game !== 'boxhead-zombie-wars' && options.autoPause === true);
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
@@ -123,7 +123,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       const [code, key, keyCode] = AIM_KEYS[k];
       dispatchRaw('keydown', code, key, keyCode);
     }
-    for (const k of [...aimHeld]) if (!active.has(k)) {
+    for (const k of aimHeld) if (!active.has(k)) {
       aimHeld.delete(k);
       const [code, key, keyCode] = AIM_KEYS[k];
       dispatchRaw('keyup', code, key, keyCode);
@@ -295,7 +295,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       fallbackAimDirs.add(dir);
       press('keydown', dir, 'touch:aim-dir');
     }
-    for (const dir of [...fallbackAimDirs]) if (!next.has(dir)) {
+    for (const dir of fallbackAimDirs) if (!next.has(dir)) {
       fallbackAimDirs.delete(dir);
       press('keyup', dir, 'touch:aim-dir');
     }
@@ -497,7 +497,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       const [key, keyCode] = P2_KEYS[code];
       dispatchRaw('keydown', code, key, keyCode);
     }
-    for (const code of [...p2Held]) if (!p2Now.has(code)) {
+    for (const code of p2Held) if (!p2Now.has(code)) {
       p2Held.delete(code);
       const [key, keyCode] = P2_KEYS[code];
       dispatchRaw('keyup', code, key, keyCode);

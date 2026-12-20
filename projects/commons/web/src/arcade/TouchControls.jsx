@@ -83,7 +83,7 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
         send.current(dir, true);
       }
     }
-    for (const dir of [...stickDirs.current]) {
+    for (const dir of stickDirs.current) {
       if (!next.has(dir)) {
         stickDirs.current.delete(dir);
         send.current(dir, false);
