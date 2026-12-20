@@ -196,6 +196,79 @@ describe('HaloLobby', () => {
     expect(navigateTo).toHaveBeenCalledWith(inProgress.launch_url);
   });
 
+  const launchUrl = (letter) => 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + letter.repeat(64) + '#profile=wp.tok';
+
+  function openAt(entry, { rooms = [], replies }) {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const call = `${opts.method || 'GET'} ${url.split('/arcade/halo/')[1]}`;
+      calls.push(call);
+      if (call === 'GET meta') return { ok: true, json: async () => META };
+      if (call === 'GET rooms') return { ok: true, json: async () => ({ rooms }) };
+      if (replies[call]) return { ok: true, json: async () => replies[call] };
+      return { ok: false, json: async () => ({ detail: `Unexpected ${call}` }) };
+    }));
+    const navigateTo = vi.fn();
+    render(
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    return { navigateTo, calls };
+  }
+
+  it('goes straight from a play link into a new match, once', async () => {
+    const started = makeRoom({ status: 'in_progress', match_seq: 1, launch_url: launchUrl('d') });
+    const { navigateTo, calls } = openAt('/arcade/halo?play=1', {
+      replies: { 'POST rooms': makeRoom(), 'POST rooms/blood-abc123/start': started, 'GET rooms/blood-abc123': started },
+    });
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(started.launch_url));
+    await screen.findByRole('button', { name: /Join Match Now/i });
+    expect(navigateTo).toHaveBeenCalledTimes(1);
+    expect(calls.filter((call) => call === 'POST rooms')).toHaveLength(1);
+  });
+
+  it('joins the running match from Play Now instead of starting another', async () => {
+    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 3, launch_url: launchUrl('e') });
+    const { navigateTo, calls } = openAt('/arcade/halo', { rooms: [live], replies: { 'GET rooms/blood-abc123': live } });
+    await screen.findByText(/A Blood Gulch match is running/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Play Now' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(live.launch_url));
+    expect(calls.some((call) => call.startsWith('POST'))).toBe(false);
+  });
+
+  it('starts a fresh match when the listed one has gone to sleep', async () => {
+    const asleep = makeRoom({ code: 'blood-old111', status: 'in_progress', match_seq: 2, needs_relaunch: true });
+    const started = makeRoom({ status: 'in_progress', match_seq: 1, launch_url: launchUrl('f') });
+    const { navigateTo, calls } = openAt('/arcade/halo?play=1', {
+      rooms: [asleep],
+      replies: {
+        'GET rooms/blood-old111': asleep, 'POST rooms/blood-old111/leave': { left: true },
+        'POST rooms': makeRoom(), 'POST rooms/blood-abc123/start': started, 'GET rooms/blood-abc123': started,
+      },
+    });
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(started.launch_url));
+    expect(calls).toContain('POST rooms/blood-old111/leave');
+  });
+
+  it('drops a friend with an invite link into the running match, once', async () => {
+    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, launch_url: launchUrl('a') });
+    const { navigateTo } = openAt('/arcade/halo/blood-abc123?play=1', { replies: { 'GET rooms/blood-abc123': live } });
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(live.launch_url));
+    await screen.findByRole('button', { name: /Join Match Now/i });
+    expect(navigateTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the lobby and the reason when a match cannot start', async () => {
+    const { navigateTo } = openAt('/arcade/halo?play=1', { replies: { 'POST rooms': makeRoom() } });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Unexpected POST rooms\/blood-abc123\/start/);
+    expect(screen.getByRole('button', { name: 'Play Now' }).disabled).toBe(false);
+    expect(navigateTo).not.toHaveBeenCalled();
+  });
+
   it('wakes a sleeping match via POST /join when needs_relaunch is set and blocks Start when server is busy', async () => {
     mockGetSession.mockResolvedValue({ data: { session: SESSION } });
     const relaunchedUrl = 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + 'c'.repeat(64) + '&lobby=blood-abc123&map=bloodgulch#profile=wp.tok';

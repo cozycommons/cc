@@ -36,8 +36,8 @@ describe('ModeLobby Xbox spotlight', () => {
   it('launches from the spotlight and opens a game info modal', async () => {
     const onMode = vi.fn();
     renderLobby({ onMode });
-    fireEvent.click(screen.getByRole('button', { name: 'Play now' }));
-    expect(onMode).toHaveBeenCalledWith('halo-ce');
+    expect(screen.getByRole('link', { name: 'Play now' }).getAttribute('href')).toBe('/arcade/halo?play=1');
+    expect(onMode).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Game info' }));
     const dialog = await screen.findByRole('dialog');
