@@ -6,11 +6,14 @@ Apple Silicon Mac + pinned Modrinth QoL mods verified by SHA-1) plus a pre-fille
 `.minecraft/servers.dat` pointing at the Cozy Commons server.
 
 Presets:
-- `qol` (default): MojangFix StationAPI Edition (official capes, modern skins,
-  direct Mojang auth, saved server list) + HowManyItems (recipe book) + FOV Slider +
-  InventoryTweaks (sort & drag-craft) + Entity Culling (FPS) + Zume (zoom) +
-  My Movement Fix (no stuck walking keys), backed by StationAPI + Glass Config API.
-- `minimal`: Babric b1.7.3 + MojangFix 0.5.3 only (purest Beta 1.7.3 baseline).
+# - `qol` (default): MojangFix StationAPI Edition (official capes, modern skins,
+#   direct Mojang auth, saved server list) + HowManyItems (recipe book) + FOV Slider +
+#   InventoryTweaks (sort & drag-craft) + Entity Culling (FPS) + Zume (zoom) +
+#   My Movement Fix (no stuck walking keys) + EnviroSoundBeta (cave reverb & acoustic
+#   muffling), backed by StationAPI + Glass Config API.
+# - `shaders`: Everything in `qol` + Macula 1.1 GLSL shaders + 3 switchable original
+#   GLSL 120 shader packs (`CozyGoldenHour.zip`, `CozyClassicShadows.zip`, `CozyVanillaPlus.zip`).
+# - `minimal`: Babric b1.7.3 + MojangFix 0.5.3 only (purest Beta 1.7.3 baseline).
 
 Zero Mojang JARs, client binaries, or copyrighted game assets are bundled.
 """
@@ -30,6 +33,8 @@ PACK_FILENAME_SHADERS = "cozy-beta-1.7.3-shaders-prism.zip"
 PACK_FILENAME_MINIMAL = "cozy-beta-1.7.3-minimal-prism.zip"
 INSTANCE_NAME = "Cozy Commons Beta 1.7.3"
 SHADER_PACK_FILENAME = "CozyGoldenHour.zip"
+SHADER_PACK_SHADOWS = "CozyClassicShadows.zip"
+SHADER_PACK_VANILLA_PLUS = "CozyVanillaPlus.zip"
 
 # Pinned Modrinth artifacts (verified against Modrinth API & fabric.mod.json for b1.7.3)
 QOL_MOD_SPECS: list[dict[str, Any]] = [
@@ -123,6 +128,15 @@ QOL_MOD_SPECS: list[dict[str, Any]] = [
         "sha1": "3a4343eb0f73f63919e2d8e5a4dcb51e74a02f8b",
         "size": 5454,
     },
+    {
+        "uid": "cozy.envirosound",
+        "name": "EnviroSoundBeta (Cave Reverb & Acoustics)",
+        "coord": "net.alkalus:envirosound:0.2",
+        "version": "0.2",
+        "url": "https://cdn.modrinth.com/data/MyeXdZ7Y/versions/bnOc6KRn/EnviroSound-0.2.jar",
+        "sha1": "36fd32dac87ecbae8541f4de870f81facf6b6bc1",
+        "size": 70110,
+    },
 ]
 
 MINIMAL_MOD_SPECS: list[dict[str, Any]] = [
@@ -173,6 +187,7 @@ void main() {
     }
     gl_FragData[0] = outColor;
     gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
+    gl_FragData[2] = vec4(0.5, 1.0, 0.5, 1.0);
 }
 """,
     "gbuffers_textured.vsh": """#version 120
@@ -204,6 +219,7 @@ void main() {
     }
     gl_FragData[0] = outColor;
     gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
+    gl_FragData[2] = vec4(0.5, 1.0, 0.5, 1.0);
 }
 """,
     "gbuffers_terrain.vsh": """#version 120
@@ -310,6 +326,7 @@ void main() {
     }
     gl_FragData[0] = outColor;
     gl_FragData[1] = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
+    gl_FragData[2] = vec4(0.5, 1.0, 0.5, 1.0);
 }
 """,
     "composite.vsh": """#version 120
@@ -379,6 +396,121 @@ void main() {
 }
 """,
 }
+
+# OG SEUS-inspired GLSL 120 shader pack ("Cozy Classic Shadows") using Macula's native shadowmap.
+COZY_CLASSIC_SHADOWS_SHADERS: dict[str, str] = {
+    **COZY_SHADERS,
+    "composite.fsh": """#version 120
+/* SHADOWRES:2048 */
+/* SHADOWHPL:64.0 */
+uniform sampler2D gcolor;
+uniform sampler2D gdepth;
+uniform sampler2D gnormal;
+uniform sampler2D shadow;
+uniform mat4 gbufferProjectionInverse;
+uniform mat4 gbufferModelViewInverse;
+uniform mat4 shadowModelView;
+uniform mat4 shadowProjection;
+uniform vec3 sunPosition;
+uniform int worldTime;
+uniform float rainStrength;
+varying vec4 texcoord;
+void main() {
+    vec2 uv = texcoord.st;
+    vec3 c = texture2D(gcolor, uv).rgb;
+    float depth = texture2D(gdepth, uv).r;
+
+    float dayAngle = float(worldTime) / 24000.0;
+    float dayMask = smoothstep(0.0, 0.04, dayAngle) * (1.0 - smoothstep(0.49, 0.55, dayAngle));
+    float shadowWeight = dayMask * (1.0 - rainStrength * 0.85);
+
+    if (depth < 0.9995 && shadowWeight > 0.01) {
+        vec4 clipPos = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+        vec4 viewPos = gbufferProjectionInverse * clipPos;
+        viewPos /= viewPos.w;
+        vec4 worldPos = gbufferModelViewInverse * viewPos;
+        vec4 shadowPos = shadowProjection * (shadowModelView * worldPos);
+        vec3 sc = (shadowPos.xyz / shadowPos.w) * 0.5 + 0.5;
+
+        float edge = max(abs(sc.x - 0.5), abs(sc.y - 0.5));
+        float inRange = (1.0 - smoothstep(0.42, 0.49, edge)) * step(0.0, sc.z) * step(sc.z, 0.999);
+        if (inRange > 0.01) {
+            vec3 n = normalize(texture2D(gnormal, uv).xyz * 2.0 - 1.0);
+            float ndotl = max(dot(n, normalize(sunPosition)), 0.0);
+            float bias = 0.0012 + 0.0022 * (1.0 - ndotl);
+            float px = 1.0 / 2048.0;
+            float lit = 0.0;
+            lit += (sc.z - bias <= texture2D(shadow, sc.xy + vec2(px, px)).r) ? 1.0 : 0.0;
+            lit += (sc.z - bias <= texture2D(shadow, sc.xy + vec2(-px, px)).r) ? 1.0 : 0.0;
+            lit += (sc.z - bias <= texture2D(shadow, sc.xy + vec2(px, -px)).r) ? 1.0 : 0.0;
+            lit += (sc.z - bias <= texture2D(shadow, sc.xy + vec2(-px, -px)).r) ? 1.0 : 0.0;
+            lit *= 0.25;
+
+            float shade = mix(1.0, lit, inRange * shadowWeight);
+            vec3 sunLight = vec3(1.12, 1.07, 0.98);
+            vec3 skyShade = vec3(0.76, 0.84, 0.98);
+            c *= mix(skyShade, sunLight, shade);
+        }
+    }
+
+    float luma = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(vec3(luma), c, 1.15 - rainStrength * 0.14);
+    gl_FragData[0] = vec4(c, 1.0);
+}
+""",
+    "final.fsh": """#version 120
+uniform sampler2D gcolor;
+uniform float viewWidth;
+uniform float viewHeight;
+varying vec4 texcoord;
+void main() {
+    vec2 uv = texcoord.st;
+    vec3 c = texture2D(gcolor, uv).rgb;
+    vec2 px = vec2(1.5 / max(viewWidth, 1.0), 1.5 / max(viewHeight, 1.0));
+    vec3 blur = (
+        texture2D(gcolor, uv + vec2(px.x, px.y)).rgb +
+        texture2D(gcolor, uv + vec2(-px.x, px.y)).rgb +
+        texture2D(gcolor, uv + vec2(px.x, -px.y)).rgb +
+        texture2D(gcolor, uv + vec2(-px.x, -px.y)).rgb
+    ) * 0.25;
+    float bright = smoothstep(0.76, 1.18, max(blur.r, max(blur.g, blur.b)));
+    c += blur * bright * 0.20;
+    c = c / (vec3(1.0) + c * 0.12);
+    gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+""",
+}
+
+# Lightweight high-FPS crisp Beta+ shader pack ("Cozy Vanilla Plus") for laptops & integrated GPUs.
+COZY_VANILLA_PLUS_SHADERS: dict[str, str] = {
+    **COZY_SHADERS,
+    "composite.fsh": """#version 120
+uniform sampler2D gcolor;
+varying vec4 texcoord;
+void main() {
+    vec3 c = texture2D(gcolor, texcoord.st).rgb;
+    float luma = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(vec3(luma), c, 1.06);
+    gl_FragData[0] = vec4(c, 1.0);
+}
+""",
+    "final.fsh": """#version 120
+uniform sampler2D gcolor;
+varying vec4 texcoord;
+void main() {
+    vec3 c = texture2D(gcolor, texcoord.st).rgb;
+    float hi = smoothstep(0.84, 1.15, max(c.r, max(c.g, c.b)));
+    c += c * hi * 0.08;
+    gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+""",
+}
+
+SHADER_PACK_PROFILES: list[tuple[str, dict[str, str]]] = [
+    (SHADER_PACK_FILENAME, COZY_SHADERS),
+    (SHADER_PACK_SHADOWS, COZY_CLASSIC_SHADOWS_SHADERS),
+    (SHADER_PACK_VANILLA_PLUS, COZY_VANILLA_PLUS_SHADERS),
+]
 
 BASE_COMPONENTS: list[dict[str, Any]] = [
     {
@@ -664,11 +796,12 @@ def _json_bytes(obj: dict[str, Any]) -> bytes:
     return (json.dumps(obj, indent=2) + "\n").encode("utf-8")
 
 
-def build_cozy_shaderpack_zip() -> bytes:
-    """Build the original GLSL 120 CozyGoldenHour.zip shader pack for Macula 1.1."""
+def build_cozy_shaderpack_zip(shaders: dict[str, str] | None = None) -> bytes:
+    """Build an original GLSL 120 shader pack zip for Macula 1.1."""
+    files = shaders if shaders is not None else COZY_SHADERS
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for filename, source in COZY_SHADERS.items():
+        for filename, source in files.items():
             info = zipfile.ZipInfo(filename, date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, source.encode("utf-8"))
@@ -730,7 +863,8 @@ def build_prism_pack_zip(
         (".minecraft/servers.dat", build_servers_dat(server_name, server_address)),
     ]
     if preset == "shaders":
-        entries.append((f".minecraft/shaderpacks/{SHADER_PACK_FILENAME}", build_cozy_shaderpack_zip()))
+        for sp_name, sp_files in SHADER_PACK_PROFILES:
+            entries.append((f".minecraft/shaderpacks/{sp_name}", build_cozy_shaderpack_zip(sp_files)))
         entries.append((
             ".minecraft/config/macula/shaders.properties",
             f"shaderPack={SHADER_PACK_FILENAME}\nshadowResMul=1.0\n".encode("utf-8"),
