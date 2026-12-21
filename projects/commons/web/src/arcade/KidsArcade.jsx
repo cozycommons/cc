@@ -4,6 +4,7 @@ import {Home, Lock, Snowflake, Volume2, VolumeX, X} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
 import {playerAssetUrl} from './playerOrigin';
+import ModeArt from './ModeArt';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import './kids-arcade.css';
 
@@ -55,25 +56,6 @@ function tilePalette(id) {
   let hash = 0;
   for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
   return palettes[hash % palettes.length];
-}
-
-function FallbackArt({kind}) {
-  if (kind === 'flash') {
-    return <svg viewBox="0 0 320 200" aria-hidden="true">
-      <rect width="320" height="200" fill="#F3E8E2" />
-      <rect x="74" y="36" width="172" height="128" rx="22" fill="#FFFDF7" stroke="#C9B290" strokeWidth="5" />
-      <rect x="94" y="54" width="132" height="74" rx="12" fill="#3B322B" />
-      <polygon points="148,74 148,108 178,91" fill="#DFAA4E" />
-      <circle cx="116" cy="144" r="7" fill="#D4745E" />
-      <circle cx="138" cy="144" r="7" fill="#6B9071" />
-    </svg>;
-  }
-  return <svg viewBox="0 0 320 200" aria-hidden="true">
-    <rect width="320" height="200" fill="#EFE7D8" />
-    <circle cx="116" cy="84" r="34" fill="#D4745E" />
-    <rect x="164" y="54" width="64" height="64" rx="16" fill="#6B9071" />
-    <polygon points="160,114 212,172 108,172" fill="#5B82A6" />
-  </svg>;
 }
 
 function HoldButton({durationMs, requireHold = true, onComplete, className, ariaLabel, children}) {
@@ -440,7 +422,7 @@ export default function KidsArcade() {
                         aria-label={`Play ${game.title}`}
                       >
                         <span className="kids-card-art" style={{background: tilePalette(game.id)}}>
-                          {thumb ? <img src={thumb} alt="" /> : <FallbackArt kind={game.kind} />}
+                          <ModeArt mode={game.id} kind={game.kind} thumb={thumb} />
                         </span>
                         <span className="kids-card-title">{game.title}</span>
                         {game.description && <span className="kids-card-desc">{game.description}</span>}

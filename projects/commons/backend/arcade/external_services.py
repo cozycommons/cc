@@ -45,6 +45,7 @@ class ExternalService:
     url: str
     sso_path: str
     sso_secret_env: str | None
+    thumb_url: str | None = None
 
 
 def _b64url(data: bytes) -> str:
@@ -98,6 +99,8 @@ def load_services(raw_json: str | None = None) -> list[ExternalService]:
             if not ALLOWED_SECRET_ENV_RE.match(cand):
                 continue
             sso_secret_env = cand
+        raw_thumb = item.get("thumb_url")
+        thumb_url = _validate_url(str(raw_thumb)) if raw_thumb is not None and str(raw_thumb).strip() else None
         seen.add(sid)
         services.append(
             ExternalService(
@@ -108,6 +111,7 @@ def load_services(raw_json: str | None = None) -> list[ExternalService]:
                 url=url,
                 sso_path=sso_path,
                 sso_secret_env=sso_secret_env,
+                thumb_url=thumb_url,
             )
         )
     return services
@@ -121,6 +125,7 @@ def list_public_services(raw_json: str | None = None) -> list[dict]:
             "group": svc.group,
             "description": svc.description,
             "sso_enabled": svc.sso_secret_env is not None,
+            **({"thumb_url": svc.thumb_url} if svc.thumb_url else {}),
         }
         for svc in load_services(raw_json)
     ]

@@ -80,6 +80,7 @@ def test_external_routes_list_and_mint_verified_sso_ticket(monkeypatch):
             "url": "https://alpha.example.test",
             "sso_path": "/auth/cozy",
             "sso_secret_env": "ARCADE_EXT_ALPHA_SECRET",
+            "thumb_url": "https://alpha.example.test/assets/cover.png",
         }
     ]
     monkeypatch.setenv("ARCADE_EXTERNAL_GAMES_JSON", json.dumps(cfg))
@@ -96,6 +97,7 @@ def test_external_routes_list_and_mint_verified_sso_ticket(monkeypatch):
             "group": "Social Classics",
             "description": "Persistent social world.",
             "sso_enabled": True,
+            "thumb_url": "https://alpha.example.test/assets/cover.png",
         }
     ]
 
