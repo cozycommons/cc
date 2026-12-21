@@ -140,6 +140,61 @@ export function buildH1ServerCommand(launch) {
   );
 }
 
+const FPS_CONTROLS_STORAGE_KEY = 'cozy_arcade_fps_controls_v1';
+
+const DEFAULT_FPS_CONTROLS = {
+  apply: false,
+  dpi: 800,
+  sensitivity: 3.0,
+  fov: 90,
+  fps_cap: 144,
+  raw_mouse: true,
+  invert_y: false,
+  ads_mode: 'unchanged',
+};
+
+const FPS_CONTROL_PRESETS = [
+  {
+    id: 'balanced_crisp',
+    label: 'Balanced Crisp (90 FOV · 3.0 sens)',
+    values: { apply: true, sensitivity: 3.0, fov: 90, fps_cap: 144, raw_mouse: true, invert_y: false, ads_mode: 'hold' },
+  },
+  {
+    id: 'low_sens_tac',
+    label: 'Low-Sens Tac (95 FOV · 1.8 sens)',
+    values: { apply: true, sensitivity: 1.8, fov: 95, fps_cap: 240, raw_mouse: true, invert_y: false, ads_mode: 'hold' },
+  },
+  {
+    id: 'classic_cod4',
+    label: 'Classic CoD4 (80 FOV · 4.5 sens)',
+    values: { apply: true, sensitivity: 4.5, fov: 80, fps_cap: 125, raw_mouse: true, invert_y: false, ads_mode: 'hold' },
+  },
+  {
+    id: 'ingame',
+    label: 'Use In-Game Settings',
+    values: { apply: false },
+  },
+];
+
+export function computeCmPer360(dpi, sensitivity, mYaw = 0.022) {
+  const d = Number(dpi);
+  const s = Number(sensitivity);
+  if (!Number.isFinite(d) || !Number.isFinite(s) || d <= 0 || s <= 0) return null;
+  return Number(((2.54 * 360) / (d * s * mYaw)).toFixed(1));
+}
+
+function loadSavedFpsControls() {
+  try {
+    const raw = window.localStorage.getItem(FPS_CONTROLS_STORAGE_KEY);
+    if (!raw) return DEFAULT_FPS_CONTROLS;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_FPS_CONTROLS;
+    return { ...DEFAULT_FPS_CONTROLS, ...parsed };
+  } catch {
+    return DEFAULT_FPS_CONTROLS;
+  }
+}
+
 export function buildCozyLauncherUri({ game = 'h1', room, ticket, apiBase }) {
   if (!room || !ticket) return '';
   const params = new URLSearchParams({ game, room, ticket });
@@ -167,6 +222,19 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   const [botsCount, setBotsCount] = useState(10);
   const [botDifficulty, setBotDifficulty] = useState(1);
   const [maxClients, setMaxClients] = useState(12);
+  const [fpsControls, setFpsControls] = useState(loadSavedFpsControls);
+
+  const updateFpsControls = useCallback((patch) => {
+    setFpsControls((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(FPS_CONTROLS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota / private mode failures
+      }
+      return next;
+    });
+  }, []);
 
   const apiBase = getUrl().replace(/\/$/, '');
   const token = session?.access_token || '';
@@ -413,8 +481,18 @@ export default function H1Lobby({ onLaunchUri } = {}) {
     setBusy(true);
     setError('');
     try {
+      const controlsPayload = {
+        apply: Boolean(fpsControls.apply),
+        sensitivity: Number(fpsControls.sensitivity) || 3.0,
+        fov: Number(fpsControls.fov) || 90,
+        fps_cap: Number(fpsControls.fps_cap) || 0,
+        raw_mouse: Boolean(fpsControls.raw_mouse),
+        invert_y: Boolean(fpsControls.invert_y),
+        ads_mode: fpsControls.ads_mode || 'unchanged',
+      };
       const issued = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/launch-ticket`, {
         method: 'POST',
+        body: JSON.stringify({ controls: controlsPayload }),
       });
       const uri = buildCozyLauncherUri({
         game: 'h1',
@@ -752,6 +830,120 @@ export default function H1Lobby({ onLaunchUri } = {}) {
                   >
                     {busy ? 'Opening…' : 'Launch in H1-Mod (1-Click)'}
                   </button>
+                </div>
+                <div className="halo-card" data-testid="h1-fps-controls">
+                  <h4>FPS Controls &amp; Sensitivity (Shared Profile)</h4>
+                  <div className="halo-preset-grid">
+                    {FPS_CONTROL_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="halo-btn"
+                        onClick={() => updateFpsControls(p.values)}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="halo-field">
+                    <span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(fpsControls.apply)}
+                        onChange={(e) => updateFpsControls({ apply: e.target.checked })}
+                      />{' '}
+                      Apply Cozy FPS controls on 1-Click launch (otherwise keep in-game <code>players2/</code>)
+                    </span>
+                  </label>
+                  {fpsControls.apply && (
+                    <div className="halo-grid">
+                      <label className="halo-field">
+                        <span>Mouse DPI (cm/360° helper)</span>
+                        <input
+                          type="number"
+                          min={100}
+                          max={25600}
+                          step={50}
+                          aria-label="Mouse DPI"
+                          value={fpsControls.dpi}
+                          onChange={(e) => updateFpsControls({ dpi: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="halo-field">
+                        <span>
+                          Sensitivity{' '}
+                          {computeCmPer360(fpsControls.dpi, fpsControls.sensitivity)
+                            ? `(${computeCmPer360(fpsControls.dpi, fpsControls.sensitivity)} cm/360°)`
+                            : ''}
+                        </span>
+                        <input
+                          type="number"
+                          min={0.1}
+                          max={30}
+                          step={0.1}
+                          aria-label="Mouse Sensitivity"
+                          value={fpsControls.sensitivity}
+                          onChange={(e) => updateFpsControls({ sensitivity: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="halo-field">
+                        <span>FOV (cg_fov)</span>
+                        <input
+                          type="number"
+                          min={65}
+                          max={120}
+                          step={1}
+                          aria-label="Field of View"
+                          value={fpsControls.fov}
+                          onChange={(e) => updateFpsControls({ fov: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="halo-field">
+                        <span>FPS Cap (0 = uncapped)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={300}
+                          step={1}
+                          aria-label="FPS Cap"
+                          value={fpsControls.fps_cap}
+                          onChange={(e) => updateFpsControls({ fps_cap: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="halo-field">
+                        <span>ADS Mode (MOUSE2)</span>
+                        <select
+                          aria-label="ADS Mode"
+                          value={fpsControls.ads_mode}
+                          onChange={(e) => updateFpsControls({ ads_mode: e.target.value })}
+                        >
+                          <option value="unchanged">Keep In-Game Bind</option>
+                          <option value="hold">Hold ADS (+speed_throw)</option>
+                          <option value="toggle">Toggle ADS (toggleads_throw)</option>
+                        </select>
+                      </label>
+                      <label className="halo-field">
+                        <span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(fpsControls.raw_mouse)}
+                            onChange={(e) => updateFpsControls({ raw_mouse: e.target.checked })}
+                          />{' '}
+                          Raw Mouse (zero accel / smoothing)
+                        </span>
+                      </label>
+                      <label className="halo-field">
+                        <span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(fpsControls.invert_y)}
+                            onChange={(e) => updateFpsControls({ invert_y: e.target.checked })}
+                          />{' '}
+                          Invert Y-Axis
+                        </span>
+                      </label>
+                    </div>
+                  )}
                 </div>
                 <p>
                   Uses the single cross-platform Cozy Arcade thin launcher (1-time setup:{' '}

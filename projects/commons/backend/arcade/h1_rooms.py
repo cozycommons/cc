@@ -21,7 +21,7 @@ import re
 import secrets
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -502,6 +502,24 @@ class H1TransferHostRequest(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
 
 
+class FpsControlsProfile(BaseModel):
+    """Cross-game FPS sensitivity & control profile (CoD/Quake m_yaw=0.022 scale)."""
+
+    model_config = ConfigDict(extra="forbid")
+    apply: bool = False
+    sensitivity: float = Field(default=3.0, ge=0.1, le=30.0)
+    fov: int = Field(default=90, ge=65, le=120)
+    fps_cap: int = Field(default=144, ge=0, le=300)
+    raw_mouse: bool = True
+    invert_y: bool = False
+    ads_mode: Literal["unchanged", "hold", "toggle"] = "unchanged"
+
+
+class H1LaunchTicketRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    controls: FpsControlsProfile | None = None
+
+
 class H1LaunchExchangeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ticket: str = Field(min_length=24, max_length=512)
@@ -512,14 +530,23 @@ class H1RoomHub:
         self._lock = threading.Lock()
         self._rooms: dict[str, H1Room] = {}
         self._used_launch_nonces: dict[str, int] = {}
+        self._pending_launch_controls: dict[str, tuple[int, dict[str, Any]]] = {}
 
     def _sweep_nonces_locked(self, now: float) -> None:
         cutoff = int(now)
         expired = [n for n, exp in self._used_launch_nonces.items() if exp < cutoff]
         for n in expired:
             self._used_launch_nonces.pop(n, None)
+        expired_ctrl = [n for n, (exp, _) in self._pending_launch_controls.items() if exp < cutoff]
+        for n in expired_ctrl:
+            self._pending_launch_controls.pop(n, None)
 
-    def consume_launch_ticket(self, ticket: str) -> tuple[H1Room, str]:
+    def store_launch_controls(self, nonce: str, expires_at: int, controls: dict[str, Any]) -> None:
+        with self._lock:
+            self._sweep_nonces_locked(time.time())
+            self._pending_launch_controls[nonce] = (expires_at, controls)
+
+    def consume_launch_ticket(self, ticket: str) -> tuple[H1Room, str, dict[str, Any]]:
         claims = verify_launch_ticket(ticket)
         if claims is None:
             raise HTTPException(401, "Invalid or expired H1 launch ticket.")
@@ -538,8 +565,10 @@ class H1RoomHub:
             if claims["user_id"] not in room.members:
                 raise HTTPException(403, "You are no longer a member of this MWR room.")
             self._used_launch_nonces[nonce] = claims["expires_at"]
+            pending = self._pending_launch_controls.pop(nonce, None)
+            controls = pending[1] if pending is not None else FpsControlsProfile(apply=False).model_dump()
             room.touched_at = now
-            return room, claims["user_id"]
+            return room, claims["user_id"], controls
 
     def _sweep_locked(self, now: float) -> None:
         expired = []
@@ -1194,6 +1223,7 @@ async def h1_mint_launch_ticket(
     code: str,
     request: Request,
     response: Response,
+    body: H1LaunchTicketRequest | None = None,
     user: Any = Depends(current_user),
 ) -> dict[str, Any]:
     """Mint a 120s single-use signed ticket for the `cozy-arcade://` thin launcher."""
@@ -1201,10 +1231,13 @@ async def h1_mint_launch_ticket(
     _check_code(code)
     uid = str(getattr(user, "id", ""))
     name = await run_in_threadpool(_display_name, request, user)
-    room = _hub(request).get_or_join(code, user_id=uid, name=name)
+    hub = _hub(request)
+    room = hub.get_or_join(code, user_id=uid, name=name)
     if room.status != "in_progress":
         raise HTTPException(409, "Match has not started yet.")
     issued = issue_launch_ticket(room.code, uid, room.match_seq)
+    controls = (body.controls if body and body.controls is not None else FpsControlsProfile(apply=False)).model_dump()
+    hub.store_launch_controls(issued["nonce"], issued["expires_at"], controls)
     return {
         "game": "h1",
         "room": room.code,
@@ -1222,7 +1255,7 @@ async def h1_exchange_launch_ticket(
 ) -> dict[str, Any]:
     """Exchange a single-use `h1l.` thin-launcher ticket for the typed host/guest launch payload."""
     response.headers["Cache-Control"] = "no-store"
-    room, uid = _hub(request).consume_launch_ticket(body.ticket)
+    room, uid, controls = _hub(request).consume_launch_ticket(body.ticket)
     launch = _launch_bundle(room, user_id=uid)
     if launch is None:
         raise HTTPException(409, "Match is not active.")
@@ -1241,6 +1274,7 @@ async def h1_exchange_launch_ticket(
             "score_limit": room.score_limit,
             "time_limit": room.time_limit,
         },
+        "controls": controls,
         "launch": launch,
     }
 

@@ -335,8 +335,21 @@ def test_h1_launch_ticket_and_single_use_exchange(monkeypatch):
     started = api.post(f"/arcade/h1/rooms/{code}/start").json()
     tunnel_grant = started["launch"]["tunnel_grant"]
 
-    # Mint host launch ticket -> domain-separated h1l. token.
-    minted = api.post(f"/arcade/h1/rooms/{code}/launch-ticket")
+    # Mint host launch ticket with validated FPS controls profile -> domain-separated h1l. token.
+    minted = api.post(
+        f"/arcade/h1/rooms/{code}/launch-ticket",
+        json={
+            "controls": {
+                "apply": True,
+                "sensitivity": 2.4,
+                "fov": 95,
+                "fps_cap": 144,
+                "raw_mouse": True,
+                "invert_y": False,
+                "ads_mode": "hold",
+            }
+        },
+    )
     assert minted.status_code == 200
     assert minted.headers.get("cache-control") == "no-store"
     mbody = minted.json()
@@ -347,6 +360,10 @@ def test_h1_launch_ticket_and_single_use_exchange(monkeypatch):
     assert ticket.startswith("h1l.")
     assert verify_launch_ticket(ticket) is not None
     assert verify_tunnel_grant(ticket) is None
+
+    # Reject out-of-range FPS controls (e.g. negative sensitivity, invalid ads_mode, extra keys).
+    assert api.post(f"/arcade/h1/rooms/{code}/launch-ticket", json={"controls": {"sensitivity": -1}}).status_code == 422
+    assert api.post(f"/arcade/h1/rooms/{code}/launch-ticket", json={"controls": {"ads_mode": "exec evil"}}).status_code == 422
 
     # Tunnel grant (`h1t.`) must be rejected by launch-exchange (domain separation).
     assert api.post("/arcade/h1/launch-exchange", json={"ticket": tunnel_grant}).status_code == 401
@@ -359,6 +376,10 @@ def test_h1_launch_ticket_and_single_use_exchange(monkeypatch):
     assert ebody["game"] == "h1"
     assert ebody["room"] == code
     assert ebody["settings"]["map"] == "mp_shipment"
+    assert ebody["controls"]["apply"] is True
+    assert ebody["controls"]["sensitivity"] == 2.4
+    assert ebody["controls"]["fov"] == 95
+    assert ebody["controls"]["ads_mode"] == "hold"
     assert ebody["launch"]["role"] == "host"
     assert ebody["launch"]["pinned_binary"]["sha256"] == PINNED_H1_MOD["sha256"]
     assert "server_cfg" in ebody["launch"]
@@ -366,12 +387,13 @@ def test_h1_launch_ticket_and_single_use_exchange(monkeypatch):
     # Single-use: replaying the exact same ticket is rejected with 401.
     assert api.post("/arcade/h1/launch-exchange", json={"ticket": ticket}).status_code == 401
 
-    # Guest ticket exchanges as guest with no host server_cfg.
+    # Guest ticket (empty body -> default apply=False) exchanges as guest with no host server_cfg.
     active_user["u"] = bob
     guest_ticket = api.post(f"/arcade/h1/rooms/{code}/launch-ticket").json()["ticket"]
     guest_ex = api.post("/arcade/h1/launch-exchange", json={"ticket": guest_ticket})
     assert guest_ex.status_code == 200
     assert guest_ex.json()["launch"]["role"] == "guest"
+    assert guest_ex.json()["controls"]["apply"] is False
     assert "server_cfg" not in guest_ex.json()["launch"]
 
     # Ticket minted before room reset is rejected with 409 once room returns to waiting.

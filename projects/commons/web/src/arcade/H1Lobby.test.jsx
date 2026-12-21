@@ -20,7 +20,12 @@ vi.mock('../api', () => ({
   getUrl: () => 'https://api.example.test',
 }));
 
-import H1Lobby, { buildCozyLauncherUri, buildH1ClientCommand, buildH1ServerCommand } from './H1Lobby.jsx';
+import H1Lobby, {
+  buildCozyLauncherUri,
+  buildH1ClientCommand,
+  buildH1ServerCommand,
+  computeCmPer360,
+} from './H1Lobby.jsx';
 
 const HOST_SESSION = {
   access_token: 'supa-jwt-host',
@@ -142,6 +147,8 @@ describe('H1 command helpers', () => {
     );
     expect(uri).not.toContain('password');
     expect(buildCozyLauncherUri({ game: 'h1', room: '', ticket: 'x' })).toBe('');
+    expect(computeCmPer360(800, 2.5)).toBe(20.8);
+    expect(computeCmPer360(0, 2.5)).toBeNull();
   });
 });
 
@@ -202,6 +209,7 @@ describe('H1Lobby', () => {
     };
 
     let createdBody = null;
+    let ticketBody = null;
     let started = false;
     global.fetch = vi.fn(async (url, opts) => {
       const u = String(url);
@@ -212,6 +220,7 @@ describe('H1Lobby', () => {
         return new Response(JSON.stringify(waitingRoom), { status: 200 });
       }
       if (u.endsWith('/arcade/h1/rooms/h1-abc123/launch-ticket')) {
+        ticketBody = opts?.body ? JSON.parse(opts.body) : null;
         return new Response(
           JSON.stringify({
             game: 'h1',
@@ -254,11 +263,19 @@ describe('H1Lobby', () => {
     expect(screen.getByText(/\+set sv_lanOnly 1 \+set g_password CozySecretPass99/)).toBeTruthy();
     expect(screen.getByText(/h1-mod\.exe \+connect 127\.0\.0\.1:27016 \+password CozySecretPass99/)).toBeTruthy();
 
+    // Apply a 1-click FPS controls preset and verify it flows into /launch-ticket (not the URI).
+    fireEvent.click(screen.getByRole('button', { name: /Low-Sens Tac/ }));
+    expect(screen.getByLabelText('Mouse Sensitivity').value).toBe('1.8');
+
     // 1-Click thin launcher mints a short-lived signed launch ticket and opens cozy-arcade://launch?... without leaking password.
     fireEvent.click(screen.getByRole('button', { name: 'Launch in H1-Mod (1-Click)' }));
     await waitFor(() => {
       expect(onLaunchUri).toHaveBeenCalledTimes(1);
     });
+    expect(ticketBody?.controls?.apply).toBe(true);
+    expect(ticketBody?.controls?.sensitivity).toBe(1.8);
+    expect(ticketBody?.controls?.fov).toBe(95);
+    expect(ticketBody?.controls?.ads_mode).toBe('hold');
     const launchedUri = onLaunchUri.mock.calls[0][0];
     expect(launchedUri).toContain('cozy-arcade://launch?');
     expect(launchedUri).toContain('game=h1');
