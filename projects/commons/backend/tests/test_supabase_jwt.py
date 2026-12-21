@@ -939,7 +939,6 @@ def test_revoked_session_rejected_across_sensitive_routes():
         ("POST", "/account/linked-accounts/beli", {"login": "sam@example.test", "password": "secret"}),
         ("POST", "/account/linked-accounts/spotify", {}),
         ("DELETE", "/account/linked-accounts/spotify", None),
-        ("GET", "/spotify/onboard", None),
         ("POST", f"/coach/devices/enrollments/{rid}/approve", None),
         ("POST", f"/coach/devices/{rid}/revoke", None),
         (
@@ -1009,8 +1008,6 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/account/linked-accounts/espn/token"),
         ("POST", "/account/linked-accounts/spotify"),
         ("DELETE", "/account/linked-accounts/spotify"),
-        # Spotify OAuth credential linking
-        ("GET", "/spotify/onboard"),
         # Coach device approval/denial/revocation & verified-admin map publish
         ("POST", "/coach/devices/enrollments/{enrollment_id}/approve"),
         ("POST", "/coach/devices/enrollments/{enrollment_id}/deny"),

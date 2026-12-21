@@ -12,20 +12,29 @@ service does not have to re-implement them:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import os
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import NamedTuple
 
 
 @dataclass(frozen=True)
 class OAuthState:
     owner_user_id: str
     issued_at: float
+    browser_nonce: str = field(repr=False)
+    code_verifier: str = field(repr=False)
     label: str = ""
-    return_to: str = "json"
+
+
+class IssuedOAuthState(NamedTuple):
+    state: str
+    browser_nonce: str
+    code_challenge: str
 
 
 class OAuthStateStore:
@@ -44,30 +53,40 @@ class OAuthStateStore:
             oldest = min(self._entries, key=lambda k: self._entries[k].issued_at)
             self._entries.pop(oldest, None)
 
-    def issue(self, owner_user_id: str, *, label: str = "", return_to: str = "json") -> str:
+    def issue(self, owner_user_id: str, *, label: str = "") -> IssuedOAuthState:
         if not owner_user_id:
             raise ValueError("owner_user_id is required")
         now = time.time()
         self._prune(now)
         token = secrets.token_urlsafe(24)
+        browser_nonce = secrets.token_urlsafe(24)
+        code_verifier = secrets.token_urlsafe(48)
         self._entries[token] = OAuthState(
             owner_user_id=str(owner_user_id),
             issued_at=now,
+            browser_nonce=browser_nonce,
+            code_verifier=code_verifier,
             label=(label or "").strip()[:80],
-            return_to=return_to,
         )
-        return token
+        return IssuedOAuthState(token, browser_nonce, pkce_challenge(code_verifier))
 
-    def consume(self, state: str) -> OAuthState | None:
+    def consume(self, state: str, browser_nonce: str | None) -> OAuthState | None:
         if not state:
             return None
         entry = self._entries.pop(state, None)
         if entry is None or time.time() - entry.issued_at > self._ttl:
             return None
+        if not browser_nonce or not hmac.compare_digest(entry.browser_nonce.encode(), browser_nonce.encode()):
+            return None
         return entry
 
     def clear(self) -> None:
         self._entries.clear()
+
+
+def pkce_challenge(code_verifier: str) -> str:
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 def hash_bearer_token(token: str) -> str:
