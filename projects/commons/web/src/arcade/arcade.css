@@ -806,20 +806,22 @@
   margin:0;flex:1 1 260px;padding:8px 10px;border:1px solid #b5c8d7;border-radius:5px;
   background:#f2f7fb;color:#102b45;font:12.5px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-x:auto;
 }
-.portal-cta-btn{
+.arcade-portal a.portal-cta-btn,.arcade-portal button.portal-cta-btn{
   display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid #08558f;border-radius:5px;
   background:linear-gradient(#54bcff,#178aea 48%,#0766be);color:#fff;font:bold 12.5px/1.3 Arial,sans-serif;
-  text-decoration:none;cursor:pointer;text-shadow:0 1px 1px #00376f;
+  text-decoration:none;cursor:pointer;text-shadow:0 1px 1px #00376f;box-shadow:inset 0 1px #a0e4ff,0 1px 2px #14365333;
 }
-.portal-cta-btn:hover{filter:brightness(1.06);color:#fff;text-decoration:none}
+.arcade-portal a.portal-cta-btn:hover,.arcade-portal button.portal-cta-btn:hover{filter:brightness(1.06);color:#fff;text-decoration:none}
 .portal-rail-cta{margin-top:10px}
-.portal-check-row{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;cursor:pointer}
 .portal-form-grid{
-  display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-top:12px;
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-top:12px;align-items:end;
 }
-.portal-form-grid label{display:grid;gap:4px;font-size:12.5px;color:#274258}
+.portal-form-grid label:not(.portal-check-row){display:grid;gap:4px;font-size:12.5px;color:#274258}
+.portal-check-row{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin-top:10px;font-size:13px;color:#274258;cursor:pointer}
+.portal-form-grid .portal-check-row{margin-top:0;padding:6px 0}
+.portal-check-row input[type=checkbox]{width:15px;height:15px;flex:none;margin:0;accent-color:#178aea}
 .portal-form-grid input[type=number],.portal-form-grid select{
-  padding:6px 8px;border:1px solid #9bb6cb;border-radius:4px;background:#fff;color:#102b45;font:inherit;
+  width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #9bb6cb;border-radius:4px;background:#fff;color:#102b45;font:inherit;
 }
 .portal-link-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:13px}
 .portal-link-row a:not(.portal-cta-btn){display:inline-flex;align-items:center;gap:4px;color:#075496;font-weight:bold}
