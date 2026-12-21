@@ -120,9 +120,14 @@ describe('security headers survive nginx add_header inheritance', () => {
 });
 
 
-it('lets only the Arcade document start a same-origin coach worker', () => {
+it('lets only the Arcade document start a same-origin coach worker and frame web bundles', () => {
   const policies = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test');
   expect(documentKind('/Arcade/')).toBe('arcade');
-  expect(policies.arcade).toBe(policies.general.replace("worker-src 'none'", "worker-src 'self'"));
+  expect(documentKind('/arcade/kids')).toBe('arcade');
+  expect(policies.arcade).toBe(
+    policies.general
+      .replace('frame-src https://api.example.test/arcade/frame', 'frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/w/')
+      .replace("worker-src 'none'", "worker-src 'self'"),
+  );
   expect(policies.credentials).toContain("worker-src 'none'");
 });

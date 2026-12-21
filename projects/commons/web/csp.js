@@ -19,7 +19,7 @@ export function documentKind(pathname) {
   if (credentialPage(pathname)) return 'credentials';
   let decoded;
   try { decoded = decodeURIComponent(pathname); } catch { return 'general'; }
-  if (/^\/arcade\/?$/i.test(decoded)) return 'arcade';
+  if (/^\/arcade(\/kids)?\/?$/i.test(decoded)) return 'arcade';
   return /^\/crowd-?set(\/|$)/i.test(decoded) ? 'crowdset' : 'general';
 }
 
@@ -36,7 +36,9 @@ export function serviceUrl(value) {
 export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '', playerValue = '', fridgeContentValue = '') {
   const api = serviceUrl(apiValue), supabase = serviceUrl(supabaseValue);
   // The Arcade player frame, on the API until a separate player origin is configured.
-  const frames = [api + '/arcade/frame', ...(playerValue ? [new URL(serviceUrl(playerValue)).origin + '/arcade/frame'] : [])];
+  const origins = [api, ...(playerValue ? [new URL(serviceUrl(playerValue)).origin] : [])];
+  const frames = origins.map((o) => o + '/arcade/frame');
+  const arcadeFrames = [...frames, ...origins.map((o) => o + '/arcade/w/')];
   const websocket = supabase.replace(/^http/, 'ws');
   const upload = uploadValue ? new URL(serviceUrl(uploadValue)).origin : '';
   const fridgeContent = (fridgeContentValue ? new URL(serviceUrl(fridgeContentValue)).origin : api) + '/fridge/c/';
@@ -45,7 +47,9 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
   const credentials = `${common}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/nodes ${api}/fridge/nodes/ ${api}/fridge/enrollments/ ${api}/fridge/settings ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com; media-src 'none'`;
   return {
     general,
-    arcade: general.replace("worker-src 'none'", "worker-src 'self'"),
+    arcade: general
+      .replace("frame-src " + frames.join(' '), "frame-src " + arcadeFrames.join(' '))
+      .replace("worker-src 'none'", "worker-src 'self'"),
     credentials,
     fridge: `${common.replace("frame-src 'none'", `frame-src ${fridgeContent}`)}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/library ${api}/fridge/library/ ${api}/fridge/cache ${api}/fridge/cache/ ${api}/fridge/metrics ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com ${fridgeContent}; media-src ${fridgeContent}`,
   };

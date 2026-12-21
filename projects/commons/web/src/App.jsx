@@ -48,6 +48,7 @@ const CoachApp = lazyWithRecovery(loadCoachApp);
 const Arcade = lazyWithRecovery(loadArcade);
 const MultiplayerLobbies = lazyWithRecovery(loadMultiplayerLobbies);
 const LauncherPage = lazyWithRecovery(loadLauncherPage);
+const KidsArcade = lazyWithRecovery(() => import('./arcade/KidsArcade.jsx'));
 const HaloLobby = lazyWithRecovery(loadHaloLobby);
 const H1Lobby = lazyWithRecovery(loadH1Lobby);
 const OpenbfLobby = lazyWithRecovery(loadOpenbfLobby);
@@ -108,6 +109,7 @@ export default function App() {
           <Route path="/arcade" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeWithCatalog}><Arcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/lobbies" element={<React.Suspense fallback={<ArcadeSkeleton page />}><MultiplayerLobbies /></React.Suspense>} />
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
+          <Route path="/arcade/kids" element={<React.Suspense fallback={<p>Opening Cozy Kids…</p>}><SupabaseProvider><KidsArcade /></SupabaseProvider></React.Suspense>} />
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><PreloadedSupabaseRoute load={loadHaloLobby}><HaloLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/h1/:code?" element={<React.Suspense fallback={<p>Opening Cozy MWR…</p>}><PreloadedSupabaseRoute load={loadH1Lobby}><H1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><PreloadedSupabaseRoute load={loadOpenbfLobby}><OpenbfLobby /></PreloadedSupabaseRoute></React.Suspense>} />
