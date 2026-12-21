@@ -45,7 +45,7 @@ from .web_profiles import (
     verify_launch_ticket,
     verify_profile_token,
 )
-from . import controls, github_releases, guest, practice, wire
+from . import controls, external_services, github_releases, guest, practice, wire
 from .coop import router as coop_router
 from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
@@ -204,6 +204,44 @@ def save_kids_profile(payload: KidsSettings, user=Depends(current_user), state=D
     merged = {**profile["settings"], "kids": kids_data}
     state.save_profile(str(user.id), merged)
     return kids_data
+
+
+@router.get("/external")
+def list_external_services(user=Depends(current_user)):
+    """Return config-driven self-hosted external Arcade services for signed-in members."""
+    return {"services": external_services.list_public_services()}
+
+
+@router.post("/external/{service_id}/launch")
+def launch_external_service(service_id: str, request: Request, user=Depends(current_user), state=Depends(store)):
+    """Mint a short-lived HMAC-SHA256 SSO launch URL for an external Arcade service."""
+    if not external_services.SERVICE_ID_RE.match(service_id):
+        raise HTTPException(400, "Invalid service id")
+    profile = state.profile(str(user.id))
+    nickname = str(profile.get("settings", {}).get("nickname") or "").strip()
+    email = str(getattr(user, "email", "") or "").strip()
+    meta = getattr(user, "user_metadata", None) or {}
+    full_name = str(meta.get("full_name") or meta.get("name") or "").strip()
+    username = nickname or (email.split("@", 1)[0] if "@" in email else "") or f"cozy_{str(user.id)[:8]}"
+    parts = (full_name or username).split(None, 1)
+    first_name = parts[0] if parts else username
+    last_name = parts[1] if len(parts) > 1 else "Cozy"
+    supa = getattr(request.app.state, "mcp_supabase", None)
+    is_admin = bool(supa is not None and user_role(supa, user.id) == "admin")
+    try:
+        payload = external_services.build_launch_payload(
+            service_id,
+            sub=str(user.id),
+            username=username,
+            first_name=first_name,
+            last_name=last_name,
+            is_admin=is_admin,
+        )
+    except KeyError:
+        raise HTTPException(404, "External service not found")
+    except RuntimeError:
+        raise HTTPException(503, "External service SSO is not configured")
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 @router.get("/controls")
 def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=Depends(store)):

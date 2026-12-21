@@ -431,6 +431,7 @@ function matchesFilter(game, filter) {
 export default function ModeLobby({
   games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
   recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, fridge, children, ready = true,
+  externalServices = [], launchingExternal = '', onLaunchExternal,
 }) {
   const [catalogFilter, setCatalogFilter] = useState('all');
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
@@ -471,6 +472,30 @@ export default function ModeLobby({
           </div>}
           <ul className={gridClass(filteredClassic.length)}>{filteredClassic.map((game, index) => <GameCard key={game.id} game={game} modeCount={modes.length}
             onLaunch={ready ? onMode : undefined} launching={launching} priority={index < priorityCovers} />)}</ul>
+        </section>}
+        {!detail && externalServices.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-hosted-worlds">
+          <h2 id="portal-hosted-worlds"><Users />Hosted Worlds <span aria-hidden="true">{externalServices.length} {externalServices.length === 1 ? 'world' : 'worlds'}</span></h2>
+          <ul className={gridClass(externalServices.length)}>
+            {externalServices.map(svc => <li key={svc.id}>
+              <button
+                type="button"
+                className="portal-card"
+                disabled={Boolean(launchingExternal)}
+                onClick={() => onLaunchExternal?.(svc.id)}
+                aria-label={svc.title}
+              >
+                <span className="portal-card-head">
+                  <strong>{svc.title}</strong>
+                  <span className="portal-tag">{svc.group || 'Hosted Worlds'}</span>
+                </span>
+                {svc.description && <span className="portal-summary">{svc.description}</span>}
+                <span className="portal-card-foot">
+                  <span>{svc.sso_enabled ? 'Cozy SSO · Persistent save' : 'Self-hosted'}</span>
+                  <span>{launchingExternal === svc.id ? 'Opening…' : <>Play <ChevronRight size={14} /></>}</span>
+                </span>
+              </button>
+            </li>)}
+          </ul>
         </section>}
         {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-servers">
           <h2 id="portal-servers"><Users />Friends Servers <span aria-hidden="true">1 server</span></h2>
