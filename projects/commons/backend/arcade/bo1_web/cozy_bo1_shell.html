@@ -10,6 +10,13 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
   #stage { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
   #canvas { display: block; width: min(100vw, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; background: #000; outline: none; }
+  #boot-splash { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, #1a1f2d 0%, #090b10 72%); pointer-events: none; transition: opacity 0.2s ease-out; }
+  #boot-splash[hidden] { display: none; }
+  .splash-card { width: min(420px, 88vw); padding: 20px 22px; border-radius: 12px; border: 1px solid var(--line); background: rgba(14, 16, 22, 0.92); display: grid; gap: 10px; text-align: center; }
+  .splash-title { font-size: 16px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #fef08a; }
+  .splash-sub { font: 12px ui-monospace, monospace; color: var(--dim); }
+  .splash-track { height: 6px; border-radius: 999px; background: #1d2230; overflow: hidden; }
+  .splash-fill { height: 100%; width: 32%; border-radius: 999px; background: linear-gradient(90deg, #d97706, #fef08a, #34d399); transform: translateX(0%); }
   #banner { position: fixed; top: 0; left: 0; right: 0; padding: 10px 14px; background: var(--bad); color: #fff; font-weight: 600; z-index: 4; }
   #banner[hidden] { display: none; }
   #corner { position: fixed; left: 12px; bottom: 12px; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12px system-ui, sans-serif; cursor: pointer; }
@@ -55,7 +62,16 @@
 </style>
 </head>
 <body>
-<div id="stage"><canvas id="canvas" tabindex="0" width="1280" height="720"></canvas></div>
+<div id="stage">
+  <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
+  <div id="boot-splash" hidden aria-live="polite">
+    <div class="splash-card">
+      <div class="splash-title">Cozy Black Ops · WebGPU</div>
+      <div class="splash-track"><div class="splash-fill" id="splash-fill"></div></div>
+      <div class="splash-sub" id="splash-status">Preparing WebGPU runtime…</div>
+    </div>
+  </div>
+</div>
 <div id="banner" role="alert" hidden></div>
 <button type="button" id="corner" aria-controls="hud" title="Toggle the BO1 drawer (F9)"><span id="corner-text">BO1</span><kbd>F9</kbd></button>
 <aside id="hud" aria-label="BO1 drawer">
@@ -263,6 +279,49 @@
       status.textContent = text;
       status.dataset.state = state;
       document.title = 'Cozy BO1 - ' + text;
+      var splashStatus = $('splash-status');
+      if (splashStatus) splashStatus.textContent = text;
+    }
+    var splashRaf = 0;
+    var splashStartedAt = 0;
+    var splashLastDraw = 0;
+    var bootFirstFrameMs = null;
+    var wasmCompileMs = null;
+    function stopBootSplash() {
+      if (splashRaf) {
+        cancelAnimationFrame(splashRaf);
+        splashRaf = 0;
+      }
+      var el = $('boot-splash');
+      if (el) el.hidden = true;
+    }
+    function startBootSplash(initialText) {
+      var el = $('boot-splash');
+      var fill = $('splash-fill');
+      var label = $('splash-status');
+      if (!el || !fill) return;
+      stopBootSplash();
+      splashStartedAt = performance.now();
+      splashLastDraw = 0;
+      if (label && initialText) label.textContent = initialText;
+      el.hidden = false;
+      function frame(now) {
+        if (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0) {
+          bootFirstFrameMs = Math.round(now - splashStartedAt);
+          stopBootSplash();
+          return;
+        }
+        // Throttle splash animation to 24 fps (~42 ms) so WASM/shader compilation keeps CPU/GPU headroom.
+        if (now - splashLastDraw >= 42) {
+          splashLastDraw = now;
+          var elapsed = (now - splashStartedAt) / 1000;
+          var phase = ((elapsed * 0.85) % 1.6) - 0.3;
+          fill.style.transform = 'translateX(' + (phase * 310).toFixed(1) + '%)';
+          if (label) label.textContent = (status.textContent || 'loading') + ' · ' + elapsed.toFixed(1) + 's';
+        }
+        splashRaf = requestAnimationFrame(frame);
+      }
+      splashRaf = requestAnimationFrame(frame);
     }
     function showBanner() {
       banner.textContent = blockers.join(' ');
@@ -962,6 +1021,58 @@
       throw new Error('Timed out waiting for ' + label + ' to thaw from Cozy Fridge.');
     }
 
+    if (!window.__cozyPerf) {
+      window.__cozyPerf = {
+        reset: function() {},
+        snapshot: function() {
+          var hasStats = !!(window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0);
+          return {
+            engine: 'bo1-webgpu',
+            fps: hasStats ? Number(Module._rex_webgpu_perf_stat(0).toFixed(1)) : 0,
+            p1_fps: hasStats ? Number(Module._rex_webgpu_perf_stat(1).toFixed(1)) : 0,
+            p01_fps: hasStats ? Number(Module._rex_webgpu_perf_stat(2).toFixed(1)) : 0,
+            max_ms: hasStats ? Number(Module._rex_webgpu_perf_stat(3).toFixed(2)) : 0,
+            avg_ms: hasStats ? Number(Module._rex_webgpu_perf_stat(4).toFixed(2)) : 0,
+            samples: hasStats ? Math.round(Module._rex_webgpu_perf_stat(5)) : 0,
+            boot_first_frame_ms: bootFirstFrameMs,
+            wasm_compile_ms: wasmCompileMs,
+          };
+        },
+      };
+    }
+
+    var precompiledWasmUrl = null;
+    var precompiledWasmPromise = null;
+    function startWasmPrecompile(wasmUrl, label) {
+      if (precompiledWasmPromise && precompiledWasmUrl === wasmUrl) return precompiledWasmPromise;
+      precompiledWasmUrl = wasmUrl;
+      var t0 = performance.now();
+      precompiledWasmPromise = fetchFridgeAsset(wasmUrl, label)
+        .then(function(resp) {
+          if (typeof WebAssembly.compileStreaming === 'function') {
+            return WebAssembly.compileStreaming(resp).catch(function() {
+              return fetchFridgeAsset(wasmUrl, label)
+                .then(function(r2) { return r2.arrayBuffer(); })
+                .then(function(buf) { return WebAssembly.compile(buf); });
+            });
+          }
+          return resp.arrayBuffer().then(function(buf) { return WebAssembly.compile(buf); });
+        })
+        .then(function(mod) {
+          wasmCompileMs = Math.round(performance.now() - t0);
+          appendLog('[cozy] precompiled ' + label + ' in ' + wasmCompileMs + ' ms');
+          return mod;
+        })
+        .catch(function(err) {
+          if (precompiledWasmUrl === wasmUrl) {
+            precompiledWasmPromise = null;
+            precompiledWasmUrl = null;
+          }
+          throw err;
+        });
+      return precompiledWasmPromise;
+    }
+
     async function start() {
       if (started || busy || blockers.length) return;
       if (!haveGame()) {
@@ -989,10 +1100,13 @@
       var jsUrl = fridgeBinBase + binName + '.js';
       var wasmUrl = fridgeBinBase + binName + '.wasm';
 
-      setStatus('fetching ' + binName + '.js', 'loading');
-      appendLog('[cozy] loading owner WebGPU build from ' + fridgeBinBase + binName + '.{js,wasm}');
+      startBootSplash('fetching & compiling ' + binName + '.{js,wasm}');
+      setStatus('fetching ' + binName + '.js + compiling wasm', 'loading');
+      appendLog('[cozy] loading owner WebGPU build from ' + fridgeBinBase + binName + '.{js,wasm} (parallel streaming compile)');
 
       try {
+        // Overlap WebAssembly.compileStreaming of bo1zm.wasm with bo1zm.js fetch & parse.
+        var wasmModPromise = startWasmPrecompile(wasmUrl, binName + '.wasm');
         var jsResp = await fetchFridgeAsset(jsUrl, binName + '.js');
         var jsText = await jsResp.text();
         var jsBlob = new Blob([jsText], { type: 'text/javascript' });
@@ -1004,19 +1118,10 @@
           mainScriptUrlOrBlob: jsBlob,
           locateFile: function(path) { return fridgeBinBase + path; },
           instantiateWasm: function(imports, receiveInstance) {
-            fetchFridgeAsset(wasmUrl, binName + '.wasm')
-              .then(function(resp) {
-                if (WebAssembly.instantiateStreaming) {
-                  return WebAssembly.instantiateStreaming(resp, imports).catch(function() {
-                    return fetchFridgeAsset(wasmUrl, binName + '.wasm')
-                      .then(function(r2) { return r2.arrayBuffer(); })
-                      .then(function(buf) { return WebAssembly.instantiate(buf, imports); });
-                  });
-                }
-                return resp.arrayBuffer().then(function(buf) { return WebAssembly.instantiate(buf, imports); });
-              })
-              .then(function(result) { receiveInstance(result.instance, result.module); })
+            wasmModPromise
+              .then(function(mod) { return WebAssembly.instantiate(mod, imports).then(function(instance) { receiveInstance(instance, mod); }); })
               .catch(function(err) {
+                stopBootSplash();
                 setStatus('wasm error', 'error');
                 appendLog('[cozy] wasm load failed: ' + err);
                 setDrawer(true);
@@ -1029,8 +1134,8 @@
           printErr: function(text) { appendLog(text); console.error(text); },
           setStatus: function(text) { if (text) setStatus(text, 'loading'); },
           onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); },
-          onExit: function(code) { setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
-          onAbort: function(what) { setStatus('aborted', 'error'); appendLog('abort: ' + what); },
+          onExit: function(code) { stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
+          onAbort: function(what) { stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); },
         };
 
         setStatus('starting ' + binName, 'loading');
@@ -1041,6 +1146,7 @@
         setDrawer(false);
         Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = true; });
       } catch (err) {
+        stopBootSplash();
         started = false;
         modeSelect.disabled = false;
         showBanner();
@@ -1052,6 +1158,9 @@
     }
 
     form.addEventListener('submit', function(event) { event.preventDefault(); start(); });
+    if (fridgeToken && params.get('autostart') === '1') {
+      startWasmPrecompile(deriveFridgeBinBase() + targetBinName() + '.wasm', targetBinName() + '.wasm').catch(function() {});
+    }
     var storageCheck = refreshStorage().catch(function() { return opfsGame; });
     Promise.all([gpuCheck, storageCheck]).then(function() {
       if (!blockers.length) setStatus('ready', 'idle');
