@@ -189,13 +189,12 @@ export default function H1Lobby({ onLaunchUri } = {}) {
 
   const apiFetch = useCallback(
     async (path, options = {}) => {
+      const headers = { Authorization: `Bearer ${token}` };
+      if (options.body) headers['Content-Type'] = 'application/json';
+      if (options.headers) Object.assign(headers, options.headers);
       const resp = await fetch(`${apiBase}${path}`, {
         ...options,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-          ...(options.headers || {}),
-        },
+        headers,
       });
       const payload = await resp.json().catch(() => ({}));
       if (!resp.ok) {
