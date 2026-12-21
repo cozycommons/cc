@@ -65,6 +65,10 @@ describe('Dice v2 (Roman ride)', () => {
 
   describe('demo game', () => {
     const tap = (name, scope = screen) => fireEvent.click(scope.getByRole('button', { name }));
+    const raiseScore = (team, points) => {
+      const button = screen.getByLabelText(`Raise ${team} score`);
+      for (let count = 0; count < points; count += 1) fireEvent.click(button);
+    };
     const pad = () => within(screen.getByRole('region', { name: 'Scoring' }));
     const lastPlay = () => screen.getByRole('status').textContent;
     let fetchSpy;
@@ -138,8 +142,8 @@ describe('Dice v2 (Roman ride)', () => {
     it('offers a higher target and keeps the score when the trailing team scores', () => {
       tap('Game options');
       tap(/^Fix the score/);
-      for (let count = 0; count < 5; count += 1) tap('Raise Alex & Sam score');
-      for (let count = 0; count < 4; count += 1) tap('Raise Jordan & Riley score');
+      raiseScore('Alex & Sam', 5);
+      raiseScore('Jordan & Riley', 4);
       tap('Set score to 5–4');
       tap('Offer a save?');
       tap('Play to 7');
@@ -249,7 +253,7 @@ describe('Dice v2 (Roman ride)', () => {
     it('finishes, reopens, and restores the game after starting over', () => {
       tap('Game options');
       tap(/^Fix the score/);
-      for (let count = 0; count < 5; count += 1) tap('Raise Alex & Sam score');
+      raiseScore('Alex & Sam', 5);
       tap('Set score to 5–0');
       expectScore(5, 0);
       tap('Finish game');
