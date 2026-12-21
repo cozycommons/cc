@@ -121,21 +121,29 @@ export function configureCoachBridge({
   maps = [],
   mapMeta = null,
   matches = [],
+  preserveMatches = false,
+  preserveLocalNode = false,
 }) {
   const prevShare = bridgeState.shareToken;
   const prevNode = bridgeState.localNodeUrl;
+  const prevGame = bridgeState.gameId;
   bridgeState.getToken = getToken;
   bridgeState.shareToken = shareToken || null;
   bridgeState.sharedMatch = sharedMatch || null;
   bridgeState.gameId = gameId;
-  bridgeState.localNodeUrl =
-    localNodeUrl != null ? normalizeLocalNodeUrl(localNodeUrl) : getSavedLocalNodeUrl();
-  if (prevShare !== bridgeState.shareToken || prevNode !== bridgeState.localNodeUrl) {
+  if (!preserveLocalNode) {
+    bridgeState.localNodeUrl =
+      localNodeUrl != null ? normalizeLocalNodeUrl(localNodeUrl) : getSavedLocalNodeUrl();
+  }
+  if (prevShare !== bridgeState.shareToken || prevNode !== bridgeState.localNodeUrl || prevGame !== bridgeState.gameId) {
     bridgeState.replayCache.clear();
     bridgeState.matchCache.clear();
     for (const fn of bridgeState.cacheClearers) fn(null);
   }
-  bridgeState.mapsByKey.clear();
+  if (!preserveMatches) {
+    bridgeState.mapsByKey.clear();
+    bridgeState.cloudMatchIds.clear();
+  }
   for (const m of maps || []) {
     if (m?.map_id) bridgeState.mapsByKey.set(String(m.map_id).toLowerCase(), m);
     if (m?.display_name) bridgeState.mapsByKey.set(String(m.display_name).toLowerCase(), m);
@@ -144,7 +152,6 @@ export function configureCoachBridge({
     bridgeState.mapsByKey.set(String(mapMeta.map_id).toLowerCase(), mapMeta);
     if (mapMeta.display_name) bridgeState.mapsByKey.set(String(mapMeta.display_name).toLowerCase(), mapMeta);
   }
-  bridgeState.cloudMatchIds.clear();
   if (sharedMatch?.match_id) bridgeState.cloudMatchIds.add(String(sharedMatch.match_id));
   if (sharedMatch?.public_id) bridgeState.cloudMatchIds.add(String(sharedMatch.public_id));
   for (const match of matches || []) {
@@ -356,7 +363,7 @@ async function getReplayAndMatch(matchId) {
   const token = bridgeState.getToken();
   const shareToken = bridgeState.shareToken;
   const gameId = bridgeState.gameId;
-  const cacheId = shareToken ? `shared:${shareToken}` : matchId;
+  const cacheId = shareToken ? `shared:${shareToken}` : `${gameId}:${matchId}`;
   if (!bridgeState.replayCache.has(cacheId)) {
     bridgeState.replayCache.set(
       cacheId,
@@ -402,6 +409,8 @@ export function prefetchCoach3DSession({ token = '', gameId = 'valorant', maps =
     maps,
     mapMeta,
     matches: matchId ? [{ match_id: matchId, replay_sha256: replaySha256 || undefined }] : [],
+    preserveMatches: true,
+    preserveLocalNode: true,
   });
   if (matchId) {
     getReplayAndMatch(matchId).catch(() => {});
@@ -742,6 +751,8 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     const s = rawShots[i];
     if (!s || s.t < lo || s.t > hi) continue;
     const hits = byShot.get(i) || [];
+    // Skip non-bullet null-weapon trigger rows (e.g. yaw=0, pitch=0, z=track.z) unless they carry actual hit impacts.
+    if (!s.weapon && !hits.length) continue;
     const row = [
       rel(s.t),
       s.puuid,
@@ -768,6 +779,96 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
       );
     }
     shots.push(row);
+  }
+
+  // Infer per-sample crouch [0..1] in VALORANT tracks[pid][i][6]:
+  // 1) Direct bullet-shot ground truth: standing shot.z - track.z ~= 76 cm; crouched ~= 58 cm (-18 cm extra eye drop).
+  // 2) Smooth crouch dips: track.z drops 14..24 cm over <= 0.45 s while moving slowly (<= 280 cm/s) and later recovers.
+  const shotsByPlayer = new Map();
+  for (const sh of shots) {
+    if (!sh[10]) continue;
+    let list = shotsByPlayer.get(sh[1]);
+    if (!list) {
+      list = [];
+      shotsByPlayer.set(sh[1], list);
+    }
+    list.push(sh);
+  }
+  for (const [pid, rows] of Object.entries(tracks)) {
+    if (!rows.length) continue;
+    // Pass 1: propagate direct crouched-shot observations onto contiguous same-Z track rows
+    const pShots = shotsByPlayer.get(pid) || [];
+    for (let si = 0; si < pShots.length; si += 1) {
+      const sh = pShots[si];
+      const st = sh[0];
+      let loIdx = 0;
+      let hiIdx = rows.length - 1;
+      while (loIdx < hiIdx) {
+        const mid = (loIdx + hiIdx) >> 1;
+        if (rows[mid][0] < st) loIdx = mid + 1;
+        else hiIdx = mid;
+      }
+      if (loIdx > 0 && Math.abs(rows[loIdx - 1][0] - st) < Math.abs(rows[loIdx][0] - st)) loIdx -= 1;
+      const near = rows[loIdx];
+      if (!near || Math.abs(near[0] - st) > 0.15) continue;
+      const dz = sh[4] - near[3];
+      if (dz >= 48 && dz <= 68) {
+        const duckVal = Math.max(0, Math.min(1, Number(((75.5 - dz) / 17.5).toFixed(2))));
+        const refZ = near[3];
+        if (duckVal > near[6]) near[6] = duckVal;
+        for (let j = loIdx - 1; j >= 0 && near[0] - rows[j][0] <= 2.5; j -= 1) {
+          if (Math.abs(rows[j][3] - refZ) > 3.5) break;
+          if (duckVal > rows[j][6]) rows[j][6] = duckVal;
+        }
+        for (let j = loIdx + 1; j < rows.length && rows[j][0] - near[0] <= 2.5; j += 1) {
+          if (Math.abs(rows[j][3] - refZ) > 3.5) break;
+          if (duckVal > rows[j][6]) rows[j][6] = duckVal;
+        }
+      }
+    }
+    // Pass 2: detect smooth -14..-24 cm crouch dips that hold & recover while moving slowly
+    let i = 1;
+    while (i < rows.length - 2) {
+      const baseZ = rows[i - 1][3];
+      const dropStart = rows[i][3] - baseZ;
+      if (dropStart < -1.0 && dropStart > -12.0 && (rows[i][7] ?? 0) <= 285) {
+        let minZ = rows[i][3];
+        let minIdx = i;
+        let k = i;
+        while (k < rows.length && rows[k][0] - rows[i - 1][0] <= 0.45) {
+          if (rows[k][3] < minZ) {
+            minZ = rows[k][3];
+            minIdx = k;
+          }
+          k += 1;
+        }
+        const totalDrop = baseZ - minZ;
+        if (totalDrop >= 14 && totalDrop <= 24) {
+          let endIdx = minIdx;
+          let recovered = false;
+          for (let m = minIdx + 1; m < rows.length && rows[m][0] - rows[minIdx][0] <= 12.0; m += 1) {
+            const zNow = rows[m][3];
+            if (Math.abs(zNow - minZ) <= 3.5 && (rows[m][7] ?? 0) <= 285) {
+              endIdx = m;
+            } else if (zNow - minZ >= 12 && Math.abs(zNow - baseZ) <= 6) {
+              recovered = true;
+              break;
+            } else {
+              break;
+            }
+          }
+          if (recovered && endIdx >= minIdx) {
+            for (let m = i; m <= endIdx; m += 1) {
+              const d = Math.max(0, Math.min(1, Number(((baseZ - rows[m][3]) / 20).toFixed(2))));
+              if (d > rows[m][6]) rows[m][6] = d;
+            }
+            i = endIdx + 1;
+            continue;
+          }
+        }
+      }
+      i += 1;
+    }
   }
 
   const flashes = [];
@@ -878,7 +979,7 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
       yaw: u.yaw,
     };
     // If a Sage/Vyse wall carries explicit segments, expand them; if a single Sage wall spans > 4 m,
-    // split into 4 Barrier Orb ice blocks so individual broken segments can disappear independently.
+    // split into 4 Barrier Orb ice blocks (260 cm spacing) so individual broken segments can disappear independently.
     if (u.kind === 'wall' && Array.isArray(u.segments) && u.segments.length) {
       for (const seg of u.segments) {
         if (!seg) continue;
@@ -886,33 +987,58 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
           ...baseItem,
           at: [Math.round(seg.x ?? seg.at?.[0] ?? ux), Math.round(seg.y ?? seg.at?.[1] ?? uy)],
           z: seg.z != null ? Math.round(seg.z) : uz,
-          radius: seg.radius || 235,
+          radius: seg.radius || 200,
           end: seg.end != null ? rel(seg.end) : endRel,
           broken_at: seg.broken_at != null ? rel(seg.broken_at) : null,
         });
       }
     } else if (u.kind === 'wall' && String(u.agent || '').toLowerCase() !== 'vyse' && radius >= 400) {
-      const segW = 235;
+      const segSpacing = 260;
       const yawRad = ((Number(u.yaw || 0) + 90) * Math.PI) / 180;
-      const dx = Math.cos(yawRad) * segW;
-      const dy = Math.sin(yawRad) * segW;
+      const dx = Math.cos(yawRad) * segSpacing;
+      const dy = Math.sin(yawRad) * segSpacing;
       for (const offset of [-1.5, -0.5, 0.5, 1.5]) {
         utility.push({
           ...baseItem,
           at: [Math.round(ux + dx * offset), Math.round(uy + dy * offset)],
-          radius: segW,
+          radius: 200,
           broken_at: null,
         });
       }
     } else {
-      utility.push({ ...baseItem, broken_at: u.broken_at != null ? rel(u.broken_at) : null });
+      let wallYaw = u.yaw;
+      // Vyse Shear walls often omit yaw in parsed replays: infer perpendicular orientation from nearest Vyse/player aim.
+      if (u.kind === 'wall' && wallYaw == null) {
+        let bestDist = Infinity;
+        let inferredYaw = null;
+        for (const [pid, rows] of Object.entries(rawTracks)) {
+          const isMatchAgent = doc?.players?.[pid]?.agent === u.agent;
+          const samp = sampleTrackAt(rows, u.t);
+          if (!samp) continue;
+          const d = Math.hypot(samp[1] - ux, samp[2] - uy) - (isMatchAgent ? 1500 : 0);
+          if (d < bestDist) {
+            bestDist = d;
+            inferredYaw = samp[4];
+          }
+        }
+        if (inferredYaw != null) wallYaw = Number(inferredYaw.toFixed(1));
+      }
+      utility.push({ ...baseItem, yaw: wallYaw, broken_at: u.broken_at != null ? rel(u.broken_at) : null });
     }
   }
 
-  // Infer broken Sage wall segments: if any living player walks directly through a wall block
-  // (> 1.0 s after cast, within 80 cm horizontally & 2.2 m vertically), that segment was broken earlier.
+  // Infer broken Sage wall segments using an oriented bounding box check:
+  // a living player must actually pass through the block interior (not hug the face or stand on top)
+  // > 1.0 s after cast. Player track Z sits ~100 cm above floor Z (wall.z), and wall-top boosts are ~+400 cm.
   for (const u of utility) {
     if (u.kind !== 'wall' || u.broken_at != null) continue;
+    const isVyse = String(u.agent || '').toLowerCase() === 'vyse';
+    const hasYaw = u.yaw != null && Number.isFinite(Number(u.yaw));
+    const yawRad = hasYaw ? (Number(u.yaw) * Math.PI) / 180 : 0;
+    const nx = Math.cos(yawRad);
+    const ny = Math.sin(yawRad);
+    const halfNormal = isVyse ? 36 : 52;
+    const halfSpan = isVyse ? Math.max(160, (u.radius || 320) * 0.7) : 118;
     let earliestPass = null;
     for (const rows of Object.values(tracks)) {
       if (!Array.isArray(rows) || !rows.length) continue;
@@ -920,8 +1046,14 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
         const row = rows[i];
         const rt = row[0];
         if (rt < u.t + 1.0 || rt > u.end) continue;
-        if (Math.abs((row[3] || 0) - (u.z || 0)) > 240) continue;
-        if (Math.hypot(row[1] - u.at[0], row[2] - u.at[1]) <= 80) {
+        const dz = (row[3] || 0) - (u.z || 0);
+        if (dz < -40 || dz > 255) continue;
+        const dx = row[1] - u.at[0];
+        const dy = row[2] - u.at[1];
+        const inside = hasYaw
+          ? Math.abs(dx * nx + dy * ny) <= halfNormal && Math.abs(-dx * ny + dy * nx) <= halfSpan
+          : Math.hypot(dx, dy) <= 72;
+        if (inside) {
           if (earliestPass == null || rt < earliestPass) earliestPass = rt;
           break;
         }
@@ -1339,6 +1471,18 @@ async function handleRoundFlashesGet(matchId, roundIdx) {
   return jsonResponse({ match_id: matchId, round: roundIdx, map: mapName, flashes });
 }
 
+function releaseVelocity(rows, tSec) {
+  const near = (at) => {
+    const row = sampleSlicedAt(rows, at);
+    return row && Math.abs(row[0] - at) <= 0.15 ? row : null;
+  };
+  const origin = near(tSec);
+  const previous = near(tSec - 0.1);
+  if (!origin || !previous || origin[0] <= previous[0]) return undefined;
+  const velocity = [1, 2, 3].map((i) => (origin[i] - previous[i]) / 100 / (origin[0] - previous[0]));
+  return velocity.every((v) => Number.isFinite(v) && Math.abs(v) <= 30) ? velocity : undefined;
+}
+
 function recordedAim(flash, origin) {
   const kind = /^kayo_flash_drive_(overhand|underhand)$/.exec(flash.kind)?.[1];
   return kind ? { kind, yaw_deg: origin[4] || 0, pitch_deg: origin[5] || 0 } : undefined;
@@ -1410,6 +1554,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     mates,
     smokes,
     recorded_aim: recordedAim(flash, originRow),
+    thrower_velocity_m: releaseVelocity(casterTracks, flash.t),
     ...(recordedPath.length && recordedPop ? { recorded_path: recordedPath, recorded_pop: recordedPop } : {}),
   };
   const token = bridgeState.getToken();
@@ -1675,6 +1820,7 @@ async function handleRoundCoveragePost(matchId, roundIdx, body) {
     })),
     smokes,
     recorded_aim: recordedAim(flash, originRow),
+    thrower_velocity_m: releaseVelocity(casterTracks, flash.t),
     recorded_path: recordedPath.length ? recordedPath : [[0, ...eyeCm], recordedPop],
     recorded_pop: recordedPop,
   };
@@ -1792,7 +1938,8 @@ async function handleMyFlashesGet(urlObj) {
   const focus = pickFocusPuuid(doc, rec);
   const flash = world.flashes.find((f) => f.puuid === focus && Math.abs(f.t - releaseT) <= 0.01);
   const casterRow = flash && sampleSlicedAt(world.tracks[focus], flash.t);
-  const startMs = doc.rounds[roundIdx].buy_end ?? doc.rounds[roundIdx].start;
+  const roundMeta = doc?.rounds?.[roundIdx];
+  const startMs = roundMeta ? (roundMeta.buy_end ?? roundMeta.start ?? 0) : 0;
   const matchedGrade = grades.find((g) => Math.abs(g.better_throw_json?.t_ms - startMs - releaseT * 1000) <= 10);
   if (!matchedGrade || !casterRow) {
     return jsonResponse({ choices: [], note: 'No matching grade for this release.' });
@@ -2001,6 +2148,22 @@ async function handleFlashLabSaved(method, urlObj, body) {
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
+function inferTrackRange(tracks) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const rows of Object.values(tracks || {})) {
+    if (!Array.isArray(rows) || !rows.length) continue;
+    const t0 = Number(rows[0]?.[0]);
+    const t1 = Number(rows[rows.length - 1]?.[0]);
+    if (Number.isFinite(t0) && t0 < lo) lo = t0;
+    if (Number.isFinite(t1) && t1 > hi) hi = t1;
+  }
+  return {
+    start: Number.isFinite(lo) ? lo : 0,
+    end: Number.isFinite(hi) ? hi : 0,
+  };
+}
+
 function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
   const mapName = String(doc?.map || doc?.map_id || rec?.map_id || '').trim();
   const bundledRounds = Array.isArray(doc?.rounds)
@@ -2010,6 +2173,10 @@ function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
     const idx = Math.max(0, Math.min(bundledRounds.length - 1, Number(roundIdx ?? 0) || 0));
     const chosen = bundledRounds[idx];
     const roundNum = Number.isInteger(chosen.round) ? chosen.round : Number.isInteger(chosen.n) ? chosen.n : idx;
+    const tracks = chosen.tracks || {};
+    const inferred = inferTrackRange(tracks);
+    const start = Number.isFinite(Number(chosen.start)) ? Number(chosen.start) : inferred.start;
+    const end = Number.isFinite(Number(chosen.end)) ? Number(chosen.end) : Math.max(start, inferred.end);
     const roundsMeta = bundledRounds.map((r, i) => ({
       n: Number.isInteger(r.round) ? r.round : Number.isInteger(r.n) ? r.n : i,
       id: `${baseId}::r${i}`,
@@ -2020,8 +2187,10 @@ function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
       game: chosen.game || doc.game || bridgeState.gameId,
       map: chosen.map || mapName,
       round: roundNum,
+      start,
+      end,
       players: chosen.players || doc.players || {},
-      tracks: chosen.tracks || {},
+      tracks,
       kills: chosen.kills || [],
       shots: chosen.shots || [],
       grenades: chosen.grenades || [],
@@ -2030,14 +2199,20 @@ function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
     };
   }
   const roundNum = Number.isInteger(doc?.round) ? doc.round : 0;
+  const tracks = doc?.tracks || {};
+  const inferred = inferTrackRange(tracks);
+  const start = Number.isFinite(Number(doc?.start)) ? Number(doc.start) : inferred.start;
+  const end = Number.isFinite(Number(doc?.end)) ? Number(doc.end) : Math.max(start, inferred.end);
   return {
     ...doc,
     id: baseId,
     game: doc?.game || bridgeState.gameId,
     map: mapName,
     round: roundNum,
+    start,
+    end,
     players: doc?.players || {},
-    tracks: doc?.tracks || {},
+    tracks,
     kills: doc?.kills || [],
     shots: doc?.shots || [],
     grenades: doc?.grenades || [],
@@ -2070,22 +2245,31 @@ async function handleSourceViewerRound(rawId, path, init) {
       if (res) return res;
     } catch (err) {
       if (origin && !splitMatch && LOCAL_SOURCE_ROUTE_RE.test(path)) {
-        return fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+        try {
+          return await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+        } catch {
+          // Fall through to clean 404 below when local node is offline.
+        }
       }
       return jsonResponse({ error: err?.message || 'Cloud replay unavailable.' }, 404);
     }
   }
 
   if (origin && LOCAL_SOURCE_ROUTE_RE.test(path)) {
-    const localRes = await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
-    if (localRes.ok) return localRes;
+    let localRes = null;
+    try {
+      localRes = await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      if (localRes.ok) return localRes;
+    } catch {
+      localRes = null;
+    }
     try {
       const cloudRes = await tryCloud();
       if (cloudRes) return cloudRes;
     } catch {
-      // Return original local error response when cloud lookup also misses.
+      // Return original local error response or 404 when cloud lookup also misses.
     }
-    return localRes;
+    if (localRes) return localRes;
   }
 
   return jsonResponse({ error: 'Round not found.' }, 404);
@@ -2126,7 +2310,11 @@ export async function coachFetch(input, init = {}) {
     }
     const origin = bridgeState.localNodeUrl;
     if (origin && LOCAL_SOURCE_ROUTE_RE.test(path)) {
-      return fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      try {
+        return await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      } catch {
+        return jsonResponse({ error: 'Local Tape node offline; using 3D grid.' }, 404);
+      }
     }
     return jsonResponse({ error: 'Map geometry not installed locally; using 3D grid.' }, 404);
   }
@@ -2144,7 +2332,12 @@ export async function coachFetch(input, init = {}) {
       return jsonResponse({ error: 'Optional local Source asset not available.' }, 404);
     }
     const target = `${origin}${path}`;
-    return fetch(target, { method: 'GET', mode: 'cors', signal: init?.signal });
+    try {
+      return await fetch(target, { method: 'GET', mode: 'cors', signal: init?.signal });
+    } catch {
+      const status = path === '/api/viewer-rounds' || path === '/api/health' ? 503 : 404;
+      return jsonResponse({ error: 'Local Tape node unreachable.' }, status);
+    }
   }
 
   // 1. Map assets: /api/maps3d/:name and /api/maps3d/:name/:part (SSD-cached via Cache API)

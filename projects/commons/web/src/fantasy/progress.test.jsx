@@ -45,5 +45,5 @@ it('retries after failure with a fresh signal and preserves saved data', async (
   loadSnapshot.mockRejectedValue(new Error('offline'));
   mount();
   await waitFor(() => expect(document.querySelectorAll('.fx-card--link').length).toBeGreaterThan(0));
-  expect(screen.queryByText('Shot clock ran out.')).toBeNull();
+  expect(screen.queryByText('Could not load predictions.')).toBeNull();
 });

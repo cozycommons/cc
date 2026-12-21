@@ -38,7 +38,7 @@ function clearPendingCreate(userId) {
 const DEFAULT_RULES = {
   contract_version: 1,
   ruleset_version: 1,
-  scoring_version: 1,
+  scoring_version: 2,
   target_score: 5,
   win_by: 1,
   call_policy: {

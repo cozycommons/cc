@@ -357,29 +357,37 @@ func awaitHandoff(ctx context.Context, e Env, c *Client, machine *keys.Keyring, 
 	}
 }
 
-func install(e Env, machine *keys.Keyring, h Handoff, res *EnrollResult) error {
+func openHandoff(machine *keys.Keyring, h Handoff) (drive.Credentials, *age.X25519Identity, error) {
 	sealed, err := base64.StdEncoding.DecodeString(h.SealedPayload)
 	if err != nil {
-		return ErrResponse
+		return drive.Credentials{}, nil, ErrResponse
 	}
 	plain, err := machine.Open(sealed)
 	if err != nil {
-		return ErrResponse
+		return drive.Credentials{}, nil, ErrResponse
 	}
 	var p Payload
 	if err := json.Unmarshal(plain, &p); err != nil {
-		return ErrResponse
+		return drive.Credentials{}, nil, ErrResponse
 	}
 	creds := drive.Credentials{Client: p.DriveClient, Token: p.DriveToken, Root: p.DriveRoot, RootFolderID: p.DriveRootFolderID}
 	if creds.Root == "" && creds.RootFolderID == "" {
 		creds.Root = drive.DefaultRoot
 	}
 	if creds.Validate() != nil {
-		return ErrResponse
+		return drive.Credentials{}, nil, ErrResponse
 	}
 	owner, err := age.ParseX25519Identity(strings.TrimSpace(p.OwnerIdentity))
 	if err != nil {
-		return ErrResponse
+		return drive.Credentials{}, nil, ErrResponse
+	}
+	return creds, owner, nil
+}
+
+func install(e Env, machine *keys.Keyring, h Handoff, res *EnrollResult) error {
+	creds, owner, err := openHandoff(machine, h)
+	if err != nil {
+		return err
 	}
 	local, err := readIdentity(e.Paths)
 	switch {
@@ -423,7 +431,7 @@ func ServeHandoffOnce(ctx context.Context, e Env) (ServeResult, error) {
 		return ServeResult{}, err
 	}
 	c := e.Client(state.Server, state.NodeToken)
-	task, err := c.Claim(ctx, "handoff")
+	task, err := c.Claim(ctx, 0, "handoff")
 	if err != nil || task == nil {
 		return ServeResult{}, err
 	}
@@ -440,6 +448,21 @@ func serveHandoff(ctx context.Context, c *Client, task Task, creds drive.Credent
 		c.Fail(ctx, task.ID, "unknown_target")
 		return ServeResult{}, err
 	}
+	sealed, err := sealHandoff(recipient, creds, owner)
+	if err != nil {
+		return ServeResult{}, err
+	}
+	if _, err := c.PostHandoff(ctx, params.To, sealed); err != nil {
+		c.Fail(ctx, task.ID, "post_failed")
+		return ServeResult{}, err
+	}
+	if err := c.Complete(ctx, task.ID, map[string]int{"served": 1}); err != nil {
+		return ServeResult{}, err
+	}
+	return ServeResult{Served: 1, ToNodeID: params.To}, nil
+}
+
+func sealHandoff(recipient age.Recipient, creds drive.Credentials, owner *age.X25519Identity) ([]byte, error) {
 	plain, err := json.Marshal(Payload{
 		DriveToken:        creds.Token,
 		DriveClient:       creds.Client,
@@ -448,27 +471,20 @@ func serveHandoff(ctx context.Context, c *Client, task Task, creds drive.Credent
 		DriveRootFolderID: creds.RootFolderID,
 	})
 	if err != nil {
-		return ServeResult{}, err
+		return nil, err
 	}
 	var sealed bytes.Buffer
 	w, err := age.Encrypt(&sealed, recipient)
 	if err != nil {
-		return ServeResult{}, err
+		return nil, err
 	}
 	if _, err := w.Write(plain); err != nil {
-		return ServeResult{}, err
+		return nil, err
 	}
 	if err := w.Close(); err != nil {
-		return ServeResult{}, err
+		return nil, err
 	}
-	if _, err := c.PostHandoff(ctx, params.To, sealed.Bytes()); err != nil {
-		c.Fail(ctx, task.ID, "post_failed")
-		return ServeResult{}, err
-	}
-	if err := c.Complete(ctx, task.ID, map[string]int{"served": 1}); err != nil {
-		return ServeResult{}, err
-	}
-	return ServeResult{Served: 1, ToNodeID: params.To}, nil
+	return sealed.Bytes(), nil
 }
 
 func peerKey(ctx context.Context, c *Client, to string) (*age.X25519Recipient, error) {

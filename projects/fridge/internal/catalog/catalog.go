@@ -2002,6 +2002,28 @@ func membersOf(q querier, objectID string, capHint int) ([]Member, error) {
 	return out, rows.Err()
 }
 
+func (c *Catalog) Layout(objectID, path string) (archive.Layout, bool, error) {
+	var p, sha, mode, sealed string
+	var off, pk, sz int64
+	var block int
+	var raw []byte
+	err := c.db.QueryRow(`SELECT m.path, m.offset, m.packed, m.size, m.sha256, m.mode, b.block, b.lens, b.sealed_sha256
+FROM members m JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.path WHERE m.object_id=? AND m.path=?`,
+		objectID, path).Scan(&p, &off, &pk, &sz, &sha, &mode, &block, &raw, &sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return archive.Layout{}, false, nil
+	}
+	if err != nil {
+		return archive.Layout{}, false, err
+	}
+	lens, err := archive.LensFromBytes(raw)
+	if err != nil {
+		return archive.Layout{}, false, err
+	}
+	m := Member{Path: p, Offset: uint64(off), Packed: uint64(pk), Size: uint64(sz), SHA256: sha, Mode: internMode(mode)}
+	return layoutOf(m, block, lens, sealed), true, nil
+}
+
 func (c *Catalog) Layouts(objectID string) (map[string]archive.Layout, error) {
 	rows, err := c.db.Query(`SELECT m.path, m.offset, m.packed, m.size, m.sha256, m.mode, b.block, b.lens, b.sealed_sha256
 FROM members m JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.path WHERE m.object_id=?`, objectID)

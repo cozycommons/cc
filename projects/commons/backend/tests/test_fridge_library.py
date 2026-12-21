@@ -3,7 +3,9 @@ import time
 from types import SimpleNamespace
 from uuid import uuid4
 
+import anyio
 import pytest
+from starlette.requests import Request
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
@@ -27,6 +29,7 @@ def app(client, settings: CacheConfig, user_id: str | None = None, guarded: bool
     application.include_router(routes.router, prefix='/fridge')
     if user_id:
         application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
+        application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=user_id)
     if guarded:
         application.add_middleware(ContentOriginGuard, origin=settings.content_origin)
     return application
@@ -553,7 +556,8 @@ def test_v2_origin_tickets_round_trip_and_reject_tampering(tmp_path):
     assert tok.startswith('v2_')
     assert cache.open_ticket_with_origin(SECRET, tok) == (owner, library_id, exp, origin)
     assert cache.open_ticket(SECRET, tok) == (owner, library_id, exp)
-    tampered = tok[:-1] + ('A' if tok[-1] != 'A' else 'B')
+    middle = len(tok) // 2
+    tampered = tok[:middle] + ('A' if tok[middle] != 'A' else 'B') + tok[middle + 1:]
     assert cache.open_ticket_with_origin(SECRET, tampered) is None
     with pytest.raises(ValueError):
         cache.mint_ticket(SECRET, owner, library_id, exp, origin='https://evil.example/path')
@@ -812,3 +816,16 @@ def test_library_read_grant_end_to_end_thaws_via_owner_and_revokes_immediately(f
     assert alice_lib.browser.delete(f'/fridge/library/{alice_lib.library_id}/grants/{grant_id}').status_code == 204
     assert bob_browser.get('/fridge/library').json() == {'items': []}
     assert reader.get(content_path).status_code == 404
+
+
+def test_a_capped_body_refuses_oversize_input_without_a_content_length():
+    chunks = [b'{"a":' + b' ' * 40, b'1}']
+
+    async def receive():
+        chunk = chunks.pop(0)
+        return {'type': 'http.request', 'body': chunk, 'more_body': bool(chunks)}
+
+    request = Request({'type': 'http', 'method': 'POST', 'headers': []}, receive)
+    with pytest.raises(routes.FridgeError) as refused:
+        anyio.run(routes.body, request, routes.Claim, 16)
+    assert refused.value.status == 413

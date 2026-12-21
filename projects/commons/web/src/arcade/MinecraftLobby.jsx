@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Check, Copy, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { Check, Copy, Download, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { getUrl } from '../api';
+import SproutCompanion from './SproutCompanion';
 import './minecraft-lobby.css';
 
 const DEFAULT_ADDRESS = 'cozycommons.dev:25565';
@@ -47,6 +48,7 @@ export default function MinecraftLobby() {
   const [saving, setSaving] = useState(false);
   const [waking, setWaking] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedPackUrl, setCopiedPackUrl] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -190,6 +192,20 @@ export default function MinecraftLobby() {
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setNotice(`Server address: ${addr}`);
+    }
+  }
+
+  const packUrl = `${api}/arcade/minecraft/prism-pack.zip`;
+  const shadersPackUrl = `${api}/arcade/minecraft/prism-pack.zip?preset=shaders`;
+  const minimalPackUrl = `${api}/arcade/minecraft/prism-pack.zip?preset=minimal`;
+
+  async function handleCopyPackUrl() {
+    try {
+      await navigator.clipboard.writeText(packUrl);
+      setCopiedPackUrl(true);
+      setTimeout(() => setCopiedPackUrl(false), 1800);
+    } catch {
+      setNotice(`Prism import URL: ${packUrl}`);
     }
   }
 
@@ -337,25 +353,69 @@ export default function MinecraftLobby() {
           </div>
         )}
 
+        {session && (
+          <SproutCompanion api={api} supabase={supabase} request={request} />
+        )}
+
         <section className="mc-card mc-guide" aria-labelledby="mc-guide-heading">
-          <h2 id="mc-guide-heading">How to join (Windows &amp; Apple Silicon Mac)</h2>
+          <div className="mc-guide-head">
+            <div>
+              <h2 id="mc-guide-heading">How to join (Windows &amp; Apple Silicon Mac)</h2>
+              <p className="mc-muted mc-guide-sub">
+                1-click Cozy QoL pack includes Babric b1.7.3, Apple Silicon LWJGL 2, MojangFix
+                (official capes, modern skins &amp; direct Mojang auth), Recipe Book (HowManyItems),
+                FOV Slider, InventoryTweaks (sort &amp; drag-craft), Entity Culling, Zume zoom,
+                EnviroSoundBeta (cave reverb &amp; acoustics), native HD texture pack support, and our saved server.
+              </p>
+            </div>
+            <div className="mc-pack-actions">
+              <a className="mc-btn mc-btn-primary" href={packUrl} download="cozy-beta-1.7.3-qol-prism.zip">
+                <Download size={15} /> Download Cozy QoL Pack
+              </a>
+              <a className="mc-btn mc-btn-secondary" href={shadersPackUrl} download="cozy-beta-1.7.3-shaders-prism.zip">
+                <Download size={14} /> + Shaders Pack
+              </a>
+              <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyPackUrl}>
+                {copiedPackUrl ? <><Check size={14} /> Copied URL</> : <><Copy size={14} /> Copy Import URL</>}
+              </button>
+              <a className="mc-minimal-link" href={minimalPackUrl} download="cozy-beta-1.7.3-minimal-prism.zip">
+                Minimal vanilla pack
+              </a>
+            </div>
+          </div>
           <ol className="mc-steps">
             <li>
-              <strong>Install Prism Launcher</strong> and sign in with your own Microsoft / Minecraft account.
+              <strong>Install Prism Launcher</strong> (<a href="https://prismlauncher.org/" target="_blank" rel="noreferrer">prismlauncher.org</a>)
+              and sign in with your Microsoft / Minecraft account.
             </li>
             <li>
-              <strong>Create a Beta 1.7.3 instance</strong> using <strong>Ornithe</strong> or <strong>Babric</strong>,
-              then add <strong>RetroAuth</strong> from Modrinth so Beta 1.7.3 authenticates directly with Mojang
-              (restores real skins and online-mode login without any third-party proxy).
+              <strong>Import the Cozy Pack:</strong> Click <strong>Download Cozy QoL Pack</strong> above and drag the{' '}
+              <code>.zip</code> onto Prism — or click <strong>Add Instance → Import</strong> and paste the import URL.
+              Prism downloads Beta 1.7.3 directly from Mojang and all QoL mods directly from Modrinth.
             </li>
             <li>
-              <strong>Wake &amp; Connect:</strong> Make sure your username is allowlisted above, click{' '}
-              <strong>Wake Server</strong>, and connect in Multiplayer to <code>{address}</code>.
+              <strong>Wake &amp; Play:</strong> Link your Minecraft Java username above, click{' '}
+              <strong>Wake Server</strong>, then launch and open <strong>Multiplayer</strong> —{' '}
+              <code>{address}</code> is already saved!
               <span className="mc-mac-note">
-                Apple Silicon Macs: use an ARM64 Java 8 runtime (e.g. Azul Zulu 8) in Prism instance settings.
+                Works on Windows and Apple Silicon Macs (Java 17/21 supported automatically by Babric).
+                The optional <strong>+ Shaders Pack</strong> adds Macula GLSL shaders + 3 switchable shader profiles
+                (<strong>CozyGoldenHour</strong>, <strong>CozyClassicShadows</strong> with dynamic sun shadows, and
+                high-FPS <strong>CozyVanillaPlus</strong> — swap anytime in Video Settings → Shaders, or drop in any
+                Beta 1.7.3 HD texture pack). Zero copyrighted game files are hosted by Cozy Commons.
               </span>
             </li>
           </ol>
+          <div className="mc-perks" aria-label="Server survival perks">
+            <p className="mc-perks-title">Active server survival perks (type <code>/cozyqol</code> in chat)</p>
+            <ul className="mc-perks-list">
+              <li><strong>Timber:</strong> Chop tree logs with an axe (hold Sneak for 1 log)</li>
+              <li><strong>VeinMiner:</strong> Hold Sneak + mine ores or clay to harvest the whole vein</li>
+              <li><strong>3×3 Clear:</strong> Hold Sneak + iron/diamond pickaxe or shovel on stone, dirt, sand, or netherrack</li>
+              <li><strong>1-Player Sleep:</strong> Any one player in bed skips the night</li>
+              <li><strong>Sturdy &amp; Ice Boats:</strong> Docks won&apos;t shatter boats, breaking drops a whole boat, and boats glide fast on Ice</li>
+            </ul>
+          </div>
         </section>
       </div>
     </main>

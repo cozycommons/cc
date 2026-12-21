@@ -1,0 +1,91 @@
+@import "./chrome.css";
+
+.portal-shell {
+  font: var(--text-lg)/1.6 var(--font-ui);
+}
+.portal-shell.sprout-desktop .sp-main {
+  padding: 28px var(--space-10) var(--space-16);
+}
+.page-content {
+  max-width: 880px;
+  margin-inline: auto;
+}
+.page-status.desk-status {
+  line-height: 1.6;
+}
+.portal-shell .desk-side {
+  padding-bottom: var(--space-6);
+}
+.page-content h1 {
+  margin: 0 0 var(--space-3);
+  font-size: clamp(1.8rem, 5vw, 2.8rem);
+  line-height: 1.15;
+}
+.page-content h2 {
+  margin: 1.5rem 0 var(--space-4);
+  font-size: var(--text-2xl);
+  line-height: 1.25;
+}
+.page-eyebrow {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  margin: 0 0 var(--space-4);
+}
+.page-lead {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.page-phone-tabs {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .portal-shell.sprout-desktop :is(.desk-side, .desk-search) {
+    display: none;
+  }
+  .portal-shell.sprout-desktop .desk-top {
+    position: static;
+    height: auto;
+    margin-left: 0;
+    padding: calc(var(--safe-top) + var(--space-6)) var(--space-4) var(--space-2);
+    justify-content: flex-start;
+    background: var(--color-bg);
+    border: 0;
+  }
+  .page-status.desk-status {
+    position: static;
+  }
+  .portal-shell.sprout-desktop .sp-main {
+    margin-left: 0;
+    padding: 0 var(--space-4) var(--space-5);
+  }
+  .portal-shell.sprout-desktop .fb-button {
+    top: calc(10px + var(--safe-top));
+    right: 10px;
+  }
+  .portal-shell {
+    font-size: var(--text-base);
+  }
+  .page-content h2 {
+    font-size: var(--text-xl);
+  }
+  .page-phone-tabs {
+    display: block;
+  }
+}
+.portal-shell .ui-input {
+  width: 100%;
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: var(--text-base)/1.4 var(--font-ui);
+}
+.portal-shell .ui-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}

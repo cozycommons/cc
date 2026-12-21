@@ -312,7 +312,7 @@ export default function RoastApp() {
   };
 
   const roastShape = form.shape === 'cylinder';
-  const loading = <p className="cc-caption sv-loading" aria-busy="true">Working out the heat…</p>;
+  const loading = <p className="cc-caption sv-loading" aria-busy="true">Calculating…</p>;
   return (
     <div className="sv-page ch-page">
       <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" />

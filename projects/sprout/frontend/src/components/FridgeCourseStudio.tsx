@@ -1,113 +1,55 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { ExternalLink, FileText, Film, Play, Snowflake, X } from "lucide-react";
-import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
-import { loadFridgeCatalog } from "../fridgeData";
+import { ExternalLink, FileText, Snowflake, X } from "lucide-react";
+import { fridgeApi, type FridgeLibraryItem, type FridgeMember } from "../api";
+import { getFridgeTicket, loadFridgeCatalog, peekFridgeTicket } from "../fridgeData";
+import { prefetchUpcomingLessons } from "../prefetch";
+import { findCatalogLibrary, type CatalogPdf, type CatalogVideo, type SproutFridgeCatalog } from "../roadmapModel";
 import {
-  buildCourseModel,
-  findCatalogLibrary,
-  lessonKind,
-  lessonMinutes,
-  roadLayout,
-  roadRows,
-  shortCourse,
-  type CatalogLesson,
-  type CatalogPdf,
-  type KindIcon,
-  type RoadmapCourseModel,
-  type RoadmapStop,
-  type SproutFridgeCatalog,
-  type StopState,
-} from "../roadmapModel";
+  asCourse,
+  courseModel,
+  homeStart,
+  lessonPage,
+  roadmapPage,
+  type CourseModel,
+  type Lesson,
+  type Stop,
+} from "../original/courses";
+import { CourseLibrary, CourseRoadmap, CourseStop } from "../original/course-pages";
+import { DailyHome } from "../original/daily-home";
+import { Icon } from "../original/primitives";
+import { FridgeVideo } from "./FridgeVideo";
+import "../original/courses.css";
+import "../original/cozy.css";
 
 const READY_STATES = new Set(["filling", "hot"]);
 const POLL_MS = 3500;
 const MAX_POLLS = 36;
-const WARM_THUMB_BATCH = 60;
 
-// Exact SVG icon paths copied 1:1 from original Sprout `apps/web/src/components/ui/primitives.tsx`.
-type DeskIconName =
-  | KindIcon
-  | "arrow"
-  | "back"
-  | "book"
-  | "check"
-  | "lock"
-  | "map"
-  | "sparkle"
-  | "star"
-  | "trophy";
+export type StudioRoute =
+  | { page: "home" }
+  | { page: "courses" }
+  | { page: "roadmap"; course: string }
+  | { page: "stop"; course: string; stop: number }
+  | { page: "lesson"; lesson: string }
+  | { page: "speak" }
+  | { page: "review" };
 
-function DeskIcon({ name, className = "desk-icon" }: { name: DeskIconName; className?: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className={className}>
-      {name === "arrow" && <path d="M5 12h14M13 6l6 6-6 6" />}
-      {name === "back" && <path d="M15 6l-6 6 6 6" />}
-      {name === "book" && <path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11" />}
-      {name === "check" && <path d="M5 12l5 5 9-10" />}
-      {name === "lock" && (
-        <>
-          <rect x="5" y="11" width="14" height="10" rx="2" />
-          <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-        </>
-      )}
-      {name === "map" && <path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14" />}
-      {name === "trophy" && (
-        <path d="M8 4h8v6a4 4 0 0 1-8 0zM8 6H4a4 4 0 0 0 4 5M16 6h4a4 4 0 0 1-4 5M12 14v4M8 21h8" />
-      )}
-      {name === "star" && (
-        <path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L2.1 9.5l6.1-.9z" />
-      )}
-      {name === "sparkle" && (
-        <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6" />
-      )}
-      {name === "headphones" && (
-        <>
-          <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
-          <rect x="3" y="14" width="5" height="7" rx="2" />
-          <rect x="16" y="14" width="5" height="7" rx="2" />
-        </>
-      )}
-      {name === "list" && <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />}
-      {name === "quiz" && (
-        <>
-          <circle cx="12" cy="12" r="9" />
-          <path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1.5 1.1-1.5 2M12 17h.01" />
-        </>
-      )}
-      {name === "mic" && (
-        <>
-          <rect x="9" y="3" width="6" height="11" rx="3" />
-          <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-        </>
-      )}
-      {name === "task" && <path d="M5 5h14v16H5zM9 5V3h6v2M9 11l2 2 4-4M9 17h6" />}
-      {name === "video" && (
-        <>
-          <rect x="3" y="6" width="13" height="12" rx="2" />
-          <path d="M16 10l5-3v10l-5-3" />
-        </>
-      )}
-      {name === "page" && <path d="M6 3h9l4 4v14H6zM14 3v5h5" />}
-    </svg>
-  );
+export function parseStudioRoute(href: string): StudioRoute {
+  const [path = ""] = href.replace(/^#/, "").split("?");
+  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === "courses") return { page: "courses" };
+  if (parts[0] === "roadmap" && parts[1]) {
+    const stop = Number(parts[2]);
+    return parts[2] !== undefined && Number.isInteger(stop)
+      ? { page: "stop", course: parts[1], stop }
+      : { page: "roadmap", course: parts[1] };
+  }
+  if (parts[0] === "lesson" && parts[1]) return { page: "lesson", lesson: parts[1] };
+  if (parts[0] === "speak") return { page: "speak" };
+  if (parts[0] === "review") return { page: "review" };
+  return { page: "home" };
 }
-
-const STOP_STATE_TEXT: Record<StopState, string> = {
-  done: "done",
-  current: "current stop",
-  started: "started",
-  todo: "not started",
-  unavailable: "not saved",
-};
-
-const PHONE_NODE_ICON: Record<StopState, DeskIconName> = {
-  done: "check",
-  current: "star",
-  started: "book",
-  todo: "book",
-  unavailable: "lock",
-};
 
 function safeMemberUrl(baseUrl: string, memberPath: string): string | null {
   if (!baseUrl || !memberPath || memberPath.startsWith("/") || memberPath.includes("\\")) return null;
@@ -130,352 +72,94 @@ function stateLabel(member: FridgeMember | undefined): string {
   return "Cold";
 }
 
+function storageKey(userId: string | null, name: string) {
+  return `sprout:${userId ?? "local"}:${name}`;
+}
+
+function readStored(userId: string | null, name: string): unknown {
+  try {
+    const raw = window.localStorage.getItem(storageKey(userId, name));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(userId: string | null, name: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(storageKey(userId, name), JSON.stringify(value));
+  } catch {
+    return;
+  }
+}
+
 function loadDoneSet(userId: string | null): Set<string> {
-  try {
-    const key = `sprout:${userId ?? "local"}:fridge-done`;
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === "string")) : new Set();
-  } catch {
-    return new Set();
-  }
+  const parsed = readStored(userId, "fridge-done");
+  return Array.isArray(parsed)
+    ? new Set(parsed.filter((x): x is string => typeof x === "string"))
+    : new Set();
 }
 
-function saveDoneSet(userId: string | null, set: Set<string>): void {
-  try {
-    const key = `sprout:${userId ?? "local"}:fridge-done`;
-    window.localStorage.setItem(key, JSON.stringify([...set]));
-  } catch {
-    // Ignore storage quota errors.
-  }
-}
-
-// Exact `useWidth()` ResizeObserver from original Sprout `course-pages.tsx`.
-function useRoadWidth() {
-  const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const node = box.current;
-    if (!node) return;
-    if (node.clientWidth) setWidth(Math.round(node.clientWidth));
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry?.contentRect.width) setWidth(Math.round(entry.contentRect.width));
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  return { box, width };
-}
-
-function Ring({ percent }: { percent: number }) {
-  return (
-    <div className="desk-ring">
-      <svg viewBox="0 0 64 64" aria-hidden="true">
-        <circle cx="32" cy="32" r="27" className="desk-ring-track" />
-        <circle
-          cx="32"
-          cy="32"
-          r="27"
-          className="desk-ring-fill"
-          pathLength={100}
-          strokeDasharray={`${percent} 100`}
-        />
-      </svg>
-      <strong>{percent}%</strong>
-    </div>
+function loadTouched(userId: string | null): Map<string, string> {
+  const parsed = readStored(userId, "fridge-touched");
+  if (!parsed || typeof parsed !== "object") return new Map();
+  return new Map(
+    Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
   );
 }
 
-function NodeProgressRing({ value }: { value: number }) {
-  const percent = Math.max(0, Math.min(100, value));
-  return (
-    <span className={`ph-ring ph-ring-node${percent ? "" : " empty"}`} aria-hidden="true">
-      <svg viewBox="0 0 36 36">
-        <circle cx="18" cy="18" r="15.5" className="ph-ring-track" />
-        <circle
-          cx="18"
-          cy="18"
-          r="15.5"
-          className="ph-ring-fill"
-          pathLength={100}
-          strokeDasharray={`${percent} 100`}
-        />
-      </svg>
-    </span>
-  );
+function loadSelectedCourse(userId: string | null): string | null {
+  const parsed = readStored(userId, "course");
+  return typeof parsed === "string" ? parsed : null;
 }
 
-function GroupChip({ label }: { label: string }) {
-  if (label.startsWith("Week ")) {
-    return (
-      <span className="desk-week">
-        <small>WEEK</small>
-        <b>{label.slice(5)}</b>
-      </span>
-    );
-  }
-  return (
-    <span className="desk-group-chip">
-      <DeskIcon name="map" />
-      <b>{label.toUpperCase()}</b>
-    </span>
-  );
+function primaryModel(models: CourseModel[]) {
+  return models.find((entry) => entry.course.title.endsWith("Kickstarter")) ?? models[0];
 }
 
-// Exact `Road` component from original Sprout `course-pages.tsx`.
-function WindingRoad({
-  stops,
-  cols,
-  packed,
-  onSelectStop,
-}: {
-  stops: readonly RoadmapStop[];
-  cols: number;
-  packed: boolean;
-  onSelectStop: (index: number) => void;
-}) {
-  const road = roadRows(stops, cols, packed);
-  return (
-    <div className={`desk-road-stops${road.tall ? " is-tall" : ""}`}>
-      <svg
-        className="desk-road-svg"
-        viewBox={`0 0 1000 ${road.viewHeight}`}
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
-        {road.lines.map((line) => (
-          <path
-            key={line.key}
-            d={line.d}
-            className={line.done ? "desk-road-line done" : "desk-road-line"}
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
-      </svg>
-      {road.rows.map((row, rowIndex) => (
-        <div
-          key={rowIndex}
-          className={`desk-road-row desk-road-cols-${cols}${row.reverse ? " is-reverse" : ""}`}
-        >
-          {row.cells.map((cell) => {
-            const stop = cell.stop;
-            const iconName: DeskIconName =
-              stop.state === "done" ? "check" : stop.state === "unavailable" ? "lock" : "book";
-            return (
-              <div key={stop.index} className={`desk-road-cell${cell.dip ? " is-dip" : ""}`}>
-                <button
-                  type="button"
-                  className={`desk-stop desk-stop-${stop.state}`}
-                  aria-label={
-                    stop.title +
-                    " · " +
-                    STOP_STATE_TEXT[stop.state] +
-                    (stop.total ? ` · ${stop.done} of ${stop.total} done` : "")
-                  }
-                  onClick={() => onSelectStop(stop.index)}
-                >
-                  {stop.state === "current" && <span className="desk-continue-tag">CONTINUE</span>}
-                  <span className="desk-node">
-                    <DeskIcon name={iconName} />
-                  </span>
-                  <span className="desk-stop-label">{stop.title}</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      ))}
-    </div>
-  );
+function courseModels(
+  catalog: SproutFridgeCatalog,
+  done: ReadonlySet<string>,
+  touchedAt: ReadonlyMap<string, string>,
+) {
+  return catalog.courses.map((course) => courseModel(asCourse(course), { done, touchedAt }));
 }
 
-// Exact `CoursePath` component from original Sprout `phone-home.tsx`.
-function SteppingStonePath({
-  model,
-  onSelectStop,
-  onOpenStopLesson,
-  onOpenPdf,
-}: {
-  model: RoadmapCourseModel;
-  onSelectStop: (index: number) => void;
-  onOpenStopLesson: (stopIndex: number, lesson: CatalogLesson) => void;
-  onOpenPdf: (stopIndex: number, pdf: CatalogPdf) => void;
-}) {
-  const [expanded, setExpanded] = useState<string | null>(null);
-  let offset = 0;
-  const spot = () => `ph-step ph-step-offset-${offset++ % 8}`;
+function selectedModel(models: CourseModel[], courseId: string | null) {
+  return models.find((entry) => entry.course.id === courseId) ?? primaryModel(models);
+}
 
+export async function prefetchSavedProgress(
+  fridgeItems: FridgeLibraryItem[],
+  userId: string | null,
+  completedLessons: string[] | undefined,
+  signal: AbortSignal,
+): Promise<void> {
+  const catalogLib = findCatalogLibrary(fridgeItems);
+  if (!catalogLib) return;
+  const loaded = await loadFridgeCatalog(catalogLib.library_id, { signal }).catch(() => null);
+  if (!loaded || signal.aborted) return;
+  const done = completedLessons ? new Set(completedLessons) : loadDoneSet(userId);
+  const model = selectedModel(
+    courseModels(loaded.catalog, done, loadTouched(userId)),
+    loadSelectedCourse(userId),
+  );
+  if (!model) return;
+  await prefetchUpcomingLessons(model, new Map(fridgeItems.map((item) => [item.label, item])), signal);
+}
+
+function NotFound() {
   return (
-    <section
-      className="ph-path"
-      data-testid="sprout-step-path"
-      aria-label={`Course path: ${model.course.title}`}
-    >
-      {model.groups.map((group, index) => {
-        const live = group.stops.filter((stop) => stop.state !== "unavailable").length;
-        const complete = group.stops.filter((stop) => stop.state === "done").length;
-        return (
-          <div key={`${group.label}-${index}`} className={`ph-unit ph-unit-${index % 5}`}>
-            <div className="ph-banner">
-              <div>
-                <p className="ph-banner-label">{group.label}</p>
-                <h3>{group.stops[0]?.title ?? group.label}</h3>
-              </div>
-              {complete > 0 && (
-                <span className="ph-banner-count">
-                  {complete}/{live}
-                </span>
-              )}
-            </div>
-            <ol className="ph-nodes">
-              {group.stops.flatMap((stop, position) => {
-                const key = `stop-${stop.index}`;
-                const show = expanded === key;
-                const nextLesson = stop.lessons.find(
-                  (lesson) => lesson.available !== false && !model.done.get(lesson.id),
-                );
-                const firstLesson =
-                  nextLesson ?? stop.lessons.find((lesson) => lesson.available !== false);
-
-                const items: React.ReactNode[] = [
-                  <li
-                    key={key}
-                    className={
-                      spot() +
-                      (stop.state === "current" ? " is-current" : "") +
-                      (show ? " has-pop" : "")
-                    }
-                  >
-                    {(stop.state === "current" || stop.state === "started") && (
-                      <NodeProgressRing
-                        value={stop.total ? Math.round((stop.done / stop.total) * 100) : 0}
-                      />
-                    )}
-                    {stop.state === "current" && (
-                      <span className="ph-start" aria-hidden="true">
-                        Start
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className={`ph-node ph-node-${stop.state}`}
-                      aria-expanded={show}
-                      aria-label={`${stop.title} · ${STOP_STATE_TEXT[stop.state]}`}
-                      onClick={() => setExpanded(show ? null : key)}
-                    >
-                      <DeskIcon name={PHONE_NODE_ICON[stop.state]} className="ph-icon" />
-                    </button>
-                    {show && (
-                      <div className={`ph-pop-card ph-pop-${stop.state}`}>
-                        <p className="ph-eyebrow">{stop.groupLabel}</p>
-                        <h3>{stop.title}</h3>
-                        {firstLesson ? (
-                          <>
-                            <p>
-                              {stop.done ? `${stop.done} of ${stop.total} parts done` : "Ready to start"}
-                              {nextLesson ? ` · next: ${nextLesson.title}` : ""}
-                            </p>
-                            <button
-                              type="button"
-                              className="ph-cta ph-cta-small"
-                              onClick={() => {
-                                if (firstLesson.videos[0]?.fridgePath) {
-                                  onOpenStopLesson(stop.index, firstLesson);
-                                } else {
-                                  onSelectStop(stop.index);
-                                }
-                              }}
-                            >
-                              {stop.state === "done"
-                                ? "Practise again"
-                                : stop.done
-                                  ? "Continue"
-                                  : "Start"}{" "}
-                              <DeskIcon name="arrow" className="ph-icon" />
-                            </button>
-                            <button
-                              type="button"
-                              className="ph-pop-more"
-                              onClick={() => onSelectStop(stop.index)}
-                            >
-                              All parts
-                            </button>
-                            {stop.lessons
-                              .filter((item) => item.available !== false && item.pdfs?.length)
-                              .map((item) => (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  className="ph-pop-more ph-pop-pdf"
-                                  onClick={() => onOpenPdf(stop.index, item.pdfs![0])}
-                                >
-                                  <DeskIcon name="page" className="ph-icon" />
-                                  <span>
-                                    {item.pdfs!.length > 1
-                                      ? `${item.pdfs!.length} PDFs · ${item.title}`
-                                      : `PDF · ${item.pdfs![0].title}`}
-                                  </span>
-                                </button>
-                              ))}
-                          </>
-                        ) : (
-                          <p>These pages were not saved from the course.</p>
-                        )}
-                      </div>
-                    )}
-                  </li>,
-                ];
-
-                if ((position + 1) % 3 === 0 && position + 1 < group.stops.length) {
-                  const groupStops = group.stops.slice(position - 2, position + 1);
-                  const ready =
-                    groupStops.every(
-                      (item) => item.state === "done" || item.state === "unavailable",
-                    ) && groupStops.some((item) => item.state === "done");
-                  const chest = `chest-${stop.index}`;
-                  const isOpen = expanded === chest;
-                  items.push(
-                    <li
-                      key={chest}
-                      className={`${spot()} ph-step-chest${isOpen ? " has-pop" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        className={`ph-chest${ready ? " ready" : ""}`}
-                        aria-expanded={isOpen}
-                        aria-label={ready ? "Practise the last three stops" : "Review chest"}
-                        onClick={() => setExpanded(isOpen ? null : chest)}
-                      >
-                        <DeskIcon name={ready ? "sparkle" : "lock"} className="ph-icon" />
-                      </button>
-                      {isOpen && (
-                        <div className="ph-pop-card">
-                          <h3>Review chest</h3>
-                          <p>
-                            {ready
-                              ? `You completed ${groupStops.map((item) => item.title).join(", ")}. Revisit any stop or drill in Speak.`
-                              : `Finish ${groupStops.map((item) => item.title).join(", ")} to unlock a quick review.`}
-                          </p>
-                        </div>
-                      )}
-                    </li>,
-                  );
-                }
-
-                return items;
-              })}
-              <li className={`${spot()} ph-step-trophy`}>
-                <span className={`ph-trophy${complete > 0 && complete === live ? " won" : ""}`}>
-                  <DeskIcon name="trophy" className="ph-icon" />
-                </span>
-              </li>
-            </ol>
-          </div>
-        );
-      })}
-    </section>
+    <>
+      <div className="desk-head">
+        <h1 tabIndex={-1}>Not found</h1>
+        <p className="desk-lead">That course or lesson is not in your saved courses.</p>
+      </div>
+      <a className="desk-link" href="#/courses">
+        <span>Course library</span>
+        <Icon name="arrow" />
+      </a>
+    </>
   );
 }
 
@@ -485,6 +169,7 @@ interface FridgeCourseStudioProps {
   completedLessons?: string[];
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   onJumpSpeak?: () => void;
+  onJumpReview?: () => void;
   initialMode?: "courses" | "roadmap";
 }
 
@@ -494,6 +179,7 @@ export function FridgeCourseStudio({
   completedLessons,
   onToggleLessonDone,
   onJumpSpeak,
+  onJumpReview,
   initialMode = "courses",
 }: FridgeCourseStudioProps) {
   const catalogLib = useMemo(() => findCatalogLibrary(fridgeItems), [fridgeItems]);
@@ -503,7 +189,6 @@ export function FridgeCourseStudio({
   );
 
   const [catalog, setCatalog] = useState<SproutFridgeCatalog | null>(null);
-  const [catalogBaseUrl, setCatalogBaseUrl] = useState<string>("");
   const [catalogStatus, setCatalogStatus] = useState<"idle" | "loading" | "thawing" | "ready" | "error">("idle");
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogRetryTick, setCatalogRetryTick] = useState(0);
@@ -511,22 +196,22 @@ export function FridgeCourseStudio({
   const [doneIds, setDoneIds] = useState<Set<string>>(() =>
     completedLessons !== undefined ? new Set(completedLessons) : loadDoneSet(userId),
   );
-
-  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
-  const [selectedStopIndex, setSelectedStopIndex] = useState<number | null>(null);
-  const [roadmapStyle, setRoadmapStyle] = useState<"road" | "path">(() =>
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(max-width: 720px)").matches
-      ? "path"
-      : "road",
+  const [touchedAt, setTouchedAt] = useState<Map<string, string>>(() => loadTouched(userId));
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(() =>
+    loadSelectedCourse(userId),
   );
-  const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
+  const [route, setRoute] = useState<StudioRoute>(() =>
+    initialMode === "roadmap" ? { page: "home" } : { page: "courses" },
+  );
+  const rootRef = useRef<HTMLDivElement>(null);
+
   const [playerPhase, setPlayerPhase] = useState<"idle" | "opening" | "thawing" | "playing" | "failed">("idle");
   const [playerSrc, setPlayerSrc] = useState<string>("");
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [playerMember, setPlayerMember] = useState<FridgeMember | undefined>(undefined);
   const [playerAttempt, setPlayerAttempt] = useState(0);
+  const [memberChecks, setMemberChecks] = useState(0);
+  const [videoIndex, setVideoIndex] = useState(0);
 
   const [activePdf, setActivePdf] = useState<CatalogPdf | null>(null);
   const [pdfPhase, setPdfPhase] = useState<"idle" | "opening" | "thawing" | "ready" | "failed">("idle");
@@ -535,27 +220,18 @@ export function FridgeCourseStudio({
   const [pdfMember, setPdfMember] = useState<FridgeMember | undefined>(undefined);
   const [pdfAttempt, setPdfAttempt] = useState(0);
 
-  const ticketsRef = useRef<Map<string, FridgeTicket>>(new Map());
-  const warmedThumbsRef = useRef<Set<string>>(new Set());
   const pollsRef = useRef(0);
   const pdfPollsRef = useRef(0);
-  const { box: roadBoxRef, width: roadWidth } = useRoadWidth();
 
   useEffect(() => {
     setDoneIds(completedLessons !== undefined ? new Set(completedLessons) : loadDoneSet(userId));
   }, [userId, completedLessons]);
 
   const getTicket = useCallback(async (libraryId: string): Promise<string> => {
-    const held = ticketsRef.current.get(libraryId);
-    if (held && Date.parse(held.expires_at) - Date.now() > 60_000) {
-      return held.base_url;
-    }
-    const issued = await fridgeApi.ticket(libraryId);
-    ticketsRef.current.set(libraryId, issued);
-    return issued.base_url;
+    const ticket = await getFridgeTicket(libraryId);
+    return ticket.base_url;
   }, []);
 
-  // Fetch catalog.json from sprout-catalog in Fridge (cached across tab switches, auto-warms if cold).
   useEffect(() => {
     if (!catalogLibId) {
       setCatalog(null);
@@ -568,7 +244,7 @@ export function FridgeCourseStudio({
       setCatalogStatus("loading");
       setCatalogError(null);
       try {
-        const { catalog: parsed, baseUrl } = await loadFridgeCatalog(catalogLibId, {
+        const { catalog: parsed } = await loadFridgeCatalog(catalogLibId, {
           forceRefresh: catalogRetryTick > 0,
           signal: controller.signal,
           onThawing: () => {
@@ -576,12 +252,8 @@ export function FridgeCourseStudio({
           },
         });
         if (cancelled) return;
-        setCatalogBaseUrl(baseUrl);
         setCatalog(parsed);
         setCatalogStatus("ready");
-        if (initialMode === "roadmap" && parsed.courses.length > 0) {
-          setSelectedCourseId((prev) => prev ?? parsed.courses[0].id);
-        }
       } catch (err) {
         if (!cancelled) {
           setCatalogStatus("error");
@@ -593,70 +265,136 @@ export function FridgeCourseStudio({
       cancelled = true;
       controller.abort();
     };
-  }, [catalogLibId, catalogRetryTick, initialMode]);
+  }, [catalogLibId, catalogRetryTick]);
 
   const models = useMemo(
-    () => (catalog ? catalog.courses.map((c) => buildCourseModel(c, doneIds)) : []),
-    [catalog, doneIds],
+    () => (catalog ? courseModels(catalog, doneIds, touchedAt) : []),
+    [catalog, doneIds, touchedAt],
   );
 
-  const activeModel = useMemo(
-    () => (selectedCourseId ? models.find((m) => m.course.id === selectedCourseId) ?? null : null),
+  const selected = useMemo(
+    () => selectedModel(models, selectedCourseId),
     [models, selectedCourseId],
   );
 
-  const activeStop = useMemo(
-    () =>
-      activeModel && selectedStopIndex !== null
-        ? activeModel.stops[selectedStopIndex] ?? null
-        : null,
-    [activeModel, selectedStopIndex],
-  );
-
-  const activeLesson = useMemo(
-    () => (activeStop && activeLessonId ? activeStop.lessons.find((l) => l.id === activeLessonId) ?? null : null),
-    [activeStop, activeLessonId],
-  );
-
-  // Warm thumbnails in the background for visible module stop (or course library preview).
-  useEffect(() => {
-    if (!catalogLib || catalogStatus !== "ready") return;
-    const wanted: string[] = [];
-    if (activeStop) {
-      for (const l of activeStop.lessons) {
-        const tp = l.videos[0]?.thumbPath;
-        if (tp && !warmedThumbsRef.current.has(tp)) wanted.push(tp);
-      }
-    } else if (catalog) {
-      for (const c of catalog.courses) {
-        const firstThumb = c.lessons.find((l) => l.videos[0]?.thumbPath)?.videos[0]?.thumbPath;
-        if (firstThumb && !warmedThumbsRef.current.has(firstThumb)) wanted.push(firstThumb);
+  const lessonPlace = useMemo(() => {
+    if (route.page !== "lesson") return null;
+    for (const model of models) {
+      for (const stop of model.stops) {
+        const lesson = stop.lessons.find((entry) => entry.id === route.lesson);
+        if (lesson) return { model, stop, lesson };
       }
     }
-    if (wanted.length === 0) return;
-    const batch = wanted.slice(0, WARM_THUMB_BATCH);
-    for (const p of batch) warmedThumbsRef.current.add(p);
-    void fridgeApi.warm(catalogLib.library_id, batch).catch(() => {
-      for (const p of batch) warmedThumbsRef.current.delete(p);
-    });
-  }, [catalogLib, catalogStatus, activeStop, catalog]);
+    return null;
+  }, [models, route]);
+  const activeModel = lessonPlace?.model ?? null;
+  const activeLesson = lessonPlace?.lesson ?? null;
+  const activeLessonId = activeLesson?.id ?? null;
+  const activeVideo = activeLesson?.videos[videoIndex] ?? activeLesson?.videos[0];
+
+  const prefetchModel = activeModel ?? selected;
+  useEffect(() => {
+    if (!prefetchModel) return;
+    const controller = new AbortController();
+    void prefetchUpcomingLessons(prefetchModel, libsByLabel, controller.signal, activeLesson);
+    const labels = new Set<string>([prefetchModel.course.fridgeLabel]);
+    if (prefetchModel.course.pdfLabel) labels.add(prefetchModel.course.pdfLabel);
+    for (const stop of prefetchModel.stops) {
+      for (const lesson of stop.lessons) {
+        for (const video of lesson.videos) {
+          if (video.fridgeLabel) labels.add(video.fridgeLabel);
+        }
+      }
+    }
+    for (const label of labels) {
+      const lib = libsByLabel.get(label);
+      if (lib && !peekFridgeTicket(lib.library_id)) {
+        void getFridgeTicket(lib.library_id).catch(() => undefined);
+      }
+    }
+    return () => controller.abort();
+  }, [prefetchModel, activeLesson, libsByLabel]);
+
+  const chooseCourse = useCallback(
+    (courseId: string) => {
+      setSelectedCourseId(courseId);
+      writeStored(userId, "course", courseId);
+    },
+    [userId],
+  );
 
   const toggleDone = useCallback(
-    (lessonId: string, courseId?: string) => {
+    (lessonId: string, courseId: string) => {
       const nextCompleted = !doneIds.has(lessonId);
       const next = new Set(doneIds);
       if (nextCompleted) next.add(lessonId);
       else next.delete(lessonId);
-      saveDoneSet(userId, next);
+      writeStored(userId, "fridge-done", [...next]);
       setDoneIds(next);
-      const targetCourseId = courseId ?? selectedCourseId ?? "sprout";
       if (onToggleLessonDone) {
-        void Promise.resolve(onToggleLessonDone(lessonId, targetCourseId, nextCompleted)).catch(() => {
-          // Local storage retains the toggle if the DO sync fails transiently.
-        });
+        void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => undefined);
       }
     },
-    [doneIds, userId, selectedCourseId, onToggleLessonDone],
+    [doneIds, userId, onToggleLessonDone],
+  );
+
+  const closeLessonPdf = useCallback(() => {
+    setActivePdf(null);
+    setPdfPhase("idle");
+    setPdfSrc("");
+    setPdfError(null);
+    setPdfMember(undefined);
+  }, []);
+
+  useEffect(() => {
+    closeLessonPdf();
+    setVideoIndex(0);
+    pollsRef.current = 0;
+    setPlayerAttempt(0);
+    setPlayerError(null);
+    setPlayerSrc("");
+    setPlayerMember(undefined);
+    if (!activeLessonId) {
+      setPlayerPhase("idle");
+      return;
+    }
+    setPlayerPhase("opening");
+    setTouchedAt((prev) => {
+      const next = new Map(prev);
+      next.set(activeLessonId, new Date().toISOString());
+      writeStored(userId, "fridge-touched", Object.fromEntries(next));
+      return next;
+    });
+  }, [activeLessonId, userId, closeLessonPdf]);
+
+  const go = useCallback(
+    (href: string) => {
+      const next = parseStudioRoute(href);
+      if (next.page === "speak") {
+        onJumpSpeak?.();
+        return;
+      }
+      if (next.page === "review") {
+        onJumpReview?.();
+        return;
+      }
+      if (next.page === "roadmap" || next.page === "stop") chooseCourse(next.course);
+      setRoute(next);
+      rootRef.current?.scrollIntoView?.({ block: "start" });
+    },
+    [chooseCourse, onJumpSpeak, onJumpReview],
+  );
+
+  const follow = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      const link = (event.target as Element).closest?.("a[href]");
+      const href = link?.getAttribute("href");
+      if (!href?.startsWith("#/")) return;
+      event.preventDefault();
+      go(href);
+    },
+    [go],
   );
 
   const fetchMemberState = useCallback(async (libraryId: string, targetPath: string): Promise<FridgeMember | undefined> => {
@@ -671,13 +409,14 @@ export function FridgeCourseStudio({
     return undefined;
   }, []);
 
-  const openLessonVideo = useCallback((lesson: CatalogLesson) => {
+  const selectVideo = useCallback((index: number) => {
     pollsRef.current = 0;
+    setVideoIndex(index);
+    setMemberChecks((n) => n + 1);
     setPlayerAttempt(0);
     setPlayerError(null);
     setPlayerSrc("");
     setPlayerMember(undefined);
-    setActiveLessonId(lesson.id);
     setPlayerPhase("opening");
   }, []);
 
@@ -691,61 +430,50 @@ export function FridgeCourseStudio({
     setPdfPhase("opening");
   }, []);
 
-  const closeLessonPdf = useCallback(() => {
-    setActivePdf(null);
-    setPdfPhase("idle");
-    setPdfSrc("");
-    setPdfError(null);
-    setPdfMember(undefined);
-  }, []);
-
-  const resetStopMedia = useCallback(() => {
-    setActiveLessonId(null);
-    setPlayerPhase("idle");
-    setPlayerSrc("");
-    setPlayerError(null);
-    setPlayerMember(undefined);
-    closeLessonPdf();
-  }, [closeLessonPdf]);
-
   useEffect(() => {
     if (playerPhase !== "opening" || !activeModel || !activeLesson) return;
-    const video = activeLesson.videos[0];
-    if (!video || !video.fridgePath) {
+    const video = activeVideo;
+    if (!video) {
+      setPlayerPhase("idle");
+      return;
+    }
+    if (!video.fridgePath) {
       setPlayerPhase("failed");
       setPlayerError("This lesson does not have a frozen video in Fridge yet.");
       return;
     }
-    const courseLib = libsByLabel.get(activeModel.course.fridgeLabel);
+    const label = video.fridgeLabel ?? activeModel.course.fridgeLabel;
+    const courseLib = libsByLabel.get(label);
     if (!courseLib) {
       setPlayerPhase("failed");
       setPlayerError(
-        `Video pack "${activeModel.course.fridgeLabel}" is still freezing into Fridge. Check back in a moment.`,
+        `Video pack "${label}" is still freezing into Fridge. Check back in a moment.`,
       );
+      return;
+    }
+
+    const cached = peekFridgeTicket(courseLib.library_id);
+    if (cached) {
+      const url = safeMemberUrl(cached.base_url, video.fridgePath);
+      if (!url) {
+        setPlayerPhase("failed");
+        setPlayerError("Invalid video path");
+        return;
+      }
+      setPlayerSrc(url);
+      setPlayerPhase("playing");
       return;
     }
 
     let cancelled = false;
     (async () => {
       try {
-        const [baseUrl, member] = await Promise.all([
-          getTicket(courseLib.library_id),
-          fetchMemberState(courseLib.library_id, video.fridgePath),
-        ]);
+        const baseUrl = await getTicket(courseLib.library_id);
         if (cancelled) return;
         const url = safeMemberUrl(baseUrl, video.fridgePath);
         if (!url) throw new Error("Invalid video path");
         setPlayerSrc(url);
-        setPlayerMember(member);
-        if (!member || member.state === "cold") {
-          await fridgeApi.warm(courseLib.library_id, [video.fridgePath]);
-          if (cancelled) return;
-          const refreshed = await fetchMemberState(courseLib.library_id, video.fridgePath);
-          if (!cancelled) setPlayerMember(refreshed);
-          if (!cancelled) setPlayerPhase(refreshed && READY_STATES.has(refreshed.state) ? "playing" : "thawing");
-        } else {
-          setPlayerPhase(READY_STATES.has(member.state) ? "playing" : "thawing");
-        }
+        setPlayerPhase("playing");
       } catch (err) {
         if (!cancelled) {
           setPlayerPhase("failed");
@@ -756,12 +484,30 @@ export function FridgeCourseStudio({
     return () => {
       cancelled = true;
     };
-  }, [playerPhase, activeModel, activeLesson, libsByLabel, getTicket, fetchMemberState]);
+  }, [playerPhase, activeModel, activeLesson, activeVideo, libsByLabel, getTicket]);
+
+  const activeVideoPath = activeVideo?.fridgePath;
+  const activeVideoLib = libsByLabel.get(
+    activeVideo?.fridgeLabel ?? activeModel?.course.fridgeLabel ?? "",
+  )?.library_id;
+  useEffect(() => {
+    if (!activeVideoLib || !activeVideoPath) return;
+    let cancelled = false;
+    fetchMemberState(activeVideoLib, activeVideoPath).then(
+      (member) => {
+        if (!cancelled) setPlayerMember(member);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideoLib, activeVideoPath, memberChecks, fetchMemberState]);
 
   useEffect(() => {
     if (playerPhase !== "thawing" || !activeModel || !activeLesson) return;
-    const video = activeLesson.videos[0];
-    const courseLib = libsByLabel.get(activeModel.course.fridgeLabel);
+    const video = activeVideo;
+    const courseLib = libsByLabel.get(video?.fridgeLabel ?? activeModel.course.fridgeLabel);
     if (!video?.fridgePath || !courseLib) return;
 
     const timer = setTimeout(async () => {
@@ -778,13 +524,17 @@ export function FridgeCourseStudio({
           setPlayerPhase("playing");
           return;
         }
+        if (!refreshed || refreshed.state === "cold") {
+          void fridgeApi.warm(courseLib.library_id, [video.fridgePath]).catch(() => undefined);
+        }
       } catch {
-        // Retry on next poll tick.
+        setPlayerAttempt((n) => n + 1);
+        return;
       }
       setPlayerAttempt((n) => n + 1);
     }, POLL_MS);
     return () => clearTimeout(timer);
-  }, [playerPhase, playerAttempt, activeModel, activeLesson, libsByLabel, fetchMemberState]);
+  }, [playerPhase, playerAttempt, activeModel, activeLesson, activeVideo, libsByLabel, fetchMemberState]);
 
   useEffect(() => {
     if (pdfPhase !== "opening" || !activeModel || !activePdf) return;
@@ -850,7 +600,8 @@ export function FridgeCourseStudio({
           return;
         }
       } catch {
-        // Retry on next poll tick.
+        setPdfAttempt((n) => n + 1);
+        return;
       }
       setPdfAttempt((n) => n + 1);
     }, POLL_MS);
@@ -859,7 +610,7 @@ export function FridgeCourseStudio({
 
   if (!catalogLib) return null;
 
-  if (catalogStatus === "loading" || catalogStatus === "thawing") {
+  if (catalogStatus === "loading" || catalogStatus === "thawing" || catalogStatus === "idle") {
     return (
       <section className="sp-card sp-stack" aria-label="Loading Sprout courses">
         <div className="sp-row sp-row--between">
@@ -881,7 +632,7 @@ export function FridgeCourseStudio({
     );
   }
 
-  if (catalogStatus === "error" || !catalog) {
+  if (catalogStatus === "error" || !catalog || !selected) {
     return (
       <section className="sp-card sp-stack">
         <div className="sp-row sp-row--between">
@@ -906,444 +657,69 @@ export function FridgeCourseStudio({
     );
   }
 
-  // View 3: Course Stop (Module) Page — matches original `CourseStop` in `course-pages.tsx` 1:1
-  if (activeModel && activeStop && selectedStopIndex !== null) {
-    const before = activeModel.stops[activeStop.index - 1];
-    const after = activeModel.stops[activeStop.index + 1];
-    const activeLessonIdx = activeLesson
-      ? activeStop.lessons.findIndex((l) => l.id === activeLesson.id)
-      : -1;
-
+  if (route.page === "home") {
     return (
-      <div className="desk-view desk-stop-page" data-testid="sprout-module-view">
-        <button
-          type="button"
-          className="desk-back"
-          onClick={() => {
-            setSelectedStopIndex(null);
-            resetStopMedia();
-          }}
-        >
-          <DeskIcon name="book" />
-          <span>Course roadmap</span>
-        </button>
-
-        <div className="desk-module-head">
-          <span className="label-tag">{activeStop.groupLabel.toUpperCase()}</span>
-          <h1 tabIndex={-1}>{activeStop.title}</h1>
-          <p className="desk-muted">
-            {activeStop.total
-              ? `${activeStop.done} of ${activeStop.total} parts complete`
-              : "These pages were not saved from the course."}
-          </p>
+      <div
+        ref={rootRef}
+        className="sp-original sprout-desktop portal-shell page-desk"
+        onClickCapture={follow}
+        data-testid="sprout-original-home"
+      >
+        <div className="sp-main">
+          <section className="desk-view">
+            <div className="desk-view-inner">
+              <DailyHome data={{ selected, models, start: homeStart(selected) }} choose={chooseCourse} />
+            </div>
+          </section>
         </div>
-
-        {onJumpSpeak && (
-          <button type="button" className="desk-link" onClick={onJumpSpeak}>
-            <DeskIcon name="mic" />
-            <span>Drill this stop in Speak · Tone Mirror &amp; Ear Review</span>
-            <DeskIcon name="arrow" />
-          </button>
-        )}
-
-        {activeLesson && (
-          <div className="sp-fridge-stage" aria-label="Sprout Fridge video player">
-            <div className="sp-row sp-row--between">
-              <div>
-                <strong>{activeLesson.title}</strong>
-                <div className="sp-muted" style={{ marginTop: 2 }}>
-                  {activeModel.course.title} · {activeStop.title}
-                </div>
-              </div>
-              <div className="sp-row">
-                <span className={playerMember?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
-                  {stateLabel(playerMember)}
-                </span>
-                <Button
-                  className="sp-btn--sm"
-                  onClick={() => toggleDone(activeLesson.id, activeModel.course.id)}
-                >
-                  <DeskIcon name="check" />
-                  {doneIds.has(activeLesson.id) ? "Completed" : "Mark done"}
-                </Button>
-              </div>
-            </div>
-
-            {activeLesson.pdfs && activeLesson.pdfs.length > 0 && (
-              <div className="sp-row">
-                {activeLesson.pdfs.map((pdf) => (
-                  <Button key={pdf.id} className="sp-btn--sm" onClick={() => openLessonPdf(pdf)}>
-                    <FileText size={14} aria-hidden="true" />
-                    {pdf.title}
-                    {pdf.pages ? ` (${pdf.pages}p)` : ""}
-                  </Button>
-                ))}
-              </div>
-            )}
-
-            {playerPhase === "opening" && (
-              <p role="status" className="sp-muted" style={{ margin: 0 }}>
-                Requesting playback ticket from Fridge…
-              </p>
-            )}
-            {playerPhase === "thawing" && (
-              <p role="status" className="sp-muted" style={{ margin: 0 }}>
-                Thawing from your Google Drive freezer into the VPS hot cache: {stateLabel(playerMember)}. Checking every few seconds…
-              </p>
-            )}
-            {playerPhase === "failed" && playerError && (
-              <div className="sp-alert" role="alert">
-                {playerError}
-              </div>
-            )}
-            {playerPhase === "playing" && playerSrc && (
-              <video
-                key={`${activeLesson.id}#${playerAttempt}`}
-                className="sp-fridge-video"
-                src={playerSrc}
-                controls
-                crossOrigin="anonymous"
-                preload="metadata"
-                onError={() => setPlayerPhase("thawing")}
-                data-testid="sprout-studio-video"
-              />
-            )}
-
-            {activeLessonIdx >= 0 && (
-              <div className="sp-row sp-row--between">
-                <Button
-                  className="sp-btn--sm"
-                  disabled={activeLessonIdx === 0}
-                  onClick={() => openLessonVideo(activeStop.lessons[activeLessonIdx - 1])}
-                >
-                  <DeskIcon name="back" />
-                  Previous lesson
-                </Button>
-                <Button
-                  className="sp-btn--sm"
-                  disabled={activeLessonIdx >= activeStop.lessons.length - 1}
-                  onClick={() => {
-                    if (!doneIds.has(activeLesson.id)) toggleDone(activeLesson.id, activeModel.course.id);
-                    openLessonVideo(activeStop.lessons[activeLessonIdx + 1]);
-                  }}
-                >
-                  Next lesson
-                  <DeskIcon name="arrow" />
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activePdf && (
-          <div className="sp-phrase-row sp-stack" data-testid="sprout-studio-pdf-panel" aria-label="Lesson PDF guide">
-            <div className="sp-row sp-row--between">
-              <div className="sp-row">
-                <FileText size={16} aria-hidden="true" />
-                <strong>{activePdf.title}</strong>
-                {activePdf.pages ? <span className="sp-pill">{activePdf.pages} pages</span> : null}
-                <span className={pdfMember?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
-                  {stateLabel(pdfMember)}
-                </span>
-              </div>
-              <div className="sp-row">
-                {pdfPhase === "ready" && pdfSrc && (
-                  <a className="sp-btn sp-btn--sm" href={pdfSrc} target="_blank" rel="noreferrer">
-                    <ExternalLink size={14} aria-hidden="true" />
-                    Open PDF
-                  </a>
-                )}
-                <Button className="sp-btn--ghost sp-btn--sm" onClick={closeLessonPdf}>
-                  <X size={14} aria-hidden="true" />
-                  Close
-                </Button>
-              </div>
-            </div>
-            {pdfPhase === "opening" && (
-              <p role="status" className="sp-muted" style={{ margin: 0 }}>
-                Opening lesson PDF from Cozy Fridge…
-              </p>
-            )}
-            {pdfPhase === "thawing" && (
-              <p role="status" className="sp-muted" style={{ margin: 0 }}>
-                Thawing PDF from Google Drive into the VPS hot cache: {stateLabel(pdfMember)}. Checking every few seconds…
-              </p>
-            )}
-            {pdfPhase === "failed" && pdfError && (
-              <div className="sp-alert" role="alert">
-                {pdfError}
-              </div>
-            )}
-            {pdfPhase === "ready" && pdfSrc && (
-              <iframe
-                key={`${activePdf.id}#${pdfAttempt}`}
-                className="sp-fridge-pdf"
-                src={pdfSrc}
-                title={activePdf.title}
-                data-testid="sprout-studio-pdf"
-              />
-            )}
-          </div>
-        )}
-
-        <ol className="desk-module-list">
-          {activeStop.lessons.map((lesson) => {
-            const { kind, label, icon } = lessonKind(lesson);
-            const mins = lessonMinutes(lesson);
-            const isDone = Boolean(activeModel.done.get(lesson.id));
-            const isCurrent = activeModel.next?.id === lesson.id || activeLessonId === lesson.id;
-            const isAvail = lesson.available !== false;
-            const video = lesson.videos[0];
-            const thumbUrl =
-              video?.thumbPath && catalogBaseUrl ? safeMemberUrl(catalogBaseUrl, video.thumbPath) : null;
-            const hasVideo = Boolean(video?.fridgePath);
-            const packReady = libsByLabel.has(activeModel.course.fridgeLabel);
-
-            return (
-              <li
-                key={lesson.id}
-                className={
-                  `desk-part desk-part-${kind}` +
-                  (isDone ? " is-done" : isCurrent ? " is-current" : "") +
-                  (isAvail ? "" : " is-missing")
-                }
-              >
-                <div className="desk-part-card">
-                  <button
-                    type="button"
-                    className="desk-part-dot"
-                    aria-label={isDone ? `Mark ${lesson.title} incomplete` : `Mark ${lesson.title} done`}
-                    onClick={() => toggleDone(lesson.id, activeModel.course.id)}
-                  >
-                    <DeskIcon name={isDone ? "check" : icon} />
-                  </button>
-
-                  {hasVideo ? (
-                    <div className={`desk-part-thumb desk-thumb-${activeModel.course.rank % 4}`}>
-                      {thumbUrl ? (
-                        <img
-                          src={thumbUrl}
-                          alt=""
-                          loading="lazy"
-                          crossOrigin="anonymous"
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                        />
-                      ) : (
-                        <Film size={20} aria-hidden="true" />
-                      )}
-                      {mins !== null && <span className="desk-thumb-dur">{mins}m</span>}
-                    </div>
-                  ) : (
-                    <span className="desk-part-type-col">{label.toUpperCase()}</span>
-                  )}
-
-                  <div className="desk-part-main">
-                    {hasVideo && <span className="desk-part-type">{label.toUpperCase()}</span>}
-                    <span className="desk-part-title">{lesson.title}</span>
-                    {hasVideo && !packReady && (
-                      <span className="desk-muted">Video pack freezing…</span>
-                    )}
-                  </div>
-
-                  <span className="desk-part-meta">
-                    {mins !== null && <small>{mins} min</small>}
-                    {isDone ? (
-                      <span className="desk-status desk-status-done">Done</span>
-                    ) : isCurrent ? (
-                      <span className="desk-status desk-status-current">Current</span>
-                    ) : !isAvail ? (
-                      <span className="desk-status desk-status-missing">Not saved</span>
-                    ) : null}
-                    {lesson.pdfs &&
-                      lesson.pdfs.map((pdf) => (
-                        <Button
-                          key={pdf.id}
-                          className={activePdf?.id === pdf.id ? "sp-btn--primary sp-btn--sm" : "sp-btn--sm"}
-                          aria-label={`Open PDF ${pdf.title}`}
-                          onClick={() => openLessonPdf(pdf)}
-                        >
-                          <FileText size={14} aria-hidden="true" />
-                          {pdf.pages ? `${pdf.pages}p PDF` : "PDF"}
-                        </Button>
-                      ))}
-                    {hasVideo && isAvail ? (
-                      <Button
-                        className={activeLessonId === lesson.id ? "sp-btn--primary sp-btn--sm" : "sp-btn--sm"}
-                        aria-label={`Watch ${lesson.title}`}
-                        onClick={() => openLessonVideo(lesson)}
-                      >
-                        <Play size={14} aria-hidden="true" />
-                        {activeLessonId === lesson.id ? "Playing" : "Watch"}
-                      </Button>
-                    ) : null}
-                  </span>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-
-        <nav className="desk-module-nav" aria-label="Stops">
-          {before ? (
-            <button
-              type="button"
-              className="desk-link"
-              onClick={() => {
-                setSelectedStopIndex(before.index);
-                resetStopMedia();
-              }}
-            >
-              <DeskIcon name="back" />
-              <span>{before.title}</span>
-            </button>
-          ) : (
-            <span />
-          )}
-          {after && (
-            <button
-              type="button"
-              className="desk-link"
-              onClick={() => {
-                setSelectedStopIndex(after.index);
-                resetStopMedia();
-              }}
-            >
-              <span>{after.title}</span>
-              <DeskIcon name="arrow" />
-            </button>
-          )}
-        </nav>
       </div>
     );
   }
 
-  // View 2: Course Roadmap (exact 1:1 original `CourseRoadmap` + `CoursePath` toggle & course switcher)
-  if (activeModel) {
-    const { packed, per, cols } = roadLayout(activeModel, roadWidth || 900);
-    const complete = activeModel.stopsTotal > 0 && activeModel.stopsDone === activeModel.stopsTotal;
-
+  if (route.page === "lesson") {
     return (
-      <div className="desk-view" data-testid="sprout-roadmap-view">
-        <div className="desk-roadmap-bar">
-          <div className="desk-roadmap-bar-left">
-            <button
-              type="button"
-              className="desk-back"
-              onClick={() => {
-                setSelectedCourseId(null);
-                setSelectedStopIndex(null);
-              }}
-            >
-              <DeskIcon name="book" />
-              <span>All courses</span>
-            </button>
-            {models.length > 1 && (
-              <nav className="desk-course-tabs" aria-label="Switch course roadmap">
-                {models.map((entry) => (
-                  <button
-                    key={entry.course.id}
-                    type="button"
-                    className="desk-course-tab"
-                    aria-current={entry.course.id === activeModel.course.id ? "page" : undefined}
-                    onClick={() => {
-                      setSelectedCourseId(entry.course.id);
-                      setSelectedStopIndex(null);
-                      resetStopMedia();
-                    }}
-                  >
-                    <DeskIcon name="map" />
-                    <span>{shortCourse(entry.course.title)}</span>
-                  </button>
-                ))}
-              </nav>
-            )}
-          </div>
-
-          <div className="sp-seg" role="group" aria-label="Roadmap layout">
-            <button
-              type="button"
-              data-active={roadmapStyle === "road"}
-              aria-pressed={roadmapStyle === "road"}
-              onClick={() => setRoadmapStyle("road")}
-            >
-              Roadmap
-            </button>
-            <button
-              type="button"
-              data-active={roadmapStyle === "path"}
-              aria-pressed={roadmapStyle === "path"}
-              onClick={() => setRoadmapStyle("path")}
-            >
-              Step path
-            </button>
-          </div>
-        </div>
-
-        <section className="desk-roadmap-head">
-          <div>
-            <span className="label-on-dark">COURSE ROADMAP</span>
-            <h1 tabIndex={-1}>{activeModel.course.title}</h1>
-            <p>
-              {`${activeModel.lessonsDone} of ${activeModel.lessonsTotal} saved lessons done`}
-              {activeModel.next ? `. Next: ${activeModel.next.title}.` : "."}
-            </p>
-          </div>
-          <div className="desk-roadmap-score">
-            <Ring percent={activeModel.stopPercent} />
-            <small>
-              {activeModel.stopsDone} / {activeModel.stopsTotal} stops
-            </small>
-          </div>
-        </section>
-
-        {roadmapStyle === "path" ? (
-          <SteppingStonePath
-            model={activeModel}
-            onSelectStop={(idx) => {
-              setSelectedStopIndex(idx);
-              resetStopMedia();
+      <div ref={rootRef} className="sp-stack" onClickCapture={follow} data-testid="sprout-original-lesson">
+        {lessonPlace ? (
+          <LessonPage
+            model={lessonPlace.model}
+            stop={lessonPlace.stop}
+            lesson={lessonPlace.lesson}
+            done={doneIds.has(lessonPlace.lesson.id)}
+            onToggleDone={() => toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id)}
+            onNext={(next) => {
+              if (!doneIds.has(lessonPlace.lesson.id)) {
+                toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id);
+              }
+              go(lessonPage(next));
             }}
-            onOpenStopLesson={(idx, lesson) => {
-              setSelectedStopIndex(idx);
-              openLessonVideo(lesson);
+            player={{
+              phase: playerPhase,
+              src: playerSrc,
+              error: playerError,
+              member: playerMember,
+              attempt: playerAttempt,
+              video: activeVideo,
+              select: selectVideo,
+              onReady: () => setMemberChecks((n) => n + 1),
+              onError: () => setPlayerPhase("thawing"),
             }}
-            onOpenPdf={(idx, pdf) => {
-              setSelectedStopIndex(idx);
-              openLessonPdf(pdf);
+            pdf={{
+              active: activePdf,
+              phase: pdfPhase,
+              src: pdfSrc,
+              error: pdfError,
+              member: pdfMember,
+              attempt: pdfAttempt,
+              open: openLessonPdf,
+              close: closeLessonPdf,
             }}
           />
         ) : (
-          <div
-            ref={roadBoxRef}
-            className={`desk-road${packed ? ` desk-road-packed desk-road-per-${per}` : ""}`}
-          >
-            {activeModel.groups.map((group) => (
-              <section
-                key={`${group.label}-${group.stops[0]?.index ?? 0}`}
-                className="desk-road-group"
-              >
-                <div className="desk-road-label">
-                  <GroupChip label={group.label} />
-                  <span className="desk-road-rule" />
-                </div>
-                <WindingRoad
-                  stops={group.stops}
-                  cols={packed ? Math.min(cols, Math.max(1, group.stops.length)) : cols}
-                  packed={packed}
-                  onSelectStop={(idx) => {
-                    setSelectedStopIndex(idx);
-                    resetStopMedia();
-                  }}
-                />
-              </section>
-            ))}
-            <div className="desk-road-end">
-              <span className={`desk-badge ${complete ? "desk-badge-amber" : "desk-badge-gray"}`}>
-                <DeskIcon name="trophy" />
-              </span>
-              <p>Complete every stop to finish this course</p>
+          <div className="sp-original sprout-desktop page-shell">
+            <div className="sp-main desk-view">
+              <div className="desk-view-inner">
+                <NotFound />
+              </div>
             </div>
           </div>
         )}
@@ -1351,89 +727,247 @@ export function FridgeCourseStudio({
     );
   }
 
-  // View 1: Course Library Grid — matches original `CourseLibrary` in `course-pages.tsx` 1:1
+  const page = route.page === "courses" ? "courses" : "roadmap";
+  const model =
+    route.page === "roadmap" || route.page === "stop"
+      ? models.find((entry) => entry.course.id === route.course)
+      : undefined;
+  const stop: Stop | undefined = route.page === "stop" ? model?.stops[route.stop] : undefined;
+
   return (
-    <section
-      className="desk-view"
-      aria-labelledby="sprout-course-library-heading"
-      data-testid="sprout-course-library"
+    <div
+      ref={rootRef}
+      className="sp-original sprout-desktop page-shell"
+      onClickCapture={follow}
+      data-testid={"sprout-original-" + page}
     >
-      <div className="desk-head">
-        <p className="desk-eyebrow">COURSES</p>
-        <h1 id="sprout-course-library-heading" tabIndex={-1}>
-          Course library
-        </h1>
-        <p className="desk-lead">
-          Your saved courses and how far you are. Open one to see its roadmap.
-        </p>
+      <div className="sp-main desk-view" data-page-ready={page}>
+        <div className={"desk-view-inner desk-page-" + page}>
+          {route.page === "courses" ? (
+            <CourseLibrary models={models} phone={false} />
+          ) : route.page === "roadmap" ? (
+            model ? <CourseRoadmap model={model} /> : <NotFound />
+          ) : route.page === "stop" ? (
+            model && stop ? <CourseStop model={model} stop={stop} /> : <NotFound />
+          ) : (
+            <NotFound />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface LessonPageProps {
+  model: CourseModel;
+  stop: Stop;
+  lesson: Lesson;
+  done: boolean;
+  onToggleDone: () => void;
+  onNext: (next: Lesson) => void;
+  player: {
+    phase: "idle" | "opening" | "thawing" | "playing" | "failed";
+    src: string;
+    error: string | null;
+    member: FridgeMember | undefined;
+    attempt: number;
+    video: CatalogVideo | undefined;
+    select: (index: number) => void;
+    onReady: () => void;
+    onError: () => void;
+  };
+  pdf: {
+    active: CatalogPdf | null;
+    phase: "idle" | "opening" | "thawing" | "ready" | "failed";
+    src: string;
+    error: string | null;
+    member: FridgeMember | undefined;
+    attempt: number;
+    open: (pdf: CatalogPdf) => void;
+    close: () => void;
+  };
+}
+
+function clock(seconds: number): string {
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+function partLabel(video: CatalogVideo, index: number, lesson: Lesson): string {
+  const name = video.title && video.title !== lesson.title ? `${index + 1}. ${video.title}` : `Part ${index + 1}`;
+  return video.seconds > 0 ? `${name} · ${clock(video.seconds)}` : name;
+}
+
+function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, pdf }: LessonPageProps) {
+  const index = stop.lessons.findIndex((entry) => entry.id === lesson.id);
+  const previous = stop.lessons[index - 1];
+  const next = stop.lessons[index + 1];
+  const notes = lesson.notes ?? [];
+  const empty = lesson.videos.length === 0 && !lesson.pdfs?.length && notes.length === 0;
+  return (
+    <>
+      <a className="sp-btn sp-btn--ghost sp-btn--sm sp-lesson-back" href={roadmapPage(model.course.id, stop.index)}>
+        <Icon name="back" />
+        {stop.title}
+      </a>
+      <div className="sp-fridge-stage" aria-label="Sprout Fridge video player" data-testid="sprout-lesson-view">
+        <div className="sp-row sp-row--between">
+          <div>
+            <strong>{lesson.title}</strong>
+            <div className="sp-muted" style={{ marginTop: 2 }}>
+              {model.course.title} · {stop.title}
+            </div>
+          </div>
+          <div className="sp-row">
+            {player.video && (
+              <span className={player.member?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
+                {stateLabel(player.member)}
+              </span>
+            )}
+            <Button className="sp-btn--sm" onClick={onToggleDone}>
+              <Icon name="check" />
+              {done ? "Completed" : "Mark done"}
+            </Button>
+          </div>
+        </div>
+
+        {lesson.pdfs && lesson.pdfs.length > 0 && (
+          <div className="sp-row">
+            {lesson.pdfs.map((entry) => (
+              <Button key={entry.id} className="sp-btn--sm" onClick={() => pdf.open(entry)}>
+                <FileText size={14} aria-hidden="true" />
+                {entry.title}
+                {entry.pages ? ` (${entry.pages}p)` : ""}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {lesson.videos.length > 1 && (
+          <div className="sp-row" role="group" aria-label="Lesson videos">
+            {lesson.videos.map((video, part) => (
+              <Button
+                key={video.id}
+                className={video === player.video ? "sp-btn--sm sp-btn--primary" : "sp-btn--sm"}
+                aria-pressed={video === player.video}
+                onClick={() => player.select(part)}
+              >
+                {partLabel(video, part, lesson)}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {empty && (
+          <p className="sp-muted" style={{ margin: 0 }}>
+            No video, PDF or notes are saved for this lesson.
+          </p>
+        )}
+
+        {player.phase === "opening" && player.video && (
+          <p role="status" className="sp-muted" style={{ margin: 0 }}>
+            Requesting playback ticket from Fridge…
+          </p>
+        )}
+        {player.phase === "thawing" && (
+          <p role="status" className="sp-muted" style={{ margin: 0 }}>
+            Thawing from your Google Drive freezer into the VPS hot cache: {stateLabel(player.member)}. Checking every few seconds…
+          </p>
+        )}
+        {player.phase === "failed" && player.error && (
+          <div className="sp-alert" role="alert">
+            {player.error}
+          </div>
+        )}
+        {player.phase === "playing" && player.src && (
+          <FridgeVideo
+            key={`${player.video?.id}#${player.attempt}`}
+            src={player.src}
+            testId="sprout-studio-video"
+            onReady={player.onReady}
+            onError={player.onError}
+          />
+        )}
+
+        <div className="sp-row sp-row--between">
+          {previous ? (
+            <a className="sp-btn sp-btn--sm" href={lessonPage(previous)}>
+              <Icon name="back" />
+              Previous lesson
+            </a>
+          ) : (
+            <span />
+          )}
+          {next && (
+            <Button className="sp-btn--sm" onClick={() => onNext(next)}>
+              Next lesson
+              <Icon name="arrow" />
+            </Button>
+          )}
+        </div>
       </div>
 
-      <div className="desk-library">
-        {models.map((m) => {
-          const previewThumb = m.course.lessons.find((l) => l.videos[0]?.thumbPath)?.videos[0]?.thumbPath;
-          const previewUrl =
-            previewThumb && catalogBaseUrl ? safeMemberUrl(catalogBaseUrl, previewThumb) : null;
-          const packReady = libsByLabel.has(m.course.fridgeLabel);
+      {notes.length > 0 && (
+        <section className="sp-card sp-stack" aria-label="Lesson notes" data-testid="sprout-lesson-notes">
+          <p className="sp-eyebrow">NOTES</p>
+          {notes.map((note, position) => (
+            <p key={position} style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+              {note}
+            </p>
+          ))}
+        </section>
+      )}
 
-          return (
-            <button
-              key={m.course.id}
-              type="button"
-              className="desk-library-card"
-              onClick={() => {
-                setSelectedCourseId(m.course.id);
-                setSelectedStopIndex(null);
-              }}
-            >
-              <div className={`desk-thumb desk-thumb-${m.course.rank % 4}`} aria-hidden="true">
-                {previewUrl && (
-                  <img
-                    className="desk-thumb-bg"
-                    src={previewUrl}
-                    alt=""
-                    loading="lazy"
-                    crossOrigin="anonymous"
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
-                  />
-                )}
-                <span>{shortCourse(m.course.title)}</span>
-              </div>
-              <div className="desk-library-body">
-                <div className="sp-row sp-row--between">
-                  <h2 className="desk-h4">{m.course.title}</h2>
-                  <span className={packReady ? "sp-pill sp-pill--ok" : "sp-pill"}>
-                    {packReady ? "In Fridge" : "Syncing"}
-                  </span>
-                </div>
-                <p className="desk-muted">
-                  {m.stopsTotal} stops · {m.groups.length} sections
-                  {m.next ? ` · Next: ${m.next.title}` : ""}
-                </p>
-                <div className="desk-bar-meta">
-                  <span>
-                    {m.lessonsDone} / {m.lessonsTotal} lessons
-                  </span>
-                  <strong>{m.percent}%</strong>
-                </div>
-                <svg
-                  width="100%"
-                  height="7"
-                  preserveAspectRatio="none"
-                  className="desk-bar"
-                  viewBox="0 0 100 7"
-                  role="progressbar"
-                  aria-label={`${m.course.title} progress`}
-                  aria-valuenow={m.percent}
-                >
-                  <rect width={m.percent} height="7" />
-                </svg>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-    </section>
+      {pdf.active && (
+        <div className="sp-phrase-row sp-stack" data-testid="sprout-studio-pdf-panel" aria-label="Lesson PDF guide">
+          <div className="sp-row sp-row--between">
+            <div className="sp-row">
+              <FileText size={16} aria-hidden="true" />
+              <strong>{pdf.active.title}</strong>
+              {pdf.active.pages ? <span className="sp-pill">{pdf.active.pages} pages</span> : null}
+              <span className={pdf.member?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
+                {stateLabel(pdf.member)}
+              </span>
+            </div>
+            <div className="sp-row">
+              {pdf.phase === "ready" && pdf.src && (
+                <a className="sp-btn sp-btn--sm" href={pdf.src} target="_blank" rel="noreferrer">
+                  <ExternalLink size={14} aria-hidden="true" />
+                  Open PDF
+                </a>
+              )}
+              <Button className="sp-btn--ghost sp-btn--sm" onClick={pdf.close}>
+                <X size={14} aria-hidden="true" />
+                Close
+              </Button>
+            </div>
+          </div>
+          {pdf.phase === "opening" && (
+            <p role="status" className="sp-muted" style={{ margin: 0 }}>
+              Opening lesson PDF from Cozy Fridge…
+            </p>
+          )}
+          {pdf.phase === "thawing" && (
+            <p role="status" className="sp-muted" style={{ margin: 0 }}>
+              Thawing PDF from Google Drive into the VPS hot cache: {stateLabel(pdf.member)}. Checking every few seconds…
+            </p>
+          )}
+          {pdf.phase === "failed" && pdf.error && (
+            <div className="sp-alert" role="alert">
+              {pdf.error}
+            </div>
+          )}
+          {pdf.phase === "ready" && pdf.src && (
+            <iframe
+              key={`${pdf.active.id}#${pdf.attempt}`}
+              className="sp-fridge-pdf"
+              src={pdf.src}
+              title={pdf.active.title}
+              data-testid="sprout-studio-pdf"
+            />
+          )}
+        </div>
+      )}
+    </>
   );
 }

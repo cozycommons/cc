@@ -85,7 +85,7 @@ function Feed({ group, me, query, fresh, onOpenExpense, onOpenPayment }) {
 }
 
 function ActivityList({ group, me, onOpenExpense, onRestore }) {
-  if (!group.activity.length) return <div className="trips-empty"><Tent size={64} className="trips-empty-doodle" /><p>Quiet so far.</p></div>;
+  if (!group.activity.length) return <div className="trips-empty"><Tent size={64} className="trips-empty-doodle" /><p>No activity yet.</p></div>;
   return <ol className="trips-activity">{group.activity.map((a) => {
     const actor = group.members.find((m) => m.user_id === a.user_id);
     const current = a.item_id && group.expenses.find((e) => e.id === a.item_id);

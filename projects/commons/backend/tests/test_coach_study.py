@@ -482,3 +482,38 @@ def test_week_uses_seven_ranked_games_and_only_compares_retained_replays():
     assert week["habits"][0]["n"] == 60
     assert week["height_shots"]["on"] == [18, 60]
     assert week["takeaways"][0]["p"] < 0.05
+
+
+def test_round_summary_excludes_bomb_deaths_and_empty_kills_from_kast():
+    doc = _sample_replay()
+    doc["rounds"] = [{}, {}]
+    doc["scoreboard"] = {
+        "winners": ["Blue", "Red"],
+        "kills": [
+            {"round": 0, "t": 90000, "killer": None, "victim": "p-me", "weapon_type": "Bomb", "assists": []},
+            {"round": 1, "t": 15000, "killer": "p-foe", "victim": "p-me", "weapon_type": "Vandal", "assists": []},
+        ],
+    }
+    board = study.round_summary(doc, "p-me")
+    assert board["timeline"][0]["d"] == 0
+    assert board["timeline"][1]["d"] == 1
+    assert board["kast"] == 50.0
+
+    # Empty kills list with non-zero match kills must not report fake 100% KAST
+    doc2 = _sample_replay()
+    doc2["rounds"] = [{}, {}]
+    doc2["scoreboard"] = {"winners": ["Blue", "Red"], "kills": [], "stats": {"p-me": {"deaths": 2}}}
+    board2 = study.round_summary(doc2, "p-me")
+    assert board2["kast"] is None
+
+
+def test_fisher_large_sample_fast_and_flash_peek_focus_requires_significance():
+    p = insights._fisher(700, 1500, 6250, 12500)
+    assert 0.0 < p < 0.02
+    assert insights._fisher(-1, 10, 5, 10) == 1.0
+
+    # Lower-or-equal-than-lobby or non-significant flash peek rate must not trigger a fix focus
+    better = [{"flash_peeks": 2, "close_deaths": 10, "lobby_flash_peeks": 5, "lobby_close_deaths": 10}]
+    assert insights.flash_peek_focus(better) is None
+    tiny = [{"flash_peeks": 2, "close_deaths": 5, "lobby_flash_peeks": 2, "lobby_close_deaths": 10}]
+    assert insights.flash_peek_focus(tiny) is None

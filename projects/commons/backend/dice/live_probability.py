@@ -105,7 +105,7 @@ def project_live_projection(
             match_version=match_version,
             team1_score=projection.score[0],
             team2_score=projection.score[1],
-            target_score=rules.target_score,
+            target_score=projection.extended_target or rules.target_score,
             win_by=rules.win_by,
             pregame_team1_probability=pregame_team1_probability,
         )
@@ -174,7 +174,7 @@ def project_live_history(
         fifa_actor_id = (
             fifa.get("saver_id") if fifa_finish == "goal_saved"
             else fifa.get("catcher_id") if fifa_finish == "kick_catch"
-            else fifa.get("kicker_id") if fifa_finish == "goal"
+            else fifa.get("kicker_id") if fifa_finish in {"goal", "no_catch"}
             else None
         )
         points.append(LiveProbabilityPoint(

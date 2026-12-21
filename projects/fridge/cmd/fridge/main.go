@@ -41,6 +41,8 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge drive adopt --rclone-remote NAME[:ROOT] [--rclone-config PATH]
                             store an rclone Drive remote's client and token
   fridge drive login        sign in to Google Drive in the browser (drive.file)
+                            and share the login with your other enrolled machines
+  fridge drive share        share this machine's Drive login with them again
   fridge enroll [--server URL] [--name LABEL]
                             register this machine and wait for browser approval
   fridge handoff serve-once seal Drive access to one newly enrolled machine
@@ -63,6 +65,8 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]
   fridge unpublish REF
   fridge thaw REF DEST [--member PATH]
+  fridge verify [REF] [--full] [--limit N]
+                            verify remote objects (or full cryptographic contents with --full)
   fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
   fridge query SQL [--table TABLE]... [--limit N]
 
@@ -145,6 +149,7 @@ var codes = []struct {
 	{drive.ErrRcloneRemote, "rclone_remote_invalid", 2},
 	{drive.ErrRcloneShared, "rclone_shared_drive", 2},
 	{drive.ErrUnavailable, "drive_unavailable", 6},
+	{drive.ErrQuota, "drive_quota", 8},
 	{drive.ErrResponse, "drive_bad_response", 6},
 	{drive.ErrIntegrity, "integrity", 3},
 	{remote.ErrUploadLimit, "upload_limit", 8},
@@ -382,7 +387,18 @@ func run(args []string) (any, error) {
 		}
 		return map[string]any{"drive": p.Drive, "rclone_config": conf, "root": creds.Root, "root_folder_id_set": creds.RootFolderID != ""}, nil
 	case args[0] == "drive" && len(args) == 2 && args[1] == "login":
-		return driveLogin(ctx, p)
+		out, err := driveLogin(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		shared, err := node.ShareDrive(ctx, nodeEnv(p))
+		if err != nil && !errors.Is(err, node.ErrNotEnrolled) {
+			out["share_error"] = code(err)
+		}
+		out["shared_with"], out["not_shared"] = shared.SharedWith, shared.NotShared
+		return out, nil
+	case args[0] == "drive" && len(args) == 2 && args[1] == "share":
+		return node.ShareDrive(ctx, nodeEnv(p))
 	case args[0] == "enroll":
 		f, err := flags(args[1:], "server", "name")
 		if err != nil {
@@ -648,6 +664,29 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			}
 			return f.Thaw(ctx, a.pos[0], a.pos[1])
 		})
+	case "verify":
+		rest, full, err := stripBoolFlag(args[1:], "--full")
+		if err != nil {
+			return nil, errUsage
+		}
+		a, err := parseArgs(rest, "limit")
+		if err != nil || len(a.pos) > 1 {
+			return nil, errUsage
+		}
+		opts := freezer.VerifyOptions{Full: full, Code: code}
+		if len(a.pos) == 1 {
+			opts.Ref = a.pos[0]
+		}
+		if rawLimit := a.one("limit", ""); rawLimit != "" {
+			limit, err := strconv.Atoi(rawLimit)
+			if err != nil || limit <= 0 {
+				return nil, errUsage
+			}
+			opts.Limit = limit
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			return f.Verify(ctx, opts)
+		})
 	case "table":
 		if len(args) < 2 || args[1] != "put" {
 			return nil, errUsage
@@ -672,6 +711,28 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	}
 	return nil, errUsage
+}
+
+func stripBoolFlag(args []string, name string) ([]string, bool, error) {
+	out := make([]string, 0, len(args))
+	val := false
+	prefix := name + "="
+	for _, a := range args {
+		if a == name {
+			val = true
+			continue
+		}
+		if raw, ok := strings.CutPrefix(a, prefix); ok {
+			b, err := strconv.ParseBool(raw)
+			if err != nil {
+				return nil, false, errUsage
+			}
+			val = b
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, val, nil
 }
 
 func defaultFreezeName(src string) string {
@@ -714,6 +775,9 @@ func execute(args []string, stdout io.Writer) int {
 	emit(stdout, result)
 	if r, ok := result.(node.Report); ok && !r.OK {
 		return 9
+	}
+	if r, ok := result.(*freezer.VerifyReport); ok && r.Failed > 0 {
+		return 3
 	}
 	return 0
 }

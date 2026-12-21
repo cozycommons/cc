@@ -19,7 +19,8 @@ NON_EGRESS = {
                        'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py', 'spotify/routes.py',
                        'trips/agent_tools.py', 'floor_planner/agent_tools.py', 'cc_mcp/commons_tools.py', 'fridge/routes.py', 'fridge/agent_tools.py', 'coach/devices.py'},
     'github.com': {'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
-                   'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py'},
+                   'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py', 'arcade/mc_beta_pack.py', 'arcade/h1_rooms.py'},
+    'store.steampowered.com': {'arcade/h1_rooms.py'},
     'partiful.com': {'partiful/partiful_client.py'},
     'resy.com': {'resy/resy_client.py'},
     'fantasy.espn.com': {'espn/team_claims.py'},
@@ -34,6 +35,14 @@ NON_EGRESS = {
     'archive-api.open-meteo.com': {'bikes/model.py', 'bikes/weather_history.py'},
     'mesonet.agron.iastate.edu': {'bikes/weather_history.py'},
     'api.cozycommons.dev': {'arcade/agent_tools.py', 'bikes/routes.py'},
+    # Client-side Prism Launcher pack manifest URLs returned inside the generated .zip, not API egress.
+    'cdn.modrinth.com': {'arcade/mc_beta_pack.py'},
+    'launcher.mojang.com': {'arcade/mc_beta_pack.py'},
+    'libraries.minecraft.net': {'arcade/mc_beta_pack.py'},
+    'maven.glass-launcher.net': {'arcade/mc_beta_pack.py'},
+    'maven.legacyfabric.net': {'arcade/mc_beta_pack.py'},
+    'piston-meta.mojang.com': {'arcade/mc_beta_pack.py'},
+    'repo1.maven.org': {'arcade/mc_beta_pack.py'},
 }
 
 

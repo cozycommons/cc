@@ -4,15 +4,17 @@ import subprocess
 import uuid
 from pathlib import Path
 
+import httpx
 import pytest
 from postgrest import SyncPostgrestClient
 from pydantic import ValidationError
 
 from dice import repository
 from dice.live_projector import project_dice_live
-from dice.live_service import LiveCommand, append_command, translate_command
+from dice.live_service import LiveCommand, append_command, read_live_snapshot, translate_command
 from dice.live_types import DiceLiveError, DiceLiveErrorCode, SavedRules
 from dice.schemas import LiveReceiptOut, VirtualMarketCreateRequest
+from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
 from tests.dice_test_database import is_isolated_dice_test_database
 
 
@@ -33,6 +35,47 @@ def command(kind, **fields):
     return LiveCommand(kind=kind, client_command_id=fields.pop("client_command_id", "c1"), expected_version=fields.pop("expected_version", 0), **fields)
 
 
+def test_live_snapshot_reads_match_and_ordered_events_together_across_external_writes():
+    version = 0
+
+    def respond(request):
+        assert request.url.path == "/dice_live_matches"
+        assert request.url.params["id"] == "eq.match-1"
+        assert request.url.params["select"] == "*,dice_live_events(event)"
+        assert request.url.params["dice_live_events.order"] == "sequence.asc"
+        return httpx.Response(200, json=[{
+            "version": version, "score": [version, 0],
+            "dice_live_events": [{"event": {"sequence": 1}}] if version else [],
+        }])
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        db = SyncPostgrestClient("http://127.0.0.1", http_client=http)
+        client = CachedSupabaseClient(db, SupabaseTTLCacheStore())
+        assert read_live_snapshot(client, "match-1") == {"version": 0, "score": [0, 0], "events": []}
+        version = 1
+        assert read_live_snapshot(client, "match-1") == {
+            "version": 1, "score": [1, 0], "events": [{"sequence": 1}],
+        }
+
+
+def test_point_changed_to_fifa_preserves_later_throw():
+    first = translate_command(ROW, [], command("record_throw", thrower_id="p1", outcome="point"), USER)
+    later = translate_command(ROW, first, command(
+        "record_throw", client_command_id="c2", expected_version=1, thrower_id="p2", outcome="point",
+    ), USER)
+    edit = translate_command(ROW, first + later, command(
+        "change_throw", client_command_id="c3", expected_version=2, target_event_id=first[0]["id"],
+        thrower_id="p1", outcome="fifa", fifa={"finish": "goal", "kicker_id": "p2"},
+    ), USER)
+    match = {"match_id": ROW["id"], "team_order": ROW["team_order"], "teams": ROW["teams"]}
+    result = project_dice_live(match, ROW["rules_snapshot"], first + later + edit)
+    assert result.score == [0, 2]
+    assert result.player_stats["p1"].outcomes.fifa == 1
+    assert result.player_stats["p1"].outcomes.point == 0
+    assert result.player_stats["p2"].fifa_goals == 1
+    assert result.player_stats["p2"].outcomes.point == 1
+
+
 def test_append_command_clears_shared_reads_after_rpc(monkeypatch):
     class Query:
         data = []
@@ -51,8 +94,7 @@ def test_append_command_clears_shared_reads_after_rpc(monkeypatch):
         def clear_cache(self):
             self.cleared += 1
     client = Client()
-    monkeypatch.setattr("dice.live_service._row", lambda *_args: ROW)
-    monkeypatch.setattr("dice.live_service._events", lambda *_args: [])
+    monkeypatch.setattr("dice.live_service.read_live_snapshot", lambda *_args: {**ROW, "events": []})
 
     append_command(client, "match-1", USER, command("record_throw", thrower_id="p1", outcome="point"))
 
@@ -210,30 +252,16 @@ def test_valid_rules_remain_projectable_for_the_first_point():
     assert projection.score == [1, 0]
 
 
-def test_append_command_clears_shared_reads_after_rpc(monkeypatch):
-    class Query:
-        data = []
-        def __getattr__(self, _name):
-            return lambda *_args, **_kwargs: self
-        def execute(self):
-            return self
-    class Client:
-        cleared = 0
-        def table(self, _name):
-            return Query()
-        def rpc(self, _name, _payload):
-            query = Query()
-            query.data = {"accepted_version": 1, "projection": {"score": [1, 0]}, "official_result": {"id": "game-1"}}
-            return query
-        def clear_cache(self):
-            self.cleared += 1
-    client = Client()
-    monkeypatch.setattr("dice.live_service._row", lambda *_args: ROW)
-    monkeypatch.setattr("dice.live_service._events", lambda *_args: [])
-
-    append_command(client, "match-1", USER, command("record_throw", thrower_id="p1", outcome="point"))
-
-    assert client.cleared == 1
+@pytest.mark.parametrize(("version", "penalty"), [(1, 2), (2, 1)])
+def test_self_sink_uses_saved_scoring_version(version, penalty):
+    rules = {**ROW["rules_snapshot"], "scoring_version": version}
+    row = {**ROW, "rules_snapshot": rules}
+    match = {"match_id": row["id"], "team_order": row["team_order"], "teams": row["teams"]}
+    event = translate_command(row, [], command("record_throw", thrower_id="p1", outcome="self_sink"), USER)[0]
+    assert event["score_delta"] == [0, penalty]
+    assert project_dice_live(match, rules, [event]).score == [0, penalty]
+    with pytest.raises(DiceLiveError):
+        project_dice_live(match, rules, [{**event, "score_delta": [0, 3 - penalty]}])
 
 
 def test_record_throw_derives_team_and_score_from_roster_and_outcome():
@@ -300,6 +328,19 @@ def test_table_hit_catcher_must_be_on_receiving_team():
 def test_non_caught_throw_rejects_catcher_attribution():
     with pytest.raises(ValidationError, match="only for caught throws"):
         command("record_throw", thrower_id="p1", outcome="miss", catcher_id="p2")
+
+
+def test_uncaught_fifa_keeps_the_kick_without_a_point_or_save():
+    event = translate_command(
+        ROW, [], command("record_throw", thrower_id="p1", outcome="fifa",
+                         fifa={"finish": "no_catch", "kicker_id": "p2"}), USER,
+    )[0]
+    match = {"match_id": "match-1", "team_order": ROW["team_order"], "teams": ROW["teams"]}
+    projection = project_dice_live(match, ROW["rules_snapshot"], [event])
+    assert projection.score == [0, 0]
+    assert projection.player_stats["p2"].fifa_kicks == 1
+    assert projection.player_stats["p1"].fifa_saves == 0
+    assert projection.player_stats["p1"].outcomes.fifa == 1
 
 
 def test_saved_fifa_goal_is_server_derived_as_no_point():
@@ -634,3 +675,25 @@ def test_loopback_bridge_publishes_partial_result_reopens_and_reuses_identity():
     assert result.returncode == 0, result.stderr
     result_id, state, players, stats_complete, event_count = result.stdout.strip().splitlines()[-1].split("|")
     assert result_id and state == "official" and players == "4" and stats_complete == "f" and event_count == "3"
+
+
+def test_save_extends_the_winning_score_and_restarts_with_the_trailing_team():
+    from dice.stats_summary import compute_live_ui_hints
+
+    match = {"match_id": "match-1", "team_order": ROW["team_order"], "teams": ROW["teams"]}
+    events = translate_command(ROW, [], command("fix_score", score=[5, 3], coverage="partial"), USER)
+    row = {**ROW, "score": [5, 3], "status": "ready_to_finish"}
+    extension = command("extend_game", expected_version=1, client_command_id="save", extended_target=7)
+    events += translate_command(row, events, extension, USER)
+    projection = project_dice_live(match, ROW["rules_snapshot"], events)
+    assert projection.score == [5, 3]
+    assert projection.extended_target == 7
+    assert projection.status == "active"
+    assert compute_live_ui_hints(row, events)["suggested_thrower_id"] == "p2"
+    with pytest.raises(DiceLiveError):
+        project_dice_live(match, ROW["rules_snapshot"], [events[0], {**events[1], "extended_target": 5}])
+    for index in (2, 3):
+        point = command("record_throw", expected_version=index, client_command_id=str(index), thrower_id="p1", outcome="point")
+        events += translate_command(row, events, point, USER)
+        projected = project_dice_live(match, ROW["rules_snapshot"], events)
+        assert projected.status == ("active" if index == 2 else "ready_to_finish")

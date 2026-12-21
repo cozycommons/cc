@@ -26,11 +26,17 @@ const MODE_GLYPHS = {
   ),
 };
 
-export function pickLeadRecording(matches, focus) {
+export function pickLeadRecording(matches, focus, maps = [], isSourceGame = false) {
   const footage = matches.filter((m) => m.has_replay);
   if (!footage.length) return null;
-  if (focus && footage.some((m) => m.match_id === focus.match_id)) return focus;
-  return footage.find((m) => m.analysis_status === 'ready') || footage[0];
+  const installedIds = !isSourceGame && Array.isArray(maps) && maps.length
+    ? new Set(maps.map((m) => String(m.map_id || '').toLowerCase()))
+    : null;
+  const isPlayable = (m) => !installedIds || installedIds.has(String(m.map_id || '').toLowerCase());
+  const playableFootage = footage.filter(isPlayable);
+  const pool = playableFootage.length ? playableFootage : footage;
+  if (focus && pool.some((m) => m.match_id === focus.match_id)) return focus;
+  return pool.find((m) => m.analysis_status === 'ready') || pool[0];
 }
 
 function ModeButton({ kind, label, hint, onClick, onHover, disabled }) {
@@ -78,7 +84,7 @@ export function TapeFilmRoom({
   onRetry,
 }) {
   if (loading && !matches.length) return null;
-  const lead = pickLeadRecording(matches, focus);
+  const lead = pickLeadRecording(matches, focus, maps, isSourceGame);
 
   if (lead) {
     const mapMeta = maps.find((m) => m.map_id === (lead.map_id || '').toLowerCase()) || null;

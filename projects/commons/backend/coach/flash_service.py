@@ -139,6 +139,7 @@ def simulate_throw(
     recorded_aim: dict[str, Any] | None = None,
     recorded_path: list[list[float]] | None = None,
     recorded_pop: list[float] | None = None,
+    thrower_velocity_m: tuple[float, float, float] | None = None,
 ) -> dict[str, Any]:
     """Run one calibrated flash simulation + floor coverage + smoke-aware enemy/mate dodge checks."""
     game_id = validate_game_id(game_id)
@@ -160,7 +161,15 @@ def simulate_throw(
             after = flash_sim.aimed_launch(kind, wrapped_yaw, pitch_deg)
             launch = tuple(v + b - a for v, a, b in zip(velocity, before, after))
             origin_cm = tuple(recorded_path[0][1:])
-    lab = flash_sim.evaluate_flash_lab(mesh, origin_cm, wrapped_yaw, pitch_deg, kind=kind, launch_velocity_m=launch)
+    lab = flash_sim.evaluate_flash_lab(
+        mesh,
+        origin_cm,
+        wrapped_yaw,
+        pitch_deg,
+        kind=kind,
+        player_vel_m=tuple(thrower_velocity_m or (0.0, 0.0, 0.0)),
+        launch_velocity_m=launch,
+    )
     pop = lab.get("pop")
 
     def _eval_actors(

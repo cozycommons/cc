@@ -144,6 +144,8 @@ func (f *fakeCP) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case strings.HasPrefix(p, "/fridge/node/tasks/") && strings.HasSuffix(p, "/heartbeat"):
+		writeJSON(w, map[string]any{"state": "running"})
 	case strings.HasSuffix(p, "/complete"):
 		f.completed = append(f.completed, p)
 		writeJSON(w, map[string]any{})

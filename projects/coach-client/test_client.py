@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 CLIENT_DIR = Path(__file__).resolve().parent
 if str(CLIENT_DIR) not in sys.path:
@@ -125,6 +127,75 @@ class CoachClientTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_upload_raw_bytes_skips_disk_reread_and_blocks_redirects(self) -> None:
+        received: list[bytes] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_PUT(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                if self.path.startswith("/redirect"):
+                    self.send_response(302)
+                    self.send_header("Location", "/upload")
+                    self.end_headers()
+                    return
+                received.append(body)
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                payload_path = Path(tmp) / "match-1.json.gz"
+                original_bytes = gzip.compress(b'{"match_id":"match-1","v":1}')
+                mutated_bytes = gzip.compress(b'{"match_id":"match-1","v":2}')
+                # Disk file already has mutated bytes, while caller passes original raw_bytes.
+                payload_path.write_bytes(mutated_bytes)
+                digest = hashlib.sha256(original_bytes).hexdigest()
+
+                url = f"http://127.0.0.1:{server.server_port}/upload"
+                res = client.upload_to_presigned_url(
+                    payload_path,
+                    url,
+                    expected_sha256=digest,
+                    raw_bytes=original_bytes,
+                )
+                self.assertTrue(res["ok"])
+                self.assertEqual(received, [original_bytes])
+
+                redirect_url = f"http://127.0.0.1:{server.server_port}/redirect"
+                with self.assertRaises(client.UploadError) as ctx:
+                    client.upload_to_presigned_url(
+                        payload_path,
+                        redirect_url,
+                        expected_sha256=digest,
+                        raw_bytes=original_bytes,
+                    )
+                self.assertEqual(ctx.exception.status, 302)
+                self.assertEqual(len(received), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_parse_validates_max_size_before_replacing_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "out" / "match-big.json.gz"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"existing-good-replay")
+            src = root / "match-big.json"
+            src.write_text(json.dumps({"match_id": "match-big", "blob": "x" * 200}), encoding="utf-8")
+            with patch.object(client, "MAX_REPLAY_BYTES", 10):
+                with self.assertRaises(ValueError):
+                    client.parse_demo_to_gz(src, out_path=target)
+            self.assertEqual(target.read_bytes(), b"existing-good-replay")
+            self.assertEqual(list(target.parent.iterdir()), [target])
 
 
 if __name__ == "__main__":

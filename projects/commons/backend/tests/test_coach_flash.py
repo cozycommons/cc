@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 import request_validation
 from arcade import github_releases
 from coach import assets, flash_service, flash_sim, routes
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
 from tests.test_coach import FakeSupabase
 
 
@@ -111,6 +111,7 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
 
     user = SimpleNamespace(id=str(uuid4()), email="player@cozy.test", email_confirmed_at="2026-01-01T00:00:00Z")
     app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
     monkeypatch.setattr(routes, "user_role", lambda _client, _uid: "admin")
 
     client = TestClient(app)
@@ -380,3 +381,16 @@ def test_flash_routes_reject_invalid_coordinates_before_loading_maps(tmp_path: P
                 headers={"Content-Type": "application/json"},
             )
             assert response.status_code == 422, response.text
+
+
+def test_collision_mesh_nan_and_dodge_window_span_clamped() -> None:
+    wall = [400, -500, 0, 400, 500, 0, 400, 500, 500]
+    mesh = flash_sim.CollisionMesh.from_raw_cm(wall)
+    assert mesh.raycast((float("nan"), 0.0, 1.0), (1.0, 0.0, 0.0)) is None
+    assert mesh.raycast((0.0, 0.0, 1.0), (float("inf"), 0.0, 0.0)) is None
+    assert mesh.has_los((0.0, 0.0, 1.0), (float("nan"), 0.0, 1.0)) is False
+
+    # Extreme malformed timestamp span is clamped instead of spinning
+    huge_path = [[0.0, 0.0, 0.0, 160.0], [1e7, 100.0, 0.0, 160.0]]
+    res = flash_sim.dodge_window_ms(None, huge_path, [1e7, 100.0, 0.0, 160.0], (-200.0, 0.0, 160.0))
+    assert res is not None

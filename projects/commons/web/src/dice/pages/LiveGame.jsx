@@ -24,6 +24,7 @@ const resultLabel = (event) => {
       goal: 'FIFA goal',
       kick_catch: 'FIFA catch',
       goal_saved: 'FIFA saved',
+      no_catch: 'FIFA uncaught',
     }[event.fifa?.finish] || 'FIFA';
   }
   return { caught: 'table hit' }[event.outcome]
@@ -40,6 +41,9 @@ const playLogEntry = (event, playerLabel) => {
   }
   if (event.outcome === 'fifa') {
     const fifa = event.fifa || {};
+    if (fifa.finish === 'no_catch') {
+      return { title: `${thrower} · FIFA uncaught`, detail: `${playerLabel(fifa.kicker_id)} kicked` };
+    }
     if (fifa.finish === 'goal') {
       return { title: `${thrower} · FIFA goal`, detail: `${playerLabel(fifa.kicker_id)} scored` };
     }
@@ -189,8 +193,10 @@ export default function LiveGame({ auth }) {
   const gameScope = `${userId}:${matchId}`;
   const gameView = useMemo(() => ({ scope: gameScope }), [gameScope]);
   const [game, setGame] = useState(null);
-  const [prediction, setPrediction] = useState(null);
-  const [pulse, setPulse] = useState(null);
+  const [loadedPrediction, setPrediction] = useState(null);
+  const [loadedPulse, setPulse] = useState(null);
+  const prediction = loadedPrediction?.match_version === game?.version ? loadedPrediction : null;
+  const pulse = loadedPulse?.match_version === game?.version ? loadedPulse : null;
   const [thrower, setThrower] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');

@@ -1,10 +1,13 @@
+import asyncio
 import base64
 import binascii
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
+import threading
 import time
 from functools import lru_cache
 from datetime import datetime, timezone
@@ -20,17 +23,22 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live, require_live_user
 
 from . import cache, metrics
+from .bell import bytes_landed, thaw_queued
 from .cache import CacheConfig
 from .store import Store, StoreRefusal
 
 ACCOUNT_URL = 'https://cozycommons.dev/account'
 ENROLL_WINDOW_S = 3600
 ENROLL_PER_ADDRESS = 10
+GRANT_LOOKUP_WINDOW_S = 3600
+GRANT_LOOKUP_PER_USER = 60
 PENDING_ENROLLMENT_CAP = 500
 LEASE_SECONDS = 300
+HELD_CLAIM_LEASE_SECONDS = 30
+MAX_CLAIM_WAIT_SECONDS = 20
 MAX_PENDING_HANDOFFS = 8
 MAX_SEALED_PAYLOAD = 16384
 MAX_WRAPPED_KEY = 4096
@@ -47,6 +55,9 @@ WAIT_SECONDS = 30.0
 POLL_SECONDS = 0.5
 SWEEP_SECONDS = 300.0
 READ_BLOCK = 1 << 20
+HOT_CONTENT_CACHE_TTL_S = 15.0
+HOT_CONTENT_CACHE_MAX = 512
+UPLOAD_HASH_CACHE_MAX = 128
 CONTENT_HEADERS = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
                    'Referrer-Policy': 'no-referrer'}
 REFUSALS = {'not_found': 404, 'too_large': 413, 'cache_full': 507, 'pin_limit': 507, 'unavailable': 503,
@@ -103,6 +114,7 @@ class FridgeRoute(APIRoute):
         return route
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(route_class=FridgeRoute)
 
 
@@ -174,6 +186,10 @@ class Claim(Strict):
     kinds: list[TaskKind] = Field(min_length=1, max_length=6)
 
 
+class TaskBeat(Strict):
+    lease_seconds: int = Field(default=LEASE_SECONDS, ge=15, le=LEASE_SECONDS)
+
+
 class Complete(Strict):
     result: dict = Field(default_factory=dict)
 
@@ -214,6 +230,7 @@ def visible_state(enrollment: dict) -> str:
 
 
 _enroll_attempts: dict[str, list[float]] = {}
+_grant_lookup_attempts: dict[str, list[float]] = {}
 
 
 def enroll_allowed(address: str) -> bool:
@@ -223,6 +240,16 @@ def enroll_allowed(address: str) -> bool:
         _enroll_attempts[address] = recent
         return False
     _enroll_attempts[address] = recent + [moment]
+    return True
+
+
+def grant_lookup_allowed(user_id: str) -> bool:
+    moment = time.monotonic()
+    recent = [t for t in _grant_lookup_attempts.get(user_id, []) if moment - t < GRANT_LOOKUP_WINDOW_S]
+    if len(recent) >= GRANT_LOOKUP_PER_USER:
+        _grant_lookup_attempts[user_id] = recent
+        return False
+    _grant_lookup_attempts[user_id] = recent + [moment]
     return True
 
 
@@ -236,9 +263,17 @@ def current_node(request: Request, fridge: Store = Depends(store)) -> dict:
     return node
 
 
-async def body(request: Request, model: type[BaseModel]) -> BaseModel:
+async def body(request: Request, model: type[BaseModel], limit: int | None = None) -> BaseModel:
+    if limit is None:
+        raw = await request.body()
+    else:
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > limit:
+                raise FridgeError(413, 'too_large')
     try:
-        return model.model_validate_json(await request.body())
+        return model.model_validate_json(bytes(raw))
     except ValidationError:
         raise FridgeError(422, 'invalid_request') from None
 
@@ -287,7 +322,8 @@ def enrollment_view(enrollment_id: UUID, user=Depends(current_user), fridge: Sto
 
 
 @router.post('/enrollments/{enrollment_id}/approve')
-def approve(enrollment_id: UUID, user=Depends(current_user), fridge: Store = Depends(store)):
+def approve(enrollment_id: UUID, user=Depends(current_user_live), fridge: Store = Depends(store)):
+    require_live_user(user)
     outcome = fridge.approve(str(enrollment_id), str(user.id))
     if outcome == 'approved':
         return {'state': 'approved'}
@@ -295,7 +331,8 @@ def approve(enrollment_id: UUID, user=Depends(current_user), fridge: Store = Dep
 
 
 @router.post('/enrollments/{enrollment_id}/deny')
-def deny(enrollment_id: UUID, user=Depends(current_user), fridge: Store = Depends(store)):
+def deny(enrollment_id: UUID, user=Depends(current_user_live), fridge: Store = Depends(store)):
+    require_live_user(user)
     if fridge.deny(str(enrollment_id)):
         return {'state': 'denied'}
     enrollment = fridge.enrollment(str(enrollment_id))
@@ -320,7 +357,8 @@ def my_nodes(user=Depends(current_user), fridge: Store = Depends(store)):
 
 
 @router.post('/nodes/{node_id}/revoke', status_code=204)
-def revoke(node_id: UUID, user=Depends(current_user), fridge: Store = Depends(store)):
+def revoke(node_id: UUID, user=Depends(current_user_live), fridge: Store = Depends(store)):
+    require_live_user(user)
     if not fridge.revoke_node(str(user.id), str(node_id)):
         raise FridgeError(404, 'not_found')
 
@@ -390,9 +428,26 @@ def mirror(since: int = 0, node=Depends(current_node), fridge: Store = Depends(s
 
 
 @router.post('/node/tasks/claim')
-async def claim(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
+async def claim(request: Request, wait_seconds: Annotated[int, Query(ge=0, le=MAX_CLAIM_WAIT_SECONDS)] = 0,
+                node=Depends(current_node), fridge: Store = Depends(store)):
     form = await body(request, Claim)
-    task = fridge.claim(node['id'], node['owner_user_id'], sorted(set(form.kinds)), LEASE_SECONDS)
+    kinds = sorted(set(form.kinds))
+    lease_seconds = HELD_CLAIM_LEASE_SECONDS if wait_seconds else LEASE_SECONDS
+    task = None
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait_seconds
+    queued = asyncio.Event()
+    with thaw_queued.listening(node['owner_user_id'], lambda: loop.call_soon_threadsafe(queued.set)):
+        while not await request.is_disconnected():
+            queued.clear()
+            task = await anyio.to_thread.run_sync(
+                fridge.claim, node['id'], node['owner_user_id'], kinds, lease_seconds)
+            if task:
+                break
+            try:
+                await asyncio.wait_for(queued.wait(), deadline - loop.time())
+            except TimeoutError:
+                break
     if not task:
         return Response(status_code=204)
     return {'task_id': task['id'], 'kind': task['kind'], 'sha256': task['sha256'],
@@ -406,8 +461,10 @@ def settled(outcome: dict) -> dict:
 
 
 @router.post('/node/tasks/{task_id}/heartbeat')
-def task_heartbeat(task_id: UUID, node=Depends(current_node), fridge: Store = Depends(store)):
-    return settled(fridge.settle(str(task_id), node['id'], 'heartbeat', LEASE_SECONDS))
+def task_heartbeat(task_id: UUID, beat: TaskBeat | None = None, node=Depends(current_node),
+                   fridge: Store = Depends(store)):
+    lease_seconds = beat.lease_seconds if beat else LEASE_SECONDS
+    return settled(fridge.settle(str(task_id), node['id'], 'heartbeat', lease_seconds))
 
 
 @router.post('/node/tasks/{task_id}/complete')
@@ -468,6 +525,11 @@ class Publish(Strict):
 class Warm(Strict):
     paths: list[MemberPath] = Field(min_length=1, max_length=MAX_WARM)
 
+    @field_validator('paths')
+    @classmethod
+    def relative(cls, value: list[str]) -> list[str]:
+        return [checked_member_path(path) for path in value]
+
 
 MAX_GRANTS_PER_LIBRARY = 50
 
@@ -501,6 +563,91 @@ def cache_config(request: Request) -> CacheConfig:
 
 
 _last_sweep = [float('-inf')]
+_hot_cache_lock = threading.Lock()
+_hot_content_cache: dict[tuple[int, str, str, str], tuple[float, dict, dict, str]] = {}
+_upload_hash_lock = threading.Lock()
+_upload_hashes: dict[tuple[str, str], tuple[int, object]] = {}
+
+
+def _fridge_scope_key(fridge: Store) -> int:
+    return id(getattr(fridge, 'client', fridge))
+
+
+def _hot_cache_get(fridge: Store, viewer_user_id: str, library_id: str,
+                   member_path: str) -> tuple[dict, dict, str] | None:
+    key = (_fridge_scope_key(fridge), viewer_user_id, library_id, member_path)
+    moment = time.monotonic()
+    with _hot_cache_lock:
+        hit = _hot_content_cache.get(key)
+        if hit is None:
+            return None
+        expires_at, entry, member, item_id = hit
+        if expires_at <= moment:
+            _hot_content_cache.pop(key, None)
+            return None
+        return entry, member, item_id
+
+
+def _hot_cache_put(fridge: Store, viewer_user_id: str, library_id: str,
+                   member_path: str, entry: dict, member: dict, item_id: str) -> None:
+    if entry.get('shared'):
+        return
+    key = (_fridge_scope_key(fridge), viewer_user_id, library_id, member_path)
+    expires_at = time.monotonic() + HOT_CONTENT_CACHE_TTL_S
+    with _hot_cache_lock:
+        if len(_hot_content_cache) >= HOT_CONTENT_CACHE_MAX and key not in _hot_content_cache:
+            moment = time.monotonic()
+            stale = [k for k, v in _hot_content_cache.items() if v[0] <= moment]
+            for k in stale:
+                _hot_content_cache.pop(k, None)
+            if len(_hot_content_cache) >= HOT_CONTENT_CACHE_MAX:
+                _hot_content_cache.pop(next(iter(_hot_content_cache)), None)
+        _hot_content_cache[key] = (expires_at, entry, member, item_id)
+
+
+def _hot_cache_drop_items(item_ids: list[str]) -> None:
+    if not item_ids:
+        return
+    drop = set(item_ids)
+    with _hot_cache_lock:
+        for key in [k for k, v in _hot_content_cache.items() if v[3] in drop]:
+            _hot_content_cache.pop(key, None)
+
+
+def _hot_cache_drop_library(library_id: str) -> None:
+    with _hot_cache_lock:
+        for key in [k for k in _hot_content_cache if k[2] == library_id]:
+            _hot_content_cache.pop(key, None)
+
+
+def _checkout_upload_hasher(item_id: str, task_id: str, start: int):
+    key = (item_id, task_id)
+    with _upload_hash_lock:
+        saved = _upload_hashes.pop(key, None)
+    if start == 0:
+        return hashlib.sha256()
+    if saved is not None and saved[0] == start:
+        return saved[1]
+    return None
+
+
+def _save_upload_hasher(item_id: str, task_id: str, offset: int, hasher) -> None:
+    if hasher is None:
+        return
+    key = (item_id, task_id)
+    with _upload_hash_lock:
+        if len(_upload_hashes) >= UPLOAD_HASH_CACHE_MAX and key not in _upload_hashes:
+            _upload_hashes.pop(next(iter(_upload_hashes)), None)
+        _upload_hashes[key] = (offset, hasher)
+
+
+def _drop_upload_hasher(item_id: str, task_id: str | None = None) -> None:
+    with _upload_hash_lock:
+        if task_id is not None:
+            _upload_hashes.pop((item_id, task_id), None)
+        else:
+            for key in [k for k in _upload_hashes if k[0] == item_id]:
+                _upload_hashes.pop(key, None)
 
 
 def maybe_sweep(fridge: Store, config: CacheConfig) -> None:
@@ -508,7 +655,9 @@ def maybe_sweep(fridge: Store, config: CacheConfig) -> None:
     if moment - _last_sweep[0] < SWEEP_SECONDS:
         return
     _last_sweep[0] = moment
-    cache.remove(config, fridge.sweep())
+    swept = fridge.sweep()
+    cache.remove(config, swept)
+    _hot_cache_drop_items(swept)
 
 
 def reconcile_cache(app) -> None:
@@ -530,8 +679,12 @@ def record_usage(
     if not library_label:
         return
     recorder = getattr(fridge, 'record_usage', None)
-    if callable(recorder):
+    if not callable(recorder):
+        return
+    try:
         recorder(owner_user_id, app or 'direct', endpoint, library_label, **counters)
+    except Exception:
+        logger.warning('fridge usage metric write failed', exc_info=True)
 
 
 def open_members(
@@ -544,9 +697,15 @@ def open_members(
     endpoint: str | None = None,
     app: str | None = None,
     library_label: str | None = None,
+    defer_metrics: dict[str, int] | None = None,
 ) -> list[dict]:
     before_states: dict[str, str] = {}
-    if endpoint and library_label and paths:
+    need_before = bool(
+        (endpoint and library_label or defer_metrics is not None)
+        and paths
+        and not getattr(fridge, 'open_items_returns_prior_state', False)
+    )
+    if need_before:
         try:
             before_states = {
                 row['path']: row['state']
@@ -558,26 +717,34 @@ def open_members(
                                config.max_bytes, config.max_item_bytes)
     evicted = answer['evicted']
     cache.remove(config, evicted)
+    _hot_cache_drop_items(evicted)
     items = answer['items']
-    if endpoint and library_label:
+    if any(item['state'] == 'queued' for item in items):
+        thaw_queued.ring(owner_user_id)
+    if (endpoint and library_label) or defer_metrics is not None:
         hot_hits = 0
         cold_thaws = 0
         for item in items:
-            prev = before_states.get(item['path'])
-            if prev == 'hot' or (prev is None and item['state'] == 'hot'):
+            prev = item['prior_state'] if 'prior_state' in item else before_states.get(item['path'])
+            if item['state'] == 'hot':
                 hot_hits += 1
-            elif (prev is None or prev == 'cold') and item['state'] == 'queued':
+            elif item['state'] == 'queued' and prev not in ('queued', 'filling'):
                 cold_thaws += 1
-        record_usage(
-            fridge,
-            owner_user_id,
-            app,
-            endpoint,
-            library_label,
-            hot_hits=hot_hits,
-            cold_thaws=cold_thaws,
-            evictions=len(evicted),
-        )
+        if defer_metrics is not None:
+            defer_metrics['hot_hits'] = defer_metrics.get('hot_hits', 0) + hot_hits
+            defer_metrics['cold_thaws'] = defer_metrics.get('cold_thaws', 0) + cold_thaws
+            defer_metrics['evictions'] = defer_metrics.get('evictions', 0) + len(evicted)
+        elif endpoint and library_label:
+            record_usage(
+                fridge,
+                owner_user_id,
+                app,
+                endpoint,
+                library_label,
+                hot_hits=hot_hits,
+                cold_thaws=cold_thaws,
+                evictions=len(evicted),
+            )
     return items
 
 
@@ -665,9 +832,17 @@ async def put_settings(request: Request, user=Depends(current_user), fridge: Sto
 
 @router.post('/node/library')
 async def publish(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    if int(request.headers.get('content-length') or 0) > MAX_LIBRARY_BODY:
-        raise FridgeError(413, 'too_large')
-    form = await body(request, Publish)
+    raw_length = request.headers.get('content-length')
+    if raw_length is not None:
+        try:
+            declared = int(raw_length)
+        except ValueError:
+            raise FridgeError(422, 'invalid_request') from None
+        if declared < 0:
+            raise FridgeError(422, 'invalid_request')
+        if declared > MAX_LIBRARY_BODY:
+            raise FridgeError(413, 'too_large')
+    form = await body(request, Publish, MAX_LIBRARY_BODY)
     outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
                              [member.model_dump() for member in form.members], form.app)
     if outcome == 'not_found':
@@ -683,6 +858,8 @@ def unpublish(library_id: UUID, request: Request, node=Depends(current_node), fr
     if items is None:
         raise FridgeError(404, 'not_found')
     cache.remove(cache_config(request), items)
+    _hot_cache_drop_library(str(library_id))
+    _hot_cache_drop_items(items)
 
 
 @router.get('/library')
@@ -718,12 +895,15 @@ def list_library_grants(library_id: UUID, request: Request, user=Depends(current
 
 
 @router.post('/library/{library_id}/grants', status_code=201)
-async def create_library_grant(library_id: UUID, request: Request, user=Depends(current_user),
+async def create_library_grant(library_id: UUID, request: Request, user=Depends(current_user_live),
                                fridge: Store = Depends(store)):
+    require_live_user(user)
     if app_caller_scope(request)[0] is not None:
         raise FridgeError(403, 'forbidden')
     owned_library(fridge, str(user.id), library_id)
     form = await body(request, GrantCreate)
+    if not grant_lookup_allowed(str(user.id)):
+        raise FridgeError(429, 'rate_limited')
     grantee_user_id = fridge.find_member(form.grantee)
     if not grantee_user_id:
         raise FridgeError(404, 'not_found')
@@ -743,7 +923,8 @@ async def create_library_grant(library_id: UUID, request: Request, user=Depends(
 
 @router.delete('/library/{library_id}/grants/{grant_id}', status_code=204)
 def delete_library_grant(library_id: UUID, grant_id: UUID, request: Request,
-                         user=Depends(current_user), fridge: Store = Depends(store)):
+                         user=Depends(current_user_live), fridge: Store = Depends(store)):
+    require_live_user(user)
     if app_caller_scope(request)[0] is not None:
         raise FridgeError(403, 'forbidden')
     owned_library(fridge, str(user.id), library_id)
@@ -838,6 +1019,8 @@ def evict(item_id: ItemId, request: Request, user=Depends(current_user), fridge:
     if not fridge.evict(str(user.id), item_id):
         raise FridgeError(404, 'not_found')
     cache.remove(cache_config(request), [item_id])
+    _hot_cache_drop_items([item_id])
+    _drop_upload_hasher(item_id)
 
 
 def chunk_range(header: str | None, size: int) -> tuple[int, int]:
@@ -868,6 +1051,34 @@ def close_at(handle) -> None:
 @router.put('/node/cache/{item_id}')
 async def upload(item_id: ItemId, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
     config = cache_config(request)
+    item, start, last = await anyio.to_thread.run_sync(
+        admit_chunk, fridge, config, node, item_id, request.headers.get('content-range'))
+    path = config.item_path(item_id)
+    length = last - start + 1
+    received = 0
+    hasher = _checkout_upload_hasher(item_id, item['task_id'], start)
+    handle = await anyio.to_thread.run_sync(open_at, path, start)
+    try:
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > length:
+                break
+            if hasher is not None:
+                hasher.update(chunk)
+            await anyio.to_thread.run_sync(handle.write, chunk)
+    except Exception:
+        _drop_upload_hasher(item_id, item['task_id'])
+        raise
+    finally:
+        await anyio.to_thread.run_sync(close_at, handle)
+    if received != length:
+        _drop_upload_hasher(item_id, item['task_id'])
+        raise FridgeError(422, 'invalid_request')
+    return await anyio.to_thread.run_sync(accept_chunk, fridge, config, node, item, start, last + 1, hasher)
+
+
+def admit_chunk(fridge: Store, config: CacheConfig, node: dict, item_id: str,
+                content_range: str | None) -> tuple[dict, int, int]:
     item = fridge.item(item_id)
     if not item or item['owner_user_id'] != node['owner_user_id']:
         raise FridgeError(404, 'not_found')
@@ -875,7 +1086,7 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
         raise FridgeError(409, 'lease_lost')
     if item['state'] not in ('queued', 'filling'):
         raise FridgeError(409, 'conflict', detail=item['bytes_ready'])
-    start, last = chunk_range(request.headers.get('content-range'), item['size'])
+    start, last = chunk_range(content_range, item['size'])
     if start != item['bytes_ready']:
         raise FridgeError(409, 'conflict', detail=item['bytes_ready'])
     path = config.item_path(item_id)
@@ -883,55 +1094,59 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
     if on_disk < start:
         fridge.advance(item_id, item['task_id'], start, 0, 'queued')
         raise FridgeError(409, 'conflict', detail=0)
-    length = last - start + 1
-    received = 0
-    handle = await anyio.to_thread.run_sync(open_at, path, start)
-    try:
-        async for chunk in request.stream():
-            received += len(chunk)
-            if received > length:
-                break
-            await anyio.to_thread.run_sync(handle.write, chunk)
-    finally:
-        await anyio.to_thread.run_sync(close_at, handle)
-    if received != length:
-        raise FridgeError(422, 'invalid_request')
-    ready = last + 1
+    return item, start, last
+
+
+def accept_chunk(fridge: Store, config: CacheConfig, node: dict, item: dict, start: int, ready: int,
+                 hasher=None) -> dict:
+    item_id = item['item_id']
     if not fridge.advance(item_id, item['task_id'], start, ready, 'filling'):
+        _drop_upload_hasher(item_id, item['task_id'])
         current = fridge.item(item_id)
         raise FridgeError(409, 'conflict', detail=current['bytes_ready'] if current else 0)
+    bytes_landed.ring(item_id)
     if ready < item['size']:
+        _save_upload_hasher(item_id, item['task_id'], ready, hasher)
         return {'bytes_ready': ready, 'state': 'filling'}
-    if await anyio.to_thread.run_sync(cache.file_sha256, path) != item['sha256']:
+    actual_sha = hasher.hexdigest() if hasher is not None else cache.file_sha256(config.item_path(item_id))
+    if actual_sha != item['sha256']:
         cache.remove(config, [item_id])
+        _hot_cache_drop_items([item_id])
         fridge.chill(item_id, item['task_id'])
         raise FridgeError(409, 'replica_mismatch')
     fridge.advance(item_id, item['task_id'], ready, ready, 'hot')
-    entry = fridge.library_entry(node['owner_user_id'], item['library_id'])
-    if entry:
-        thaw_ms = 0
-        thaw_samples = 0
-        task_started = getattr(fridge, 'task_created_at', None)
-        created_at = task_started(item['task_id']) if callable(task_started) and item.get('task_id') else None
-        if created_at:
-            try:
-                elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(created_at.replace('Z', '+00:00'))).total_seconds()
-                thaw_ms = max(0, int(elapsed * 1000))
-                thaw_samples = 1
-            except ValueError:
-                thaw_ms = 0
-        app_name = entry.get('app') or 'direct'
-        record_usage(
-            fridge,
-            node['owner_user_id'],
-            app_name,
-            'arcade_map' if app_name == 'arcade' else 'fridge_content',
-            entry['label'],
-            bytes_thawed=item['size'],
-            thaw_ms=thaw_ms,
-            thaw_samples=thaw_samples,
-        )
+    record_thaw(fridge, node['owner_user_id'], item)
     return {'bytes_ready': ready, 'state': 'hot'}
+
+
+def record_thaw(fridge: Store, owner_user_id: str, item: dict) -> None:
+    try:
+        entry = fridge.library_entry(owner_user_id, item['library_id'])
+        if entry:
+            thaw_ms = 0
+            thaw_samples = 0
+            task_started = getattr(fridge, 'task_created_at', None)
+            created_at = task_started(item['task_id']) if callable(task_started) and item.get('task_id') else None
+            if created_at:
+                try:
+                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(created_at.replace('Z', '+00:00'))).total_seconds()
+                    thaw_ms = max(0, int(elapsed * 1000))
+                    thaw_samples = 1
+                except ValueError:
+                    thaw_ms = 0
+            app_name = entry.get('app') or 'direct'
+            record_usage(
+                fridge,
+                owner_user_id,
+                app_name,
+                'arcade_map' if app_name == 'arcade' else 'fridge_content',
+                entry['label'],
+                bytes_thawed=item['size'],
+                thaw_ms=thaw_ms,
+                thaw_samples=thaw_samples,
+            )
+    except Exception:
+        logger.warning('fridge upload metric recording failed', exc_info=True)
 
 
 def thawing() -> FridgeError:
@@ -941,40 +1156,56 @@ def thawing() -> FridgeError:
 def wait_for(fridge: Store, item_id: str, position: int) -> dict:
     seen = None
     deadline = 0.0
-    while True:
-        row = fridge.item(item_id)
-        if row is None or row['state'] == 'cold':
-            raise thawing()
-        if row['state'] == 'hot' or row['bytes_ready'] > position:
-            return row
-        marker = (row['state'], row['bytes_ready'])
-        if marker != seen:
-            seen = marker
-            deadline = time.monotonic() + WAIT_SECONDS
-        if time.monotonic() >= deadline:
-            raise thawing()
-        time.sleep(POLL_SECONDS)
+    landed = threading.Event()
+    with bytes_landed.listening(item_id, landed.set):
+        while True:
+            landed.clear()
+            row = fridge.item(item_id)
+            if row is None or row['state'] == 'cold':
+                raise thawing()
+            if row['state'] == 'hot' or row['bytes_ready'] > position:
+                return row
+            marker = (row['state'], row['bytes_ready'])
+            if marker != seen:
+                seen = marker
+                deadline = time.monotonic() + WAIT_SECONDS
+            if time.monotonic() >= deadline:
+                raise thawing()
+            landed.wait(POLL_SECONDS)
 
 
 def ready_bytes(row: dict) -> int:
     return row['size'] if row['state'] == 'hot' else row['bytes_ready']
 
 
-def stream(fridge: Store, config: CacheConfig, row: dict, start: int, end: int):
+def stream(
+    fridge: Store,
+    config: CacheConfig,
+    row: dict,
+    start: int,
+    end: int,
+    on_done: Callable[[int], None] | None = None,
+):
     position, ready = start, ready_bytes(row)
-    with config.item_path(row['item_id']).open('rb') as handle:
-        while position <= end:
-            if position >= ready:
-                try:
-                    ready = ready_bytes(wait_for(fridge, row['item_id'], position))
-                except FridgeError:
+    sent = 0
+    try:
+        with config.item_path(row['item_id']).open('rb') as handle:
+            while position <= end:
+                if position >= ready:
+                    try:
+                        ready = ready_bytes(wait_for(fridge, row['item_id'], position))
+                    except FridgeError:
+                        return
+                handle.seek(position)
+                block = handle.read(min(READ_BLOCK, min(ready, end + 1) - position))
+                if not block:
                     return
-            handle.seek(position)
-            block = handle.read(min(READ_BLOCK, min(ready, end + 1) - position))
-            if not block:
-                return
-            yield block
-            position += len(block)
+                sent += len(block)
+                position += len(block)
+                yield block
+    finally:
+        if on_done is not None:
+            on_done(sent)
 
 
 def ticket_cors_headers(allowed_origin: str | None) -> dict[str, str]:
@@ -999,57 +1230,98 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
     cors = ticket_cors_headers(allowed_origin)
     if expires_at <= time.time():
         raise FridgeError(410, 'expired', headers=cors)
-    lookup = getattr(fridge, 'accessible_library', None)
-    entry = lookup(viewer_user_id, library_id) if lookup else fridge.library_entry(viewer_user_id, library_id)
-    if not entry:
-        raise FridgeError(404, 'not_found', headers=cors)
-    library_owner_id = entry.get('owner_user_id') or viewer_user_id
-    member = fridge.member(library_id, member_path)
-    if not member:
-        raise FridgeError(404, 'not_found', headers=cors)
-    maybe_sweep(fridge, config)
-    app_name = entry.get('app') or 'direct'
-    try:
-        open_members(
-            fridge,
-            config,
-            library_owner_id,
-            library_id,
-            [member_path],
-            endpoint='fridge_content',
-            app=app_name,
-            library_label=entry['label'],
-        )
-    except StoreRefusal as refusal:
-        raise FridgeError(REFUSALS.get(refusal.code, 409), refusal.code, headers=cors) from None
+
+    cached_hit = _hot_cache_get(fridge, viewer_user_id, library_id, member_path)
+    usage_counts: dict[str, int] = {}
+    row: dict | None = None
+    if cached_hit is not None:
+        entry, member, item_id = cached_hit
+        disk_path = config.item_path(item_id)
+        try:
+            on_disk = disk_path.stat().st_size if disk_path.is_file() else -1
+        except OSError:
+            on_disk = -1
+        if on_disk == member['size']:
+            library_owner_id = entry.get('owner_user_id') or viewer_user_id
+            app_name = entry.get('app') or 'direct'
+            usage_counts['hot_hits'] = 1
+            row = {'item_id': item_id, 'state': 'hot', 'size': member['size'], 'bytes_ready': member['size']}
+        else:
+            _hot_cache_drop_items([item_id])
+            cached_hit = None
+
+    if cached_hit is None:
+        lookup = getattr(fridge, 'accessible_library', None)
+        entry = lookup(viewer_user_id, library_id) if lookup else fridge.library_entry(viewer_user_id, library_id)
+        if not entry:
+            raise FridgeError(404, 'not_found', headers=cors)
+        library_owner_id = entry.get('owner_user_id') or viewer_user_id
+        member = fridge.member(library_id, member_path)
+        if not member:
+            raise FridgeError(404, 'not_found', headers=cors)
+        maybe_sweep(fridge, config)
+        app_name = entry.get('app') or 'direct'
+        try:
+            opened_items = open_members(
+                fridge,
+                config,
+                library_owner_id,
+                library_id,
+                [member_path],
+                endpoint='fridge_content',
+                app=app_name,
+                library_label=entry['label'],
+                defer_metrics=usage_counts,
+            )
+        except StoreRefusal as refusal:
+            raise FridgeError(REFUSALS.get(refusal.code, 409), refusal.code, headers=cors) from None
+        item_id = cache.item_id(library_id, member_path)
+        if opened_items:
+            first_item = opened_items[0]
+            if first_item.get('state') == 'hot' and (member['size'] == 0 or config.item_path(item_id).is_file()):
+                row = {'item_id': item_id, 'state': 'hot', 'size': member['size'], 'bytes_ready': member['size']}
+                _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
+
     size = member['size']
     headers = {**CONTENT_HEADERS, **cors, 'ETag': f'"{member["sha256"]}"', 'Accept-Ranges': 'bytes',
                **cache.disposition_headers(member['content_type'], member_path, config.content_origin is not None)}
     wanted = cache.byte_range(request.headers.get('range'), size)
     if wanted is False:
+        if usage_counts:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
         raise FridgeError(416, 'invalid_request', headers={**cors, 'Content-Range': f'bytes */{size}'})
     if size == 0:
+        if usage_counts:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
         return Response(b'', status_code=200, headers=headers)
     start, end = wanted or (0, size - 1)
-    try:
-        row = wait_for(fridge, cache.item_id(library_id, member_path), start)
-    except FridgeError as error:
-        error.headers = {**cors, **error.headers}
-        raise
+    if row is None:
+        try:
+            row = wait_for(fridge, item_id, start)
+        except FridgeError as error:
+            if usage_counts:
+                record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
+            error.headers = {**cors, **error.headers}
+            raise
+        if row.get('state') == 'hot' and config.item_path(item_id).is_file():
+            _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
     served_bytes = end - start + 1
-    record_usage(
-        fridge,
-        library_owner_id,
-        app_name,
-        'fridge_content',
-        entry['label'],
-        bytes_served=served_bytes,
-    )
     headers['Content-Length'] = str(served_bytes)
     if wanted:
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
-    return StreamingResponse(stream(fridge, config, row, start, end), status_code=206 if wanted else 200,
-                             headers=headers)
+
+    def finish_usage(actual_sent: int) -> None:
+        counters = {**usage_counts}
+        if actual_sent > 0:
+            counters['bytes_served'] = actual_sent
+        if counters:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **counters)
+
+    return StreamingResponse(
+        stream(fridge, config, row, start, end, on_done=finish_usage),
+        status_code=206 if wanted else 200,
+        headers=headers,
+    )
 
 
 @router.options('/c/{ticket}/{member_path:path}')

@@ -5,6 +5,7 @@ Honors docs/cozy-fridge/TECH.md Invariant 4:
 - Tool outputs emit only enum, integer, boolean, timestamp, UUID, item_id, and
   regex-validated label/slug fields — never arbitrary member paths or untrusted text.
 """
+import logging
 import re
 from datetime import datetime
 from typing import Annotated
@@ -18,14 +19,20 @@ from . import metrics
 from .routes import APP_SLUG_RE, AppSlug, env_cache_config
 from .store import Store
 
-LABEL_RE = re.compile(r'^[a-z0-9-]{1,48}$')
-ITEM_ID_RE = re.compile(r'^[0-9a-f]{32}$')
-FINGERPRINT_RE = re.compile(r'^[0-9a-f]{4}(?:-[0-9a-f]{4}){3}$')
+logger = logging.getLogger(__name__)
+
+LABEL_RE = re.compile(r'^[a-z0-9-]{1,48}\Z')
+ITEM_ID_RE = re.compile(r'^[0-9a-f]{32}\Z')
+FINGERPRINT_RE = re.compile(r'^[0-9a-f]{4}(?:-[0-9a-f]{4}){3}\Z')
 LIBRARY_KINDS = frozenset({'media', 'site', 'game'})
 CACHE_STATES = frozenset({'cold', 'queued', 'filling', 'hot'})
 PLATFORMS = frozenset({'windows', 'darwin', 'linux'})
 WITNESSES = frozenset({'tailnet_owner'})
 CACHE_LIST_LIMIT = 2000
+MAX_APP_SLUG_LEN = 30
+DEFAULT_CACHE_TTL_HOURS = 168
+MIN_CACHE_TTL_HOURS = 1
+MAX_CACHE_TTL_HOURS = 720
 
 
 def store_for(client) -> Store:
@@ -69,16 +76,45 @@ def _safe_int(value) -> int:
     return max(0, value)
 
 
+def _safe_app_slug(value) -> str | None:
+    if isinstance(value, str) and len(value) <= MAX_APP_SLUG_LEN and APP_SLUG_RE.fullmatch(value):
+        return value
+    return None
+
+
+def _safe_ttl_hours(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return DEFAULT_CACHE_TTL_HOURS
+    return max(MIN_CACHE_TTL_HOURS, min(MAX_CACHE_TTL_HOURS, value))
+
+
 def status(client, user) -> dict:
     fridge = store_for(client)
     uid = str(user.id)
-    nodes = fridge.nodes(uid)
-    libraries = fridge.library(uid)
+    nodes = None
+    libraries = None
+    failed = False
+    try:
+        nodes = fridge.nodes(uid)
+    except Exception:
+        logger.warning('fridge status nodes lookup failed', exc_info=True)
+        failed = True
+    try:
+        libraries = fridge.library(uid)
+    except Exception:
+        logger.warning('fridge status library lookup failed', exc_info=True)
+        failed = True
     in_use = bool(nodes or libraries)
+    if failed and not in_use:
+        return {
+            'in_use': False,
+            'unavailable': True,
+            'next_step': 'Status unavailable; open https://cozycommons.dev/fridge to check your setup.',
+        }
     return {
         'in_use': in_use,
         'next_step': (
-            'Call fridge_list_library, fridge_cache_status, or fridge_nodes_status.'
+            'Call fridge_list_library, fridge_cache_status, fridge_nodes_status, or fridge_usage_metrics.'
             if in_use
             else 'Enroll a machine with `fridge enroll` and publish a library to inspect Cozy Fridge.'
         ),
@@ -86,35 +122,64 @@ def status(client, user) -> dict:
 
 
 def list_library(client, user, app: str | None = None) -> dict:
-    rows = store_for(client).library(str(user.id), app)
+    fridge = store_for(client)
+    uid = str(user.id)
+    rows = fridge.library(uid, app) or []
+    grant_counts: dict[str, int] = {}
+    counter = getattr(fridge, 'active_grant_counts', None)
+    if callable(counter):
+        try:
+            raw_counts = counter(uid)
+            if isinstance(raw_counts, dict):
+                grant_counts = {str(k): _safe_int(v) for k, v in raw_counts.items()}
+        except Exception:
+            logger.warning('fridge grant count lookup failed', exc_info=True)
+            grant_counts = {}
     items = []
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         library_id = _safe_uuid(row.get('id'))
         label = _safe_match(LABEL_RE, row.get('label'))
         kind = _safe_enum(LIBRARY_KINDS, row.get('kind'))
         if not library_id or not label or not kind:
             continue
+        is_shared = bool(row.get('shared', False))
         items.append({
             'library_id': library_id,
             'label': label,
-            'app': _safe_match(APP_SLUG_RE, row.get('app')),
+            'app': _safe_app_slug(row.get('app')),
             'kind': kind,
             'member_count': _safe_int(row.get('member_count')),
             'bytes': _safe_int(row.get('bytes')),
             'published_at': _safe_timestamp(row.get('published_at')),
+            'shared': is_shared,
+            'grant_expires_at': _safe_timestamp(row.get('grant_expires_at')) if is_shared else None,
+            'active_grant_count': 0 if is_shared else grant_counts.get(library_id, 0),
         })
-    return {'count': len(items), 'items': items}
+    owned_count = sum(1 for item in items if not item['shared'])
+    shared_count = len(items) - owned_count
+    return {
+        'count': len(items),
+        'owned_count': owned_count,
+        'shared_count': shared_count,
+        'active_grant_count': sum(item['active_grant_count'] for item in items),
+        'items': items,
+    }
 
 
 def cache_status(client, user) -> dict:
     fridge = store_for(client)
     uid = str(user.id)
     config = env_cache_config()
-    usage = fridge.cache_usage(uid) or {}
-    rows = fridge.cache_items(uid, CACHE_LIST_LIMIT)
+    raw_usage = fridge.cache_usage(uid)
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
+    rows = fridge.cache_items(uid, CACHE_LIST_LIMIT) or []
     counts = {'hot': 0, 'filling': 0, 'queued': 0, 'cold': 0}
     items = []
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         item_id = _safe_match(ITEM_ID_RE, row.get('item_id'))
         library_id = _safe_uuid(row.get('library_id'))
         state = _safe_enum(CACHE_STATES, row.get('state'))
@@ -144,9 +209,11 @@ def cache_status(client, user) -> dict:
 
 
 def nodes_status(client, user) -> dict:
-    rows = store_for(client).nodes(str(user.id))
+    rows = store_for(client).nodes(str(user.id)) or []
     nodes = []
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         node_id = _safe_uuid(row.get('id'))
         name = _safe_match(LABEL_RE, row.get('name'))
         platform = _safe_enum(PLATFORMS, row.get('platform'))
@@ -170,10 +237,12 @@ def nodes_status(client, user) -> dict:
 
 
 def settings_view(client, user) -> dict:
-    saved = store_for(client).settings(str(user.id)) or {}
+    raw_saved = store_for(client).settings(str(user.id))
+    saved = raw_saved if isinstance(raw_saved, dict) else {}
+    auto_approve = saved.get('auto_approve_tailnet')
     return {
-        'auto_approve_tailnet': bool(saved.get('auto_approve_tailnet', True)),
-        'cache_ttl_hours': _safe_int(saved.get('cache_ttl_hours', 168)),
+        'auto_approve_tailnet': auto_approve if isinstance(auto_approve, bool) else True,
+        'cache_ttl_hours': _safe_ttl_hours(saved.get('cache_ttl_hours', DEFAULT_CACHE_TTL_HOURS)),
     }
 
 
@@ -181,13 +250,18 @@ def usage_metrics(client, user, days: int = 30) -> dict:
     fridge = store_for(client)
     uid = str(user.id)
     config = env_cache_config()
+    window_days = metrics.clamp_days(days)
+    owned_libraries = [
+        lib for lib in (fridge.library(uid) or [])
+        if isinstance(lib, dict) and not lib.get('shared')
+    ]
     return metrics.compute_metrics(
-        fridge.usage_daily(uid, days),
-        libraries=fridge.library(uid),
-        objects_summary=fridge.objects_summary(uid),
+        fridge.usage_daily(uid, window_days) or [],
+        libraries=owned_libraries,
+        objects_summary=fridge.objects_summary(uid) or {},
         cache_usage=fridge.cache_usage(uid) or {},
         cap_bytes=config.max_bytes,
-        days=days,
+        days=window_days,
     )
 
 

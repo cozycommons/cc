@@ -799,6 +799,17 @@ func OpenWithKey(r io.ReaderAt, size int64, dataKey []byte) (*Archive, error) {
 	return open(r, size, nil, dataKey)
 }
 
+func NewSealed(dataKey []byte) (*Archive, error) {
+	if len(dataKey) != chacha20poly1305.KeySize {
+		return nil, ErrNeedsKey
+	}
+	aead, err := chacha20poly1305.New(dataKey)
+	if err != nil {
+		return nil, err
+	}
+	return &Archive{Sealed: true, aead: aead, dataKey: dataKey}, nil
+}
+
 func open(r io.ReaderAt, size int64, k *keys.Keyring, dataKey []byte) (*Archive, error) {
 	if size < footerSize {
 		return nil, fmt.Errorf("%w: %d bytes is shorter than a footer", ErrNotArchive, size)

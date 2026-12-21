@@ -8,9 +8,18 @@ import (
 	"io"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/drive"
+)
+
+var ErrDriveChanged = errors.New("node: Drive credentials changed")
+
+const (
+	taskLease    = 30 * time.Second
+	taskBeat     = 5 * time.Second
+	taskBeatWait = 20 * time.Second
 )
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -20,19 +29,19 @@ type MemberReader interface {
 }
 
 type ServeOptions struct {
-	Members MemberReader
-	Thaws   int
-	Idle    time.Duration
-	Beat    time.Duration
-	Lease   time.Duration
-	Chunk   int64
-	Backoff time.Duration
-	Code    func(error) string
+	Members  MemberReader
+	Thaws    int
+	Idle     time.Duration
+	Beat     time.Duration
+	TaskBeat time.Duration
+	Chunk    int64
+	Backoff  time.Duration
+	Code     func(error) string
 }
 
 func (o *ServeOptions) defaults() {
 	if o.Thaws <= 0 {
-		o.Thaws = 2
+		o.Thaws = 4
 	}
 	if o.Idle == 0 {
 		o.Idle = 5 * time.Second
@@ -40,8 +49,8 @@ func (o *ServeOptions) defaults() {
 	if o.Beat == 0 {
 		o.Beat = time.Minute
 	}
-	if o.Lease == 0 {
-		o.Lease = time.Minute
+	if o.TaskBeat == 0 {
+		o.TaskBeat = taskBeat
 	}
 	if o.Code == nil {
 		o.Code = func(error) string { return "failed" }
@@ -82,6 +91,7 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 	creds, driveErr := drive.LoadCredentials(e.Paths)
 	owner, idErr := readIdentity(e.Paths)
 	hasDrive := idErr == nil && o.Members != nil
+	var driveRejected atomic.Bool
 	kinds := []string{"thaw"}
 	if driveErr == nil && idErr == nil {
 		kinds = append(kinds, "handoff")
@@ -98,7 +108,7 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 	}
 	go func() {
 		for {
-			_, err := c.Heartbeat(ctx, hasDrive, e.Version)
+			_, err := c.Heartbeat(ctx, hasDrive && !driveRejected.Load(), e.Version)
 			if errors.Is(err, ErrUnauthorized) {
 				stop(err)
 				return
@@ -111,21 +121,58 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 			}
 		}
 	}()
+	loginChanged := func() bool {
+		received, err := receiveDrive(ctx, e.Paths, c)
+		if received || (err != nil && !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrRateLimited) && ctx.Err() == nil) {
+			log.event(map[string]any{"event": "drive_login", "ok": received, "code": eventCode(o, err)})
+		}
+		stored, err := drive.LoadCredentials(e.Paths)
+		return err == nil && (driveErr != nil || stored.Token.RefreshToken != creds.Token.RefreshToken)
+	}
+	if loginChanged() {
+		return ErrDriveChanged
+	}
+	driveChanged := make(chan struct{})
+	go func() {
+		for wait(ctx, o.Beat) == nil {
+			if loginChanged() {
+				close(driveChanged)
+				return
+			}
+			if driveRejected.Load() && driveAnswers(ctx, e) {
+				driveRejected.Store(false)
+			}
+		}
+	}()
 	log.event(map[string]any{"event": "serve", "node_id": state.NodeID, "has_drive": hasDrive})
 	if !hasDrive {
-		<-ctx.Done()
-		return firstErr(fatal)
+		select {
+		case <-ctx.Done():
+			return firstErr(fatal)
+		case <-driveChanged:
+			return ErrDriveChanged
+		}
 	}
 	slots := make(chan struct{}, o.Thaws)
 	var running sync.WaitGroup
 	defer running.Wait()
 	for ctx.Err() == nil {
 		select {
+		case <-driveChanged:
+			return ErrDriveChanged
+		default:
+		}
+		if driveRejected.Load() {
+			wait(ctx, o.Idle)
+			continue
+		}
+		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
 			continue
 		}
-		task, err := c.Claim(ctx, kinds...)
+		asked := time.Now()
+		task, err := c.Claim(ctx, o.Idle, kinds...)
 		if err != nil || task == nil {
 			<-slots
 			if errors.Is(err, ErrUnauthorized) {
@@ -135,7 +182,7 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 			if err != nil && ctx.Err() == nil {
 				log.event(map[string]any{"event": "claim", "code": o.Code(err)})
 			}
-			wait(ctx, o.Idle)
+			wait(ctx, o.Idle-time.Since(asked))
 			continue
 		}
 		switch task.Kind {
@@ -148,8 +195,12 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 			go func(t Task) {
 				defer running.Done()
 				defer func() { <-slots }()
+				started := time.Now()
 				err := runThaw(ctx, c, t, o)
-				log.event(map[string]any{"event": "thaw", "task_id": t.ID, "ok": err == nil, "code": eventCode(o, err)})
+				if errors.Is(err, drive.ErrUnauthorized) {
+					driveRejected.Store(true)
+				}
+				log.event(map[string]any{"event": "thaw", "task_id": t.ID, "ok": err == nil, "code": eventCode(o, err), "ms": time.Since(started).Milliseconds()})
 			}(*task)
 		default:
 			c.Fail(ctx, task.ID, "unsupported")
@@ -157,6 +208,11 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 		}
 	}
 	return firstErr(fatal)
+}
+
+func driveAnswers(ctx context.Context, e Env) bool {
+	f, err := e.OpenFreezer(ctx)
+	return err == nil && f.Ping(ctx) == nil
 }
 
 func firstErr(fatal chan error) error {
@@ -185,10 +241,16 @@ func runThaw(ctx context.Context, c *Client, t Task, o ServeOptions) error {
 	defer cancel()
 	lost := make(chan struct{})
 	go func() {
-		for wait(lctx, o.Lease) == nil {
-			if err := c.TaskHeartbeat(lctx, t.ID); errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
+		for {
+			beat, done := context.WithTimeout(lctx, taskBeatWait)
+			err := c.TaskHeartbeat(beat, t.ID, taskLease)
+			done()
+			if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
 				close(lost)
 				cancel()
+				return
+			}
+			if wait(lctx, o.TaskBeat) != nil {
 				return
 			}
 		}

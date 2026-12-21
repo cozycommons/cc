@@ -103,8 +103,8 @@ export function CorpusView({
       );
       setStatusMsg(
         res.inserted > 0
-          ? "Saved Fridge corpus sentence to your personal lake and Ear Review."
-          : "Already in your personal lake.",
+          ? "Saved Fridge corpus sentence to your phrases and Ear Review."
+          : "Already in your saved phrases.",
       );
       await onRefreshState();
       await loadBriefAndCorpus(query);
@@ -148,8 +148,8 @@ export function CorpusView({
       );
       setStatusMsg(
         res.inserted > 0
-          ? `Saved to personal lake${res.cards_added ? " and queued for Ear Review" : ""}.`
-          : "Already saved in your personal lake.",
+          ? `Saved phrase${res.cards_added ? " and queued for Ear Review" : ""}.`
+          : "Already in your saved phrases.",
       );
       setDumpText("");
       setDumpReading("");
@@ -177,7 +177,7 @@ export function CorpusView({
         add_to_review: false,
       });
       setStatusMsg(
-        `Saved session "${res.session.title}" · extracted ${res.extracted_lines} Chinese lines (${res.ingested} new in lake).`,
+        `Saved session "${res.session.title}" · extracted ${res.extracted_lines} Chinese lines (${res.ingested} new saved).`,
       );
       setTutorTitle("");
       setTutorNotes("");
@@ -215,7 +215,7 @@ export function CorpusView({
         ingest_lines: true,
         add_to_review: false,
       });
-      setStatusMsg(`Imported "${chat.title}" (${res.ingested} new phrases in lake).`);
+      setStatusMsg(`Imported "${chat.title}" (${res.ingested} new phrases saved).`);
       await onRefreshState();
       await loadBriefAndCorpus(query);
     } catch (err) {
@@ -265,10 +265,10 @@ export function CorpusView({
 
       <section className="sp-card sp-stack" aria-labelledby="lake-heading">
         <div>
-          <p className="sp-eyebrow">PERSONAL CORPUS LAKE + MCP INGEST</p>
-          <h2 id="lake-heading">Dump phrases &amp; search your language lake</h2>
+          <p className="sp-eyebrow">SAVED PHRASES</p>
+          <h2 id="lake-heading">Save &amp; search phrases</h2>
           <p className="sp-muted" style={{ margin: "4px 0 0" }}>
-            Phrases saved here or pushed via Remote MCP (sprout_ingest_corpus) stay private in your personal Durable Object.
+            Phrases saved here or imported from an agent stay private to your account.
           </p>
         </div>
 
@@ -312,19 +312,19 @@ export function CorpusView({
               Also add to Ear Review
             </label>
             <Button type="submit" className="sp-btn--primary" disabled={busy}>
-              Dump to Lake
+              Save phrase
             </Button>
           </div>
         </form>
 
         <form className="sp-row" onSubmit={handleSearch}>
           <input
-            aria-label="Search personal lake and open CC-BY corpus"
+            aria-label="Search saved phrases and open CC-BY corpus"
             className="sp-input"
             style={{ flex: "1 1 240px" }}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search personal phrases or CC-BY bridge pairs..."
+            placeholder="Search saved phrases or CC-BY bridge pairs..."
           />
           <Button type="submit">
             <Search size={16} aria-hidden="true" />
@@ -335,12 +335,12 @@ export function CorpusView({
         {searchResult && (
           <div className="sp-stack">
             <div className="sp-row sp-row--between">
-              <strong>Personal lake ({searchResult.items.length})</strong>
+              <strong>Saved phrases ({searchResult.items.length})</strong>
               <span className="sp-muted">Open CC-BY bridge matches: {searchResult.open_matches.length}</span>
             </div>
             {searchResult.items.length === 0 ? (
               <p className="sp-muted" style={{ margin: 0 }}>
-                No personal phrases matched yet. Dump one above, paste tutor notes below, or call sprout_ingest_corpus from an agent.
+                No saved phrases matched. Add one above or paste tutor notes below.
               </p>
             ) : (
               <div className="sp-phrase-list">
@@ -363,7 +363,7 @@ export function CorpusView({
                           }
                           data-agent-confirm={
                             confirmDeleteId === item.id
-                              ? `Delete "${item.text}" from your personal corpus lake?`
+                              ? `Delete "${item.text}" from your saved phrases?`
                               : undefined
                           }
                           onClick={() => handleDeleteCorpus(item.id)}
@@ -400,7 +400,7 @@ export function CorpusView({
                           disabled={busy}
                           onClick={() => handleSaveFridgeHit(hit)}
                         >
-                          Save to lake
+                          Save phrase
                         </Button>
                       </div>
                       {hit.reading && <div className="sp-reading">{hit.reading}</div>}
@@ -519,7 +519,7 @@ export function CorpusView({
                     disabled={busy}
                     onClick={() => handleImportExportChat(chat)}
                   >
-                    Import into lake
+                    Import phrases
                   </Button>
                 </div>
               ))}

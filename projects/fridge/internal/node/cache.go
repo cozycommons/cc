@@ -13,7 +13,11 @@ import (
 	"time"
 )
 
-const MaxChunk = 64 << 20
+const (
+	MaxChunk    = 64 << 20
+	firstChunk  = 256 << 10
+	steadyChunk = 16 << 20
+)
 
 var (
 	ErrReplicaMismatch = errors.New("node: uploaded bytes do not match the library sha256")
@@ -117,7 +121,7 @@ type Upload struct {
 
 func (u Upload) Run(ctx context.Context) (CacheAnswer, error) {
 	if u.Chunk <= 0 || u.Chunk > MaxChunk {
-		u.Chunk = MaxChunk
+		u.Chunk = steadyChunk
 	}
 	if u.Attempts == 0 {
 		u.Attempts = 6
@@ -188,7 +192,7 @@ func (u Upload) from(ctx context.Context, start int64) (CacheAnswer, int64, erro
 		ans = a
 	}
 	for pos < u.Size {
-		n := min(u.Chunk, u.Size-pos)
+		n := min(max(firstChunk, pos), u.Chunk, u.Size-pos)
 		a, err := u.Client.PutCache(ctx, u.Item, pos, u.Size, io.LimitReader(pr, n), n)
 		if err != nil {
 			return CacheAnswer{}, pos, fail(err)

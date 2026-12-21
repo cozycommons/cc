@@ -183,7 +183,7 @@ export default function Fridge({ search }) {
 
   return <section aria-labelledby="fridge-heading" id="fridge" className="cc-account-section">
     <h2 id="fridge-heading">Cozy Fridge machines</h2>
-    <p>Machines you approve keep your sealed freezer in your Google Drive. Run <code>fridge enroll</code> on a machine to add it.</p>
+    <p>Machines you approve keep your encrypted freezer in your Google Drive. Run <code>fridge enroll</code> on a machine to add it.</p>
     {notice && <p role="status" className="cc-account-muted">{notice}</p>}
     {pending.length > 0 && <>
       <h3 className="cc-fridge-subheading">Waiting for your approval</h3>

@@ -84,12 +84,12 @@ describe('enforced CSP', () => {
   });
   it('gives the fridge library its own routes and the content path, and nothing else', () => {
     const directive = (policy, name) => policy.match(new RegExp(`(?:^|; )${name} ([^;]+)`))[1];
-    expect(directive(policies.fridge, 'connect-src')).toBe('https://api.example.test/account https://api.example.test/account/ https://api.example.test/fridge/library https://api.example.test/fridge/library/ https://api.example.test/fridge/cache https://api.example.test/fridge/cache/ https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
+    expect(directive(policies.fridge, 'connect-src')).toBe('https://api.example.test/account https://api.example.test/account/ https://api.example.test/fridge/library https://api.example.test/fridge/library/ https://api.example.test/fridge/cache https://api.example.test/fridge/cache/ https://api.example.test/fridge/metrics https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
     expect(directive(policies.fridge, 'media-src')).toBe('https://api.example.test/fridge/c/');
     expect(directive(policies.fridge, 'frame-src')).toBe('https://api.example.test/fridge/c/');
     expect(directive(policies.fridge, 'img-src')).toBe("'self' data: blob: https://auth.example.test/storage/v1/ https://lh3.googleusercontent.com https://api.example.test/fridge/c/");
     expect(policies.fridge).not.toMatch(/fridge\/node|fridge\/enroll|fridge\/settings|https: |rest\/v1|realtime/);
-    expect(policies.credentials).not.toMatch(/fridge\/c\/|fridge\/library|fridge\/cache/);
+    expect(policies.credentials).not.toMatch(/fridge\/c\/|fridge\/library|fridge\/cache|fridge\/metrics/);
     expect(policies.general).not.toContain('/fridge/');
     const separate = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', 'https://fridge-content.example.test/');
     expect(directive(separate.fridge, 'media-src')).toBe('https://fridge-content.example.test/fridge/c/');

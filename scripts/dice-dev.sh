@@ -48,6 +48,10 @@ show_doctor() {
     python_bin="$(command -v python3.12)"
   elif command -v python3.13 >/dev/null 2>&1; then
     python_bin="$(command -v python3.13)"
+  elif command -v python3 >/dev/null 2>&1; then
+    case "$(python3 --version 2>&1)" in
+      'Python 3.12.'*|'Python 3.13.'*) python_bin="$(command -v python3)" ;;
+    esac
   fi
   if [[ -n "$python_bin" ]]; then
     printf '%-10s %s (%s)\n' 'python:' "$python_bin" "$("$python_bin" --version 2>&1)"
@@ -94,6 +98,7 @@ run_verification() {
   "${npm_command[@]}" run build:check
   cd "$repo_dir"
   "$repo_dir/scripts/check-dice-migration-contract.sh"
+  "$repo_dir/scripts/check-commons-migration-contract.sh"
   "$repo_dir/scripts/check-floor-planner-migration-contract.sh"
   "$repo_dir/scripts/check-cc-mcp-migration-contract.sh"
   "$repo_dir/scripts/check-fridge-migration-contract.sh"
@@ -140,8 +145,8 @@ codespaces_url() {
     printf 'Missing or invalid GitHub Codespaces host metadata.\n' >&2
     return 1
   fi
-  printf 'https://%s-8080.%s' \
-    "$CODESPACE_NAME" "$GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN"
+  printf 'https://%s-%s.%s' \
+    "$CODESPACE_NAME" "${DICE_FRONTEND_PORT:-8080}" "$GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN"
 }
 
 run_harness() {
@@ -231,7 +236,7 @@ EOF
   if [[ ! -d node_modules ]]; then
     "${npm_command[@]}" ci
   fi
-  exec "${npm_command[@]}" run dev -- --mode production --host 127.0.0.1 --port 8080
+  exec "${npm_command[@]}" run dev -- --mode production --host 127.0.0.1 --port "${DICE_FRONTEND_PORT:-8080}"
 }
 
 case "${1:-}" in

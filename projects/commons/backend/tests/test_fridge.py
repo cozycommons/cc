@@ -36,6 +36,7 @@ def api(client, user_id: str | None = None) -> TestClient:
     app.include_router(routes.router, prefix='/fridge')
     if user_id:
         app.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
+        app.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=user_id)
     return TestClient(app, client=(f'198.18.{uuid4().int % 256}.{uuid4().int % 256}', 1))
 
 

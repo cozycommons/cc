@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { getUrl } from '../api';
 import './halo-lobby.css';
 
 const PROTOCOL = 13;
+const DRAFT_KEY = 'cozy.openbf.lobbyDraft';
+const DEFAULT_NAVIGATE = (url) => window.location.assign(url);
 const BOT_COUNTS = [0, 4, 8, 12, 16, 24, 32];
 const DEFAULT_META = {
   protocol: PROTOCOL,
@@ -17,6 +19,29 @@ const DEFAULT_META = {
 };
 const DEFAULT_DRAFT = { map: 'tat2', era: 'gcw', mode: 'con', bots: 16, difficulty: 'normal', cheats: false, awards: true };
 const DEFAULT_GAMES = DEFAULT_META.games;
+
+function loadSavedDraft() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      return {
+        ...DEFAULT_DRAFT,
+        ...(typeof saved.map === 'string' && saved.map ? { map: saved.map } : {}),
+        ...(typeof saved.era === 'string' && saved.era ? { era: saved.era } : {}),
+        ...(typeof saved.mode === 'string' && saved.mode ? { mode: saved.mode } : {}),
+        ...(Number.isInteger(saved.bots) && saved.bots >= 0 && saved.bots <= 32 ? { bots: saved.bots } : {}),
+        ...(typeof saved.difficulty === 'string' && saved.difficulty ? { difficulty: saved.difficulty } : {}),
+        ...(typeof saved.cheats === 'boolean' ? { cheats: saved.cheats } : {}),
+        ...(typeof saved.awards === 'boolean' ? { awards: saved.awards } : {}),
+      };
+    }
+  } catch { /* storage unavailable */ }
+  return DEFAULT_DRAFT;
+}
+
+function saveDraft(draft) {
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* ignore */ }
+}
 
 function mapGroups(meta) {
   const games = meta.games || DEFAULT_GAMES;
@@ -51,7 +76,7 @@ function capitalized(word) {
   return word[0].toUpperCase() + word.slice(1);
 }
 
-function SettingsFields({ meta, settings, disabled, onChange }) {
+function SettingsFields({ meta, settings, disabled, onChange, extraCheckboxes = null }) {
   const change = (patch) => onChange(snapSettings(meta, settings, patch));
   const modeLabel = (id) => meta.modes.find((m) => m.id === id)?.label || id;
   const eraLabel = (id) => meta.eras.find((e) => e.id === id)?.label || id;
@@ -92,11 +117,12 @@ function SettingsFields({ meta, settings, disabled, onChange }) {
       <label>
         <input type="checkbox" checked={settings.cheats} disabled={disabled} onChange={(e) => onChange({ cheats: e.target.checked })} /> Cheats
       </label>
+      {extraCheckboxes}
     </div>
   );
 }
 
-export default function OpenbfLobby({ navigateTo = (url) => window.location.assign(url) }) {
+export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const route = useLocation();
@@ -108,11 +134,18 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
   const [meta, setMeta] = useState(DEFAULT_META);
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
-  const [draft, setDraft] = useState(DEFAULT_DRAFT);
+  const [draft, setDraft] = useState(loadSavedDraft);
+  const [heroes, setHeroes] = useState(true);
   const [joinCode, setJoinCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [quickPlaying, setQuickPlaying] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+
+  const launchedSeqRef = useRef(null);
+  const sawWaitingRef = useRef(false);
+  const playOnArrivalRef = useRef(false);
+  const handledPlayLinkRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +175,79 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
     return payload;
   }, [api, supabase]);
 
+  const launchRoomInBrowser = useCallback(async (targetRoom) => {
+    if (!targetRoom?.relay?.url || !targetRoom?.relay?.ticket) return;
+    const next = await request('sessions', 'POST', { game: 'openbf' });
+    if (!next?.launch_url) return;
+    const sep = next.launch_url.includes('?') ? '&' : '?';
+    const settings = targetRoom.settings || {};
+    const queryParams = new URLSearchParams({ play: '1', room: targetRoom.code });
+    if (settings.map) queryParams.set('map', settings.map);
+    if (settings.mode) queryParams.set('mode', settings.mode);
+    if (settings.era) queryParams.set('era', settings.era);
+    if (settings.difficulty) queryParams.set('difficulty', settings.difficulty);
+    if (settings.bots != null) queryParams.set('bots', String(settings.bots));
+    if (settings.awards != null) queryParams.set('awards', settings.awards ? '1' : '0');
+    if (settings.cheats != null) queryParams.set('cheats', settings.cheats ? 'all' : 'none');
+    if (targetRoom.is_host) queryParams.set('players', '1');
+    const hashParams = new URLSearchParams();
+    if (next.profile_token) hashParams.set('profile', next.profile_token);
+    hashParams.set('relay', targetRoom.relay.url);
+    hashParams.set('relay_ticket', targetRoom.relay.ticket);
+    hashParams.set('role', targetRoom.is_host ? 'host' : 'guest');
+    navigateTo(`${next.launch_url}${sep}${queryParams.toString()}#${hashParams.toString()}`);
+  }, [request, navigateTo]);
+
+  const launchSoloDirect = useCallback(async (settings = draft) => {
+    saveDraft(settings);
+    const next = await request('sessions', 'POST', { game: 'openbf' });
+    if (!next?.launch_url) return;
+    const sep = next.launch_url.includes('?') ? '&' : '?';
+    const queryParams = new URLSearchParams({
+      play: '1',
+      kind: 'instant',
+      map: settings.map,
+      mode: settings.mode,
+      era: settings.era,
+      difficulty: settings.difficulty,
+      bots: String(settings.bots),
+      heroes: heroes ? '1' : '0',
+      dlc_heroes: '1',
+    });
+    const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
+    navigateTo(`${next.launch_url}${sep}${queryParams.toString()}${hash}`);
+  }, [draft, heroes, request, navigateTo]);
+
+  const quickPlay = useCallback(async () => {
+    setBusy(true); setQuickPlaying(true); setError('');
+    try {
+      const { rooms: open = [] } = await request('openbf/rooms');
+      const live = open.find((r) => r.status === 'in_progress' && r.compatible !== false);
+      if (live) {
+        const joined = await request(`openbf/rooms/${encodeURIComponent(live.code)}`);
+        if (joined?.relay?.url && joined?.relay?.ticket) {
+          launchedSeqRef.current = joined.match_seq;
+          navigate(`/arcade/openbf/${joined.code}`, { replace: true });
+          await launchRoomInBrowser(joined);
+          return;
+        }
+      }
+      await launchSoloDirect(draft);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false); setQuickPlaying(false);
+    }
+  }, [request, navigate, launchRoomInBrowser, launchSoloDirect, draft]);
+
+  useEffect(() => {
+    if (!session || !new URLSearchParams(route.search).has('play') || handledPlayLinkRef.current === route.key) return;
+    handledPlayLinkRef.current = route.key;
+    navigate(route.pathname, { replace: true });
+    if (code) playOnArrivalRef.current = true;
+    else quickPlay();
+  }, [session, code, route.key, route.pathname, route.search, navigate, quickPlay]);
+
   useEffect(() => {
     if (!session) return undefined;
     let cancelled = false;
@@ -162,7 +268,12 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
   }, [session, code, request]);
 
   useEffect(() => {
-    if (!session || !code) { setRoom(null); return undefined; }
+    if (!session || !code) {
+      setRoom(null);
+      sawWaitingRef.current = false;
+      launchedSeqRef.current = null;
+      return undefined;
+    }
     let cancelled = false;
     let id = null;
     const poll = async () => {
@@ -171,6 +282,21 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
         if (cancelled) return;
         setRoom(state);
         setError('');
+        if (state.status === 'waiting') {
+          sawWaitingRef.current = true;
+          playOnArrivalRef.current = false;
+        } else if (state.status === 'in_progress' && state.relay?.url && state.relay?.ticket) {
+          if (playOnArrivalRef.current) {
+            playOnArrivalRef.current = false;
+            launchedSeqRef.current = state.match_seq;
+            setToast('Dropping you into Battlefront…');
+            await launchRoomInBrowser(state);
+          } else if (sawWaitingRef.current && launchedSeqRef.current !== state.match_seq) {
+            launchedSeqRef.current = state.match_seq;
+            setToast('Match starting — dropping straight into Battlefront…');
+            await launchRoomInBrowser(state);
+          }
+        }
       } catch (err) {
         if (cancelled) return;
         setError(err.message);
@@ -181,7 +307,7 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
     poll();
     id = setInterval(poll, 2000);
     return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request]);
+  }, [session, code, request, launchRoomInBrowser]);
 
   const roomPath = (suffix = '') => `openbf/rooms/${encodeURIComponent(room.code)}${suffix}`;
 
@@ -197,6 +323,7 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
   }
 
   const createRoom = () => run(async () => {
+    saveDraft(draft);
     const created = await request('openbf/rooms', 'POST', draft);
     navigate(`/arcade/openbf/${created.code}`);
   });
@@ -214,8 +341,15 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
 
   const startMatch = () => run(async () => {
     const next = await request(roomPath('/start'), 'POST');
-    setRoom((prev) => ({ ...prev, ...next }));
-    setToast('Match started. The host tells everyone connected to the relay.');
+    const merged = { ...room, ...next, relay: next.relay || room.relay };
+    setRoom(merged);
+    if (merged?.relay?.url && merged?.relay?.ticket) {
+      launchedSeqRef.current = merged.match_seq;
+      setToast('Launching everyone into Battlefront…');
+      await launchRoomInBrowser(merged);
+    } else {
+      setToast('Match started. The host tells everyone connected to the relay.');
+    }
   });
 
   const kick = (userId, ban) => run(async () => {
@@ -228,25 +362,15 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
     navigate('/arcade/openbf');
   });
 
-  const playSolo = () => run(async () => {
+  const openMapManager = () => run(async () => {
     const next = await request('sessions', 'POST', { game: 'openbf' });
     if (!next?.launch_url) return;
     const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
     navigateTo(`${next.launch_url}${hash}`);
   });
 
-  const playInBrowser = () => run(async () => {
-    if (!room?.relay?.url || !room?.relay?.ticket) return;
-    const next = await request('sessions', 'POST', { game: 'openbf' });
-    if (!next?.launch_url) return;
-    const sep = next.launch_url.includes('?') ? '&' : '?';
-    const hashParams = new URLSearchParams();
-    if (next.profile_token) hashParams.set('profile', next.profile_token);
-    hashParams.set('relay', room.relay.url);
-    hashParams.set('relay_ticket', room.relay.ticket);
-    hashParams.set('role', room.is_host ? 'host' : 'guest');
-    navigateTo(`${next.launch_url}${sep}room=${encodeURIComponent(room.code)}#${hashParams.toString()}`);
-  });
+  const playSolo = () => run(() => launchSoloDirect(draft));
+  const playInBrowser = () => run(() => launchRoomInBrowser(room));
 
   async function copyText(text, done) {
     try {
@@ -265,18 +389,20 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
 
   const userId = session?.user?.id;
   const me = room?.members.find((m) => m.user_id === userId);
+  const liveRoom = rooms.find((r) => r.status === 'in_progress' && r.compatible !== false);
 
   return (
-    <main className="halo-lobby-page">
+    <main className="halo-lobby-page openbf-lobby-page">
       <header className="halo-lobby-bar">
         <div className="halo-lobby-wrap halo-lobby-bar-inner">
           <div className="halo-lobby-brand">
             <Link to="/arcade" className="halo-btn">← All Games</Link>
+            <span className="openbf-lobby-mark" aria-hidden="true" />
             <span>Cozy Battlefront Lobby</span>
           </div>
           {session && (
             <div className="halo-lobby-actions">
-              <button type="button" className="halo-btn" onClick={playSolo} disabled={busy}>Play Solo / Manage Maps →</button>
+              <button type="button" className="halo-btn" onClick={openMapManager} disabled={busy}>Manage Maps / Classic Launcher →</button>
             </div>
           )}
         </div>
@@ -285,10 +411,10 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
       <div className="halo-lobby-wrap">
         <section className="halo-hero">
           <span className="halo-eyebrow">Cozy Commons · Xbox Games · WebGPU</span>
-          <h1>STAR WARS: BATTLEFRONT (openbf)</h1>
+          <h1>STAR WARS: BATTLEFRONT</h1>
           <div className="halo-pill-row">
-            <span className="halo-pill"><span className="halo-dot ice" />Host or join in the browser, or from the desktop app</span>
-            <span className="halo-pill"><span className="halo-dot ok" />Up to {meta.max_players} players · Protocol {meta.protocol}</span>
+            <span className="halo-pill"><span className="halo-dot ok" />Battlefront I + II + Xbox DLC Heroes · Direct-into-Match Launch</span>
+            <span className="halo-pill"><span className="halo-dot ice" />Cozy Fridge On-Demand · Up to {meta.max_players} players · Protocol {meta.protocol}</span>
           </div>
         </section>
 
@@ -300,17 +426,43 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
         ) : !session ? (
           <section className="halo-card halo-card-live">
             <h2>Sign in to play Star Wars: Battlefront</h2>
-            <p>Battlefront rooms, the relay and cloud profiles are for signed-in Cozy Commons members.</p>
+            <p>Battlefront direct-launch, online rooms, Cozy Fridge maps, and cloud profiles are for signed-in Cozy Commons members.</p>
             <div><a href={signInHref} className="halo-btn halo-btn-primary">Sign in with Cozy Commons</a></div>
+          </section>
+        ) : quickPlaying ? (
+          <section className="halo-card halo-card-live" role="status">
+            <h2>Deploying into Battlefront…</h2>
+            <p>Opening orbital deployment directly into your match.</p>
           </section>
         ) : !code ? (
           <div className="halo-grid">
             <section className="halo-card halo-card-live">
-              <h2>Host a Room</h2>
-              <p>Pick any Battlefront I or II battle, then host it in the browser or from the desktop app with the relay ticket. Campaign and XL stay single-player.</p>
-              <SettingsFields meta={meta} settings={draft} disabled={busy} onChange={(patch) => setDraft({ ...draft, ...patch })} />
+              <h2>Deploy Battlefront</h2>
+              <p>
+                {liveRoom
+                  ? `A ${liveRoom.settings.map_label} room is live right now. Deploy Solo with the settings below, or open/join an online room.`
+                  : 'Pick any Battlefront I or II map, era, and mode. Deploy Solo jumps straight into battle; Open Room lets friends join over the Cozy relay.'}
+              </p>
+              <SettingsFields
+                meta={meta}
+                settings={draft}
+                disabled={busy}
+                onChange={(patch) => setDraft((prev) => {
+                  const next = { ...prev, ...patch };
+                  saveDraft(next);
+                  return next;
+                })}
+                extraCheckboxes={(
+                  <label>
+                    <input type="checkbox" checked={heroes} disabled={busy} onChange={(e) => setHeroes(e.target.checked)} /> Heroes
+                  </label>
+                )}
+              />
               <div className="halo-lobby-actions">
-                <button type="button" className="halo-btn halo-btn-primary" onClick={createRoom} disabled={busy}>
+                <button type="button" className="halo-btn halo-btn-primary" onClick={playSolo} disabled={busy}>
+                  {busy ? 'Deploying…' : 'Deploy Now (Solo) →'}
+                </button>
+                <button type="button" className="halo-btn" onClick={createRoom} disabled={busy}>
                   {busy ? 'Creating…' : 'Open Room'}
                 </button>
               </div>
@@ -332,7 +484,9 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
                         <strong>{r.settings.map_label} · {r.settings.era_label} · {r.settings.mode_label}</strong>
                         <p>{r.member_count}/{r.max_players} players · {r.status === 'in_progress' ? 'In Match' : 'Waiting'}{r.compatible ? '' : ' · Different build'}</p>
                       </div>
-                      <Link to={`/arcade/openbf/${r.code}`} className="halo-btn halo-btn-primary">Enter Room</Link>
+                      <Link to={`/arcade/openbf/${r.code}${r.status === 'in_progress' ? '?play=1' : ''}`} className="halo-btn halo-btn-primary">
+                        {r.status === 'in_progress' ? 'Join Match' : 'Enter Room'}
+                      </Link>
                     </li>
                   ))}
                 </ul>
@@ -349,12 +503,12 @@ export default function OpenbfLobby({ navigateTo = (url) => window.location.assi
             <section className={`halo-card ${room.status === 'in_progress' ? 'halo-card-live' : ''}`}>
               <div className="halo-lobby-actions" style={{ justifyContent: 'space-between' }}>
                 <h2>{room.status === 'in_progress' ? 'Match in Progress' : 'Waiting Room'} · <code>{room.code}</code></h2>
-                <button type="button" className="halo-btn halo-btn-gold" onClick={() => copyText(`${window.location.origin}/arcade/openbf/${room.code}`, 'Invite link copied.')}>
+                <button type="button" className="halo-btn halo-btn-gold" onClick={() => copyText(`${window.location.origin}/arcade/openbf/${room.code}?play=1`, 'Invite link copied.')}>
                   Copy Invite Link
                 </button>
               </div>
               <p>
-                Host build: <code>{room.settings.build_id || 'not reported yet'}</code> · protocol {room.settings.protocol}{' '}
+                Host build: <code>{room.settings.build_id || 'browser host ready'}</code> · protocol {room.settings.protocol}{' '}
                 {room.compatible
                   ? <span className="halo-tag ready">Compatible</span>
                   : <span className="halo-tag">Needs protocol {meta.protocol}</span>}

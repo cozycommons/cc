@@ -141,6 +141,10 @@ func (p *persisting) Token() (*oauth2.Token, error) {
 	if p.creds.Token != nil && p.creds.Token.AccessToken == t.AccessToken {
 		return t, nil
 	}
+	stored, err := LoadCredentials(p.paths)
+	if err == nil && p.creds.Token != nil && stored.Token.RefreshToken != p.creds.Token.RefreshToken {
+		return t, nil
+	}
 	saved := *t
 	if err := saveToken(p.paths, &saved); err != nil {
 		return nil, err

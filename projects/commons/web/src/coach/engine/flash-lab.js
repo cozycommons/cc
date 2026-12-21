@@ -1107,6 +1107,11 @@ export function createFlashLab({
     flashFetchSeq += 1;
     open = false;
     clear3d();
+    group.traverse((o) => {
+      o.geometry?.dispose?.();
+      for (const m of [o.material].flat()) m?.dispose?.();
+    });
+    scene.remove(group);
   }
 
   if (btnToggle) btnToggle.onclick = () => toggle();

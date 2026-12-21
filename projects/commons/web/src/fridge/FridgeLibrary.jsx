@@ -3,7 +3,7 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import { commonsRequest, signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
 import FridgeCache from './FridgeCache.jsx';
 import FridgeMetrics from './FridgeMetrics.jsx';
-import { NO_CONTENT_ORIGIN, formatBytes, mediaKind, memberUrl, openEntry, problem } from './fridgeContent.js';
+import { NO_CONTENT_ORIGIN, formatBytes, libraryTitle, mediaKind, memberUrl, openEntry, problem } from './fridgeContent.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import '../account/account.css';
 import './fridge.css';
@@ -82,7 +82,8 @@ function Player({ item, member, ticket, refresh, videos, onPick }) {
 
   const failed = () => setPhase('thawing');
   const position = videos.findIndex((video) => video.path === member.path);
-  const media = { key: `${member.path}#${attempt}`, src, onError: failed };
+  const mediaKey = `${member.path}#${attempt}`;
+  const mediaProps = { src, onError: failed };
 
   return <section className="cc-fridge-player" aria-label="Player">
     <h3 className="cc-fridge-subheading cc-fridge-path">{member.path}</h3>
@@ -90,10 +91,10 @@ function Player({ item, member, ticket, refresh, videos, onPick }) {
     {phase === 'thawing' && <p role="status" className="cc-account-muted">Thawing from your freezer: {memberState(member)}. Retrying every few seconds.</p>}
     {phase === 'failed' && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
     {phase === 'playing' && src && (
-      kind === 'video' ? <video {...media} controls preload="metadata" data-testid="fridge-video" />
-        : kind === 'audio' ? <audio {...media} controls preload="metadata" data-testid="fridge-audio" />
-          : kind === 'image' ? <img {...media} alt={member.path} data-testid="fridge-image" />
-            : kind === 'pdf' ? <iframe key={media.key} src={src} title={member.path} className="cc-fridge-pdf" data-testid="fridge-pdf" />
+      kind === 'video' ? <video key={mediaKey} {...mediaProps} controls preload="metadata" data-testid="fridge-video" />
+        : kind === 'audio' ? <audio key={mediaKey} {...mediaProps} controls preload="metadata" data-testid="fridge-audio" />
+          : kind === 'image' ? <img key={mediaKey} {...mediaProps} alt={member.path} data-testid="fridge-image" />
+            : kind === 'pdf' ? <iframe key={mediaKey} src={src} title={member.path} className="cc-fridge-pdf" data-testid="fridge-pdf" />
               : <p><a href={src} target="_blank" rel="noopener noreferrer">Download {member.path}</a></p>
     )}
     {kind === 'video' && videos.length > 1 && position >= 0 && <div className="cc-fridge-course" role="group" aria-label="Course">
@@ -144,8 +145,8 @@ function Members({ item, ticket, onOpenEntry }) {
   return <div className="cc-fridge-members">
     <div className="cc-account-confirm">
       {item.kind === 'media'
-        ? <button type="button" className="cc-button cc-button--primary" disabled={members.length === 0} onClick={openFirst}>Open {item.label}</button>
-        : <button type="button" className="cc-button cc-button--primary" onClick={() => onOpenEntry(item)}>Open {item.label} in a new tab</button>}
+        ? <button type="button" className="cc-button cc-button--primary" disabled={members.length === 0} onClick={openFirst}>Open {libraryTitle(item.label)}</button>
+        : <button type="button" className="cc-button cc-button--primary" onClick={() => onOpenEntry(item)}>Open {libraryTitle(item.label)} in a new tab</button>}
     </div>
     {error && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
     {shown && <Player item={item} member={shown} ticket={ticket} refresh={refresh} videos={videos} onPick={(member) => setCurrent(member.path)} />}
@@ -229,8 +230,8 @@ function Shares({ item }) {
     }
   };
 
-  return <section className="cc-fridge-shares" aria-label={`Share ${item.label}`}>
-    <h3 className="cc-fridge-subheading">Scoped access · {item.label}</h3>
+  return <section className="cc-fridge-shares" aria-label={`Share ${libraryTitle(item.label)}`}>
+    <h3 className="cc-fridge-subheading">Scoped access · {libraryTitle(item.label)}</h3>
     <p className="cc-account-muted">
       Granted members can browse and stream this library through Cozy Commons without accessing your Drive, keys, or other libraries. Revoking takes effect immediately.
     </p>
@@ -247,9 +248,9 @@ function Shares({ item }) {
         />
       </label>
       <label>
-        <span>Expiry</span>
+        <span>Expiration</span>
         <select value={days} onChange={(e) => setDays(e.target.value)} disabled={busy}>
-          <option value="">No expiry</option>
+          <option value="">Never expires</option>
           <option value="7">7 days</option>
           <option value="30">30 days</option>
           <option value="90">90 days</option>
@@ -268,7 +269,7 @@ function Shares({ item }) {
             <div>
               <strong>{grant.grantee_name || grant.grantee_user_id}</strong>
               <span className="cc-account-muted">
-                {grant.expires_at ? ` · Expires ${grant.expires_at.slice(0, 10)}` : ' · No expiry'}
+                {grant.expires_at ? ` · Expires ${grant.expires_at.slice(0, 10)}` : ' · Never expires'}
               </span>
             </div>
             <button
@@ -298,7 +299,7 @@ function Library({ onLabels }) {
     try {
       const listed = (await commonsRequest('/fridge/library')).items || [];
       setItems(listed);
-      onLabels(Object.fromEntries(listed.map((entry) => [entry.library_id, entry.label])));
+      onLabels(Object.fromEntries(listed.map((entry) => [entry.library_id, libraryTitle(entry.label)])));
     } catch (err) { setError(problem(err)); }
   }, [onLabels]);
   useEffect(() => { load(); }, [load]);
@@ -319,7 +320,7 @@ function Library({ onLabels }) {
         : <ul className="cc-account-connections">
           {items.map((item) => <li key={item.library_id} className="cc-account-connection">
             <div>
-              <strong>{item.label}</strong>
+              <strong>{libraryTitle(item.label)}</strong>
               <span className="cc-account-muted">
                 {' '}· {KINDS[item.kind] || item.kind} · {formatBytes(item.bytes)} · {item.member_count} {item.member_count === 1 ? 'file' : 'files'}
                 {item.shared ? ` · Shared${item.owner_name ? ` by ${item.owner_name}` : ''}` : ''}
@@ -327,11 +328,11 @@ function Library({ onLabels }) {
             </div>
             <div className="cc-fridge-actions">
               {!item.shared && <button type="button" className="cc-button cc-button--ghost" aria-expanded={sharing === item.library_id}
-                aria-label={`${sharing === item.library_id ? 'Hide sharing for' : 'Share'} ${item.label}`}
+                aria-label={`${sharing === item.library_id ? 'Hide sharing for' : 'Share'} ${libraryTitle(item.label)}`}
                 onClick={() => setSharing((value) => (value === item.library_id ? null : item.library_id))}>
                 Share</button>}
               <button type="button" className="cc-button cc-button--secondary" aria-expanded={selected === item.library_id}
-                aria-label={`${selected === item.library_id ? 'Hide' : 'Browse'} ${item.label}`}
+                aria-label={`${selected === item.library_id ? 'Hide' : 'Browse'} ${libraryTitle(item.label)}`}
                 onClick={() => setSelected((value) => (value === item.library_id ? null : item.library_id))}>
                 {selected === item.library_id ? 'Hide' : 'Browse'}</button>
             </div>

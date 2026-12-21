@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import shutil
 import sys
 from typing import Any
 
@@ -13,20 +12,23 @@ RUN_VALUE_NAME = "TapeClient"
 
 def resolve_pythonw(python_exe: str | Path | None = None) -> Path:
     """Prefer pythonw.exe beside the active interpreter so login launch has no console window."""
-    base = Path(python_exe or sys.executable).resolve()
+    base = Path(os.path.abspath(str(python_exe or sys.executable)))
     if base.name.lower() == "pythonw.exe":
+        if not base.is_file():
+            raise FileNotFoundError(f"Python launcher not found: {base}")
         return base
     sibling = base.with_name("pythonw.exe")
     if sibling.is_file():
         return sibling
-    found = shutil.which("pythonw")
-    if found:
-        return Path(found).resolve()
+    if not base.is_file():
+        raise FileNotFoundError(f"Python launcher not found: {base}")
     return base
 
 
 def startup_command(server_script: str | Path, python_exe: str | Path | None = None) -> str:
-    script = Path(server_script).resolve()
+    script = Path(os.path.abspath(str(server_script)))
+    if not script.is_file():
+        raise FileNotFoundError(f"Server script not found: {script}")
     launcher = resolve_pythonw(python_exe)
     return f'"{launcher}" "{script}"'
 

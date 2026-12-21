@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { registerPageAgent } from '@/components/ui/agent';
 import { Button } from '@/components/ui/button';
@@ -72,6 +72,10 @@ export function ConnectedPCs({ token }) {
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const headingRef = useRef(null);
+  const cancelBtnRef = useRef(null);
+  const revokeBtnRefs = useRef({});
+  const prevConfirmRef = useRef(null);
   useEffect(() => {
     let current = true;
     getTapeDevices(token).then(
@@ -80,6 +84,18 @@ export function ConnectedPCs({ token }) {
     );
     return () => { current = false; };
   }, [token]);
+
+  useEffect(() => {
+    const prev = prevConfirmRef.current;
+    prevConfirmRef.current = confirm;
+    if (confirm) {
+      cancelBtnRef.current?.focus();
+    } else if (prev) {
+      const btn = revokeBtnRefs.current[prev];
+      if (btn && btn.isConnected) btn.focus();
+      else headingRef.current?.focus();
+    }
+  }, [confirm]);
 
   async function revoke(id) {
     setBusy(true);
@@ -97,7 +113,7 @@ export function ConnectedPCs({ token }) {
 
   return (
     <Card className="mt-5 px-5">
-      <h2 className="font-serif text-xl">Connected PCs</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="font-serif text-xl">Connected PCs</h2>
       {!devices && !error && <p role="status">Loading PCs…</p>}
       {devices?.length === 0 && <p role="status">No connected PCs. Open Tools in Tape Client to connect.</p>}
       {devices?.map(pc => (
@@ -108,11 +124,20 @@ export function ConnectedPCs({ token }) {
           </div>
           {confirm === pc.id ? (
             <div className="flex flex-wrap gap-2">
-              <Button size="lg" variant="outline" disabled={busy} onClick={() => setConfirm(null)}>Cancel</Button>
+              <Button ref={cancelBtnRef} size="lg" variant="outline" disabled={busy} onClick={() => setConfirm(null)}>Cancel</Button>
               <Button size="lg" variant="destructive" disabled={busy} data-agent-confirm="Stop uploads from this PC" onClick={() => revoke(pc.id)}>Revoke access</Button>
             </div>
           ) : (
-            <Button size="lg" variant="outline" disabled={busy} aria-label={`Revoke ${pc.name}`} onClick={() => setConfirm(pc.id)}>Revoke</Button>
+            <Button
+              ref={(node) => { revokeBtnRefs.current[pc.id] = node; }}
+              size="lg"
+              variant="outline"
+              disabled={busy}
+              aria-label={`Revoke ${pc.name}`}
+              onClick={() => setConfirm(pc.id)}
+            >
+              Revoke
+            </Button>
           )}
         </div>
       ))}

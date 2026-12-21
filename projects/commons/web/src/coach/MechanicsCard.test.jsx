@@ -33,4 +33,10 @@ describe('MechanicsCard', () => {
     const { container } = render(<MechanicsCard mechanics={undefined} />);
     expect(container.innerHTML).toBe('');
   });
+
+  it('supports defaultOpen and exposes img role on metric strips', () => {
+    const { container } = render(<MechanicsCard mechanics={mechanics} defaultOpen />);
+    expect(container.querySelector('details')?.open).toBe(true);
+    expect(screen.getAllByRole('img').length).toBe(3);
+  });
 });

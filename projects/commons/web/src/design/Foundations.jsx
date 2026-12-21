@@ -103,11 +103,11 @@ export default function Foundations() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-lg">Tactile surfaces</CardTitle>
-            <CardDescription>Hand-cut radii and keycap shadows via CSS custom properties.</CardDescription>
+            <CardTitle className="text-lg">Surfaces and elevation</CardTitle>
+            <CardDescription>Border radii and elevation shadows defined with CSS custom properties.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-1.5 font-mono text-xs text-muted-foreground">
-            <p>--radius-card: organic paper edge</p>
+            <p>--radius-card: asymmetric card radius</p>
             <p>--commons-paper-shadow: resting card lift</p>
             <p>--commons-key-shadow: primary &amp; secondary buttons</p>
             <p>--commons-well-shadow: inset inputs &amp; selects</p>
