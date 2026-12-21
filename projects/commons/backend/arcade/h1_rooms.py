@@ -35,6 +35,10 @@ ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
 ROOM_PASSWORD_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 TUNNEL_GRANT_PREFIX = "h1t."
 TUNNEL_GRANT_RE = re.compile(r"^h1t\.[A-Za-z0-9_-]{24,400}\.[A-Za-z0-9_-]{22}$")
+LAUNCH_TICKET_PREFIX = "h1l."
+LAUNCH_TICKET_PURPOSE = "h1-thin-launch"
+LAUNCH_TICKET_TTL_SECONDS = 120
+LAUNCH_TICKET_RE = re.compile(r"^h1l\.[A-Za-z0-9_-]{24,400}\.[A-Za-z0-9_-]{22}$")
 SAFE_NAME_RE = re.compile(r"[^\x20-\x7E]|[\";\\$`]")
 
 ARCADE_APP_SLUG = "arcade"
@@ -42,6 +46,14 @@ H1_FRIDGE_LABEL = "h1-saves"
 H1_UDP_PORT = 27016
 H1_DEFAULT_CFG = "cozy_h1.cfg"
 H1_EXECUTABLE = "h1-mod.exe"
+
+PINNED_H1_MOD: dict[str, str] = {
+    "repo": "cozycommons/h1-mod",
+    "tag": "v2.1.1-cozy.1",
+    "filename": H1_EXECUTABLE,
+    "sha256": "0776896e3824286bef7b9a3d523c68a6296de46c9df052a720dfc5b342992ff1",
+    "download_url": "https://github.com/cozycommons/h1-mod/releases/download/v2.1.1-cozy.1/h1-mod.exe",
+}
 
 OFFICIAL_LINKS: dict[str, str] = {
     "h1_mod_releases": "https://github.com/cozycommons/h1-mod/releases",
@@ -197,6 +209,7 @@ GRANT_TTL_SECONDS = 6 * 3600
 router = APIRouter(prefix="/h1", tags=["arcade-h1"])
 
 _FALLBACK_GRANT_KEY = secrets.token_bytes(32)
+_FALLBACK_LAUNCH_KEY = secrets.token_bytes(32)
 
 
 def _grant_key() -> bytes:
@@ -204,6 +217,13 @@ def _grant_key() -> bytes:
     if material:
         return hashlib.sha256(f"cozy-arcade-h1-grant-v1:{material}".encode("utf-8")).digest()
     return _FALLBACK_GRANT_KEY
+
+
+def _launch_ticket_key() -> bytes:
+    material = os.environ.get("ARCADE_PROFILE_TOKEN_SECRET") or os.environ.get("SUPABASE_SERVICE_KEY") or ""
+    if material:
+        return hashlib.sha256(f"cozy-arcade-h1-launch-v1:{material}".encode("utf-8")).digest()
+    return _FALLBACK_LAUNCH_KEY
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -288,6 +308,67 @@ def verify_tunnel_grant(grant: Any) -> dict[str, Any] | None:
         "role": claims["role"],
         "udp_port": H1_UDP_PORT,
         "tcp_ports": [],
+        "expires_at": claims["e"],
+    }
+
+
+def issue_launch_ticket(
+    code: str,
+    user_id: str,
+    match_seq: int,
+    *,
+    ttl_seconds: int = LAUNCH_TICKET_TTL_SECONDS,
+) -> dict[str, Any]:
+    """Mint a short-lived, single-use signed ticket for the cross-platform `cozy-arcade://` thin launcher."""
+    if not ROOM_CODE_RE.fullmatch(code or ""):
+        raise ValueError("Invalid room code")
+    uid = str(user_id or "")[:64]
+    if not uid:
+        raise ValueError("Invalid user id")
+    exp = int(time.time()) + max(30, min(300, int(ttl_seconds)))
+    nonce = secrets.token_hex(8)
+    raw = json.dumps(
+        {"p": LAUNCH_TICKET_PURPOSE, "r": code, "u": uid, "m": int(match_seq), "n": nonce, "e": exp},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    payload = _b64url_encode(raw)
+    sig = _hmac_sig16(_launch_ticket_key(), payload)
+    return {"ticket": f"{LAUNCH_TICKET_PREFIX}{payload}.{sig}", "expires_at": exp, "nonce": nonce}
+
+
+def verify_launch_ticket(ticket: Any) -> dict[str, Any] | None:
+    """Verify an `h1l.<payload>.<sig>` thin-launcher ticket and return claims or None."""
+    if not isinstance(ticket, str) or not LAUNCH_TICKET_RE.fullmatch(ticket):
+        return None
+    payload, _, sig = ticket.removeprefix(LAUNCH_TICKET_PREFIX).partition(".")
+    if not hmac.compare_digest(sig, _hmac_sig16(_launch_ticket_key(), payload)):
+        return None
+    try:
+        claims = json.loads(_b64url_decode(payload).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(claims, dict):
+        return None
+    if (
+        claims.get("p") != LAUNCH_TICKET_PURPOSE
+        or not isinstance(claims.get("r"), str)
+        or not ROOM_CODE_RE.fullmatch(claims["r"])
+        or not isinstance(claims.get("u"), str)
+        or not claims["u"]
+        or not isinstance(claims.get("m"), int)
+        or isinstance(claims.get("m"), bool)
+        or not isinstance(claims.get("n"), str)
+        or len(claims["n"]) < 8
+        or not isinstance(claims.get("e"), int)
+        or isinstance(claims.get("e"), bool)
+        or claims["e"] < int(time.time())
+    ):
+        return None
+    return {
+        "room": claims["r"],
+        "user_id": claims["u"],
+        "match_seq": claims["m"],
+        "nonce": claims["n"],
         "expires_at": claims["e"],
     }
 
@@ -421,10 +502,44 @@ class H1TransferHostRequest(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
 
 
+class H1LaunchExchangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket: str = Field(min_length=24, max_length=512)
+
+
 class H1RoomHub:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._rooms: dict[str, H1Room] = {}
+        self._used_launch_nonces: dict[str, int] = {}
+
+    def _sweep_nonces_locked(self, now: float) -> None:
+        cutoff = int(now)
+        expired = [n for n, exp in self._used_launch_nonces.items() if exp < cutoff]
+        for n in expired:
+            self._used_launch_nonces.pop(n, None)
+
+    def consume_launch_ticket(self, ticket: str) -> tuple[H1Room, str]:
+        claims = verify_launch_ticket(ticket)
+        if claims is None:
+            raise HTTPException(401, "Invalid or expired H1 launch ticket.")
+        now = time.time()
+        with self._lock:
+            self._sweep_locked(now)
+            self._sweep_nonces_locked(now)
+            nonce = claims["nonce"]
+            if nonce in self._used_launch_nonces:
+                raise HTTPException(401, "H1 launch ticket has already been used.")
+            room = self._rooms.get(claims["room"])
+            if room is None:
+                raise HTTPException(404, "MWR waiting room not found.")
+            if room.status != "in_progress" or room.match_seq != claims["match_seq"]:
+                raise HTTPException(409, "Match is no longer active; start a fresh match from the lobby.")
+            if claims["user_id"] not in room.members:
+                raise HTTPException(403, "You are no longer a member of this MWR room.")
+            self._used_launch_nonces[nonce] = claims["expires_at"]
+            room.touched_at = now
+            return room, claims["user_id"]
 
     def _sweep_locked(self, now: float) -> None:
         expired = []
@@ -789,6 +904,7 @@ def _launch_bundle(room: H1Room, *, user_id: str) -> dict[str, Any] | None:
         "room_password": room.room_password,
         "client_argv": client_argv,
         "client_cmd": " ".join(client_argv),
+        "pinned_binary": dict(PINNED_H1_MOD),
         "fridge": {
             "app": ARCADE_APP_SLUG,
             "class": "irreplaceable",
@@ -902,6 +1018,7 @@ async def h1_meta(request: Request, response: Response, user: Any = Depends(curr
             "public_master_server": False,
         },
         "official_links": dict(OFFICIAL_LINKS),
+        "pinned_binary": dict(PINNED_H1_MOD),
         "fridge": fridge_status,
     }
 
@@ -1070,6 +1187,62 @@ async def h1_reset_room(
     room = _hub(request).reset_waiting(code, user_id=uid)
     fridge_status = await run_in_threadpool(_owner_fridge_saves_status, request, uid)
     return _serialize_room(room, user_id=uid, fridge_status=fridge_status)
+
+
+@router.post("/rooms/{code}/launch-ticket")
+async def h1_mint_launch_ticket(
+    code: str,
+    request: Request,
+    response: Response,
+    user: Any = Depends(current_user),
+) -> dict[str, Any]:
+    """Mint a 120s single-use signed ticket for the `cozy-arcade://` thin launcher."""
+    response.headers["Cache-Control"] = "no-store"
+    _check_code(code)
+    uid = str(getattr(user, "id", ""))
+    name = await run_in_threadpool(_display_name, request, user)
+    room = _hub(request).get_or_join(code, user_id=uid, name=name)
+    if room.status != "in_progress":
+        raise HTTPException(409, "Match has not started yet.")
+    issued = issue_launch_ticket(room.code, uid, room.match_seq)
+    return {
+        "game": "h1",
+        "room": room.code,
+        "ticket": issued["ticket"],
+        "expires_at": issued["expires_at"],
+        "protocol_scheme": "cozy-arcade",
+    }
+
+
+@router.post("/launch-exchange")
+async def h1_exchange_launch_ticket(
+    body: H1LaunchExchangeRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """Exchange a single-use `h1l.` thin-launcher ticket for the typed host/guest launch payload."""
+    response.headers["Cache-Control"] = "no-store"
+    room, uid = _hub(request).consume_launch_ticket(body.ticket)
+    launch = _launch_bundle(room, user_id=uid)
+    if launch is None:
+        raise HTTPException(409, "Match is not active.")
+    return {
+        "game": "h1",
+        "room": room.code,
+        "match_seq": room.match_seq,
+        "settings": {
+            "map": room.map_name,
+            "map_label": ALLOWED_MAPS[room.map_name],
+            "gametype": room.gametype,
+            "gametype_label": ALLOWED_GAMETYPES[room.gametype],
+            "bots_count": room.bots_count,
+            "bot_difficulty": room.bot_difficulty,
+            "max_clients": room.max_clients,
+            "score_limit": room.score_limit,
+            "time_limit": room.time_limit,
+        },
+        "launch": launch,
+    }
 
 
 @router.post("/rooms/{code}/leave")

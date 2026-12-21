@@ -140,7 +140,14 @@ export function buildH1ServerCommand(launch) {
   );
 }
 
-export default function H1Lobby() {
+export function buildCozyLauncherUri({ game = 'h1', room, ticket, apiBase }) {
+  if (!room || !ticket) return '';
+  const params = new URLSearchParams({ game, room, ticket });
+  if (apiBase) params.set('api', apiBase.replace(/\/+$/, ''));
+  return `cozy-arcade://launch?${params.toString()}`;
+}
+
+export default function H1Lobby({ onLaunchUri } = {}) {
   const { code } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -395,6 +402,33 @@ export default function H1Lobby() {
       });
       setRoom(null);
       navigate('/arcade/h1');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleThinLaunch = async () => {
+    if (!room) return;
+    setBusy(true);
+    setError('');
+    try {
+      const issued = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/launch-ticket`, {
+        method: 'POST',
+      });
+      const uri = buildCozyLauncherUri({
+        game: 'h1',
+        room: issued.room || room.code,
+        ticket: issued.ticket,
+        apiBase,
+      });
+      if (!uri) throw new Error('Could not build Cozy launcher URI.');
+      if (typeof onLaunchUri === 'function') {
+        onLaunchUri(uri);
+      } else {
+        window.location.assign(uri);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -710,9 +744,24 @@ export default function H1Lobby() {
             {room.launch && (
               <div className="halo-card" data-testid="h1-launch-bundle">
                 <h3>Private Launch Bundle (h1-mod · {room.launch.role})</h3>
+                <div className="halo-lobby-actions">
+                  <button
+                    type="button"
+                    className="halo-btn halo-btn-primary"
+                    onClick={handleThinLaunch}
+                    disabled={busy}
+                  >
+                    {busy ? 'Opening…' : 'Launch in H1-Mod (1-Click)'}
+                  </button>
+                </div>
                 <p>
-                  Start <code>cozy-tunnel</code> (UDP {room.launch.udp_port} only, zero port forwarding, private{' '}
-                  <code>sv_lanOnly 1</code>):
+                  Uses the single cross-platform Cozy Arcade thin launcher (1-time setup:{' '}
+                  <code>python sdk/cozy_launcher.py register</code>) — verifies pinned{' '}
+                  <code>cozycommons/h1-mod</code> SHA-256 and launches directly into the match.
+                </p>
+                <p>
+                  Or run manually with <code>cozy-tunnel</code> (UDP {room.launch.udp_port} only, zero port forwarding,
+                  private <code>sv_lanOnly 1</code>):
                 </p>
                 <pre>{room.launch.tunnel_cmd || room.launch.tunnel_argv.join(' ')}</pre>
                 <div className="halo-lobby-actions">

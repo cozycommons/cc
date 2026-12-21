@@ -20,7 +20,7 @@ vi.mock('../api', () => ({
   getUrl: () => 'https://api.example.test',
 }));
 
-import H1Lobby, { buildH1ClientCommand, buildH1ServerCommand } from './H1Lobby.jsx';
+import H1Lobby, { buildCozyLauncherUri, buildH1ClientCommand, buildH1ServerCommand } from './H1Lobby.jsx';
 
 const HOST_SESSION = {
   access_token: 'supa-jwt-host',
@@ -102,11 +102,11 @@ const META = {
   },
 };
 
-function renderLobby(initialEntry = '/arcade/h1') {
+function renderLobby(initialEntry = '/arcade/h1', props = {}) {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
-        <Route path="/arcade/h1/:code?" element={<H1Lobby />} />
+        <Route path="/arcade/h1/:code?" element={<H1Lobby {...props} />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -128,6 +128,20 @@ describe('H1 command helpers', () => {
         '+set g_password CozySecretPass99 +exec cozy_h1.cfg +map_rotate',
     );
     expect(buildH1ServerCommand({ ...launch, role: 'guest' })).toBe('');
+  });
+
+  it('builds a secret-free cozy-arcade:// thin-launcher URI', () => {
+    const uri = buildCozyLauncherUri({
+      game: 'h1',
+      room: 'h1-abc123',
+      ticket: 'h1l.payload.sig',
+      apiBase: 'https://api.cozycommons.dev/',
+    });
+    expect(uri).toBe(
+      'cozy-arcade://launch?game=h1&room=h1-abc123&ticket=h1l.payload.sig&api=https%3A%2F%2Fapi.cozycommons.dev',
+    );
+    expect(uri).not.toContain('password');
+    expect(buildCozyLauncherUri({ game: 'h1', room: '', ticket: 'x' })).toBe('');
   });
 });
 
@@ -197,6 +211,18 @@ describe('H1Lobby', () => {
         createdBody = JSON.parse(opts.body);
         return new Response(JSON.stringify(waitingRoom), { status: 200 });
       }
+      if (u.endsWith('/arcade/h1/rooms/h1-abc123/launch-ticket')) {
+        return new Response(
+          JSON.stringify({
+            game: 'h1',
+            room: 'h1-abc123',
+            ticket: 'h1l.testpayload.testsig',
+            expires_at: 9999999999,
+            protocol_scheme: 'cozy-arcade',
+          }),
+          { status: 200 },
+        );
+      }
       if (u.endsWith('/arcade/h1/rooms/h1-abc123/start')) {
         started = true;
         return new Response(JSON.stringify(startedRoom), { status: 200 });
@@ -207,7 +233,8 @@ describe('H1Lobby', () => {
       return new Response('{}', { status: 404 });
     });
 
-    renderLobby();
+    const onLaunchUri = vi.fn();
+    renderLobby('/arcade/h1', { onLaunchUri });
 
     await screen.findByText('Create a Private MWR Room');
     expect(screen.getByTestId('h1-fridge-saves-badge').textContent).toContain('h1-saves');
@@ -226,6 +253,18 @@ describe('H1Lobby', () => {
     expect(screen.getByText(/cozy-tunnel host --udp 27016 --game h1 --room h1-abc123/)).toBeTruthy();
     expect(screen.getByText(/\+set sv_lanOnly 1 \+set g_password CozySecretPass99/)).toBeTruthy();
     expect(screen.getByText(/h1-mod\.exe \+connect 127\.0\.0\.1:27016 \+password CozySecretPass99/)).toBeTruthy();
+
+    // 1-Click thin launcher mints a short-lived signed launch ticket and opens cozy-arcade://launch?... without leaking password.
+    fireEvent.click(screen.getByRole('button', { name: 'Launch in H1-Mod (1-Click)' }));
+    await waitFor(() => {
+      expect(onLaunchUri).toHaveBeenCalledTimes(1);
+    });
+    const launchedUri = onLaunchUri.mock.calls[0][0];
+    expect(launchedUri).toContain('cozy-arcade://launch?');
+    expect(launchedUri).toContain('game=h1');
+    expect(launchedUri).toContain('room=h1-abc123');
+    expect(launchedUri).toContain('ticket=h1l.testpayload.testsig');
+    expect(launchedUri).not.toContain('CozySecretPass99');
   });
 
   it('supports host live-edit, kick, transfer-host, and guest ready toggle', async () => {

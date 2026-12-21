@@ -11,7 +11,9 @@ from arcade.h1_rooms import (
     H1_UDP_PORT,
     H1RoomHub,
     MAX_ROOMS,
+    PINNED_H1_MOD,
     issue_tunnel_grant,
+    verify_launch_ticket,
     verify_tunnel_grant,
 )
 from arcade.routes import current_user
@@ -308,3 +310,72 @@ def test_h1_tunnel_grant_verification_and_room_cap():
         assert getattr(exc, "status_code", None) == 503
     else:
         raise AssertionError("expected 503 when MAX_ROOMS exceeded")
+
+
+def test_h1_launch_ticket_and_single_use_exchange(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    env.app.state.arcade_h1_rooms = H1RoomHub()
+
+    alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    bob = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "CozyMember")
+
+    active_user = {"u": alice}
+    env.app.dependency_overrides[current_user] = lambda: active_user["u"]
+    api = TestClient(env.app, base_url=API)
+
+    code = api.post("/arcade/h1/rooms", json={"preset": "shipment_ffa_chaos"}).json()["code"]
+    # Cannot mint launch ticket while waiting.
+    assert api.post(f"/arcade/h1/rooms/{code}/launch-ticket").status_code == 409
+
+    # Bob joins and Alice starts the match.
+    active_user["u"] = bob
+    assert api.get(f"/arcade/h1/rooms/{code}").status_code == 200
+    active_user["u"] = alice
+    started = api.post(f"/arcade/h1/rooms/{code}/start").json()
+    tunnel_grant = started["launch"]["tunnel_grant"]
+
+    # Mint host launch ticket -> domain-separated h1l. token.
+    minted = api.post(f"/arcade/h1/rooms/{code}/launch-ticket")
+    assert minted.status_code == 200
+    assert minted.headers.get("cache-control") == "no-store"
+    mbody = minted.json()
+    assert mbody["game"] == "h1"
+    assert mbody["room"] == code
+    assert mbody["protocol_scheme"] == "cozy-arcade"
+    ticket = mbody["ticket"]
+    assert ticket.startswith("h1l.")
+    assert verify_launch_ticket(ticket) is not None
+    assert verify_tunnel_grant(ticket) is None
+
+    # Tunnel grant (`h1t.`) must be rejected by launch-exchange (domain separation).
+    assert api.post("/arcade/h1/launch-exchange", json={"ticket": tunnel_grant}).status_code == 401
+
+    # Exchange host launch ticket (no user session needed; ticket authenticates the local launcher).
+    exchanged = api.post("/arcade/h1/launch-exchange", json={"ticket": ticket})
+    assert exchanged.status_code == 200
+    assert exchanged.headers.get("cache-control") == "no-store"
+    ebody = exchanged.json()
+    assert ebody["game"] == "h1"
+    assert ebody["room"] == code
+    assert ebody["settings"]["map"] == "mp_shipment"
+    assert ebody["launch"]["role"] == "host"
+    assert ebody["launch"]["pinned_binary"]["sha256"] == PINNED_H1_MOD["sha256"]
+    assert "server_cfg" in ebody["launch"]
+
+    # Single-use: replaying the exact same ticket is rejected with 401.
+    assert api.post("/arcade/h1/launch-exchange", json={"ticket": ticket}).status_code == 401
+
+    # Guest ticket exchanges as guest with no host server_cfg.
+    active_user["u"] = bob
+    guest_ticket = api.post(f"/arcade/h1/rooms/{code}/launch-ticket").json()["ticket"]
+    guest_ex = api.post("/arcade/h1/launch-exchange", json={"ticket": guest_ticket})
+    assert guest_ex.status_code == 200
+    assert guest_ex.json()["launch"]["role"] == "guest"
+    assert "server_cfg" not in guest_ex.json()["launch"]
+
+    # Ticket minted before room reset is rejected with 409 once room returns to waiting.
+    active_user["u"] = alice
+    stale_ticket = api.post(f"/arcade/h1/rooms/{code}/launch-ticket").json()["ticket"]
+    assert api.post(f"/arcade/h1/rooms/{code}/reset").status_code == 200
+    assert api.post("/arcade/h1/launch-exchange", json={"ticket": stale_ticket}).status_code == 409
