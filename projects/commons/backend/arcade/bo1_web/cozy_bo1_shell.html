@@ -196,7 +196,6 @@
     var paramOf = function(key) { return hashParams.get(key) || params.get(key) || ''; };
     var fridgeToken = hashParams.get('fridge_token') || '';
     if (fridgeToken) {
-      globalThis.rexWebIoAuth = { header: 'X-Cozy-Fridge-Token', value: fridgeToken };
       try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
     }
 
@@ -399,7 +398,12 @@
     try { saved = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch (e) { saved = {}; }
     var linked = !!paramOf('web_game_url');
     fields.forEach(function(name) {
-      form.elements[name].value = paramOf(name) || (linked ? '' : saved[name]) || '';
+      var val = paramOf(name) || (linked ? '' : saved[name]) || '';
+      // Security (N4/C8): never pass a cross-origin game/update URL from query or localStorage when fridgeToken is active.
+      if (fridgeToken && (name === 'web_game_url' || name === 'web_update_url') && val && !isSameOriginFridgeUrl(val)) {
+        val = '';
+      }
+      form.elements[name].value = val;
     });
     if (!form.elements.net_cozy_relay_url.value && paramOf('ws')) {
       form.elements.net_cozy_relay_url.value = paramOf('ws');
@@ -991,11 +995,22 @@
           args.push('--' + key + '=' + value);
         }
       });
+      var gameUrl = form.elements.web_game_url.value.trim();
+      var updateUrl = form.elements.web_update_url.value.trim();
+      var allUrlsSameOriginFridge = (!gameUrl || isSameOriginFridgeUrl(gameUrl)) && (!updateUrl || isSameOriginFridgeUrl(updateUrl));
       fields.forEach(function(name) {
         var value = form.elements[name].value.trim();
+        if (fridgeToken && (name === 'web_game_url' || name === 'web_update_url') && value && !isSameOriginFridgeUrl(value)) {
+          throw new Error('Refused to pass cross-origin ' + name + ' while Fridge token is active.');
+        }
         if (value) args.push('--' + name + '=' + value);
       });
-      if (fridgeToken) args.push('--web_fridge_token=' + fridgeToken);
+      if (fridgeToken && allUrlsSameOriginFridge) {
+        globalThis.rexWebIoAuth = { header: 'X-Cozy-Fridge-Token', value: fridgeToken };
+        args.push('--web_fridge_token=' + fridgeToken);
+      } else {
+        delete globalThis.rexWebIoAuth;
+      }
       if (!form.elements.web_game_url.value.trim() && opfsGame.xex && !params.get('web_game_opfs')) args.push('--web_game_opfs=' + gameDir);
       if (opfsDlc && !params.has('web_dlc_opfs')) args.push('--web_dlc_opfs=' + contentDir + '/' + dlcDir);
       if ($('uncap-fps') && $('uncap-fps').checked) {
