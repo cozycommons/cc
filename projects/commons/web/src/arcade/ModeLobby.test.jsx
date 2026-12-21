@@ -133,4 +133,10 @@ describe('ModeLobby Xbox spotlight', () => {
     fireEvent.click(within(zwCard).getByRole('button', { name: 'Play' }));
     expect(onMode).toHaveBeenCalledWith('boxhead-zombie-wars');
   });
+
+  it('links to the Modern Warfare Remastered (H1) waiting room from the arcade hub', () => {
+    renderLobby();
+    const h1Link = screen.getByRole('link', { name: 'Call of Duty: Modern Warfare Remastered (H1)' });
+    expect(h1Link.getAttribute('href')).toBe('/arcade/h1');
+  });
 });
