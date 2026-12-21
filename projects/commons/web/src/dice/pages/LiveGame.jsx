@@ -193,8 +193,10 @@ export default function LiveGame({ auth }) {
   const gameScope = `${userId}:${matchId}`;
   const gameView = useMemo(() => ({ scope: gameScope }), [gameScope]);
   const [game, setGame] = useState(null);
-  const [prediction, setPrediction] = useState(null);
-  const [pulse, setPulse] = useState(null);
+  const [loadedPrediction, setPrediction] = useState(null);
+  const [loadedPulse, setPulse] = useState(null);
+  const prediction = loadedPrediction?.match_version === game?.version ? loadedPrediction : null;
+  const pulse = loadedPulse?.match_version === game?.version ? loadedPulse : null;
   const [thrower, setThrower] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');

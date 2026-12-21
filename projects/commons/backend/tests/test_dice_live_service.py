@@ -4,15 +4,17 @@ import subprocess
 import uuid
 from pathlib import Path
 
+import httpx
 import pytest
 from postgrest import SyncPostgrestClient
 from pydantic import ValidationError
 
 from dice import repository
 from dice.live_projector import project_dice_live
-from dice.live_service import LiveCommand, append_command, translate_command
+from dice.live_service import LiveCommand, append_command, read_live_snapshot, translate_command
 from dice.live_types import DiceLiveError, DiceLiveErrorCode, SavedRules
 from dice.schemas import LiveReceiptOut, VirtualMarketCreateRequest
+from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
 from tests.dice_test_database import is_isolated_dice_test_database
 
 
@@ -33,6 +35,47 @@ def command(kind, **fields):
     return LiveCommand(kind=kind, client_command_id=fields.pop("client_command_id", "c1"), expected_version=fields.pop("expected_version", 0), **fields)
 
 
+def test_live_snapshot_reads_match_and_ordered_events_together_across_external_writes():
+    version = 0
+
+    def respond(request):
+        assert request.url.path == "/dice_live_matches"
+        assert request.url.params["id"] == "eq.match-1"
+        assert request.url.params["select"] == "*,dice_live_events(event)"
+        assert request.url.params["dice_live_events.order"] == "sequence.asc"
+        return httpx.Response(200, json=[{
+            "version": version, "score": [version, 0],
+            "dice_live_events": [{"event": {"sequence": 1}}] if version else [],
+        }])
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        db = SyncPostgrestClient("http://127.0.0.1", http_client=http)
+        client = CachedSupabaseClient(db, SupabaseTTLCacheStore())
+        assert read_live_snapshot(client, "match-1") == {"version": 0, "score": [0, 0], "events": []}
+        version = 1
+        assert read_live_snapshot(client, "match-1") == {
+            "version": 1, "score": [1, 0], "events": [{"sequence": 1}],
+        }
+
+
+def test_point_changed_to_fifa_preserves_later_throw():
+    first = translate_command(ROW, [], command("record_throw", thrower_id="p1", outcome="point"), USER)
+    later = translate_command(ROW, first, command(
+        "record_throw", client_command_id="c2", expected_version=1, thrower_id="p2", outcome="point",
+    ), USER)
+    edit = translate_command(ROW, first + later, command(
+        "change_throw", client_command_id="c3", expected_version=2, target_event_id=first[0]["id"],
+        thrower_id="p1", outcome="fifa", fifa={"finish": "goal", "kicker_id": "p2"},
+    ), USER)
+    match = {"match_id": ROW["id"], "team_order": ROW["team_order"], "teams": ROW["teams"]}
+    result = project_dice_live(match, ROW["rules_snapshot"], first + later + edit)
+    assert result.score == [0, 2]
+    assert result.player_stats["p1"].outcomes.fifa == 1
+    assert result.player_stats["p1"].outcomes.point == 0
+    assert result.player_stats["p2"].fifa_goals == 1
+    assert result.player_stats["p2"].outcomes.point == 1
+
+
 def test_append_command_clears_shared_reads_after_rpc(monkeypatch):
     class Query:
         data = []
@@ -51,8 +94,7 @@ def test_append_command_clears_shared_reads_after_rpc(monkeypatch):
         def clear_cache(self):
             self.cleared += 1
     client = Client()
-    monkeypatch.setattr("dice.live_service._row", lambda *_args: ROW)
-    monkeypatch.setattr("dice.live_service._events", lambda *_args: [])
+    monkeypatch.setattr("dice.live_service.read_live_snapshot", lambda *_args: {**ROW, "events": []})
 
     append_command(client, "match-1", USER, command("record_throw", thrower_id="p1", outcome="point"))
 
