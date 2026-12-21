@@ -61,6 +61,29 @@
 .dv-ref-header h1 { margin: 0 0 0 auto; text-transform: uppercase; font: 700 13px var(--font-body); color: #726355; }
 .dv-ref .dv-live-table { gap: 0; padding-top: 10px; }
 .dv-ref .dv-avatar { border-radius: 50%; box-shadow: 0 0 0 1.5px white; }
+.dv-ref .dv-live-table:has(> .dv-throwers) {
+  --recent-height: 104px;
+  min-height: calc(100dvh - 62px - env(safe-area-inset-bottom, 0px));
+}
+.dv-live-table:has(> .dv-throwers) .dv-game-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 calc(131px + var(--recent-height));
+}
+.dv-live-table:has(> .dv-throwers) .dv-plays {
+  display: grid;
+  grid-auto-rows: 1fr;
+  flex: 1 0 var(--recent-height);
+  min-height: 0;
+}
+.dv-live-table:has(> .dv-throwers) .dv-record { align-self: stretch; }
+@media (max-height: 628px) {
+  .dv-ref .dv-live-table:has(> .dv-throwers) { --recent-height: 52px; padding-top: 6px; }
+  .dv-ref .dv-live-main:has(.dv-throwers) { padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (min-width: 600px) {
+  .dv-ref .dv-live-table:has(> .dv-throwers) { min-height: min(760px, calc(100dvh - 62px)); }
+}
 .dv-game-panel { overflow: hidden; border-radius: 15px; border: 1px solid var(--line); background: white; }
 .dv-live-score { padding: 0 12px; height: 85px; }
 .dv-score-line { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; height: 61px; }
