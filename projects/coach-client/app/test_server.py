@@ -569,3 +569,44 @@ def test_unknown_saved_image_cannot_remove_another_file(tmp_path, monkeypatch):
     with pytest.raises(server.ApiError):
         server.delete_lineup("ab1234567890")
     assert prior.read_bytes() == b"keep"
+
+
+def test_only_this_apps_pages_reach_the_api(tmp_path, monkeypatch):
+    import threading
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+
+    monkeypatch.setattr(server, "DATA", tmp_path)
+    saved = tmp_path / "place-names" / "Ascent.json"
+    with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        port = httpd.server_address[1]
+
+        def call(method, host, headers=None, body=None):
+            conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                conn.putrequest(method, "/api/place-names/Ascent", skip_host=True)
+                conn.putheader("Host", host)
+                for name, value in (headers or {}).items():
+                    conn.putheader(name, value)
+                data = json.dumps(body).encode() if body is not None else b""
+                conn.putheader("Content-Length", str(len(data)))
+                conn.endheaders(data)
+                return conn.getresponse().status
+            finally:
+                conn.close()
+
+        try:
+            names = {"names": {"A": "Heaven"}}
+            assert call("GET", f"evil.example:{port}") == 403
+            assert call("GET", "evil.example") == 403
+            assert call("POST", f"evil.example:{port}", {"Origin": f"http://evil.example:{port}"}, names) == 403
+            assert call("POST", f"127.0.0.1:{port}", {"Origin": "https://evil.example", "Content-Type": "text/plain"}, names) == 403
+            assert call("POST", f"127.0.0.1:{port}", {"Content-Type": "application/json"}, names) == 403
+            assert not saved.exists()
+            assert call("GET", f"localhost:{port}") == 200
+            json_post = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
+            assert call("POST", f"127.0.0.1:{port}", json_post, names) == 200
+            assert json.loads(saved.read_text())["names"] == {"A": "Heaven"}
+        finally:
+            httpd.shutdown()
