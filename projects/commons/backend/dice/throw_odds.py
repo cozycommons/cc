@@ -8,6 +8,7 @@ from math import exp, log
 from typing import Any
 
 from dice.live_projector import effective_event_roots
+from dice.live_types import self_sink_points
 from dice.live_turns import TURN_WINNING_OUTCOMES, Turn, read_turn, without_retossed_throws
 
 MODEL_ID = "throw-by-throw"
@@ -45,6 +46,7 @@ class ThrowCounts:
 class GameRules:
     target_score: int
     win_by: int
+    scoring_version: int = 1
 
     def won(self, score: int, opponent: int) -> bool:
         return score >= self.target_score and score - opponent >= self.win_by
@@ -91,6 +93,7 @@ def _shift_hit_rate(rates: ThrowRates, shift: float) -> ThrowRates:
 
 @lru_cache(maxsize=256)
 def _solve(lineups: tuple[tuple[ThrowRates, ...], tuple[ThrowRates, ...]], rules: GameRules) -> Table:
+    penalty = self_sink_points(rules.scoring_version)
     level_point = rules.target_score - 1
     sizes = [len(lineup) for lineup in lineups]
     miss_cycle: list[Slot] = [
@@ -121,7 +124,7 @@ def _solve(lineups: tuple[tuple[ThrowRates, ...], tuple[ThrowRates, ...]], rules
         miss = after(slot, False)
         expected = (
             rates.hit * value(left + gain[0], right + gain[1], after(slot, True))
-            + rates.self_sink * value(left + 2 * gain[1], right + 2 * gain[0], miss)
+            + rates.self_sink * value(left + penalty * gain[1], right + penalty * gain[0], miss)
             + rates.fifa_conceded * value(left + gain[1], right + gain[0], miss)
         )
         return expected, 1 - rates.hit - rates.self_sink - rates.fifa_conceded
@@ -227,12 +230,17 @@ def current_win_probability(
         return None
     counted_events = without_retossed_throws([active for _root, active in effective_event_roots(events)])
     throws = [event for event in counted_events if event["kind"] == "observation"]
+    rules = row["rules_snapshot"]
+    target = next(
+        (event["extended_target"] for event in reversed(counted_events) if event.get("extended_target")),
+        rules["target_score"],
+    )
     return team1_win_probability(
         teams=tuple(row["teams"][team] for team in row["team_order"]),
-        rules=GameRules(row["rules_snapshot"]["target_score"], row["rules_snapshot"]["win_by"]),
+        rules=GameRules(target, rules["win_by"], rules.get("scoring_version", 1)),
         history=history,
         this_game=count_throws(throws),
         pregame=pregame,
         score=row["score"],
-        turn=read_turn(row["team_order"], row["teams"], counted_events),
+        turn=read_turn(row["team_order"], row["teams"], counted_events, scoring_version=row.get("rules_snapshot", {}).get("scoring_version", 1)),
     )

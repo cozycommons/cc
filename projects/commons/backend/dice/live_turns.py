@@ -37,17 +37,28 @@ def read_turn(
     team_order: Sequence[str],
     teams: Mapping[str, Sequence[str]],
     counted_events: Sequence[Mapping[str, Any]],
+    *,
+    scoring_version: int = 1,
 ) -> Turn | None:
     if len(team_order) != 2 or not all(teams.get(team) for team in team_order):
         return None
 
+    restart = None
     throws: list[Mapping[str, Any]] = []
     for event in counted_events:
         if event.get("kind") == "score_checkpoint":
             throws = []
+            restart = event if event.get("extended_target") else None
         elif event.get("kind") == "observation":
             throws.append(event)
     if not throws:
+        if restart:
+            return Turn(
+                team=1 if restart["score"][0] > restart["score"][1] else 0,
+                throws_made=0,
+                all_scored=True,
+                throwing_orders=(tuple(teams[team_order[0]]), tuple(teams[team_order[1]])),
+            )
         return None
 
     rosters = [teams[team] for team in team_order]
@@ -59,6 +70,11 @@ def read_turn(
         team = next((index for index, members in enumerate(rosters) if thrower_id in members), None)
         if team is None:
             return None
+        if scoring_version == 2 and team == throwing_team and len(rosters[team]) == 2:
+            if len(outcomes) == 1 and rosters[team][next_indexes[team] - 1] == thrower_id:
+                continue
+            if len(outcomes) == 2 and not all(outcome in TURN_WINNING_OUTCOMES for outcome in outcomes):
+                continue
         if team != throwing_team or len(outcomes) == len(rosters[team]):
             outcomes = []
         throwing_team = team

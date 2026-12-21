@@ -29,7 +29,7 @@ class GameErrors:
 
 def score_game(game: FullyRecordedGame, history: ThrowCounts) -> GameErrors | None:
     match = game.match
-    rules = GameRules(match["rules_snapshot"]["target_score"], match["rules_snapshot"]["win_by"])
+    rules = GameRules(match["rules_snapshot"]["target_score"], match["rules_snapshot"]["win_by"], match["rules_snapshot"].get("scoring_version", 1))
     pregame = pregame_probability(dict(match))[0]
     team1_won = match["score"][0] > match["score"][1]
     score = [0, 0]
@@ -46,7 +46,7 @@ def score_game(game: FullyRecordedGame, history: ThrowCounts) -> GameErrors | No
             this_game=count_throws(game.throws[:count]),
             pregame=pregame,
             score=score,
-            turn=read_turn(match["team_order"], match["teams"], game.throws[:count]),
+            turn=read_turn(match["team_order"], match["teams"], game.throws[:count], scoring_version=match.get("rules_snapshot", {}).get("scoring_version", 1)),
         )
         if by_throw is None:
             return None

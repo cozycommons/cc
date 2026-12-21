@@ -216,7 +216,7 @@ def compute_live_ui_hints(row: dict[str, Any], events: Sequence[dict[str, Any]])
     latest_active_event_id = active_events[-1]["id"] if active_events else None
 
     counted_events = without_retossed_throws(active_events)
-    turn = read_turn(team_order, teams, counted_events)
+    turn = read_turn(team_order, teams, counted_events, scoring_version=row.get("rules_snapshot", {}).get("scoring_version", 1))
     no_play_recorded = not any(
         event.get("kind") in {"score_checkpoint", "observation"} for event in counted_events
     )

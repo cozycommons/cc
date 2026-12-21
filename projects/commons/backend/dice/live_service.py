@@ -11,14 +11,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from supabase import Client
 
 from dice.live_projector import effective_event_roots, project_dice_live
-from dice.live_types import DiceLiveError, DiceLiveErrorCode as Code, SavedMatch, SavedRules
+from dice.live_types import DiceLiveError, DiceLiveErrorCode as Code, SavedMatch, SavedRules, self_sink_points
 from dice.prediction_model import ACCEPTED_MODEL, predict_features
 from dice.rating_config import CANONICAL_RATING_VERSION
 from dice.rating_consistency import validate_canonical_rating_snapshot
 
 CommandKind = Literal[
     "record_throw", "change_throw", "remove_mistake", "retoss", "fix_score",
-    "finish", "off_roof", "reopen", "undo_last"
+    "finish", "off_roof", "reopen", "undo_last", "extend_game"
 ]
 Outcome = Literal["miss", "caught", "point", "sink", "self_sink", "fifa", "invalid"]
 Coverage = Literal["complete", "partial", "unknown"]
@@ -43,6 +43,7 @@ class LiveCommand(BaseModel):
     disputed_calls: list[str] | None = None
     score: list[int] | None = None
     coverage: Coverage | None = None
+    extended_target: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
     termination_reason: Reason | None = None
     responsible_player_id: str | None = None
 
@@ -54,6 +55,7 @@ class LiveCommand(BaseModel):
             "change_throw": {"target_event_id", "thrower_id", "outcome", "catcher_id", "characteristics", "fifa", "reason", "decision_basis", "disputed_calls"},
             "remove_mistake": {"target_event_id", "reason"},
             "retoss": {"target_event_id", "thrower_id", "decision_basis", "disputed_calls", "characteristics"},
+            "extend_game": {"extended_target"},
             "fix_score": {"score", "coverage"},
             "finish": {"coverage", "termination_reason"},
             "off_roof": {"responsible_player_id"},
@@ -68,6 +70,7 @@ class LiveCommand(BaseModel):
         required = {
             "record_throw": ("thrower_id", "outcome"), "change_throw": ("target_event_id", "thrower_id", "outcome"),
             "remove_mistake": ("target_event_id",), "retoss": ("thrower_id",),
+            "extend_game": ("extended_target",),
             "fix_score": ("score", "coverage"), "finish": ("coverage", "termination_reason"),
             "off_roof": ("responsible_player_id",), "reopen": (), "undo_last": (),
         }[self.kind]
@@ -116,8 +119,9 @@ def _delta(
     outcome: str,
     fifa: dict[str, Any] | None = None,
 ) -> list[int]:
-    points = {"miss": 0, "caught": 0, "point": 1, "sink": 1, "self_sink": 2, "fifa": 1, "invalid": 0}
-    if outcome == "fifa" and fifa and fifa.get("finish") == "goal_saved":
+    penalty = self_sink_points(row["rules_snapshot"]["scoring_version"])
+    points = {"miss": 0, "caught": 0, "point": 1, "sink": 1, "self_sink": penalty, "fifa": 1, "invalid": 0}
+    if outcome == "fifa" and fifa and fifa.get("finish") in {"goal_saved", "no_catch"}:
         return [0, 0]
     scoring = next(team for team in row["team_order"] if team != _team(row, player_id)) if outcome in {"self_sink", "fifa"} else _team(row, player_id)
     return [points[outcome] if team == scoring else 0 for team in row["team_order"]]
@@ -204,6 +208,14 @@ def _translate_command(row: dict[str, Any], events: list[dict[str, Any]], comman
         ),
         None,
     )
+    if kind == "extend_game":
+        if row.get("status") != "ready_to_finish":
+            raise DiceLiveError(Code.INVALID_STATE, "only a winning score can be extended")
+        return [_envelope(
+            command, str(row["id"]), user_id, "score_checkpoint",
+            score=row["score"], coverage="complete", coverage_after=previous,
+            extended_target=command.extended_target,
+        )]
     if kind == "fix_score":
         return [_envelope(command, str(row["id"]), user_id, "score_checkpoint", score=score, coverage=coverage,
                           coverage_after=previous, replacement_for=None, replay_resolution_for=None, replay_disposition=None)]

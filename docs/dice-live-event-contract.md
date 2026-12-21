@@ -71,8 +71,8 @@ The outcomes and scoring are:
 | `caught` | The throw hit the table without scoring; optional `catcher_id` identifies a receiving-team catch | none |
 | `point` | Ordinary point | throwing team +1 |
 | `sink` | Thrower sank the die | throwing team +1 |
-| `self_sink` | Thrower caused a self-sink | opposing team +2 |
-| `fifa` | Receiving team completed a FIFA play | opposing team +1 |
+| `self_sink` | Thrower caused a self-sink | opposing team +1 in scoring v2, +2 in v1 |
+| `fifa` | Receiving team kicked a miss | opposing team +1 for a goal or teammate catch |
 | `invalid` | Short, low, or both | none |
 
 `table` is not a separate outcome: a table hit that does not score is
@@ -104,13 +104,14 @@ caught the table hit. Both cases score zero; only the former credits a player
 catch.
 
 `self_sink` is a negative statistic attributed to the thrower. The opponents
-receive two team points, but no opponent player receives a throw statistic.
+receive one team point in new games. Games saved with scoring version 1 keep two points. No opponent player receives a throw statistic.
 
-FIFA has three valid finishes:
+FIFA counts as one missed throw by the thrower. It has four finishes.
 
 - `kick_catch`: `kicker_id` and a distinct `catcher_id`, both on the receiving
   team, gives that team one point;
 - `goal`: `kicker_id` on the receiving team, gives that team one point;
+- `no_catch` records the receiving kicker and awards no point.
 - `goal_saved`: `kicker_id` on the receiving team and `saver_id` on the
   throwing team, gives no point and play continues.
 
@@ -177,8 +178,8 @@ replacement.
 ## Completion and historical validity
 
 An active completion or off-roof event is terminal. It must be the final active
-score-bearing logical slot. `target_reached` must satisfy the saved target and
-win-by; other termination reasons explicitly authorize an early final score.
+score-bearing logical slot. `target_reached` must satisfy the current target and
+win-by. Other termination reasons explicitly authorize an early final score.
 When an active nonterminal projection satisfies target plus win-by, it derives
 `ready_to_finish` without inventing a completion or termination reason.
 
@@ -227,6 +228,7 @@ The live-referee UI exposes these server-backed actions:
 - Change throw
 - Retoss
 - Fix score
+- Offer a save and choose a higher target
 - Finish game
 - Record an off-roof loss
 - Undo the referee's latest active observation
@@ -241,9 +243,16 @@ Teammates throw once each, then the dice pass to the other team. If both
 teammates score a `point` or `sink`, they get the dice back and throw again, for
 as long as both keep scoring.
 
-A game is over when the target and win-by are met. The table may still offer the
-trailing team a save: scoring continues, and the game reopens if the save brings
-the score back inside the win-by. A save is never automatic.
+In scoring v2 doubles, selecting the first thrower again before their partner
+throws counts as an extra toss. So does picking either teammate after a turn
+that passed the dice. The throw counts toward the score and player stats
+without using the next slot or earning dice back.
+
+At a winning score, the referee can finish or offer a save. The `extend_game`
+command records a complete score checkpoint with `extended_target` set to the
+leading score plus 1, 2 or 5. The existing score and win-by stay in effect.
+The trailing team throws first. Subsequent projections and live odds use the
+higher target. Another save requires reaching that target.
 
 Exact possession, attempt number, and next thrower are advisory in contract
 v1. Partial coverage can omit the facts needed to reconstruct them. The UI may

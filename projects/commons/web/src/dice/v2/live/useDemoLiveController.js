@@ -14,7 +14,12 @@ const DEMO_ROSTER = {
     'demo-jordan': 'Jordan',
     'demo-riley': 'Riley',
   },
-  player_avatars: {},
+  player_avatars: {
+    'demo-alex': '/dice/demo-avatars/alpha.webp',
+    'demo-sam': '/dice/demo-avatars/bravo.webp',
+    'demo-jordan': '/dice/demo-avatars/charlie.webp',
+    'demo-riley': '/dice/demo-avatars/delta.webp',
+  },
 };
 
 function teamForPlayer(teams, playerId) {
@@ -95,7 +100,7 @@ function projectDemoEvents(events, targetScore = 5) {
       if (event.outcome === 'point' || event.outcome === 'sink') {
         score = teamIdx === 0 ? [score[0] + 1, score[1]] : [score[0], score[1] + 1];
       } else if (event.outcome === 'self_sink') {
-        score = oppIdx === 0 ? [score[0] + 2, score[1]] : [score[0], score[1] + 2];
+        score = oppIdx === 0 ? [score[0] + 1, score[1]] : [score[0], score[1] + 1];
       } else if (event.outcome === 'caught') {
         if (event.catcher_id && playerStats[event.catcher_id]) {
           playerStats[event.catcher_id].table_catches += 1;
@@ -119,6 +124,7 @@ function projectDemoEvents(events, targetScore = 5) {
         : 'active';
     } else if (event.kind === 'score_checkpoint') {
       score = [...event.score];
+      targetScore = event.extended_target ?? targetScore;
       status = Math.max(score[0], score[1]) >= targetScore && score[0] !== score[1]
         ? 'ready_to_finish'
         : 'active';
@@ -146,15 +152,20 @@ function projectDemoEvents(events, targetScore = 5) {
     if (ev.kind === 'score_checkpoint') throwsSinceCheckpoint.length = 0;
     else if (ev.kind === 'observation' && !retossedIds.has(ev.id)) throwsSinceCheckpoint.push(ev);
   }
+  const boundary = events.findLast((event) => event.kind === 'score_checkpoint');
+  const restart = boundary?.extended_target && !throwsSinceCheckpoint.length
+    ? DEMO_ROSTER.teams[boundary.score[0] > boundary.score[1] ? 'clay' : 'blue'][0]
+    : null;
   const turn = nextTurn(DEMO_ROSTER.team_order, DEMO_ROSTER.teams, throwsSinceCheckpoint);
 
   return {
     score,
     status,
     playerStats,
+    targetScore,
     probability: estimateWinProb(score, targetScore),
     scoreByEventId,
-    suggestedThrowerId: pendingRetoss?.thrower_id || turn.throwerId,
+    suggestedThrowerId: pendingRetoss?.thrower_id || restart || turn.throwerId,
     diceBack: turn.diceBack && !pendingRetoss,
     pendingRetoss,
     retossedIds: [...retossedIds],
@@ -178,7 +189,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
     teams: DEMO_ROSTER.teams,
     player_names: DEMO_ROSTER.player_names,
     player_avatars: DEMO_ROSTER.player_avatars,
-    rules_snapshot: { target_score: targetScore, win_by: 1, scoring_version: 1 },
+    rules_snapshot: { target_score: targetScore, win_by: 1, scoring_version: 2 },
     version: events.length,
     status: projected.status,
     detail_coverage: 'complete',
@@ -190,6 +201,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
       score: projected.score,
       status: projected.status,
       player_stats: projected.playerStats,
+      extended_target: projected.targetScore,
     },
   }), [events, projected, ranked, targetScore]);
 
@@ -265,7 +277,7 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
         : ev));
       setLastToast({
         id: `edit-${Date.now()}`,
-        summary: `Changed: ${describePlay(correctedThrow, DEMO_ROSTER.player_names)}`,
+        summary: describePlay(correctedThrow, DEMO_ROSTER.player_names),
         onUndo: () => {
           setEvents(snapshot);
           setLastToast(null);
@@ -370,6 +382,9 @@ export function useDemoLiveController({ targetScore = 5 } = {}) {
       retoss,
       undo,
       catchUp,
+      extendGame: (target) => pushEvent({
+        kind: 'score_checkpoint', score: projected.score, extended_target: target, coverage: 'complete',
+      }, `Play to ${target}`),
       offRoof,
       finish,
       reopen,

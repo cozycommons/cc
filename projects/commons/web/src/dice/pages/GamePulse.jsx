@@ -31,7 +31,7 @@ function momentText(point, game) {
     return amount ? `Score update · ${teamName(game, favored)} +${amount}%` : `Score · ${point.score.join('–')}`;
   }
   if (point.outcome === 'fifa' && fifaActor) {
-    const action = ({ goal: 'scored a FIFA goal', kick_catch: 'caught the FIFA', goal_saved: 'saved the FIFA' })[point.fifa_finish] || 'made a FIFA play';
+    const action = ({ goal: 'scored a FIFA goal', kick_catch: 'caught the FIFA', goal_saved: 'saved the FIFA', no_catch: 'kicked an uncaught FIFA' })[point.fifa_finish] || 'made a FIFA play';
     const story = `${fifaActor.split(' ')[0]} ${action}`;
     return amount ? `${story} · ${teamName(game, favored)} +${amount}%` : story;
   }
