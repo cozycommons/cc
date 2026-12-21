@@ -147,6 +147,7 @@ func TestApproveHandlerDecisionTable(t *testing.T) {
 		body, _ := json.Marshal(tailnet.ApproveRequest{EnrollmentID: "enr-1", AgePublicKey: c.key})
 		req := httptest.NewRequest(http.MethodPost, "/v1/approve", bytes.NewReader(body))
 		req.RemoteAddr = "100.64.0.9:51000"
+		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		var out struct {
@@ -182,9 +183,37 @@ func TestHandlerRejectsMalformedRequests(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
 		req.RemoteAddr = "100.64.0.9:1"
+		req.Header.Set("Content-Type", "application/json")
 		h.ServeHTTP(rec, req)
 		if rec.Code != c.status {
 			t.Errorf("%+v: got %d", c, rec.Code)
+		}
+	}
+}
+
+func TestHandlerRefusesBrowserRequestsFromTheOwnersDevice(t *testing.T) {
+	h := &tailnet.Handler{
+		Tailscale: fakeTS{status: selfStatus(nil), whois: map[string]tailnet.WhoIs{"100.64.0.9": who("me@example.com", nil, 0)}},
+		Approve:   func(context.Context, string, string) error { t.Fatal("approved a browser request"); return nil },
+	}
+	body := `{"enrollment_id":"enr-1","age_public_key":"age1attacker"}`
+	for _, headers := range []map[string]string{
+		{"Content-Type": "text/plain;charset=UTF-8", "Origin": "http://evil.example"},
+		{"Content-Type": "text/plain"},
+		{},
+		{"Content-Type": "application/json", "Origin": "null"},
+		{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"},
+		{"Content-Type": "application/json", "Sec-Fetch-Mode": "no-cors"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/approve", strings.NewReader(body))
+		req.RemoteAddr = "100.64.0.9:51000"
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%v: got %d %s", headers, rec.Code, rec.Body)
 		}
 	}
 }
