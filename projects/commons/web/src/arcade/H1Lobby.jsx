@@ -123,7 +123,7 @@ export function buildH1ClientCommand(launch) {
   }
   const port = launch.udp_port || 27016;
   const password = launch.room_password || '';
-  return `h1-mod.exe +connect 127.0.0.1:${port}${password ? ` +password ${password}` : ''}`;
+  return `h1-mod.exe -multiplayer +set cg_auto_update 0${password ? ` +set password ${password}` : ''} +connect 127.0.0.1:${port}`;
 }
 
 export function buildH1ServerCommand(launch) {
@@ -135,7 +135,7 @@ export function buildH1ServerCommand(launch) {
   const password = launch.room_password || '';
   const cfg = launch.cfg_name || 'cozy_h1.cfg';
   return (
-    `h1-mod.exe -dedicated +set onlinegame 1 +set net_port ${port} ` +
+    `h1-mod.exe -dedicated +set cg_auto_update 0 +set onlinegame 1 +set net_port ${port} ` +
     `+set sv_lanOnly 1 +set g_password ${password} +exec ${cfg} +map_rotate`
   );
 }

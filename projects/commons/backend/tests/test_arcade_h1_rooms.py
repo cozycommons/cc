@@ -146,6 +146,7 @@ def test_h1_room_lifecycle_tunnel_grant_g_password_and_host_guest_split(monkeypa
     assert host_launch["udp_port"] == 27016
     assert host_launch["tcp_ports"] == []
     assert host_launch["lan_only"] is True
+    assert host_launch["auto_update_disabled"] is True
     assert host_launch["public_master_server"] is False
     assert host_launch["role"] == "host"
     assert host_launch["cfg_path"] == "h1-mod/cozy_h1.cfg"
@@ -154,12 +155,17 @@ def test_h1_room_lifecycle_tunnel_grant_g_password_and_host_guest_split(monkeypa
     assert host_launch["fridge"]["steam_game_excluded"] is True
     first_pw = host_launch["room_password"]
     assert len(first_pw) >= 12
+    assert "+set cg_auto_update 0" in host_launch["server_cmd"]
     assert f"+set g_password {first_pw}" in host_launch["server_cmd"]
     assert "+set sv_lanOnly 1" in host_launch["server_cmd"]
     assert "+set net_port 27016" in host_launch["server_cmd"]
     assert "+exec cozy_h1.cfg" in host_launch["server_cmd"]
-    assert host_launch["client_cmd"] == f"h1-mod.exe +connect 127.0.0.1:27016 +password {first_pw}"
+    assert (
+        host_launch["client_cmd"]
+        == f"h1-mod.exe -multiplayer +set cg_auto_update 0 +set password {first_pw} +connect 127.0.0.1:27016"
+    )
     assert "set sv_lanOnly 1" in host_launch["server_cfg"]
+    assert "set cg_auto_update 0" in host_launch["server_cfg"]
     assert "set bot_difficultydefault 2" in host_launch["server_cfg"]
     assert f'set g_password "{first_pw}"' in host_launch["server_cfg"]
     assert "sv_master" not in host_launch["server_cfg"].lower()
@@ -180,7 +186,10 @@ def test_h1_room_lifecycle_tunnel_grant_g_password_and_host_guest_split(monkeypa
     assert "server_cfg" not in guest_launch
     assert "server_argv" not in guest_launch
     assert guest_launch["room_password"] == first_pw
-    assert guest_launch["client_cmd"] == f"h1-mod.exe +connect 127.0.0.1:27016 +password {first_pw}"
+    assert (
+        guest_launch["client_cmd"]
+        == f"h1-mod.exe -multiplayer +set cg_auto_update 0 +set password {first_pw} +connect 127.0.0.1:27016"
+    )
     assert guest_launch["tunnel_argv"] == ["cozy-tunnel", "join", "--room", code]
 
     # Host resets to waiting -> next start rotates per-room g_password.

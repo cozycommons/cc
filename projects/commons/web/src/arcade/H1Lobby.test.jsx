@@ -120,9 +120,11 @@ describe('H1 command helpers', () => {
       room_password: 'CozySecretPass99',
       cfg_name: 'cozy_h1.cfg',
     };
-    expect(buildH1ClientCommand(launch)).toBe('h1-mod.exe +connect 127.0.0.1:27016 +password CozySecretPass99');
+    expect(buildH1ClientCommand(launch)).toBe(
+      'h1-mod.exe -multiplayer +set cg_auto_update 0 +set password CozySecretPass99 +connect 127.0.0.1:27016',
+    );
     expect(buildH1ServerCommand(launch)).toBe(
-      'h1-mod.exe -dedicated +set onlinegame 1 +set net_port 27016 +set sv_lanOnly 1 ' +
+      'h1-mod.exe -dedicated +set cg_auto_update 0 +set onlinegame 1 +set net_port 27016 +set sv_lanOnly 1 ' +
         '+set g_password CozySecretPass99 +exec cozy_h1.cfg +map_rotate',
     );
     expect(buildH1ServerCommand({ ...launch, role: 'guest' })).toBe('');

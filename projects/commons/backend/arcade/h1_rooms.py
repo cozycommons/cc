@@ -304,6 +304,7 @@ def _render_h1_server_cfg(room: H1Room) -> str:
         f'set sv_hostname "Cozy MWR {room.code}"',
         "set onlinegame 1",
         "set sv_lanOnly 1",
+        "set cg_auto_update 0",
         f'set g_password "{room.room_password}"',
         "set sv_allowDownload 0",
         "set sv_wwwDownload 0",
@@ -756,10 +757,15 @@ def _launch_bundle(room: H1Room, *, user_id: str) -> dict[str, Any] | None:
     grant = issue_tunnel_grant(room.code, user_id, role)
     client_argv = [
         H1_EXECUTABLE,
+        "-multiplayer",
+        "+set",
+        "cg_auto_update",
+        "0",
+        "+set",
+        "password",
+        room.room_password,
         "+connect",
         f"127.0.0.1:{H1_UDP_PORT}",
-        "+password",
-        room.room_password,
     ]
     tunnel_argv = (
         ["cozy-tunnel", "host", "--udp", str(H1_UDP_PORT), "--game", "h1", "--room", room.code]
@@ -773,6 +779,7 @@ def _launch_bundle(room: H1Room, *, user_id: str) -> dict[str, Any] | None:
         "udp_port": H1_UDP_PORT,
         "tcp_ports": [],
         "lan_only": True,
+        "auto_update_disabled": True,
         "public_master_server": False,
         "tunnel_grant": grant["grant"],
         "tunnel_expires_at": grant["expires_at"],
@@ -794,6 +801,9 @@ def _launch_bundle(room: H1Room, *, user_id: str) -> dict[str, Any] | None:
         server_argv = [
             H1_EXECUTABLE,
             "-dedicated",
+            "+set",
+            "cg_auto_update",
+            "0",
             "+set",
             "onlinegame",
             "1",
