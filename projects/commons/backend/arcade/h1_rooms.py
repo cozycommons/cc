@@ -811,9 +811,11 @@ def _launch_bundle(room: H1Room, *, user_id: str) -> dict[str, Any] | None:
             "+map_rotate",
         ]
         payload["cfg_name"] = H1_DEFAULT_CFG
+        payload["cfg_path"] = f"h1-mod/{H1_DEFAULT_CFG}"
         payload["server_cfg"] = _render_h1_server_cfg(room)
         payload["server_argv"] = server_argv
         payload["server_cmd"] = " ".join(server_argv)
+        payload["bot_spawn_cmd"] = f"spawnBot {room.bots_count}" if room.bots_count > 0 else ""
     return payload
 
 

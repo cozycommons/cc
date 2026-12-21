@@ -148,6 +148,8 @@ def test_h1_room_lifecycle_tunnel_grant_g_password_and_host_guest_split(monkeypa
     assert host_launch["lan_only"] is True
     assert host_launch["public_master_server"] is False
     assert host_launch["role"] == "host"
+    assert host_launch["cfg_path"] == "h1-mod/cozy_h1.cfg"
+    assert host_launch["bot_spawn_cmd"] == "spawnBot 11"
     assert host_launch["fridge"]["label"] == "h1-saves"
     assert host_launch["fridge"]["steam_game_excluded"] is True
     first_pw = host_launch["room_password"]

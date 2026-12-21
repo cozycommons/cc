@@ -728,8 +728,8 @@ export default function H1Lobby() {
                 {room.launch.role === 'host' && room.launch.server_cfg && (
                   <>
                     <p>
-                      1. Save <code>{room.launch.cfg_name || 'cozy_h1.cfg'}</code> into your local MWR{' '}
-                      <code>players2/</code> or <code>userraw/</code> folder:
+                      1. Save <code>{room.launch.cfg_path || `h1-mod/${room.launch.cfg_name || 'cozy_h1.cfg'}`}</code>{' '}
+                      inside your local Steam MWR folder (<code>h1-mod/</code> is the <code>+exec</code> search path):
                     </p>
                     <pre>{room.launch.server_cfg}</pre>
                     <div className="halo-lobby-actions">
@@ -752,6 +752,12 @@ export default function H1Lobby() {
                         {copied === 'server' ? 'Copied host command' : 'Copy host command'}
                       </button>
                     </div>
+                    {room.launch.bot_spawn_cmd && (
+                      <>
+                        <p>Optional: spawn built-in MWR bots from the dedicated server console once the map loads:</p>
+                        <pre>{room.launch.bot_spawn_cmd}</pre>
+                      </>
+                    )}
                   </>
                 )}
 
