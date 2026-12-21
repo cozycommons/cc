@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
 import re
@@ -24,8 +25,10 @@ API = 'https://api.cozycommons.dev/admin/session'
 AUTH = 'https://dhjnrnhjghsulbevfhno.supabase.co/auth/v1'
 COOKIE = '__Host-vpn'
 PENDING = '__Host-vpn-flow'
+FLOW_KEY = secrets.token_bytes(32)
+FLOW_TTL = 600
+used_flows: dict[str, int] = {}
 sessions = {}
-pending = {}
 active = {}
 clock = time.time
 
@@ -205,6 +208,10 @@ def cookie(name, value, age):
     return f'Set-Cookie: {name}={value}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age={age}\r\n'
 
 
+def flow_signature(payload: str) -> str:
+    return hmac.new(FLOW_KEY, payload.encode('ascii'), 'sha256').hexdigest()
+
+
 def reply(writer, status, body='', extra='', mime='text/html'):
     data = body.encode()
     writer.write((f'HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {len(data)}\r\n'
@@ -253,12 +260,14 @@ curl --fail --silent --show-error https://api.ipify.org</pre>
 class Device:
     proof: str
     deadline: float
+    client_ip: str
     owner: str = ''
     denied: bool = False
     next_poll: float = 0
 
 
-devices = {}
+devices: dict[str, Device] = {}
+DEVICES_PER_IP = 16
 DEVICE_CODE = re.compile(r'[A-Z2-9]{5}-[A-Z2-9]{5}')
 
 
@@ -268,10 +277,13 @@ def expire_devices():
             del devices[code]
 
 
-def start_device():
+def start_device(client_ip: str) -> str:
     expire_devices()
-    if len(devices) >= 512:
-        return 'busy'
+    same_ip = [code for code, request in devices.items() if request.client_ip == client_ip]
+    if len(same_ip) >= DEVICES_PER_IP:
+        del devices[same_ip[0]]
+    elif len(devices) >= 512:
+        del devices[next(iter(devices))]
     alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
     while True:
         raw = ''.join(secrets.choice(alphabet) for _ in range(10))
@@ -279,7 +291,7 @@ def start_device():
         if code not in devices:
             break
     proof = secrets.token_hex(32)
-    devices[code] = Device(digest(proof), clock() + 600)
+    devices[code] = Device(digest(proof), clock() + 600, client_ip)
     return code + ' ' + proof
 
 
@@ -349,10 +361,12 @@ async def portal(db, reader, writer):
             raise ValueError()
         cookies = SimpleCookie(fields.get('cookie', ''))
         now = clock()
-        for store in (pending, sessions):
-            for k in list(store):
-                if store[k][-1] <= now:
-                    del store[k]
+        for k in list(sessions):
+            if sessions[k][-1] <= now:
+                del sessions[k]
+        for signature, expiry in list(used_flows.items()):
+            if expiry <= now:
+                del used_flows[signature]
         device_api = route.path in ('/device/start', '/device/poll')
         if method == 'POST':
             if fields.get('content-type') != 'application/x-www-form-urlencoded':
@@ -367,29 +381,38 @@ async def portal(db, reader, writer):
             if method != 'POST' or route.query:
                 return reply(writer, '400 Bad Request')
             if route.path == '/device/start':
-                result = start_device()
+                forwarded = fields.get('x-forwarded-for', writer.get_extra_info('peername')[0])
+                client_ip = ipaddress.ip_address(forwarded.rsplit(',', 1)[-1].strip())
+                result = start_device(str(client_ip))
             else:
                 result = await redeem_device(db, form['code'][0], form['proof'][0])
             return reply(writer, '200 OK', result, mime='text/plain')
         if method == 'POST' and route.path == '/login':
-            if len(pending) >= 512:
-                raise ValueError()
-            flow, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
+            verifier = secrets.token_urlsafe(48)
             code = form.get('device', [''])[0]
             if code and not DEVICE_CODE.fullmatch(code):
                 raise ValueError()
-            pending[flow] = (verifier, code, now + 600)
+            payload = f'{int(now) + FLOW_TTL}.{verifier}.{code}'
+            flow = payload + '.' + flow_signature(payload)
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
             query = url.urlencode(dict(provider='google', redirect_to=ORIGIN + '/callback',
                                        code_challenge=challenge, code_challenge_method='s256'))
-            return redirect(writer, AUTH + '/authorize?' + query, cookie(PENDING, flow, 600))
+            return redirect(writer, AUTH + '/authorize?' + query, cookie(PENDING, flow, FLOW_TTL))
         if method == 'GET' and route.path == '/callback':
-            verifier, device, _ = pending.pop(cookies[PENDING].value)
+            payload, signature = cookies[PENDING].value.rsplit('.', 1)
+            if not hmac.compare_digest(signature, flow_signature(payload)):
+                raise PermissionError()
+            expiry, verifier, device = payload.split('.')
+            if int(expiry) <= now or signature in used_flows:
+                raise PermissionError()
             code = url.parse_qs(route.query, max_num_fields=12)['code'][0]
             result = await asyncio.to_thread(api, AUTH + '/token?grant_type=pkce',
                 {'apikey': os.environ['CC_PUBLISHABLE_KEY']}, {'auth_code': code, 'code_verifier': verifier})
             token = result['access_token']
             owner = await asyncio.to_thread(admin, token)
+            if signature in used_flows or int(expiry) <= clock():
+                raise PermissionError()
+            used_flows[signature] = int(expiry)
             sid = secrets.token_urlsafe(32)
             sessions[sid] = (owner, token, now + min(3600, int(result['expires_in'])))
             return redirect(writer, '/device?code=' + device if device else '/', cookie(COOKIE, sid, 3600) + cookie(PENDING, '', 0))

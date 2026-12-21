@@ -162,4 +162,19 @@ describe('ModeLobby Xbox spotlight', () => {
     const spotlight = screen.getByRole('heading', { name: 'TimeSplitters 2' }).closest('section');
     expect(within(spotlight).getByRole('link', { name: 'Open Lobby' }).getAttribute('href')).toBe('/arcade/ts2');
   });
+
+  it('keeps Kids group games out of Classic Games and Xbox Spotlight and places Classic Games web_bundles in Classic Games', () => {
+    const mixed = [
+      ...GAMES,
+      { id: 'bejeweled-blitz', title: 'Bejeweled Blitz', kind: 'web_bundle', group: 'Classic Games' },
+      { id: 'bubble-meadow', title: 'Bubble Meadow', kind: 'web_bundle', group: 'Kids' },
+      { id: 'silly-toy', title: 'Silly Toy', kind: 'flash', group: 'Kids' },
+    ];
+    renderLobby({ games: mixed, hub: rstrisHubFor(mixed) });
+    const classicSection = screen.getByRole('heading', { name: /Classic Games/i }).closest('section');
+    expect(within(classicSection).getByText('Bejeweled Blitz')).toBeTruthy();
+    expect(within(classicSection).queryByText('Bubble Meadow')).toBeNull();
+    expect(within(classicSection).queryByText('Silly Toy')).toBeNull();
+    expect(screen.getByRole('link', { name: /Cozy Kids \(2\)/i }).getAttribute('href')).toBe('/arcade/kids');
+  });
 });

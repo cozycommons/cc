@@ -1,0 +1,169 @@
+"""Backend tests for Cozy Arcade Kids profile preferences and embeddable Kids web_bundles."""
+import hashlib
+import json
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from arcade.package import Package
+from arcade.routes import current_user, package, router, store
+from arcade.store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, upgrade
+from arcade.web_profiles import issue_launch_ticket
+from tests.test_arcade_agent_tools import Client
+
+
+class FakeProfiles:
+    def __init__(self):
+        self.rows: dict[str, dict] = {}
+
+    def profile(self, user_id: str) -> dict:
+        row = self.rows.setdefault(
+            user_id,
+            {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML, "avatar": None},
+        )
+        return {
+            "settings": upgrade({**DEFAULTS, **row["settings"]}),
+            "legacy_settings": row["legacy_settings"],
+            "avatar": row["avatar"],
+        }
+
+    def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None, avatar: str | None = None):
+        row = self.rows.setdefault(
+            user_id,
+            {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML, "avatar": None},
+        )
+        row["settings"] = settings
+        if legacy_settings is not None:
+            row["legacy_settings"] = legacy_settings
+        if avatar is not None:
+            row["avatar"] = avatar or None
+
+
+def build_kids_and_adult_bundle(tmp_path) -> Package:
+    assets: dict[str, dict] = {}
+    blobs: dict[str, bytes] = {}
+
+    def add_asset(key: str, data: bytes, ctype: str) -> None:
+        digest = hashlib.sha256(data).hexdigest()
+        blobs[digest] = data
+        assets[key] = {"file": digest, "content_type": ctype}
+
+    add_asset("web/kids-puzzle/index.html", b"<!doctype html><title>Kids Puzzle</title>", "text/html; charset=utf-8")
+    add_asset("web/halo-ce/index.html", b"<!doctype html><title>Halo</title>", "text/html; charset=utf-8")
+
+    manifest = {
+        "version": 3,
+        "games": {
+            "kids-puzzle": {
+                "title": "Bubble Meadow",
+                "kind": "web_bundle",
+                "group": "Kids",
+                "entry": "web/kids-puzzle/index.html",
+                "web_root": "web/kids-puzzle/",
+                "frame_rates": [0],
+                "callbacks": {},
+            },
+            "halo-ce": {
+                "title": "Halo: Combat Evolved",
+                "kind": "web_bundle",
+                "group": "Xbox Games",
+                "entry": "web/halo-ce/index.html",
+                "web_root": "web/halo-ce/",
+                "frame_rates": [0, 60],
+                "callbacks": {},
+            },
+        },
+        "origins": {},
+        "assets": assets,
+        "api_hosts": [],
+        "wire_key": "test-kids-key",
+    }
+
+    root = tmp_path / "pkg"
+    (root / "files").mkdir(parents=True)
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for digest, data in blobs.items():
+        (root / "files" / digest).write_bytes(data)
+    return Package(root, digest="a" * 64)
+
+
+def test_kids_profile_endpoint_updates_only_kids_and_survives_desktop_saves():
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    state = FakeProfiles()
+    app.dependency_overrides[store] = lambda: state
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    client = TestClient(app)
+
+    # Default profile includes kids defaults
+    initial = client.get("/arcade/profile").json()
+    assert initial["kids"] == KIDS_DEFAULTS
+
+    # Update desktop setting first
+    assert client.put("/arcade/profile", json={**initial, "das_ms": 150, "nickname": "Dad"}).status_code == 200
+
+    # Update Kids settings via dedicated endpoint
+    resp = client.put("/arcade/profile/kids", json={
+        "hidden_ids": ["bubble-meadow", "bubble-meadow"],
+        "hold_to_exit": False,
+        "muted": True,
+        "preset": "toddler",
+    })
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "hidden_ids": ["bubble-meadow"],
+        "hold_to_exit": False,
+        "muted": True,
+        "preset": "toddler",
+    }
+
+    # Desktop fields remain intact
+    after_kids = client.get("/arcade/profile").json()
+    assert after_kids["das_ms"] == 150
+    assert after_kids["nickname"] == "Dad"
+    assert after_kids["kids"]["preset"] == "toddler"
+
+    # A legacy desktop PUT without `kids` preserves saved Kids settings
+    desktop_only = {k: v for k, v in after_kids.items() if k != "kids"}
+    desktop_only["arr_ms"] = 17
+    res2 = client.put("/arcade/profile", json=desktop_only)
+    assert res2.status_code == 200
+    assert res2.json()["arr_ms"] == 17
+    assert res2.json()["kids"]["preset"] == "toddler"
+    assert res2.json()["kids"]["hidden_ids"] == ["bubble-meadow"]
+
+    # Validation rejects malformed game IDs and unknown fields
+    assert client.put("/arcade/profile/kids", json={"hidden_ids": ["Bad Id!"]}).status_code == 422
+    assert client.put("/arcade/profile/kids", json={"unknown": 1}).status_code == 422
+
+
+def test_kids_web_bundle_allows_frame_ancestors_on_member_ticket_only(tmp_path, monkeypatch):
+    bundle = build_kids_and_adult_bundle(tmp_path)
+    monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(bundle.root))
+    monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://app.example.test")
+
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.state.mcp_supabase = Client()
+    app.dependency_overrides[package] = lambda: bundle
+
+    # Pin local package digest so _resolve_share_bundle matches
+    from arcade import routes as arcade_routes
+    monkeypatch.setattr(arcade_routes, "_resolve_share_bundle", lambda req, digest: bundle)
+
+    client = TestClient(app)
+
+    kids_ticket = issue_launch_ticket("alice", "kids-puzzle", bundle.digest)["ticket"]
+    kids_resp = client.get(f"/arcade/w/{kids_ticket}/")
+    assert kids_resp.status_code == 200
+    kids_csp = kids_resp.headers["content-security-policy"]
+    ancestors = kids_csp.split("frame-ancestors ")[1].split()
+    assert "'none'" not in ancestors
+    assert ancestors[-1] == "https://app.example.test"
+
+    # Non-Kids web_bundle keeps strict frame-ancestors 'none'
+    adult_ticket = issue_launch_ticket("alice", "halo-ce", bundle.digest)["ticket"]
+    adult_resp = client.get(f"/arcade/w/{adult_ticket}/")
+    assert adult_resp.status_code == 200
+    assert "frame-ancestors 'none'" in adult_resp.headers["content-security-policy"]
