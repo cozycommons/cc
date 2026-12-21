@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
+from .bo1_fridge import issue_bo1_fridge_token
 from .origin import player_origin
 from .store import Store
 
@@ -161,11 +162,18 @@ def _clean_client_url(value: str | None) -> str:
     return raw
 
 
+DEFAULT_HOSTED_CLIENT_URL = "/arcade/bo1/web/"
+
+
 def configured_client_urls() -> dict[str, str]:
     base = _clean_client_url(os.environ.get("BO1_CLIENT_URL"))
     zm = _clean_client_url(os.environ.get("BO1_ZM_CLIENT_URL")) or base
     mp = _clean_client_url(os.environ.get("BO1_MP_CLIENT_URL")) or base
-    return {"default": base or zm or mp, "zm": zm, "mp": mp}
+    return {
+        "default": base or zm or mp or DEFAULT_HOSTED_CLIENT_URL,
+        "zm": zm or DEFAULT_HOSTED_CLIENT_URL,
+        "mp": mp or DEFAULT_HOSTED_CLIENT_URL,
+    }
 
 
 def _ticket_key() -> bytes:
@@ -716,18 +724,40 @@ async def get_bo1_room(
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
     _checked_code(code)
-    name = await _display_name(state, str(user.id))
-    room = hub.join(code, user_id=str(user.id), name=name)
-    ticket = issue_bo1_relay_ticket(code, str(user.id))
+    uid = str(user.id)
+    name = await _display_name(state, uid)
+    room = hub.join(code, user_id=uid, name=name)
+    ticket = issue_bo1_relay_ticket(code, uid)
+    fridge_tok = issue_bo1_fridge_token(uid)
+    api_origin = f"{request.url.scheme}://{request.url.netloc}"
+    fridge_base = f"{api_origin}/arcade/bo1/fridge"
+    ws_url = relay_url(request, code, ticket["ticket"])
+    mode = room["mode"]
     return {
         **room,
         "relay": {
-            "url": relay_url(request, code, ticket["ticket"]),
+            "url": ws_url,
             "base_url": relay_base_url(request, code),
             "ticket": ticket["ticket"],
             "expires_at": ticket["expires_at"],
             "subnet": SUBNET_CIDR,
             "max_players": room["max_players"],
+        },
+        "fridge": {
+            "token": fridge_tok["token"],
+            "expires_at": fridge_tok["expires_at"],
+            "game_url": f"{fridge_base}/game/",
+            "update_url": f"{fridge_base}/update/",
+            "warm_url": f"{fridge_base}/warm",
+            "status_url": f"{fridge_base}/status",
+        },
+        "native_launch": {
+            "mode": mode,
+            "map": room["settings"]["map"],
+            "relay_url": ws_url,
+            "fridge_game_url": f"{fridge_base}/game/",
+            "fridge_update_url": f"{fridge_base}/update/",
+            "fridge_token": fridge_tok["token"],
         },
     }
 

@@ -46,6 +46,7 @@ from .web_profiles import (
     verify_profile_token,
 )
 from . import controls, github_releases, guest, practice, wire
+from .bo1_fridge import router as bo1_fridge_router
 from .bo1_relay import router as bo1_relay_router
 from .bo1_rooms import router as bo1_rooms_router
 from .coop import router as coop_router
@@ -65,6 +66,7 @@ router.include_router(openbf_rooms_router)
 router.include_router(openbf_relay_router)
 router.include_router(bo1_rooms_router)
 router.include_router(bo1_relay_router)
+router.include_router(bo1_fridge_router)
 router.include_router(mc_beta_router)
 
 def store(request: Request) -> Store:

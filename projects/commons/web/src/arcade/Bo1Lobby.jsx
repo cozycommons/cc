@@ -32,8 +32,8 @@ const DEFAULT_META = {
     { id: 'sd', label: 'Search & Destroy' },
     { id: 'ctf', label: 'Capture the Flag' },
   ],
-  client_url: '',
-  client_urls: { zm: '', mp: '' },
+  client_url: '/arcade/bo1/web/',
+  client_urls: { zm: '/arcade/bo1/web/', mp: '/arcade/bo1/web/' },
 };
 
 const DEFAULT_DRAFT = {
@@ -85,12 +85,12 @@ function loadSavedClientUrl() {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, fridge = null, apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
   try {
-    target = new URL(trimmed, window.location.origin);
+    target = new URL(trimmed, apiOrigin || window.location.origin);
   } catch {
     return null;
   }
@@ -100,18 +100,57 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode }) {
   target.searchParams.set('net_cozy_relay_url', wsUrl);
   target.searchParams.set('mode', mode);
   target.searchParams.set('autostart', '1');
+  if (fridge?.token && fridge?.game_url) {
+    const hash = new URLSearchParams();
+    hash.set('fridge_token', fridge.token);
+    hash.set('web_game_url', fridge.game_url);
+    if (fridge.update_url) hash.set('web_update_url', fridge.update_url);
+    target.hash = hash.toString();
+  }
   return target.toString();
 }
 
-function ByoAssetNotice() {
+function ByoAssetNotice({ fridgeStatus = null, signedIn = false }) {
+  const labels = Array.isArray(fridgeStatus?.libraries)
+    ? fridgeStatus.libraries.map((lib) => String(lib?.label || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  const hasGame = labels.some((l) => l === 'bo1-game' || l === 'bo1-360' || l === 'bo1');
+  const hasTu11 = labels.some((l) => l === 'bo1-tu11' || l === 'bo1-360');
+
   return (
-    <section className="halo-card" aria-label="Local browser game files notice">
-      <h2>Bring Your Own Xbox 360 ISO + TU11 (Local Browser OPFS)</h2>
+    <section className="halo-card" aria-label="Cozy Fridge and BO1 launch architecture">
+      <h2>Cozy Fridge Streaming · Local Native Windows · Browser WebGPU</h2>
       <p>
-        Cozy Commons hosts zero copyrighted Call of Duty game files. Import your own legally owned Xbox 360 Black Ops 1
-        ISO / extracted game folder and Title Update 11 (TU11) directly into your browser&apos;s local OPFS storage
-        inside the BO1 WebGPU client. Your files stay on your device and are never uploaded.
+        Cozy Commons hosts zero copyrighted Call of Duty game files. Play using your own private{' '}
+        <strong>Cozy Fridge</strong> libraries (<code>bo1-game</code> + <code>bo1-tu11</code>, streamed on demand in
+        8 MiB chunks), run <strong>Local Native Windows</strong> (<code>bo1zm.exe</code> with 4P split-screen via{' '}
+        <code>cozy_bo1.py sync</code>), or launch straight into <strong>Browser WebGPU</strong> (with drag-and-drop
+        local browser OPFS fallback for your Xbox 360 ISO + TU11).
       </p>
+      {signedIn && (
+        <div className="halo-pill-row" aria-label="Cozy Fridge readiness">
+          {fridgeStatus === null ? (
+            <span className="halo-pill"><span className="halo-dot" />Checking Cozy Fridge…</span>
+          ) : fridgeStatus.ready ? (
+            <>
+              <span className="halo-pill"><span className="halo-dot ok" />Cozy Fridge Ready</span>
+              <span className="halo-pill">
+                <span className={`halo-dot ${hasGame ? 'ok' : ''}`} />
+                bo1-game: {hasGame ? 'ready' : 'missing'}
+              </span>
+              <span className="halo-pill">
+                <span className={`halo-dot ${hasTu11 ? 'ok' : ''}`} />
+                bo1-tu11: {hasTu11 ? 'ready' : 'not found'}
+              </span>
+            </>
+          ) : (
+            <span className="halo-pill">
+              <span className="halo-dot" />
+              Cozy Fridge: Not frozen yet (bo1-game + bo1-tu11) — OPFS drag-and-drop fallback available
+            </span>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -191,6 +230,7 @@ export default function Bo1Lobby({
   const [session, setSession] = useState(undefined);
   const [meta, setMeta] = useState(DEFAULT_META);
   const [rooms, setRooms] = useState([]);
+  const [fridgeStatus, setFridgeStatus] = useState(null);
   const [modeFilter, setModeFilter] = useState('all');
   const [room, setRoom] = useState(null);
   const [draft, setDraft] = useState(DEFAULT_DRAFT);
@@ -246,6 +286,15 @@ export default function Bo1Lobby({
     const id = setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
+
+  useEffect(() => {
+    if (!session) { setFridgeStatus(null); return undefined; }
+    let cancelled = false;
+    request('bo1/fridge/status')
+      .then((data) => { if (!cancelled) setFridgeStatus(data); })
+      .catch(() => { if (!cancelled) setFridgeStatus({ ready: false, reason: 'unavailable' }); });
+    return () => { cancelled = true; };
+  }, [session, request]);
 
   useEffect(() => {
     if (!session || !code) { setRoom(null); return undefined; }
@@ -332,6 +381,8 @@ export default function Bo1Lobby({
       roomCode: room.code,
       wsUrl: room.relay.url,
       mode: room.settings.mode,
+      fridge: room.fridge || null,
+      apiOrigin: api,
     });
     if (!target) {
       setError('Configure a valid BO1 Browser Client URL (https:// or localhost) before launching.');
@@ -339,6 +390,21 @@ export default function Bo1Lobby({
     }
     setError('');
     navigateTo(target);
+  }
+
+  const warmFridge = () => run(async () => {
+    const res = await request('bo1/fridge/warm', 'POST', {
+      mode: room.settings.mode,
+      map: room.settings.map,
+    });
+    setToast(`Pre-warming ${res.queued_members} Fridge chunks for ${room.settings.map_label}.`);
+  });
+
+  function copyNativeSyncCommand() {
+    if (!room?.fridge?.token || !room?.fridge?.game_url) return;
+    const base = room.fridge.game_url.replace(/\/game\/$/, '');
+    const cmd = `py -I tools/cozy_bo1.py sync --fridge-url ${base} --token ${room.fridge.token} --out C:\\Users\\Matt\\bo1-data --mode ${room.settings.mode} --map ${room.settings.map}`;
+    copyText(cmd, 'Native Fridge sync command copied.');
   }
 
   async function copyText(text, done) {
@@ -379,11 +445,11 @@ export default function Bo1Lobby({
 
       <div className="halo-lobby-wrap">
         <section className="halo-hero">
-          <span className="halo-eyebrow">Cozy Commons · Xbox 360 · WebGPU · System Link</span>
+          <span className="halo-eyebrow">Cozy Commons · Xbox 360 · Cozy Fridge · WebGPU · Native</span>
           <h1>CALL OF DUTY: BLACK OPS (BO1)</h1>
           <div className="halo-pill-row">
-            <span className="halo-pill"><span className="halo-dot ok" />Zombies (up to 4 players) · Multiplayer (up to 18 players)</span>
-            <span className="halo-pill"><span className="halo-dot ice" />12-Byte System Link Star Relay ({meta.subnet || '10.36.0.0/24'})</span>
+            <span className="halo-pill"><span className="halo-dot ok" />Zombies (4P · Native Split-Screen) · Multiplayer (18P)</span>
+            <span className="halo-pill"><span className="halo-dot ice" />Cozy Fridge 8 MiB Streaming · 12-Byte System Link Relay ({meta.subnet || '10.36.0.0/24'})</span>
           </div>
         </section>
 
@@ -399,11 +465,11 @@ export default function Bo1Lobby({
               <p>BO1 Zombies and Multiplayer rooms and the System Link WebSocket relay are for signed-in Cozy Commons members.</p>
               <div><a href={signInHref} className="halo-btn halo-btn-primary">Sign in with Cozy Commons</a></div>
             </section>
-            <ByoAssetNotice />
+            <ByoAssetNotice signedIn={false} />
           </div>
         ) : !code ? (
           <div style={{ display: 'grid', gap: '16px' }}>
-            <ByoAssetNotice />
+            <ByoAssetNotice fridgeStatus={fridgeStatus} signedIn />
             <div className="halo-grid">
               <section className="halo-card halo-card-live">
                 <h2>Create a BO1 Room</h2>
@@ -473,7 +539,7 @@ export default function Bo1Lobby({
           </section>
         ) : (
           <div style={{ display: 'grid', gap: '16px' }}>
-            <ByoAssetNotice />
+            <ByoAssetNotice fridgeStatus={fridgeStatus} signedIn />
             <div className="halo-grid">
               <section className={`halo-card ${room.status === 'in_progress' ? 'halo-card-live' : ''}`}>
                 <div className="halo-lobby-actions" style={{ justifyContent: 'space-between' }}>
@@ -549,6 +615,16 @@ export default function Bo1Lobby({
                     >
                       Copy Relay URL
                     </button>
+                  )}
+                  {room.fridge?.token && (
+                    <>
+                      <button type="button" className="halo-btn" onClick={warmFridge} disabled={busy}>
+                        Pre-Warm Fridge Map
+                      </button>
+                      <button type="button" className="halo-btn" onClick={copyNativeSyncCommand} disabled={busy}>
+                        Copy Native Sync
+                      </button>
+                    </>
                   )}
                   <button type="button" className="halo-btn halo-btn-danger" onClick={leaveRoom} disabled={busy}>
                     {room.is_host ? 'Close Room' : 'Leave Room'}

@@ -79,10 +79,10 @@ const CLASSICS = {
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
   bo1: {
-    genre: 'Xbox 360 · System Link', by: 'Bring your own ISO + TU11 (OPFS)', site: 'WebGPU', year: 2010,
+    genre: 'Xbox 360 · System Link', by: 'Cozy Fridge · Native Windows · WebGPU', site: 'WebGPU / Native', year: 2010,
     renderer: 'WebGPU',
-    summary: 'Zombies (up to 4) and Multiplayer (up to 18) over Cozy System Link. Bring your own Xbox 360 ISO + TU11 in local browser OPFS.',
-    highlights: ['Zombies (4P) & MP (18P)', '10.36.0.0/24 System Link relay', 'BYO ISO + TU11 (local OPFS)'],
+    summary: 'Zombies (4P) and Multiplayer (18P) over System Link. Instant Cozy Fridge 8 MiB chunked streaming (bo1-game + bo1-tu11), Local Native Windows (bo1zm.exe, 4P split-screen), or Browser WebGPU with local ISO + TU11 OPFS fallback.',
+    highlights: ['Cozy Fridge chunked streaming (bo1-game + bo1-tu11)', 'Local Native Windows (bo1zm.exe · 4P split-screen)', 'Browser WebGPU + OPFS fallback', '10.36.0.0/24 System Link relay'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', Reload: 'R', Interact: 'F', Grenade: 'G', 'ADS / Aim': 'Right click', Scoreboard: 'Tab', Drawer: 'F9'},
   },
   'minecraft-beta': {
@@ -144,7 +144,7 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
   const badge = isXbox(game)
     ? xboxBadge(game)
-    : game.id === 'bo1' ? 'WebGPU · System Link'
+    : game.id === 'bo1' ? 'Fridge · WebGPU · Native'
     : game.id === 'minecraft-beta' ? 'Cozy Allowlist'
     : game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
   function handleClick(event) {
@@ -171,11 +171,17 @@ function GameCard({game, modeCount, onLaunch, launching}) {
 const GUEST_SPOTLIGHT = {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true};
 
 function SpotlightActions({game, guest, signInHref, onPlay, launching}) {
-  return guest
-    ? <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>
-    : <button type="button" className="portal-spot-play" disabled={launching} onClick={() => onPlay(game.id)}>
-      <Play size={16} aria-hidden="true" />{launching ? 'Starting…' : 'Play now'}
-    </button>;
+  if (guest) {
+    return <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>;
+  }
+  if (!isXbox(game) && LOBBY_PATHS[game.id]) {
+    return <Link className="portal-spot-play" to={LOBBY_PATHS[game.id]}>
+      <Play size={16} aria-hidden="true" />Open Lobby
+    </Link>;
+  }
+  return <button type="button" className="portal-spot-play" disabled={launching} onClick={() => onPlay(game.id)}>
+    <Play size={16} aria-hidden="true" />{launching ? 'Starting…' : 'Play now'}
+  </button>;
 }
 
 function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
@@ -196,7 +202,7 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
       <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
       <div className="portal-spot-actions">
         {actions}
-        {!guest && LOBBY_PATHS[game.id] && (
+        {!guest && isXbox(game) && LOBBY_PATHS[game.id] && (
           <Link className="portal-spot-more" to={LOBBY_PATHS[game.id]}>
             <Users size={16} aria-hidden="true" />Multiplayer Lobby
           </Link>
@@ -215,7 +221,7 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching}) {
       <DialogContent className="portal-spot-dialog max-w-3xl p-0 gap-0 border-0 bg-transparent shadow-none">
         <div className="portal-spot-dialog-art"><Cover game={game} /></div>
         <div className="portal-spot-dialog-body">
-          <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Xbox · {rendererOf(game)}</p>
+          <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />{game.id === 'bo1' ? 'Xbox 360 · WebGPU · Native' : 'Xbox · ' + rendererOf(game)}</p>
           <DialogTitle className="portal-spot-dialog-title">{game.title}</DialogTitle>
           {info && <p className="portal-spot-byline">{info.by} · {info.year}</p>}
           <DialogDescription className="portal-spot-dialog-summary">{info?.summary || game.description}</DialogDescription>
@@ -311,7 +317,9 @@ export default function ModeLobby({
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
   const xboxGames = games.filter(game => isXbox(game));
-  const spotlight = xboxGames.length ? xboxGames : guest && canSignIn ? [GUEST_SPOTLIGHT] : [];
+  const spotlight = xboxGames.length
+    ? (xboxGames.some(g => g.id === 'bo1') ? xboxGames : [...xboxGames, BO1_ENTRY])
+    : guest && canSignIn ? [GUEST_SPOTLIGHT] : [];
   const classicCatalog = hub
     ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
     : games.filter(game => !isXbox(game));
