@@ -782,3 +782,169 @@
 .arcade .portal-mode--sprite:is(:hover,:focus-visible) .portal-notris-caption{
   color:#0a3d6b;text-decoration:underline;
 }
+
+/* Cozy Arcade multi-page sub-navigation & launcher/lobbies helpers */
+.portal-subnav{
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 14px;
+  background:linear-gradient(#f8fcff,#dceaf4);border-bottom:1px solid var(--edge);box-shadow:0 1px white;
+}
+.portal-subnav-link{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border:1px solid #8bb6d7;border-radius:999px;
+  background:linear-gradient(#fff,#e4eef6);color:#145687;font:bold 12.5px/1.4 Arial,sans-serif;text-decoration:none;
+}
+.portal-subnav-link:hover{background:#fff5d4;border-color:#da8b15;color:#452908;text-decoration:none}
+.portal-subnav-link[aria-current=page]{
+  background:linear-gradient(#ffdd69,#ffbe40);border-color:#bd770f;color:#452908;
+  box-shadow:inset 0 1px #fff4bf;
+}
+.portal-panel h2 .portal-head-links{margin-left:auto;display:inline-flex;align-items:center;gap:10px;font-size:12px}
+.portal-panel h2 .portal-head-links a{color:inherit;text-decoration:underline}
+.portal-filter-bar--inline{padding:10px 0 0}
+.portal-launcher-note{color:#455d71;font-size:13px}
+.portal-code-row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.portal-code-row pre{
+  margin:0;flex:1 1 260px;padding:8px 10px;border:1px solid #b5c8d7;border-radius:5px;
+  background:#f2f7fb;color:#102b45;font:12.5px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-x:auto;
+}
+.arcade-portal a.portal-cta-btn,.arcade-portal button.portal-cta-btn{
+  display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid #08558f;border-radius:5px;
+  background:linear-gradient(#54bcff,#178aea 48%,#0766be);color:#fff;font:bold 12.5px/1.3 Arial,sans-serif;
+  text-decoration:none;cursor:pointer;text-shadow:0 1px 1px #00376f;box-shadow:inset 0 1px #a0e4ff,0 1px 2px #14365333;
+}
+.arcade-portal a.portal-cta-btn:hover,.arcade-portal button.portal-cta-btn:hover{filter:brightness(1.06);color:#fff;text-decoration:none}
+.portal-rail-cta{margin-top:10px}
+.portal-form-grid{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-top:12px;align-items:end;
+}
+.portal-form-grid label:not(.portal-check-row){display:grid;gap:4px;font-size:12.5px;color:#274258}
+.arcade label.portal-check-row{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;margin-top:10px;font-size:13px;color:#274258;cursor:pointer;text-transform:none;letter-spacing:normal}
+.arcade .portal-form-grid label.portal-check-row{margin-top:0;padding:6px 0}
+.portal-check-row input[type=checkbox]{width:15px;height:15px;flex:none;margin:0;accent-color:#178aea}
+.portal-form-grid input[type=number],.portal-form-grid select{
+  width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #9bb6cb;border-radius:4px;background:#fff;color:#102b45;font:inherit;
+}
+.portal-link-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:13px}
+.portal-link-row a:not(.portal-cta-btn){display:inline-flex;align-items:center;gap:4px;color:#075496;font-weight:bold}
+.portal-bullet-list{margin:0;padding-left:18px;display:grid;gap:8px;font-size:13px;color:#274258}
+.portal-details{margin-top:10px;padding-top:8px;border-top:1px solid #d4e0ea;font-size:12.5px;color:#355269}
+.portal-details summary{cursor:pointer;font-weight:bold;color:#075496}
+.portal-spotlight[data-release=new]{
+  background:
+    radial-gradient(1.5px 1.5px at 14% 20%,#d8f3dc 90%,transparent),
+    radial-gradient(2px 2px at 66% 24%,#ffe9a8 90%,transparent),
+    radial-gradient(120% 90% at 100% 0%,#1b5e43 0%,transparent 55%),
+    radial-gradient(90% 80% at 0% 100%,#0f3d3a 0%,transparent 60%),
+    linear-gradient(160deg,#0b1f18,#06130e 72%);
+  box-shadow:inset 0 0 0 1px #74c69d44,inset 0 -3px 0 #52b78866,0 3px 0 #021a11,0 10px 26px #00110c55;
+}
+.portal-spot-picker button{position:relative}
+.portal-spot-new{
+  position:absolute;top:5px;right:5px;z-index:2;padding:1px 6px;border-radius:999px;
+  background:linear-gradient(#52e594,#18a957);color:#052915;font:900 10px/1.3 Arial,sans-serif;
+  font-style:normal;letter-spacing:.04em;text-transform:uppercase;box-shadow:0 1px 3px rgba(0,0,0,.45);
+}
+
+/* Redesigned Cozy Launcher Hero & Visual FPS Controls Tuner */
+.launcher-hero{grid-template-columns:220px minmax(0,1fr);gap:20px;padding:18px 20px}
+.launcher-hero-art{display:flex;flex-direction:column;align-items:center;gap:12px}
+.launcher-emblem{
+  width:100%;max-width:196px;height:auto;border:2px solid #2b6ca3;border-radius:8px;
+  background:#061322;padding:10px;box-shadow:0 0 0 1px #6fd6ff33,0 6px 18px #0009;
+}
+.launcher-steps{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;font-size:11.5px;color:#bfe3ff}
+.launcher-steps span{display:inline-flex;align-items:center;gap:4px}
+.launcher-steps strong{
+  display:inline-grid;place-items:center;width:18px;height:18px;border-radius:999px;
+  background:#ffdd69;color:#2e1d02;font:900 11px/1 Arial,sans-serif;
+}
+.launcher-os-tabs{display:inline-flex;gap:4px;margin-top:12px;padding:3px;border-radius:999px;background:#071728;border:1px solid #295985}
+.arcade-portal .launcher-os-tabs button{
+  padding:4px 12px;border:0;border-radius:999px;background:transparent;color:#bfe3ff;
+  font:bold 12px/1.3 Arial,sans-serif;cursor:pointer;text-shadow:none;box-shadow:none;
+}
+.arcade-portal .launcher-os-tabs button[aria-pressed=true]{
+  background:linear-gradient(#ffdd69,#ffbe40);color:#3a2204;
+}
+.launcher-cmd-bar{
+  display:flex;align-items:center;gap:8px;margin-top:10px;padding:6px 6px 6px 12px;
+  border:1px solid #3570a1;border-radius:6px;background:#061322;box-shadow:inset 0 1px 3px #0006;
+}
+.launcher-cmd-bar code{
+  flex:1 1 auto;min-width:0;overflow-x:auto;color:#a5f3fc;font:13px/1.35 ui-monospace,SFMono-Regular,Consolas,monospace;
+  white-space:nowrap;
+}
+.arcade-portal .launcher-copy-btn{
+  display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border:1px solid #38bdf8;border-radius:5px;
+  background:linear-gradient(#29a3ef,#0c6ec4);color:#fff;font:bold 12px/1.2 Arial,sans-serif;
+  cursor:pointer;text-shadow:0 1px 1px #033566;box-shadow:none;flex:none;
+}
+.arcade-portal .launcher-copy-btn:hover{filter:brightness(1.08)}
+.launcher-hero-foot{margin:8px 0 0;font-size:12px;color:#99c2e4}
+.launcher-hero-foot code{color:#e2f3ff;background:#0c2640;padding:1px 5px;border-radius:3px}
+.launcher-status-pill{
+  margin-left:auto;padding:2px 8px;border-radius:999px;font:bold 11px/1.35 Arial,sans-serif;
+  background:#e6f2fa;border:1px solid #8eb8d6;color:#145687;
+}
+.launcher-status-pill[data-active=on]{background:#dcfce7;border-color:#4ade80;color:#14532d}
+.launcher-hud-strip{
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:10px 12px;border-radius:6px;
+  background:linear-gradient(155deg,#0d2238,#081626);border:1px solid #1e466b;color:#e8f6ff;
+}
+.launcher-hud-stat{display:grid;gap:2px;text-align:center}
+.launcher-hud-stat small{font:bold 10.5px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.05em;color:#8bb7da}
+.launcher-hud-stat strong{font:900 17px/1.2 'Trebuchet MS',Arial,sans-serif;color:#ffdd69;font-variant-numeric:tabular-nums}
+.launcher-preset-cards{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:12px;
+}
+.arcade-portal .launcher-preset-card{
+  display:grid;gap:3px;padding:9px 11px;text-align:left;border:1px solid #a8bfd2;border-radius:6px;
+  background:linear-gradient(#f8fbff,#e8f1f8);color:#123859;cursor:pointer;text-shadow:none;box-shadow:inset 0 1px #fff;
+}
+.arcade-portal .launcher-preset-card strong{font:bold 13px/1.25 Arial,sans-serif;color:#084e8c}
+.arcade-portal .launcher-preset-card span{font:11.5px/1.3 Arial,sans-serif;color:#4f687d}
+.arcade-portal .launcher-preset-card:hover{border-color:#da8b15;background:#fff7dc}
+.arcade-portal .launcher-preset-card[aria-pressed=true]{
+  border-color:#bd770f;background:linear-gradient(#fff3c4,#ffe08a);
+  box-shadow:inset 0 0 0 1px #fff8df,0 2px 4px #bd770f33;
+}
+.arcade-portal .launcher-preset-card[aria-pressed=true] strong{color:#452908}
+.launcher-tuner{
+  display:grid;gap:10px;margin-top:12px;padding:12px;border:1px solid #c9dae7;border-radius:6px;background:#f5f9fc;
+}
+.launcher-slider-row{display:grid;grid-template-columns:120px minmax(0,1fr) 74px;align-items:center;gap:10px}
+.arcade .launcher-slider-row label{
+  display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0;
+  font:bold 12.5px/1.2 Arial,sans-serif;color:#173d5e;text-transform:none;letter-spacing:normal;
+}
+.launcher-slider-row input[type=range]{width:100%;accent-color:#178aea;cursor:pointer;margin:0}
+.launcher-slider-row input[type=number],.launcher-inline-field input[type=number],.launcher-inline-field select{
+  width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid #9bb6cb;border-radius:4px;
+  background:#fff;color:#102b45;font:bold 12.5px/1.2 Arial,sans-serif;
+}
+.launcher-fine-row{
+  display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding-top:8px;border-top:1px solid #d6e3ee;
+}
+.arcade .launcher-inline-field{
+  display:grid;gap:4px;min-width:110px;font:bold 11.5px/1.2 Arial,sans-serif;color:#3d5970;
+  text-transform:none;letter-spacing:normal;
+}
+.launcher-toggles{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.arcade-portal .launcher-chip-toggle{
+  padding:6px 10px;border:1px solid #9bb6cb;border-radius:999px;background:#fff;color:#274a66;
+  font:bold 12px/1.2 Arial,sans-serif;cursor:pointer;text-shadow:none;box-shadow:none;
+}
+.arcade-portal .launcher-chip-toggle[aria-pressed=true]{
+  background:#dff4ff;border-color:#178aea;color:#084e8c;
+}
+.launcher-game-card:hover{background:linear-gradient(#e3edf6,#fff 76%,#f2f7fb);border-color:#a4bacd;box-shadow:inset 0 0 0 1px white,0 2px 0 #d2dee7}
+.launcher-card-links{margin-top:0}
+.launcher-pillars{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.launcher-pillars li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;align-items:start;font-size:12.5px;color:#2b475e}
+.launcher-pillars li svg{color:#0f6ec2;margin-top:2px}
+.launcher-pillars strong{display:block;color:#0e385c;font-size:13px}
+@media(max-width:640px){
+  .launcher-hero{grid-template-columns:1fr}
+  .launcher-hud-strip{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .launcher-slider-row{grid-template-columns:1fr 74px}
+  .launcher-slider-row label{grid-column:1 / -1}
+}

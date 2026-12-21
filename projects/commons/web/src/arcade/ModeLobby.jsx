@@ -4,15 +4,16 @@ import {Link} from 'react-router-dom';
 import {lazyWithRecovery} from '../lazyWithRecovery.js';
 import {playerAssetUrl} from './playerOrigin';
 import ModeArt from './ModeArt';
+import ArcadeSubNav from './ArcadeSubNav';
 import RecipesShelf from './RecipesShelf';
 
 function resolveThumb(game) {
   return playerAssetUrl(game?.thumb_url);
 }
 
-const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft'};
+const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
 
-const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1'};
+const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1', h1: '/arcade/h1'};
 
 function modeLink(id) {
   if (LOBBY_PATHS[id]) return LOBBY_PATHS[id];
@@ -105,6 +106,22 @@ const CLASSICS = {
     genre: 'Survival · Friends Server', by: 'Mojang · Project Poseidon', site: 'Native Prism Launcher', year: 2011,
     summary: 'Classic Beta 1.7.3 survival with Cozy Commons allowlist and instant scale-to-zero hibernation.',
   },
+  h1: {
+    genre: 'PC · FPS', by: 'Cozy Launcher', site: 'Cozy Launcher', year: 2016,
+    renderer: 'Cozy Launcher',
+    eyebrow: 'New Release · Cozy Launcher',
+    isNew: true,
+    summary: 'Jump into private friends & bots matches straight from Cozy Commons using your own local install and saved FPS controls.',
+    highlights: ['Private friends & bots', '1-Click Cozy Launcher', 'Shared sensitivity & FOV'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse', 'ADS': 'Right click', Jump: 'Space', Sprint: 'Shift', Crouch: 'C', Prone: 'Ctrl', Reload: 'R'},
+  },
+};
+
+const H1_SPOTLIGHT_ENTRY = {
+  id: 'h1',
+  title: 'Modern Warfare (H1)',
+  kind: 'launcher',
+  coop: true,
 };
 
 const MINECRAFT_BETA_ENTRY = {
@@ -224,6 +241,9 @@ function preloadSpotlightInfoDialog() {
 
 function SpotlightActions({game, guest, signInHref, onPlay, launching, ready}) {
   if (guest) return <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>;
+  if (game.kind === 'launcher') {
+    return <Link className="portal-spot-play" to={LOBBY_PATHS[game.id]}><Play size={16} aria-hidden="true" />Open Lobby</Link>;
+  }
   return ready && MATCH_PATHS[game.id]
     ? <Link className="portal-spot-play" to={MATCH_PATHS[game.id]}><Play size={16} aria-hidden="true" />Play now</Link>
     : <button type="button" className="portal-spot-play" disabled={launching || !ready} onClick={() => onPlay(game.id)}>
@@ -237,6 +257,8 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching, ready}) {
   const [requested, setRequested] = useState(false);
   const game = games[Math.min(picked, games.length - 1)];
   const info = CLASSICS[game.id];
+  const isLauncher = game.kind === 'launcher';
+  const eyebrow = info?.eyebrow || 'Featured · Xbox Games';
   const highlights = info?.highlights || [rendererOf(game), ...(game.coop ? ['Multiplayer'] : [])];
   const actions = <SpotlightActions game={game} guest={guest} signInHref={signInHref} onPlay={onPlay} launching={launching} ready={ready} />;
   const preload = {onMouseEnter: preloadSpotlightInfoDialog, onFocus: preloadSpotlightInfoDialog};
@@ -244,28 +266,36 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching, ready}) {
     setRequested(true);
     setOpen(true);
   }
-  return <section className="portal-spotlight" aria-labelledby="portal-spotlight-title">
+  return <section className="portal-spotlight" data-release={isLauncher ? 'new' : undefined} aria-labelledby="portal-spotlight-title">
     <button type="button" className="portal-spot-art" onClick={showInfo} {...preload} aria-label={'About ' + game.title}>
       <Cover game={game} priority />
     </button>
     <div className="portal-spot-copy">
-      <p className="portal-spot-eyebrow"><Star size={14} aria-hidden="true" />Featured · Xbox Games</p>
+      <p className="portal-spot-eyebrow">
+        <Star size={14} aria-hidden="true" />
+        {eyebrow}
+      </p>
       <h2 id="portal-spotlight-title">{game.title}</h2>
       <p className="portal-spot-summary">{info?.summary || game.description}</p>
       <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
       <p className="portal-spot-inputs"><InputPill game={game} /><span className="portal-input">{rendererOf(game)}</span></p>
       <div className="portal-spot-actions">
         {actions}
-        {!guest && LOBBY_PATHS[game.id] && (
+        {isLauncher ? (
+          <Link className="portal-spot-more" to="/arcade/launcher">
+            <Monitor size={16} aria-hidden="true" />Cozy Launcher Setup
+          </Link>
+        ) : !guest && LOBBY_PATHS[game.id] && (
           <Link className="portal-spot-more" to={LOBBY_PATHS[game.id]}>
             <Users size={16} aria-hidden="true" />Multiplayer Lobby
           </Link>
         )}
         <button type="button" className="portal-spot-more" onClick={showInfo} {...preload}><Info size={16} aria-hidden="true" />Game info</button>
       </div>
-      {guest && <p className="portal-spot-note">Xbox Games need a Cozy Commons account for cloud saves.</p>}
+      {guest && <p className="portal-spot-note">{isLauncher ? 'Sign in to host or join private Cozy Launcher rooms.' : 'Xbox Games need a Cozy Commons account for cloud saves.'}</p>}
       {games.length > 1 && <nav className="portal-spot-picker" aria-label="Xbox Games">
         {games.map((item, index) => <button type="button" key={item.id} aria-pressed={item === game} onClick={() => setPicked(index)}>
+          {CLASSICS[item.id]?.isNew && <em className="portal-spot-new">New</em>}
           <Cover game={item} /><span>{item.title}</span>
         </button>)}
       </nav>}
@@ -402,7 +432,8 @@ export default function ModeLobby({
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
   const xboxGames = games.filter(game => isXbox(game));
-  const spotlight = xboxGames.length ? xboxGames : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
+  const baseSpotlight = xboxGames.length ? xboxGames : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
+  const spotlight = baseSpotlight.length ? [...baseSpotlight, H1_SPOTLIGHT_ENTRY] : [];
   const priorityCovers = spotlight.length && !detail ? 1 : 2;
   const classicCatalog = hub
     ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
@@ -417,6 +448,7 @@ export default function ModeLobby({
   const inBoxhead = Boolean(detail && isBoxheadId(detail.id));
   const others = catalog.filter(game => game !== (inRstris ? hub : detail));
   return <div className="arcade-portal">
+    <ArcadeSubNav active="all" />
     <nav className="portal-crumb" aria-label="Breadcrumb">
       <LayoutGrid size={15} /><Link to="/arcade">All games</Link>
       {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={modeLink(hub.id)}>{hub.title}</Link></>}
@@ -439,16 +471,23 @@ export default function ModeLobby({
           <ul className={gridClass(1)}><GameCard game={MINECRAFT_BETA_ENTRY} modeCount={0} /></ul>
         </section>}
         {!detail && <section className="portal-panel portal-catalog" aria-labelledby="portal-tunnel-lobbies">
-          <h2 id="portal-tunnel-lobbies"><Users />PC &amp; Tunnel Lobbies <span aria-hidden="true">1 game</span></h2>
-          <ul className="portal-grid">
+          <h2 id="portal-tunnel-lobbies">
+            <Users />Cozy Launcher Games <span aria-hidden="true">1 game</span>
+            <span className="portal-head-links">
+              <Link to="/arcade/lobbies">All Multiplayer</Link>
+              <Link to="/arcade/launcher">Cozy Launcher</Link>
+            </span>
+          </h2>
+          <ul className="portal-grid portal-grid--single">
             <li>
-              <Link className="portal-card" to="/arcade/h1" aria-label="Call of Duty: Modern Warfare Remastered (H1)">
+              <Link className="portal-card" to="/arcade/h1" aria-label="Modern Warfare (H1)">
+                <span className="portal-cover" data-mode="h1"><ModeArt mode="h1" /></span>
                 <span className="portal-card-head">
-                  <strong>Modern Warfare Remastered (H1)</strong>
-                  <span className="portal-tag">BYO Steam · Bots</span>
+                  <strong>Modern Warfare (H1)</strong>
+                  <span className="portal-tag">Cozy Launcher · Bots</span>
                 </span>
                 <span className="portal-summary">
-                  Private friends &amp; bots lobbies over cozy-tunnel (UDP 27016, zero port forwarding) with pinned GPL-3.0 H1-Mod.
+                  Private friends &amp; bots matches launched straight from Cozy Commons with your own local PC install.
                 </span>
                 <span className="portal-card-foot">
                   <span>PC · FPS · 2016</span>
