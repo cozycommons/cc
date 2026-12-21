@@ -141,7 +141,7 @@ def test_kids_profile_endpoint_updates_only_kids_and_survives_desktop_saves():
 def test_kids_web_bundle_allows_frame_ancestors_on_member_ticket_only(tmp_path, monkeypatch):
     bundle = build_kids_and_adult_bundle(tmp_path)
     monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(bundle.root))
-    monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://cozycommons.dev")
+    monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://app.example.test")
 
     app = FastAPI()
     app.include_router(router, prefix="/arcade")
@@ -160,7 +160,7 @@ def test_kids_web_bundle_allows_frame_ancestors_on_member_ticket_only(tmp_path, 
     kids_csp = kids_resp.headers["content-security-policy"]
     ancestors = kids_csp.split("frame-ancestors ")[1].split()
     assert "'none'" not in ancestors
-    assert "https://cozycommons.dev" in ancestors
+    assert ancestors[-1] == "https://app.example.test"
 
     # Non-Kids web_bundle keeps strict frame-ancestors 'none'
     adult_ticket = issue_launch_ticket("alice", "halo-ce", bundle.digest)["ticket"]

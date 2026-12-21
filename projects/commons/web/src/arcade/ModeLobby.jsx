@@ -29,7 +29,7 @@ function isClassic(game) {
 }
 
 function isXbox(game) {
-  return game?.kind === 'web_bundle' && !isKids(game);
+  return game?.kind === 'web_bundle' && !isKids(game) && game?.group !== 'Classic Games';
 }
 
 function BlockBoard() {
