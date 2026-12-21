@@ -217,6 +217,8 @@ export default function Arcade() {
   const guestBoxheadRef = useRef(guestBoxhead);
   guestBoxheadRef.current = guestBoxhead;
   const [padCount, setPadCount] = useState(0);
+  const [externalServices, setExternalServices] = useState([]);
+  const [launchingExternal, setLaunchingExternal] = useState('');
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
@@ -328,12 +330,30 @@ export default function Arcade() {
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
-    Promise.all([request('profile'), request('package')]).then(([profile, installed]) => {
+    Promise.all([
+      request('profile'),
+      request('package'),
+      request('external').catch(() => ({services: []})),
+    ]).then(([profile, installed, ext]) => {
       if (cancelled) return;
-      setSettings(profile); setBundle(installed);
+      setSettings(profile);
+      setBundle(installed);
+      setExternalServices(Array.isArray(ext?.services) ? ext.services : []);
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
   }, [session?.user.id]);
+  async function launchExternal(serviceId) {
+    if (!session || launchingExternal) return;
+    setLaunchingExternal(serviceId); setError('');
+    try {
+      const result = await request('external/' + encodeURIComponent(serviceId) + '/launch', {method: 'POST'});
+      if (result?.url) window.open(result.url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setError(err.message || 'Could not launch external game.');
+    } finally {
+      setLaunchingExternal('');
+    }
+  }
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
@@ -811,6 +831,7 @@ export default function Arcade() {
             ) : null}
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching} fridge={!guest && <FridgeShelf request={request} />}
+          externalServices={guest ? [] : externalServices} launchingExternal={launchingExternal} onLaunchExternal={launchExternal}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {ready && <>
           {bundle && !bundle.installed && <p role="status">{guest ? 'No games are available for guest play right now.' : 'The game package has not been installed.'}</p>}

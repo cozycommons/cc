@@ -166,4 +166,17 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(within(classicSection).queryByText('Silly Toy')).toBeNull();
     expect(screen.getByRole('link', { name: /Cozy Kids \(2\)/i }).getAttribute('href')).toBe('/arcade/kids');
   });
+
+  it('renders config-driven Hosted Worlds and invokes onLaunchExternal when clicked', () => {
+    const onLaunchExternal = vi.fn();
+    renderLobby({
+      externalServices: [
+        { id: 'world-one', title: 'World One', group: 'Social Classics', description: 'Persistent self-hosted world.', sso_enabled: true },
+      ],
+      onLaunchExternal,
+    });
+    const worlds = screen.getByRole('heading', { name: /Hosted Worlds/i }).closest('section');
+    fireEvent.click(within(worlds).getByRole('button', { name: 'World One' }));
+    expect(onLaunchExternal).toHaveBeenCalledWith('world-one');
+  });
 });
