@@ -134,19 +134,19 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(onMode).toHaveBeenCalledWith('boxhead-zombie-wars');
   });
 
-  it('links to Modern Warfare (H1), features it as a New Release in the spotlight, and renders section tabs', () => {
+  it('links to MWR, features it as a New Release in the spotlight, and renders section tabs', () => {
     renderLobby();
-    const h1Link = screen.getByRole('link', { name: 'Modern Warfare (H1)' });
+    const h1Link = screen.getByRole('link', { name: 'MWR' });
     expect(h1Link.getAttribute('href')).toBe('/arcade/h1');
     const nav = screen.getByRole('navigation', { name: 'Arcade sections' });
     expect(within(nav).getByRole('link', { name: 'All Games' }).getAttribute('href')).toBe('/arcade');
     expect(within(nav).getByRole('link', { name: 'Multiplayer' }).getAttribute('href')).toBe('/arcade/lobbies');
     expect(within(nav).getByRole('link', { name: 'Cozy Launcher' }).getAttribute('href')).toBe('/arcade/launcher');
 
-    // Clicking the New Release tile in the top spotlight switches the hero to Modern Warfare (H1).
+    // Clicking the New Release tile in the top spotlight switches the hero to MWR.
     const picker = screen.getByRole('navigation', { name: 'Xbox Games' });
-    fireEvent.click(within(picker).getByRole('button', { name: /Modern Warfare \(H1\)/ }));
-    const spotlight = screen.getByRole('heading', { name: 'Modern Warfare (H1)' }).closest('section');
+    fireEvent.click(within(picker).getByRole('button', { name: /MWR/ }));
+    const spotlight = screen.getByRole('heading', { name: 'MWR' }).closest('section');
     expect(within(spotlight).getByText(/New Release · Cozy Launcher/)).toBeTruthy();
     expect(within(spotlight).getByRole('link', { name: 'Open Lobby' }).getAttribute('href')).toBe('/arcade/h1');
     expect(within(spotlight).getByRole('link', { name: 'Cozy Launcher Setup' }).getAttribute('href')).toBe('/arcade/launcher');

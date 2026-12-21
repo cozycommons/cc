@@ -58,7 +58,7 @@ const PRESET_CARDS = [
 const SUPPORTED_GAMES = [
   {
     id: 'h1',
-    name: 'Modern Warfare (H1)',
+    name: 'MWR',
     lobbyTo: '/arcade/h1',
     tags: ['Cozy Launcher', 'Private Bots & Friends'],
     summary: 'Host private friends & bots matches straight from Cozy Commons with your own Steam install.',

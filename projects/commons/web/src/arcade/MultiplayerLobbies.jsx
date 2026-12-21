@@ -11,7 +11,7 @@ import './arcade.css';
 const LAUNCHER_GAMES = [
   {
     id: 'h1',
-    title: 'Modern Warfare (H1)',
+    title: 'MWR',
     to: '/arcade/h1',
     tags: ['Cozy Launcher', 'Private Bots & Friends'],
     summary:
