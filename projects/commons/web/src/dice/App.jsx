@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Routes, Route, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import DiceHeader from './DiceHeader.jsx';
 import { useDiceAuth } from './useDiceAuth.js';
 import { claimDiceResources } from './resourceCache.js';
@@ -28,7 +28,9 @@ import './dice-theme.css';
 
 export default function DiceApp() {
   const auth = useDiceAuth();
-  const { enabled: v2Enabled, setEnabled: setV2Enabled } = useDiceV2Flag();
+  const demo = useMatch('/dice/demo');
+  const liveGame = useMatch('/dice/live/:matchId');
+  const { enabled: v2Enabled, classic, setEnabled: setV2Enabled } = useDiceV2Flag({ game: Boolean(demo || liveGame) });
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const authScope = auth.user?.id || 'anonymous';
@@ -37,20 +39,20 @@ export default function DiceApp() {
   const switchToClassic = () => {
     setV2Enabled(false);
     if (
-      pathname.startsWith('/dice/demo')
-      || pathname.startsWith('/dice/ranks')
+      pathname.startsWith('/dice/ranks')
       || pathname.startsWith('/dice/you')
     ) {
       navigate('/dice', { replace: true });
     }
   };
-  if (v2Enabled) {
-    return <DiceV2App auth={auth} onSwitchClassic={switchToClassic} />;
-  }
   const privateRoute = (element) => {
     if (auth.loading) return null;
     return auth.token && auth.profile ? element : <Navigate replace to="/dice" />;
   };
+  if (demo || (liveGame ? !classic : v2Enabled)) {
+    const app = <DiceV2App auth={auth} onSwitchClassic={switchToClassic} />;
+    return liveGame && !v2Enabled ? privateRoute(app) : app;
+  }
   return (
     <div className="jk-dice min-h-screen">
       <DiceHeader auth={auth} onEnableV2={canToggleDiceV2(auth) ? () => setV2Enabled(true) : null} />
