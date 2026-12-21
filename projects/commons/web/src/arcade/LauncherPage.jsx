@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Copy, ExternalLink, Monitor, Moon, Shield, Sliders, Sun, Terminal } from 'lucide-react';
+import { Check, Copy, ExternalLink, Moon, Rocket, Shield, Sliders, Sun } from 'lucide-react';
 import PortalLogo from './PortalLogo';
 import ArcadeSubNav from './ArcadeSubNav';
 import { THEME_KEY, savedArcadeTheme } from './ArcadeSkeleton';
@@ -17,32 +17,30 @@ const OS_GUIDES = {
     label: 'Windows',
     registerCmd: 'python sdk/cozy_launcher.py register',
     statusCmd: 'python sdk/cozy_launcher.py status',
-    note: 'Registers HKCU\\Software\\Classes\\cozy-arcade for your user account only — zero admin rights required.',
+    note: 'Installs for your user account only — no admin prompt needed.',
   },
   macos: {
     label: 'macOS',
     registerCmd: 'python3 sdk/cozy_launcher.py register',
     statusCmd: 'python3 sdk/cozy_launcher.py status',
-    note: 'Installs ~/Applications/CozyArcadeLauncher.app for your user account — zero sudo required.',
+    note: 'Installs a user-level Cozy Launcher helper in ~/Applications — no sudo needed.',
   },
   linux: {
     label: 'Linux',
     registerCmd: 'python3 sdk/cozy_launcher.py register',
     statusCmd: 'python3 sdk/cozy_launcher.py status',
-    note: 'Writes ~/.local/share/applications/cozy-arcade-launcher.desktop and binds x-scheme-handler/cozy-arcade.',
+    note: 'Adds a user-level Cozy Launcher desktop entry for one-click browser handoff.',
   },
 };
 
 const SUPPORTED_GAMES = [
   {
     id: 'h1',
-    name: 'Call of Duty: Modern Warfare Remastered (H1)',
+    name: 'Modern Warfare (H1)',
     lobbyTo: '/arcade/h1',
-    runtime: 'cozycommons/h1-mod v2.1.1-cozy.1 (GPL-3.0)',
+    summary: 'Private friends & bots lobbies using your own Steam install.',
     releaseUrl: 'https://github.com/cozycommons/h1-mod/releases/tag/v2.1.1-cozy.1',
     storeUrl: 'https://store.steampowered.com/app/393100/',
-    transport: 'cozy-tunnel UDP 27016 (sv_lanOnly 1)',
-    sha256Short: '0776896e…992ff1',
   },
 ];
 
@@ -124,14 +122,14 @@ export default function LauncherPage() {
           <div className="portal-main">
             <section className="portal-panel" aria-labelledby="launcher-setup-title">
               <h2 id="launcher-setup-title">
-                <Terminal />
-                1-Time Cozy Arcade Launcher Setup (<code>cozy-arcade://</code>)
+                <Rocket />
+                Cozy Launcher — 1-Time Setup
               </h2>
               <div className="portal-panel-body">
                 <p>
-                  Register one lightweight helper on your computer so Cozy Commons can launch native PC games with 1
-                  click — no port forwarding, no terminal copy-paste during game night, and one helper works across
-                  future games.
+                  <strong>Cozy Launcher</strong> is Cozy Commons&apos; lightweight companion helper. Set it up once and
+                  any compatible PC game launches straight from your browser into a private friends room — no port
+                  forwarding or manual commands during game night.
                 </p>
                 <div className="portal-filter-bar portal-filter-bar--inline" role="group" aria-label="Operating system">
                   {Object.entries(OS_GUIDES).map(([key, item]) => (
@@ -154,7 +152,7 @@ export default function LauncherPage() {
                     onClick={() => copyText('register', guide.registerCmd)}
                   >
                     {copied === 'register' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                    <span>{copied === 'register' ? 'Copied' : 'Copy register'}</span>
+                    <span>{copied === 'register' ? 'Copied' : 'Copy install'}</span>
                   </button>
                 </div>
                 <div className="portal-code-row">
@@ -165,7 +163,7 @@ export default function LauncherPage() {
                     onClick={() => copyText('status', guide.statusCmd)}
                   >
                     {copied === 'status' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                    <span>{copied === 'status' ? 'Copied' : 'Copy status'}</span>
+                    <span>{copied === 'status' ? 'Copied' : 'Copy check'}</span>
                   </button>
                 </div>
               </div>
@@ -174,12 +172,12 @@ export default function LauncherPage() {
             <section className="portal-panel" aria-labelledby="launcher-fps-controls-title">
               <h2 id="launcher-fps-controls-title">
                 <Sliders />
-                Shared FPS Sensitivity &amp; Controls
+                Shared FPS Controls &amp; Sensitivity
               </h2>
               <div className="portal-panel-body" data-testid="launcher-fps-controls">
                 <p>
-                  Configure once here and every supported FPS lobby (starting with Modern Warfare Remastered) uses
-                  these exact settings on 1-Click launch. Uses standard CoD/Quake <code>m_yaw 0.022</code> scaling.
+                  Dial in your mouse feel once here and Cozy Launcher carries it into supported FPS lobbies
+                  automatically.
                 </p>
                 <div className="portal-filter-bar portal-filter-bar--inline" role="group" aria-label="FPS presets">
                   {FPS_CONTROL_PRESETS.map((p) => (
@@ -194,9 +192,7 @@ export default function LauncherPage() {
                     checked={Boolean(fpsControls.apply)}
                     onChange={(e) => updateFpsControls({ apply: e.target.checked })}
                   />
-                  <span>
-                    Apply Cozy FPS controls on 1-Click launch (off = keep each game&apos;s own in-game config)
-                  </span>
+                  <span>Apply my Cozy Launcher FPS controls when launching (off = keep in-game settings)</span>
                 </label>
 
                 {fpsControls.apply && (
@@ -226,7 +222,7 @@ export default function LauncherPage() {
                       />
                     </label>
                     <label>
-                      <span>FOV (cg_fov)</span>
+                      <span>Field of View</span>
                       <input
                         type="number"
                         min={65}
@@ -250,15 +246,15 @@ export default function LauncherPage() {
                       />
                     </label>
                     <label>
-                      <span>ADS Mode (MOUSE2)</span>
+                      <span>Aim Mode (Right Click)</span>
                       <select
                         aria-label="ADS Mode"
                         value={fpsControls.ads_mode}
                         onChange={(e) => updateFpsControls({ ads_mode: e.target.value })}
                       >
                         <option value="unchanged">Keep In-Game Bind</option>
-                        <option value="hold">Hold ADS (+speed_throw)</option>
-                        <option value="toggle">Toggle ADS (toggleads_throw)</option>
+                        <option value="hold">Hold to Aim</option>
+                        <option value="toggle">Toggle Aim</option>
                       </select>
                     </label>
                     <label className="portal-check-row">
@@ -267,7 +263,7 @@ export default function LauncherPage() {
                         checked={Boolean(fpsControls.raw_mouse)}
                         onChange={(e) => updateFpsControls({ raw_mouse: e.target.checked })}
                       />
-                      <span>Raw Mouse (zero acceleration / smoothing)</span>
+                      <span>Raw Mouse (no acceleration)</span>
                     </label>
                     <label className="portal-check-row">
                       <input
@@ -284,27 +280,24 @@ export default function LauncherPage() {
 
             <section className="portal-panel" aria-labelledby="launcher-games-title">
               <h2 id="launcher-games-title">
-                <Monitor />
-                Supported Native Games
+                <Rocket />
+                Compatible Games
               </h2>
               <div className="portal-panel-body">
                 {SUPPORTED_GAMES.map((game) => (
                   <div key={game.id} className="portal-game-row">
                     <div>
                       <strong>{game.name}</strong>
-                      <p className="portal-launcher-note">
-                        Runtime: <code>{game.runtime}</code> · SHA-256 <code>{game.sha256Short}</code> ·{' '}
-                        {game.transport}
-                      </p>
+                      <p className="portal-launcher-note">{game.summary}</p>
                       <div className="portal-link-row">
                         <Link className="portal-cta-btn" to={game.lobbyTo}>
-                          Open Waiting Room
+                          Open Lobby
                         </Link>
                         <a href={game.releaseUrl} target="_blank" rel="noreferrer">
-                          Pinned Release <ExternalLink size={12} aria-hidden="true" />
+                          Pinned Mod Build <ExternalLink size={12} aria-hidden="true" />
                         </a>
                         <a href={game.storeUrl} target="_blank" rel="noreferrer">
-                          Official Steam Store <ExternalLink size={12} aria-hidden="true" />
+                          Steam Store <ExternalLink size={12} aria-hidden="true" />
                         </a>
                       </div>
                     </div>
@@ -318,27 +311,31 @@ export default function LauncherPage() {
             <section className="portal-panel" aria-labelledby="launcher-security-title">
               <h2 id="launcher-security-title">
                 <Shield />
-                Security &amp; BYO Rules
+                How Cozy Launcher Works
               </h2>
               <div className="portal-panel-body">
                 <ul className="portal-bullet-list">
                   <li>
-                    <strong>Pinned SHA-256 builds:</strong> Refuses to run unverified binaries; remote auto-updaters
-                    are stripped out.
+                    <strong>Bring your own games:</strong> Runs directly against your own Steam/PC install. Cozy
+                    Commons never hosts game files.
                   </li>
                   <li>
-                    <strong>Single-use launch tickets:</strong> The <code>cozy-arcade://</code> link carries a
-                    120-second signed ticket — never your room password.
+                    <strong>Private rooms only:</strong> Friends connect directly through Cozy&apos;s private tunnel —
+                    no public server browser and no router setup.
                   </li>
                   <li>
-                    <strong>Zero asset hosting:</strong> Steam owns the 60 GB base game locally; Cozy Fridge stores
-                    only tiny owner-only saves &amp; configs.
-                  </li>
-                  <li>
-                    <strong>Private tunnel only:</strong> Traffic runs over <code>cozy-tunnel</code> UDP loopback
-                    with zero public server browser listing.
+                    <strong>Verified builds:</strong> Checks every mod binary before launch with remote auto-updaters
+                    disabled.
                   </li>
                 </ul>
+                <details className="portal-details">
+                  <summary>Technical &amp; security details</summary>
+                  <p className="portal-launcher-note">
+                    Uses single-use 120s signed launch tickets over <code>cozy-arcade://</code> (passwords never appear
+                    in URLs), SHA-256 verification against pinned Cozy Commons releases, and owner-only Cozy Fridge
+                    sync for personal configs.
+                  </p>
+                </details>
               </div>
             </section>
           </aside>

@@ -1,11 +1,11 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Gamepad2, Users, Monitor } from 'lucide-react';
+import { Gamepad2, Rocket, Users } from 'lucide-react';
 
 const TABS = [
   { id: 'all', to: '/arcade', label: 'All Games', Icon: Gamepad2 },
-  { id: 'lobbies', to: '/arcade/lobbies', label: 'Multiplayer & PC', Icon: Users },
-  { id: 'launcher', to: '/arcade/launcher', label: 'PC Launcher & Controls', Icon: Monitor },
+  { id: 'lobbies', to: '/arcade/lobbies', label: 'Multiplayer', Icon: Users },
+  { id: 'launcher', to: '/arcade/launcher', label: 'Cozy Launcher', Icon: Rocket },
 ];
 
 export default function ArcadeSubNav({ active = 'all' }) {

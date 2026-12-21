@@ -12,7 +12,7 @@ describe('Cozy Arcade dedicated pages (/arcade/lobbies and /arcade/launcher)', (
     window.localStorage.clear();
   });
 
-  it('renders PC & Tunnel, Browser Multiplayer, and Friends Servers on /arcade/lobbies', () => {
+  it('renders Cozy Launcher Games, Play in Browser, and Friends Servers on /arcade/lobbies', () => {
     render(
       <MemoryRouter initialEntries={['/arcade/lobbies']}>
         <MultiplayerLobbies />
@@ -20,17 +20,15 @@ describe('Cozy Arcade dedicated pages (/arcade/lobbies and /arcade/launcher)', (
     );
 
     const nav = screen.getByRole('navigation', { name: 'Arcade sections' });
-    expect(within(nav).getByRole('link', { name: 'Multiplayer & PC' }).getAttribute('aria-current')).toBe('page');
+    expect(within(nav).getByRole('link', { name: 'Multiplayer' }).getAttribute('aria-current')).toBe('page');
 
-    expect(screen.getByRole('link', { name: 'Call of Duty: Modern Warfare Remastered (H1)' }).getAttribute('href')).toBe(
-      '/arcade/h1',
-    );
+    expect(screen.getByRole('link', { name: 'Modern Warfare (H1)' }).getAttribute('href')).toBe('/arcade/h1');
     expect(screen.getByRole('link', { name: 'Halo: Combat Evolved (OpenCE)' }).getAttribute('href')).toBe('/arcade/halo');
     expect(screen.getByRole('link', { name: 'Star Wars: Battlefront (OpenBF)' }).getAttribute('href')).toBe(
       '/arcade/openbf',
     );
     expect(screen.getByRole('link', { name: 'Minecraft Beta 1.7.3' }).getAttribute('href')).toBe('/arcade/minecraft');
-    expect(screen.getByRole('link', { name: 'Open Launcher & Controls' }).getAttribute('href')).toBe('/arcade/launcher');
+    expect(screen.getByRole('link', { name: 'Set up Cozy Launcher' }).getAttribute('href')).toBe('/arcade/launcher');
   });
 
   it('switches OS setup commands and persists shared FPS controls on /arcade/launcher', () => {
@@ -41,16 +39,16 @@ describe('Cozy Arcade dedicated pages (/arcade/lobbies and /arcade/launcher)', (
     );
 
     const nav = screen.getByRole('navigation', { name: 'Arcade sections' });
-    expect(within(nav).getByRole('link', { name: 'PC Launcher & Controls' }).getAttribute('aria-current')).toBe('page');
+    expect(within(nav).getByRole('link', { name: 'Cozy Launcher' }).getAttribute('aria-current')).toBe('page');
 
     // Default Windows tab, switch to macOS and Linux
     expect(screen.getByText('python sdk/cozy_launcher.py register')).toBeTruthy();
     const osGroup = screen.getByRole('group', { name: 'Operating system' });
     fireEvent.click(within(osGroup).getByRole('button', { name: 'macOS' }));
     expect(screen.getByText('python3 sdk/cozy_launcher.py register')).toBeTruthy();
-    expect(screen.getByText(/CozyArcadeLauncher\.app/)).toBeTruthy();
+    expect(screen.getByText(/~\/Applications/)).toBeTruthy();
     fireEvent.click(within(osGroup).getByRole('button', { name: 'Linux' }));
-    expect(screen.getByText(/cozy-arcade-launcher\.desktop/)).toBeTruthy();
+    expect(screen.getByText(/desktop entry/)).toBeTruthy();
 
     // Pick a 1-click FPS preset and confirm persistence to localStorage
     const presetGroup = screen.getByRole('group', { name: 'FPS presets' });
@@ -64,7 +62,7 @@ describe('Cozy Arcade dedicated pages (/arcade/lobbies and /arcade/launcher)', (
     expect(saved.fov).toBe(90);
     expect(saved.ads_mode).toBe('hold');
 
-    // Links to H1 waiting room and pinned release
-    expect(screen.getByRole('link', { name: 'Open Waiting Room' }).getAttribute('href')).toBe('/arcade/h1');
+    // Links to H1 waiting room
+    expect(screen.getByRole('link', { name: 'Open Lobby' }).getAttribute('href')).toBe('/arcade/h1');
   });
 });

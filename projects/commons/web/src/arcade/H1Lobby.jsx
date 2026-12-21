@@ -510,8 +510,8 @@ export default function H1Lobby({ onLaunchUri } = {}) {
         <header className="halo-hero">
           <div className="halo-lobby-actions">
             <Link to="/arcade">← All Games</Link>
-            <Link to="/arcade/lobbies">Multiplayer &amp; PC Lobbies</Link>
-            <Link to="/arcade/launcher">Launcher &amp; Controls Setup</Link>
+            <Link to="/arcade/lobbies">Multiplayer</Link>
+            <Link to="/arcade/launcher">Cozy Launcher</Link>
           </div>
           <h1>Cozy Modern Warfare Remastered (H1)</h1>
           <p>
