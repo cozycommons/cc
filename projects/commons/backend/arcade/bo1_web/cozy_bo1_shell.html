@@ -207,11 +207,22 @@
       return modeSelect.value === 'mp' ? 'bo1mp' : 'bo1zm';
     }
 
+    function isSameOriginFridgeUrl(rawUrl) {
+      try {
+        var resolved = new URL(rawUrl, window.location.origin);
+        return resolved.origin === window.location.origin && resolved.pathname.indexOf('/arcade/bo1/fridge/') === 0;
+      } catch (e) {
+        return false;
+      }
+    }
+
     function deriveFridgeBinBase() {
       var explicit = (paramOf('web_bin_url') || '').trim();
-      if (explicit) return explicit.replace(/\/+$/, '') + '/';
+      if (explicit && (!fridgeToken || isSameOriginFridgeUrl(explicit))) {
+        return new URL(explicit.replace(/\/+$/, '') + '/', window.location.origin).toString();
+      }
       var gameUrl = (form.elements.web_game_url.value || paramOf('web_game_url') || '').trim();
-      if (gameUrl) {
+      if (gameUrl && (!fridgeToken || isSameOriginFridgeUrl(gameUrl))) {
         try {
           var parsed = new URL(gameUrl, window.location.origin);
           if (/\/game\/?$/.test(parsed.pathname)) {
@@ -230,17 +241,13 @@
       window.fetch = function(input, init) {
         try {
           var rawUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-          if (rawUrl) {
-            var resolved = new URL(rawUrl, window.location.origin);
-            var binBase = new URL(deriveFridgeBinBase(), window.location.origin);
-            var sameFridgeHost = resolved.origin === window.location.origin || resolved.origin === binBase.origin;
-            if (sameFridgeHost && resolved.pathname.indexOf('/arcade/bo1/fridge/') === 0) {
-              var nextInit = init ? Object.assign({}, init) : {};
-              var hdrs = new Headers(nextInit.headers || (typeof input !== 'string' && input && input.headers ? input.headers : undefined));
-              if (!hdrs.has('X-Cozy-Fridge-Token')) hdrs.set('X-Cozy-Fridge-Token', fridgeToken);
-              nextInit.headers = hdrs;
-              return nativeFetch(input, nextInit);
-            }
+          // Security (C8): pin X-Cozy-Fridge-Token strictly to same-origin /arcade/bo1/fridge/ requests.
+          if (rawUrl && isSameOriginFridgeUrl(rawUrl)) {
+            var nextInit = init ? Object.assign({}, init) : {};
+            var hdrs = new Headers(nextInit.headers || (typeof input !== 'string' && input && input.headers ? input.headers : undefined));
+            if (!hdrs.has('X-Cozy-Fridge-Token')) hdrs.set('X-Cozy-Fridge-Token', fridgeToken);
+            nextInit.headers = hdrs;
+            return nativeFetch(input, nextInit);
           }
         } catch (e) {}
         return nativeFetch(input, init);
@@ -286,6 +293,7 @@
     var splashStartedAt = 0;
     var splashLastDraw = 0;
     var bootFirstFrameMs = null;
+    var wasmFetchMs = null;
     var wasmCompileMs = null;
     function stopBootSplash() {
       if (splashRaf) {
@@ -1002,14 +1010,33 @@
       return !!(form.elements.web_game_url.value.trim() || opfsGame.xex || params.get('web_game_opfs'));
     }
 
-    async function fetchFridgeAsset(url, label) {
+    async function fetchFridgeAsset(url, label, deadlineMs) {
+      if (fridgeToken && !isSameOriginFridgeUrl(url)) {
+        throw new Error('Refused to send Fridge token to cross-origin URL: ' + url);
+      }
       var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
-      for (var attempt = 1; attempt <= 20; ++attempt) {
-        var resp = await nativeFetch(url, { headers: headers, credentials: 'omit' });
-        if (resp.status === 503) {
-          var retryAfter = Math.max(1, Math.min(10, Number(resp.headers.get('Retry-After')) || 3));
-          setStatus('thawing ' + label + ' (' + attempt + ')', 'loading');
-          appendLog('[fridge] thawing ' + label + ', retrying in ' + retryAfter + 's');
+      var deadline = deadlineMs || (performance.now() + 90000);
+      var attempt = 0;
+      for (;;) {
+        ++attempt;
+        var resp;
+        try {
+          resp = await nativeFetch(url, { headers: headers, credentials: 'omit' });
+        } catch (netErr) {
+          if (performance.now() >= deadline) throw netErr;
+          var netDelay = Math.min(6, Math.pow(2, Math.min(attempt - 1, 3)));
+          setStatus('retrying ' + label + ' (' + attempt + ')', 'loading');
+          appendLog('[fridge] network error fetching ' + label + ', retrying in ' + netDelay + 's');
+          await new Promise(function(resolve) { setTimeout(resolve, netDelay * 1000); });
+          continue;
+        }
+        if (resp.status === 502 || resp.status === 503 || resp.status === 504 || resp.status === 429) {
+          if (performance.now() >= deadline) {
+            throw new Error('Timed out waiting for ' + label + ' (last HTTP ' + resp.status + ').');
+          }
+          var retryAfter = Math.max(1, Math.min(8, Number(resp.headers.get('Retry-After')) || Math.min(6, Math.pow(2, Math.min(attempt - 1, 3)))));
+          setStatus((resp.status === 503 ? 'thawing ' : 'retrying ') + label + ' (' + attempt + ')', 'loading');
+          appendLog('[fridge] HTTP ' + resp.status + ' for ' + label + ', retrying in ' + retryAfter + 's');
           await new Promise(function(resolve) { setTimeout(resolve, retryAfter * 1000); });
           continue;
         }
@@ -1018,41 +1045,64 @@
         }
         return resp;
       }
-      throw new Error('Timed out waiting for ' + label + ' to thaw from Cozy Fridge.');
     }
 
     var pageStartMs = performance.now();
     var perfErrors = [];
+    function recordPerfError(msg) {
+      var text = String(msg || 'unknown error');
+      if (perfErrors.length >= 50) perfErrors.shift();
+      perfErrors.push(text);
+    }
+    window.addEventListener('error', function(e) { recordPerfError(e && (e.message || (e.error && e.error.message)) || 'window error'); });
+    window.addEventListener('unhandledrejection', function(e) { recordPerfError(e && e.reason ? (e.reason.message || String(e.reason)) : 'unhandled rejection'); });
+
     function buildBo1PerfSnapshot() {
-      var hasStats = !!(window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0);
+      var hasStatFn = !!(window.Module && Module._rex_webgpu_perf_stat);
+      var samples = hasStatFn ? Math.round(Module._rex_webgpu_perf_stat(5)) : 0;
+      var hasStats = samples > 0;
+      var perfVer = (window.Module && Module._rex_webgpu_perf_version) ? Module._rex_webgpu_perf_version() : 1;
       var frames = window.Module && Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
       var avgFps = hasStats ? Number(Module._rex_webgpu_perf_stat(0).toFixed(1)) : 0;
-      var onePct = hasStats ? Number(Module._rex_webgpu_perf_stat(1).toFixed(1)) : 0;
-      var low01 = hasStats ? Number(Module._rex_webgpu_perf_stat(2).toFixed(1)) : 0;
-      var maxMs = hasStats ? Number(Module._rex_webgpu_perf_stat(3).toFixed(2)) : 0;
-      var avgMs = hasStats ? Number(Module._rex_webgpu_perf_stat(4).toFixed(2)) : 0;
-      var samples = hasStats ? Math.round(Module._rex_webgpu_perf_stat(5)) : 0;
-      var p99Ms = onePct > 0 ? Number((1000 / onePct).toFixed(2)) : maxMs;
-      var hitches16 = maxMs > 16.7 ? 1 : 0;
+      var onePct = (hasStats && samples >= 100) ? Number(Module._rex_webgpu_perf_stat(1).toFixed(1)) : null;
+      var low01 = (hasStats && samples >= 1000) ? Number(Module._rex_webgpu_perf_stat(2).toFixed(1)) : null;
+      var maxMs = hasStats ? Number(Module._rex_webgpu_perf_stat(3).toFixed(2)) : null;
+      var avgMs = hasStats ? Number(Module._rex_webgpu_perf_stat(4).toFixed(2)) : null;
+      var p50Ms = (hasStats && perfVer >= 2) ? Number(Module._rex_webgpu_perf_stat(6).toFixed(2)) : null;
+      var p95Ms = (hasStats && perfVer >= 2 && samples >= 20) ? Number(Module._rex_webgpu_perf_stat(7).toFixed(2)) : null;
+      var p99Ms = (hasStats && perfVer >= 2 && samples >= 100) ? Number(Module._rex_webgpu_perf_stat(8).toFixed(2)) : null;
+      var hitches16 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(9)) : null;
+      var hitches33 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(10)) : null;
+      var hitches50 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(11)) : null;
+      var freezes100 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(12)) : null;
+      var windowMs = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(13)) : null;
       return {
         game: 'bo1',
         engine: 'bo1-webgpu',
+        source: 'engine',
         ready: frames > 0,
         bootMs: bootFirstFrameMs != null ? bootFirstFrameMs : Math.round(performance.now() - pageStartMs),
         opfsMountMs: null,
+        wasmFetchMs: wasmFetchMs,
         wasmCompileMs: wasmCompileMs,
         playableMs: bootFirstFrameMs,
         coldBytes: null,
         fetchedPaks: null,
         frames: frames,
         samples: samples,
+        windowFrames: samples,
+        windowMs: windowMs,
         avgFps: avgFps,
-        p50Ms: avgMs,
+        p50Ms: p50Ms,
+        p95Ms: p95Ms,
         p99Ms: p99Ms,
         onePctLowFps: onePct,
         pointOnePctLowFps: low01,
         maxMs: maxMs,
         hitchesOver16: hitches16,
+        hitchesOver33: hitches33,
+        hitchesOver50: hitches50,
+        freezesOver100: freezes100,
         errors: perfErrors.slice(-20),
         fps: avgFps,
         p1_fps: onePct,
@@ -1062,11 +1112,19 @@
         shader_cache: shaderStat(0) !== null ? { hits: shaderStat(1), misses: shaderStat(2), stored: shaderStat(4) } : null,
       };
     }
+    function resetBo1PerfWindow() {
+      if (window.Module && Module._rex_webgpu_perf_reset) {
+        Module._rex_webgpu_perf_reset();
+        return true;
+      }
+      return false;
+    }
     window.__cozyPerf = {
       game: 'bo1',
       get ready() { return buildBo1PerfSnapshot().ready; },
       get bootMs() { return buildBo1PerfSnapshot().bootMs; },
       opfsMountMs: null,
+      get wasmFetchMs() { return wasmFetchMs; },
       get wasmCompileMs() { return wasmCompileMs; },
       get playableMs() { return bootFirstFrameMs; },
       coldBytes: null,
@@ -1079,32 +1137,42 @@
       get maxMs() { return buildBo1PerfSnapshot().maxMs; },
       get hitchesOver16() { return buildBo1PerfSnapshot().hitchesOver16; },
       get errors() { return perfErrors.slice(-20); },
-      resetWindow: function() {},
-      reset: function() {},
+      resetWindow: resetBo1PerfWindow,
+      reset: resetBo1PerfWindow,
       snapshot: buildBo1PerfSnapshot,
     };
 
     var precompiledWasmUrl = null;
     var precompiledWasmPromise = null;
-    function startWasmPrecompile(wasmUrl, label) {
+    function startWasmPrecompile(wasmUrl, label, deadlineMs) {
       if (precompiledWasmPromise && precompiledWasmUrl === wasmUrl) return precompiledWasmPromise;
       precompiledWasmUrl = wasmUrl;
-      var t0 = performance.now();
-      precompiledWasmPromise = fetchFridgeAsset(wasmUrl, label)
+      var fetchStart = performance.now();
+      precompiledWasmPromise = fetchFridgeAsset(wasmUrl, label, deadlineMs)
         .then(function(resp) {
+          wasmFetchMs = Math.round(performance.now() - fetchStart);
+          var compileStart = performance.now();
+          var compilePromise;
           if (typeof WebAssembly.compileStreaming === 'function') {
-            return WebAssembly.compileStreaming(resp).catch(function() {
-              return fetchFridgeAsset(wasmUrl, label)
+            compilePromise = WebAssembly.compileStreaming(resp).catch(function() {
+              return fetchFridgeAsset(wasmUrl, label, deadlineMs)
                 .then(function(r2) { return r2.arrayBuffer(); })
-                .then(function(buf) { return WebAssembly.compile(buf); });
+                .then(function(buf) {
+                  compileStart = performance.now();
+                  return WebAssembly.compile(buf);
+                });
+            });
+          } else {
+            compilePromise = resp.arrayBuffer().then(function(buf) {
+              compileStart = performance.now();
+              return WebAssembly.compile(buf);
             });
           }
-          return resp.arrayBuffer().then(function(buf) { return WebAssembly.compile(buf); });
-        })
-        .then(function(mod) {
-          wasmCompileMs = Math.round(performance.now() - t0);
-          appendLog('[cozy] precompiled ' + label + ' in ' + wasmCompileMs + ' ms');
-          return mod;
+          return compilePromise.then(function(mod) {
+            wasmCompileMs = Math.round(performance.now() - compileStart);
+            appendLog('[cozy] fetched ' + label + ' in ' + wasmFetchMs + ' ms, compiled in ' + wasmCompileMs + ' ms');
+            return mod;
+          });
         })
         .catch(function(err) {
           if (precompiledWasmUrl === wasmUrl) {
@@ -1114,6 +1182,15 @@
           throw err;
         });
       return precompiledWasmPromise;
+    }
+
+    function resetStartState() {
+      stopBootSplash();
+      started = false;
+      modeSelect.disabled = false;
+      Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = false; });
+      showBanner();
+      setDrawer(true);
     }
 
     async function start() {
@@ -1142,6 +1219,7 @@
       var fridgeBinBase = deriveFridgeBinBase();
       var jsUrl = fridgeBinBase + binName + '.js';
       var wasmUrl = fridgeBinBase + binName + '.wasm';
+      var sharedDeadline = performance.now() + 90000;
 
       startBootSplash('fetching & compiling ' + binName + '.{js,wasm}');
       setStatus('fetching ' + binName + '.js + compiling wasm', 'loading');
@@ -1149,8 +1227,8 @@
 
       try {
         // Overlap WebAssembly.compileStreaming of bo1zm.wasm with bo1zm.js fetch & parse.
-        var wasmModPromise = startWasmPrecompile(wasmUrl, binName + '.wasm');
-        var jsResp = await fetchFridgeAsset(jsUrl, binName + '.js');
+        var wasmModPromise = startWasmPrecompile(wasmUrl, binName + '.wasm', sharedDeadline);
+        var jsResp = await fetchFridgeAsset(jsUrl, binName + '.js', sharedDeadline);
         var jsText = await jsResp.text();
         var jsBlob = new Blob([jsText], { type: 'text/javascript' });
         var jsBlobUrl = URL.createObjectURL(jsBlob);
@@ -1164,36 +1242,40 @@
             wasmModPromise
               .then(function(mod) { return WebAssembly.instantiate(mod, imports).then(function(instance) { receiveInstance(instance, mod); }); })
               .catch(function(err) {
-                stopBootSplash();
+                recordPerfError('wasm load failed: ' + err);
                 setStatus('wasm error', 'error');
                 appendLog('[cozy] wasm load failed: ' + err);
-                setDrawer(true);
+                resetStartState();
               });
             return {};
           },
           rexAudioMuted: muteButton.getAttribute('aria-pressed') === 'true',
           rexPointerLockEnabled: kbm.checked,
           print: function(text) { appendLog(text); console.log(text); },
-          printErr: function(text) { appendLog(text); console.error(text); },
+          printErr: function(text) { recordPerfError(text); appendLog(text); console.error(text); },
           setStatus: function(text) { if (text) setStatus(text, 'loading'); },
           onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); },
           onExit: function(code) { stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
-          onAbort: function(what) { stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); },
+          onAbort: function(what) { recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); },
         };
 
         setStatus('starting ' + binName, 'loading');
         var script = document.createElement('script');
         script.src = jsBlobUrl;
         script.async = true;
+        script.onload = function() { URL.revokeObjectURL(jsBlobUrl); };
+        script.onerror = function() {
+          URL.revokeObjectURL(jsBlobUrl);
+          recordPerfError('failed to execute ' + binName + '.js');
+          setStatus('script error', 'error');
+          resetStartState();
+        };
         document.body.appendChild(script);
         setDrawer(false);
         Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = true; });
       } catch (err) {
-        stopBootSplash();
-        started = false;
-        modeSelect.disabled = false;
-        showBanner();
-        setDrawer(true);
+        recordPerfError('failed to load ' + binName + ': ' + (err && err.message ? err.message : String(err)));
+        resetStartState();
         setStatus('binary missing', 'error');
         appendLog('[cozy] failed to load ' + binName + ': ' + (err && err.message ? err.message : String(err)));
         $('game-source').textContent = 'Could not load private ' + binName + '.js from Cozy Fridge (' + (err && err.message ? err.message : String(err)) + '). Ensure your Fridge library contains bin/web/' + binName + '.js + .wasm.';
