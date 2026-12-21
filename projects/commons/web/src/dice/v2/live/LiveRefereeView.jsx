@@ -420,9 +420,7 @@ export default function LiveRefereeView({ controller }) {
             <button className="dv-field" onClick={() => setSheet('result')}>Result
               <b>{editingPlay.catcher_id && names[editingPlay.catcher_id]} {resultLabel(editingPlay)}</b> ›
             </button>
-            {['miss', 'fifa'].includes(editingPlay.outcome) && (
-              <button className="dv-field" onClick={() => setSheet('fifa')}>FIFA <b>{editingPlay.fifa ? 'Edit' : 'Add'}</b> ›</button>
-            )}
+            <button className="dv-field" onClick={() => setSheet('fifa')}>FIFA <b>{editingPlay.fifa ? 'Edit' : 'Add'}</b> ›</button>
             <button className="dv-field dv-repeat" disabled={busy} onClick={thenClose(() => {
               setView('play');
               return actions.retoss({ targetEventId: editingPlay.id, throwerId: editingPlay.thrower_id });
