@@ -151,4 +151,17 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(within(spotlight).getByRole('link', { name: 'Open Lobby' }).getAttribute('href')).toBe('/arcade/h1');
     expect(within(spotlight).getByRole('link', { name: 'Cozy Launcher Setup' }).getAttribute('href')).toBe('/arcade/launcher');
   });
+
+  it('keeps Kids group games out of Classic Games and Xbox Spotlight and shows a Cozy Kids link', () => {
+    const mixed = [
+      ...GAMES,
+      { id: 'bubble-meadow', title: 'Bubble Meadow', kind: 'web_bundle', group: 'Kids' },
+      { id: 'silly-toy', title: 'Silly Toy', kind: 'flash', group: 'Kids' },
+    ];
+    renderLobby({ games: mixed, hub: rstrisHubFor(mixed) });
+    const classicSection = screen.getByRole('heading', { name: /Classic Games/i }).closest('section');
+    expect(within(classicSection).queryByText('Bubble Meadow')).toBeNull();
+    expect(within(classicSection).queryByText('Silly Toy')).toBeNull();
+    expect(screen.getByRole('link', { name: /Cozy Kids \(2\)/i }).getAttribute('href')).toBe('/arcade/kids');
+  });
 });

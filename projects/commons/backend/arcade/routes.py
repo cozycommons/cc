@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 from .package import Package, SHELL_MODES
-from .store import DEFAULTS, DEFAULT_XML, Store
+from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import player_origin
 from .shares import (
@@ -130,6 +130,27 @@ class LaunchRequest(BaseModel):
     version: str | None = Field(default=None, pattern=DIGEST.pattern)
     rejoin: bool = False
 
+class KidsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hidden_ids: list[str] = Field(default_factory=list, max_length=128)
+    hold_to_exit: bool = True
+    muted: bool = False
+    preset: Literal["all", "toddler", "older"] = "all"
+
+    @field_validator("hidden_ids")
+    @classmethod
+    def clean_hidden_ids(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            if not isinstance(raw, str) or not controls.GAME_ID.match(raw):
+                raise ValueError("Invalid game id in kids.hidden_ids")
+            if raw not in seen:
+                seen.add(raw)
+                cleaned.append(raw)
+        return cleaned
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     das_ms: Literal[280, 200, 150, 133, 120] = 200
@@ -141,6 +162,7 @@ class Settings(BaseModel):
     opponent_level: int = Field(default=0, ge=0, le=21)
     nickname: str = Field(default="", max_length=16)
     avatar: str | None = Field(default=None, pattern=r"^([1-9]\d{0,2}\.gif)?$")
+    kids: KidsSettings | None = None
 
     @field_validator("nickname")
     @classmethod
@@ -168,8 +190,20 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
         raise HTTPException(400, problem)
     data = payload.model_dump()
     avatar = data.pop("avatar", None)
+    if data.get("kids") is None:
+        existing_kids = state.profile(str(user.id))["settings"].get("kids")
+        data["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
     state.save_profile(str(user.id), data, avatar=avatar)
     return {**data, "avatar": avatar or wire.DEFAULT_AVATAR}
+
+@router.put("/profile/kids")
+def save_kids_profile(payload: KidsSettings, user=Depends(current_user), state=Depends(store)):
+    """Update only profile-level Kids shelf preferences without disturbing desktop bindings."""
+    profile = state.profile(str(user.id))
+    kids_data = payload.model_dump()
+    merged = {**profile["settings"], "kids": kids_data}
+    state.save_profile(str(user.id), merged)
+    return kids_data
 
 @router.get("/controls")
 def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=Depends(store)):
@@ -816,14 +850,17 @@ WEB_BUNDLE_CSP = (
 _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
-def web_bundle_csp(request: Request) -> str:
+def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
     origin = player_origin() or f"{request.url.scheme}://{request.url.netloc}"
     parts = urlsplit(origin)
     relay = ""
     if _CSP_HOST_RE.fullmatch(parts.netloc or ""):
         scheme = "wss" if parts.scheme == "https" else "ws"
         relay = f" {scheme}://{parts.netloc}"
-    return WEB_BUNDLE_CSP.format(relay=relay)
+    policy = WEB_BUNDLE_CSP.format(relay=relay)
+    if frame_ancestors:
+        policy = policy.replace("frame-ancestors 'none'", "frame-ancestors " + " ".join(frame_ancestors))
+    return policy
 
 
 WEB_BUNDLE_HEADERS = {
@@ -1231,7 +1268,14 @@ async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles
     return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
 
 
-def _serve_web_bundle_asset(game_id: str, digest: str, asset_path: str, request: Request) -> Response:
+def _serve_web_bundle_asset(
+    game_id: str,
+    digest: str,
+    asset_path: str,
+    request: Request,
+    *,
+    allow_kids_frame: bool = False,
+) -> Response:
     bundle = _resolve_share_bundle(request, digest)
     if bundle is None:
         raise HTTPException(404)
@@ -1266,7 +1310,11 @@ def _serve_web_bundle_asset(game_id: str, digest: str, asset_path: str, request:
     path, content_type = found
     headers = dict(WEB_BUNDLE_HEADERS)
     if content_type.startswith("text/html"):
-        headers["Content-Security-Policy"] = web_bundle_csp(request)
+        embeddable = allow_kids_frame and str(game.get("group") or "").strip().lower() == "kids"
+        headers["Content-Security-Policy"] = web_bundle_csp(
+            request,
+            frame_ancestors=frame_parents(request) if embeddable else None,
+        )
     return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)
 
 
@@ -1463,4 +1511,10 @@ def member_web_launch_asset(
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
-    return _serve_web_bundle_asset(claims["game"], claims["digest"], asset_path, request)
+    return _serve_web_bundle_asset(
+        claims["game"],
+        claims["digest"],
+        asset_path,
+        request,
+        allow_kids_frame=True,
+    )

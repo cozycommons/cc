@@ -20,12 +20,16 @@ function modeLink(id) {
   return '/arcade?game=' + encodeURIComponent(id);
 }
 
+export function isKids(game) {
+  return String(game?.group || '').trim().toLowerCase() === 'kids';
+}
+
 function isClassic(game) {
   return game?.kind === 'flash' || game?.kind === 'wasm' || game?.kind === 'web_bundle' || game?.group === 'Classic Games';
 }
 
 function isXbox(game) {
-  return game?.kind === 'web_bundle';
+  return game?.kind === 'web_bundle' && !isKids(game);
 }
 
 function BlockBoard() {
@@ -431,13 +435,14 @@ export default function ModeLobby({
   const [catalogFilter, setCatalogFilter] = useState('all');
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
+  const kidsGames = games.filter(game => isKids(game));
   const xboxGames = games.filter(game => isXbox(game));
   const baseSpotlight = xboxGames.length ? xboxGames : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
   const spotlight = baseSpotlight.length ? [...baseSpotlight, H1_SPOTLIGHT_ENTRY] : [];
   const priorityCovers = spotlight.length && !detail ? 1 : 2;
   const classicCatalog = hub
-    ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
-    : games.filter(game => !isXbox(game));
+    ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game) && !isKids(game))]
+    : games.filter(game => !isXbox(game) && !isKids(game));
   const boxheadSeries = BOXHEAD_ORDER.map(id => classicCatalog.find(g => g.id === id)).filter(Boolean);
   const filteredClassic = classicCatalog.filter(game => matchesFilter(game, catalogFilter));
   const showFilters = classicCatalog.length >= 4 && boxheadSeries.length >= 1;
@@ -451,6 +456,7 @@ export default function ModeLobby({
     <ArcadeSubNav active="all" />
     <nav className="portal-crumb" aria-label="Breadcrumb">
       <LayoutGrid size={15} /><Link to="/arcade">All games</Link>
+      {!detail && kidsGames.length > 0 && <><ChevronRight size={14} /><Link to="/arcade/kids">Cozy Kids ({kidsGames.length})</Link></>}
       {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={modeLink(hub.id)}>{hub.title}</Link></>}
       {detail && <><ChevronRight size={14} /><Link to={modeLink(detail.id)} aria-current="page">{detail.title}</Link></>}
     </nav>
