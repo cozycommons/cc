@@ -12,7 +12,7 @@ function resolveThumb(game) {
 
 const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft'};
 
-const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1'};
+const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1'};
 
 function modeLink(id) {
   if (LOBBY_PATHS[id]) return LOBBY_PATHS[id];

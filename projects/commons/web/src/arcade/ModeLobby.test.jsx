@@ -87,11 +87,12 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.queryByRole('button', { name: /Host Co-op/i })).toBeNull();
   });
 
-  it('badges openbf as WebGPU without Co-op and links its own lobby', async () => {
+  it('badges openbf as WebGPU without Co-op and links its own lobby and direct play', async () => {
     const openbf = { id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false };
     renderLobby({ games: [openbf], hub: rstrisHubFor([openbf]) });
     const spotlight = screen.getByRole('heading', { name: openbf.title }).closest('section');
     expect(within(spotlight).queryByText(/Co-op/)).toBeNull();
+    expect(within(spotlight).getByRole('link', { name: 'Play now' }).getAttribute('href')).toBe('/arcade/openbf?play=1');
     fireEvent.click(screen.getByRole('button', { name: 'Game info' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/Xbox · WebGPU/)).toBeTruthy();
