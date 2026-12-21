@@ -28,13 +28,14 @@ function describeThrow({ thrower_id: throwerId, outcome, catcher_id: catcherId, 
   switch (outcome) {
     case 'point': return `${thrower} scored`;
     case 'sink': return `${thrower} sank it`;
-    case 'self_sink': return `${thrower} self-sank, gave up 2`;
+    case 'self_sink': return `${thrower} self-sank`;
     case 'miss': return `${thrower} missed`;
     case 'caught': return catcherId
       ? `${thrower} hit the table, ${who(catcherId)} caught it`
       : `${thrower} hit the table, dead ball`;
     case 'invalid': return `${thrower} threw ${(characteristics?.length ? characteristics : ['short']).join(' and ')}`;
     case 'fifa':
+      if (fifa?.finish === 'no_catch') return `${thrower} missed, ${who(fifa.kicker_id)} kicked, no catch`;
       if (fifa?.finish === 'goal') return `${who(fifa.kicker_id)} kicked a FIFA goal off ${thrower}`;
       if (fifa?.finish === 'kick_catch') return `${who(fifa.kicker_id)} kicked, ${who(fifa.catcher_id)} caught off ${thrower}`;
       if (fifa?.finish === 'goal_saved') return `${who(fifa.saver_id)} saved ${who(fifa.kicker_id)}’s kick`;
@@ -59,7 +60,7 @@ export function describePlay(play, names = {}) {
   if (isThrow(play)) return describeThrow(play, who);
   switch (play.kind) {
     case 'retoss_decision': return `Retoss for ${who(play.thrower_id)}`;
-    case 'score_checkpoint': return `Score set to ${play.score?.[0]}–${play.score?.[1]}`;
+    case 'score_checkpoint': return play.extended_target ? `Play to ${play.extended_target}` : `Score set to ${play.score?.[0]}–${play.score?.[1]}`;
     case 'off_roof': return `${who(play.responsible_player_id || play.thrower_id)} threw it off the roof`;
     case 'completion':
     case 'finish': return 'Game finished';

@@ -9,6 +9,10 @@ export function nextTurn(teamOrder, teams, throws) {
   let outcomes = [];
   for (const { thrower_id: throwerId, outcome } of throws) {
     const team = teamOf(throwerId);
+    if (team === throwingTeam && teams[team].length === 2) {
+      if (outcomes.length === 1 && lastThrowerByTeam[team] === throwerId) continue;
+      if (outcomes.length === 2 && !outcomes.every((call) => SCORING_OUTCOMES.includes(call))) continue;
+    }
     if (team !== throwingTeam || outcomes.length === teams[team].length) outcomes = [];
     throwingTeam = team;
     outcomes.push(outcome);
