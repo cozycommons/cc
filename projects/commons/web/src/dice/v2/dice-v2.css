@@ -645,9 +645,9 @@ button.dv-player { cursor: pointer; }
 @keyframes dv-wait { 50% { opacity: 0.5; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .dice-v2 *,
-  .dice-v2 *::before,
-  .dice-v2 *::after { animation: none !important; transition: none !important; }
+  .dice-v2 :not(.dv-ref[data-motion=true] *),
+  .dice-v2 :not(.dv-ref[data-motion=true] *)::before,
+  .dice-v2 :not(.dv-ref[data-motion=true] *)::after { animation: none !important; transition: none !important; }
 }
 
 .dv-board-stepper { margin-top: 4px; }

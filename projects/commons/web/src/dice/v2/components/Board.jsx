@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { joinNames, plural, shortNames } from '../format.js';
@@ -30,6 +30,14 @@ function ChanceBar({ chance, testChance, leftTeam }) {
 }
 
 export function LiveBoard({ roster, score, chance, testChance = null, names, avatars }) {
+  const previous = useRef(score);
+  const digits = useRef(null);
+  useLayoutEffect(() => {
+    score.forEach((value, index) => {
+      if (value === previous.current[index] + 1) digits.current.children[index].classList.add('dv-gain');
+    });
+    previous.current = score;
+  }, [score]);
   const players = (ids, team) => (
     <div className="dv-team" data-team={team}>
       <div className="dv-avatars">
@@ -47,7 +55,7 @@ export function LiveBoard({ roster, score, chance, testChance = null, names, ava
     <section className="dv-live-score" aria-label={`Score ${score[0]} to ${score[1]}`}>
       <div className="dv-score-line">
         {players(roster.leftPlayers, roster.leftTeam)}
-        <div className="dv-digits">
+        <div ref={digits} className="dv-digits">
           {digit(roster.leftTeam, score[0])}–{digit(roster.rightTeam, score[1])}
         </div>
         {players(roster.rightPlayers, roster.rightTeam)}
