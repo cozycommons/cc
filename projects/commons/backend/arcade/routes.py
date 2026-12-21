@@ -47,6 +47,7 @@ from .web_profiles import (
 )
 from . import controls, github_releases, guest, practice, wire
 from .coop import router as coop_router
+from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
@@ -59,6 +60,7 @@ router.include_router(rooms_router)
 router.include_router(recipes_router)
 router.include_router(coop_router)
 router.include_router(halo_rooms_router)
+router.include_router(h1_rooms_router)
 router.include_router(openbf_rooms_router)
 router.include_router(openbf_relay_router)
 router.include_router(mc_beta_router)
