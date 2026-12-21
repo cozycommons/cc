@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { LiveBoard } from '../components/Board.jsx';
@@ -66,10 +66,20 @@ function resultLabel(play) {
 }
 
 function PlayLog({ plays, names, scoreByEventId, retossedIds, roster, onEdit, onRetoss, onFifa, expanded, busy }) {
+  const log = useRef(null);
+  const [rows, setRows] = useState(2);
+  useEffect(() => {
+    if (expanded || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      setRows(Math.max(1, Math.floor(entry.contentRect.height / 52)));
+    });
+    observer.observe(log.current);
+    return () => observer.disconnect();
+  }, [expanded]);
   const avatar = (id) => <PlayerAvatar id={id} name={names.full[id]} url={names.avatars[id]} size={25} />;
   return (
-    <ol className="dv-list dv-plays" data-expanded={expanded}>
-      {plays.slice(expanded ? 0 : -2).reverse().map((play, position) => {
+    <ol ref={log} className="dv-list dv-plays" data-expanded={expanded}>
+      {plays.slice(expanded ? 0 : -rows).reverse().map((play, position) => {
         const index = plays.length - 1 - position;
         const score = scoreByEventId[play.id];
         let prev = index - 1;
@@ -105,7 +115,7 @@ function PlayLog({ plays, names, scoreByEventId, retossedIds, roster, onEdit, on
         );
       })}
       {!plays.length && <li className="dv-slot">First throw</li>}
-      {!expanded && plays.length < 2 && <li className="dv-slot">—</li>}
+      {!expanded && rows > 1 && plays.length === 1 && <li className="dv-slot">—</li>}
     </ol>
   );
 }
