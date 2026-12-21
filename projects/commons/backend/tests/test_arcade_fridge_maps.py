@@ -348,6 +348,34 @@ def test_multiple_matching_libraries_newest_wins_and_merges(monkeypatch, tmp_pat
     assert tga.content == loading
 
 
+def test_a_shared_library_adds_maps_but_never_replaces_the_players_own(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    own = b"MY-BLOODGULCH"
+    ctx.fridge.add_library(
+        ctx.owner_id,
+        "halo-ce-mine",
+        "arcade",
+        [("maps/bloodgulch.map", own, "application/octet-stream")],
+        published_at="2026-12-16T00:00:00Z",
+    )
+    ctx.fridge.add_library(
+        str(uuid4()),
+        "halo-ce-gift",
+        "arcade",
+        [
+            ("maps/BloodGulch.map", b"SOMEONE-ELSES-BLOODGULCH", "application/octet-stream"),
+            ("maps/sidewinder.map", b"GIFTED-SIDEWINDER", "application/octet-stream"),
+        ],
+        published_at="2026-12-20T00:00:00Z",
+        shared_with=[ctx.owner_id],
+    )
+
+    manifest = ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps.json").json()
+    assert {f["name"] for f in manifest["files"]} == {"bloodgulch.map", "sidewinder.map"}
+    assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/bloodgulch.map").content == own
+    assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/sidewinder.map").content == b"GIFTED-SIDEWINDER"
+
+
 def test_mixed_cold_queued_filling_hot_states_and_partial_filling_range(monkeypatch, tmp_path):
     ctx = _setup_fridge_env(monkeypatch, tmp_path)
     monkeypatch.setattr(fridge_routes, "WAIT_SECONDS", 0.01)
