@@ -13,10 +13,13 @@ Security invariants:
 - Strict claim validation: `exp`, `iat`, optional `nbf` (10 s clock-skew
   leeway), bounded token lifetime, exact `iss` (`<SUPABASE_URL>/auth/v1`),
   single `aud` (`authenticated`), `role == "authenticated"`, canonical UUID
-  `sub`, explicit boolean `is_anonymous`, and dict metadata.
+  `sub`, explicit boolean `is_anonymous`, dict metadata, and explicit OAuth
+  `client_id` policy (OAuth tokens carrying `client_id` are rejected by default
+  on first-party routes unless explicitly allowlisted).
 - Bounded JWKS caching (10 min TTL, single-flight lock, 30 s global cooldown on
   unknown-`kid` refreshes to prevent forged-`kid` outbound DoS, bounded
-  stale-if-error grace window, 3 s HTTP timeout, 64 KiB / 16-key response caps).
+  stale-if-error grace window re-checked after failed refreshes, hard 3 s
+  end-to-end HTTP deadline across connect/headers/body, 64 KiB / 16-key caps).
 
 Revocation window tradeoff:
 - Locally verified tokens stay valid until `exp` (Supabase's default access
@@ -29,12 +32,13 @@ Revocation window tradeoff:
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 import json
 import logging
 import threading
 import time
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -121,25 +125,72 @@ def _validate_supabase_url(supabase_url: str) -> str:
     return base_url
 
 
-def _http_fetch_jwks(jwks_url: str) -> bytes:
-    deadline = time.monotonic() + HTTP_TIMEOUT_SECONDS
-    try:
-        with httpx.Client(timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=False) as http_client:
+def _http_fetch_jwks(jwks_url: str, *, total_timeout: float = HTTP_TIMEOUT_SECONDS) -> bytes:
+    """Fetch JWKS with a hard end-to-end deadline covering connect, headers, and body."""
+    if total_timeout <= 0:
+        raise _JwksFetchError("JWKS request exceeded total timeout")
+    deadline = time.monotonic() + total_timeout
+    result: list[bytes] = []
+    error: list[BaseException] = []
+    done = threading.Event()
+    cancelled = threading.Event()
+    client_lock = threading.Lock()
+    active_client: list[httpx.Client] = []
+
+    def _run() -> None:
+        http_client = httpx.Client(timeout=total_timeout, follow_redirects=False)
+        with client_lock:
+            if cancelled.is_set():
+                http_client.close()
+                done.set()
+                return
+            active_client.append(http_client)
+        try:
             with http_client.stream("GET", jwks_url, headers={"Accept": "application/json"}) as response:
+                if cancelled.is_set() or time.monotonic() > deadline:
+                    raise _JwksFetchError("JWKS response exceeded total timeout")
                 if response.status_code != 200:
                     raise _JwksFetchError(f"JWKS endpoint returned HTTP {response.status_code}")
                 buf = bytearray()
                 for chunk in response.iter_bytes():
-                    if time.monotonic() > deadline:
+                    if cancelled.is_set() or time.monotonic() > deadline:
                         raise _JwksFetchError("JWKS response exceeded total timeout")
                     buf.extend(chunk)
                     if len(buf) > MAX_JWKS_BYTES:
                         raise _JwksFetchError("JWKS response exceeded size limit")
-                return bytes(buf)
-    except _JwksFetchError:
-        raise
-    except Exception as exc:
-        raise _JwksFetchError(f"JWKS request failed: {type(exc).__name__}") from exc
+                if cancelled.is_set() or time.monotonic() > deadline:
+                    raise _JwksFetchError("JWKS response exceeded total timeout")
+                result.append(bytes(buf))
+        except _JwksFetchError as exc:
+            error.append(exc)
+        except Exception as exc:
+            error.append(_JwksFetchError(f"JWKS request failed: {type(exc).__name__}"))
+        finally:
+            with client_lock:
+                active_client.clear()
+            try:
+                http_client.close()
+            except Exception:
+                pass
+            done.set()
+
+    worker = threading.Thread(target=_run, name="supabase-jwks-fetch", daemon=True)
+    worker.start()
+    remaining = max(0.0, deadline - time.monotonic())
+    if not done.wait(timeout=remaining):
+        cancelled.set()
+        with client_lock:
+            for http_client in list(active_client):
+                try:
+                    http_client.close()
+                except Exception:
+                    pass
+        raise _JwksFetchError("JWKS request exceeded total timeout")
+    if error:
+        raise error[0]
+    if not result:
+        raise _JwksFetchError("JWKS request failed")
+    return result[0]
 
 
 def _is_valid_kid(value: Any) -> bool:
@@ -260,9 +311,18 @@ def _is_strict_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _validate_claims_and_build_user(claims: dict[str, Any]) -> SessionUser:
+def _validate_claims_and_build_user(
+    claims: dict[str, Any],
+    *,
+    allowed_oauth_client_ids: frozenset[str] = frozenset(),
+) -> SessionUser:
     if not isinstance(claims, dict):
         raise InvalidToken("Invalid JWT claims")
+
+    if "client_id" in claims and claims["client_id"] is not None:
+        client_id = claims["client_id"]
+        if not isinstance(client_id, str) or not client_id or client_id not in allowed_oauth_client_ids:
+            raise InvalidToken("OAuth client tokens are not accepted")
 
     aud = claims.get("aud")
     if aud != EXPECTED_AUDIENCE and aud != [EXPECTED_AUDIENCE]:
@@ -350,6 +410,7 @@ class SupabaseJwtVerifier:
         stale_ttl_seconds: float = DEFAULT_STALE_TTL_SECONDS,
         unknown_kid_cooldown_seconds: float = DEFAULT_UNKNOWN_KID_COOLDOWN_SECONDS,
         refresh_error_backoff_seconds: float = DEFAULT_REFRESH_ERROR_BACKOFF_SECONDS,
+        allowed_oauth_client_ids: Collection[str] = (),
     ) -> None:
         base_url = _validate_supabase_url(supabase_url)
         if cache_ttl_seconds <= 0:
@@ -358,6 +419,9 @@ class SupabaseJwtVerifier:
             raise RuntimeError("stale_ttl_seconds must be non-negative")
         if unknown_kid_cooldown_seconds < 0 or refresh_error_backoff_seconds < 0:
             raise RuntimeError("cooldown and backoff must be non-negative")
+        normalized_oauth_clients = frozenset(cid.strip() for cid in allowed_oauth_client_ids if isinstance(cid, str) and cid.strip())
+        if len(normalized_oauth_clients) != len(list(allowed_oauth_client_ids)):
+            raise RuntimeError("allowed_oauth_client_ids must contain distinct non-empty strings")
 
         self.issuer = f"{base_url}/auth/v1"
         self.jwks_url = f"{self.issuer}/.well-known/jwks.json"
@@ -367,6 +431,7 @@ class SupabaseJwtVerifier:
         self._stale_ttl = stale_ttl_seconds
         self._unknown_kid_cooldown = unknown_kid_cooldown_seconds
         self._refresh_error_backoff = refresh_error_backoff_seconds
+        self._allowed_oauth_client_ids = normalized_oauth_clients
 
         self._state_lock = threading.Lock()
         self._refresh_lock = threading.Lock()
@@ -460,10 +525,17 @@ class SupabaseJwtVerifier:
                 except _JwksFetchError as exc:
                     logger.warning("Supabase JWKS refresh failed: %s", exc)
                     last_refresh_failed = True
-                    if not within_stale:
-                        with self._state_lock:
+                    failed_at = self._clock()
+                    with self._state_lock:
+                        still_within_stale = (
+                            bool(self._keys)
+                            and self._fetched_at is not None
+                            and self._is_within_window(failed_at, self._fetched_at, self._stale_ttl)
+                        )
+                        if not still_within_stale:
                             self._keys = {}
                             self._fetched_at = None
+                    if not still_within_stale:
                         raise VerificationUnavailable("Sign-in verification keys are unavailable.") from exc
 
             entry = keys.get(kid)
@@ -525,4 +597,7 @@ class SupabaseJwtVerifier:
         except jwt.PyJWTError as exc:
             raise InvalidToken("Invalid or expired JWT") from exc
 
-        return _validate_claims_and_build_user(claims)
+        return _validate_claims_and_build_user(
+            claims,
+            allowed_oauth_client_ids=self._allowed_oauth_client_ids,
+        )

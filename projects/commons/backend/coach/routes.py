@@ -23,7 +23,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, FiniteFloat, St
 from starlette.concurrency import run_in_threadpool
 
 from arcade import github_releases
-from commons_account.routes import current_user, current_user_live
+from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 
 from .assets import CoachMapAssetStore, MapPackageBusyError, shared_asset_store
@@ -78,6 +78,7 @@ def _assets(request: Request) -> CoachMapAssetStore:
 
 
 def _require_verified_admin(request: Request, user) -> None:
+    require_live_user(user)
     if not getattr(user, "email_confirmed_at", None):
         raise HTTPException(403, "Only a verified Commons admin can manage Coach map packages")
     if user_role(_supabase(request), user.id) != "admin":

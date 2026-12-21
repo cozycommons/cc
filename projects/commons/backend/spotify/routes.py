@@ -43,7 +43,7 @@ from starlette.routing import NoMatchFound
 from connector_auth import OAuthStateStore
 from . import accounts, logic
 from .accounts import AccountError
-from commons_account.routes import current_user_live
+from commons_account.routes import current_user_live, require_live_user
 
 from .spotify_client import SpotifyError, get_client
 
@@ -119,6 +119,7 @@ def onboard(
     label: str | None = Query(default=None),
     user=Depends(current_user_live),  # noqa: B008
 ):
+    require_live_user(user)
     _onboard_rate_check(request.client.host if request.client else "unknown")
     url = start_oauth(request, str(user.id), label=label or "", return_to="json")
     return {"authorize_url": url}
