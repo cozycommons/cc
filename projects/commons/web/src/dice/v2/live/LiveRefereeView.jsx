@@ -115,6 +115,21 @@ export default function LiveRefereeView({ controller }) {
     isDemo, loading, busy, error, match, uiHints, leftChance, testOdds, canScore, isJoined, lastToast, clearToast, actions,
   } = controller;
 
+  const [motion, setMotion] = useState(() => {
+    try {
+      return localStorage.getItem('dice.motion') !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  const changeMotion = (enabled) => {
+    setMotion(enabled);
+    try {
+      localStorage.setItem('dice.motion', enabled ? 'on' : 'off');
+    } catch {
+      return;
+    }
+  };
   const [throwerId, setThrowerId] = useState('');
   const [redo, setRedo] = useState(null);
   const [view, setView] = useState('play');
@@ -239,7 +254,15 @@ export default function LiveRefereeView({ controller }) {
   else if (uiHints?.dice_back && throwerId === suggestedId) padHeading = `Dice back! ${throwerName} threw`;
 
   return (
-    <div className="dv-ref" data-busy={busy}>
+    <div className="dv-ref" data-motion={motion} data-busy={busy} onClickCapture={(event) => {
+      const button = event.target.closest('button');
+      if (!motion || !button || button.disabled) return;
+      const dead = button.classList.contains('dv-dead');
+      button.animate?.(dead
+        ? [0, -4, 4, -3, 2, -1, 0].map(x => ({ transform: `translateX(${x}px)` }))
+        : [{ scale: '.94', filter: 'brightness(.93)' }, { scale: '1.02' }, { scale: '1', filter: 'brightness(1)' }],
+      { duration: dead ? 245 : 205, easing: 'ease-out' });
+    }}>
       <LiveHeader
         title={isCompleted ? 'Final score' : `First to ${target} · Win by ${winBy}`}
         subtitle={isDemo ? 'Nothing here is saved' : `First to ${target}, win by ${winBy}, ${match.ranked ? 'ranked' : 'unranked'}`}
@@ -425,6 +448,10 @@ export default function LiveRefereeView({ controller }) {
               <p className="dv-small">{isDemo ? 'Just for show in a demo' : 'Counts toward everyone’s Elo'}</p>
             </div>
             <Switch label="Ranked" checked={match.ranked} disabled={busy} onChange={actions.toggleRanked} />
+          </div>
+          <div className="dv-row">
+            <span className="dv-row-body dv-row-title">Animations</span>
+            <Switch label="Animations" checked={motion} onChange={changeMotion} />
           </div>
           {canScore && (
             <>

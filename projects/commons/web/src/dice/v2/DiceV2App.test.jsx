@@ -82,6 +82,21 @@ describe('Dice v2 (Roman ride)', () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
+    it('starts with animations on and remembers turning them off across games', () => {
+      const animations = () => screen.getByRole('switch', { name: 'Animations' });
+      try {
+        tap('Game options');
+        expect(animations().getAttribute('aria-checked')).toBe('true');
+        fireEvent.click(animations());
+        cleanup();
+        renderV2('/dice/demo');
+        tap('Game options');
+        expect(animations().getAttribute('aria-checked')).toBe('false');
+      } finally {
+        localStorage.removeItem('dice.motion');
+      }
+    });
+
     it('records one-tap outcomes for the player up next and undoes each in one tap', () => {
       expectScore(0, 0);
       expect(pad().getByRole('heading', { name: 'Alex threw' })).toBeTruthy();
