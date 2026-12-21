@@ -210,6 +210,18 @@ def test_valid_rules_remain_projectable_for_the_first_point():
     assert projection.score == [1, 0]
 
 
+@pytest.mark.parametrize(("version", "penalty"), [(1, 2), (2, 1)])
+def test_self_sink_uses_saved_scoring_version(version, penalty):
+    rules = {**ROW["rules_snapshot"], "scoring_version": version}
+    row = {**ROW, "rules_snapshot": rules}
+    match = {"match_id": row["id"], "team_order": row["team_order"], "teams": row["teams"]}
+    event = translate_command(row, [], command("record_throw", thrower_id="p1", outcome="self_sink"), USER)[0]
+    assert event["score_delta"] == [0, penalty]
+    assert project_dice_live(match, rules, [event]).score == [0, penalty]
+    with pytest.raises(DiceLiveError):
+        project_dice_live(match, rules, [{**event, "score_delta": [0, 3 - penalty]}])
+
+
 def test_record_throw_derives_team_and_score_from_roster_and_outcome():
     event = translate_command(ROW, [], command("record_throw", thrower_id="p1", outcome="point"), USER)[0]
     assert event["throwing_team_id"] == "team1"
@@ -274,6 +286,19 @@ def test_table_hit_catcher_must_be_on_receiving_team():
 def test_non_caught_throw_rejects_catcher_attribution():
     with pytest.raises(ValidationError, match="only for caught throws"):
         command("record_throw", thrower_id="p1", outcome="miss", catcher_id="p2")
+
+
+def test_uncaught_fifa_keeps_the_kick_without_a_point_or_save():
+    event = translate_command(
+        ROW, [], command("record_throw", thrower_id="p1", outcome="fifa",
+                         fifa={"finish": "no_catch", "kicker_id": "p2"}), USER,
+    )[0]
+    match = {"match_id": "match-1", "team_order": ROW["team_order"], "teams": ROW["teams"]}
+    projection = project_dice_live(match, ROW["rules_snapshot"], [event])
+    assert projection.score == [0, 0]
+    assert projection.player_stats["p2"].fifa_kicks == 1
+    assert projection.player_stats["p1"].fifa_saves == 0
+    assert projection.player_stats["p1"].outcomes.fifa == 1
 
 
 def test_saved_fifa_goal_is_server_derived_as_no_point():
@@ -608,3 +633,25 @@ def test_loopback_bridge_publishes_partial_result_reopens_and_reuses_identity():
     assert result.returncode == 0, result.stderr
     result_id, state, players, stats_complete, event_count = result.stdout.strip().splitlines()[-1].split("|")
     assert result_id and state == "official" and players == "4" and stats_complete == "f" and event_count == "3"
+
+
+def test_save_extends_the_winning_score_and_restarts_with_the_trailing_team():
+    from dice.stats_summary import compute_live_ui_hints
+
+    match = {"match_id": "match-1", "team_order": ROW["team_order"], "teams": ROW["teams"]}
+    events = translate_command(ROW, [], command("fix_score", score=[5, 3], coverage="partial"), USER)
+    row = {**ROW, "score": [5, 3], "status": "ready_to_finish"}
+    extension = command("extend_game", expected_version=1, client_command_id="save", extended_target=7)
+    events += translate_command(row, events, extension, USER)
+    projection = project_dice_live(match, ROW["rules_snapshot"], events)
+    assert projection.score == [5, 3]
+    assert projection.extended_target == 7
+    assert projection.status == "active"
+    assert compute_live_ui_hints(row, events)["suggested_thrower_id"] == "p2"
+    with pytest.raises(DiceLiveError):
+        project_dice_live(match, ROW["rules_snapshot"], [events[0], {**events[1], "extended_target": 5}])
+    for index in (2, 3):
+        point = command("record_throw", expected_version=index, client_command_id=str(index), thrower_id="p1", outcome="point")
+        events += translate_command(row, events, point, USER)
+        projected = project_dice_live(match, ROW["rules_snapshot"], events)
+        assert projected.status == ("active" if index == 2 else "ready_to_finish")

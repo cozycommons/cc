@@ -10,6 +10,7 @@ import pytest
 
 from dice import notifications, repository, routes
 from dice.live_service import create_live_match
+from dice.live_turns import read_turn
 from dice.schemas import DiceGame, GamePlayerOut
 from dice.stats_summary import compute_live_ui_hints, compute_stats_summary
 from dice.virtual_currency import reconcile_match_winner_markets
@@ -318,3 +319,13 @@ def test_stats_summary_route_scrubs_anonymous_players(monkeypatch):
     names = {row["display_name"] for row in body["active_streaks"]}
     assert "Alice" not in names
     assert any(name.startswith("Anonymous ") for name in names)
+
+def test_extra_throw_scores_without_spending_the_next_slot():
+    teams = {"blue": ["a", "b"], "clay": ["c", "d"]}
+    plays = [
+        {"kind": "observation", "thrower_id": player, "outcome": result}
+        for player, result in [("a", "miss"), ("a", "point"), ("b", "point"), ("b", "sink")]
+    ]
+    assert read_turn(list(teams), teams, plays[:2], scoring_version=2).thrower_id == "b"
+    assert read_turn(list(teams), teams, plays, scoring_version=2).thrower_id == "c"
+    assert read_turn(list(teams), teams, plays[:2], scoring_version=1).thrower_id == "c"

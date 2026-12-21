@@ -284,7 +284,7 @@ class LivePulsePointOut(BaseModel):
     kind: Literal["start", "play", "correction", "reopen", "retoss", "score_update", "finish"]
     outcome: str | None = None
     thrower_id: str | None = None
-    fifa_finish: Literal["goal", "kick_catch", "goal_saved"] | None = None
+    fifa_finish: Literal["goal", "kick_catch", "goal_saved", "no_catch"] | None = None
     fifa_actor_id: str | None = None
 
 
