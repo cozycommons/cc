@@ -151,4 +151,15 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(within(spotlight).getByRole('link', { name: 'Open Lobby' }).getAttribute('href')).toBe('/arcade/h1');
     expect(within(spotlight).getByRole('link', { name: 'Cozy Launcher Setup' }).getAttribute('href')).toBe('/arcade/launcher');
   });
+
+  it('lists TimeSplitters 2 as a Cozy Launcher game next to MWR', () => {
+    renderLobby();
+    const shelf = screen.getByRole('heading', { name: /Cozy Launcher Games/ }).closest('section');
+    expect(within(shelf).getByRole('link', { name: 'TimeSplitters 2' }).getAttribute('href')).toBe('/arcade/ts2');
+
+    const picker = screen.getByRole('navigation', { name: 'Xbox Games' });
+    fireEvent.click(within(picker).getByRole('button', { name: /TimeSplitters 2/ }));
+    const spotlight = screen.getByRole('heading', { name: 'TimeSplitters 2' }).closest('section');
+    expect(within(spotlight).getByRole('link', { name: 'Open Lobby' }).getAttribute('href')).toBe('/arcade/ts2');
+  });
 });

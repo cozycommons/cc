@@ -11,9 +11,9 @@ function resolveThumb(game) {
   return playerAssetUrl(game?.thumb_url);
 }
 
-const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
+const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1', timesplitters2: '/arcade/ts2'};
 
-const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1', h1: '/arcade/h1'};
+const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1', h1: '/arcade/h1', timesplitters2: '/arcade/ts2'};
 
 function modeLink(id) {
   if (LOBBY_PATHS[id]) return LOBBY_PATHS[id];
@@ -115,14 +115,26 @@ const CLASSICS = {
     highlights: ['Private friends & bots', '1-Click Cozy Launcher', 'Shared sensitivity & FOV'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse', 'ADS': 'Right click', Jump: 'Space', Sprint: 'Shift', Crouch: 'C', Prone: 'Ctrl', Reload: 'R'},
   },
+  timesplitters2: {
+    genre: 'Xbox · FPS', by: 'Free Radical · split2-recomp', site: 'Cozy Link', year: 2002,
+    renderer: 'Native · System Link',
+    summary: 'Native Windows & Apple Silicon Mac port with 4-player split-screen, AI bots, and zero-port-forwarding System Link rooms.',
+    highlights: ['System Link via Cozy Link', '4P split-screen + bots', 'Bring your own Xbox disc'],
+    controls: {Move: 'Left stick / WASD', 'Aim & fire': 'Right stick / Mouse', Reload: 'X / R', 'Switch weapon': 'Y / Q', Crouch: 'L3 / C', Pause: 'Start / Esc'},
+  },
 };
 
-const H1_SPOTLIGHT_ENTRY = {
-  id: 'h1',
-  title: 'MWR',
-  kind: 'launcher',
-  coop: true,
-};
+const LAUNCHER_SPOTLIGHT_ENTRIES = [
+  {id: 'h1', title: 'MWR', kind: 'launcher', coop: true},
+  {id: 'timesplitters2', title: 'TimeSplitters 2', kind: 'launcher', coop: true},
+];
+
+const LAUNCHER_SHELF = [
+  {id: 'h1', title: 'MWR', to: '/arcade/h1', tag: 'Cozy Launcher · Bots', meta: 'PC · FPS · 2016',
+    summary: 'Private friends & bots matches launched straight from Cozy Commons with your own local PC install.'},
+  {id: 'timesplitters2', title: 'TimeSplitters 2', to: '/arcade/ts2', tag: 'Cozy Link · System Link', meta: 'Xbox · FPS · 2002',
+    summary: 'Native split2-recomp System Link rooms over Cozy Link. Bring your own Xbox disc image.'},
+];
 
 const MINECRAFT_BETA_ENTRY = {
   id: 'minecraft-beta',
@@ -433,7 +445,7 @@ export default function ModeLobby({
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
   const xboxGames = games.filter(game => isXbox(game));
   const baseSpotlight = xboxGames.length ? xboxGames : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
-  const spotlight = baseSpotlight.length ? [...baseSpotlight, H1_SPOTLIGHT_ENTRY] : [];
+  const spotlight = baseSpotlight.length ? [...baseSpotlight, ...LAUNCHER_SPOTLIGHT_ENTRIES] : [];
   const priorityCovers = spotlight.length && !detail ? 1 : 2;
   const classicCatalog = hub
     ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
@@ -472,29 +484,27 @@ export default function ModeLobby({
         </section>}
         {!detail && <section className="portal-panel portal-catalog" aria-labelledby="portal-tunnel-lobbies">
           <h2 id="portal-tunnel-lobbies">
-            <Users />Cozy Launcher Games <span aria-hidden="true">1 game</span>
+            <Users />Cozy Launcher Games <span aria-hidden="true">{LAUNCHER_SHELF.length} games</span>
             <span className="portal-head-links">
               <Link to="/arcade/lobbies">All Multiplayer</Link>
               <Link to="/arcade/launcher">Cozy Launcher</Link>
             </span>
           </h2>
-          <ul className="portal-grid portal-grid--single">
-            <li>
-              <Link className="portal-card" to="/arcade/h1" aria-label="MWR">
-                <span className="portal-cover" data-mode="h1"><ModeArt mode="h1" /></span>
+          <ul className="portal-grid">
+            {LAUNCHER_SHELF.map(entry => <li key={entry.id}>
+              <Link className="portal-card" to={entry.to} aria-label={entry.title}>
+                <span className="portal-cover" data-mode={entry.id}><ModeArt mode={entry.id} /></span>
                 <span className="portal-card-head">
-                  <strong>MWR</strong>
-                  <span className="portal-tag">Cozy Launcher · Bots</span>
+                  <strong>{entry.title}</strong>
+                  <span className="portal-tag">{entry.tag}</span>
                 </span>
-                <span className="portal-summary">
-                  Private friends &amp; bots matches launched straight from Cozy Commons with your own local PC install.
-                </span>
+                <span className="portal-summary">{entry.summary}</span>
                 <span className="portal-card-foot">
-                  <span>PC · FPS · 2016</span>
+                  <span>{entry.meta}</span>
                   <span>Open lobby <ChevronRight size={14} /></span>
                 </span>
               </Link>
-            </li>
+            </li>)}
           </ul>
         </section>}
         {guestSeat}

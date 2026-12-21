@@ -66,6 +66,15 @@ const SUPPORTED_GAMES = [
     releaseUrl: 'https://github.com/cozycommons/h1-mod/releases/tag/v2.1.1-cozy.1',
     storeUrl: 'https://store.steampowered.com/app/393100/',
   },
+  {
+    id: 'timesplitters2',
+    name: 'TimeSplitters 2',
+    lobbyTo: '/arcade/ts2',
+    tags: ['Cozy Link', 'System Link Rooms'],
+    summary: 'Run split2-recomp with your own Xbox disc image and Cozy Link joins your System Link room. No port forwarding.',
+    meta: 'Xbox · FPS · 2002',
+    releaseUrl: 'https://github.com/phobos665/split2-recomp/releases/tag/v0.5.2',
+  },
 ];
 
 function CozyLauncherEmblem() {
@@ -419,9 +428,9 @@ export default function LauncherPage() {
             <section className="portal-panel portal-catalog" aria-labelledby="launcher-games-title">
               <h2 id="launcher-games-title">
                 <Rocket />
-                Compatible Games <span aria-hidden="true">{SUPPORTED_GAMES.length} game</span>
+                Compatible Games <span aria-hidden="true">{SUPPORTED_GAMES.length} games</span>
               </h2>
-              <ul className="portal-grid portal-grid--single">
+              <ul className="portal-grid">
                 {SUPPORTED_GAMES.map((game) => (
                   <li key={game.id}>
                     <div className="portal-card launcher-game-card">
@@ -447,9 +456,9 @@ export default function LauncherPage() {
                           <a href={game.releaseUrl} target="_blank" rel="noreferrer">
                             Pinned Build <ExternalLink size={12} aria-hidden="true" />
                           </a>
-                          <a href={game.storeUrl} target="_blank" rel="noreferrer">
+                          {game.storeUrl && <a href={game.storeUrl} target="_blank" rel="noreferrer">
                             Steam Store <ExternalLink size={12} aria-hidden="true" />
-                          </a>
+                          </a>}
                         </div>
                       </div>
                     </div>

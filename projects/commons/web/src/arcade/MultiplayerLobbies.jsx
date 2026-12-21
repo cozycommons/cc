@@ -19,6 +19,15 @@ const LAUNCHER_GAMES = [
     meta: 'PC · FPS · 2016',
     cta: 'Open lobby',
   },
+  {
+    id: 'timesplitters2',
+    title: 'TimeSplitters 2',
+    to: '/arcade/ts2',
+    tags: ['Cozy Link', 'System Link Rooms'],
+    summary: 'Native split2-recomp System Link rooms over Cozy Link. Bring your own Xbox disc image.',
+    meta: 'Xbox · FPS · 2002',
+    cta: 'Open lobby',
+  },
 ];
 
 const BROWSER_MULTIPLAYER_GAMES = [
@@ -143,7 +152,7 @@ export default function MultiplayerLobbies() {
             <section className="portal-panel portal-catalog" aria-labelledby="lobbies-pc-tunnel">
               <h2 id="lobbies-pc-tunnel">
                 <Rocket />
-                Cozy Launcher Games <span aria-hidden="true">{LAUNCHER_GAMES.length} game</span>
+                Cozy Launcher Games <span aria-hidden="true">{LAUNCHER_GAMES.length} games</span>
               </h2>
               <ul className={LAUNCHER_GAMES.length === 1 ? 'portal-grid portal-grid--single' : 'portal-grid'}>
                 {LAUNCHER_GAMES.map((entry) => (
