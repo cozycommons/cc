@@ -106,7 +106,7 @@ function RecordedPlay({ games }) {
       <div>
         <SectionLabel>Recorded play</SectionLabel>
         <div className="jk-card p-4 text-sm" style={{ color: 'var(--text-tertiary)' }}>
-          No stats yet! Play a game using the Live Game Feature.
+          No stats yet. Play a live game to record stats.
         </div>
       </div>
     );

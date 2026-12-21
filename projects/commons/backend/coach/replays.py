@@ -76,14 +76,19 @@ def _normalize_played_at(value: Any) -> str | None:
     """Normalize ISO strings or epoch timestamps (seconds or ms) into UTC ISO-8601, or None."""
     if value is None or isinstance(value, bool):
         return None
+    min_dt = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    max_dt = datetime.now(timezone.utc) + timedelta(hours=24)
     if isinstance(value, str):
         parsed = _parse_iso(value)
-        return parsed.isoformat() if parsed is not None else None
+        if parsed is None:
+            return None
+        parsed_utc = parsed.astimezone(timezone.utc)
+        return parsed_utc.isoformat() if min_dt <= parsed_utc <= max_dt else None
     if isinstance(value, (int, float)):
         ts = float(value)
         if ts > 1e11:
             ts /= 1000.0
-        if 946684800 <= ts <= 4102444800:  # 2000-01-01 .. 2100-01-01
+        if min_dt.timestamp() <= ts <= max_dt.timestamp():
             return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
     return None
 

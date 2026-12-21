@@ -36,13 +36,22 @@ type fakeCache struct {
 	state     string
 	completed []string
 	failed    []string
-	beats     int
+	beatMu    sync.Mutex
+	beats     []string
 	tasks     []map[string]any
 }
 
 var contentRange = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
 
 func (c *fakeCache) serve(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/fridge/node/tasks/") && strings.HasSuffix(r.URL.Path, "/heartbeat") {
+		body, _ := io.ReadAll(r.Body)
+		c.beatMu.Lock()
+		c.beats = append(c.beats, string(bytes.TrimSpace(body)))
+		c.beatMu.Unlock()
+		writeJSON(w, map[string]any{"state": "running"})
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r.Header.Get("Authorization") != "Bearer fnode_cache_token_0000000000" {
@@ -61,9 +70,6 @@ func (c *fakeCache) serve(w http.ResponseWriter, r *http.Request) {
 		c.tasks = c.tasks[1:]
 	case r.URL.Path == "/fridge/node/heartbeat":
 		writeJSON(w, map[string]any{"server_time": time.Now().UTC()})
-	case strings.HasSuffix(r.URL.Path, "/heartbeat"):
-		c.beats++
-		writeJSON(w, map[string]any{"state": "running"})
 	case strings.HasSuffix(r.URL.Path, "/complete"):
 		body, _ := io.ReadAll(r.Body)
 		c.completed = append(c.completed, string(bytes.TrimSpace(body)))
@@ -267,6 +273,40 @@ func TestServeThawsAClaimedTaskAndCompletes(t *testing.T) {
 	}
 }
 
+type slowMembers struct{ beaten func() bool }
+
+func (m slowMembers) StreamMember(ctx context.Context, _, _ string, w io.Writer) error {
+	for !m.beaten() {
+		if err := wait(ctx, time.Millisecond); err != nil {
+			return err
+		}
+	}
+	_, err := w.Write([]byte("done"))
+	return err
+}
+
+func TestThawHoldsAShortLeaseWhileItWorks(t *testing.T) {
+	fc, c := newCache(t, []byte("done"))
+	params, _ := json.Marshal(ThawParams{ItemID: testItem, Path: "a.mp4", Size: 4})
+	beats := func() []string {
+		fc.beatMu.Lock()
+		defer fc.beatMu.Unlock()
+		return append([]string(nil), fc.beats...)
+	}
+	o := ServeOptions{Members: slowMembers{func() bool { return len(beats()) >= 3 }}, TaskBeat: time.Millisecond}
+	o.defaults()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := runThaw(ctx, c, Task{ID: "task-3", Kind: "thaw", SHA256: strings.Repeat("a", 64), Params: params}, o); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range beats() {
+		if b != `{"lease_seconds":30}` {
+			t.Fatalf("beat %s", b)
+		}
+	}
+}
+
 func TestServeFailsBadThawParams(t *testing.T) {
 	_, c := newCache(t, nil)
 	fc := &fakeCache{}
@@ -279,5 +319,34 @@ func TestServeFailsBadThawParams(t *testing.T) {
 	}
 	if len(fc.failed) != 1 || fc.failed[0] != `{"code":"bad_task"}` {
 		t.Fatalf("failed %v", fc.failed)
+	}
+}
+
+func TestUploadStartsWithASmallPieceAndGrows(t *testing.T) {
+	plain := member(5<<20 + 10)
+	fc, c := newCache(t, plain)
+	reads := 0
+	if _, err := (Upload{Client: c, Item: testItem, Size: int64(len(plain)), Stream: streamOf(plain, &reads)}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := "bytes 0-262143/5242890,bytes 262144-524287/5242890,bytes 524288-1048575/5242890,bytes 1048576-2097151/5242890,bytes 2097152-4194303/5242890,bytes 4194304-5242889/5242890"
+	if got := strings.Join(fc.ranges, ","); got != want {
+		t.Fatalf("ranges %s", got)
+	}
+}
+
+func TestClaimAsksTheServerToHoldTheRequest(t *testing.T) {
+	asked := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.URL.RequestURI()
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+	c := &Client{Server: srv.URL, Token: "t"}
+	if task, err := c.Claim(context.Background(), 5*time.Second, "thaw"); task != nil || err != nil {
+		t.Fatalf("%v %v", task, err)
+	}
+	if got := <-asked; got != "/fridge/node/tasks/claim?wait_seconds=5" {
+		t.Fatalf("asked %s", got)
 	}
 }

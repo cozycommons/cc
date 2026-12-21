@@ -331,7 +331,11 @@ def create_live_match(
     }
     for attempt in range(2):
         try:
-            return client.rpc("dice_live_create_match", parameters).execute().data
+            created = client.rpc("dice_live_create_match", parameters).execute().data
+            clear_cache = getattr(client, "clear_cache", None)
+            if callable(clear_cache):
+                clear_cache()
+            return created
         except Exception as error:  # noqa: BLE001 - retry an ambiguous transport result
             if "dice_live.create_idempotency_conflict" in str(error):
                 raise ValueError("idempotency key conflicts with an earlier request") from error

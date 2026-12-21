@@ -237,6 +237,14 @@ coverage-chain mechanics. During a dispute it should pause rather than publish
 a provisional score. Scoring requires a registered user to join as a referee;
 there is no rollout flag or classic Dice fallback.
 
+Teammates throw once each, then the dice pass to the other team. If both
+teammates score a `point` or `sink`, they get the dice back and throw again, for
+as long as both keep scoring.
+
+A game is over when the target and win-by are met. The table may still offer the
+trailing team a save: scoring continues, and the game reopens if the save brings
+the score back inside the win-by. A save is never automatic.
+
 Exact possession, attempt number, and next thrower are advisory in contract
 v1. Partial coverage can omit the facts needed to reconstruct them. The UI may
 suggest the next player, but must permit an override and fall back to unknown

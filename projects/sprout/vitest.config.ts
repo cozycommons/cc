@@ -5,7 +5,7 @@ export default defineConfig({
     disableConsoleIntercept: true,
     projects: [
       { test: { name: "worker", include: ["tests/**/*.test.ts"] } },
-      { test: { name: "frontend", environment: "jsdom", include: ["frontend/**/*.test.{jsx,tsx}"] } },
+      { test: { name: "frontend", environment: "jsdom", include: ["frontend/**/*.test.{jsx,ts,tsx}"] } },
     ],
   },
 });

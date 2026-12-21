@@ -78,7 +78,7 @@ function JoinTrip({ joinId, invitation, request, displayName, onJoined, onCancel
 }
 
 function TripList({ groups, userId }) {
-  if (!groups.length) return <div className="trips-empty"><Suitcase size={64} className="trips-empty-doodle" /><p>No trips yet. Pack one, or bring yours over from Splitwise.</p></div>;
+  if (!groups.length) return <div className="trips-empty"><Suitcase size={64} className="trips-empty-doodle" /><p>No trips yet. Create one, or import from Splitwise.</p></div>;
   return <ul className="trips-trip-list">{groups.map((g) => {
     const myId = g.members.find((m) => m.user_id === userId)?.id;
     const balance = g.balances[myId] || 0;
@@ -144,7 +144,7 @@ function Workspace({ auth, tripId, joinId, invitation, onEditProfile }) {
   }
   return <>
     {deletedNotice && <p role="status" className="trips-notice">{deletedNotice}</p>}
-    <section className="trips-heading trips-heading--home"><div><p className="trips-greeting">Hi {displayName.split(/\s+/)[0]}, where to next?</p><h1 tabIndex={-1}>Your trips</h1>
+    <section className="trips-heading trips-heading--home"><div><h1 tabIndex={-1}>Your trips</h1>
       {overall(groups, auth.user.id)?.map(({ amount, text }) => <p key={text} className={`trips-overall ${amount > 0 ? 'trips-positive' : amount < 0 ? 'trips-owe' : ''}`}>{text}</p>)}</div><div className="trips-home-actions">
       <Button onClick={() => setImporting(true)}><Download size={15} aria-hidden="true" />Import from Splitwise</Button>
       <Button variant="primary" onClick={() => setCreating(true)}><Plus size={17} aria-hidden="true" />New trip</Button></div></section>

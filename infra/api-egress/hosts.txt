@@ -10,6 +10,8 @@ registerdisney.go.com
 fan.api.espn.com
 cdn.nba.com
 gbfs.lyft.com
+maps.app.goo.gl
+goo.gl
 vital.cozycommons.dev
 api.open-meteo.com
 api.partiful.com

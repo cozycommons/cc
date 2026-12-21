@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
+import { Navigate, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import DiceHeader from './DiceHeader.jsx';
 import { useDiceAuth } from './useDiceAuth.js';
 import { claimDiceResources } from './resourceCache.js';
@@ -22,21 +22,38 @@ import Stats from './pages/Stats.jsx';
 import DuoDetail from './pages/DuoDetail.jsx';
 import StreakDetail from './pages/StreakDetail.jsx';
 import Settings from './pages/Settings.jsx';
+import DiceV2App from './v2/DiceV2App.jsx';
+import { canToggleDiceV2, useDiceV2Flag } from './v2/flag.js';
 import './dice-theme.css';
 
 export default function DiceApp() {
   const auth = useDiceAuth();
+  const { enabled: v2Enabled, setEnabled: setV2Enabled } = useDiceV2Flag();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const authScope = auth.user?.id || 'anonymous';
   // During render, before any page in this scope reads the cache.
   claimDiceResources(authScope);
+  const switchToClassic = () => {
+    setV2Enabled(false);
+    if (
+      pathname.startsWith('/dice/demo')
+      || pathname.startsWith('/dice/ranks')
+      || pathname.startsWith('/dice/you')
+    ) {
+      navigate('/dice', { replace: true });
+    }
+  };
+  if (v2Enabled) {
+    return <DiceV2App auth={auth} onSwitchClassic={switchToClassic} />;
+  }
   const privateRoute = (element) => {
     if (auth.loading) return null;
     return auth.token && auth.profile ? element : <Navigate replace to="/dice" />;
   };
   return (
     <div className="jk-dice min-h-screen">
-      <DiceHeader auth={auth} />
+      <DiceHeader auth={auth} onEnableV2={canToggleDiceV2(auth) ? () => setV2Enabled(true) : null} />
       {/* Keyed by path so each page eases in on navigation (a query-string change such as a Stats tab does not). */}
       <div key={pathname} className="jk-route-enter">
       <Routes key={authScope}>
@@ -62,6 +79,7 @@ export default function DiceApp() {
         <Route path="live" element={privateRoute(<LiveLobby auth={auth} />)} />
         <Route path="live/:matchId" element={privateRoute(<LiveGame auth={auth} />)} />
         <Route path="settings" element={privateRoute(<Settings auth={auth} />)} />
+        <Route path="*" element={<Navigate replace to="/dice" />} />
       </Routes>
       </div>
     </div>

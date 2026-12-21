@@ -25,6 +25,10 @@ from dice.live_probability import MODEL_ID, MODEL_VERSION, project_live_history,
 from dice.live_service import append_command, create_live_match, set_membership
 from dice.live_types import DiceLiveError, DiceLiveProjection, SavedRules
 from dice.live_pregame import pregame_probability as _pregame_probability
+from dice.stats_summary import compute_live_ui_hints, compute_stats_summary
+from dice.throw_odds import MODEL_ID as THROW_MODEL_ID, MODEL_VERSION as THROW_MODEL_VERSION, current_win_probability
+from dice.throw_odds_report import compare_live_odds
+from dice.throw_records import throw_history_for_match
 from dice.virtual_currency import (
     fixed_winner_selections,
     reconcile_match_winner_markets,
@@ -87,6 +91,7 @@ from dice.schemas import (
     DiceFeatures,
     DiceFeatureUpdate,
     DiceProfile,
+    DiceStatsSummaryOut,
     DiceTournament,
     EnrollRequest,
     GameComment,
@@ -114,6 +119,8 @@ from dice.schemas import (
     LivePulseOut,
     LivePulsePointOut,
     LivePulseVirtualOut,
+    ThrowOddsOut,
+    ThrowOddsReportOut,
     VirtualBankrollOut,
     VirtualLeaderboardEntry,
     VirtualMarketOut,
@@ -364,7 +371,9 @@ def _live_output(request: Request, row: dict, *, detail: bool = False):
     }
     data["referees"] = refs
     if detail:
-        data["events"] = _live_events(request, row["id"])
+        events = _live_events(request, row["id"])
+        data["events"] = events
+        data["ui_hints"] = compute_live_ui_hints(row, events)
         return LiveMatchDetailOut.model_validate(data)
     return LiveMatchOut.model_validate(data)
 
@@ -537,6 +546,7 @@ def get_live_pulse(request: Request, match_id: str, auth: AuthedUser = Depends(r
     except Exception:
         logger.warning("Live pulse pick context unavailable", exc_info=True)
         virtual = None
+    throw_odds = _throw_odds(request, row, events, pregame_probability)
     return _finished_live_out(request, auth, row, LivePulseOut(
         match_version=row["version"],
         model_id=MODEL_ID,
@@ -557,8 +567,34 @@ def get_live_pulse(request: Request, match_id: str, auth: AuthedUser = Depends(r
             fifa_finish=point.fifa_finish,
             fifa_actor_id=point.fifa_actor_id,
         ) for point in history],
+        throw_odds=throw_odds,
         virtual=virtual,
     ))
+
+
+def _throw_odds(request: Request, row: dict, events: list[dict], pregame: float) -> ThrowOddsOut | None:
+    if row.get("status") == "completed":
+        return None
+    try:
+        history = throw_history_for_match(request.app.state.supabase_admin, row["id"], row["created_at"])
+        probability = current_win_probability(row, events, history, pregame)
+    except Exception:
+        logger.warning("Throw-by-throw odds unavailable", exc_info=True)
+        return None
+    if probability is None:
+        return None
+    return ThrowOddsOut(
+        model_id=THROW_MODEL_ID, model_version=THROW_MODEL_VERSION, team1_win_probability=probability
+    )
+
+
+@router.get("/admin/live-odds-report", response_model=ThrowOddsReportOut)
+def get_live_odds_report(
+    request: Request, auth: AuthedUser = Depends(require_live_authenticated_user)
+) -> ThrowOddsReportOut:
+    if not auth.is_admin:
+        raise HTTPException(status_code=403, detail="Admins only")
+    return ThrowOddsReportOut(**compare_live_odds(request.app.state.supabase_admin))
 
 
 def _finished_live_out(request: Request, auth: AuthedUser, row: dict, payload):
@@ -583,6 +619,9 @@ def open_virtual_bankroll(request: Request, tournament_id: str, auth: AuthedUser
     except Exception as error:
         code = "dice_virtual.not_enrolled" if "not_enrolled" in str(error) else "dice_virtual.bankroll_unavailable"
         raise HTTPException(status_code=403 if code.endswith("not_enrolled") else 422, detail={"code": code})
+    clear_cache = getattr(request.app.state.supabase_admin, "clear_cache", None)
+    if callable(clear_cache):
+        clear_cache()
     return VirtualBankrollOut(tournament_id=tournament_id, balance=balance)
 
 
@@ -596,7 +635,8 @@ def get_virtual_leaderboard(
     auth: AuthedUser = Depends(require_live_authenticated_user),
 ):
     _require_live(request, auth)
-    return tournament_virtual_leaderboard(request.app.state.supabase_admin, tournament_id)
+    entries = tournament_virtual_leaderboard(request.app.state.supabase_admin, tournament_id)
+    return anonymizer_for(request, auth.user_id).scrub(entries)
 
 
 @router.get("/virtual/tournaments/{tournament_id}/markets", response_model=list[VirtualMarketOut])
@@ -667,7 +707,7 @@ def place_virtual_pick(request: Request, tournament_id: str, market_id: int, pay
                        auth: AuthedUser = Depends(require_live_authenticated_user)):
     _require_live(request, auth)
     try:
-        return request.app.state.supabase_admin.rpc("dice_virtual_place_pick", {
+        pick = request.app.state.supabase_admin.rpc("dice_virtual_place_pick", {
             "p_tournament_id": tournament_id, "p_market_id": market_id,
             "p_user_id": auth.user_id, "p_client_pick_id": payload.client_pick_id,
             "p_selection": payload.selection, "p_stake": payload.stake,
@@ -680,6 +720,10 @@ def place_virtual_pick(request: Request, tournament_id: str, market_id: int, pay
             if code in raw:
                 raise HTTPException(status_code=status, detail={"code": f"dice_virtual.{code}"})
         raise HTTPException(status_code=422, detail={"code": "dice_virtual.pick_rejected"})
+    clear_cache = getattr(request.app.state.supabase_admin, "clear_cache", None)
+    if callable(clear_cache):
+        clear_cache()
+    return pick
 
 
 @router.put("/live/games/{match_id}/referees/me", response_model=LiveMembershipOut)
@@ -824,8 +868,11 @@ def put_my_profile(
         if not auth.is_admin:
             raise HTTPException(status_code=403, detail="Only an admin can edit another profile")
         target_user_id = payload.user_id
+    clear_phone_number = (
+        "phone_number" in payload.model_fields_set and payload.phone_number is None
+    )
     try:
-        return update_profile(
+        updated = update_profile(
             request.app.state.supabase,
             target_user_id,
             payload.display_name,
@@ -833,7 +880,11 @@ def put_my_profile(
             payload.is_anonymous,
             payload.phone_number,
             payload.sms_notifications_enabled,
+            clear_phone_number=clear_phone_number,
         )
+        if target_user_id == auth.user_id:
+            return updated.model_copy(update={"is_admin": auth.is_admin})
+        return updated
     except ValueError as exc:
         status_code = 404 if "not found" in str(exc).lower() else 400
         raise HTTPException(status_code=status_code, detail=str(exc))
@@ -970,13 +1021,32 @@ def get_duo_detail_by_id(
     return anonymizer.scrub(dump(detail))
 
 
+@router.get("/stats/summary", response_model=DiceStatsSummaryOut)
+def get_stats_summary(
+    request: Request,
+    viewer: AuthedUser | None = Depends(get_optional_authenticated_user),
+) -> DiceStatsSummaryOut:
+    all_games = []
+    offset = 0
+    page_size = 200
+    while True:
+        page = list_games(request.app.state.supabase, page_size, offset)
+        all_games.extend(page)
+        if len(page) < page_size:
+            break
+        offset += page_size
+    summary = compute_stats_summary(all_games)
+    return anonymizer_for(request, _viewer_id(viewer)).scrub(summary)
+
+
 @router.get("/leaderboard/elo", response_model=list[LeaderboardEntry])
 def get_elo_leaderboard(
     request: Request,
     limit: int = Query(default=5, ge=1, le=500),
     include_provisional: bool = Query(default=False),
+    viewer: AuthedUser | None = Depends(get_optional_authenticated_user),
 ) -> list[LeaderboardEntry]:
-    return anonymizer_for(request).scrub(dump(list_elo_leaderboard(request.app.state.supabase, limit, include_provisional)))
+    return anonymizer_for(request, _viewer_id(viewer)).scrub(dump(list_elo_leaderboard(request.app.state.supabase, limit, include_provisional)))
 
 
 @router.get("/leaderboard/self-sinks", response_model=list[SelfSinkEntry])
@@ -984,8 +1054,9 @@ def get_self_sink_leaderboard(
     request: Request,
     limit: int = Query(default=5, ge=1, le=500),
     nonzero_only: bool = Query(default=True),
+    viewer: AuthedUser | None = Depends(get_optional_authenticated_user),
 ) -> list[SelfSinkEntry]:
-    return anonymizer_for(request).scrub(dump(list_self_sink_leaderboard(request.app.state.supabase, limit, nonzero_only)))
+    return anonymizer_for(request, _viewer_id(viewer)).scrub(dump(list_self_sink_leaderboard(request.app.state.supabase, limit, nonzero_only)))
 
 
 @router.get("/leaderboard/sinks", response_model=list[SinkEntry])
@@ -993,8 +1064,9 @@ def get_sink_leaderboard(
     request: Request,
     limit: int = Query(default=5, ge=1, le=500),
     nonzero_only: bool = Query(default=True),
+    viewer: AuthedUser | None = Depends(get_optional_authenticated_user),
 ) -> list[SinkEntry]:
-    return anonymizer_for(request).scrub(dump(list_sink_leaderboard(request.app.state.supabase, limit, nonzero_only)))
+    return anonymizer_for(request, _viewer_id(viewer)).scrub(dump(list_sink_leaderboard(request.app.state.supabase, limit, nonzero_only)))
 
 
 @router.get("/games", response_model=list[DiceGame])
@@ -1002,8 +1074,9 @@ def get_games(
     request: Request,
     limit: int = Query(default=5, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    viewer: AuthedUser | None = Depends(get_optional_authenticated_user),
 ) -> list[DiceGame]:
-    return anonymizer_for(request).scrub(dump(list_games(request.app.state.supabase, limit, offset)))
+    return anonymizer_for(request, _viewer_id(viewer)).scrub(dump(list_games(request.app.state.supabase, limit, offset)))
 
 
 @router.get("/games/{game_id}", response_model=DiceGame)

@@ -728,3 +728,74 @@ A package manifest (version 3) can also carry asset-free standalone WebGL/WASM b
 - **Ephemeral VPS map data and per-account profile sync:**
   - `GET /arcade/s/{code}/data/maps.json` and `GET /arcade/s/{code}/data/maps/{filename}` stream optional unbacked-up map files staged locally on the VPS under `ARCADE_EPHEMERAL_DATA_DIR/<game_id>/maps` (default `/tmp/cozy-arcade-ephemeral`), gated strictly by a live share code and filename allowlist.
   - Signed-in Commons accounts sync their OPFS `save/` files, `config.toml`, performance preset, and up to 5 named save-state slots via `GET/PUT /arcade/web-profiles/{game_id}`, or via a game-scoped 7-day `wp.<jwt>` token (`POST /arcade/web-profiles/{game_id}/token` → `GET/PUT /arcade/s/{code}/profile`). Blobs are gzip-compressed (`<= 8 MiB`) in private Storage under `web-profiles/{user_id}/{game_id}.json.gz`.
+
+## Tailnet staging
+
+A private copy of Arcade on a tailnet, for playing with test accounts
+and two-player rooms. It runs the production backend and frontend images built
+from `main`, against its own synthetic Supabase project. It never reads or
+writes production data or uses production credentials. Everything lives in
+`scripts/arcade-staging/`. `<host>` below is the staging machine's tailnet name, `ARCADE_STAGING_TAILNET_HOST`.
+
+| Origin | URL | Serves |
+| --- | --- | --- |
+| Page | `https://<host>:8453/arcade` | frontend image (nginx, production CSP) plus `/staging/` sign-in |
+| Player | `https://<host>:8454` | backend image, player routes only (`ARCADE_PLAYER_ORIGIN`) |
+| API | `https://<host>:8455` | backend image, every other route |
+| Supabase | `https://<host>:8456` | staging project `cozy-arcade-staging` (auth) |
+
+Tailscale Serve keeps the `Host` header, so one backend container answers
+the player and API origins and the player-origin guard separates them as in
+production. The four ports are tailnet-only HTTPS Serve entries; Funnel is off.
+On the host, the containers listen on loopback: API 8871, page 8872, sign-in
+8873, Supabase 56321 (database 56322).
+
+**Sign-in.** Open `https://<host>:8453/staging/` and pick
+an account: `matthew` (Commons admin), `ada`, `grace`, `linus`, `katherine`,
+`alan` or `barbara`. `/staging/as/<name>?next=/arcade` signs in directly. It is
+an ordinary Supabase password grant against the staging project; the
+passwords exist only in the host's state file. The page stores the session the
+way supabase-js does, so the rest of the site is the production bundle. One
+browser profile holds one account; play the second side in a private window
+or another browser profile.
+
+The sign-in service and the API container refuse to start unless
+`ARCADE_STAGING=1`, every origin is `https://<tailnet host>:<port>`, the
+database is the staging project's loopback port, no variable names a
+production host, and no `.env.local` is present (`staging_guard.py`). Production
+never runs these files.
+
+**Commands** (in WSL, from this checkout):
+
+```bash
+python3 scripts/arcade-staging/stack.py setup          # staging Supabase project and host secrets
+python3 scripts/arcade-staging/stack.py deploy         # build main's images if main moved, then swap
+python3 scripts/arcade-staging/stack.py reset          # Arcade runs, standings and profiles back to the seed
+python3 scripts/arcade-staging/stack.py publish PACKAGE.tar.gz
+python3 scripts/arcade-staging/stack.py status
+python3 -m unittest discover -s scripts/arcade-staging  # the guard's tests
+```
+
+**Agents.** `play.mjs` drives the real page in headless Chromium:
+
+```bash
+node scripts/arcade-staging/play.mjs open --as ada --game sprint
+node scripts/arcade-staging/play.mjs sprint --as ada            # plays to the end, checks the saved run
+node scripts/arcade-staging/play.mjs room --as ada --with grace # live Battle room through its join link
+```
+
+Set `ARCADE_STAGING_PLAYWRIGHT` to a `playwright` or `playwright-core`
+package directory when it is not resolvable, and `ARCADE_STAGING_OUT` for
+screenshots and the JSON log.
+
+**Auto-deploy.** A host scheduler runs `deploy.py` every 15 minutes at low
+priority. It skips the pass while the host's player-active marker is fresh. It
+fast-forwards a clean arcade-games `main` and, when it moved, builds the
+package with `sdk/release.py` and publishes it through `/arcade/package` as
+the staging admin. It then runs `stack.py deploy origin/main`, which
+fast-forwards this checkout when it is clean, builds both images for a new
+`main` and swaps the containers. If the new build fails its health checks, the
+previous build is started again. Only the current and previous builds and
+packages are kept. `deployed.json` (WSL state) and `watchdog.json` (host
+state) record the SHAs; `watchdog.json` has `lag: true` when either deployment
+is behind its `origin/main` or the pass failed.

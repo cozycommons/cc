@@ -1,16 +1,17 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import CozyWabiLanding from './CozyWabiLanding.jsx';
 
-describe('home shelf', () => {
-  it('links the home projects and Cozy Apps directory', () => {
+describe('home shelves', () => {
+  it('links every project from a named shelf', () => {
     render(<MemoryRouter><CozyWabiLanding /></MemoryRouter>);
-    const apps = screen.getByRole('link', { name: 'Open Cozy Apps directory' });
-    expect(apps.getAttribute('href')).toBe('https://apps.cozycommons.dev');
-    expect(screen.getByRole('link', { name: /Open Tape/ })).toHaveAttribute('href', '/tape');
-    const links = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
-    for (const path of ['/dice', '/crowdset', '/fantasy', '/trips', '/bikes', '/floor-planner']) expect(links).toContain(path);
+    const destinations = (shelf) => within(screen.getByRole('region', { name: shelf }))
+      .getAllByRole('link').map((link) => link.getAttribute('href'));
+    expect(destinations('Play')).toEqual(['/arcade', '/dice', '/fantasy', '/tape']);
+    expect(destinations('City & trips')).toEqual(['/bikes', 'https://vital.cozycommons.dev', '/trips', '/crowdset']);
+    expect(destinations('Home & tools')).toEqual(['/chefs', '/floor-planner', '/fridge', 'https://sprout.cozycommons.dev']);
+    expect(screen.getByRole('link', { name: 'Open Cozy Apps directory' })).toHaveAttribute('href', 'https://apps.cozycommons.dev');
   });
 });

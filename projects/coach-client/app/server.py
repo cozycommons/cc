@@ -4,12 +4,15 @@ import ctypes
 import gzip
 import hashlib
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import math
 import os
 import re
 import subprocess
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -305,28 +308,36 @@ def remind_missing_replays(now: float) -> list[Json]:
     return fresh
 
 
-def show_toast(title: str, body: str) -> None:
+def show_toast(title: str, body: str) -> bool:
     if not WINDOWS:
         print(f"{title}. {body}", flush=True)
-        return
-    quote = lambda text: "'" + text.replace("'", "''") + "'"
+        return True
     script = (
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
         "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
         "[Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
         "$x = $t.GetElementsByTagName('text');"
-        f"$x.Item(0).AppendChild($t.CreateTextNode({quote(title)})) > $null;"
-        f"$x.Item(1).AppendChild($t.CreateTextNode({quote(body)})) > $null;"
-        f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier({quote(TOAST_APP_ID)})"
+        "$x.Item(0).AppendChild($t.CreateTextNode($env:TAPE_TOAST_TITLE)) > $null;"
+        "$x.Item(1).AppendChild($t.CreateTextNode($env:TAPE_TOAST_BODY)) > $null;"
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:TAPE_TOAST_APP_ID)"
         ".Show([Windows.UI.Notifications.ToastNotification]::new($t))"
     )
+    env = {
+        **os.environ,
+        "TAPE_TOAST_TITLE": str(title),
+        "TAPE_TOAST_BODY": str(body),
+        "TAPE_TOAST_APP_ID": TOAST_APP_ID,
+    }
     try:
-        subprocess.run(
+        done = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            env=env,
             capture_output=True, timeout=30, creationflags=WINDOWS_BACKGROUND,
         )
+        return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired) as err:
         print(f"Replay reminder failed: {err}", flush=True)
+        return False
 
 
 def location_of(kill: Json, puuid: str) -> Json | None:
@@ -548,7 +559,7 @@ def fetch_match(match_id: str) -> Json:
     if path.exists():
         return read_json(path, {})
     accounts = load_accounts()
-    regions = [accounts[0]["region"]] if accounts else ["na", "eu", "ap", "kr", "latam", "br"]
+    regions = list(dict.fromkeys([a["region"] for a in accounts if a.get("region")] + ["na", "eu", "ap", "kr", "latam", "br"]))
     for region in regions:
         try:
             match = henrik(f"/valorant/v4/match/{api_segment(region)}/{api_segment(match_id)}")["data"]
@@ -695,49 +706,54 @@ class ReplayJobs:
                     self.queue.append((path, sync))
                     self.errors.pop(path.stem, None)
                     queued.add(path)
-            if self.queue and self.worker is None:
+            if self.queue and (self.worker is None or not self.worker.is_alive()):
                 self.worker = threading.Thread(target=self.run, daemon=True)
                 self.worker.start()
 
     def run(self) -> None:
-        while True:
-            with self.lock:
-                if not self.queue:
-                    self.status = "idle"
-                    self.worker = None
-                    return
-            if games_running():
-                self.status = "waiting for VALORANT or Counter-Strike to close"
-                time.sleep(REPLAY_POLL_SECONDS)
-                continue
-            with self.lock:
-                vrf, sync = self.queue.pop(0)
-                self.active = vrf
-            try:
-                if sync:
-                    self.status = "syncing recent competitive matches"
-                    for a in load_accounts():
-                        try:
-                            sync_account_matches(a["name"], a["tag"], a["region"], "competitive", 1)
-                        except (ApiError, OSError) as err:
-                            # A cached match or the importer's match-by-id fallback may still work.
-                            print(f"Replay match sync failed: {err}", flush=True)
-                if games_running():
-                    self.defer_import(vrf)
-                    continue
-                self.import_one(vrf)
-            except ApiError as err:
-                if err.status == 404:
-                    _, delay = self.waiting_for_match.get(vrf.stem, (0, 30))
-                    due = time.monotonic() + delay if delay <= 240 else math.inf
-                    self.waiting_for_match[vrf.stem] = (due, delay * 2)
-                self.errors[vrf.stem] = str(err)[:300]
-            except Exception as err:
-                self.waiting_for_match.pop(vrf.stem, None)
-                self.errors[vrf.stem] = str(err)[:300]
-            finally:
+        try:
+            while True:
                 with self.lock:
-                    self.active = None
+                    if not self.queue:
+                        self.status = "idle"
+                        return
+                if games_running():
+                    self.status = "waiting for VALORANT or Counter-Strike to close"
+                    time.sleep(REPLAY_POLL_SECONDS)
+                    continue
+                with self.lock:
+                    vrf, sync = self.queue.pop(0)
+                    self.active = vrf
+                try:
+                    if sync:
+                        self.status = "syncing recent competitive matches"
+                        for a in load_accounts():
+                            try:
+                                sync_account_matches(a["name"], a["tag"], a["region"], "competitive", 1)
+                            except (ApiError, OSError) as err:
+                                # A cached match or the importer's match-by-id fallback may still work.
+                                print(f"Replay match sync failed: {err}", flush=True)
+                    if games_running():
+                        self.defer_import(vrf)
+                        continue
+                    self.import_one(vrf)
+                except ApiError as err:
+                    if err.status == 404:
+                        _, delay = self.waiting_for_match.get(vrf.stem, (0, 30))
+                        due = time.monotonic() + delay if delay <= 240 else math.inf
+                        self.waiting_for_match[vrf.stem] = (due, delay * 2)
+                    self.errors[vrf.stem] = str(err)[:300]
+                except Exception as err:
+                    self.waiting_for_match.pop(vrf.stem, None)
+                    self.errors[vrf.stem] = str(err)[:300]
+                finally:
+                    with self.lock:
+                        self.active = None
+        finally:
+            with self.lock:
+                self.active = None
+                self.status = "idle"
+                self.worker = None
 
     def defer_import(self, vrf: Path) -> None:
         with self.lock:
@@ -1102,10 +1118,15 @@ def queue_coaching_worker() -> None:
             if previous != inputs and not games_running():
                 subprocess.run([sys.executable, str(ROOT / "server.py"), "--refresh-coaching"],
                                cwd=ROOT, env={**os.environ, "TAPE_CLIENT_DATA": str(DATA.resolve())},
-                               check=True, timeout=900, creationflags=WINDOWS_BACKGROUND)
+                               capture_output=True, text=True, check=True, timeout=900, creationflags=WINDOWS_BACKGROUND)
                 previous = inputs
         except (OSError, subprocess.SubprocessError) as err:
             print(f"Queue coaching refresh: {err}", flush=True)
+        except StopIteration:
+            raise
+        except Exception as err:
+            print(f"Queue coaching refresh unexpected error: {err}", file=sys.stderr, flush=True)
+            traceback.print_exc(file=sys.stderr)
         time.sleep(60)
 
 
@@ -1142,11 +1163,14 @@ class ReplayWatcher:
         current = {}
         for name in sorted(glob.glob(DEMOS_GLOB)):
             path = Path(name)
-            if local_path(DATA / "replays", f"{path.stem}.json.gz").is_file():
+            try:
+                if local_path(DATA / "replays", f"{path.stem}.json.gz").is_file():
+                    continue
+            except (ApiError, ValueError):
                 continue
             try:
                 stat = path.stat()
-            except FileNotFoundError:  # A demo can disappear while a download is in progress.
+            except OSError:  # A demo can disappear or be locked while a download is in progress.
                 continue
             stamp = current[path] = (stat.st_size, stat.st_mtime_ns)
             if not stat.st_size or self.previous.get(path) != stamp:
@@ -1179,6 +1203,11 @@ class ReplayWatcher:
                 self.poll()
             except OSError as err:
                 print(f"Replay watcher: {err}", flush=True)
+            except StopIteration:
+                raise
+            except Exception as err:
+                print(f"Replay watcher unexpected error: {err}", file=sys.stderr, flush=True)
+                traceback.print_exc(file=sys.stderr)
             time.sleep(REPLAY_POLL_SECONDS)
 
 
@@ -2544,7 +2573,14 @@ def save_csgo_lab_feedback(payload: Json) -> dict:
     return {"ok": True, "entry": entry, "count": len(_read_csgo_lab_feedback())}
 
 
+MAX_BODY_BYTES = 8 * 1024 * 1024
+
+
 class Handler(BaseHTTPRequestHandler):
+    def setup(self) -> None:
+        self.request.settimeout(30.0)
+        super().setup()
+
     def log_message(self, fmt: str, *args: Any) -> None:
         sys.stderr.write("%s\n" % (fmt % args))
 
@@ -2579,7 +2615,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def body(self) -> Json:
-        length = int(self.headers.get("Content-Length") or 0)
+        raw_len = self.headers.get("Content-Length") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError as err:
+            raise ApiError(400, "Invalid Content-Length") from err
+        if length < 0:
+            raise ApiError(400, "Invalid Content-Length")
+        if length > MAX_BODY_BYTES:
+            raise ApiError(413, "Request body too large")
         return json.loads(self.rfile.read(length) or b"{}")
 
     def route(self, method: str) -> None:
@@ -2934,13 +2978,47 @@ class ReplayServer(ThreadingHTTPServer):
         release_idle(time.monotonic())
 
 
+class _RotatingLogStream:
+    """Thread-safe file-like wrapper backed by RotatingFileHandler for pythonw.exe stdio."""
+
+    encoding = "utf-8"
+
+    def __init__(self, log_path: Path, *, max_bytes: int = 5 * 1024 * 1024, backup_count: int = 2) -> None:
+        self._lock = threading.Lock()
+        self._handler = RotatingFileHandler(
+            log_path, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8", delay=True
+        )
+        self._handler.setFormatter(logging.Formatter("%(message)s"))
+        self._buf = ""
+
+    def isatty(self) -> bool:
+        return False
+
+    def write(self, data: str) -> int:
+        if not data:
+            return 0
+        with self._lock:
+            self._buf += data
+            while "\n" in self._buf:
+                line, self._buf = self._buf.split("\n", 1)
+                self._handler.emit(logging.LogRecord("tape", logging.INFO, "", 0, line, (), None))
+        return len(data)
+
+    def flush(self) -> None:
+        with self._lock:
+            if self._buf:
+                self._handler.emit(logging.LogRecord("tape", logging.INFO, "", 0, self._buf, (), None))
+                self._buf = ""
+            self._handler.flush()
+
+
 def _ensure_stdio(log_dir: Path) -> None:
-    """Redirect missing stdio streams (e.g. under Windows pythonw.exe) to a log file."""
+    """Redirect missing stdio streams (e.g. under Windows pythonw.exe) to a rotating log file."""
     if sys.stdout is not None and sys.stderr is not None:
         return
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        stream = (log_dir / "tape-client.log").open("a", encoding="utf-8", buffering=1)
+        stream: Any = _RotatingLogStream(log_dir / "tape-client.log")
     except OSError:
         stream = open(os.devnull, "w", encoding="utf-8")
     if sys.stdout is None:
@@ -2967,7 +3045,7 @@ def main() -> None:
         if WINDOWS:
             try:
                 JOBS.restore_recovery()
-            except (OSError, ValueError) as err:
+            except (OSError, ValueError, ApiError) as err:
                 print(f"Could not restore replay recovery state: {err}", flush=True)
             threading.Thread(target=ReplayWatcher(JOBS).run, daemon=True).start()
         else:
@@ -2979,6 +3057,7 @@ def main() -> None:
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["--refresh-coaching"]:
+        _ensure_stdio(DATA)
         refresh_coaching()
     elif args == ["--install-startup"]:
         import startup

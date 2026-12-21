@@ -247,3 +247,71 @@ func TestLimiterSpacesRequests(t *testing.T) {
 		t.Fatalf("requests not spaced: %v for %d", time.Since(start), f.requests)
 	}
 }
+
+func TestStreamReadsOneRangeAndResumesWhenTheConnectionDrops(t *testing.T) {
+	f, d := testDrive(t)
+	ctx := context.Background()
+	big := payload(600 << 10)
+	if _, err := d.Put(ctx, "a/big", bytes.NewReader(big), int64(len(big))); err != nil {
+		t.Fatal(err)
+	}
+	obj, err := d.Open(ctx, "a/big")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		cut    int
+		ranges int
+	}{{0, 1}, {200 << 10, 3}} {
+		f.cutAfter, f.ranges = c.cut, nil
+		s := obj.(remote.Streamer).Stream(ctx, 1000, 500<<10)
+		got, err := io.ReadAll(s)
+		s.Close()
+		if err != nil || !bytes.Equal(got, big[1000:1000+500<<10]) || len(f.ranges) != c.ranges {
+			t.Fatalf("cut %d: %d bytes, ranges %v, err %v", c.cut, len(got), f.ranges, err)
+		}
+	}
+}
+
+func TestAnExhaustedDownloadQuotaIsNotABadLogin(t *testing.T) {
+	f, d := testDrive(t)
+	f.fail = func(*http.Request) (int, string) { return 403, "downloadQuotaExceeded" }
+	if _, err := d.Open(context.Background(), "a/b"); !errors.Is(err, ErrQuota) || errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestLocatorStreamsDirectlyByIDWithoutMetadataLookups(t *testing.T) {
+	f, d := testDrive(t)
+	ctx := context.Background()
+	want := payload(300 << 10)
+	if _, err := d.Put(ctx, "a/clip.cold", bytes.NewReader(want), int64(len(want))); err != nil {
+		t.Fatal(err)
+	}
+	obj, err := d.Open(ctx, "a/clip.cold")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := d.ObjectID(obj)
+	if id == "" || d.Scope() == "" {
+		t.Fatalf("id=%q scope=%q", id, d.Scope())
+	}
+	f.ranges = nil
+	queries := 0
+	f.fail = func(r *http.Request) (int, string) {
+		if r.URL.Path == "/drive/v3/files" {
+			queries++
+		}
+		return 0, ""
+	}
+	direct := d.OpenID(ctx, id, obj.Size())
+	s := direct.(remote.Streamer).Stream(ctx, 4096, 128<<10)
+	got, err := io.ReadAll(s)
+	s.Close()
+	if err != nil || !bytes.Equal(got, want[4096:4096+128<<10]) {
+		t.Fatalf("got %d bytes, err %v", len(got), err)
+	}
+	if queries != 0 || len(f.ranges) != 1 {
+		t.Fatalf("queries=%d ranges=%v", queries, f.ranges)
+	}
+}

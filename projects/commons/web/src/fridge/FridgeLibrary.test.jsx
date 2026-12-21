@@ -60,7 +60,41 @@ const metrics = {
     window_egress_saved_usd: { s3_standard: 0.45 },
     monthly_total_saved_usd: { vs_vps_block_plus_s3_egress: 6.35, vs_s3_storage_plus_egress: 1.81, vs_supabase_storage_plus_egress: 1.69, vs_r2_storage: 0.89 },
   },
-  by_app: [],
+  by_app: [
+    {
+      app: 'sprout',
+      library_count: 1,
+      published_bytes: 2 * 1024 ** 3,
+      hot_hits: 9,
+      cold_thaws: 1,
+      evictions: 0,
+      hit_ratio: 0.9,
+      bytes_thawed: 1024 ** 3,
+      bytes_served: 5 * 1024 ** 3,
+    },
+    {
+      app: 'arcade',
+      library_count: 1,
+      published_bytes: 512 * 1024 ** 2,
+      hot_hits: 4,
+      cold_thaws: 0,
+      evictions: 0,
+      hit_ratio: 1,
+      bytes_thawed: 0,
+      bytes_served: 1024 ** 3,
+    },
+    {
+      app: 'direct',
+      library_count: 2,
+      published_bytes: 512 * 1024 ** 2,
+      hot_hits: 0,
+      cold_thaws: 0,
+      evictions: 0,
+      hit_ratio: null,
+      bytes_thawed: 0,
+      bytes_served: 0,
+    },
+  ],
   by_endpoint: [
     {
       app: 'sprout',
@@ -80,6 +114,17 @@ const metrics = {
 
 const emptyMetrics = {
   ...metrics,
+  totals: {
+    hot_hits: 0,
+    cold_thaws: 0,
+    evictions: 0,
+    hit_ratio: null,
+    bytes_thawed: 0,
+    bytes_served: 0,
+    drive_bytes_avoided: 0,
+    avg_thaw_ms: null,
+  },
+  by_app: [],
   by_endpoint: [],
 };
 
@@ -96,6 +141,7 @@ function serve(overrides = {}) {
     '/fridge/cache': () => cache,
     '/fridge/metrics?days=30': () => emptyMetrics,
     '/fridge/metrics?days=7': () => ({ ...metrics, window_days: 7 }),
+    '/fridge/metrics?days=90': () => ({ ...metrics, window_days: 90 }),
     '/fridge/library/L1/members': () => ({ members, next: null }),
     '/fridge/library/L1/ticket': () => ({ base_url: base, expires_at: '2099-01-01T00:00:00Z' }),
     '/fridge/library/L2/ticket': () => ({ base_url: base, expires_at: '2099-01-01T00:00:00Z' }),
@@ -320,7 +366,7 @@ it('grants and revokes scoped read access on owned libraries and marks shared on
   expect(await within(sharePanel).findByText(/Private to you/)).toBeInTheDocument();
 
   fireEvent.change(within(sharePanel).getByLabelText('Member email, username, or ID'), { target: { value: 'jason@example.test' } });
-  fireEvent.change(within(sharePanel).getByLabelText('Expiry'), { target: { value: '7' } });
+  fireEvent.change(within(sharePanel).getByLabelText('Expiration'), { target: { value: '7' } });
   fireEvent.click(within(sharePanel).getByRole('button', { name: 'Grant access' }));
 
   expect(await within(sharePanel).findByText('Jason')).toBeInTheDocument();
@@ -334,13 +380,161 @@ it('grants and revokes scoped read access on owned libraries and marks shared on
   expect(mocked.request).toHaveBeenCalledWith('/fridge/library/L1/grants/G1', { method: 'DELETE' });
 });
 
-it('renders cold-tier endpoint metrics and estimated savings and switches window', async () => {
+it('renders video, audio, and image players without React key spread warnings', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  members = [
+    { path: 'clip.mp4', size: 1024, content_type: 'video/mp4', state: 'hot', pinned: false },
+    { path: 'track.mp3', size: 1024, content_type: 'audio/mpeg', state: 'hot', pinned: false },
+    { path: 'poster.webp', size: 1024, content_type: 'image/webp', state: 'hot', pinned: false },
+  ];
+  const table = await browseCourse();
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Open clip.mp4' }));
+  expect(await screen.findByTestId('fridge-video')).toHaveAttribute('src', `${API_BASE}clip.mp4`);
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Open track.mp3' }));
+  expect(await screen.findByTestId('fridge-audio')).toHaveAttribute('src', `${API_BASE}track.mp3`);
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Open poster.webp' }));
+  expect(await screen.findByTestId('fridge-image')).toHaveAttribute('src', `${API_BASE}poster.webp`);
+
+  const messages = [...errorSpy.mock.calls, ...warnSpy.mock.calls].map((args) => args.join(' '));
+  expect(messages.filter((msg) => /key|spread|JSX/i.test(msg))).toEqual([]);
+});
+
+it('renders storage summary, per-app and per-endpoint breakdowns, benchmark footnote, and switches windows', async () => {
   serve({ '/fridge/metrics?days=30': () => metrics });
   open();
   const panel = (await screen.findByRole('heading', { name: /Cold-tier usage/ })).closest('section');
-  expect(await within(panel).findByText(/\$5\.90\/mo/)).toBeInTheDocument();
-  expect(panel).toHaveTextContent('9 hot hits · 1 cold thaws · 90% hit rate');
-  expect(within(panel).getByText('sprout-canto-mando-foundations')).toBeInTheDocument();
-  fireEvent.click(within(panel).getByRole('button', { name: '7d' }));
+
+  const summary = await within(panel).findByRole('region', { name: 'Storage and hit-rate summary' });
+  expect(summary).toHaveTextContent('59 GB');
+  expect(summary).toHaveTextContent('$5.90/mo');
+  expect(summary).toHaveTextContent('S3 $1.36/mo');
+  expect(summary).toHaveTextContent('R2 $0.89/mo');
+  expect(summary).toHaveTextContent('S3 egress (30d) $0.45');
+  expect(summary).toHaveTextContent('90%');
+  expect(within(summary).getByRole('img', { name: 'Cache hit rate 90%: 9 hot hits, 1 cold thaw' })).toBeInTheDocument();
+  expect(summary).toHaveTextContent('9 hot hits · 1 cold thaw · avg thaw 2.4 s');
+  expect(summary).toHaveTextContent('4.0 GB');
+  expect(summary).toHaveTextContent('5.0 GB served · 1.0 GB thawed');
+
+  const apps = within(panel).getByRole('region', { name: 'By app (last 30 days)' });
+  const sproutCard = within(apps).getByText('Sprout').closest('li');
+  expect(sproutCard).toHaveTextContent('1 library');
+  expect(sproutCard).toHaveTextContent('2.0 GB');
+  expect(sproutCard).toHaveTextContent('90%');
+  const arcadeCard = within(apps).getByText('Arcade').closest('li');
+  expect(arcadeCard).toHaveTextContent('512 MB');
+  expect(arcadeCard).toHaveTextContent('100%');
+  const directCard = within(apps).getByText('Direct').closest('li');
+  expect(directCard).toHaveTextContent('2 libraries');
+  expect(directCard).toHaveTextContent('—');
+
+  const table = within(panel).getByRole('table', { name: 'Endpoint activity (last 30 days)' });
+  expect(within(table).getByText('Content stream (/fridge/c)')).toBeInTheDocument();
+  expect(within(table).getByText('Sprout Foundations')).toBeInTheDocument();
+
+  expect(panel).toHaveTextContent('$0.10/GiB·mo VPS block · $0.023 S3 · $0.015 R2 · $0.09 S3 egress');
+
+  const win7 = within(panel).getByRole('button', { name: '7d' });
+  const win30 = within(panel).getByRole('button', { name: '30d' });
+  const win90 = within(panel).getByRole('button', { name: '90d' });
+  expect(win30).toHaveAttribute('aria-pressed', 'true');
+  expect(win7).toHaveAttribute('aria-pressed', 'false');
+  expect(win90).toHaveAttribute('aria-pressed', 'false');
+
+  fireEvent.click(win7);
   await waitFor(() => expect(mocked.request).toHaveBeenCalledWith('/fridge/metrics?days=7'));
+  expect(win7).toHaveAttribute('aria-pressed', 'true');
+  expect(win30).toHaveAttribute('aria-pressed', 'false');
+  expect(within(panel).getByRole('table', { name: 'Endpoint activity (last 7 days)' })).toBeInTheDocument();
+  expect(summary).toHaveTextContent('S3 egress (7d) $0.45');
+
+  fireEvent.click(win90);
+  await waitFor(() => expect(mocked.request).toHaveBeenCalledWith('/fridge/metrics?days=90'));
+  expect(win90).toHaveAttribute('aria-pressed', 'true');
+  expect(win7).toHaveAttribute('aria-pressed', 'false');
+  expect(within(panel).getByRole('table', { name: 'Endpoint activity (last 90 days)' })).toBeInTheDocument();
+  expect(summary).toHaveTextContent('S3 egress (90d) $0.45');
+
+  fireEvent.click(win30);
+  await waitFor(() => expect(mocked.request.mock.calls.filter(([path]) => path === '/fridge/metrics?days=30')).toHaveLength(2));
+  expect(win30).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('renders empty metrics state without per-app cards or endpoint table', async () => {
+  serve({ '/fridge/metrics?days=30': () => emptyMetrics });
+  open();
+  const panel = (await screen.findByRole('heading', { name: /Cold-tier usage/ })).closest('section');
+  expect(await within(panel).findByText('No endpoint reads or thaws recorded in the last 30 days yet.')).toBeInTheDocument();
+  expect(within(panel).getByRole('img', { name: 'No cache reads recorded yet' })).toBeInTheDocument();
+  expect(within(panel).queryByRole('region', { name: /By app/ })).toBeNull();
+  expect(within(panel).queryByRole('table')).toBeNull();
+  expect(panel).toHaveTextContent('$0.10/GiB·mo VPS block · $0.023 S3 · $0.015 R2 · $0.09 S3 egress');
+});
+
+it('shows an error alert in metrics and recovers on retry', async () => {
+  let attempts = 0;
+  serve({
+    '/fridge/metrics?days=30': () => {
+      attempts += 1;
+      if (attempts === 1) throw coded('rate_limited');
+      return metrics;
+    },
+  });
+  open();
+  const panel = (await screen.findByRole('heading', { name: /Cold-tier usage/ })).closest('section');
+  const alert = await within(panel).findByRole('alert');
+  expect(alert).toHaveTextContent('Too many requests. Wait a minute and try again.');
+
+  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+  expect(await within(panel).findByRole('table', { name: 'Endpoint activity (last 30 days)' })).toBeInTheDocument();
+  expect(within(panel).queryByRole('alert')).toBeNull();
+});
+
+it('renders hostile app, endpoint, and library labels in metrics strictly as text', async () => {
+  const hostileScript = '<script>alert(2)</script>';
+  serve({
+    '/fridge/metrics?days=30': () => ({
+      ...metrics,
+      by_app: [
+        {
+          app: HOSTILE,
+          library_count: 1,
+          published_bytes: 1024,
+          hot_hits: 2,
+          cold_thaws: 1,
+          evictions: 0,
+          hit_ratio: 0.67,
+          bytes_thawed: 512,
+          bytes_served: 1024,
+        },
+      ],
+      by_endpoint: [
+        {
+          app: HOSTILE,
+          endpoint: hostileScript,
+          library_label: HOSTILE,
+          hot_hits: 2,
+          cold_thaws: 1,
+          evictions: 0,
+          hit_ratio: 0.67,
+          bytes_thawed: 512,
+          bytes_served: 1024,
+          avg_thaw_ms: 450,
+        },
+      ],
+    }),
+  });
+  open();
+  const panel = (await screen.findByRole('heading', { name: /Cold-tier usage/ })).closest('section');
+  const apps = await within(panel).findByRole('region', { name: 'By app (last 30 days)' });
+  expect(within(apps).getByText(HOSTILE)).toBeInTheDocument();
+  const table = within(panel).getByRole('table', { name: 'Endpoint activity (last 30 days)' });
+  expect(within(table).getAllByText(HOSTILE)).toHaveLength(2);
+  expect(within(table).getByText(hostileScript)).toBeInTheDocument();
+  expect(document.body.querySelector('img[src="x"]')).toBeNull();
+  expect(document.body.querySelector('script')).toBeNull();
 });

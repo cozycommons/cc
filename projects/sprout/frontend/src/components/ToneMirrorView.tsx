@@ -137,7 +137,7 @@ export function ToneMirrorView({ lane, phrase }: ToneMirrorViewProps) {
         <div className="sp-hanzi">{phrase.hanzi}</div>
         <div className="sp-reading">{phrase.reading}</div>
         <p className="sp-muted" style={{ margin: 0 }}>
-          Voice audio stays on your device. Dashed Moss guides show relative tone shelves; the solid terracotta trace is your spoken contour.
+          Voice audio stays on your device. Dashed green lines show the target tone contour; the solid line is your voice.
         </p>
       </div>
 
@@ -204,14 +204,14 @@ export function ToneMirrorView({ lane, phrase }: ToneMirrorViewProps) {
 
       {tips.length > 0 ? (
         <div className="sp-hooks">
-          <span className="sp-eyebrow">GENTLE SYLLABIC FEEDBACK</span>
+          <span className="sp-eyebrow">SYLLABLE FEEDBACK</span>
           {tips.map((tip, i) => (
             <div key={`${tip.char}-${i}`}>{tip.message}</div>
           ))}
         </div>
       ) : (
         userTrack.length > 5 && (
-          <div className="sp-banner">Nice contour alignment across syllables.</div>
+          <div className="sp-banner">Tone contour matches the target.</div>
         )
       )}
     </section>

@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 VIEWER = Path(__file__).resolve().parent / "app" / "web" / "viewer"
 VIEWER_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-ROUND_ROUTE_RE = re.compile(r"^/api/viewer-rounds/([A-Za-z0-9_-]+)$")
+ROUND_ROUTE_RE = re.compile(r"^/api/viewer-rounds/(?!manifest$)([A-Za-z0-9_-]+)$")
 MAP_OR_PLACE_RE = re.compile(r"^/api/(csgo-maps|cs2-maps|csgo-places)/([A-Za-z0-9_-]+)$")
 RADAR_ROUTE_RE = re.compile(r"^/api/csgo-radar/([A-Za-z0-9_-]+)(?:/([A-Za-z0-9_-]+))?$")
 MODEL_FILE_RE = re.compile(r"[A-Za-z0-9_-]+[.](?:glb|json)")
@@ -188,6 +188,8 @@ def resolve_asset_request(data_dir: Path, path: str, query: dict[str, list[str]]
 def source_asset(data_dir: Path, path: str, *, zones_only: bool = False) -> tuple[int, str, Path | dict]:
     m_round = ROUND_ROUTE_RE.fullmatch(path)
     if m_round:
+        if m_round.group(1) == "manifest":
+            return 404, "application/json; charset=utf-8", {"error": "Round not found"}
         target = safe_child(data_dir / "viewer-rounds", f"{m_round.group(1)}.json")
         if not target or not target.is_file():
             return 404, "application/json; charset=utf-8", {"error": "Round not found"}
@@ -245,11 +247,20 @@ class TapeLocalServer(ThreadingHTTPServer):
 
 
 def make_handler(
-    data_dir: Path, extra_origins: tuple[str, ...] = (), extra_hosts: tuple[str, ...] = ()
+    data_dir: Path,
+    extra_origins: tuple[str, ...] = (),
+    extra_hosts: tuple[str, ...] = (),
+    *,
+    include_loopback: bool = True,
 ) -> type[BaseHTTPRequestHandler]:
-    allowed_hosts = LOOPBACK_HOSTS | {name.lower() for name in extra_hosts}
+    base_hosts = LOOPBACK_HOSTS if include_loopback else set()
+    allowed_hosts = base_hosts | {name.lower() for name in extra_hosts}
 
     class TapeLocalHandler(BaseHTTPRequestHandler):
+        def setup(self) -> None:
+            self.request.settimeout(30.0)
+            super().setup()
+
         def parse_request(self) -> bool:
             if not super().parse_request():
                 return False
@@ -333,9 +344,19 @@ def main(argv: list[str] | None = None) -> int:
 
     data_dir = args.data_dir.expanduser().resolve()
     health = build_health_payload(data_dir)
+    bind_host = args.host.strip().lower()
+    is_loopback_bind = bind_host in {"127.0.0.1", "localhost", "::1", "[::1]"}
+    extra_hosts = tuple(args.allow_host)
+    if not is_loopback_bind and not extra_hosts and bind_host not in {"0.0.0.0", "::"}:
+        extra_hosts = (f"[{bind_host}]" if ":" in bind_host and not bind_host.startswith("[") else bind_host,)
     server = TapeLocalServer(
         (args.host, args.port),
-        make_handler(data_dir, tuple(args.allow_origin), tuple(args.allow_host)),
+        make_handler(
+            data_dir,
+            tuple(args.allow_origin),
+            extra_hosts,
+            include_loopback=is_loopback_bind,
+        ),
     )
     print(f"Tape Local Node listening on http://{args.host}:{args.port}")
     print(f"  Data dir : {data_dir}")

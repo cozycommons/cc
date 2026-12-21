@@ -73,7 +73,7 @@ class DiceProfile(_ProvisionalRatingMixin):
 
 
 class UpdateProfileRequest(BaseModel):
-    display_name: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    display_name: Optional[str] = Field(default=None, min_length=1, max_length=80)
     avatar_url: Optional[str] = None
     is_anonymous: Optional[bool] = None
     phone_number: Optional[str] = None
@@ -170,6 +170,7 @@ class LiveMatchOut(BaseModel):
 
 class LiveMatchDetailOut(LiveMatchOut):
     events: list[dict] = Field(default_factory=list)
+    ui_hints: Optional[dict] = None
 
 
 class LiveSettingsRequest(BaseModel):
@@ -296,6 +297,24 @@ class LivePulseVirtualOut(BaseModel):
     field_size: int | None = Field(default=None, ge=0)
 
 
+class ThrowOddsOut(BaseModel):
+    model_id: str
+    model_version: str
+    team1_win_probability: float = Field(ge=0, le=1)
+
+
+class ThrowOddsReportOut(BaseModel):
+    verdict: Literal["insufficient_data", "too_close", "better", "worse"]
+    finished_games: int = Field(ge=0)
+    games: int = Field(ge=0)
+    minimum_games: int = Field(gt=0)
+    throws: int = Field(ge=0)
+    score_only_error: float | None = None
+    throw_by_throw_error: float | None = None
+    improvement: float | None = None
+    improvement_margin: float | None = None
+
+
 class LivePulseOut(BaseModel):
     match_version: int = Field(ge=0)
     model_id: str
@@ -305,6 +324,7 @@ class LivePulseOut(BaseModel):
     pregame_model_version: str
     input_timestamp: datetime | None = None
     points: list[LivePulsePointOut]
+    throw_odds: ThrowOddsOut | None = None
     virtual: LivePulseVirtualOut | None = None
 
 
@@ -757,3 +777,35 @@ class DiceTournament(BaseModel):
     completed_games: list[DiceGame] = Field(default_factory=list)
     finalists: list[TournamentPlayer] = Field(default_factory=list)
     bracket: Bracket
+
+
+class StreakSummaryEntry(BaseModel):
+    user_id: str
+    display_name: str
+    avatar_url: Optional[str] = None
+    current_streak: int = 0
+    best_streak: int = 0
+    game_ids: list[str] = Field(default_factory=list)
+
+
+class RecordedLeaderEntry(BaseModel):
+    user_id: str
+    display_name: str
+    avatar_url: Optional[str] = None
+    games: int = 0
+    throws: int = 0
+    table_hits: int = 0
+    points: int = 0
+    sinks: int = 0
+    self_sinks: int = 0
+    catches: int = 0
+    fifa_goals: int = 0
+    fifa_saves: int = 0
+    table_hit_rate: float = 0.0
+
+
+class DiceStatsSummaryOut(BaseModel):
+    total_games: int = 0
+    active_streaks: list[StreakSummaryEntry] = Field(default_factory=list)
+    best_streaks: list[StreakSummaryEntry] = Field(default_factory=list)
+    recorded_leaders: list[RecordedLeaderEntry] = Field(default_factory=list)

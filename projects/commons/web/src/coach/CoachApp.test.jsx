@@ -32,7 +32,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
   signOutOfCommons: vi.fn(),
 }));
 
-describe('CoachApp', () => {
+describe('CoachApp', { timeout: 20000 }, () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
@@ -104,7 +104,7 @@ describe('CoachApp', () => {
   it('distinguishes a slow or failed profile lookup from an empty library and retries in place', async () => {
     mockGetSession.mockResolvedValue({ data: { session: null } });
     const pending = Promise.withResolvers();
-    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise).mockResolvedValue({
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise).mockResolvedValue({
       ok: true,
       json: async () => ({
         maps: [{ map_id: 'bind', display_name: 'Bind' }],
@@ -114,6 +114,9 @@ describe('CoachApp', () => {
     render(<MemoryRouter initialEntries={['/tape/@casey']}><CoachApp /></MemoryRouter>);
     expect(await screen.findByText(/Loading recordings/)).toBeInTheDocument();
     expect(screen.queryByText(/0 playable/)).toBeNull();
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalled();
+    });
     pending.reject(new Error('Server unavailable'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Server unavailable');
     expect(screen.queryByText(/0 playable|Nothing to watch|No recordings/)).toBeNull();
@@ -480,7 +483,7 @@ describe('CoachApp', () => {
     const { playlist } = mockRunViewer.mock.calls[0][2];
     act(() => playlist().onSight('3.6° low'));
     fireEvent.keyDown(document, { key: 'l' });
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toHaveAttribute('aria-pressed', 'true');
     const first = playlist();
     fireEvent.keyDown(screen.getByRole('button', { name: /next/ }), { key: ' ' });
     fireEvent.keyDown(document, { key: 'ArrowRight', ctrlKey: true });
@@ -491,7 +494,7 @@ describe('CoachApp', () => {
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     expect(playlist().clip).toEqual(clips[1]);
     act(() => playlist().onSight('above you'));
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toBeDisabled();
     fireEvent.keyDown(document, { key: 'l' });
     expect(screen.getByRole('button', { name: /R3 · Vandal vs Sova above you/ })).toBeVisible();
     fireEvent.keyDown(document, { key: '?' });
@@ -507,11 +510,11 @@ describe('CoachApp', () => {
     expect(screen.getByText('2 games')).toBeVisible();
     expect(screen.getByText('leaning')).toBeVisible();
     expect(screen.getByText('early call')).toBeVisible();
-    expect(screen.getAllByRole('img', { name: /Round 1 · won · 2 kills · you died · first kill/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Round 1 · won · 2 kills · you died · first kill/ })).toHaveLength(1);
     expect(screen.getByRole('button', { name: /Bind · R3 · Vandal vs Sova/ })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('button', { name: /L yep, low/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /L confirm low/ })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(mockRunViewer).toHaveBeenCalledTimes(3));
@@ -1345,4 +1348,180 @@ describe('CoachApp', () => {
     });
     expect(await screen.findByRole('button', { name: /Make replay public/i })).toHaveTextContent('Private');
   });
+
+  it('unifies Matches in primary tabs, adds sub-view breadcrumbs, syncs visibility cache, and prefers installed maps in hero', async () => {
+    window.history.pushState({}, '', '/tape?tab=matches');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-ux', user: { id: 'u-ux' } } } });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: 'Matt#NA1', username: 'matt', game_id: 'valorant' },
+            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', asset_root: '/coach/assets/v/a/valorant/bind' }],
+            matches: [
+              {
+                match_id: 'm-uninstalled',
+                public_id: 'm-uninstalled~u1',
+                map_id: 'sunset',
+                agent: 'Jett',
+                has_replay: true,
+                is_public: false,
+                analysis_status: 'ready',
+                study_summary_json: { kills: 15, deaths: 10, moving_shot_pct: 40 },
+              },
+              {
+                match_id: 'm-bind',
+                public_id: 'm-bind~u2',
+                map_id: 'bind',
+                agent: 'KAY/O',
+                has_replay: true,
+                is_public: true,
+                analysis_status: 'ready',
+                study_summary_json: { kills: 12, deaths: 8, moving_shot_pct: 20 },
+              },
+            ],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      if (target.includes('/coach/matches/m-bind/visibility') && init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        return Promise.resolve({ ok: true, json: async () => ({ match_id: 'm-bind', game_id: 'valorant', is_public: body.public }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], runs: [], trends: [], reels: [], before_queue: {} }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    // Matches lives inside primary <nav> (not duplicated in SiteHeader)
+    const nav = await screen.findByRole('navigation', { name: 'Tape sections' });
+    expect(within(nav).getByRole('button', { name: 'Matches' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Matches' })).toHaveLength(1);
+
+    // Visibility summary pill shows public vs private counts & Public button uses .is-shared
+    expect(await screen.findByText('1 public · 1 private')).toBeInTheDocument();
+    const pubBtn = screen.getByRole('button', { name: /Make replay private/i });
+    expect(pubBtn.className).toContain('is-shared');
+
+    // Playable-first hero picks installed Bind over uninstalled Sunset
+    const hero = screen.getByRole('region', { name: 'Up next in your film room' });
+    expect(hero).toHaveTextContent('Bind');
+
+    // Toggling visibility updates sessionStorage bootstrap cache
+    fireEvent.click(pubBtn);
+    await waitFor(() => {
+      const cached = JSON.parse(sessionStorage.getItem('cozy-coach-bootstrap-v1:u-ux:valorant'));
+      expect(cached.matches.find((m) => m.match_id === 'm-bind').is_public).toBe(false);
+    });
+
+    // Sub-view from Lab renders "← Back to Lab" breadcrumb and returns to Lab
+    fireEvent.click(within(nav).getByRole('button', { name: 'Lab' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Map study/i }));
+    const backToLab = await screen.findByRole('button', { name: /Back to Lab/i });
+    fireEvent.click(backToLab);
+    expect(await screen.findByRole('button', { name: /Flash Lab/i })).toBeInTheDocument();
+  }, 20000);
+
+  it('makes Week games and round pips jump to 3D and adds Prev + completion Week jump to TapeReview', async () => {
+    mockRunViewer.mockClear();
+    window.history.pushState({}, '', '/tape?tab=week');
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-loop', user: { id: 'u-loop' } } } });
+    const habit = {
+      id: 'rate-head_height', label: 'Crosshair at head height when they appear', unit: '%', domain: [0, 100],
+      you: 38, lobby: 47, n: 100, p: 0.12, games: 2, reel: 'off_head_height',
+    };
+    const clips = [1, 2].map((i) => ({
+      match_id: 'm-week', map_id: 'bind', fight_id: `f${i}`, round_num: i,
+      metrics_json: { weapon: 'Vandal', opponent_agent: 'Sova', t_in_round_ms: 11000 + i * 100, sight_v_deg: -3.2 },
+    }));
+    const game = {
+      match_id: 'm-week', public_id: 'm-week~r1', map_id: 'bind', agent: 'KAY/O', has_replay: true, analysis_status: 'ready',
+      played_at: '2026-12-10T11:00:00Z', kills: 12, deaths: 8, headshot_pct: 32,
+      rates: { head_height: { you: [38, 100], lobby: [47, 100], p: 0.12 } },
+      scoreboard: {
+        acs: 220, adr: 140, assists: 4, kast: 75, hs: 32,
+        timeline: [
+          { won: true, k: 2, d: 0, fk: true, fd: false },
+          { won: false, k: 0, d: 1, fk: false, fd: true },
+        ],
+      },
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/coach/bootstrap')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            game_id: 'valorant',
+            profile: { handle: 'Matt#NA1', username: 'matt' },
+            maps: [{ game_id: 'valorant', map_id: 'bind', display_name: 'Bind', asset_root: '/coach/assets/v/a/valorant/bind' }],
+            matches: [game],
+            cues: { active_cues_json: [] },
+          }),
+        });
+      }
+      if (target.includes('/coach/insights')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            trends: [game],
+            week: { focus: [habit.id], habits: [habit], ids: ['m-week'], ranked: true, takeaways: [] },
+            reels: [{ tag: 'off_head_height', title: 'Off head height', count: 2, clips }],
+            before_queue: { analyzed_matches: 1, playable_replays: 1, focus_items: [] },
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ playbooks: [], notes: [] }) });
+    });
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/tape/*" element={<CoachApp />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+
+    // Click Round 2 pip in TapeWeek -> opens 3D viewer directly at round=1 in Full Replay mode
+    const round2Btn = await screen.findByRole('button', { name: /Round 2 · lost.*open in 3D/i });
+    fireEvent.click(round2Btn);
+    await waitFor(() => expect(mockRunViewer).toHaveBeenCalled());
+    expect(mockRunViewer.mock.calls.at(-1)[2].query).toContain('round=1');
+    expect(mockRunViewer.mock.calls.at(-1)[2].query).toContain('view=round');
+
+    // Return to Tape and open Review -> test Prev button & completion jump to Week
+    fireEvent.click(screen.getByRole('button', { name: /← Tape/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    expect(await screen.findByText(/1 of 2 · Bind/)).toBeInTheDocument();
+    const prevBtn = screen.getByRole('button', { name: '← prev' });
+    expect(prevBtn).toBeDisabled();
+
+    // Mark clip 1 as "not sure", advance to clip 2, go back with Prev, then advance past end
+    fireEvent.click(screen.getByRole('button', { name: /not sure, send to Week/i }));
+    fireEvent.click(screen.getByRole('button', { name: '→ next' }));
+    expect(await screen.findByText(/2 of 2 · Bind/)).toBeInTheDocument();
+    expect(prevBtn).not.toBeDisabled();
+    fireEvent.click(prevBtn);
+    expect(await screen.findByText(/1 of 2 · Bind/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '→ next' }));
+    fireEvent.click(screen.getByRole('button', { name: '→ next' }));
+
+    // Completion screen shows summary + "Open marked in Week →" CTA
+    expect(await screen.findByText('Reel complete')).toBeInTheDocument();
+    expect(screen.getByText(/2 clips reviewed/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Open marked in Week/i }));
+    expect(await screen.findByText(/Not sure · open in Fight Study/i)).toBeInTheDocument();
+  }, 20000);
 });

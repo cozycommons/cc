@@ -37,6 +37,7 @@ var (
 	ErrUnavailable  = errors.New("drive: service unavailable")
 	ErrIntegrity    = errors.New("drive: stored hash does not match the upload")
 	ErrResponse     = errors.New("drive: unexpected response")
+	ErrQuota        = errors.New("drive: download quota used up")
 )
 
 type Options struct {
@@ -167,6 +168,8 @@ func classify(resp *http.Response) (verdict, error) {
 		return verdictRetryUpload, remote.ErrUploadLimit
 	case resp.StatusCode == http.StatusTooManyRequests, reasons["rateLimitExceeded"], resp.StatusCode >= 500:
 		return verdictRetry, ErrUnavailable
+	case reasons["downloadQuotaExceeded"], reasons["quotaExceeded"], reasons["dailyLimitExceeded"]:
+		return verdictFail, ErrQuota
 	case resp.StatusCode == http.StatusForbidden:
 		return verdictFail, ErrUnauthorized
 	}
@@ -505,12 +508,80 @@ func (o *object) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 
+type stream struct {
+	ctx    context.Context
+	o      *object
+	pos    int64
+	end    int64
+	body   io.ReadCloser
+	stalls int
+}
+
+func (o *object) Stream(ctx context.Context, off, length int64) io.ReadCloser {
+	return &stream{ctx: ctx, o: o, pos: off, end: min(off+length, o.size)}
+}
+
+func (s *stream) Read(p []byte) (int, error) {
+	for s.pos < s.end {
+		if s.body == nil {
+			body, err := s.o.d.download(s.ctx, s.o.id, s.pos, s.end-s.pos)
+			if err != nil {
+				return 0, err
+			}
+			s.body = body
+		}
+		n, err := s.body.Read(p[:min(int64(len(p)), s.end-s.pos)])
+		s.pos += int64(n)
+		if err != nil {
+			s.Close()
+		}
+		if n > 0 {
+			s.stalls = 0
+			return n, nil
+		}
+		if err == nil {
+			continue
+		}
+		if s.ctx.Err() != nil {
+			return 0, s.ctx.Err()
+		}
+		if s.stalls++; s.stalls > s.o.d.opts.Retries {
+			return 0, ErrUnavailable
+		}
+	}
+	return 0, io.EOF
+}
+
+func (s *stream) Close() error {
+	if s.body == nil {
+		return nil
+	}
+	body := s.body
+	s.body = nil
+	return body.Close()
+}
+
 func (d *Drive) Open(ctx context.Context, rel string) (remote.Object, error) {
 	f, err := d.lookup(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
 	return &object{ctx: ctx, d: d, id: f.ID, size: f.size()}, nil
+}
+
+func (d *Drive) Scope() string {
+	return d.opts.API + "\x00" + d.opts.RootFolderID + "\x00" + strings.Trim(d.opts.Root, "/")
+}
+
+func (d *Drive) ObjectID(obj remote.Object) string {
+	if o, ok := obj.(*object); ok && o.d == d {
+		return o.id
+	}
+	return ""
+}
+
+func (d *Drive) OpenID(ctx context.Context, id string, size int64) remote.Object {
+	return &object{ctx: ctx, d: d, id: id, size: size}
 }
 
 func (d *Drive) Put(ctx context.Context, rel string, r io.Reader, size int64) (remote.Info, error) {
@@ -671,4 +742,7 @@ func (d *Drive) sendChunks(ctx context.Context, session string, r io.Reader, siz
 	}
 }
 
-var _ remote.Remote = (*Drive)(nil)
+var (
+	_ remote.Remote  = (*Drive)(nil)
+	_ remote.Locator = (*Drive)(nil)
+)

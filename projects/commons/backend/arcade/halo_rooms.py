@@ -99,6 +99,7 @@ class HaloRoom:
     bots_count: int = 6
     bots_skill: str = "normal"
     bots_teams: str = "even"
+    phone_aim_help: bool = True
     status: str = "waiting"  # waiting | in_progress
     match_seq: int = 0
     server_invite: str | None = None
@@ -393,6 +394,7 @@ class HaloRoomHub:
                 "bots_count": room.bots_count,
                 "bots_skill": room.bots_skill,
                 "bots_teams": room.bots_teams,
+                "phone_aim_help": room.phone_aim_help,
             },
             "member_count": len(members),
             "total_human_players": sum(max(1, min(4, m.local_players)) for m in members),
@@ -431,6 +433,7 @@ class HaloRoomHub:
         bots_count: int = 6,
         bots_skill: str = "normal",
         bots_teams: str = "even",
+        phone_aim_help: bool = True,
         local_players: int = 1,
     ) -> dict[str, Any]:
         now = time.time()
@@ -448,6 +451,7 @@ class HaloRoomHub:
                 bots_count=bots_count,
                 bots_skill=bots_skill,
                 bots_teams=bots_teams,
+                phone_aim_help=phone_aim_help,
                 created_at=now,
                 touched_at=now,
             )
@@ -500,6 +504,7 @@ class HaloRoomHub:
         bots_count: int | None = None,
         bots_skill: str | None = None,
         bots_teams: str | None = None,
+        phone_aim_help: bool | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         with self._lock:
@@ -519,6 +524,8 @@ class HaloRoomHub:
                 room.bots_skill = bots_skill
             if bots_teams is not None:
                 room.bots_teams = bots_teams
+            if phone_aim_help is not None:
+                room.phone_aim_help = phone_aim_help
             room.touched_at = now
             return self._serialize_room(room, viewer_user_id=user_id)
 
@@ -667,6 +674,10 @@ def _packages(request: Request) -> PackageStore:
     return request.app.state.arcade_packages
 
 
+def _couch_players(room: dict[str, Any], user_id: str) -> int:
+    return next((m["local_players"] for m in room["members"] if m["user_id"] == user_id), 1)
+
+
 def _member_launch_url(
     request: Request,
     user_id: str,
@@ -674,6 +685,8 @@ def _member_launch_url(
     invite: str | None,
     lobby_code: str | None = None,
     map_name: str | None = None,
+    couch_players: int = 1,
+    phone_aim_help: bool = True,
 ) -> str | None:
     if not invite:
         return None
@@ -685,7 +698,9 @@ def _member_launch_url(
     base = player_origin() or str(request.base_url).rstrip("/")
     lobby_qs = f"&lobby={lobby_code}" if lobby_code and ROOM_CODE_RE.fullmatch(lobby_code) else ""
     map_qs = f"&map={map_name}" if map_name and map_name in ALLOWED_MAPS else ""
-    return f"{base}/arcade/w/{ticket['ticket']}/?play=1&join={invite}{lobby_qs}{map_qs}#profile={profile_tok['token']}"
+    couch_qs = f"&couch={couch_players}" if couch_players > 1 else ""
+    aim_qs = "" if phone_aim_help else "&aimhelp=off"
+    return f"{base}/arcade/w/{ticket['ticket']}/?play=1&join={invite}{lobby_qs}{map_qs}{couch_qs}{aim_qs}#profile={profile_tok['token']}"
 
 
 class CreateHaloRoomRequest(BaseModel):
@@ -695,6 +710,7 @@ class CreateHaloRoomRequest(BaseModel):
     bots_count: int = Field(default=6, ge=0, le=MAX_SERVER_BOTS)
     bots_skill: Literal["recruit", "easy", "normal", "heroic", "veteran", "legendary"] = "normal"
     bots_teams: Literal["even", "against"] = "even"
+    phone_aim_help: bool = True
     local_players: int = Field(default=1, ge=1, le=4)
 
 
@@ -705,6 +721,7 @@ class UpdateHaloRoomRequest(BaseModel):
     bots_count: int | None = Field(default=None, ge=0, le=MAX_SERVER_BOTS)
     bots_skill: Literal["recruit", "easy", "normal", "heroic", "veteran", "legendary"] | None = None
     bots_teams: Literal["even", "against"] | None = None
+    phone_aim_help: bool | None = None
 
 
 class ReadyRequest(BaseModel):
@@ -766,6 +783,7 @@ def create_halo_room(
         bots_count=req.bots_count,
         bots_skill=req.bots_skill,
         bots_teams=req.bots_teams,
+        phone_aim_help=req.phone_aim_help,
         local_players=req.local_players,
     )
 
@@ -798,6 +816,8 @@ async def get_halo_room(
             invite,
             lobby_code=code,
             map_name=room["settings"]["map"],
+            couch_players=_couch_players(room, str(user.id)),
+            phone_aim_help=room["settings"]["phone_aim_help"],
         )
     return {
         **room,
@@ -825,6 +845,7 @@ def update_halo_room(
         bots_count=payload.bots_count,
         bots_skill=payload.bots_skill,
         bots_teams=payload.bots_teams,
+        phone_aim_help=payload.phone_aim_help,
     )
 
 
@@ -867,6 +888,8 @@ async def start_halo_match(
         started["invite"],
         lobby_code=code,
         map_name=cfg["map_name"],
+        couch_players=_couch_players(room, str(user.id)),
+        phone_aim_help=room["settings"]["phone_aim_help"],
     )
     return {
         **room,
@@ -902,6 +925,8 @@ async def join_halo_match(
             invite,
             lobby_code=code,
             map_name=room["settings"]["map"],
+            couch_players=_couch_players(room, str(user.id)),
+            phone_aim_help=room["settings"]["phone_aim_help"],
         )
         return {
             **room,
@@ -923,6 +948,8 @@ async def join_halo_match(
         started["invite"],
         lobby_code=code,
         map_name=cfg["map_name"],
+        couch_players=_couch_players(updated, str(user.id)),
+        phone_aim_help=updated["settings"]["phone_aim_help"],
     )
     return {
         **updated,

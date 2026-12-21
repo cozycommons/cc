@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 import hmac
 import re
 import secrets
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 from uuid import uuid4
 
 from commons_account import profile as commons_profile
@@ -15,6 +16,8 @@ SHARE_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 MAX_SHARE_TOKEN_LEN = 200
 MAX_ACCOUNTS_PER_GAME = 12
 MAX_NOTES_PER_MATCH = 80
+STATS_WRITE_ATTEMPTS = 5
+T = TypeVar("T")
 VALID_NOTE_TAGS = frozenset({"note", "timing", "utility", "callout", "good"})
 VALID_NOTE_MODES = frozenset({"round", "study", "lab"})
 
@@ -236,6 +239,7 @@ class CoachStore:
             **row,
             "accounts": norm_accounts,
             "display_name": commons_info.get("display_name") or "",
+            "username": commons_info.get("username") or "",
             "avatar_url": commons_info.get("avatar_url"),
         }
 
@@ -348,22 +352,15 @@ class CoachStore:
         if not row.get("has_replay"):
             raise ValueError("Only matches with an uploaded 3D replay can be shared")
 
-        stats = dict(row.get("stats_json") or {})
-        secret = str(stats.get("share_secret") or "")
-        created_at = str(stats.get("share_created_at") or "")
-        if rotate or not SHARE_SECRET_RE.fullmatch(secret):
-            secret = secrets.token_urlsafe(24)
-            created_at = datetime.now(timezone.utc).isoformat()
-            stats["share_secret"] = secret
-            stats["share_created_at"] = created_at
-            (
-                self.supabase.table("coach_matches")
-                .update({"stats_json": stats, "updated_at": created_at})
-                .eq("user_id", user_id)
-                .eq("game_id", game_id)
-                .eq("match_id", match_id)
-                .execute()
-            )
+
+        def share(stats: dict[str, Any]) -> tuple[str, str]:
+            secret = str(stats.get("share_secret") or "")
+            if rotate or not SHARE_SECRET_RE.fullmatch(secret):
+                stats["share_secret"] = secrets.token_urlsafe(24)
+                stats["share_created_at"] = datetime.now(timezone.utc).isoformat()
+            return str(stats["share_secret"]), str(stats.get("share_created_at") or "")
+
+        secret, created_at = self._change_stats(user_id, game_id, match_id, share)
         token = f"{match_id}.{secret}"
         return {
             "match_id": match_id,
@@ -377,31 +374,12 @@ class CoachStore:
     def revoke_share(self, user_id: str, game_id: str, match_id: str) -> dict[str, Any]:
         game_id = validate_game_id(game_id)
         match_id = validate_match_id(match_id)
-        rows = (
-            self.supabase.table("coach_matches")
-            .select("match_id,game_id,stats_json")
-            .eq("user_id", user_id)
-            .eq("game_id", game_id)
-            .eq("match_id", match_id)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        if not rows:
-            raise LookupError("Match not found")
-        stats = dict(rows[0].get("stats_json") or {})
-        stats.pop("share_secret", None)
-        stats.pop("share_created_at", None)
-        now_iso = datetime.now(timezone.utc).isoformat()
-        (
-            self.supabase.table("coach_matches")
-            .update({"stats_json": stats, "updated_at": now_iso})
-            .eq("user_id", user_id)
-            .eq("game_id", game_id)
-            .eq("match_id", match_id)
-            .execute()
-        )
+
+        def revoke(stats: dict[str, Any]) -> None:
+            stats.pop("share_secret", None)
+            stats.pop("share_created_at", None)
+
+        self._change_stats(user_id, game_id, match_id, revoke)
         return {"match_id": match_id, "game_id": game_id, "enabled": False}
 
     def set_match_visibility(
@@ -414,31 +392,46 @@ class CoachStore:
     ) -> dict[str, Any]:
         game_id = validate_game_id(game_id)
         match_id = validate_match_id(match_id)
-        rows = (
-            self.supabase.table("coach_matches")
-            .select("match_id,game_id,stats_json")
-            .eq("user_id", user_id)
-            .eq("game_id", game_id)
-            .eq("match_id", match_id)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        if not rows:
-            raise LookupError("Match not found")
-        stats = dict(rows[0].get("stats_json") or {})
-        stats["visibility"] = "public" if public else "private"
-        now_iso = datetime.now(timezone.utc).isoformat()
-        (
-            self.supabase.table("coach_matches")
-            .update({"stats_json": stats, "updated_at": now_iso})
-            .eq("user_id", user_id)
-            .eq("game_id", game_id)
-            .eq("match_id", match_id)
-            .execute()
+        self._change_stats(
+            user_id, game_id, match_id, lambda stats: stats.update(visibility="public" if public else "private")
         )
         return {"match_id": match_id, "game_id": game_id, "is_public": bool(public)}
+
+    def _change_stats(
+        self, user_id: str, game_id: str, match_id: str, change: Callable[[dict[str, Any]], T]
+    ) -> T:
+        for _ in range(STATS_WRITE_ATTEMPTS):
+            rows = (
+                self.supabase.table("coach_matches")
+                .select("stats_json,updated_at")
+                .eq("user_id", user_id)
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if not rows:
+                raise LookupError("Match not found")
+            before = dict(rows[0].get("stats_json") or {})
+            stats = dict(before)
+            result = change(stats)
+            if stats == before:
+                return result
+            written = (
+                self.supabase.table("coach_matches")
+                .update({"stats_json": stats, "updated_at": datetime.now(timezone.utc).isoformat()})
+                .eq("user_id", user_id)
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .eq("updated_at", rows[0]["updated_at"])
+                .execute()
+                .data
+            )
+            if written:
+                return result
+        raise RuntimeError("Match changed while saving")
 
     def resolve_shared_match(
         self,
@@ -555,7 +548,7 @@ class CoachStore:
         limit = max(1, min(100, int(limit)))
         clean_query = str(player_handle or "").strip()
 
-        all_rows = (
+        query = (
             self.supabase.table("coach_matches")
             .select(
                 "user_id,match_id,game_id,map_id,mode,played_at,agent,has_replay,"
@@ -563,7 +556,11 @@ class CoachStore:
             )
             .eq("game_id", game_id)
             .eq("has_replay", True)
-            .order("played_at", desc=True, nullsfirst=False)
+        )
+        if hasattr(query, "or_"):
+            query = query.or_("stats_json->>visibility.is.null,stats_json->>visibility.neq.private")
+        all_rows = (
+            query.order("played_at", desc=True, nullsfirst=False)
             .order("updated_at", desc=True)
             .limit(max(limit, 100))
             .execute()
@@ -696,10 +693,11 @@ class CoachStore:
         )
         if separator:
             query = query.like("replay_object_key", f"%/{validate_upload_id(upload_id)}.json.gz")
-        rows = query.limit(2).execute().data or []
-        if len(rows) != 1 or not rows[0].get("has_replay") or not is_match_public(rows[0]):
+        rows = query.limit(2 if separator else 10).execute().data or []
+        public_rows = [r for r in rows if r.get("has_replay") and is_match_public(r)]
+        if len(public_rows) != 1:
             return None
-        row = rows[0]
+        row = public_rows[0]
         owner_uid = str(row["user_id"])
         sanitized = _sanitize_match_row(row, include_owner=False)
         return owner_uid, self._hydrate_public_match(owner_uid, game_id, match_id, sanitized, include_details)
@@ -723,14 +721,24 @@ class CoachStore:
         )
         if separator:
             query = query.like("replay_object_key", f"%/{validate_upload_id(upload_id)}.json.gz")
-        rows = query.limit(2).execute().data or []
-        if len(rows) != 1 or not rows[0].get("has_replay"):
-            return None
-        row = rows[0]
-        if not allow_private and not is_match_public(row):
-            if not allow_private_for_uid or str(row.get("user_id") or "") != str(allow_private_for_uid):
-                return None
-        return row
+        rows = query.limit(2 if separator else 10).execute().data or []
+        visible = [
+            r
+            for r in rows
+            if r.get("has_replay")
+            and (
+                allow_private
+                or is_match_public(r)
+                or (allow_private_for_uid is not None and str(r.get("user_id") or "") == str(allow_private_for_uid))
+            )
+        ]
+        if len(visible) == 1:
+            return visible[0]
+        if len(visible) > 1 and not separator and allow_private_for_uid is not None:
+            own = [r for r in visible if str(r.get("user_id") or "") == str(allow_private_for_uid)]
+            if len(own) == 1:
+                return own[0]
+        return None
 
     def list_match_notes(
         self,
@@ -782,11 +790,6 @@ class CoachStore:
             return None
         owner_uid = str(row["user_id"])
         real_match_id = str(row["match_id"])
-        stats = dict(row.get("stats_json") or {})
-        raw_notes = list(stats.get("review_notes") or [])
-        if len(raw_notes) >= MAX_NOTES_PER_MATCH:
-            raise ValueError(f"Match already has the maximum of {MAX_NOTES_PER_MATCH} review notes")
-
         identities = _load_commons_identities(self.supabase, [author_uid])
         me = identities.get(str(author_uid)) or {}
         author_username = str(me.get("username") or "").strip().lower()[:40]
@@ -805,16 +808,15 @@ class CoachStore:
             "author_username": author_username,
             "created_at": now_iso,
         }
-        raw_notes.append(record)
-        stats["review_notes"] = raw_notes
-        (
-            self.supabase.table("coach_matches")
-            .update({"stats_json": stats, "updated_at": now_iso})
-            .eq("user_id", owner_uid)
-            .eq("game_id", validate_game_id(game_id))
-            .eq("match_id", real_match_id)
-            .execute()
-        )
+
+        def append(stats: dict[str, Any]) -> list[Any]:
+            notes = list(stats.get("review_notes") or [])
+            if len(notes) >= MAX_NOTES_PER_MATCH:
+                raise ValueError(f"Match already has the maximum of {MAX_NOTES_PER_MATCH} review notes")
+            stats["review_notes"] = [*notes, record]
+            return stats["review_notes"]
+
+        raw_notes = self._change_stats(owner_uid, validate_game_id(game_id), real_match_id, append)
         sanitized = _sanitize_review_note(record, viewer_uid=author_uid, owner_uid=owner_uid)
         all_notes = [
             n
@@ -836,24 +838,20 @@ class CoachStore:
             return None
         owner_uid = str(row["user_id"])
         real_match_id = str(row["match_id"])
-        stats = dict(row.get("stats_json") or {})
-        raw_notes = list(stats.get("review_notes") or [])
-        target = next((n for n in raw_notes if isinstance(n, dict) and str(n.get("id") or "") == note_id), None)
-        if target is None:
-            raise LookupError("Review note not found")
-        if str(requester_uid) != owner_uid and str(requester_uid) != str(target.get("author_id") or ""):
-            raise PermissionError("Only the note author or replay owner can delete this note")
-        remaining = [n for n in raw_notes if not (isinstance(n, dict) and str(n.get("id") or "") == note_id)]
-        now_iso = datetime.now(timezone.utc).isoformat()
-        stats["review_notes"] = remaining
-        (
-            self.supabase.table("coach_matches")
-            .update({"stats_json": stats, "updated_at": now_iso})
-            .eq("user_id", owner_uid)
-            .eq("game_id", validate_game_id(game_id))
-            .eq("match_id", real_match_id)
-            .execute()
-        )
+
+        def remove(stats: dict[str, Any]) -> list[Any]:
+            raw_notes = list(stats.get("review_notes") or [])
+            target = next((n for n in raw_notes if isinstance(n, dict) and str(n.get("id") or "") == note_id), None)
+            if target is None:
+                raise LookupError("Review note not found")
+            if str(requester_uid) != owner_uid and str(requester_uid) != str(target.get("author_id") or ""):
+                raise PermissionError("Only the note author or replay owner can delete this note")
+            stats["review_notes"] = [
+                n for n in raw_notes if not (isinstance(n, dict) and str(n.get("id") or "") == note_id)
+            ]
+            return stats["review_notes"]
+
+        remaining = self._change_stats(owner_uid, validate_game_id(game_id), real_match_id, remove)
         all_notes = [
             n
             for item in remaining

@@ -229,6 +229,7 @@ def test_warm_upload_and_content_routes_record_endpoint_metrics(tmp_path):
     application.include_router(routes.router, prefix='/fridge')
     application.dependency_overrides[routes.store] = lambda: fake_store
     application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=alice)
+    application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=alice)
     application.dependency_overrides[routes.current_node] = lambda: {'id': node_id, 'owner_user_id': alice}
 
     client = TestClient(application)
@@ -267,3 +268,55 @@ def test_warm_upload_and_content_routes_record_endpoint_metrics(tmp_path):
     assert by_ep[('fridge_content', 'sprout-canto-mando-foundations')]['hot_hits'] == 2
     assert by_ep[('fridge_content', 'sprout-canto-mando-foundations')]['bytes_served'] == len(payload) + 100
     assert data['savings']['monthly_storage_saved_usd']['vps_block'] > 4.9
+
+
+class ExpiringStore(FakeMetricsStore):
+    def open_items(self, owner_user_id, library_id, paths, item_ids, cap, item_cap):
+        for iid in item_ids:
+            if iid in self.items and self.items[iid]['state'] == 'hot':
+                self.items[iid]['state'] = 'cold'
+        return super().open_items(owner_user_id, library_id, paths, item_ids, cap, item_cap)
+
+
+class BrokenMetricsStore(FakeMetricsStore):
+    def record_usage(self, *args, **counters):
+        raise RuntimeError('metrics table unavailable')
+
+
+def metrics_client(fake_store, owner):
+    settings = CacheConfig(fake_store.cache_dir, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET,
+                           content_origin=None)
+    application = FastAPI()
+    application.state.fridge_cache = settings
+    application.include_router(routes.router, prefix='/fridge')
+    application.dependency_overrides[routes.store] = lambda: fake_store
+    application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=owner)
+    application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=owner)
+    application.dependency_overrides[routes.current_node] = lambda: {'id': str(uuid4()), 'owner_user_id': owner}
+    return TestClient(application)
+
+
+def test_an_expired_item_queued_again_counts_as_a_thaw_not_a_hit(tmp_path):
+    owner = str(uuid4())
+    fake_store = ExpiringStore(tmp_path)
+    lib_id = fake_store.add_library(owner, 'clips', None, {'a.mp4': b'x' * 10})
+    iid = cache.item_id(lib_id, 'a.mp4')
+    fake_store.items[iid] = {'item_id': iid, 'owner_user_id': owner, 'library_id': lib_id, 'path': 'a.mp4',
+                             'size': 10, 'sha256': '', 'state': 'hot', 'bytes_ready': 10, 'pinned': False,
+                             'task_id': None}
+    client = metrics_client(fake_store, owner)
+    assert client.post(f'/fridge/library/{lib_id}/warm', json={'paths': ['a.mp4']}).status_code == 200
+    row = fake_store.usage[(owner, 'direct', 'fridge_warm', 'clips')]
+    assert (row['hot_hits'], row['cold_thaws']) == (0, 1)
+
+
+def test_a_failed_metrics_write_does_not_fail_the_upload(tmp_path):
+    owner = str(uuid4())
+    payload = b'frame' * 20
+    fake_store = BrokenMetricsStore(tmp_path)
+    lib_id = fake_store.add_library(owner, 'clips', None, {'a.mp4': payload})
+    client = metrics_client(fake_store, owner)
+    assert client.post(f'/fridge/library/{lib_id}/warm', json={'paths': ['a.mp4']}).status_code == 200
+    up = client.put(f"/fridge/node/cache/{cache.item_id(lib_id, 'a.mp4')}", content=payload,
+                    headers={'Content-Range': f'bytes 0-{len(payload) - 1}/{len(payload)}'})
+    assert (up.status_code, up.json()['state']) == (200, 'hot')

@@ -1,4 +1,8 @@
 """Tests for Cozy Commons Beta Minecraft allowlist & scale-to-zero wake endpoints."""
+import io
+import json
+import struct
+import zipfile
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -171,3 +175,274 @@ def test_minecraft_allowlist_link_uniqueness_wake_and_unlink():
     assert unlinked.json()["me"]["linked"] is False
     assert unlinked.json()["sync"]["reloaded"] is True
     assert srv.synced[-1] == ["Notch"]
+
+
+def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
+    app = FastAPI()
+    app.include_router(mc_beta.router, prefix="/arcade")
+    app.state.arcade_mc_beta_server = mc_beta.McBetaServerClient(
+        wake_url="",
+        token="",
+        address="mc.cozycommons.dev:25565",
+    )
+    api = TestClient(app)
+
+    # Default QoL preset includes StationAPI, MojangFix StationAPI, HMI, FOV Slider, InventoryTweaks, Entity Culling, Zume, My Movement Fix
+    resp = api.get("/arcade/minecraft/prism-pack.zip")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/zip"
+    assert "cozy-beta-1.7.3-qol-prism.zip" in resp.headers["content-disposition"]
+
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        names = set(zf.namelist())
+        assert {
+            "instance.cfg",
+            "mmc-pack.json",
+            "patches/org.lwjgl.json",
+            "patches/net.minecraft.json",
+            "patches/babric.json",
+            "patches/net.fabricmc.intermediary.json",
+            "patches/cozy.stationapi.json",
+            "patches/cozy.glass-networking.json",
+            "patches/cozy.glass-config-api.json",
+            "patches/cozy.mojangfix-stationapi.json",
+            "patches/cozy.howmanyitems.json",
+            "patches/cozy.fov-slider.json",
+            "patches/cozy.inventorytweaks.json",
+            "patches/cozy.entityculling.json",
+            "patches/cozy.zume.json",
+            "patches/cozy.my-movement-fix.json",
+            "patches/cozy.envirosound.json",
+            ".minecraft/servers.dat",
+        }.issubset(names)
+        assert not any(n.endswith((".jar", ".class")) for n in names)
+
+        pack = json.loads(zf.read("mmc-pack.json"))
+        uids = [c["uid"] for c in pack["components"]]
+        assert "babric" in uids
+        assert "cozy.mojangfix-stationapi" in uids
+        assert "cozy.howmanyitems" in uids
+        assert "cozy.fov-slider" in uids
+        assert "cozy.inventorytweaks" in uids
+
+        for mod_uid in (
+            "cozy.mojangfix-stationapi",
+            "cozy.howmanyitems",
+            "cozy.fov-slider",
+            "cozy.inventorytweaks",
+            "cozy.envirosound",
+        ):
+            mod_patch = json.loads(zf.read(f"patches/{mod_uid}.json"))
+            artifact = mod_patch["libraries"][0]["downloads"]["artifact"]
+            assert artifact["url"].startswith("https://cdn.modrinth.com/")
+            assert len(artifact["sha1"]) == 40
+
+        # Decode uncompressed NBT servers.dat and verify pre-saved server address
+        raw = zf.read(".minecraft/servers.dat")
+        assert raw[:3] == b"\x0a\x00\x00"  # root TAG_Compound with empty name
+        assert b"servers" in raw
+        assert b"Cozy Commons Beta 1.7.3" in raw
+        assert b"mc.cozycommons.dev:25565" in raw
+        assert raw[-1] == 0x00  # root TAG_End
+        marker = b"\x09\x00\x07servers\x0a"
+        idx = raw.index(marker) + len(marker)
+        assert struct.unpack(">i", raw[idx : idx + 4])[0] == 1
+
+    # Shaders preset adds Macula 1.1 + 3 switchable GLSL 120 shader packs + pre-selected config
+    sh_resp = api.get("/arcade/minecraft/prism-pack.zip?preset=shaders")
+    assert sh_resp.status_code == 200
+    assert "cozy-beta-1.7.3-shaders-prism.zip" in sh_resp.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(sh_resp.content)) as zf:
+        names = set(zf.namelist())
+        assert "patches/cozy.macula.json" in names
+        assert ".minecraft/shaderpacks/CozyGoldenHour.zip" in names
+        assert ".minecraft/shaderpacks/CozyClassicShadows.zip" in names
+        assert ".minecraft/shaderpacks/CozyVanillaPlus.zip" in names
+        assert ".minecraft/config/macula/shaders.properties" in names
+        cfg = zf.read(".minecraft/config/macula/shaders.properties").decode("utf-8")
+        assert "shaderPack=CozyGoldenHour.zip" in cfg
+        for pack_file in ("CozyGoldenHour.zip", "CozyClassicShadows.zip", "CozyVanillaPlus.zip"):
+            with zipfile.ZipFile(io.BytesIO(zf.read(f".minecraft/shaderpacks/{pack_file}"))) as szf:
+                snames = set(szf.namelist())
+                assert {"gbuffers_terrain.vsh", "gbuffers_water.fsh", "composite.fsh", "final.fsh"}.issubset(snames)
+                if pack_file == "CozyClassicShadows.zip":
+                    comp = szf.read("composite.fsh").decode("utf-8")
+                    assert "/* SHADOWRES:2048 */" in comp
+                    assert "uniform sampler2D shadow;" in comp
+
+    # Minimal preset keeps just Babric + MojangFix 0.5.3 without StationAPI
+    min_resp = api.get("/arcade/minecraft/prism-pack.zip?preset=minimal")
+    assert min_resp.status_code == 200
+    assert "cozy-beta-1.7.3-minimal-prism.zip" in min_resp.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(min_resp.content)) as zf:
+        names = set(zf.namelist())
+        assert "patches/cozy.mojangfix.json" in names
+        assert "patches/cozy.stationapi.json" not in names
+
+
+class FakeSproutBridge:
+    def __init__(self, configured: bool = True):
+        self.configured = configured
+        self.reviews: list[tuple[str, str, int]] = []
+        self.saved: list[tuple[str, dict]] = []
+
+    def fetch_deck(self, bearer_token: str):
+        if not self.configured:
+            return {
+                "connected": False,
+                "lane": "cantonese",
+                "stats": {"due_cards": 0, "total_cards": 0, "mastered_cards": 0},
+                "due_cards": [],
+                "all_cards": [],
+                "phrase_packs": [],
+                "situational": mc_beta.SproutBridgeClient().fetch_deck("")["situational"],
+            }
+        return {
+            "connected": True,
+            "lane": "cantonese",
+            "stats": {"due_cards": 1, "total_cards": 2, "mastered_cards": 1},
+            "due_cards": [
+                {
+                    "id": "card-1",
+                    "source_kind": "phrase-pack",
+                    "pack_id": "pack-l1-checkin",
+                    "canto_trad": "到咗未？",
+                    "canto_jyutping": "dou3 zo2 mei6",
+                    "mando_trad": "到了嗎？",
+                    "mando_pinyin": "dào le ma",
+                    "english": "There yet?",
+                    "bridge_note": "Completed action: HK 咗 ↔ TW 了.",
+                    "due_at": 1,
+                    "reps": 1,
+                    "stability": 2.0,
+                }
+            ],
+            "all_cards": [],
+            "phrase_packs": [],
+            "situational": mc_beta.SproutBridgeClient().fetch_deck("")["situational"],
+        }
+
+    def review_card(self, bearer_token: str, card_id: str, rating: int):
+        self.reviews.append((bearer_token, card_id, rating))
+        return {"card_id": card_id, "rating": rating, "reps": 2, "stability": 4.2}
+
+    def save_phrase_card(self, bearer_token: str, card: dict):
+        self.saved.append((bearer_token, dict(card)))
+        return {"id": "saved-mc-1", **card}
+
+
+def test_sprout_companion_events_sse_and_fsrs_proxy():
+    alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    bob = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+
+    app = FastAPI()
+    app.include_router(mc_beta.router, prefix="/arcade")
+    app.state.mcp_supabase = _FakeSupabase({alice.id: "Alice", bob.id: "Bob"})
+    srv = FakeMcBetaServer()
+    srv.token = "secret-wake-token-123"
+    app.state.arcade_mc_beta_server = srv
+    hub = mc_beta.CompanionEventHub()
+    app.state.arcade_mc_beta_hub = hub
+    sprout = FakeSproutBridge(configured=True)
+    app.state.arcade_mc_beta_sprout = sprout
+
+    active = {"user": alice}
+    app.dependency_overrides[current_user] = lambda: active["user"]
+    api = TestClient(app)
+
+    # Link Alice as Notch
+    assert api.post("/arcade/minecraft/link", json={"username": "notch"}).status_code == 200
+
+    # Event webhook rejects missing or wrong token
+    assert api.post("/arcade/minecraft/events", json={"player": "Notch", "event": "bed_enter"}).status_code == 401
+    assert api.post(
+        "/arcade/minecraft/events",
+        json={"player": "Notch", "event": "bed_enter"},
+        headers={"X-Wake-Token": "wrong"},
+    ).status_code == 401
+
+    # Subscribe Alice and Bob to the in-memory hub and verify routing isolation
+    alice_q = hub.subscribe(alice.id)
+    bob_q = hub.subscribe(bob.id)
+    try:
+        ev = api.post(
+            "/arcade/minecraft/events",
+            json={"player": "notch", "event": "rare_ore", "detail": "diamond_ore"},
+            headers={"X-Wake-Token": "secret-wake-token-123"},
+        )
+        assert ev.status_code == 200
+        body = ev.json()
+        assert body["matched"] is True
+        assert body["delivered"] == 1
+        assert body["event"]["player"] == "Notch"
+        assert body["event"]["event"] == "rare_ore"
+        assert alice_q.get_nowait()["detail"] == "diamond_ore"
+        assert bob_q.empty()
+
+        # In-game FSRS grade event (/s 3)
+        grade_ev = api.post(
+            "/arcade/minecraft/events",
+            json={"player": "Notch", "event": "grade", "rating": 3},
+            headers={"X-Wake-Token": "secret-wake-token-123"},
+        )
+        assert grade_ev.status_code == 200
+        assert alice_q.get_nowait()["rating"] == 3
+
+        # Unlinked player is safely ignored
+        unknown = api.post(
+            "/arcade/minecraft/events",
+            json={"player": "Steve_Cozy", "event": "bed_enter"},
+            headers={"X-Wake-Token": "secret-wake-token-123"},
+        )
+        assert unknown.status_code == 200
+        assert unknown.json()["matched"] is False
+        assert unknown.json()["delivered"] == 0
+
+        # Browser test-event publishes directly to signed-in user
+        test_ev = api.post("/arcade/minecraft/companion/test-event", json={"event": "weather_rain"})
+        assert test_ev.status_code == 200
+        assert test_ev.json()["delivered"] == 1
+        assert alice_q.get_nowait()["event"] == "weather_rain"
+    finally:
+        hub.unsubscribe(alice.id, alice_q)
+        hub.unsubscribe(bob.id, bob_q)
+
+    # SSE endpoint emits valid ready frame
+    sse = api.get("/arcade/minecraft/companion/stream?once=1")
+    assert sse.status_code == 200
+    assert sse.headers["content-type"].startswith("text/event-stream")
+    assert "event: ready" in sse.text
+
+    # Sprout deck + FSRS review + save phrase pass-through
+    deck = api.get("/arcade/minecraft/sprout/deck", headers={"Authorization": "Bearer user-jwt"})
+    assert deck.status_code == 200
+    dbody = deck.json()
+    assert dbody["connected"] is True
+    assert dbody["due_cards"][0]["id"] == "card-1"
+    assert "bed_enter" in dbody["situational"]
+
+    rev = api.post(
+        "/arcade/minecraft/sprout/review",
+        json={"card_id": "card-1", "rating": 3},
+        headers={"Authorization": "Bearer user-jwt"},
+    )
+    assert rev.status_code == 200
+    assert sprout.reviews == [("user-jwt", "card-1", 3)]
+
+    saved = api.post(
+        "/arcade/minecraft/sprout/save",
+        json={
+            "canto_trad": "早唞喇！",
+            "canto_jyutping": "zou2 tau2 laa3",
+            "mando_trad": "早點休息！",
+            "mando_pinyin": "zǎo diǎn xiū xi",
+            "english": "Goodnight!",
+            "bridge_note": "HK 早唞 ↔ TW 早點休息",
+        },
+        headers={"Authorization": "Bearer user-jwt"},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["card"]["id"] == "saved-mc-1"
+    assert len(sprout.saved) == 1
+
+

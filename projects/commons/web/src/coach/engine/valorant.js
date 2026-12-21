@@ -53,7 +53,7 @@ function fetchRound(id, n) {
 export const valorant = {
   abilityCue,
   flashLessons: () => import("./flash-lessons.js"),
-  createMap, unitsPerMetre: 100, eyeHeight: 0.76, halfHeight: 0.9,
+  createMap, unitsPerMetre: 100, eyeHeight: 0.76, crouchEyeDrop: 0.18, halfHeight: 0.9,
   verticalFov: 70.53, // 103 degrees horizontally at 16:9
   hasTour: qs => !!qs.get("caught") || qs.has("spray") || qs.has("reel"),
   defaultEyes: qs => qs.has("spray") || qs.has("reel"),

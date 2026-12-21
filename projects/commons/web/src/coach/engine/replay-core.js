@@ -12,32 +12,44 @@ import { createObserverHud } from "./observer-hud.js";
 import { createFlashLab } from "./flash-lab.js";
 import { blindOpacity, visualFlight } from "./flash-view.js";
 import { createReplayAudio } from "./replay-audio.js";
+import {
+  classifyFlashAnim,
+  classifyEventAbilityAnim,
+  agentFxColor,
+  indexMovementBursts,
+  inferReviveTime,
+  isKnifeRunSpeed,
+} from "./ability-events.js";
 
 const TEAM_COLOR = { CT: "#5ea8ff", T: "#f5b041" };
 const VIEW_PUNCH = 2 * 0.45; // Source weapon_recoil_scale × view_recoil_tracking
 const MAX_TRACERS = 128;
 const MAX_FLASH_PTS = 128;
-const RIFLE_RE = /vandal|phantom|guardian|bulldog|operator|outlaw|marshal|ak-47|ak47|m4a1|m4a4|awp|ssg|aug|sg 553|famas|galil|rifle/i;
+const RIFLE_RE = /vandal|phantom|guardian|bulldog|warden|operator|outlaw|marshal|ak-47|ak47|m4a1|m4a4|awp|ssg|aug|sg 553|famas|galil|rifle/i;
 
 function weaponRank(name) {
   const n = String(name || "").toLowerCase();
   if (!n) return 0;
   if (/operator|outlaw|marshal|awp|ssg/.test(n)) return 6;
-  if (/vandal|phantom|guardian|bulldog|ak-47|ak47|m4a1|m4a4|aug|sg 553|famas|galil/.test(n)) return 5;
+  if (/vandal|phantom|guardian|bulldog|warden|ak-47|ak47|m4a1|m4a4|aug|sg 553|famas|galil/.test(n)) return 5;
   if (/ares|odin|negev|m249|bucky|judge|nova|xm1014|mag-7/.test(n)) return 4;
   if (/spectre|stinger|mp5|mp7|mp9|p90|ump|mac-10|pp-bizon/.test(n)) return 3;
-  if (/sheriff|ghost|deagle|desert eagle|usp|glock|classic|frenzy|p2000|p250|five-seven|tec-9/.test(n)) return 2;
+  if (/sheriff|bandit|ghost|deagle|desert eagle|usp|glock|classic|frenzy|p2000|p250|five-seven|tec-9/.test(n)) return 2;
   if (/knife|melee/.test(n)) return 1;
   return 2;
 }
 
 export function runViewer(game, opening = null, options = {}) {
-  const $ = (id) => document.getElementById(id);
   const qs = new URLSearchParams(options.query ?? location.search);
   const hostEl = options.rootEl || document.body;
+  const $ = (id) => {
+    const esc = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(id) : id;
+    return hostEl.querySelector(`#${esc}`) || document.getElementById(id);
+  };
   const lifecycle = new AbortController();
   let disposed = false;
   let animId = 0;
+  let modeSeq = 0;
   const guided = game.flashLessons && qs.get("lesson") === "flashes";
   let guide = null;
   const reference = !!game.sourceCamera && qs.has("map") && qs.has("cam") && !qs.has("replay");
@@ -123,6 +135,16 @@ export function runViewer(game, opening = null, options = {}) {
   const elHudPovTag = $("hud-pov-tag");
   const elHudAbility = $("hud-ability");
   const elHudSmoke = $("hud-smoke");
+  let elHudSpeed = $("hud-speed");
+  let createdHudSpeed = false;
+  if (!elHudSpeed && elHud && typeof document !== "undefined") {
+    elHudSpeed = document.createElement("div");
+    elHudSpeed.id = "hud-speed";
+    elHudSpeed.hidden = true;
+    elHudSpeed.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:2;transition:opacity 70ms linear;";
+    elHud.prepend(elHudSpeed);
+    createdHudSpeed = true;
+  }
   const elHudBlind = $("hud-blind");
   const elHudBlindTxt = $("hud-blind-txt");
   const elHudDeathVignette = $("hud-death-vignette");
@@ -629,38 +651,14 @@ export function runViewer(game, opening = null, options = {}) {
   const aimTrackCache = new Map();  // puuid -> { keys, shots, defaultWeapon, clampT }
   let currentAimTrack = null;
   let indexedFlashes = [];
+  let indexedTeleports = [];
+  let indexedUpdrafts = [];
   const indexedAbilityAnims = new Map();
   const scratchAbilityAnim = { kind: "ability_flash", style: "overhand", accent: 0x7dd3fc, dt: 0 };
+  const scratchActorAnim = { kind: "ability_flash", style: "overhand", accent: 0x7dd3fc, dt: 0 };
+  const scratchMoveFx = { dash: 0, updraft: 0, warp: 0, bank: 0, accent: 0x68e8ff };
 
-  function classifyFlashAnim(kind) {
-    const k = String(kind || "").toLowerCase();
-    if (k.includes("skye")) return { kind: "ability_hawk", style: "cast", accent: 0x34d399 };
-    if (k.includes("phoenix") && k.includes("left")) return { kind: "ability_orb", style: "curve_left", accent: 0xfb923c };
-    if (k.includes("phoenix")) return { kind: "ability_orb", style: "curve_right", accent: 0xfb923c };
-    if (k.includes("breach")) return { kind: "ability_cast", style: "cast", accent: 0xf59e0b };
-    if (k.includes("underhand")) return { kind: "ability_flash", style: "underhand", accent: 0x67e8f9 };
-    return { kind: "ability_flash", style: "overhand", accent: 0x67e8f9 };
-  }
-
-  function classifyEventAbilityAnim(ev) {
-    const a = String(ev?.ability || "").toLowerCase();
-    if (a.includes("zero/point") || a === "knife") return { kind: "ability_blade", style: "blade", accent: 0x818cf8 };
-    if (a.includes("frag/ment") || a.includes("hot hands") || a.includes("incendiary") || a.includes("nanoswarm") || a.includes("snake bite") || a.includes("razorvine") || a === "molly") {
-      return { kind: "ability_molly", style: "overhand", accent: 0xf97316 };
-    }
-    if (a.includes("barrier") || a.includes("shear") || a === "wall") {
-      return { kind: "ability_orb", style: "cast", accent: 0x5eead4 };
-    }
-    if (a.includes("dark cover") || a.includes("ruse") || a.includes("sky smoke") || a.includes("nebula") || a.includes("cloudburst") || a.includes("poison") || a.includes("cove") || a === "smoke") {
-      return { kind: "ability_orb", style: "cast", accent: 0xa78bfa };
-    }
-    if (a.includes("guiding light")) return { kind: "ability_hawk", style: "cast", accent: 0x34d399 };
-    if (a.includes("trailblazer") || a.includes("regrowth") || a.includes("seekers")) return { kind: "ability_cast", style: "cast", accent: 0x34d399 };
-    if (a.includes("blaze") || a.includes("run it back")) return { kind: "ability_cast", style: "cast", accent: 0xfb923c };
-    return { kind: "ability_cast", style: "cast", accent: 0x7dd3fc };
-  }
-
-  function activeAbilityAnim(pid, t, recentShotAge) {
+  function activeAbilityAnim(pid, t, recentShotAge, out = scratchAbilityAnim) {
     if (!pid || recentShotAge < 0.14) return null;
     const list = indexedAbilityAnims.get(pid);
     if (!list?.length) return null;
@@ -669,7 +667,7 @@ export function runViewer(game, opening = null, options = {}) {
     for (let i = 0; i < list.length; i++) {
       const item = list[i];
       const dt = t - item.t;
-      if (dt < -0.40 || dt > 0.46) continue;
+      if (dt < -0.48 || dt > 0.52) continue;
       const abs = Math.abs(dt);
       if (abs < bestAbs) {
         bestAbs = abs;
@@ -677,11 +675,11 @@ export function runViewer(game, opening = null, options = {}) {
       }
     }
     if (!best) return null;
-    scratchAbilityAnim.kind = best.kind;
-    scratchAbilityAnim.style = best.style;
-    scratchAbilityAnim.accent = best.accent;
-    scratchAbilityAnim.dt = t - best.t;
-    return scratchAbilityAnim;
+    out.kind = best.kind;
+    out.style = best.style;
+    out.accent = best.accent;
+    out.dt = t - best.t;
+    return out;
   }
   let feedRows = [];
   const radarPlayersScratch = [];
@@ -1194,6 +1192,12 @@ export function runViewer(game, opening = null, options = {}) {
       out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; out[3] = a[3]; out[4] = a[4]; out[5] = a[5]; out[6] = a[6] || 0;
       return out;
     }
+    // Never linearly smear across a teleport discontinuity (>= 4.5 m jump): snap cleanly at b[0].
+    if (Math.hypot(b[1] - a[1], b[2] - a[2]) >= 4.5 * unitsPerMetre) {
+      const src = t < b[0] ? a : b;
+      out[0] = t; out[1] = src[1]; out[2] = src[2]; out[3] = src[3]; out[4] = src[4]; out[5] = src[5]; out[6] = src[6] || 0;
+      return out;
+    }
     const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
     const dy = ((b[4] - a[4] + 540) % 360) - 180;
     out[0] = t;
@@ -1219,19 +1223,8 @@ export function runViewer(game, opening = null, options = {}) {
       else break;
     }
     if (!found) return null;
-    // Phoenix Run It Back return or Sage Resurrection: if tracked movement resumes > 0.8 s after death, player is alive again.
-    if (t > found.t + 0.8) {
-      const rows = R?.tracks?.[p];
-      if (rows?.length && sampleInto(rows, t, scratchPrev)) {
-        const prev = sampleInto(rows, found.t + 0.5, scratchFoe);
-        if (prev) {
-          const moved = Math.hypot(scratchPrev[1] - prev[1], scratchPrev[2] - prev[2]);
-          if (moved > 35) return null;
-        } else {
-          return null;
-        }
-      }
-    }
+    // Genuine Sage Res / Clove Ult / Phoenix Run It Back return (pre-indexed once per round; never triggered by corpse drift).
+    if (found.reviveT != null && t >= found.reviveT) return null;
     return found;
   }
 
@@ -1359,13 +1352,14 @@ export function runViewer(game, opening = null, options = {}) {
     n = round.round;
     R = round;
     if (!game.source && roundChanged && matchId && !guided && !embed) {
-      options.onRecordingChanged?.({ id: matchId, round: n, map: round.map });
+      options.onRecordingChanged?.({ id: String(matchId).replace(/::r\d+$/, ""), round: n, map: round.map });
     }
     if (game.source && round.id) {
       if (switching || round.id !== matchId) {
         matchId = round.id;
+        const canonicalId = String(matchId).replace(/::r\d+$/, "");
         if (typeof options.onRecordingChanged === "function") {
-          options.onRecordingChanged({ id: matchId, round: n, map: round.map });
+          options.onRecordingChanged({ id: canonicalId, round: n, map: round.map });
         } else {
           history.replaceState(history.state, "", replayURL(matchId));
         }
@@ -1406,9 +1400,10 @@ export function runViewer(game, opening = null, options = {}) {
           }
         }
       }
+      const reviveT = game.source ? null : inferReviveTime(rows, k.t, R.end);
       let list = deathsByPlayer.get(k.victim);
       if (!list) { list = []; deathsByPlayer.set(k.victim, list); }
-      list.push({ kill: k, t: k.t, pose });
+      list.push({ kill: k, t: k.t, pose, reviveT });
     }
 
     // Detect environmental fall-off-map events (e.g. Abyss void falls) from R.intel.falls
@@ -1480,7 +1475,12 @@ export function runViewer(game, opening = null, options = {}) {
       return { f, pts, padded, end };
     });
 
-    // Pre-index first-person ability throw/cast windows per player once per round.
+    // Pre-index teleports & updraft/satchel bursts once per round for smooth scrub-safe FX.
+    const bursts = !game.source ? indexMovementBursts(R.tracks, R.players, unitsPerMetre) : { teleports: [], updrafts: [] };
+    indexedTeleports = bursts.teleports;
+    indexedUpdrafts = bursts.updrafts;
+
+    // Pre-index first-person & 3rd-person ability throw/cast windows per player once per round.
     indexedAbilityAnims.clear();
     if (!game.source) {
       const pushAnim = (pid, t, spec) => {
@@ -1508,8 +1508,22 @@ export function runViewer(game, opening = null, options = {}) {
         const covered = explicitCastByKey.some(c => c.pid === ev.focus && Math.abs(ev.t - c.t) < 2.8);
         if (covered) continue;
         const spec = classifyEventAbilityAnim(ev);
-        const lead = spec.kind === "ability_blade" ? 0.62 : spec.kind === "ability_molly" ? 0.55 : 0.20;
+        const lead = spec.kind === "ability_blade" ? 0.62
+          : spec.kind === "ability_molly" ? 0.55
+            : spec.kind === "ability_wall" ? 0.16
+              : 0.22;
         pushAnim(ev.focus, Math.max(0, ev.t - lead), spec);
+      }
+      // Agent-initiated warps (Omen Shrouded Step / Ult, Yoru Gatecrash, Chamber Rendezvous) get a brief rift cast gesture.
+      for (const tp of indexedTeleports) {
+        const ag = String(tp.agent || "").toLowerCase();
+        if (ag === "omen" || ag === "yoru" || ag === "chamber") {
+          pushAnim(tp.pid, Math.max(0, tp.t - 0.16), {
+            kind: "ability_rift",
+            style: "snap_cast",
+            accent: agentFxColor(tp.agent, 0x8b5cf6),
+          });
+        }
       }
       for (const arr of indexedAbilityAnims.values()) arr.sort((a, b) => a.t - b.t);
     }
@@ -1714,7 +1728,7 @@ export function runViewer(game, opening = null, options = {}) {
       } else if (msg.cmd === "ping") {
         emitEmbedState(false);
       }
-    });
+    }, { signal: lifecycle.signal });
   }
 
   function escapeText(value) {
@@ -1847,9 +1861,18 @@ export function runViewer(game, opening = null, options = {}) {
   const smokeGeo = new THREE.SphereGeometry(1, 24, 16);
   const smokeRimGeo = new THREE.RingGeometry(0.94, 1.0, 32);
   smokeRimGeo.rotateX(-Math.PI / 2);
-  // Wall segment: local X = wall normal (thickness 1.15 m for chunky Sage ice blocks), local Z = span (scaled by segment width).
-  const wallGeo = new THREE.BoxGeometry(1.15, 2.95, 1);
+  // Wall segment anchored at floor y=0 (grows upward cleanly without sinking):
+  // local X = wall normal (thickness 1.18 m), local Y = height (3.10 m), local Z = span (scaled to 2.66 m for gapless Sage walls).
+  const wallGeo = new THREE.BoxGeometry(1.18, 3.10, 1);
+  wallGeo.translate(0, 1.55, 0);
   const wallEdgesGeo = new THREE.EdgesGeometry(wallGeo);
+  const wallBaseGeo = new THREE.BoxGeometry(1.30, 0.22, 1.01);
+  wallBaseGeo.translate(0, 0.09, 0);
+  const wallCapGeo = new THREE.BoxGeometry(0.92, 0.26, 0.94);
+  wallCapGeo.translate(0, 3.16, 0);
+  const wallShellGeo = new THREE.BoxGeometry(1.24, 3.14, 1.015);
+  wallShellGeo.translate(0, 1.57, 0);
+  const wallShardGeo = new THREE.OctahedronGeometry(0.32, 0);
   const mollyGeo = new THREE.CircleGeometry(1, 24);
   mollyGeo.rotateX(-Math.PI / 2);
   const mollyRingGeo = new THREE.RingGeometry(0.86, 1.0, 28);
@@ -1858,18 +1881,28 @@ export function runViewer(game, opening = null, options = {}) {
   const knifeSpireGeo = new THREE.ConeGeometry(0.08, 0.55, 6);
   const knifeRingGeo = new THREE.RingGeometry(0.92, 1.0, 32);
   knifeRingGeo.rotateX(-Math.PI / 2);
-  // Expanding 3D throw/cast ring, footstep echo ring, impact spark ring & high-speed dash trails (zero per-frame allocs)
+  // Expanding 3D throw/cast ring, footstep echo ring, impact spark ring, directional dash ribbons & warp pillars (zero per-frame allocs)
   const castRingGeo = new THREE.RingGeometry(0.45, 0.62, 24);
   castRingGeo.rotateX(-Math.PI / 2);
   const stepRingGeo = new THREE.RingGeometry(0.86, 1.0, 24);
   stepRingGeo.rotateX(-Math.PI / 2);
   const impactRingGeo = new THREE.RingGeometry(0.55, 1.0, 16);
-  const dashGhostGeo = new THREE.CylinderGeometry(0.18, 0.24, 1.35, 8);
-  const warpPillarGeo = new THREE.CylinderGeometry(0.45, 0.52, 2.35, 14, 1, true);
+  const dashGhostGeo = new THREE.CapsuleGeometry(0.18, 0.88, 4, 8);
+  const dashStreakGeo = new THREE.ConeGeometry(0.16, 1.25, 6, 1, true);
+  dashStreakGeo.rotateX(Math.PI / 2);
+  const warpPillarGeo = new THREE.CylinderGeometry(0.42, 0.58, 2.55, 16, 1, true);
+  warpPillarGeo.translate(0, 1.275, 0);
+  const warpCoreGeo = new THREE.CylinderGeometry(0.14, 0.22, 2.75, 10, 1, true);
+  warpCoreGeo.translate(0, 1.375, 0);
   const activeSmokes = [];
   const warpPillarPool = [];
+  const warpArcPool = [];
+  const wallShardPool = [];
   let lastSmokeBg = "";
   let lastSmokeHidden = true;
+  let lastSpeedBg = "";
+  let lastSpeedHidden = true;
+  let lastVpFov = NaN;
   // Shared additive radial glow texture for 3rd-person muzzle flashes & bullet impact sparks
   const worldGlowCanvas = document.createElement("canvas");
   worldGlowCanvas.width = worldGlowCanvas.height = 64;
@@ -1959,25 +1992,80 @@ export function runViewer(game, opening = null, options = {}) {
   }
   function getDashGhostMesh(idx) {
     if (!dashGhostPool[idx]) {
-      const m = new THREE.Mesh(dashGhostGeo, new THREE.MeshBasicMaterial({
-        color: 0x7ad7ff, transparent: true, opacity: 0.32, depthWrite: false,
+      const grp = new THREE.Group();
+      const body = new THREE.Mesh(dashGhostGeo, new THREE.MeshBasicMaterial({
+        color: 0x7ad7ff, transparent: true, opacity: 0.34, depthWrite: false,
       }));
-      m.visible = false;
-      fx.add(m);
-      dashGhostPool[idx] = m;
+      const streak = new THREE.Mesh(dashStreakGeo, new THREE.MeshBasicMaterial({
+        color: 0xbef5ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      streak.position.z = -0.35;
+      grp.add(body, streak);
+      grp.visible = false;
+      fx.add(grp);
+      dashGhostPool[idx] = { grp, body, streak };
     }
     return dashGhostPool[idx];
   }
   function getWarpPillarMesh(idx) {
     if (!warpPillarPool[idx]) {
-      const m = new THREE.Mesh(warpPillarGeo, new THREE.MeshBasicMaterial({
-        color: 0x8b6eff, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false,
+      const grp = new THREE.Group();
+      const outer = new THREE.Mesh(warpPillarGeo, new THREE.MeshBasicMaterial({
+        color: 0x8b6eff, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
       }));
-      m.visible = false;
-      fx.add(m);
-      warpPillarPool[idx] = m;
+      const core = new THREE.Mesh(warpCoreGeo, new THREE.MeshBasicMaterial({
+        color: 0xe2d9ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      const ring = new THREE.Mesh(castRingGeo, new THREE.MeshBasicMaterial({
+        color: 0xa78bfa, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      ring.position.y = 0.06;
+      grp.add(outer, core, ring);
+      grp.visible = false;
+      fx.add(grp);
+      warpPillarPool[idx] = { grp, outer, core, ring };
     }
     return warpPillarPool[idx];
+  }
+  function getWarpArcLine(idx) {
+    if (!warpArcPool[idx]) {
+      const pts = new Float32Array(13 * 3);
+      const geo = new THREE.BufferGeometry();
+      const attr = new THREE.BufferAttribute(pts, 3);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute("position", attr);
+      const mat = new THREE.LineBasicMaterial({
+        color: 0xa78bfa, transparent: true, opacity: 0.65, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      const line = new THREE.Line(geo, mat);
+      line.frustumCulled = false;
+      line.visible = false;
+      fx.add(line);
+      warpArcPool[idx] = line;
+    }
+    return warpArcPool[idx];
+  }
+  const SHARD_VECS = [
+    [1.45, 2.2, -0.75], [-1.35, 2.5, -0.55], [1.25, 1.8, 0.25],
+    [-1.45, 2.1, 0.65], [1.15, 2.7, 0.82], [-1.15, 1.5, -0.18],
+  ];
+  function getWallShardCluster(idx) {
+    if (!wallShardPool[idx]) {
+      const grp = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xbdf8ff, emissive: 0x3bc2d4, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.12, transparent: true, opacity: 0.9,
+      });
+      const shards = SHARD_VECS.map((_, sIdx) => {
+        const m = new THREE.Mesh(wallShardGeo, mat);
+        m.scale.set(0.75 + (sIdx % 3) * 0.28, 1.15 - (sIdx % 2) * 0.3, 0.65 + (sIdx % 2) * 0.35);
+        grp.add(m);
+        return m;
+      });
+      grp.visible = false;
+      fx.add(grp);
+      wallShardPool[idx] = { grp, shards, mat };
+    }
+    return wallShardPool[idx];
   }
   function getSmokeMesh(idx) {
     if (!smokePool[idx]) {
@@ -2002,23 +2090,48 @@ export function runViewer(game, opening = null, options = {}) {
     if (!wallPool[idx]) {
       const grp = new THREE.Group();
       const mat = new THREE.MeshStandardMaterial({
-        color: 0x7ee6ee,
-        emissive: 0x123942,
-        emissiveIntensity: 0.35,
-        roughness: 0.42,
-        metalness: 0.08,
+        color: 0x82e8ef,
+        emissive: 0x16444f,
+        emissiveIntensity: 0.42,
+        roughness: 0.34,
+        metalness: 0.14,
         transparent: false,
         opacity: 1.0,
+        depthWrite: true,
+      });
+      const baseMat = new THREE.MeshStandardMaterial({
+        color: 0x2d6878,
+        emissive: 0x0e2a33,
+        emissiveIntensity: 0.35,
+        roughness: 0.62,
+        metalness: 0.18,
+      });
+      const capMat = new THREE.MeshStandardMaterial({
+        color: 0xc2f9fd,
+        emissive: 0x257482,
+        emissiveIntensity: 0.55,
+        roughness: 0.22,
+        metalness: 0.18,
+      });
+      const shellMat = new THREE.MeshBasicMaterial({
+        color: 0xaef6fc,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
       });
       const block = new THREE.Mesh(wallGeo, mat);
+      const base = new THREE.Mesh(wallBaseGeo, baseMat);
+      const cap = new THREE.Mesh(wallCapGeo, capMat);
+      const shell = new THREE.Mesh(wallShellGeo, shellMat);
       const edges = new THREE.LineSegments(
         wallEdgesGeo,
-        new THREE.LineBasicMaterial({ color: 0x1c5966, transparent: true, opacity: 0.85 }),
+        new THREE.LineBasicMaterial({ color: 0x1e6070, transparent: true, opacity: 0.9 }),
       );
-      grp.add(block, edges);
+      grp.add(block, base, cap, shell, edges);
       grp.visible = false;
       fx.add(grp);
-      wallPool[idx] = { grp, block, mat, edges };
+      wallPool[idx] = { grp, block, base, cap, shell, mat, baseMat, capMat, shellMat, edges };
     }
     return wallPool[idx];
   }
@@ -2720,6 +2833,7 @@ export function runViewer(game, opening = null, options = {}) {
     const shotsAll = R.shots || [];
     for (let i = 0; i < shotsAll.length; i++) {
       const sh = shotsAll[i];
+      if (!game.source && !sh[10]) continue;
       const st = sh[0];
       if (st > T) continue;
       if (T - st <= 0.15) {
@@ -2737,7 +2851,14 @@ export function runViewer(game, opening = null, options = {}) {
       const state = R.states?.[p] ? stateAt(R.states[p], T) : null;
       if (p === vp) vpState = state;
       const isDead = game.source ? (!!death || state?.hp === 0) : (!!death || isFallen);
-      if (game.source || state?.weapon) a.setWeapon(state?.weapon || a.defaultWeapon);
+      if (game.source || state?.weapon) {
+        a.setWeapon(state?.weapon || a.defaultWeapon);
+      } else if (!isDead) {
+        const actorLast = lastShotByActor.get(p);
+        const actorAge = actorLast !== undefined ? T - actorLast : Infinity;
+        const knifeOut = isKnifeRunSpeed(rows, T, R.players[p]?.agent, actorAge, unitsPerMetre);
+        a.setWeapon(knifeOut ? "knife" : a.defaultWeapon);
+      }
       if (!isDead) {
         if (a.team === myTeam) aliveUs++;
         else aliveThem++;
@@ -2798,7 +2919,8 @@ export function runViewer(game, opening = null, options = {}) {
       const moveSpeed = prev ? Math.hypot(s[1] - prev[1], s[2] - prev[2]) / (0.1 * unitsPerMetre) : 0;
       const actorLastShot = lastShotByActor.get(p);
       const actorShotAge = actorLastShot !== undefined ? T - actorLastShot : Infinity;
-      a.pose(s[4], s[5], moveSpeed, T, s[6] || 0, death ? Math.min(1, (T - death.t) / 0.38) : 0, study?.gameFlash ? 0 : blind.get(p) || 0, a.phaseAt, actorShotAge);
+      const actorAbilityAnim = !csgoReplay && !isDead ? activeAbilityAnim(p, T, actorShotAge, scratchActorAnim) : null;
+      a.pose(s[4], s[5], moveSpeed, T, s[6] || 0, death ? Math.min(1, (T - death.t) / 0.38) : 0, study?.gameFlash ? 0 : blind.get(p) || 0, a.phaseAt, actorShotAge, actorAbilityAnim);
       // Subtle 3D floor footstep ripples for running actors in observer / 3rd-person view
       if (!vp && !reference && !isDead && moveSpeed > 4.2 && stepRingIdx < 12) {
         const stepPhase = ((T + (p.charCodeAt(0) % 7) * 0.13) % 0.44) / 0.44;
@@ -2845,6 +2967,7 @@ export function runViewer(game, opening = null, options = {}) {
     const tMin = T - 0.18;
     for (let i = 0; i < shots.length; i++) {
       const sh = shots[i];
+      if (!game.source && !sh[10]) continue;
       const st = sh[0];
       if (st > T || st < tMin) continue;
       const age = T - st;
@@ -2905,14 +3028,14 @@ export function runViewer(game, opening = null, options = {}) {
 
     positionFlashes(practice);
 
-    // Tactical utility in 3D (smokes, solid & breakable Sage/Vyse walls, agent-tinted mollies/slow orbs, KAY/O knife scan pulse).
-    let smIdx = 0, wlIdx = 0, mlIdx = 0, knIdx = 0, wpIdx = 0;
+    // Tactical utility in 3D (smokes, solid gapless Sage/Vyse crystalline walls + shatter shards, mollies, KAY/O knife pulse).
+    let smIdx = 0, wlIdx = 0, shIdx = 0, mlIdx = 0, knIdx = 0, wpIdx = 0, waIdx = 0;
     activeSmokes.length = 0;
     let smokeOverlayDepth = 0, smokeOverlayCol = 0x5c6678;
     const utilList = R.utility || [];
     for (let i = 0; i < utilList.length; i++) {
       const u = utilList[i];
-      const shatterEnd = u.kind === "wall" && u.broken_at != null ? u.broken_at + 0.42 : u.end;
+      const shatterEnd = u.kind === "wall" && u.broken_at != null ? u.broken_at + 0.50 : u.end;
       if (T < u.t || T > Math.min(u.end, shatterEnd) || !Array.isArray(u.at)) continue;
       const rem = Math.max(0, u.end - T);
       const fade = rem < 1.0 ? Math.max(0.15, rem) : 1.0;
@@ -2949,30 +3072,65 @@ export function runViewer(game, opening = null, options = {}) {
         sm.rim.material.opacity = 0.82 * fade;
         sm.grp.visible = true;
       } else if (u.kind === "wall") {
-        const wm = getWallMesh(wlIdx++);
         const isVyse = u.agent === "Vyse";
         const isBreaking = u.broken_at != null && T >= u.broken_at;
-        const shatterFrac = isBreaking ? Math.min(1, (T - u.broken_at) / 0.42) : 0;
-        const rise = isBreaking ? Math.max(0.08, 1 - shatterFrac * 0.92) : Math.min(1, Math.max(0.15, (T - u.t) / 0.45));
-        const halfH = 1.475 * rise;
-        setW(wm.grp.position, u.at[0], u.at[1], uz + halfH * unitsPerMetre);
-        const widthScale = isBreaking ? Math.max(0.3, 1 - shatterFrac * 0.65) : 1.0;
-        wm.grp.scale.set((isVyse ? 0.48 : 1.04) * widthScale, rise, Math.max(isVyse ? 2.8 : 2.38, rM) * widthScale);
-        wm.grp.rotation.set(0, -((u.yaw || 0) * Math.PI) / 180, 0);
-        const fortifying = !isVyse && !isBreaking && (T - u.t) < 3.3;
-        wm.mat.color.setHex(isBreaking ? 0xc2f6ff : isVyse ? 0x9c72e8 : fortifying ? 0x9af1f7 : 0x7ee6ee);
-        wm.mat.emissive.setHex(isBreaking ? 0x4fb8c8 : isVyse ? 0x2a184a : fortifying ? 0x205d6b : 0x123942);
-        wm.edges.material.color.setHex(isVyse ? 0x3f246e : 0x1c5966);
-        const wallAlpha = isBreaking ? Math.max(0.05, 1 - shatterFrac) : fortifying ? 0.86 : fade;
-        const fading = wallAlpha < 0.99;
-        if (wm.mat.transparent !== fading) {
-          wm.mat.transparent = fading;
-          wm.mat.depthWrite = !fading;
-          wm.mat.needsUpdate = true;
+        const shatterAge = isBreaking ? Math.max(0, T - u.broken_at) : 0;
+        const shatterFrac = isBreaking ? Math.min(1, shatterAge / 0.50) : 0;
+        const wallRotY = -((u.yaw || 0) * Math.PI) / 180;
+        // Solid block remains visible until shatter collapses it quickly (0..0.22 s); shards burst outward over 0..0.50 s.
+        if (!isBreaking || shatterFrac < 0.48) {
+          const wm = getWallMesh(wlIdx++);
+          const collapse = isBreaking ? Math.max(0.05, 1 - (shatterFrac / 0.48) * 0.95) : 1.0;
+          const riseRaw = Math.min(1, Math.max(0.08, (T - u.t) / 0.42));
+          const rise = isBreaking ? collapse : 1 - (1 - riseRaw) * (1 - riseRaw);
+          setW(wm.grp.position, u.at[0], u.at[1], uz);
+          // Sage real segments sit 2.60 m center-to-center: 2.66 m span eliminates hairline gaps completely.
+          const spanW = isVyse ? Math.max(5.4, rM * 1.75) : Math.max(2.66, rM);
+          const thickW = isVyse ? 0.38 : 1.02;
+          wm.grp.scale.set(thickW, rise * (isVyse ? 1.03 : 1.0), spanW);
+          wm.grp.rotation.set(0, wallRotY, 0);
+
+          const age = Math.max(0, T - u.t);
+          const fortifying = !isVyse && !isBreaking && age < 3.3;
+          const fortPulse = fortifying ? 0.5 + 0.5 * Math.sin(age * 9.5) : 0;
+          wm.mat.color.setHex(isBreaking ? 0xd9fbff : isVyse ? 0x42226e : fortifying ? 0x9cf4fa : 0x7be2ec);
+          wm.mat.emissive.setHex(isBreaking ? 0x62d9e8 : isVyse ? 0x5c2496 : fortifying ? 0x267584 : 0x15434f);
+          wm.mat.emissiveIntensity = isBreaking ? 0.95 : fortifying ? 0.55 + 0.25 * fortPulse : 0.38;
+          wm.baseMat.color.setHex(isVyse ? 0x23103c : 0x2a6575);
+          wm.capMat.color.setHex(isVyse ? 0xd896ff : fortifying ? 0xe4feff : 0xbcf6fc);
+          wm.capMat.emissive.setHex(isVyse ? 0x8b35d1 : 0x257584);
+          wm.shellMat.color.setHex(isBreaking ? 0xffffff : isVyse ? 0xd98cff : 0xaef6fc);
+          wm.shellMat.opacity = isBreaking ? 0.55 * collapse : fortifying ? 0.24 + 0.14 * fortPulse : 0.11 * fade;
+          wm.edges.material.color.setHex(isVyse ? 0xc084fc : fortifying ? 0xc8fbff : 0x1d5f6f);
+
+          // Keep core depthWrite=true whenever solid or fortifying so overlapping Sage blocks never Z-sort inside-out!
+          const wallAlpha = isBreaking ? Math.max(0.08, collapse) : fade;
+          const fading = wallAlpha < 0.98;
+          if (wm.mat.transparent !== fading) {
+            wm.mat.transparent = fading;
+            wm.mat.depthWrite = !fading;
+            wm.mat.needsUpdate = true;
+          }
+          wm.mat.opacity = fading ? wallAlpha : 1.0;
+          wm.edges.material.opacity = 0.88 * wallAlpha;
+          wm.grp.visible = true;
         }
-        wm.mat.opacity = fading ? wallAlpha : 1.0;
-        wm.edges.material.opacity = 0.85 * wallAlpha;
-        wm.grp.visible = true;
+        if (isBreaking && !reference && shIdx < 12) {
+          const sc = getWallShardCluster(shIdx++);
+          setW(sc.grp.position, u.at[0], u.at[1], uz);
+          sc.grp.rotation.set(0, wallRotY, 0);
+          sc.mat.color.setHex(isVyse ? 0xd896ff : 0xc6fbff);
+          sc.mat.emissive.setHex(isVyse ? 0x7e22ce : 0x32b7cc);
+          sc.mat.opacity = Math.max(0, 1 - shatterFrac * 1.05);
+          for (let s = 0; s < sc.shards.length; s++) {
+            const v = SHARD_VECS[s];
+            const sh = sc.shards[s];
+            const sy = Math.max(0.15, 0.75 + (s % 3) * 0.85 + v[1] * shatterAge - 4.9 * shatterAge * shatterAge);
+            sh.position.set(v[0] * shatterAge * 1.45, sy, v[2] * (1 + shatterAge * 1.2));
+            sh.rotation.set(shatterAge * (4.5 + s), shatterAge * (3.2 + s * 0.7), shatterAge * 2.8);
+          }
+          sc.grp.visible = true;
+        }
       } else if (u.kind === "molly" || u.kind === "slow") {
         const mm = getMollyMesh(mlIdx++);
         const isSlow = u.kind === "slow" || u.agent === "Sage";
@@ -3000,6 +3158,7 @@ export function runViewer(game, opening = null, options = {}) {
     }
     for (let i = smIdx; i < smokePool.length; i++) smokePool[i].grp.visible = false;
     for (let i = wlIdx; i < wallPool.length; i++) wallPool[i].grp.visible = false;
+    for (let i = shIdx; i < wallShardPool.length; i++) wallShardPool[i].grp.visible = false;
     for (let i = mlIdx; i < mollyPool.length; i++) mollyPool[i].grp.visible = false;
     for (let i = knIdx; i < knifePool.length; i++) knifePool[i].grp.visible = false;
 
@@ -3089,73 +3248,180 @@ export function runViewer(game, opening = null, options = {}) {
     }
     for (let i = crIdx; i < castRingPool.length; i++) castRingPool[i].visible = false;
 
-    // High-speed dash / updraft trails + teleport warp pillars (Omen/Chamber/Yoru TP & Jett/Raze updrafts)
+    // Pre-indexed Teleport warp pillars + connecting phase arc + Updraft/Satchel launch rings + Directional dash ribbons
     let dgIdx = 0;
+    scratchMoveFx.dash = 0;
+    scratchMoveFx.updraft = 0;
+    scratchMoveFx.warp = 0;
+    scratchMoveFx.bank = 0;
+    scratchMoveFx.accent = 0x68e8ff;
     if (!reference && !study?.coverage) {
+      // 1) Pre-indexed teleports persist cleanly over [tp.t .. tp.t + 0.68 s] (scrub-safe & pause-safe)
+      for (let i = 0; i < indexedTeleports.length; i++) {
+        const tp = indexedTeleports[i];
+        const age = T - tp.t;
+        if (age < 0 || age > 0.68) continue;
+        const frac = age / 0.68;
+        const tpCol = agentFxColor(tp.agent, tp.team === myTeam ? 0x7c6cff : 0xe86c9a);
+        if (tp.pid === vp && age <= 0.40) {
+          const wAmt = 1 - age / 0.40;
+          if (wAmt > scratchMoveFx.warp) {
+            scratchMoveFx.warp = wAmt;
+            scratchMoveFx.accent = tpCol;
+          }
+        }
+        if (wpIdx < 12) {
+          // Departure implosion pillar (contracts inward over 0..0.55 s)
+          if (age <= 0.55) {
+            const df = age / 0.55;
+            const pFrom = getWarpPillarMesh(wpIdx++);
+            setW(pFrom.grp.position, tp.from[0], tp.from[1], tp.from[2] - BODY * unitsPerMetre);
+            const rScale = Math.max(0.18, 1.18 * (1 - df * 0.78));
+            pFrom.grp.scale.set(rScale, 1 + df * 0.25, rScale);
+            pFrom.outer.material.color.setHex(tpCol);
+            pFrom.outer.material.opacity = 0.50 * (1 - df);
+            pFrom.core.material.opacity = 0.68 * (1 - df);
+            pFrom.ring.material.color.setHex(tpCol);
+            pFrom.ring.scale.setScalar(1.9 * (1 - df * 0.7));
+            pFrom.ring.material.opacity = 0.78 * (1 - df);
+            pFrom.grp.visible = true;
+          }
+          // Arrival materialization pillar (expands & settles over 0..0.68 s)
+          if (wpIdx < 12) {
+            const pTo = getWarpPillarMesh(wpIdx++);
+            setW(pTo.grp.position, tp.to[0], tp.to[1], tp.to[2] - BODY * unitsPerMetre);
+            const rScale = 0.52 + frac * 0.92;
+            pTo.grp.scale.set(rScale, Math.max(0.35, 1.15 - frac * 0.5), rScale);
+            pTo.outer.material.color.setHex(tpCol);
+            pTo.outer.material.opacity = 0.58 * (1 - frac);
+            pTo.core.material.opacity = 0.82 * (1 - frac) ** 1.4;
+            pTo.ring.material.color.setHex(tpCol);
+            pTo.ring.scale.setScalar(0.75 + frac * 2.4);
+            pTo.ring.material.opacity = 0.84 * (1 - frac);
+            pTo.grp.visible = true;
+          }
+        }
+        // Subtle connecting phase-warp arc for tactical short/medium teleports (<= 36 m)
+        if (tp.distM <= 36 && age <= 0.46 && waIdx < 6) {
+          const arc = getWarpArcLine(waIdx++);
+          const posArr = arc.geometry.attributes.position.array;
+          setW(segA, tp.from[0], tp.from[1], tp.from[2]);
+          setW(segB, tp.to[0], tp.to[1], tp.to[2]);
+          const lift = Math.min(3.2, 0.8 + tp.distM * 0.14);
+          for (let k = 0; k <= 12; k++) {
+            const u = k / 12;
+            const idx3 = k * 3;
+            posArr[idx3] = segA.x + (segB.x - segA.x) * u;
+            posArr[idx3 + 1] = segA.y + (segB.y - segA.y) * u + Math.sin(u * Math.PI) * lift;
+            posArr[idx3 + 2] = segA.z + (segB.z - segA.z) * u;
+          }
+          arc.geometry.attributes.position.needsUpdate = true;
+          arc.material.color.setHex(tpCol);
+          arc.material.opacity = 0.62 * (1 - age / 0.46);
+          arc.visible = true;
+        }
+      }
+
+      // 2) Pre-indexed Updraft / Satchel launch vortex rings (0..0.52 s)
+      for (let i = 0; i < indexedUpdrafts.length; i++) {
+        const up = indexedUpdrafts[i];
+        const age = T - up.t;
+        if (age < 0 || age > 0.52) continue;
+        const frac = age / 0.52;
+        const upCol = agentFxColor(up.agent, up.team === myTeam ? 0x9cf2ff : 0xffa67a);
+        if (up.pid === vp) {
+          const uAmt = Math.sin(Math.min(1, frac * 2.2) * Math.PI * 0.5) * (1 - frac * 0.85);
+          if (uAmt > scratchMoveFx.updraft) {
+            scratchMoveFx.updraft = uAmt;
+            scratchMoveFx.accent = upCol;
+          }
+        }
+        // Two staggered ascending wind/blast rings
+        for (let r = 0; r < 2 && crIdx < 28; r++) {
+          const rf = Math.max(0, Math.min(1, (age - r * 0.08) / 0.44));
+          if (rf <= 0 || rf >= 1) continue;
+          const ring = getCastRingMesh(crIdx++);
+          setW(ring.position, up.at[0], up.at[1], up.at[2] - 0.72 * unitsPerMetre + (rf * 1.45 + r * 0.25) * unitsPerMetre);
+          ring.scale.setScalar(0.85 + rf * 2.1);
+          ring.material.color.setHex(upCol);
+          ring.material.opacity = 0.76 * (1 - rf);
+          ring.visible = true;
+        }
+      }
+
+      // 3) High-speed directional dash / Neon slide / satchel streaks (3rd-person ribbons + 1st-person POV feel)
       for (const [p, a] of actors) {
-        if (a.dead || !a.hasPose || !a.body.visible) continue;
+        if (a.dead || !a.hasPose) continue;
         const rows = R.tracks[p];
         if (!rows?.length) continue;
         const cur = sampleInto(rows, T, scratchPrev);
         if (!cur) continue;
         const prev = sampleInto(rows, T - 0.1, scratchFoe);
         if (!prev) continue;
-        const dist2d = Math.hypot(cur[1] - prev[1], cur[2] - prev[2]) * invU;
-        const speedMps = dist2d / 0.1;
+        const vx = (cur[1] - prev[1]) * invU / 0.1;
+        const vy = (cur[2] - prev[2]) * invU / 0.1;
         const vzMps = (cur[3] - prev[3]) * invU / 0.1;
+        const speedMps = Math.hypot(vx, vy);
 
-        // Teleport arrival & departure pillars (> 5.5 m jump in <= 0.15 s)
-        if (dist2d >= 5.5 && wpIdx < 10) {
-          const tpCol = a.team === myTeam ? 0x7c6cff : 0xe86c9a;
-          const pFrom = getWarpPillarMesh(wpIdx++);
-          setW(pFrom.position, prev[1], prev[2], prev[3] + 0.15 * unitsPerMetre);
-          pFrom.material.color.setHex(tpCol);
-          pFrom.material.opacity = 0.42;
-          pFrom.visible = true;
-          const pTo = getWarpPillarMesh(wpIdx++);
-          setW(pTo.position, cur[1], cur[2], cur[3] + 0.15 * unitsPerMetre);
-          pTo.material.color.setHex(tpCol);
-          pTo.material.opacity = 0.56;
-          pTo.visible = true;
+        // Ignore void falls (vz < -5.2) and teleport spikes (> 28 m/s).
+        if (vzMps < -5.2 || speedMps > 28.0) continue;
+
+        const ag = R.players?.[p]?.agent || "";
+        const trailCol = agentFxColor(ag, a.team === myTeam ? 0x68e8ff : 0xff7082);
+
+        if (p === vp) {
+          if (speedMps >= 8.2) {
+            const dAmt = Math.min(1, (speedMps - 7.8) / 7.5);
+            scratchMoveFx.dash = dAmt;
+            scratchMoveFx.accent = trailCol;
+            // Lateral velocity relative to viewer's look heading for subtle dash bank tilt
+            const lookRad = (cur[4] * Math.PI) / 180;
+            const rightX = -Math.sin(lookRad);
+            const rightY = Math.cos(lookRad);
+            const lat = (vx * rightX + vy * rightY) / Math.max(1, speedMps);
+            scratchMoveFx.bank = Math.max(-1, Math.min(1, lat));
+          }
+          if (vzMps >= 5.2) {
+            scratchMoveFx.updraft = Math.max(scratchMoveFx.updraft, Math.min(1, (vzMps - 4.5) / 4.5));
+            scratchMoveFx.accent = trailCol;
+          }
           continue;
         }
 
-        // Vertical updraft / blast-pack lift ring (vz > 4.6 m/s)
-        if (vzMps > 4.6 && crIdx < 24) {
-          const ring = getCastRingMesh(crIdx++);
-          setW(ring.position, cur[1], cur[2], cur[3] - 0.75 * unitsPerMetre);
-          ring.scale.setScalar(1.3);
-          ring.material.color.setHex(a.team === myTeam ? 0x9cf2ff : 0xffa67a);
-          ring.material.opacity = 0.62;
-          ring.visible = true;
-        }
-
-        if (p === vp || speedMps < 8.4 || speedMps > 28.0) continue;
-        const trailCol = a.team === myTeam ? 0x68e8ff : 0xff7082;
-        for (let step = 1; step <= 3; step++) {
-          const past = sampleInto(rows, T - step * 0.055, scratchFoe);
+        if (!a.body.visible || speedMps < 8.2) continue;
+        const moveYaw = Math.atan2(vx, vy);
+        for (let step = 1; step <= 4 && dgIdx < 28; step++) {
+          const past = sampleInto(rows, T - step * 0.048, scratchFoe);
           if (!past) continue;
           const gm = getDashGhostMesh(dgIdx++);
-          setW(gm.position, past[1], past[2], past[3] - 0.12 * unitsPerMetre);
-          gm.scale.setScalar(1 - step * 0.14);
-          gm.material.color.setHex(trailCol);
-          gm.material.opacity = 0.34 * (1 - step * 0.24);
-          gm.visible = true;
+          setW(gm.grp.position, past[1], past[2], past[3] - 0.10 * unitsPerMetre);
+          gm.grp.rotation.set(0, moveYaw, 0);
+          const sc = 1 - step * 0.14;
+          gm.grp.scale.set(sc, sc, 0.9 + Math.min(1.1, (speedMps - 7.5) * 0.08));
+          gm.body.material.color.setHex(trailCol);
+          gm.body.material.opacity = 0.34 * (1 - step * 0.20);
+          gm.streak.material.color.setHex(trailCol);
+          gm.streak.material.opacity = 0.56 * (1 - step * 0.21);
+          gm.grp.visible = true;
         }
       }
     }
-    for (let i = dgIdx; i < dashGhostPool.length; i++) dashGhostPool[i].visible = false;
-    for (let i = wpIdx; i < warpPillarPool.length; i++) warpPillarPool[i].visible = false;
+    for (let i = dgIdx; i < dashGhostPool.length; i++) dashGhostPool[i].grp.visible = false;
+    for (let i = wpIdx; i < warpPillarPool.length; i++) warpPillarPool[i].grp.visible = false;
+    for (let i = waIdx; i < warpArcPool.length; i++) warpArcPool[i].visible = false;
     for (let i = crIdx; i < castRingPool.length; i++) castRingPool[i].visible = false;
 
     let kNow = null;
     if (vp) {
       const shot = lastShotAt(myShots, T);
       shotAge = shot ? T - shot.t : Infinity;
-      heldWeapon = vpState?.weapon || shot?.weapon || defaultWeapon;
+      const baseHeldWeapon = vpState?.weapon || shot?.weapon || defaultWeapon;
       gunState.dead = !!deathAt(vp, T) || (csgoReplay && vpState?.hp === 0);
+      const vpKnifeRun = !csgoReplay && !gunState.dead && !vpState?.weapon &&
+        isKnifeRunSpeed(R.tracks[vp], T, R.players[vp]?.agent, shotAge, unitsPerMetre);
+      heldWeapon = vpKnifeRun ? "knife" : baseHeldWeapon;
       const zoom = csgoReplay && !gunState.dead ? scopeFov(vpState) : null;
-      scoped = csgoReplay ? !!zoom : !!vpState?.scoped && !gunState.dead && /^(awp|ssg08|scar20|g3sg1)$/i.test(heldWeapon);
+      scoped = csgoReplay ? !!zoom : !!vpState?.scoped && !gunState.dead && /^(operator|marshal|outlaw|awp|ssg08|scar20|g3sg1)$/i.test(heldWeapon);
       elHud.classList.toggle("scoped", scoped);
       elHud.classList.toggle("acog", !!zoom && /^(weapon_)?(aug|sg556)$/i.test(heldWeapon));
       if (csgoReplay) {
@@ -3163,6 +3429,15 @@ export function runViewer(game, opening = null, options = {}) {
         if (camera.fov !== fov) {
           camera.fov = fov;
           camera.updateProjectionMatrix();
+        }
+      } else if (!reference) {
+        const baseFov = scoped ? Math.max(24, eyesFov() * 0.48) : eyesFov();
+        const fovKick = scoped ? 0 : Math.min(7.5, scratchMoveFx.dash * 6.5 + scratchMoveFx.updraft * 4.2) - scratchMoveFx.warp * 6.0;
+        const targetFov = Math.max(24, Math.min(92, baseFov + fovKick));
+        if (Math.abs(targetFov - camera.fov) > 0.08 || Number.isNaN(lastVpFov)) {
+          camera.fov = targetFov;
+          camera.updateProjectionMatrix();
+          lastVpFov = targetFov;
         }
       }
       kNow = placeEyes(vp, shot);
@@ -3178,7 +3453,31 @@ export function runViewer(game, opening = null, options = {}) {
       gunState.t = T;
       gunState.speed = vpSpeed;
       gunState.duck = kNow ? (kNow[6] || 0) : 0;
-      gunState.abilityAnim = !csgoReplay ? activeAbilityAnim(vp, T, shotAge) : null;
+      gunState.abilityAnim = !csgoReplay ? activeAbilityAnim(vp, T, shotAge, scratchAbilityAnim) : null;
+      gunState.moveFx = !csgoReplay && !gunState.dead ? scratchMoveFx : null;
+      if (elHudSpeed) {
+        const fxMag = !reference && !gunState.dead
+          ? Math.max(scratchMoveFx.dash * 0.85, scratchMoveFx.updraft * 0.72, scratchMoveFx.warp)
+          : 0;
+        const showSpeed = fxMag > 0.04;
+        if (showSpeed !== !lastSpeedHidden) {
+          elHudSpeed.hidden = !showSpeed;
+          lastSpeedHidden = !showSpeed;
+        }
+        if (showSpeed) {
+          const ac = scratchMoveFx.accent;
+          const r = (ac >> 16) & 255;
+          const g = (ac >> 8) & 255;
+          const b = ac & 255;
+          const q = Math.round(fxMag * 20) / 20;
+          const edgeA = (q * (scratchMoveFx.warp > 0.1 ? 0.56 : 0.34)).toFixed(2);
+          const bg = `radial-gradient(ellipse at 50% 50%, rgba(${r},${g},${b},0) 56%, rgba(${r},${g},${b},${edgeA}) 100%)`;
+          if (bg !== lastSpeedBg) {
+            elHudSpeed.style.background = bg;
+            lastSpeedBg = bg;
+          }
+        }
+      }
       if (csgoReplay && kNow) {
         gunState.team = R.players[vp].team;
         gunState.deployAge = deployAge(R.states?.[vp], T);
@@ -3550,7 +3849,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (cached) return cached;
     const rows = R.tracks[playerId];
     if (!rows?.length) return null;
-    const fired = R.shots.filter((s) => s[1] === playerId);
+    const fired = R.shots.filter((s) => s[1] === playerId && (game.source || s[10]));
     const exact = [];
     for (const s of fired) {
       if (s[7] == null || (exact.length && s[0] - exact[exact.length - 1][0] < 0.03)) continue;
@@ -3617,9 +3916,12 @@ export function runViewer(game, opening = null, options = {}) {
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (K[mid][0] <= tc) lo = mid; else hi = mid; }
     const a = K[lo], b = K[hi], h = b[0] - a[0];
     if (h <= 0) return a;
+    const tpJump = 4.5 * unitsPerMetre;
+    const stepDist2d = Math.hypot(b[1] - a[1], b[2] - a[2]);
+    // Snap cleanly across teleport jumps instead of flying the POV camera through solid walls.
+    if (stepDist2d >= tpJump) return tc < b[0] ? a : b;
     if (h > 0.5) {
-      const dist2d = Math.hypot(b[1] - a[1], b[2] - a[2]);
-      if (h > 3.0 || dist2d > 3 * unitsPerMetre) return a;
+      if (h > 3.0 || stepDist2d > 3 * unitsPerMetre) return a;
       const f = (tc - a[0]) / h;
       return [
         tc,
@@ -3631,8 +3933,10 @@ export function runViewer(game, opening = null, options = {}) {
         (a[6] || 0) + ((b[6] || 0) - (a[6] || 0)) * f,
       ];
     }
-    const p = K[lo - 1] && a[0] - K[lo - 1][0] <= 0.5 ? K[lo - 1] : null;
-    const q = K[hi + 1] && K[hi + 1][0] - b[0] <= 0.5 ? K[hi + 1] : null;
+    const prevKey = K[lo - 1];
+    const nextKey = K[hi + 1];
+    const p = prevKey && a[0] - prevKey[0] <= 0.5 && Math.hypot(a[1] - prevKey[1], a[2] - prevKey[2]) < tpJump ? prevKey : null;
+    const q = nextKey && nextKey[0] - b[0] <= 0.5 && Math.hypot(nextKey[1] - b[1], nextKey[2] - b[2]) < tpJump ? nextKey : null;
     const f = (tc - a[0]) / h, f2 = f * f, f3 = f2 * f;
     const slope = (d0, h0, d1, h1) => d0 * d1 <= 0 ? 0 : (3 * (h0 + h1)) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1);
     const out = [tc];
@@ -3659,10 +3963,12 @@ export function runViewer(game, opening = null, options = {}) {
   }
 
   function placeEyes(vp, shot) {
-    const k = study ? study.aim(aimAt(T),T) : aimAt(T);
+    const vd = !study?.coverage && deathAt(vp, T);
+    // Clamp POV camera at the exact dying frame while dead so post-death ragdoll rows never slide the camera or snap pitch to 0.
+    const aimT = vd ? vd.t : T;
+    const k = study ? study.aim(aimAt(aimT), aimT) : aimAt(aimT);
     if (!k) return null;
     eyeInto(k, eyeScratch);
-    const vd = !study?.coverage && deathAt(vp, T);
     if (vd) {
       // Smoothly drop camera toward the floor with a subtle roll tilt when eliminated.
       const f = Math.min(1, Math.max(0, (T - vd.t) / 0.45));
@@ -3683,6 +3989,8 @@ export function runViewer(game, opening = null, options = {}) {
       yaw += VIEW_PUNCH * gunState.yaw;
       pitch += VIEW_PUNCH * gunState.pitch;
       if (punchOn) roll = recoil.roll;
+    } else if (!vd && !reference && scratchMoveFx.dash > 0.05) {
+      roll = -scratchMoveFx.bank * scratchMoveFx.dash * 0.038;
     }
     setDir(dirScratch, yaw, pitch);
     endScratch.copy(eyeScratch).add(dirScratch);
@@ -4021,6 +4329,8 @@ export function runViewer(game, opening = null, options = {}) {
       elHudDeathVignette.hidden = true;
       elHudDeath.hidden = true;
       elHudSprayVerdict.hidden = true;
+      if (elHudSpeed) { elHudSpeed.hidden = true; lastSpeedHidden = true; }
+      lastVpFov = NaN;
     }
     controls.enabled = flashInspectMode || (!moment && !on);
     elRoundEyes.hidden = !!moment || !(follow || (csgoReplay && lastFollow));
@@ -4562,7 +4872,7 @@ export function runViewer(game, opening = null, options = {}) {
       $("sentence").textContent = clock(moment.t) + "  " + moment.sentence;
       const names = Object.keys(moment.positions).map(id => (id === moment.me ? "You, " : "") + name(id));
       diagram.setAttribute("role", "img");
-      diagram.setAttribute("aria-label", names.join("; ") + (moment.mate ? ". Nearest teammate: " + moment.distance_m.toFixed(1) + " metres." : ""));
+      diagram.setAttribute("aria-label", names.join("; ") + (moment.mate ? ". Nearest teammate: " + moment.distance_m.toFixed(1) + " meters." : ""));
       renderMomentFilters();
       renderMomentStrip();
       syncReelButtons();
@@ -4765,6 +5075,7 @@ export function runViewer(game, opening = null, options = {}) {
 
   async function setViewerMode(nextMode) {
     if (disposed || game.source || !R) return;
+    const seq = ++modeSeq;
     const wantStudy = nextMode === "study";
     if (wantStudy === studying) {
       if (!wantStudy && nextMode === "lab" && flashLab && !flashLab.isOpen) flashLab.toggle(true, "lab");
@@ -4788,7 +5099,7 @@ export function runViewer(game, opening = null, options = {}) {
       xrayOn = pipOn = false;
       elNames.checked = elCalls.checked = false;
       const inst = await ensureStudyInstance();
-      if (!inst || disposed) return;
+      if (!inst || disposed || seq !== modeSeq) return;
       studying = true;
       study = inst;
       hostEl.classList.add("study");
@@ -4853,6 +5164,7 @@ export function runViewer(game, opening = null, options = {}) {
       resize();
       xrayOn = false;
       const { flashCourse } = await game.flashLessons();
+      if (disposed) return;
       guide = await flashCourse({
         async load(id, round) {
           playing = false;
@@ -4870,10 +5182,12 @@ export function runViewer(game, opening = null, options = {}) {
           speed = rate || 1;
         },
       });
+      if (disposed) return;
       return guide.start();
     }
     opening?.advance(2,"Reading the recording","Finding rounds and key moments");
     const data = await game.moments(matchId, qs);
+    if (disposed) return;
     if (data.title) $("title").textContent = data.title;
     if (data.message) { $("msg").textContent = data.message; return; }
     allMoments = data.moments;
@@ -4892,7 +5206,9 @@ export function runViewer(game, opening = null, options = {}) {
         return openMoment(i);
       }
     }
-    await loadRound(game.source && !qs.has("round") ? undefined : n); setMode(false);
+    await loadRound(game.source && !qs.has("round") ? undefined : n);
+    if (disposed) return;
+    setMode(false);
     if (autoPlayOnOpen && !embed) elPlay.click();
     if (game.expectMoments && !qs.has("round") && !moments.length) $("msg").textContent = "There are no measured moments for this game yet.";
   }
@@ -4992,12 +5308,13 @@ export function runViewer(game, opening = null, options = {}) {
   };
   $("step-back").onclick = () => stepBy(-0.1);
   $("step-fwd").onclick = () => stepBy(0.1);
-  $("speed").onchange = (e) => { speed = Number(e.target.value); };
+  $("speed").onchange = (e) => { speed = Number(e.target.value); e.target.blur(); };
   elSeek.addEventListener("pointerdown", () => { scrubbing = true; }, { signal: lifecycle.signal });
   addEventListener("pointerup", () => {
     if (scrubbing) {
       scrubbing = false;
       if (elSeekTip) elSeekTip.hidden = true;
+      elSeek.blur();
     }
   }, { signal: lifecycle.signal });
   elSeek.oninput = (e) => {
@@ -5020,7 +5337,10 @@ export function runViewer(game, opening = null, options = {}) {
       const row = R.rounds.find(r => r.n === n);
       chooseRound({ id: row.id || matchId, round: n, map: R.map });
       e.target.blur();
-    } else loadRound(n).catch(showError);
+    } else {
+      loadRound(n).catch(showError);
+      e.target.blur();
+    }
   };
   $("follow").onchange = (e) => {
     follow = e.target.value || null;
@@ -5028,11 +5348,32 @@ export function runViewer(game, opening = null, options = {}) {
     overview = false;
     hasFollowPos = false;
     applyEyes();
+    e.target.blur();
   };
   addEventListener("keydown", (e) => {
     if (guided || studying) return;
+    if ($("round-picker")?.open) return;
+    if (e.key === "Escape") {
+      if (flashInspectMode) {
+        e.preventDefault();
+        flashLab.clear3d();
+        flashInspectMode = false;
+        resetOrbitDefaults();
+        eyes = true;
+        applyEyes();
+        if (moment && !playing && !quizOn) showCoachCard();
+        return;
+      }
+      if (drawerOpen) { e.preventDefault(); closeDrawer(); return; }
+      if (hostEl.classList.contains("expanded")) {
+        e.preventDefault();
+        hostEl.classList.remove("expanded");
+        elBarExpand?.setAttribute("aria-pressed", "false");
+        resize();
+        return;
+      }
+    }
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
-    if ($("round-picker").open) return;
     if (!reference) {
       const k = e.key.toLowerCase();
       if (flashLab && k === "f") { e.preventDefault(); flashLab.toggle(); frozenFrame = ""; return; }
@@ -5071,27 +5412,7 @@ export function runViewer(game, opening = null, options = {}) {
         return;
       }
     }
-    if (e.key === "Escape") {
-      if (flashInspectMode) {
-        e.preventDefault();
-        flashLab.clear3d();
-        flashInspectMode = false;
-        resetOrbitDefaults();
-        eyes = true;
-        applyEyes();
-        if (moment && !playing && !quizOn) showCoachCard();
-        return;
-      }
-      if (drawerOpen) { e.preventDefault(); closeDrawer(); return; }
-      if (hostEl.classList.contains("expanded")) {
-        e.preventDefault();
-        hostEl.classList.remove("expanded");
-        elBarExpand?.setAttribute("aria-pressed", "false");
-        resize();
-        return;
-      }
-    }
-    if (e.target.tagName === "BUTTON" && !e.target.closest(".player-card")) return;
+    if (e.target.closest?.("button,summary,a") && !e.target.closest(".player-card")) return;
     if (moment) {
       const mk = e.key.toLowerCase();
       if (e.key === "Enter" && elCoachCard && !elCoachCard.hidden) {
@@ -5218,17 +5539,28 @@ export function runViewer(game, opening = null, options = {}) {
     frozenFrame = "";
   }).catch((err) => { if (!disposed) showError(err); });
 
+  const kayo3dHandle = window.kayo3d;
   function dispose() {
     if (disposed) return;
     disposed = true;
     loadSeq++;
+    modeSeq++;
     lifecycle.abort();
     stageResizeObserver.disconnect();
     if (animId) cancelAnimationFrame(animId);
     if (reelHoldTimer) clearTimeout(reelHoldTimer);
+    if (window.kayo3d === kayo3dHandle) delete window.kayo3d;
     try { studyInstance?.deactivate?.(); } catch {}
+    try { map?.dispose?.(); } catch {}
+    try { sourceFx?.dispose?.(); } catch {}
     sandbox?.dispose();
     try { flashLab?.dispose?.(); } catch {}
+    try {
+      scene.traverse((o) => {
+        o.geometry?.dispose?.();
+        for (const m of [o.material].flat()) m?.dispose?.();
+      });
+    } catch {}
     try { worldGlowTex.dispose(); } catch {}
     try { controls.dispose(); } catch {}
     try { replayAudio?.dispose?.(); } catch {}
@@ -5237,6 +5569,7 @@ export function runViewer(game, opening = null, options = {}) {
       renderer.forceContextLoss();
       renderer.domElement.remove();
     } catch {}
+    if (createdHudSpeed && elHudSpeed) elHudSpeed.remove();
     hostEl.querySelector("#fs-shell")?.remove();
     hostEl.classList.remove("study", "moments", "guided", "gotv", "embed", "embed-roster", "reference", "focus-clean", "coach-open", "map-only", "quiz-hidden", "drawer-open", "expanded");
   }
@@ -5256,6 +5589,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (disposed) return;
     const targetRound = Number(roundNum);
     const targetT = Number(tSec);
+    if (moment) setMode(false);
     if (R && Number.isInteger(targetRound) && targetRound !== R.round) {
       await loadRound(targetRound);
       if (disposed) return;

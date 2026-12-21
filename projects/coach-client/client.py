@@ -10,17 +10,20 @@ import argparse
 from datetime import datetime, timezone
 import gzip
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 CLIENT_DIR = Path(__file__).resolve().parent
 if str(CLIENT_DIR) not in sys.path:
@@ -126,12 +129,15 @@ def list_local_demos(
     excluded = exclude_match_ids or set()
     found: list[dict] = []
     for path in demos_dir.glob("*.vrf"):
-        if not path.is_file():
-            continue
         match_id = path.stem.strip()
         if not MATCH_ID_RE.fullmatch(match_id) or match_id in excluded:
             continue
-        st = path.stat()
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
         found.append({
             "game_id": "valorant",
             "match_id": match_id,
@@ -141,6 +147,17 @@ def list_local_demos(
         })
     found.sort(key=lambda item: item["modified_at"], reverse=True)
     return found[: max(1, limit)]
+
+
+def _atomic_replace(tmp: Path, target: Path, *, attempts: int = 8, delay: float = 0.05) -> None:
+    for attempt in range(attempts):
+        try:
+            tmp.replace(target)
+            return
+        except PermissionError:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(delay * (attempt + 1))
 
 
 def parse_demo_to_gz(
@@ -171,16 +188,39 @@ def parse_demo_to_gz(
             doc = json.loads(fh.read().decode("utf-8"))
         if not isinstance(doc, dict):
             raise ValueError("Replay JSON root must be an object")
-        if demo_path.resolve() != target.resolve():
-            shutil.copyfile(demo_path, target)
+        if demo_path.resolve() == target.resolve():
+            size = target.stat().st_size
+            if size <= 0 or size > MAX_REPLAY_BYTES:
+                raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
+        else:
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+            os.close(fd)
+            tmp = Path(tmp_name)
+            try:
+                shutil.copyfile(demo_path, tmp)
+                size = tmp.stat().st_size
+                if size <= 0 or size > MAX_REPLAY_BYTES:
+                    raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
+                _atomic_replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
     elif lower_name.endswith(".json"):
         doc = json.loads(demo_path.read_text(encoding="utf-8"))
         if not isinstance(doc, dict):
             raise ValueError("Replay JSON root must be an object")
         compact = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        with target.open("wb") as raw_fh:
-            with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0, compresslevel=6) as gz:
-                gz.write(compact)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as raw_fh:
+                with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0, compresslevel=6) as gz:
+                    gz.write(compact)
+            size = tmp.stat().st_size
+            if size <= 0 or size > MAX_REPLAY_BYTES:
+                raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
+            _atomic_replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
     elif lower_name.endswith(".vrf"):
         if match_json is None:
             raise replay_ingest.ReplayPrerequisiteError(
@@ -199,13 +239,20 @@ def parse_demo_to_gz(
             match_id=resolved_match_id,
             runner=runner,
         )
-        replay_ingest.write_compact(doc, target)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
+            replay_ingest.write_compact(doc, tmp)
+            size = tmp.stat().st_size
+            if size <= 0 or size > MAX_REPLAY_BYTES:
+                raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
+            _atomic_replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
     else:
         raise ValueError(f"Unsupported demo file extension: {demo_path.name!r}")
 
-    size = target.stat().st_size
-    if size <= 0 or size > MAX_REPLAY_BYTES:
-        raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
     digest = sha256_file(target)
     result = {
         "game_id": "valorant",
@@ -229,6 +276,15 @@ def _validate_upload_url(url: str) -> str:
     raise ValueError("put_url must use https:// (or http://localhost for local testing)")
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
+        return None
+
+
+def urlopen(req: Request, timeout: float = 120.0):
+    return build_opener(NoRedirect()).open(req, timeout=timeout)
+
+
 class UploadError(RuntimeError):
     def __init__(self, status: int):
         super().__init__(f"Presigned upload failed with HTTP {status}")
@@ -236,17 +292,23 @@ class UploadError(RuntimeError):
 
 
 def upload_to_presigned_url(
-    file_path: Path,
+    file_path: Path | bytes | None,
     put_url: str,
     *,
     expected_sha256: str | None = None,
     timeout: float = 120.0,
+    raw_bytes: bytes | None = None,
 ) -> dict:
     """PUT a compact .json.gz replay directly to a single-use presigned URL with zero auth headers."""
-    if not file_path.is_file():
-        raise FileNotFoundError(f"Replay file not found: {file_path}")
     safe_url = _validate_upload_url(put_url)
-    raw = file_path.read_bytes()
+    if raw_bytes is not None:
+        raw = raw_bytes
+    elif isinstance(file_path, (bytes, bytearray)):
+        raw = bytes(file_path)
+    else:
+        if file_path is None or not file_path.is_file():
+            raise FileNotFoundError(f"Replay file not found: {file_path}")
+        raw = file_path.read_bytes()
     if not raw or len(raw) > MAX_REPLAY_BYTES:
         raise ValueError(f"Replay size {len(raw)} bytes is outside 1..{MAX_REPLAY_BYTES}")
 
@@ -274,7 +336,7 @@ def upload_to_presigned_url(
     except HTTPError as err:
         err.close()
         raise UploadError(err.code) from None
-    except URLError:
+    except (URLError, TimeoutError, HTTPException, ConnectionError):
         raise RuntimeError("Presigned upload network error") from None
 
     if not 200 <= status < 300:

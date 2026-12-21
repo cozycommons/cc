@@ -134,6 +134,8 @@ export default defineConfig(({ mode }) => {
             // Shared CJS helpers must not make the entry preload Supabase.
             if (id.includes('commonjsHelpers') || id.includes('vite/preload-helper') || /node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) return 'react-vendor';
             if (id.includes('/node_modules/@supabase/')) return 'supabase-vendor';
+            if (id.includes('/node_modules/clsx/')) return 'clsx';
+            if (id.includes('/node_modules/tailwind-merge/')) return 'tailwind-merge';
             if (id.includes('/node_modules/recharts/')) return 'recharts';
             if (id.includes('/node_modules/three/build/three.core.js')) return 'three-core';
             if (id.includes('/node_modules/three/build/three.module.js')) return 'three-webgl';

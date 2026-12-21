@@ -150,7 +150,7 @@ def alarm(
         text = ics_text(label)
         lines += ['BEGIN:VEVENT', f'UID:sousvide-{start}-{i}@cozycommons', f'DTSTAMP:{ics_time(begin)}',
                   f'DTSTART:{ics_time(begin + timedelta(minutes=minutes))}', 'DURATION:PT10M', f'SUMMARY:{text}',
-                  'DESCRIPTION:Estimated. The thermometer has the last word.']
+                  'DESCRIPTION:Estimated. Verify with a thermometer.']
         for trigger, note in (('-PT10M', f'10 min: {text}'), ('PT0M', text)):
             lines += ['BEGIN:VALARM', 'ACTION:DISPLAY', f'TRIGGER:{trigger}', f'DESCRIPTION:{note}', 'END:VALARM']
         lines.append('END:VEVENT')

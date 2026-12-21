@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -249,9 +250,9 @@ func (c *Client) Ack(ctx context.Context, id string) error {
 	return err
 }
 
-func (c *Client) Claim(ctx context.Context, kinds ...string) (*Task, error) {
+func (c *Client) Claim(ctx context.Context, hold time.Duration, kinds ...string) (*Task, error) {
 	var t Task
-	status, err := c.call(ctx, http.MethodPost, "/fridge/node/tasks/claim", map[string]any{"kinds": kinds}, &t)
+	status, err := c.call(ctx, http.MethodPost, "/fridge/node/tasks/claim?wait_seconds="+strconv.Itoa(int(hold/time.Second)), map[string]any{"kinds": kinds}, &t)
 	if err != nil {
 		return nil, err
 	}
@@ -269,8 +270,9 @@ func (c *Client) Complete(ctx context.Context, id string, result any) error {
 	return err
 }
 
-func (c *Client) TaskHeartbeat(ctx context.Context, id string) error {
-	_, err := c.call(ctx, http.MethodPost, "/fridge/node/tasks/"+url.PathEscape(id)+"/heartbeat", map[string]string{}, nil)
+func (c *Client) TaskHeartbeat(ctx context.Context, id string, lease time.Duration) error {
+	body := map[string]int{"lease_seconds": int(lease / time.Second)}
+	_, err := c.call(ctx, http.MethodPost, "/fridge/node/tasks/"+url.PathEscape(id)+"/heartbeat", body, nil)
 	return err
 }
 

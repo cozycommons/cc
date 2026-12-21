@@ -56,12 +56,13 @@ function HabitCell({ game, habit }) {
   const pair = comparison(game, habit);
   if (!Number.isFinite(pair?.you) || !Number.isFinite(pair.lobby) || !pair.n || !Number.isFinite(pair.p)) return '–';
   const max = Math.max(habit.domain[1], pair.you, pair.lobby);
+  const ratio = v => (max > 0 ? Math.max(0, Math.min(max, v)) / max : 0);
   return (
     <span className="loop-pair">
       <svg viewBox="0 0 120 16" width="108" aria-hidden="true">
         <path d="M0 8H120" stroke="var(--commons-track)" strokeWidth="2" />
-        <rect x={114 * pair.lobby / max + 2} y="1" width="2" height="14" fill="var(--muted-foreground)" />
-        <circle cx={114 * pair.you / max + 3} cy="8" r="4" fill="var(--coach-terra)" />
+        <rect x={114 * ratio(pair.lobby) + 2} y="1" width="2" height="14" fill="var(--muted-foreground)" />
+        <circle cx={114 * ratio(pair.you) + 3} cy="8" r="4" fill="var(--coach-terra)" />
       </svg>
       <span><b>{valueOf(pair.you, habit.unit)}</b> vs {valueOf(pair.lobby, habit.unit)}
         <small>{comparisonText(pair.p, pair.n)}</small>
@@ -85,17 +86,45 @@ function Stats({ row, habit, game }) {
   );
 }
 
-function Rounds({ game }) {
+function Rounds({ game, onOpenMatch, onOpenRound }) {
   const rounds = game.scoreboard?.timeline;
+  const playable = Boolean(game.has_replay);
   return (
     <div className="loop-rounds">
-      <span>{dateOf(game)} {formatMapTitle(game.map_id)} · {game.agent || '–'}</span>
+      {playable && onOpenMatch ? (
+        <button
+          type="button"
+          className="loop-round-game"
+          onClick={() => onOpenMatch(game)}
+          title={`Open ${formatMapTitle(game.map_id)} in 3D`}
+        >
+          {dateOf(game)} {formatMapTitle(game.map_id)} · {game.agent || '–'}
+        </button>
+      ) : (
+        <span>{dateOf(game)} {formatMapTitle(game.map_id)} · {game.agent || '–'}</span>
+      )}
       <div>
         {!rounds?.length && (game.has_replay ? 'Round details unavailable' : 'no replay')}
         {rounds?.map((r, i) => {
           const result = r.won == null ? 'unknown' : r.won ? 'won' : 'lost';
           const title = [`Round ${i + 1} · ${result}`, `${r.k} kill${r.k === 1 ? '' : 's'}`,
             r.d && 'you died', r.fk && 'first kill', r.fd && 'first death'].filter(Boolean).join(' · ');
+          if (playable && onOpenRound) {
+            return (
+              <button
+                key={i}
+                type="button"
+                className="loop-round is-interactive"
+                data-round={result}
+                data-first={r.fk ? 'kill' : r.fd ? 'death' : undefined}
+                aria-label={`${title} — open in 3D`}
+                title={`${title} · Click to open in 3D`}
+                onClick={() => onOpenRound(game, i)}
+              >
+                <b>{r.k || ''}</b>{Boolean(r.d) && <span>✕</span>}
+              </button>
+            );
+          }
           return (
             <span key={i} className="loop-round" data-round={result} data-first={r.fk ? 'kill' : r.fd ? 'death' : undefined}
               role="img" aria-label={title} title={title}>
@@ -123,9 +152,9 @@ function Takeaway({ item }) {
   );
 }
 
-export default function TapeWeek({ insights, habit, marks, open, trends, analyzing, analyze }) {
+export default function TapeWeek({ insights, habit, marks, open, onOpenMatch, onOpenRound, trends, analyzing, analyze }) {
   const { week } = insights;
-  const games = insights.trends.filter(g => week.ids.includes(g.match_id));
+  const games = (insights.trends || []).filter(g => week?.ids?.includes(g.match_id));
   if (!games.length) return <Card className="tape-loop">Analyze a match to see your week.</Card>;
   const missing = games.filter(game => game.has_replay && !game.scoreboard);
   const rows = games.map(gameStats);
@@ -144,8 +173,21 @@ export default function TapeWeek({ insights, habit, marks, open, trends, analyzi
           <thead><tr>{['Date', 'Map', 'Agent', 'Result', 'ACS', 'K', 'D', 'A', '+/−', 'KAST', 'ADR', 'HS%', 'FK', 'FD',
             (habit?.id === 'rate-head_height' ? 'Head height' : habit?.label || 'Habit') + ' · you vs lobby'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
           <tbody>{games.map((game, i) => (
-            <tr key={game.match_id}>
-              <td>{dateOf(game)}</td><td>{formatMapTitle(game.map_id)}</td><td>{game.agent || '–'}</td>
+            <tr key={game.match_id} className={game.has_replay && onOpenMatch ? 'is-playable-row' : undefined}>
+              <td>{dateOf(game)}</td>
+              <td>
+                {game.has_replay && onOpenMatch ? (
+                  <button
+                    type="button"
+                    className="loop-row-link"
+                    onClick={() => onOpenMatch(game)}
+                    title={`Open ${formatMapTitle(game.map_id)} in 3D Fight Study`}
+                  >
+                    {formatMapTitle(game.map_id)}
+                  </button>
+                ) : formatMapTitle(game.map_id)}
+              </td>
+              <td>{game.agent || '–'}</td>
               <Stats row={rows[i]} game={game} habit={habit} />
             </tr>
           ))}</tbody>
@@ -162,13 +204,13 @@ export default function TapeWeek({ insights, habit, marks, open, trends, analyzi
           </Button>
         </div>
       )}
-      <h2>Rounds</h2>
+      <h2>Rounds {onOpenRound ? <small className="loop-subhint">· click any round to jump into 3D</small> : null}</h2>
       <div className="loop-legend">
         <span data-round="won">round won</span><span data-round="lost">round lost</span>
         <span>number = your kills</span><span>✕ = you died</span>
         <span data-first="kill">first kill</span><span data-first="death">first death</span>
       </div>
-      {games.map(game => <Rounds key={game.match_id} game={game} />)}
+      {games.map(game => <Rounds key={game.match_id} game={game} onOpenMatch={onOpenMatch} onOpenRound={onOpenRound} />)}
       {!!cards.length && <><h2>What the week says</h2>
         <div className="loop-cards">{cards.map(item => <Takeaway key={item.id} item={item} />)}</div></>}
       <ReviewMarks marks={marks} reels={insights.reels} open={open} />

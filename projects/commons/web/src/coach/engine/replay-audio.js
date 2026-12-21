@@ -10,6 +10,7 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
   let enabled = !isReference;
   let ctx = null;
   let noiseBuf = null;
+  let audioBroken = false;
   let lastT = null;
   let roundKey = "";
   let shotIdx = 0;
@@ -33,14 +34,22 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
   let unitsPerMetre = 100;
 
   function ensureCtx() {
+    if (audioBroken) return null;
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      ctx = new AC();
-      const len = Math.floor(ctx.sampleRate * 0.25);
-      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const ch = noiseBuf.getChannelData(0);
-      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      try {
+        ctx = new AC();
+        const len = Math.floor(ctx.sampleRate * 0.25);
+        noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const ch = noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      } catch {
+        ctx = null;
+        noiseBuf = null;
+        audioBroken = true;
+        return null;
+      }
     }
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
     return ctx;

@@ -101,7 +101,7 @@ const BODY = [...'JThAaCDEYyGPpkKjbtsegnmLvVQuUoWc'];
 const DARK_KEYS = Object.keys(DARK);
 
 // One stroked path per colour: 1px horizontal runs, each stretched over pixels painted later.
-function runs(grid, keys, top = 0) {
+export function pixelRuns(grid, keys, top = 0) {
   return keys.map((k, i) => {
     const later = (ch) => keys.indexOf(ch) >= i;
     let d = '';
@@ -138,10 +138,10 @@ function encode(art, tone) {
   const paint = ([k, d]) => ({ k, d, stroke: palette[k], cls: auto && DARK[k] ? `cc-m${DARK_KEYS.indexOf(k)}` : undefined });
   return {
     box: art.grid.length,
-    body: runs(art.grid, BODY).map(paint),
-    shut: art.shut ? runs(art.shut.rows, BODY, art.shut.top).map(paint) : [],
+    body: pixelRuns(art.grid, BODY).map(paint),
+    shut: art.shut ? pixelRuns(art.shut.rows, BODY, art.shut.top).map(paint) : [],
     cursor: art.cursor && { d: `M${art.cursor[0]} ${art.cursor[1]}.5h1`, stroke: CURSOR },
-    z: paint(runs(art.grid, ['z'])[0]),
+    z: paint(pixelRuns(art.grid, ['z'])[0]),
     // Dark-scheme overrides for tone="auto", keyed by class so one sprite serves both surfaces.
     css: auto ? `@media(prefers-color-scheme:dark){${DARK_KEYS.map((k, i) => `.cc-m${i}{stroke:${DARK[k]}}`).join('')}}` : '',
   };

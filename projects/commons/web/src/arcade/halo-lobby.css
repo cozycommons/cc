@@ -9,6 +9,36 @@
   padding-bottom: 48px;
 }
 
+.openbf-lobby-page {
+  background:
+    radial-gradient(ellipse 80% 50% at 78% -8%, rgba(255, 170, 70, 0.2), transparent 62%),
+    radial-gradient(ellipse 58% 45% at 10% 14%, rgba(111, 216, 255, 0.12), transparent 58%),
+    linear-gradient(150deg, #0a1224, #050a16 68%, #0b1224);
+}
+.openbf-lobby-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffe2a3, #ffc861 45%, #8a4d12 100%);
+  box-shadow: 0 0 0 2px rgba(255, 200, 97, 0.25), 0 0 18px rgba(255, 200, 97, 0.35);
+  flex: none;
+}
+.openbf-lobby-page .halo-hero h1 {
+  background: linear-gradient(#fff5dc 15%, #ffc861 62%, #d9872b);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.openbf-lobby-page .halo-btn-primary {
+  color: #1a1205;
+  border-color: #ffe29f;
+  background: linear-gradient(180deg, #ffe0a0, #ffc861 58%, #d9922d);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.6), 0 6px 22px rgba(255, 180, 70, 0.32);
+}
+.openbf-lobby-page .halo-card-live {
+  border-color: rgba(255, 200, 97, 0.42);
+}
+
 .halo-lobby-bar {
   position: sticky;
   top: 0;

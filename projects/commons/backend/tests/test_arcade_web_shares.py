@@ -17,7 +17,7 @@ from fastmcp.exceptions import ToolError
 from arcade import agent_tools
 from arcade.origin import PlayerOriginGuard
 from arcade.package_store import PackageStore, unpack
-from arcade.routes import current_user, router
+from arcade.routes import current_user, current_user_live, router
 from arcade.shares import SHARE_STORAGE_KEY, WebShareStore
 from tests.test_arcade_agent_tools import Client
 
@@ -154,6 +154,7 @@ def _make_app(monkeypatch, origin: str | None = PLAYER):
     app.include_router(router, prefix="/arcade")
     app.add_middleware(PlayerOriginGuard, origin=origin)
     app.dependency_overrides[current_user] = lambda: admin
+    app.dependency_overrides[current_user_live] = lambda: admin
 
     return SimpleNamespace(
         app=app, client=client, pkg_store=pkg_store, share_store=share_store,
@@ -536,7 +537,7 @@ def test_halo_wasm_redirects_across_tickets_to_immutable_compressed_asset(monkey
     assert wasm.headers["content-type"] == "application/wasm"
     assert wasm.headers["vary"] == "Accept-Encoding"
     assert "immutable" in wasm.headers["cache-control"]
-    assert "max-age=2592000" in wasm.headers["cache-control"]
+    assert "max-age=31536000" in wasm.headers["cache-control"]
     assert wasm.headers["cross-origin-embedder-policy"] == "require-corp"
     assert wasm.headers["cross-origin-resource-policy"] == "same-origin"
     assert wasm.content.startswith(b"\x00asm\x01\x00\x00\x00")
@@ -570,7 +571,9 @@ def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets(mon
             return resp.headers.get("Cache-Control", "")
 
         digest = "a" * 64
-        assert asyncio.run(_run(f"/arcade/v/{digest}/assets/web/halo-ce/halo.wasm", "private, max-age=2592000, immutable")) == "private, max-age=2592000, immutable"
+        assert asyncio.run(_run(f"/arcade/v/{digest}/assets/web/halo-ce/halo.wasm", "private, max-age=31536000, immutable")) == "private, max-age=31536000, immutable"
+        assert asyncio.run(_run("/arcade/guest/catalog", "public, max-age=30, stale-while-revalidate=300")) == "public, max-age=30, stale-while-revalidate=300"
+        assert asyncio.run(_run("/arcade/guest/sessions", "public, max-age=30")) == "private, no-store"
         assert asyncio.run(_run(f"/arcade/v/{digest}/player/ruffle.js", "private, max-age=21600, immutable")) == "private, max-age=21600, immutable"
         assert asyncio.run(_run(f"/arcade/v/{digest}/compat/state", "public, max-age=60")) == "private, no-store"
         assert asyncio.run(_run("/arcade/w/wl.abc.def/halo.wasm", "public, max-age=60")) == "private, no-store"

@@ -79,7 +79,54 @@ function createMap(source, viewer) {
   const center = new THREE.Vector3(), eye = new THREE.Vector3(), walls = [];
   const dark = new THREE.Color(0x05070a);
   const cube = new THREE.Group(), city = new THREE.Group();
-  let loaded, foreground, backdrop, environment, worldFog;
+  let loaded, foreground, backdrop, environment, worldFog, floorGrid;
+  let extraTextures = [];
+  let disposed = false;
+
+  function disposeObject(root) {
+    if (!root) return;
+    const textures = new Set();
+    root.traverse((o) => {
+      o.geometry?.dispose?.();
+      for (const m of [o.material].flat()) {
+        if (!m) continue;
+        for (const key of ["map", "lightMap", "emissiveMap", "alphaMap", "bumpMap", "normalMap", "roughnessMap", "metalnessMap"]) {
+          if (m[key] && !textures.has(m[key])) {
+            textures.add(m[key]);
+            m[key].dispose?.();
+          }
+        }
+        m.dispose?.();
+      }
+    });
+  }
+
+  function clearLoaded() {
+    walls.length = 0;
+    if (foreground) {
+      scene.remove(foreground);
+      disposeObject(foreground);
+      foreground = null;
+    }
+    if (backdrop) {
+      disposeObject(cube);
+      disposeObject(city);
+      cube.clear();
+      city.clear();
+      backdrop.clear();
+      backdrop = null;
+    }
+    if (floorGrid) {
+      scene.remove(floorGrid);
+      disposeObject(floorGrid);
+      floorGrid = null;
+    }
+    for (const tex of extraTextures) tex?.dispose?.();
+    extraTextures = [];
+    environment = null;
+    worldFog = null;
+  }
+
   const map = {
     center,
     walls,
@@ -96,9 +143,14 @@ function createMap(source, viewer) {
           scene.background = flat ? dark : null;
           scene.fog = flat ? null : worldFog;
           if (!flat) {
-            const flags = skyFlags(environment.visibility, cam.position);
-            city.visible = !!(flags & 1);
-            cube.visible = !!flags;
+            if (environment?.visibility?.nodes) {
+              const flags = skyFlags(environment.visibility, cam.position);
+              city.visible = !!(flags & 1);
+              cube.visible = !!flags;
+            } else {
+              city.visible = true;
+              cube.visible = true;
+            }
             renderer.render(backdrop, cam);
             renderer.autoClear = false;
             renderer.clearDepth();
@@ -111,17 +163,28 @@ function createMap(source, viewer) {
         if (foreground) foreground.visible = shown;
       }
     },
+    dispose() {
+      disposed = true;
+      clearLoaded();
+      loaded = null;
+    },
     async load(round) {
-      if (loaded === round.map) return;
+      if (loaded === round.map || disposed) return;
+      clearLoaded();
       const bounds = new THREE.Box3();
       for (const rows of Object.values(round.tracks || {})) {
         for (const [, x, y, z] of rows) bounds.expandByPoint(W(x, y, z));
       }
       bounds.getCenter(center);
       const res = await coachFetch("/api/" + source.maps + "/" + encodeURIComponent(round.map));
+      if (disposed) return;
       if (res.ok) {
         const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
         const gltf = await new GLTFLoader().parseAsync(await res.arrayBuffer(), "");
+        if (disposed) {
+          disposeObject(gltf.scene);
+          return;
+        }
         // Source 2 Viewer and geometry/source_bsp.py export (y, z, x) metres. Replay space uses (x, z, -y).
         gltf.scene.rotation.y = Math.PI / 2;
         foreground = gltf.scene;
@@ -160,8 +223,14 @@ function createMap(source, viewer) {
               tex.anisotropy = maxAniso;
               tex.needsUpdate = true;
               detailTexCache.set(idx, tex);
+              extraTextures.push(tex);
             }
           } catch { /* ignore unavailable detail texture */ }
+        }
+        if (disposed) {
+          disposeObject(gltf.scene);
+          clearLoaded();
+          return;
         }
         gltf.scene.traverse(o => {
           if (o.isLight) lights.push(o);
@@ -235,6 +304,7 @@ function createMap(source, viewer) {
         const floor = new THREE.GridHelper(Math.max(size.x, size.z, 20) + 16, 48);
         floor.position.copy(center);
         floor.position.y = bounds.isEmpty() ? 0 : bounds.min.y - HALF_HEIGHT;
+        floorGrid = floor;
         scene.add(floor);
         const aboutMap = $("about-map");
         if (aboutMap) aboutMap.textContent = "Showing 3D tactical grid floor (connect a Local Tape node or install a map package for full BSP geometry).";
@@ -419,7 +489,30 @@ function sourceEffects(scene, models) {
     return false;
   }
 
-  return { update, obscures, areas };
+  function dispose() {
+    for (const sprite of wisps) {
+      scene.remove(sprite);
+      sprite.material?.dispose?.();
+    }
+    wisps.length = 0;
+    for (const mesh of pool) {
+      scene.remove(mesh);
+      mesh.material?.dispose?.();
+    }
+    pool.length = 0;
+    smoke.length = 0;
+    areas.length = 0;
+    if (planted) {
+      scene.remove(planted);
+      planted = null;
+    }
+    sphere.dispose();
+    ring.dispose();
+    disc.dispose();
+    soft.dispose();
+  }
+
+  return { update, obscures, areas, dispose };
 }
 
 let current;

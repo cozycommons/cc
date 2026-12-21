@@ -19,7 +19,7 @@ TICKET_LAYOUT = struct.Struct('>16s16sQ')
 TICKET_ORIGIN_LEN = struct.Struct('>H')
 TICKET_PATTERN = r'[A-Za-z0-9_-]{96}'
 TICKET_V2_PATTERN = r'v2_[A-Za-z0-9_-]{96,512}'
-ORIGIN_PATTERN = re.compile(r'^https://[a-z0-9-]+(?:\.[a-z0-9-]+)+$|^http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$')
+ORIGIN_PATTERN = re.compile(r'^https://[a-z0-9-]+(?:\.[a-z0-9-]+)+\Z|^http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?\Z')
 INLINE_TYPES = re.compile(r'^(video/[a-z0-9.+-]+|audio/[a-z0-9.+-]+|image/(png|jpeg|gif|webp|avif)|application/pdf'
                           r'|text/plain|text/vtt)$')
 EMPTY_SHA256 = hashlib.sha256(b'').hexdigest()
@@ -88,6 +88,8 @@ def mint_ticket(secret: bytes, owner_user_id: str, library_id: str, expires_at: 
 
 
 def open_ticket_with_origin(secret: bytes, ticket: str) -> tuple[str, str, int, str | None] | None:
+    if not secret or not isinstance(ticket, str):
+        return None
     if ticket.startswith('v2_'):
         if not re.fullmatch(TICKET_V2_PATTERN, ticket):
             return None
@@ -95,6 +97,8 @@ def open_ticket_with_origin(secret: bytes, ticket: str) -> tuple[str, str, int, 
         try:
             raw = base64.urlsafe_b64decode(body + '=' * (-len(body) % 4))
         except ValueError:
+            return None
+        if base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=') != body:
             return None
         min_size = TICKET_LAYOUT.size + TICKET_ORIGIN_LEN.size + 32
         if len(raw) < min_size:
@@ -135,10 +139,12 @@ def byte_range(header: str | None, size: int) -> tuple[int, int] | None | bool:
     match = re.fullmatch(r'bytes=(\d*)-(\d*)', header.strip())
     if not match or match.group(1) == match.group(2) == '':
         return None
+    if size <= 0:
+        return False
     first, last = match.groups()
     if first == '':
         length = int(last)
-        if length == 0 or size == 0:
+        if length == 0:
             return False
         return max(size - length, 0), size - 1
     start = int(first)

@@ -36,8 +36,8 @@ describe('ModeLobby Xbox spotlight', () => {
   it('launches from the spotlight and opens a game info modal', async () => {
     const onMode = vi.fn();
     renderLobby({ onMode });
-    fireEvent.click(screen.getByRole('button', { name: 'Play now' }));
-    expect(onMode).toHaveBeenCalledWith('halo-ce');
+    expect(screen.getByRole('link', { name: 'Play now' }).getAttribute('href')).toBe('/arcade/halo?play=1');
+    expect(onMode).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Game info' }));
     const dialog = await screen.findByRole('dialog');
@@ -46,10 +46,21 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/halo');
   });
 
-  it('shows guests a sign-in spotlight for Halo', () => {
+  it('shows guests a sign-in spotlight for Halo and Battlefront', () => {
     renderLobby({ games: GAMES.filter((g) => g.kind !== 'web_bundle'), guest: true, signInHref: '/account?next=arcade' });
     expect(screen.getByRole('heading', { name: 'Halo: Combat Evolved' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Sign in to play' }).getAttribute('href')).toBe('/account?next=arcade');
+    const picker = screen.getByRole('navigation', { name: 'Xbox Games' });
+    fireEvent.click(within(picker).getByRole('button', { name: /Star Wars: Battlefront/ }));
+    expect(screen.getByRole('heading', { name: 'Star Wars: Battlefront (openbf)' })).toBeTruthy();
+  });
+
+  it('keeps launch controls disabled and hides empty rail panels until the account is ready', () => {
+    renderLobby({ ready: false });
+    expect(screen.getByRole('button', { name: 'Play now' }).disabled).toBe(true);
+    expect(screen.queryByRole('heading', { name: /Live Co-op Rooms/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /Mods & Previews/ })).toBeNull();
+    expect(screen.getAllByText('Touch').length).toBeGreaterThan(0);
   });
 
   it('renders the Halo detail view with FPS controls and no Flash co-op host button', () => {
@@ -76,11 +87,12 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.queryByRole('button', { name: /Host Co-op/i })).toBeNull();
   });
 
-  it('badges openbf as WebGPU without Co-op and links its own lobby', async () => {
+  it('badges openbf as WebGPU without Co-op and links its own lobby and direct play', async () => {
     const openbf = { id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false };
     renderLobby({ games: [openbf], hub: rstrisHubFor([openbf]) });
     const spotlight = screen.getByRole('heading', { name: openbf.title }).closest('section');
     expect(within(spotlight).queryByText(/Co-op/)).toBeNull();
+    expect(within(spotlight).getByRole('link', { name: 'Play now' }).getAttribute('href')).toBe('/arcade/openbf?play=1');
     fireEvent.click(screen.getByRole('button', { name: 'Game info' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/Xbox · WebGPU/)).toBeTruthy();
@@ -99,5 +111,45 @@ describe('ModeLobby Xbox spotlight', () => {
     const spotlight = screen.getByRole('heading', { name: 'Call of Duty: Black Ops (BO1)' }).closest('section');
     expect(within(spotlight).getByRole('link', { name: /Open Lobby/i }).getAttribute('href')).toBe('/arcade/bo1');
     expect(within(spotlight).getAllByText(/bo1zm\.exe/i).length).toBeGreaterThan(0);
+  });
+
+  it('filters Classic Games by category and lets players launch any Boxhead Series game from the detail picker', () => {
+    const onMode = vi.fn();
+    const multiGames = [
+      { id: 'sprint', title: 'Sprint', shell: true },
+      { id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash' },
+      { id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', coop: true },
+      { id: 'boxhead-zombie-wars', title: 'Boxhead: The Zombie Wars', kind: 'flash' },
+    ];
+    const hub = rstrisHubFor(multiGames);
+    const { rerender } = render(
+      <MemoryRouter>
+        <ModeLobby games={multiGames} hub={hub} detail={null} guest={false} canSignIn
+          recipes={[]} coopRooms={[]} onMode={onMode} />
+      </MemoryRouter>,
+    );
+    const filterGroup = screen.getByRole('group', { name: 'Filter games' });
+    fireEvent.click(within(filterGroup).getByRole('button', { name: 'Boxhead' }));
+    const shelf = screen.getByRole('region', { name: /Classic Games/i });
+    expect(within(shelf).getByText('Boxhead 2Play Rooms')).toBeTruthy();
+    expect(within(shelf).getByText('Boxhead: The Zombie Wars')).toBeTruthy();
+    expect(within(shelf).queryByText('Armor Mayhem')).toBeNull();
+
+    rerender(
+      <MemoryRouter>
+        <ModeLobby games={multiGames} hub={hub} detail={multiGames[2]} guest={false} canSignIn
+          recipes={[]} coopRooms={[]} onMode={onMode} />
+      </MemoryRouter>,
+    );
+    const series = screen.getByRole('region', { name: /Boxhead Series/i });
+    const zwCard = within(series).getByText('Zombie Wars').closest('.portal-series-card');
+    fireEvent.click(within(zwCard).getByRole('button', { name: 'Play' }));
+    expect(onMode).toHaveBeenCalledWith('boxhead-zombie-wars');
+  });
+
+  it('links to the Modern Warfare Remastered (H1) waiting room from the arcade hub', () => {
+    renderLobby();
+    const h1Link = screen.getByRole('link', { name: 'Call of Duty: Modern Warfare Remastered (H1)' });
+    expect(h1Link.getAttribute('href')).toBe('/arcade/h1');
   });
 });

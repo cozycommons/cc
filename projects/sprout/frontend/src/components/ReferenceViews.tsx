@@ -7,7 +7,7 @@ import { FridgeCourseStudio } from "./FridgeCourseStudio";
 import { findCatalogLibrary } from "../roadmapModel";
 
 const CATALOG_PACK_RE =
-  /^(sprout-catalog(?:-v\d+)?|sprout-pdfs|sprout-packs|sprout-corpus|sprout-canto-mando-|sprout-cantonese-)/;
+  /^(sprout-catalog(?:-v\d+)?|sprout-pdfs|sprout-extra-videos|sprout-packs|sprout-corpus|sprout-canto-mando-|sprout-cantonese-)/;
 const DATA_ONLY_LIB_RE = /^(sprout-packs|sprout-corpus)$/;
 
 interface RoadmapViewProps {
@@ -16,6 +16,7 @@ interface RoadmapViewProps {
   completedLessons?: string[];
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   onJumpSpeak: () => void;
+  onJumpReview?: () => void;
 }
 
 const ROADMAP_STOPS = [
@@ -67,6 +68,7 @@ export function RoadmapView({
   completedLessons,
   onToggleLessonDone,
   onJumpSpeak,
+  onJumpReview,
 }: RoadmapViewProps) {
   const [selectedStep, setSelectedStep] = useState(ROADMAP_STOPS[0].step);
   const activeStop = ROADMAP_STOPS.find((s) => s.step === selectedStep) ?? ROADMAP_STOPS[0];
@@ -81,20 +83,21 @@ export function RoadmapView({
           completedLessons={completedLessons}
           onToggleLessonDone={onToggleLessonDone}
           onJumpSpeak={onJumpSpeak}
+          onJumpReview={onJumpReview}
           initialMode="roadmap"
         />
       ) : (
         <section className="sp-card sp-stack" aria-labelledby="roadmap-heading">
           <div className="sp-row sp-row--between">
             <div>
-              <p className="sp-eyebrow">SPROUT ROADMAP · REFERENCE SURFACE</p>
-              <h2 id="roadmap-heading">Visual stepping-stone path</h2>
+              <p className="sp-eyebrow">SPROUT ROADMAP</p>
+              <h2 id="roadmap-heading">Course roadmap</h2>
             </div>
             <span className="sp-pill sp-pill--soon">Coming soon · Cozy Fridge</span>
           </div>
 
           <p className="sp-muted" style={{ margin: 0 }}>
-            Every stop on the Sprout Roadmap stays here as a clickable blueprint. Public Cozy Commons ships open CC-BY Phrase Packs today; publishing your personal courses to Cozy Fridge with <code>fridge freeze &lt;folder&gt; --ns sprout/courses --publish --app sprout</code> unlocks full course stops and progress rings here.
+            Open CC-BY phrase packs are available now. Publish personal courses to Cozy Fridge with <code>fridge freeze &lt;folder&gt; --ns sprout/courses --publish --app sprout</code> to show course lessons and progress here.
           </p>
 
           <div className="sp-grid-2">
@@ -147,6 +150,7 @@ interface CoursesViewProps {
   completedLessons?: string[];
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   onJumpSpeak: () => void;
+  onJumpReview?: () => void;
 }
 
 const COURSE_SLOTS = [
@@ -155,7 +159,7 @@ const COURSE_SLOTS = [
     title: "Cantonese Spoken Foundation",
     subtitle: "Pluggable personal video course slot",
     detail:
-      "Connect your local Sprout plugin to browse video stops, timestamped shadowing lines, and 1-tap Stop-Bridge drills without hosting paid videos in public OSS.",
+      "Connect your local Sprout plugin to browse course videos, timestamped shadowing lines, and phrase drills from your own files.",
   },
   {
     id: "slot-mando-foundation",
@@ -169,7 +173,7 @@ const COURSE_SLOTS = [
     title: "Custom 1-on-1 Tutor Track",
     subtitle: "Auto-built from your saved sessions",
     detail:
-      "Future stop-based view compiling your weekly tutor notes and corpus lake dumps into a clickable course timeline.",
+      "Planned view that organizes your weekly tutor notes and saved phrases into a course timeline.",
   },
 ];
 
@@ -179,6 +183,7 @@ export function CoursesView({
   completedLessons,
   onToggleLessonDone,
   onJumpSpeak,
+  onJumpReview,
 }: CoursesViewProps) {
   const [selectedId, setSelectedId] = useState(COURSE_SLOTS[0].id);
   const selected = COURSE_SLOTS.find((c) => c.id === selectedId) ?? COURSE_SLOTS[0];
@@ -198,6 +203,7 @@ export function CoursesView({
             completedLessons={completedLessons}
             onToggleLessonDone={onToggleLessonDone}
             onJumpSpeak={onJumpSpeak}
+            onJumpReview={onJumpReview}
             initialMode="courses"
           />
         )}
@@ -279,7 +285,7 @@ const LIBRARY_SURFACES = [
   },
   {
     id: "character-lab",
-    title: "Character Cohesion & Radical Lab",
+    title: "Characters & Radicals",
     icon: Sparkles,
     detail:
       "Interactive character families, Hong Kong vs Taiwan character bridges, and figure-of-speech clusters.",
@@ -294,7 +300,7 @@ export function LibraryView({ onJumpCorpus }: LibraryViewProps) {
     <section className="sp-card sp-stack" aria-labelledby="library-heading">
       <div className="sp-row sp-row--between">
         <div>
-          <p className="sp-eyebrow">LIBRARY &amp; STUDY TOOLS · REFERENCE</p>
+          <p className="sp-eyebrow">LIBRARY &amp; STUDY TOOLS</p>
           <h2 id="library-heading">Watch, Readers &amp; Character Lab</h2>
         </div>
         <span className="sp-pill sp-pill--soon">Coming soon</span>
@@ -317,7 +323,7 @@ export function LibraryView({ onJumpCorpus }: LibraryViewProps) {
               <div>
                 <strong>{item.title}</strong>
                 <div className="sp-muted" style={{ marginTop: 2 }}>
-                  Click to preview planned workflow
+                  Preview planned feature
                 </div>
               </div>
             </Button>
@@ -333,7 +339,7 @@ export function LibraryView({ onJumpCorpus }: LibraryViewProps) {
         <p style={{ margin: 0 }}>{selected.detail}</p>
         <div className="sp-row">
           <Button className="sp-btn--primary" onClick={onJumpCorpus}>
-            Open live Learn Shelf &amp; Corpus Lake
+            Open Learn Shelf &amp; Saved Phrases
           </Button>
         </div>
       </div>

@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import pytest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -10,6 +12,7 @@ from dice.routes import router
 from dice.schemas import CreateGameRequest, LiveCreateRequest, LiveCommandRequest, UpdateGameRequest
 from dice.live_types import DiceLiveError, DiceLiveErrorCode
 from dice.prediction_model import ACCEPTED_MODEL, predict_features
+from dice.throw_odds import count_throws
 from runtime_policy import initialize_runtime_policy
 
 
@@ -66,6 +69,9 @@ class _Supabase:
         return self
 
     def limit(self, *_args):
+        return self
+
+    def range(self, *_args):
         return self
 
     def execute(self):
@@ -467,6 +473,74 @@ def test_live_pulse_exposes_server_derived_story_and_personal_pick(monkeypatch):
     assert payload["virtual"]["pick"]["selection"] == "blue"
     assert payload["virtual"]["balance"] == 800
     assert payload["virtual"]["rank"] == 2
+
+
+def test_live_pulse_matches_the_response_the_frontend_is_tested_with(monkeypatch):
+    client = _client(monkeypatch)
+    row = {
+        "id": "m1", "version": 1, "status": "active", "score": [1, 0], "created_at": "2026-12-19T19:59:00Z", "team_order": ["blue", "clay"],
+        "teams": {"blue": ["a", "b"], "clay": ["c", "d"]},
+        "rules_snapshot": {
+            "contract_version": 1, "ruleset_version": 1, "scoring_version": 1,
+            "target_score": 5, "win_by": 1,
+            "call_policy": {
+                "low_call_deadline": "before_surface_contact", "low_call_exceptions": [],
+                "short_boundary": "center_line_is_short", "midline_remedy": "consume_attempt",
+                "dispute_authority": "teams_or_designated_referee", "uncertain_call_remedy": "retoss",
+            },
+        },
+        "rating_snapshot": {},
+    }
+    events = [{
+        "id": "e1", "match_id": "m1", "match_version": 1, "sequence": 1, "client_command_id": "c1",
+        "command_index": 0, "recorded_by": "a", "recorded_at": "2026-12-19T20:00:00Z", "match_elapsed_ms": 1000,
+        "kind": "observation", "thrower_id": "a", "throwing_team_id": "blue", "outcome": "sink", "score_delta": [1, 0],
+    }]
+    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
+    monkeypatch.setattr(routes, "_live_events", lambda *_args: events)
+    monkeypatch.setattr(routes, "_live_pulse_virtual", lambda *_args: None)
+    monkeypatch.setattr(routes, "throw_history_for_match", lambda *_args: count_throws([]))
+
+    response = client.get("/dice/live/games/m1/pulse", headers={"Authorization": f"Bearer {TOKEN}"})
+
+    fixture = Path(__file__).parents[2] / "web/src/dice/v2/live/livePulse.fixture.json"
+    assert response.json() == json.loads(fixture.read_text(encoding="utf-8"))
+
+
+def test_live_pulse_still_works_when_throw_odds_cannot_be_read(monkeypatch):
+    client = _client(monkeypatch)
+    row = {
+        "id": "m1", "version": 0, "status": "active", "score": [0, 0], "created_at": "2026-12-19T19:59:00Z",
+        "team_order": ["blue", "clay"], "teams": {"blue": ["a", "b"], "clay": ["c", "d"]},
+        "rules_snapshot": {
+            "contract_version": 1, "ruleset_version": 1, "scoring_version": 1, "target_score": 5, "win_by": 1,
+            "call_policy": {
+                "low_call_deadline": "before_surface_contact", "low_call_exceptions": [],
+                "short_boundary": "center_line_is_short", "midline_remedy": "consume_attempt",
+                "dispute_authority": "teams_or_designated_referee", "uncertain_call_remedy": "retoss",
+            },
+        },
+        "rating_snapshot": {},
+    }
+
+    def database_down(*_args):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
+    monkeypatch.setattr(routes, "_live_events", lambda *_args: [])
+    monkeypatch.setattr(routes, "_live_pulse_virtual", lambda *_args: None)
+    monkeypatch.setattr(routes, "throw_history_for_match", database_down)
+
+    response = client.get("/dice/live/games/m1/pulse", headers={"Authorization": f"Bearer {TOKEN}"})
+
+    assert response.status_code == 200
+    assert response.json()["throw_odds"] is None
+
+
+def test_only_admins_can_read_the_odds_report(monkeypatch):
+    client = _client(monkeypatch)
+    response = client.get("/dice/admin/live-odds-report", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 403
 
 
 def test_live_pulse_accepts_tied_catch_up_score_past_target(monkeypatch):

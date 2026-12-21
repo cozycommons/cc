@@ -96,6 +96,7 @@ describe('OpenbfLobby', () => {
     mockGetSession.mockReset();
     mockOnAuthStateChange.mockReset();
     mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    try { localStorage.removeItem('cozy.openbf.lobbyDraft'); } catch {}
     vi.restoreAllMocks();
   });
 
@@ -175,12 +176,83 @@ describe('OpenbfLobby', () => {
     expect(screen.queryByRole('button', { name: 'Join in Browser →' })).toBeNull();
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const url = new URL(navigateTo.mock.calls[0][0]);
+    expect(url.searchParams.get('play')).toBe('1');
     expect(url.searchParams.get('room')).toBe('bf2-kas2-abc123');
+    expect(url.searchParams.get('map')).toBe('bf2_kas2');
+    expect(url.searchParams.get('mode')).toBe('con');
+    expect(url.searchParams.get('era')).toBe('gcw');
+    expect(url.searchParams.get('bots')).toBe('16');
+    expect(url.searchParams.get('players')).toBe('1');
     const hash = new URLSearchParams(url.hash.slice(1));
     expect(hash.get('role')).toBe('host');
     expect(hash.get('relay')).toBe(room.relay.url);
     expect(hash.get('relay_ticket')).toBe(room.relay.ticket);
     expect(hash.get('profile')).toBe('wp.tok');
+  });
+
+  it('deploys solo directly with ?play=1 and selected Instant Action config', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/openbf/rooms')) return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    }));
+    const navigateTo = renderAt('/arcade/openbf');
+    const mapSelect = await screen.findByRole('combobox', { name: 'Map' });
+    await waitFor(() => expect(mapSelect.querySelectorAll('option')).toHaveLength(5));
+    fireEvent.change(mapSelect, { target: { value: 'bf1_bes2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Deploy Now \(Solo\)/ }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    const url = new URL(navigateTo.mock.calls[0][0]);
+    expect(url.searchParams.get('play')).toBe('1');
+    expect(url.searchParams.get('kind')).toBe('instant');
+    expect(url.searchParams.get('map')).toBe('bf1_bes2');
+    expect(url.searchParams.get('bots')).toBe('16');
+    expect(url.searchParams.get('heroes')).toBe('1');
+    expect(url.searchParams.get('dlc_heroes')).toBe('1');
+    expect(url.hash).toBe('#profile=wp.tok');
+  });
+
+  it('launches straight into solo Battlefront from /arcade/openbf?play=1 when no room is running', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/openbf/rooms')) return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    }));
+    const navigateTo = renderAt('/arcade/openbf?play=1');
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const url = new URL(navigateTo.mock.calls[0][0]);
+    expect(url.searchParams.get('play')).toBe('1');
+    expect(url.searchParams.get('kind')).toBe('instant');
+    expect(url.searchParams.get('map')).toBe('tat2');
+  });
+
+  it('drops into a live room from /arcade/openbf?play=1 when one is in progress', async () => {
+    signIn('u-guest');
+    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 2, relay: { ...makeRoom().relay, peer_id: 1 } });
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/openbf/rooms')) return { ok: true, json: async () => ({ rooms: [live] }) };
+      if (url.endsWith('/arcade/openbf/rooms/bf2-kas2-abc123')) return { ok: true, json: async () => live };
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/' }) };
+      }
+      return { ok: true, json: async () => live };
+    }));
+    const navigateTo = renderAt('/arcade/openbf?play=1');
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const url = new URL(navigateTo.mock.calls[0][0]);
+    expect(url.searchParams.get('play')).toBe('1');
+    expect(url.searchParams.get('room')).toBe('bf2-kas2-abc123');
+    const hash = new URLSearchParams(url.hash.slice(1));
+    expect(hash.get('role')).toBe('guest');
   });
 
   it('lets a guest join the browser engine as a relay guest', async () => {
@@ -201,5 +273,52 @@ describe('OpenbfLobby', () => {
     const hash = new URLSearchParams(new URL(navigateTo.mock.calls[0][0]).hash.slice(1));
     expect(hash.get('role')).toBe('guest');
     expect(hash.get('relay_ticket')).toBe(room.relay.ticket);
+  });
+
+  it('launches the host immediately on Start Match even when /start omits relay', async () => {
+    signIn('u-host');
+    const waiting = makeRoom({ status: 'waiting', match_seq: 0 });
+    const startedNoRelay = { ...waiting, status: 'in_progress', match_seq: 1, relay: undefined };
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/openbf/rooms/bf2-kas2-abc123/start') && opts.method === 'POST') {
+        return { ok: true, json: async () => startedNoRelay };
+      }
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' }) };
+      }
+      return { ok: true, json: async () => waiting };
+    }));
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    fireEvent.click(await screen.findByRole('button', { name: 'Start Match' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const url = new URL(navigateTo.mock.calls[0][0]);
+    expect(url.searchParams.get('play')).toBe('1');
+    expect(url.searchParams.get('players')).toBe('1');
+    expect(new URLSearchParams(url.hash.slice(1)).get('role')).toBe('host');
+  });
+
+  it('auto-launches a waiting guest once when the host starts the match', async () => {
+    signIn('u-guest');
+    let polls = 0;
+    const waiting = makeRoom({ is_host: false, status: 'waiting', match_seq: 0, relay: { ...makeRoom().relay, peer_id: 1 } });
+    const started = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, relay: { ...makeRoom().relay, peer_id: 1 } });
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/openbf/rooms/bf2-kas2-abc123')) {
+        polls += 1;
+        return { ok: true, json: async () => (polls === 1 ? waiting : started) };
+      }
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/' }) };
+      }
+      return { ok: true, json: async () => waiting };
+    }));
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    await screen.findByText(/Waiting Room/i);
+    expect(navigateTo).not.toHaveBeenCalled();
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 4500 });
+    const hash = new URLSearchParams(new URL(navigateTo.mock.calls[0][0]).hash.slice(1));
+    expect(hash.get('role')).toBe('guest');
   });
 });

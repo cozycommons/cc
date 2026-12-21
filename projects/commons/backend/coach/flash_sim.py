@@ -1146,6 +1146,15 @@ class CollisionMesh:
             return None
         ox, oy, oz = start
         dx, dy, dz = delta
+        if not (
+            math.isfinite(ox)
+            and math.isfinite(oy)
+            and math.isfinite(oz)
+            and math.isfinite(dx)
+            and math.isfinite(dy)
+            and math.isfinite(dz)
+        ):
+            return None
         if dx == 0.0 and dy == 0.0 and dz == 0.0:
             return None
 
@@ -1474,6 +1483,15 @@ class CollisionMesh:
             return True
         ox, oy, oz = a
         ex, ey, ez = b
+        if not (
+            math.isfinite(ox)
+            and math.isfinite(oy)
+            and math.isfinite(oz)
+            and math.isfinite(ex)
+            and math.isfinite(ey)
+            and math.isfinite(ez)
+        ):
+            return False
         dx = ex - ox
         dy = ey - oy
         dz = ez - oz
@@ -2051,11 +2069,12 @@ def dodge_window_ms(
     if not path_s:
         return None
     start_t = path_s[0][0]
-    if pop_t <= start_t:
+    if not (math.isfinite(pop_t) and math.isfinite(start_t)) or pop_t <= start_t:
         return 0
+    span_s = min(pop_t - start_t, 10.0)
     # An early glimpse still gives warning after a bounce takes the flash behind cover.
     forward = direction(enemy_yaw_deg, enemy_pitch_deg) if enemy_yaw_deg is not None else None
-    for i in range(math.ceil((pop_t - start_t) / 0.025)):
+    for i in range(math.ceil(span_s / 0.025)):
         if deadline is not None and (i & 3) == 0 and time.monotonic() >= deadline:
             if raise_on_timeout:
                 raise _SearchTimeout()
@@ -2279,6 +2298,13 @@ def find_alternative_flash(
     return picked
 
 
+def release_velocity(origin: list[float], previous: list[float] | None, seconds_per_tick: float) -> Vec3:
+    if not previous or origin[0] <= previous[0]:
+        return (0.0, 0.0, 0.0)
+    dt = (origin[0] - previous[0]) * seconds_per_tick
+    return tuple((origin[i] - previous[i]) / 100 / dt for i in (1, 2, 3))
+
+
 def evaluate_flash_lab(
     mesh: CollisionMesh | None,
     eye_cm: Vec3,
@@ -2286,10 +2312,13 @@ def evaluate_flash_lab(
     pitch_deg: float,
     kind: str = "overhand",
     *,
+    player_vel_m: Vec3 = (0.0, 0.0, 0.0),
     launch_velocity_m: Vec3 | None = None,
 ) -> Json:
     """Simulate a throw for the interactive 3D Flash Lab and sample blinded floor zones around pop."""
-    sim = simulate_flash(mesh, eye_cm, yaw_deg, pitch_deg, kind=kind, launch_velocity_m=launch_velocity_m)
+    sim = simulate_flash(
+        mesh, eye_cm, yaw_deg, pitch_deg, kind=kind, player_vel_m=player_vel_m, launch_velocity_m=launch_velocity_m
+    )
     pop = sim["pop"]
     pop_m = (pop[1] * 0.01, pop[2] * 0.01, pop[3] * 0.01)
     coverage: list[list[float]] = []  # [x_cm, y_cm, z_cm, dodge_ms]

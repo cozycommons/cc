@@ -10,10 +10,11 @@ import re
 import subprocess
 
 
-FRONTEND_PROJECTS = ("arcade", "bikes", "chefs", "coach", "crowdset", "dice", "design", "trips", "floor-planner", "sousvide")
+FRONTEND_PROJECTS = ("arcade", "bikes", "chefs", "coach", "crowdset", "dice", "design", "trips", "floor-planner", "fridge", "sousvide")
 BACKEND_PROJECTS = ("api_egress", "arcade", "beli", "bikes", "cc_mcp", "chefs", "coach", "commons", "dice", "espn", "floor_planner", "fridge", "maple", "partiful", "resy", "sousvide", "spotify", "trips")
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
+BACKEND_DEPENDENTS = {**DEPENDENTS, "fridge": ("arcade", "cc_mcp")}
 INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
 BACKEND_SINGLE_SHARD_LIMIT = 20
 JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge")
@@ -40,8 +41,9 @@ COURTSIDE_CONTRACT_INPUTS = {
 }
 MCP_PROVIDER_TESTS = {
     "test_arcade_agent_tools.py", "test_beli_agent_tools.py", "test_espn_agent_tools.py",
-    "test_floor_planner_agent_integration.py", "test_maple_mcp.py", "test_mcp_validation.py",
-    "test_partiful_agent_tools.py", "test_resy_agent_tools.py", "test_spotify_agent_tools.py",
+    "test_floor_planner_agent_integration.py", "test_fridge_mcp.py", "test_maple_mcp.py",
+    "test_mcp_validation.py", "test_partiful_agent_tools.py", "test_resy_agent_tools.py",
+    "test_spotify_agent_tools.py",
 }
 
 
@@ -183,7 +185,7 @@ def select(paths, test_files):
                 apps = True
                 backend.update(BACKEND_PROJECTS)
             elif project:
-                backend.update({project, *DEPENDENTS.get(project, ())})
+                backend.update({project, *BACKEND_DEPENDENTS.get(project, ())})
                 if project == "trips" or path in {"projects/commons/backend/dice/routes.py", "projects/commons/backend/dice/repository.py", "projects/commons/backend/dice/schemas.py"}:
                     backend.add("trips")
                     trips = True
@@ -199,7 +201,7 @@ def select(paths, test_files):
                 migration = f"_{Path(path).stem.lower()}_"
                 for owner in BACKEND_PROJECTS:
                     if f"_{owner}_" in migration:
-                        backend.update({owner, *DEPENDENTS.get(owner, ())})
+                        backend.update({owner, *BACKEND_DEPENDENTS.get(owner, ())})
                 trips = True
             elif path.startswith("projects/commons/backend/migrations/") and "beli" in path.lower():
                 backend.update(INTEGRATIONS)

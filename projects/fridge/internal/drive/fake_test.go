@@ -34,6 +34,7 @@ type fakeDrive struct {
 	ranges   []string
 	auth     []string
 	accept   int
+	cutAfter int
 }
 
 type session struct {
@@ -153,7 +154,12 @@ func (f *fakeDrive) serve(w http.ResponseWriter, r *http.Request) {
 			fmt.Sscanf(rg, "bytes=%d-", &a)
 			b = len(ff.data) - 1
 		}
+		w.Header().Set("Content-Length", strconv.Itoa(b+1-a))
 		w.WriteHeader(http.StatusPartialContent)
+		if f.cutAfter > 0 && b+1-a > f.cutAfter {
+			w.Write(ff.data[a : a+f.cutAfter])
+			return
+		}
 		w.Write(ff.data[a : b+1])
 	case strings.HasPrefix(r.URL.Path, "/upload/drive/v3/files") && r.URL.Query().Get("uploadType") == "resumable":
 		var m struct {

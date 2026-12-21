@@ -140,7 +140,7 @@ class Refresher:
 
     def kick(self) -> None:
         with self.lock:
-            if self.worker is not None:
+            if self.worker is not None and self.worker.is_alive():
                 self.again = True
                 return
             self.worker = threading.Thread(target=self.run, daemon=True)
@@ -154,26 +154,27 @@ class Refresher:
                 "python", "-I", str(self.script)]
 
     def run(self) -> None:
-        while True:
-            cmd = self.command()
-            if cmd is None:
-                self.status = "uv not found"
-                with self.lock:
-                    self.worker = None
-                return
-            self.status = "running"
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-            try:
-                done = subprocess.run(cmd, cwd=self.script.parent, env={**os.environ, "TAPE_CLIENT_DATA": str(self.data)},
-                                      capture_output=True, text=True, timeout=1800, creationflags=flags)
-                self.status = "idle" if done.returncode == 0 else f"failed: {done.stderr.strip()[-300:]}"
-            except (OSError, subprocess.TimeoutExpired) as err:
-                self.status = f"failed: {err}"
-            with self.lock:
-                if not self.again:
-                    self.worker = None
+        try:
+            while True:
+                cmd = self.command()
+                if cmd is None:
+                    self.status = "uv not found"
                     return
-                self.again = False
+                self.status = "running"
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+                try:
+                    done = subprocess.run(cmd, cwd=self.script.parent, env={**os.environ, "TAPE_CLIENT_DATA": str(self.data)},
+                                          capture_output=True, text=True, timeout=1800, creationflags=flags)
+                    self.status = "idle" if done.returncode == 0 else f"failed: {done.stderr.strip()[-300:]}"
+                except (OSError, subprocess.TimeoutExpired) as err:
+                    self.status = f"failed: {err}"
+                with self.lock:
+                    if not self.again:
+                        return
+                    self.again = False
+        finally:
+            with self.lock:
+                self.worker = None
 
 
 # ---------- spray control (aimkit) ----------

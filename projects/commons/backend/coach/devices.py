@@ -8,9 +8,9 @@ from typing import Literal, NamedTuple
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live, require_live_user
 from connector_auth import hash_bearer_token, resolve_row_by_token
 
 router = APIRouter(prefix="/devices")
@@ -19,12 +19,14 @@ PREFIX = "tape_"
 
 
 class Enrollment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_. -]{0,63}$")
     platform: Literal["windows", "linux", "darwin"]
 
 
 class Poll(BaseModel):
-    poll_secret: str
+    model_config = ConfigDict(extra="forbid")
+    poll_secret: str = Field(min_length=1, max_length=256)
 
 
 class Device(NamedTuple):
@@ -45,9 +47,9 @@ def attempts(address: str, action: str, minute: int) -> count:
     return count()
 
 
-def limit(request: Request, action: str, maximum: int) -> None:
-    host = request.client.host if request.client else "unknown"
-    if next(attempts(host, action, int(time.monotonic() // 60))) >= maximum:
+def limit(request: Request, action: str, maximum: int, *, key: str | None = None) -> None:
+    bucket = key if key is not None else (request.client.host if request.client else "unknown")
+    if next(attempts(bucket, action, int(time.monotonic() // 60))) >= maximum:
         raise HTTPException(429, "Try again in a minute.")
 
 
@@ -114,8 +116,9 @@ def enrollment(enrollment_id: UUID, request: Request, user=Depends(current_user)
     }
 
 
-def decide(request: Request, enrollment_id: UUID, user_id: str, state: str):
-    rows = (database(request).table(TABLE).update({"state": state, "user_id": user_id})
+def decide(request: Request, enrollment_id: UUID, user, state: str):
+    require_live_user(user)
+    rows = (database(request).table(TABLE).update({"state": state, "user_id": str(user.id)})
             .eq("id", str(enrollment_id)).eq("state", "pending")
             .gt("expires_at", now().isoformat()).execute().data)
     if not rows:
@@ -124,13 +127,13 @@ def decide(request: Request, enrollment_id: UUID, user_id: str, state: str):
 
 
 @router.post("/enrollments/{enrollment_id}/approve")
-def approve(enrollment_id: UUID, request: Request, user=Depends(current_user)):
-    return decide(request, enrollment_id, str(user.id), "approved")
+def approve(enrollment_id: UUID, request: Request, user=Depends(current_user_live)):
+    return decide(request, enrollment_id, user, "approved")
 
 
 @router.post("/enrollments/{enrollment_id}/deny")
-def deny(enrollment_id: UUID, request: Request, user=Depends(current_user)):
-    return decide(request, enrollment_id, str(user.id), "denied")
+def deny(enrollment_id: UUID, request: Request, user=Depends(current_user_live)):
+    return decide(request, enrollment_id, user, "denied")
 
 
 @router.get("")
@@ -142,7 +145,8 @@ def devices(request: Request, user=Depends(current_user)):
 
 
 @router.post("/{device_id}/revoke")
-def revoke(device_id: UUID, request: Request, user=Depends(current_user)):
+def revoke(device_id: UUID, request: Request, user=Depends(current_user_live)):
+    require_live_user(user)
     rows = (database(request).table(TABLE).update({"state": "revoked", "token_hash": None})
             .eq("id", str(device_id)).eq("user_id", str(user.id)).eq("state", "active").execute().data)
     if not rows:
@@ -151,7 +155,6 @@ def revoke(device_id: UUID, request: Request, user=Depends(current_user)):
 
 
 def current_coach_device(request: Request) -> Device:
-    limit(request, "upload", 120)
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     db = database(request)
     try:
@@ -160,9 +163,12 @@ def current_coach_device(request: Request) -> Device:
             prefix=PREFIX, columns="id,user_id,token_hash", error_type=ValueError,
         )
     except ValueError:
+        limit(request, "upload_invalid", 60)
         raise HTTPException(401, "Reconnect this PC.") from None
+    limit(request, "upload", 120, key=f"dev:{row['id']}")
     seen = (db.table(TABLE).update({"last_seen_at": now().isoformat()})
             .eq("id", row["id"]).eq("state", "active").eq("token_hash", row["token_hash"]).execute().data)
     if not seen:
+        limit(request, "upload_invalid", 60)
         raise HTTPException(401, "Reconnect this PC.")
     return Device(row["user_id"], row["id"])
