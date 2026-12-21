@@ -31,7 +31,7 @@ export function useServerLiveController({ matchId, auth }) {
       if (!isLatest()) return;
       versionRef.current = detail.version;
       setMatch(detail);
-      if (pulseRes) setPulse(pulseRes);
+      setPulse(pulseRes?.match_version === detail.version ? pulseRes : null);
       setLoadError(null);
     } catch (err) {
       if (isLatest()) setLoadError(err);

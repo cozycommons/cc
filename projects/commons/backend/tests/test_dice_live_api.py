@@ -457,8 +457,7 @@ def test_live_pulse_exposes_server_derived_story_and_personal_pick(monkeypatch):
         ),
         balance=800, rank=2, field_size=5,
     )
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
-    monkeypatch.setattr(routes, "_live_events", lambda *_args: [])
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: {**row, "events": []})
     monkeypatch.setattr(routes, "_live_pulse_virtual", lambda *_args: virtual)
 
     response = client.get("/dice/live/games/m1/pulse", headers={"Authorization": f"Bearer {TOKEN}"})
@@ -496,8 +495,7 @@ def test_live_pulse_matches_the_response_the_frontend_is_tested_with(monkeypatch
         "command_index": 0, "recorded_by": "a", "recorded_at": "2026-12-19T20:00:00Z", "match_elapsed_ms": 1000,
         "kind": "observation", "thrower_id": "a", "throwing_team_id": "blue", "outcome": "sink", "score_delta": [1, 0],
     }]
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
-    monkeypatch.setattr(routes, "_live_events", lambda *_args: events)
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: {**row, "events": events})
     monkeypatch.setattr(routes, "_live_pulse_virtual", lambda *_args: None)
     monkeypatch.setattr(routes, "throw_history_for_match", lambda *_args: count_throws([]))
 
@@ -526,8 +524,7 @@ def test_live_pulse_still_works_when_throw_odds_cannot_be_read(monkeypatch):
     def database_down(*_args):
         raise RuntimeError("database down")
 
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
-    monkeypatch.setattr(routes, "_live_events", lambda *_args: [])
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: {**row, "events": []})
     monkeypatch.setattr(routes, "_live_pulse_virtual", lambda *_args: None)
     monkeypatch.setattr(routes, "throw_history_for_match", database_down)
 
@@ -567,8 +564,7 @@ def test_live_pulse_accepts_tied_catch_up_score_past_target(monkeypatch):
         "coverage_after": None, "replacement_for": None,
         "replay_resolution_for": None, "replay_disposition": None,
     }
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
-    monkeypatch.setattr(routes, "_live_events", lambda *_args: [event])
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: {**row, "events": [event]})
     monkeypatch.setattr(routes, "_live_pulse_virtual", lambda *_args: None)
 
     response = client.get("/dice/live/games/m1/pulse", headers={"Authorization": f"Bearer {TOKEN}"})
@@ -611,8 +607,7 @@ def test_live_pulse_accepts_result_reopen_story_point(monkeypatch):
          "score": [0, 1], "coverage": "partial", "coverage_after": None,
          "replacement_for": "finish", "replay_resolution_for": None, "replay_disposition": None},
     ]
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
-    monkeypatch.setattr(routes, "_live_events", lambda *_args: events)
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: {**row, "events": events})
     monkeypatch.setattr(routes, "_live_pulse_virtual", lambda *_args: None)
 
     response = client.get("/dice/live/games/m1/pulse", headers={"Authorization": f"Bearer {TOKEN}"})
@@ -1072,7 +1067,7 @@ def test_live_detail_opportunistically_repairs_pending_rating(monkeypatch):
         "projection": {"score": [5, 3], "status": "completed", "stats": {}},
         "events": [],
     }
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: row)
     monkeypatch.setattr(routes, "_live_output", lambda _request, value, detail=False: value)
 
     response = client.get(
@@ -1098,7 +1093,7 @@ def test_live_detail_survives_repair_queue_read_failure(monkeypatch):
         "projection": {"score": [5, 3], "status": "completed", "stats": {}},
         "events": [],
     }
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: row)
     monkeypatch.setattr(routes, "_live_output", lambda _request, value, detail=False: value)
     monkeypatch.setattr(routes, "record_live_rating_repair_failure", lambda *_args: None)
 
@@ -1223,7 +1218,7 @@ def test_finished_live_game_aliases_anonymous_players_for_onlookers(monkeypatch)
     monkeypatch.setattr(routes, "anonymizer_for", lambda _request, viewer_id=None: Anonymizer.build({"p-anon"}, "seed-seed-1", {viewer_id}))
     monkeypatch.setattr(routes, "_live_output", lambda _request, value, detail=False: value)
 
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: _finished_row("someone-else", ["p-anon", "p2", "p3", "p4"]))
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: _finished_row("someone-else", ["p-anon", "p2", "p3", "p4"]))
     onlooker = client.get("/dice/live/games/m1", headers={"Authorization": f"Bearer {TOKEN}"}).json()
     assert "p-anon" not in str(onlooker)
     alias = onlooker["teams"]["blue"][0]
@@ -1231,7 +1226,7 @@ def test_finished_live_game_aliases_anonymous_players_for_onlookers(monkeypatch)
     assert onlooker["player_names"][alias].startswith("Anonymous ")
     assert alias not in onlooker["player_avatars"] and alias not in onlooker["player_stats"]
 
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: _finished_row("someone-else", ["p-anon", USER, "p3", "p4"]))
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: _finished_row("someone-else", ["p-anon", USER, "p3", "p4"]))
     player = client.get("/dice/live/games/m1", headers={"Authorization": f"Bearer {TOKEN}"}).json()
     assert player["teams"]["blue"] == ["p-anon", USER]
 
@@ -1244,7 +1239,7 @@ def test_live_game_in_progress_keeps_real_names(monkeypatch):
     monkeypatch.setattr(routes, "anonymizer_for", lambda _request, viewer_id=None: Anonymizer.build({"p-anon"}, "seed-seed-1"))
     monkeypatch.setattr(routes, "_live_output", lambda _request, value, detail=False: value)
     row = {**_finished_row("someone-else", ["p-anon", "p2", "p3", "p4"]), "status": "active"}
-    monkeypatch.setattr(routes, "_live_row", lambda *_args: row)
+    monkeypatch.setattr(routes, "_live_snapshot", lambda *_args: row)
 
     response = client.get("/dice/live/games/m1", headers={"Authorization": f"Bearer {TOKEN}"}).json()
 

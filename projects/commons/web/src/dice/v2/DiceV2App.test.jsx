@@ -229,6 +229,19 @@ describe('Dice v2 (Roman ride)', () => {
       expectScore(0, 1);
     });
 
+    it('changes a point to FIFA without removing the next throw', () => {
+      tap('Point +1');
+      tap('Point +1');
+      tap(/Alex scored/);
+      tap(/FIFA Add/);
+      tap('Goal +1');
+      expectScore(1, 1);
+      expect(screen.getByRole('button', { name: /Sam scored/ })).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Jordan kicked a FIFA goal off Alex/ })).toBeTruthy();
+      tap('Stats');
+      expect(screen.getByRole('row', { name: /Misses/ }).textContent).toBe('Misses1000');
+    });
+
     it('fixes a past play with one tap and undoes the fix', () => {
       tap('Point +1');
       tap(/Alex scored/);
@@ -315,6 +328,16 @@ describe('Dice v2 (Roman ride)', () => {
 
     beforeEach(() => {
       vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(livePulse);
+    });
+
+    it('clears the odds when the score advances before the pulse', async () => {
+      vi.spyOn(diceV2Api, 'getLiveGame').mockResolvedValueOnce(gameAt(1, [1, 0])).mockResolvedValue(gameAt(2, [2, 0]));
+      renderV2('/dice/live/m1');
+      expect(await screen.findByText('Win odds')).toBeTruthy();
+      fireEvent.focus(window);
+      await waitFor(() => expectScore(2, 0));
+      expect(screen.queryByText('Win odds')).toBeNull();
+      expect(screen.queryByText('Throw by throw, testing')).toBeNull();
     });
 
     it('shows the new score when a refresh is already running as you tap', async () => {

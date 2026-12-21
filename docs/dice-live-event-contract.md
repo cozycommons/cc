@@ -39,6 +39,11 @@ use `dice_live.invalid_command` with the offending field identified. This
 keeps canonical retry comparison meaningful and prevents a client typo from
 silently changing intent.
 
+Match detail, live odds and command preparation each read the match and its
+ordered ledger together in one uncached query. The score and play log come
+from match detail. Clients display odds only when the odds response has the
+same match version as the displayed score.
+
 Expected-version checks serialize accepted commands. They do not merge
 arbitrary histories created independently by offline clients. A stale client
 must reload the authoritative log before submitting another command. When

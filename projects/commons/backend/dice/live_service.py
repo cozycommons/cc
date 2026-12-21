@@ -86,20 +86,21 @@ class LiveCommand(BaseModel):
         return self
 
 
-def _row(client: Client, match_id: str) -> dict[str, Any]:
-    rows = client.table("dice_live_matches").select("*").eq("id", match_id).limit(1).execute().data or []
-    if not rows:
-        raise DiceLiveError(Code.INVALID_MATCH, "live match was not found")
-    return rows[0]
-
-
-def _events(client: Client, match_id: str) -> list[dict[str, Any]]:
-    rows = client.table("dice_live_events").select("event").eq("match_id", match_id).order("sequence").execute().data or []
-    events = [row["event"] for row in rows]
-    for event in events:
-        if isinstance(event.get("recorded_at"), str):
-            event["recorded_at"] = datetime.fromisoformat(event["recorded_at"].replace("Z", "+00:00"))
-    return events
+def read_live_snapshot(client: Client, match_id: str) -> dict[str, Any] | None:
+    rows = (
+        client.table("dice_live_matches")
+        .select("*,dice_live_events(event)")
+        .eq("id", match_id)
+        .order("sequence", foreign_table="dice_live_events")
+        .limit(1)
+        .execute()
+        .data
+    )
+    if not rows or rows[0].get("deleted_at"):
+        return None
+    row = rows[0]
+    row["events"] = [item["event"] for item in row.pop("dice_live_events")]
+    return row
 
 
 def _match(row: dict[str, Any]) -> SavedMatch:
@@ -241,7 +242,13 @@ def append_command(client: Client, match_id: str, user_id: str, command: LiveCom
         if prior[0]["canonical_payload"] == canonical_payload:
             return prior[0]["receipt"]
         raise RuntimeError("dice_live.command_id_conflict")
-    row, events = _row(client, match_id), _events(client, match_id)
+    row = read_live_snapshot(client, match_id)
+    if row is None:
+        raise DiceLiveError(Code.INVALID_MATCH, "live match was not found")
+    events = row["events"]
+    for event in events:
+        if isinstance(event.get("recorded_at"), str):
+            event["recorded_at"] = datetime.fromisoformat(event["recorded_at"].replace("Z", "+00:00"))
     candidate = translate_command(row, events, command, user_id)
     projection = project_dice_live(_match(row), row["rules_snapshot"], [*events, *candidate]).model_dump(mode="json")
     persisted_events = json.loads(json.dumps(candidate, default=lambda value: value.isoformat() if isinstance(value, datetime) else value))
