@@ -134,9 +134,13 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(onMode).toHaveBeenCalledWith('boxhead-zombie-wars');
   });
 
-  it('links to the Modern Warfare Remastered (H1) waiting room from the arcade hub', () => {
+  it('links to the Modern Warfare Remastered (H1) waiting room and dedicated arcade section pages', () => {
     renderLobby();
     const h1Link = screen.getByRole('link', { name: 'Call of Duty: Modern Warfare Remastered (H1)' });
     expect(h1Link.getAttribute('href')).toBe('/arcade/h1');
+    const nav = screen.getByRole('navigation', { name: 'Arcade sections' });
+    expect(within(nav).getByRole('link', { name: 'All Games' }).getAttribute('href')).toBe('/arcade');
+    expect(within(nav).getByRole('link', { name: 'Multiplayer & PC' }).getAttribute('href')).toBe('/arcade/lobbies');
+    expect(within(nav).getByRole('link', { name: 'PC Launcher & Controls' }).getAttribute('href')).toBe('/arcade/launcher');
   });
 });

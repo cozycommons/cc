@@ -210,6 +210,27 @@ function MinecraftBeta() {
   </>;
 }
 
+function ModernWarfare() {
+  return <>
+    {/* Night-ops sky & distant skyline */}
+    <path fill="#0b1a14" d="M0 0h64v40H0z"/>
+    <path fill="#132e22" d="M0 0h64v18H0z"/>
+    <path fill="#1b4332" d="M4 11h8v7H4zm10-3h7v10h-7zm34 2h10v8H48zm-10 3h7v5h-7z"/>
+    {/* Tactical NVG radar sweep rings & crosshair */}
+    <path fill="#2d6a4f" d="M23 5h18v1H23zm-4 4h2v14h-2zm24 0h2v14h-2zm-20 18h18v1H23z"/>
+    <path fill="#52b788" d="M31 7h2v5h-2zm0 12h2v5h-2zm-9-4h5v2h-5zm13 0h5v2h-5z"/>
+    <path fill="#95d5b2" d="M31 15h2v2h-2z"/>
+    {/* Chopper silhouette top-left */}
+    <path fill="#74c69d" d="M8 5h10v1H8zm4 1h2v2h-2zm-3 2h7v2H9zm-3 1h3v1H6z"/>
+    {/* Shipment shipping containers foreground */}
+    <path fill="#152b22" d="M0 28h64v12H0z"/>
+    <path fill="#2c4f3e" d="M3 25h17v11H3zm41 0h17v11H44z"/>
+    <path fill="#40916c" d="M5 27h2v7H5zm4 0h2v7H9zm4 0h2v7h-2zm33 0h2v7h-2zm4 0h2v7h-2zm4 0h2v7h-2z"/>
+    <path fill="#d8f3dc" d="M24 31h16v2H24z"/>
+    <path fill="#74c69d" d="M27 34h10v2H27z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -223,6 +244,7 @@ const SCENES = {
   openbf: {Scene: StormtrooperFront, background: '#0b162a'},
   web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
+  h1: {Scene: ModernWarfare, background: '#0b1a14'},
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
