@@ -92,6 +92,8 @@
     <section aria-labelledby="h-perf">
       <h2 id="h-perf">Performance</h2>
       <div class="row"><span id="adapter" class="pill" data-state="idle">WebGPU: checking</span><span id="fps" class="pill">– fps</span><span id="frametime" class="pill">– ms</span></div>
+      <div class="row"><span id="fps-1pct" class="pill">1% low: –</span><span id="fps-01pct" class="pill">0.1% low: –</span><span id="frame-max" class="pill">max: – ms</span></div>
+      <label class="inline"><input type="checkbox" id="uncap-fps"> Uncap FPS (disable VSync for 300 FPS profiling)</label>
       <dl class="grid">
         <dt>Shader cache</dt><dd id="cache-stats">not running</dd>
         <dt>Compile time</dt><dd id="cache-ms">–</dd>
@@ -883,7 +885,20 @@
         pills[i].textContent = 'Pad ' + (i + 1) + ' ' + (pad && pad.connected ? pad.id.replace(/\s*\(.*$/, '').slice(0, 18) : '–');
         pills[i].dataset.state = pad && pad.connected ? 'ok' : 'idle';
       }
-      if (window.Module && Module._rex_webgpu_presented_frames) {
+      if (window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0) {
+        var avgFps = Module._rex_webgpu_perf_stat(0);
+        var low1 = Module._rex_webgpu_perf_stat(1);
+        var low01 = Module._rex_webgpu_perf_stat(2);
+        var maxMs = Module._rex_webgpu_perf_stat(3);
+        var avgMs = Module._rex_webgpu_perf_stat(4);
+        $('fps').textContent = avgFps.toFixed(0) + ' fps';
+        $('frametime').textContent = avgMs.toFixed(1) + ' ms';
+        $('fps-1pct').textContent = '1% low: ' + low1.toFixed(0) + ' fps';
+        $('fps-1pct').dataset.state = low1 >= 120 ? 'ok' : (low1 >= 60 ? 'warn' : 'error');
+        $('fps-01pct').textContent = '0.1% low: ' + low01.toFixed(0) + ' fps';
+        $('frame-max').textContent = 'max: ' + maxMs.toFixed(1) + ' ms';
+        $('corner-text').textContent = 'BO1 · ' + avgFps.toFixed(0) + ' fps (1% ' + low1.toFixed(0) + ')';
+      } else if (window.Module && Module._rex_webgpu_presented_frames) {
         var presents = Module._rex_webgpu_presented_frames();
         if (lastPresents !== null && now > lastTick) {
           var fps = (presents - lastPresents) * 1000 / (now - lastTick);
@@ -916,6 +931,10 @@
       if (fridgeToken) args.push('--web_fridge_token=' + fridgeToken);
       if (!form.elements.web_game_url.value.trim() && opfsGame.xex && !params.get('web_game_opfs')) args.push('--web_game_opfs=' + gameDir);
       if (opfsDlc && !params.has('web_dlc_opfs')) args.push('--web_dlc_opfs=' + contentDir + '/' + dlcDir);
+      if ($('uncap-fps') && $('uncap-fps').checked) {
+        if (!params.has('webgpu_vsync')) args.push('--webgpu_vsync=false');
+        if (!params.has('vsync')) args.push('--vsync=false');
+      }
       args.push('--gpu_plugin=webgpu', '--input_backend=web');
       return args;
     }
