@@ -28,6 +28,7 @@ from commons_account.routes import (
     SESSION_EXPIRED,
     current_user,
     current_user_live,
+    require_live_user,
 )
 from supabase_jwt import (
     InvalidToken,
@@ -703,6 +704,261 @@ def test_http_fetch_jwks_enforces_total_deadline_on_slow_drip(monkeypatch):
     monkeypatch.setattr("supabase_jwt.time.monotonic", fake_monotonic)
     with pytest.raises(Exception, match="total timeout"):
         _http_fetch_jwks("https://example.supabase.co/auth/v1/.well-known/jwks.json")
+
+
+def test_http_fetch_jwks_enforces_end_to_end_deadline_without_chunks(monkeypatch):
+    """Total deadline must fire even when headers stall and zero body chunks arrive."""
+    release = threading.Event()
+
+    def _stalled_headers(_req):
+        release.wait(timeout=2.0)
+        return httpx.Response(200, content=b'{"keys":[]}')
+
+    orig_client = httpx.Client
+    transport = httpx.MockTransport(_stalled_headers)
+
+    def _factory(*args, **kwargs):
+        kwargs["transport"] = transport
+        return orig_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _factory)
+    started = time.monotonic()
+    try:
+        with pytest.raises(Exception, match="total timeout"):
+            _http_fetch_jwks(
+                "https://example.supabase.co/auth/v1/.well-known/jwks.json",
+                total_timeout=0.15,
+            )
+    finally:
+        release.set()
+    elapsed = time.monotonic() - started
+    assert elapsed < 0.75
+
+
+def test_stale_cache_expiration_rechecked_after_failed_refresh():
+    """A refresh started at 3599s that fails at 3601s must NOT return the expired stale key."""
+    now = [1000.0]
+    issuer = JwtTestIssuer()
+    uid = uuid4()
+    token = issuer.mint(uid)
+    calls = [0]
+
+    def fetch(_url: str) -> bytes:
+        calls[0] += 1
+        if calls[0] == 1:
+            return issuer.jwks_bytes()
+        # Simulate slow failing network call crossing the 3600s stale boundary.
+        now[0] += 2.0
+        raise RuntimeError("upstream timeout")
+
+    verifier = SupabaseJwtVerifier(
+        TEST_SUPABASE_URL,
+        fetch_jwks=fetch,
+        clock=lambda: now[0],
+        cache_ttl_seconds=600.0,
+        stale_ttl_seconds=3600.0,
+        refresh_error_backoff_seconds=30.0,
+    )
+
+    assert verifier.verify(token).id == str(uid)
+    assert calls[0] == 1
+
+    # Start refresh at 3599s (within 3600s stale_ttl); fetch advances clock to 3601s and fails.
+    now[0] = 1000.0 + 3599.0
+    with pytest.raises(VerificationUnavailable):
+        verifier.verify(token)
+    assert calls[0] == 2
+
+    # Subsequent call inside error backoff immediately fails closed without refetching.
+    with pytest.raises(VerificationUnavailable):
+        verifier.verify(token)
+    assert calls[0] == 2
+
+
+def test_oauth_client_id_tokens_rejected_by_default_and_allowlistable():
+    issuer = JwtTestIssuer()
+    uid = uuid4()
+
+    first_party = issuer.mint(uid)
+    first_party_null = issuer.mint(uid, extra_claims={"client_id": None})
+    oauth_a = issuer.mint(uid, extra_claims={"client_id": "oauth-client-a"})
+    oauth_b = issuer.mint(uid, extra_claims={"client_id": "oauth-client-b"})
+    oauth_empty = issuer.mint(uid, extra_claims={"client_id": ""})
+    oauth_non_str = issuer.mint(uid, extra_claims={"client_id": 123})
+
+    default_verifier = issuer.verifier()
+    assert default_verifier.verify(first_party).id == str(uid)
+    assert default_verifier.verify(first_party_null).id == str(uid)
+    for tok in (oauth_a, oauth_b, oauth_empty, oauth_non_str):
+        with pytest.raises(InvalidToken):
+            default_verifier.verify(tok)
+
+    allowlisted = issuer.verifier(allowed_oauth_client_ids=("oauth-client-a",))
+    assert allowlisted.verify(first_party).id == str(uid)
+    assert allowlisted.verify(oauth_a).id == str(uid)
+    for tok in (oauth_b, oauth_empty, oauth_non_str):
+        with pytest.raises(InvalidToken):
+            allowlisted.verify(tok)
+
+    with pytest.raises(RuntimeError):
+        SupabaseJwtVerifier(TEST_SUPABASE_URL, allowed_oauth_client_ids=("",))
+    with pytest.raises(RuntimeError):
+        SupabaseJwtVerifier(TEST_SUPABASE_URL, allowed_oauth_client_ids=("dup", "dup"))
+
+
+def test_no_sensitive_mutating_route_uses_local_current_user():
+    """Structural guardrail: no mutating sensitive route may drift onto local `current_user`."""
+    from fastapi.routing import APIRoute
+
+    from arcade import routes as arcade_routes
+    from chefs import routes as chefs_routes
+    from coach import routes as coach_routes
+    from commons_account import routes as account_routes
+    from fridge import routes as fridge_routes
+    from spotify import routes as spotify_routes
+
+    def _has_dep(dependant, target) -> bool:
+        if dependant.call is target:
+            return True
+        return any(_has_dep(child, target) for child in dependant.dependencies)
+
+    def _iter_api_routes(routes, prefix: str = ""):
+        for route in routes:
+            if isinstance(route, APIRoute):
+                yield prefix + route.path, route
+            elif hasattr(route, "original_router"):
+                sub_prefix = getattr(getattr(route, "include_context", None), "prefix", "")
+                yield from _iter_api_routes(route.original_router.routes, prefix + sub_prefix)
+
+    app = FastAPI()
+    app.include_router(account_routes.router, prefix="/account")
+    app.include_router(arcade_routes.router, prefix="/arcade")
+    app.include_router(chefs_routes.router, prefix="/chefs")
+    app.include_router(coach_routes.router, prefix="/coach")
+    app.include_router(fridge_routes.router, prefix="/fridge")
+    app.include_router(spotify_routes.router, prefix="/spotify")
+
+    sensitive_segments = (
+        "/admin",
+        "/grants",
+        "/revoke",
+        "/approve",
+        "/deny",
+        "/linked-accounts",
+        "/connections",
+        "/onboard",
+        "/token",
+        "/package",
+        "/web-shares",
+        "/ephemeral-cache",
+    )
+    mutating_methods = {"POST", "PUT", "PATCH", "DELETE"}
+
+    violations: list[tuple[str, str]] = []
+    for path, route in _iter_api_routes(app.routes):
+        if not any(seg in path for seg in sensitive_segments):
+            continue
+        if not (route.methods & mutating_methods):
+            continue
+        if _has_dep(route.dependant, current_user) and not _has_dep(route.dependant, current_user_live):
+            for method in sorted(route.methods & mutating_methods):
+                violations.append((method, path))
+
+    assert not violations, f"Sensitive mutating routes must use current_user_live: {violations}"
+
+
+def test_require_live_user_fails_closed_on_session_user_in_shared_helpers():
+    """Shared credential, device, grant, and admin helpers reject SessionUser at runtime."""
+    import asyncio
+    from arcade import routes as arcade_routes
+    from coach import devices as coach_devices
+    from commons_account import routes as account_routes
+    from fridge import routes as fridge_routes
+
+    local_user = SessionUser(
+        id=str(uuid4()),
+        email="user@example.test",
+        user_metadata={"email_verified": True},
+        app_metadata={"commons_admin": True},
+        is_anonymous=False,
+        session_id="sess-1",
+        expires_at=int(time.time()) + 3600,
+    )
+    fake_req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+    for fn in (
+        lambda: require_live_user(local_user),
+        lambda: require_live_user(None),
+        lambda: account_routes.espn_connect(fake_req, local_user, swid_proven=True),
+        lambda: coach_devices.decide(fake_req, uuid4(), local_user, "approved"),
+        lambda: coach_devices.revoke(uuid4(), fake_req, user=local_user),
+        lambda: fridge_routes.approve(uuid4(), user=local_user, fridge=SimpleNamespace()),
+        lambda: fridge_routes.deny(uuid4(), user=local_user, fridge=SimpleNamespace()),
+        lambda: fridge_routes.revoke(uuid4(), user=local_user, fridge=SimpleNamespace()),
+        lambda: asyncio.run(fridge_routes.create_library_grant(uuid4(), fake_req, user=local_user, fridge=SimpleNamespace())),
+        lambda: fridge_routes.delete_library_grant(uuid4(), uuid4(), fake_req, user=local_user, fridge=SimpleNamespace()),
+        lambda: arcade_routes.create_web_profile_token("halo-ce", user=local_user, state=SimpleNamespace()),
+    ):
+        with pytest.raises(Exception) as exc:
+            fn()
+        assert getattr(exc.value, "status_code", None) == 403
+
+
+def test_revoked_session_rejected_across_sensitive_routes():
+    """A valid ES256 JWT whose GoTrue session was revoked is rejected (401) across live-auth routes."""
+    from arcade import routes as arcade_routes
+    from coach import routes as coach_routes
+    from commons_account import routes as account_routes
+    from fridge import routes as fridge_routes
+    from spotify import routes as spotify_routes
+
+    issuer = JwtTestIssuer()
+    uid = uuid4()
+    headers = issuer.auth_header(uid)
+    live_checks = [0]
+
+    def revoked_get_user(_token):
+        live_checks[0] += 1
+        raise AuthApiError("session not found", 401, None)
+
+    app = FastAPI()
+    app.state.supabase_jwt = issuer.verifier()
+    app.state.mcp_supabase = SimpleNamespace(auth=SimpleNamespace(get_user=revoked_get_user))
+    app.include_router(account_routes.router, prefix="/account")
+    app.include_router(arcade_routes.router, prefix="/arcade")
+    app.include_router(coach_routes.router, prefix="/coach")
+    app.include_router(fridge_routes.router, prefix="/fridge")
+    app.include_router(spotify_routes.router, prefix="/spotify")
+
+    client = TestClient(app)
+    rid = str(uuid4())
+    gid = str(uuid4())
+
+    cases = [
+        ("DELETE", f"/account/connections/{rid}", None),
+        ("POST", "/account/linked-accounts/beli", {"login": "sam@example.test", "password": "secret"}),
+        ("POST", "/account/linked-accounts/spotify", {}),
+        ("DELETE", "/account/linked-accounts/spotify", None),
+        ("GET", "/spotify/onboard", None),
+        ("POST", f"/coach/devices/enrollments/{rid}/approve", None),
+        ("POST", f"/coach/devices/{rid}/revoke", None),
+        (
+            "POST",
+            "/coach/admin/maps/publish-github",
+            {"tag": "coach-valorant-maps-v1", "asset_name": "bind.tar.gz", "sha256": "a" * 64, "dry_run": True},
+        ),
+        ("POST", f"/fridge/enrollments/{rid}/approve", None),
+        ("POST", f"/fridge/nodes/{rid}/revoke", None),
+        ("POST", f"/fridge/library/{rid}/grants", {"grantee": "friend@example.test"}),
+        ("DELETE", f"/fridge/library/{rid}/grants/{gid}", None),
+        ("POST", "/arcade/web-profiles/halo-ce/token", None),
+        ("POST", "/arcade/package/prune", None),
+    ]
+    for method, path, body in cases:
+        before = live_checks[0]
+        resp = client.request(method, path, headers=headers, json=body)
+        assert resp.status_code == 401, (method, path, resp.status_code, resp.text)
+        assert live_checks[0] == before + 1, (method, path)
 
 
 def test_sensitive_routes_are_wired_to_current_user_live():

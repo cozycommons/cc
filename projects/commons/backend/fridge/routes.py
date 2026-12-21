@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
-from commons_account.routes import current_user, current_user_live
+from commons_account.routes import current_user, current_user_live, require_live_user
 
 from . import cache, metrics
 from .bell import bytes_landed, thaw_queued
@@ -323,6 +323,7 @@ def enrollment_view(enrollment_id: UUID, user=Depends(current_user), fridge: Sto
 
 @router.post('/enrollments/{enrollment_id}/approve')
 def approve(enrollment_id: UUID, user=Depends(current_user_live), fridge: Store = Depends(store)):
+    require_live_user(user)
     outcome = fridge.approve(str(enrollment_id), str(user.id))
     if outcome == 'approved':
         return {'state': 'approved'}
@@ -331,6 +332,7 @@ def approve(enrollment_id: UUID, user=Depends(current_user_live), fridge: Store 
 
 @router.post('/enrollments/{enrollment_id}/deny')
 def deny(enrollment_id: UUID, user=Depends(current_user_live), fridge: Store = Depends(store)):
+    require_live_user(user)
     if fridge.deny(str(enrollment_id)):
         return {'state': 'denied'}
     enrollment = fridge.enrollment(str(enrollment_id))
@@ -356,6 +358,7 @@ def my_nodes(user=Depends(current_user), fridge: Store = Depends(store)):
 
 @router.post('/nodes/{node_id}/revoke', status_code=204)
 def revoke(node_id: UUID, user=Depends(current_user_live), fridge: Store = Depends(store)):
+    require_live_user(user)
     if not fridge.revoke_node(str(user.id), str(node_id)):
         raise FridgeError(404, 'not_found')
 
@@ -894,6 +897,7 @@ def list_library_grants(library_id: UUID, request: Request, user=Depends(current
 @router.post('/library/{library_id}/grants', status_code=201)
 async def create_library_grant(library_id: UUID, request: Request, user=Depends(current_user_live),
                                fridge: Store = Depends(store)):
+    require_live_user(user)
     if app_caller_scope(request)[0] is not None:
         raise FridgeError(403, 'forbidden')
     owned_library(fridge, str(user.id), library_id)
@@ -920,6 +924,7 @@ async def create_library_grant(library_id: UUID, request: Request, user=Depends(
 @router.delete('/library/{library_id}/grants/{grant_id}', status_code=204)
 def delete_library_grant(library_id: UUID, grant_id: UUID, request: Request,
                          user=Depends(current_user_live), fridge: Store = Depends(store)):
+    require_live_user(user)
     if app_caller_scope(request)[0] is not None:
         raise FridgeError(403, 'forbidden')
     owned_library(fridge, str(user.id), library_id)
