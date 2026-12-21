@@ -119,7 +119,7 @@ const CLASSICS = {
 
 const H1_SPOTLIGHT_ENTRY = {
   id: 'h1',
-  title: 'Modern Warfare (H1)',
+  title: 'MWR',
   kind: 'launcher',
   coop: true,
 };
@@ -480,10 +480,10 @@ export default function ModeLobby({
           </h2>
           <ul className="portal-grid portal-grid--single">
             <li>
-              <Link className="portal-card" to="/arcade/h1" aria-label="Modern Warfare (H1)">
+              <Link className="portal-card" to="/arcade/h1" aria-label="MWR">
                 <span className="portal-cover" data-mode="h1"><ModeArt mode="h1" /></span>
                 <span className="portal-card-head">
-                  <strong>Modern Warfare (H1)</strong>
+                  <strong>MWR</strong>
                   <span className="portal-tag">Cozy Launcher · Bots</span>
                 </span>
                 <span className="portal-summary">

@@ -22,7 +22,7 @@ describe('Cozy Arcade dedicated pages (/arcade/lobbies and /arcade/launcher)', (
     const nav = screen.getByRole('navigation', { name: 'Arcade sections' });
     expect(within(nav).getByRole('link', { name: 'Multiplayer' }).getAttribute('aria-current')).toBe('page');
 
-    expect(screen.getByRole('link', { name: 'Modern Warfare (H1)' }).getAttribute('href')).toBe('/arcade/h1');
+    expect(screen.getByRole('link', { name: 'MWR' }).getAttribute('href')).toBe('/arcade/h1');
     expect(screen.getByRole('link', { name: 'Halo: Combat Evolved (OpenCE)' }).getAttribute('href')).toBe('/arcade/halo');
     expect(screen.getByRole('link', { name: 'Star Wars: Battlefront (OpenBF)' }).getAttribute('href')).toBe(
       '/arcade/openbf',

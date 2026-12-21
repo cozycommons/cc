@@ -491,7 +491,7 @@ export default function H1Lobby({ onLaunchUri } = {}) {
       <main className="halo-lobby-page">
         <div className="halo-lobby-wrap">
           <div className="halo-card">
-            <h1>Cozy Modern Warfare Remastered (H1) Waiting Room</h1>
+            <h1>Cozy MWR Waiting Room</h1>
             <p>
               Sign in with your Commons account to create or join a private MWR room powered by open-source{' '}
               <code>auroramod/h1-mod</code> and <code>cozy-tunnel</code> (UDP 27016). Zero game files are hosted
@@ -513,7 +513,7 @@ export default function H1Lobby({ onLaunchUri } = {}) {
             <Link to="/arcade/lobbies">Multiplayer</Link>
             <Link to="/arcade/launcher">Cozy Launcher</Link>
           </div>
-          <h1>Cozy Modern Warfare Remastered (H1)</h1>
+          <h1>Cozy MWR</h1>
           <p>
             Private friends &amp; bots lobbies via open-source <code>auroramod/h1-mod</code> +{' '}
             <code>cozy-tunnel</code> (UDP 27016, zero port forwarding, no public server browser).
