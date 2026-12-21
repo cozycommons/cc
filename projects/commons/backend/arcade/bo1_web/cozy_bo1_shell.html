@@ -1021,25 +1021,68 @@
       throw new Error('Timed out waiting for ' + label + ' to thaw from Cozy Fridge.');
     }
 
-    if (!window.__cozyPerf) {
-      window.__cozyPerf = {
-        reset: function() {},
-        snapshot: function() {
-          var hasStats = !!(window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0);
-          return {
-            engine: 'bo1-webgpu',
-            fps: hasStats ? Number(Module._rex_webgpu_perf_stat(0).toFixed(1)) : 0,
-            p1_fps: hasStats ? Number(Module._rex_webgpu_perf_stat(1).toFixed(1)) : 0,
-            p01_fps: hasStats ? Number(Module._rex_webgpu_perf_stat(2).toFixed(1)) : 0,
-            max_ms: hasStats ? Number(Module._rex_webgpu_perf_stat(3).toFixed(2)) : 0,
-            avg_ms: hasStats ? Number(Module._rex_webgpu_perf_stat(4).toFixed(2)) : 0,
-            samples: hasStats ? Math.round(Module._rex_webgpu_perf_stat(5)) : 0,
-            boot_first_frame_ms: bootFirstFrameMs,
-            wasm_compile_ms: wasmCompileMs,
-          };
-        },
+    var pageStartMs = performance.now();
+    var perfErrors = [];
+    function buildBo1PerfSnapshot() {
+      var hasStats = !!(window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0);
+      var frames = window.Module && Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
+      var avgFps = hasStats ? Number(Module._rex_webgpu_perf_stat(0).toFixed(1)) : 0;
+      var onePct = hasStats ? Number(Module._rex_webgpu_perf_stat(1).toFixed(1)) : 0;
+      var low01 = hasStats ? Number(Module._rex_webgpu_perf_stat(2).toFixed(1)) : 0;
+      var maxMs = hasStats ? Number(Module._rex_webgpu_perf_stat(3).toFixed(2)) : 0;
+      var avgMs = hasStats ? Number(Module._rex_webgpu_perf_stat(4).toFixed(2)) : 0;
+      var samples = hasStats ? Math.round(Module._rex_webgpu_perf_stat(5)) : 0;
+      var p99Ms = onePct > 0 ? Number((1000 / onePct).toFixed(2)) : maxMs;
+      var hitches16 = maxMs > 16.7 ? 1 : 0;
+      return {
+        game: 'bo1',
+        engine: 'bo1-webgpu',
+        ready: frames > 0,
+        bootMs: bootFirstFrameMs != null ? bootFirstFrameMs : Math.round(performance.now() - pageStartMs),
+        opfsMountMs: null,
+        wasmCompileMs: wasmCompileMs,
+        playableMs: bootFirstFrameMs,
+        coldBytes: null,
+        fetchedPaks: null,
+        frames: frames,
+        samples: samples,
+        avgFps: avgFps,
+        p50Ms: avgMs,
+        p99Ms: p99Ms,
+        onePctLowFps: onePct,
+        pointOnePctLowFps: low01,
+        maxMs: maxMs,
+        hitchesOver16: hitches16,
+        errors: perfErrors.slice(-20),
+        fps: avgFps,
+        p1_fps: onePct,
+        p01_fps: low01,
+        max_ms: maxMs,
+        avg_ms: avgMs,
+        shader_cache: shaderStat(0) !== null ? { hits: shaderStat(1), misses: shaderStat(2), stored: shaderStat(4) } : null,
       };
     }
+    window.__cozyPerf = {
+      game: 'bo1',
+      get ready() { return buildBo1PerfSnapshot().ready; },
+      get bootMs() { return buildBo1PerfSnapshot().bootMs; },
+      opfsMountMs: null,
+      get wasmCompileMs() { return wasmCompileMs; },
+      get playableMs() { return bootFirstFrameMs; },
+      coldBytes: null,
+      fetchedPaks: null,
+      get frames() { return buildBo1PerfSnapshot().frames; },
+      get avgFps() { return buildBo1PerfSnapshot().avgFps; },
+      get p50Ms() { return buildBo1PerfSnapshot().p50Ms; },
+      get p99Ms() { return buildBo1PerfSnapshot().p99Ms; },
+      get onePctLowFps() { return buildBo1PerfSnapshot().onePctLowFps; },
+      get maxMs() { return buildBo1PerfSnapshot().maxMs; },
+      get hitchesOver16() { return buildBo1PerfSnapshot().hitchesOver16; },
+      get errors() { return perfErrors.slice(-20); },
+      resetWindow: function() {},
+      reset: function() {},
+      snapshot: buildBo1PerfSnapshot,
+    };
 
     var precompiledWasmUrl = null;
     var precompiledWasmPromise = null;
