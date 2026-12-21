@@ -817,8 +817,8 @@
   display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-top:12px;align-items:end;
 }
 .portal-form-grid label:not(.portal-check-row){display:grid;gap:4px;font-size:12.5px;color:#274258}
-.portal-check-row{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin-top:10px;font-size:13px;color:#274258;cursor:pointer}
-.portal-form-grid .portal-check-row{margin-top:0;padding:6px 0}
+.arcade label.portal-check-row{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;margin-top:10px;font-size:13px;color:#274258;cursor:pointer;text-transform:none;letter-spacing:normal}
+.arcade .portal-form-grid label.portal-check-row{margin-top:0;padding:6px 0}
 .portal-check-row input[type=checkbox]{width:15px;height:15px;flex:none;margin:0;accent-color:#178aea}
 .portal-form-grid input[type=number],.portal-form-grid select{
   width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #9bb6cb;border-radius:4px;background:#fff;color:#102b45;font:inherit;
