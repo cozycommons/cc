@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&family=Karla:wght@400;500;600;700&display=swap');
 
 .dice-v2 {
   --roof: var(--paper-light);
@@ -459,7 +459,7 @@ button.dv-player { cursor: pointer; }
 .dv-live-main {
   max-width: var(--page);
   margin: 0 auto;
-  padding: 0 12px calc(108px + env(safe-area-inset-bottom, 0px));
+  padding: 0 12px calc(12px + env(safe-area-inset-bottom, 0px));
 }
 
 .dv-live-main > * + * { margin-top: 16px; }
@@ -494,50 +494,10 @@ button.dv-player { cursor: pointer; }
 .dv-pad .dv-btn b { font: 700 1.1em/1 var(--font-score); opacity: 0.85; }
 .dv-pad .dv-btn-person { justify-content: flex-start; overflow: hidden; padding: 0 12px; }
 
-.dv-fifa {
-  display: grid;
-  grid-template-columns: 72px repeat(var(--people), minmax(0, 1fr));
-  align-items: center;
-  gap: 8px;
-}
-.dv-fifa-label { padding-left: 8px; font-weight: 700; line-height: 1.2; }
-.dv-fifa-label small { display: block; color: var(--ink-3); font-size: 12px; font-weight: 500; }
-.dv-pad .dv-fifa .dv-btn { min-height: 52px; font-size: 15px; }
-
 .dv-result { padding: 8px 8px 0; text-align: center; }
 .dv-result h2 { font-size: 21px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.15; }
 .dv-result > .dv-btn { margin-top: 16px; }
 .dv-result > .dv-btn + .dv-btn { margin-top: 4px; }
-
-.dv-lastplay {
-  position: fixed;
-  inset: auto 0 0;
-  z-index: 40;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-.dv-lastplay-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  max-width: var(--page);
-  min-height: 64px;
-  margin: 0 auto;
-  padding: 8px 12px 8px 20px;
-}
-
-.dv-lastplay-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-weight: 600; line-height: 1.25; }
-.dv-lastplay .dv-btn { flex: none; min-width: 100px; min-height: 46px; }
-
-.dv-play-score { flex: none; min-width: 40px; color: var(--ink-3); font-size: 17px; text-align: right; }
-.dv-play-score[data-team] { color: var(--side-text); }
-.dv-row[data-void='true'] { opacity: 0.55; }
-.dv-row[data-void='true'] .dv-row-body { text-decoration: line-through; }
-.dv-plays .dv-row { min-height: 46px; padding: 6px 14px; }
-.dv-plays .dv-row-body { font-weight: 500; line-height: 1.3; }
 
 .dv-stats { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
 .dv-stats col:first-child { width: 33%; }
@@ -685,16 +645,15 @@ button.dv-player { cursor: pointer; }
 @keyframes dv-wait { 50% { opacity: 0.5; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .dice-v2 *,
-  .dice-v2 *::before,
-  .dice-v2 *::after { animation: none !important; transition: none !important; }
+  .dice-v2 :not(.dv-ref[data-motion=true] *),
+  .dice-v2 :not(.dv-ref[data-motion=true] *)::before,
+  .dice-v2 :not(.dv-ref[data-motion=true] *)::after { animation: none !important; transition: none !important; }
 }
 
 .dv-board-stepper { margin-top: 4px; }
 .dv-board-stepper .dv-stepper { gap: 0; }
 .dv-board-stepper .dv-stepper-lg > output { min-width: 36px; font-size: 30px; color: var(--side-text); }
 
-.dv-edit-side { display: grid; gap: 6px; padding: 8px; border-radius: var(--radius); background: var(--surface); }
 
 .dv-sinks { width: 100%; border-collapse: collapse; }
 .dv-sinks th { font-size: 14px; font-weight: 600; line-height: 1.2; text-align: left; }
@@ -738,30 +697,10 @@ button.dv-player { cursor: pointer; }
   .dv-live-main .dv-pad-body { gap: 6px; min-height: 164px; }
   .dv-live-main .dv-pad-grid, .dv-live-main .dv-pad-minor { gap: 6px; }
   .dv-live-main .dv-pad .dv-btn { min-height: 50px; }
-  .dv-live-main .dv-pad .dv-fifa .dv-btn { min-height: 50px; }
   .dv-live-main .dv-pad .dv-pad-minor .dv-btn { min-height: 44px; }
-  .dv-lastplay-inner { min-height: 56px; padding-block: 6px; }
-  .dv-lastplay .dv-btn { min-height: 44px; }
 }
 
 .dv-live-table { display: flex; flex-direction: column; gap: 16px; }
-.dv-history { margin-top: 8px; }
-
-@media (min-height: 640px) {
-  .dv-live-table[data-scoring='true'] {
-    min-height: calc(100dvh - 129px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-  }
-  .dv-live-table[data-scoring='true'] > :not(.dv-history) { flex: none; }
-  .dv-live-table[data-scoring='true'] > .dv-pad { order: 1; }
-  .dv-live-table[data-scoring='true'] > .dv-history {
-    flex: 1 0 82px;
-    min-height: 0;
-    margin: 0;
-    overflow-y: auto;
-    overflow-anchor: none;
-  }
-}
-
 .dv-has-dock { padding-bottom: 68px; }
 .dv-dock {
   position: fixed;

@@ -33,7 +33,7 @@ def _turn_order_agreement(match: Mapping[str, Any], throws: Sequence[dict[str, A
     if len(throws) < 2:
         return 0.0
     expected = [
-        read_turn(match["team_order"], match["teams"], throws[:count])
+        read_turn(match["team_order"], match["teams"], throws[:count], scoring_version=match.get("rules_snapshot", {}).get("scoring_version", 1))
         for count in range(1, len(throws))
     ]
     matching = sum(
@@ -49,6 +49,8 @@ def read_fully_recorded_game(
     if match["status"] != "completed" or match["projection"].get("termination_reason") != "target_reached":
         return None
     active_events = [active for _root, active in effective_event_roots(events)]
+    if any(event.get("extended_target") for event in active_events):
+        return None
     throws = [event for event in without_retossed_throws(active_events) if event["kind"] == "observation"]
     recorded_score = [sum(points) for points in zip(*(throw["score_delta"] for throw in throws), strict=True)]
     if recorded_score != list(match["score"]):

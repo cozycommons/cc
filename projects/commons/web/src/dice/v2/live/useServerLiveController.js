@@ -31,7 +31,7 @@ export function useServerLiveController({ matchId, auth }) {
       if (!isLatest()) return;
       versionRef.current = detail.version;
       setMatch(detail);
-      if (pulseRes) setPulse(pulseRes);
+      setPulse(pulseRes?.match_version === detail.version ? pulseRes : null);
       setLoadError(null);
     } catch (err) {
       if (isLatest()) setLoadError(err);
@@ -83,6 +83,7 @@ export function useServerLiveController({ matchId, auth }) {
         setLastToast({ id: receipt?.last_sequence || Date.now(), summary, onUndo });
       }
       await load();
+      return receipt;
     } catch (err) {
       const isStale = err?.code === 'dice_live.stale_version';
       setActionError(isStale ? STALE_TAP : err);
@@ -162,7 +163,7 @@ export function useServerLiveController({ matchId, auth }) {
 
   const undo = useCallback(async () => {
     const targetId = match?.ui_hints?.latest_active_event_id;
-    await sendCommand(
+    return sendCommand(
       {
         kind: 'undo_last',
         ...(targetId ? { target_event_id: targetId } : {}),
@@ -267,6 +268,7 @@ export function useServerLiveController({ matchId, auth }) {
       retoss,
       undo,
       catchUp,
+      extendGame: (target) => sendCommand({ kind: 'extend_game', extended_target: target }, `Play to ${target}`),
       offRoof,
       finish,
       reopen,

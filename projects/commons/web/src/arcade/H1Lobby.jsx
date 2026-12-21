@@ -2,7 +2,15 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { getUrl } from '../api';
+import {
+  FPS_CONTROL_PRESETS,
+  computeCmPer360,
+  loadSavedFpsControls,
+  saveFpsControls,
+} from './fpsControls';
 import './halo-lobby.css';
+
+export { computeCmPer360 };
 
 const DEFAULT_MAPS = [
   { id: 'mp_shipment', label: 'Shipment' },
@@ -140,61 +148,6 @@ export function buildH1ServerCommand(launch) {
   );
 }
 
-const FPS_CONTROLS_STORAGE_KEY = 'cozy_arcade_fps_controls_v1';
-
-const DEFAULT_FPS_CONTROLS = {
-  apply: false,
-  dpi: 800,
-  sensitivity: 3.0,
-  fov: 90,
-  fps_cap: 144,
-  raw_mouse: true,
-  invert_y: false,
-  ads_mode: 'unchanged',
-};
-
-const FPS_CONTROL_PRESETS = [
-  {
-    id: 'balanced_crisp',
-    label: 'Balanced Crisp (90 FOV · 3.0 sens)',
-    values: { apply: true, sensitivity: 3.0, fov: 90, fps_cap: 144, raw_mouse: true, invert_y: false, ads_mode: 'hold' },
-  },
-  {
-    id: 'low_sens_tac',
-    label: 'Low-Sens Tac (95 FOV · 1.8 sens)',
-    values: { apply: true, sensitivity: 1.8, fov: 95, fps_cap: 240, raw_mouse: true, invert_y: false, ads_mode: 'hold' },
-  },
-  {
-    id: 'classic_cod4',
-    label: 'Classic CoD4 (80 FOV · 4.5 sens)',
-    values: { apply: true, sensitivity: 4.5, fov: 80, fps_cap: 125, raw_mouse: true, invert_y: false, ads_mode: 'hold' },
-  },
-  {
-    id: 'ingame',
-    label: 'Use In-Game Settings',
-    values: { apply: false },
-  },
-];
-
-export function computeCmPer360(dpi, sensitivity, mYaw = 0.022) {
-  const d = Number(dpi);
-  const s = Number(sensitivity);
-  if (!Number.isFinite(d) || !Number.isFinite(s) || d <= 0 || s <= 0) return null;
-  return Number(((2.54 * 360) / (d * s * mYaw)).toFixed(1));
-}
-
-function loadSavedFpsControls() {
-  try {
-    const raw = window.localStorage.getItem(FPS_CONTROLS_STORAGE_KEY);
-    if (!raw) return DEFAULT_FPS_CONTROLS;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return DEFAULT_FPS_CONTROLS;
-    return { ...DEFAULT_FPS_CONTROLS, ...parsed };
-  } catch {
-    return DEFAULT_FPS_CONTROLS;
-  }
-}
-
 export function buildCozyLauncherUri({ game = 'h1', room, ticket, apiBase }) {
   if (!room || !ticket) return '';
   const params = new URLSearchParams({ game, room, ticket });
@@ -227,11 +180,7 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   const updateFpsControls = useCallback((patch) => {
     setFpsControls((prev) => {
       const next = { ...prev, ...patch };
-      try {
-        window.localStorage.setItem(FPS_CONTROLS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage quota / private mode failures
-      }
+      saveFpsControls(next);
       return next;
     });
   }, []);
@@ -542,7 +491,7 @@ export default function H1Lobby({ onLaunchUri } = {}) {
       <main className="halo-lobby-page">
         <div className="halo-lobby-wrap">
           <div className="halo-card">
-            <h1>Cozy Modern Warfare Remastered (H1) Waiting Room</h1>
+            <h1>Cozy MWR Waiting Room</h1>
             <p>
               Sign in with your Commons account to create or join a private MWR room powered by open-source{' '}
               <code>auroramod/h1-mod</code> and <code>cozy-tunnel</code> (UDP 27016). Zero game files are hosted
@@ -559,8 +508,12 @@ export default function H1Lobby({ onLaunchUri } = {}) {
     <main className="halo-lobby-page">
       <div className="halo-lobby-wrap">
         <header className="halo-hero">
-          <Link to="/arcade">← Back to Cozy Arcade</Link>
-          <h1>Cozy Modern Warfare Remastered (H1)</h1>
+          <div className="halo-lobby-actions">
+            <Link to="/arcade">← All Games</Link>
+            <Link to="/arcade/lobbies">Multiplayer</Link>
+            <Link to="/arcade/launcher">Cozy Launcher</Link>
+          </div>
+          <h1>Cozy MWR</h1>
           <p>
             Private friends &amp; bots lobbies via open-source <code>auroramod/h1-mod</code> +{' '}
             <code>cozy-tunnel</code> (UDP 27016, zero port forwarding, no public server browser).

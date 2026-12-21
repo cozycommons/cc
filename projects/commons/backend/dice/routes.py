@@ -22,7 +22,7 @@ from dice.notifications import notify_ranked_game
 from dice.feature_access import DiceFeature, feature_state, feature_states
 from dice.duo_repository import duo_ids, get_best_partner, get_duo_detail, list_duo_ladder
 from dice.live_probability import MODEL_ID, MODEL_VERSION, project_live_history, project_live_projection
-from dice.live_service import append_command, create_live_match, set_membership
+from dice.live_service import append_command, create_live_match, read_live_snapshot, set_membership
 from dice.live_types import DiceLiveError, DiceLiveProjection, SavedRules
 from dice.live_pregame import pregame_probability as _pregame_probability
 from dice.stats_summary import compute_live_ui_hints, compute_stats_summary
@@ -248,19 +248,11 @@ def _live_row(request: Request, match_id: str) -> dict:
     return rows[0]
 
 
-def _live_events(request: Request, match_id: str) -> list[dict]:
-    return [
-        item["event"]
-        for item in (
-            request.app.state.supabase_admin.table("dice_live_events")
-            .select("event")
-            .eq("match_id", match_id)
-            .order("sequence")
-            .execute()
-            .data
-            or []
-        )
-    ]
+def _live_snapshot(request: Request, match_id: str) -> dict:
+    row = read_live_snapshot(request.app.state.supabase_admin, match_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="dice_live.match_not_found")
+    return row
 
 
 def _set_live_ranked(request: Request, match_id: str, ranked: bool) -> str:
@@ -371,7 +363,7 @@ def _live_output(request: Request, row: dict, *, detail: bool = False):
     }
     data["referees"] = refs
     if detail:
-        events = _live_events(request, row["id"])
+        events = row["events"]
         data["events"] = events
         data["ui_hints"] = compute_live_ui_hints(row, events)
         return LiveMatchDetailOut.model_validate(data)
@@ -438,7 +430,7 @@ def get_live_games(request: Request, state: Literal["ongoing"] = Query("ongoing"
 def get_live_game(request: Request, match_id: str, auth: AuthedUser = Depends(require_live_authenticated_user)):
     _require_live(request, auth)
     _repair_pending_live_rating(request, match_id)
-    row = _live_row(request, match_id)
+    row = _live_snapshot(request, match_id)
     return _finished_live_out(request, auth, row, _live_output(request, row, detail=True))
 
 
@@ -525,8 +517,8 @@ def get_live_prediction(request: Request, match_id: str, auth: AuthedUser = Depe
 def get_live_pulse(request: Request, match_id: str, auth: AuthedUser = Depends(require_live_authenticated_user)):
     """Return the correction-aware game story and optional personal pick context."""
     _require_live(request, auth)
-    row = _live_row(request, match_id)
-    events = _live_events(request, match_id)
+    row = _live_snapshot(request, match_id)
+    events = row["events"]
     try:
         pregame_probability, pregame_source, pregame_model_id, pregame_model_version, input_timestamp = _pregame_probability(row)
         match = {"match_id": row["id"], "team_order": row["team_order"], "teams": row["teams"]}

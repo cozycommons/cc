@@ -20,6 +20,7 @@ from dice.live_types import (
     EventEnvelope,
     SavedMatch,
     SavedRules,
+    self_sink_points,
 )
 
 Event = dict[str, Any]
@@ -296,7 +297,7 @@ def _project(
         "caught": 0,
         "point": 1,
         "sink": 1,
-        "self_sink": 2,
+        "self_sink": self_sink_points(rules["scoring_version"]),
         "fifa": 1,
         "invalid": 0,
     }
@@ -373,11 +374,11 @@ def _project(
                     "FIFA kick-catch cannot name a saver",
                     event,
                 )
-            elif fifa["finish"] == "goal":
+            elif fifa["finish"] in {"goal", "no_catch"}:
                 _require(
                     catcher is None and saver is None,
                     Code.INVALID_OBSERVATION,
-                    "FIFA goal cannot name a catcher or saver",
+                    "FIFA goal or uncaught kick cannot name a catcher or saver",
                     event,
                 )
             else:
@@ -403,7 +404,7 @@ def _project(
         point_value = (
             0
             if event["outcome"] == "fifa"
-            and event["fifa"]["finish"] == "goal_saved"
+            and event["fifa"]["finish"] in {"goal_saved", "no_catch"}
             else points[event["outcome"]]
         )
         expected_delta = [point_value if team == scoring_team else 0 for team in team_order]
@@ -831,6 +832,7 @@ def _project(
     )
 
     score = [0, 0]
+    extended_target = None
     stats: Counter[str] = Counter()
     player_outcomes = {player_id: Counter() for player_id in roster}
     fifa_goals: Counter[str] = Counter()
@@ -855,7 +857,7 @@ def _project(
                     fifa_goals[event["fifa"]["kicker_id"]] += 1
                 elif event["fifa"]["finish"] == "kick_catch":
                     fifa_catches[event["fifa"]["catcher_id"]] += 1
-                else:
+                elif event["fifa"]["finish"] == "goal_saved":
                     fifa_saves[event["fifa"]["saver_id"]] += 1
             observations += 1
         elif event["kind"] == "off_roof":
@@ -869,9 +871,20 @@ def _project(
                 "boundary scores must be nonnegative",
                 event,
             )
+            if event.get("extended_target") is not None:
+                _require(
+                    event["coverage"] == "complete"
+                    and max(score) >= (extended_target or rules["target_score"])
+                    and abs(score[0] - score[1]) >= rules["win_by"]
+                    and event["extended_target"] - max(score) in {1, 2, 5},
+                    Code.INVALID_STATE,
+                    "a save must extend a winning score by 1, 2 or 5",
+                    event,
+                )
+                extended_target = event["extended_target"]
             if event["kind"] == "completion" and event["termination_reason"] == "target_reached":
                 _require(
-                    max(score) >= rules["target_score"]
+                    max(score) >= (extended_target or rules["target_score"])
                     and abs(score[0] - score[1]) >= rules["win_by"],
                     Code.INVALID_COMPLETION,
                     "target completion does not satisfy saved target and win-by",
@@ -890,6 +903,7 @@ def _project(
         else "complete"
     )
     return DiceLiveProjection(
+        extended_target=extended_target,
         score=score,
         status=(
             "awaiting_replay"
@@ -897,7 +911,7 @@ def _project(
             else "completed"
             if terminals
             else "ready_to_finish"
-            if max(score) >= rules["target_score"]
+            if max(score) >= (extended_target or rules["target_score"])
             and abs(score[0] - score[1]) >= rules["win_by"]
             else "active"
         ),

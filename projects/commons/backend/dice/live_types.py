@@ -68,10 +68,14 @@ class CallPolicy(StrictModel):
     uncertain_call_remedy: Literal["retoss"]
 
 
+def self_sink_points(scoring_version: int) -> int:
+    return 2 if scoring_version == 1 else 1
+
+
 class SavedRules(StrictModel):
     contract_version: Literal[1]
     ruleset_version: Literal[1]
-    scoring_version: Literal[1]
+    scoring_version: Literal[1, 2]
     target_score: int = Field(gt=0)
     win_by: int = Field(gt=0)
     call_policy: CallPolicy
@@ -141,7 +145,7 @@ class ObservationEvent(EventEnvelope):
 
 
 class FifaPlay(StrictModel):
-    finish: Literal["kick_catch", "goal", "goal_saved"]
+    finish: Literal["kick_catch", "goal", "goal_saved", "no_catch"]
     kicker_id: str = Field(min_length=1)
     catcher_id: str | None = None
     saver_id: str | None = None
@@ -182,6 +186,7 @@ class BoundaryEvent(EventEnvelope):
 
 
 class ScoreCheckpointEvent(BoundaryEvent):
+    extended_target: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
     kind: Literal["score_checkpoint"]
 
 
@@ -205,6 +210,7 @@ DICE_LIVE_EVENT_ADAPTER = TypeAdapter(DiceLiveEvent)
 
 
 class DiceLiveProjection(StrictModel):
+    extended_target: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
     score: Score = Field(min_length=2, max_length=2)
     status: Literal["active", "awaiting_replay", "ready_to_finish", "completed"]
     termination_reason: Literal[
