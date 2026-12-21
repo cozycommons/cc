@@ -29,37 +29,28 @@ export function canToggleDiceV2(auth) {
   return Boolean(auth?.isAdmin || readDiceV2Enabled());
 }
 
-export function useDiceV2Flag() {
+export function useDiceV2Flag({ game }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const [enabled, setEnabledState] = useState(() => {
-    const params = new URLSearchParams(location.search);
-    const param = params.get('v2');
-    if (param === '1' || param === 'true') {
-      writeDiceV2Enabled(true);
-      return true;
-    }
-    if (param === '0' || param === 'false') {
-      writeDiceV2Enabled(false);
-      return false;
-    }
-    return readDiceV2Enabled();
-  });
+  const [enabled, setEnabledState] = useState(readDiceV2Enabled);
+  const param = new URLSearchParams(location.search).get('v2');
+  const classic = param === '0' || param === 'false';
+  const preview = param === '1' || param === 'true';
 
   useEffect(() => {
+    if (game || param === null) return;
+    if (classic || preview) {
+      writeDiceV2Enabled(preview);
+      setEnabledState(preview);
+    }
     const params = new URLSearchParams(location.search);
-    const param = params.get('v2');
-    if (param === null) return;
-    const next = param === '1' || param === 'true';
-    writeDiceV2Enabled(next);
-    setEnabledState(next);
     params.delete('v2');
     const cleanSearch = params.toString();
     navigate(
       { pathname: location.pathname, search: cleanSearch ? `?${cleanSearch}` : '', hash: location.hash },
       { replace: true },
     );
-  }, [location.hash, location.pathname, location.search, navigate]);
+  }, [game, param, classic, preview, location.hash, location.pathname, location.search, navigate]);
 
   const setEnabled = useCallback((next) => {
     const value = Boolean(next);
@@ -67,5 +58,5 @@ export function useDiceV2Flag() {
     setEnabledState(value);
   }, []);
 
-  return { enabled, setEnabled };
+  return { enabled: game ? enabled : !classic && (preview || enabled), classic, setEnabled };
 }
