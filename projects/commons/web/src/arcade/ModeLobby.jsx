@@ -438,6 +438,26 @@ export default function ModeLobby({
           <h2 id="portal-servers"><Users />Friends Servers <span aria-hidden="true">1 server</span></h2>
           <ul className={gridClass(1)}><GameCard game={MINECRAFT_BETA_ENTRY} modeCount={0} /></ul>
         </section>}
+        {!detail && <section className="portal-panel portal-catalog" aria-labelledby="portal-tunnel-lobbies">
+          <h2 id="portal-tunnel-lobbies"><Users />PC &amp; Tunnel Lobbies <span aria-hidden="true">1 game</span></h2>
+          <ul className="portal-grid">
+            <li>
+              <Link className="portal-card" to="/arcade/h1" aria-label="Call of Duty: Modern Warfare Remastered (H1)">
+                <span className="portal-card-head">
+                  <strong>Modern Warfare Remastered (H1)</strong>
+                  <span className="portal-tag">BYO Steam · Bots</span>
+                </span>
+                <span className="portal-summary">
+                  Private friends &amp; bots lobbies over cozy-tunnel (UDP 27016, zero port forwarding) with pinned GPL-3.0 H1-Mod.
+                </span>
+                <span className="portal-card-foot">
+                  <span>PC · FPS · 2016</span>
+                  <span>Open lobby <ChevronRight size={14} /></span>
+                </span>
+              </Link>
+            </li>
+          </ul>
+        </section>}
         {guestSeat}
         {!detail && fridge}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
