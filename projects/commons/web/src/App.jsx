@@ -25,7 +25,6 @@ const loadCoachApp = sharedImport(() => import('./coach/CoachApp.jsx'));
 const loadArcade = sharedImport(() => import('./arcade/Arcade.jsx'));
 const loadMultiplayerLobbies = sharedImport(() => import('./arcade/MultiplayerLobbies.jsx'));
 const loadLauncherPage = sharedImport(() => import('./arcade/LauncherPage.jsx'));
-const loadKidsArcade = sharedImport(() => import('./arcade/KidsArcade.jsx'));
 const loadHaloLobby = sharedImport(() => import('./arcade/HaloLobby.jsx'));
 const loadH1Lobby = sharedImport(() => import('./arcade/H1Lobby.jsx'));
 const loadOpenbfLobby = sharedImport(() => import('./arcade/OpenbfLobby.jsx'));
@@ -49,7 +48,7 @@ const CoachApp = lazyWithRecovery(loadCoachApp);
 const Arcade = lazyWithRecovery(loadArcade);
 const MultiplayerLobbies = lazyWithRecovery(loadMultiplayerLobbies);
 const LauncherPage = lazyWithRecovery(loadLauncherPage);
-const KidsArcade = lazyWithRecovery(loadKidsArcade);
+const KidsArcade = lazyWithRecovery(() => import('./arcade/KidsArcade.jsx'));
 const HaloLobby = lazyWithRecovery(loadHaloLobby);
 const H1Lobby = lazyWithRecovery(loadH1Lobby);
 const OpenbfLobby = lazyWithRecovery(loadOpenbfLobby);
@@ -94,8 +93,6 @@ const TripsSplash = () => <p role="status" style={{ boxSizing: 'border-box', min
   background: '#e7dcc5', color: '#6f6256', font: '15px/1.5 system-ui, -apple-system, sans-serif' }}>Opening Cozy Trips…</p>;
 const TapeSplash = () => <p role="status" style={{ boxSizing: 'border-box', minHeight: '100svh', margin: 0, padding: '28px 24px',
   background: '#f2eadb', color: '#6d5e52', font: '15px/1.5 "Trebuchet MS", system-ui, sans-serif' }}>Opening Tape…</p>;
-const KidsSplash = () => <p role="status" style={{ boxSizing: 'border-box', minHeight: '100svh', margin: 0, padding: '28px 24px',
-  background: '#f6f1e6', color: '#75685c', font: '700 15px/1.5 ui-rounded, system-ui, -apple-system, sans-serif' }}>Opening Cozy Kids…</p>;
 
 function FallbackRedirect() {
   const { pathname, search, hash } = useLocation();
@@ -112,7 +109,7 @@ export default function App() {
           <Route path="/arcade" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeWithCatalog}><Arcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/lobbies" element={<React.Suspense fallback={<ArcadeSkeleton page />}><MultiplayerLobbies /></React.Suspense>} />
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
-          <Route path="/arcade/kids" element={<React.Suspense fallback={<KidsSplash />}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/arcade/kids" element={<React.Suspense fallback={<p>Opening Cozy Kids…</p>}><SupabaseProvider><KidsArcade /></SupabaseProvider></React.Suspense>} />
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><PreloadedSupabaseRoute load={loadHaloLobby}><HaloLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/h1/:code?" element={<React.Suspense fallback={<p>Opening Cozy MWR…</p>}><PreloadedSupabaseRoute load={loadH1Lobby}><H1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><PreloadedSupabaseRoute load={loadOpenbfLobby}><OpenbfLobby /></PreloadedSupabaseRoute></React.Suspense>} />

@@ -158,8 +158,9 @@ def test_kids_web_bundle_allows_frame_ancestors_on_member_ticket_only(tmp_path, 
     kids_resp = client.get(f"/arcade/w/{kids_ticket}/")
     assert kids_resp.status_code == 200
     kids_csp = kids_resp.headers["content-security-policy"]
-    assert "frame-ancestors 'none'" not in kids_csp
-    assert "https://cozycommons.dev" in kids_csp
+    ancestors = kids_csp.split("frame-ancestors ")[1].split()
+    assert "'none'" not in ancestors
+    assert "https://cozycommons.dev" in ancestors
 
     # Non-Kids web_bundle keeps strict frame-ancestors 'none'
     adult_ticket = issue_launch_ticket("alice", "halo-ce", bundle.digest)["ticket"]

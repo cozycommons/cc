@@ -36,13 +36,9 @@ export function serviceUrl(value) {
 export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '', playerValue = '', fridgeContentValue = '') {
   const api = serviceUrl(apiValue), supabase = serviceUrl(supabaseValue);
   // The Arcade player frame, on the API until a separate player origin is configured.
-  const playerOrigin = playerValue ? new URL(serviceUrl(playerValue)).origin : '';
-  const frames = [api + '/arcade/frame', ...(playerOrigin ? [playerOrigin + '/arcade/frame'] : [])];
-  const arcadeFrames = [
-    ...frames,
-    api + '/arcade/w/',
-    ...(playerOrigin ? [playerOrigin + '/arcade/w/'] : []),
-  ];
+  const origins = [api, ...(playerValue ? [new URL(serviceUrl(playerValue)).origin] : [])];
+  const frames = origins.map((o) => o + '/arcade/frame');
+  const arcadeFrames = [...frames, ...origins.map((o) => o + '/arcade/w/')];
   const websocket = supabase.replace(/^http/, 'ws');
   const upload = uploadValue ? new URL(serviceUrl(uploadValue)).origin : '';
   const fridgeContent = (fridgeContentValue ? new URL(serviceUrl(fridgeContentValue)).origin : api) + '/fridge/c/';
