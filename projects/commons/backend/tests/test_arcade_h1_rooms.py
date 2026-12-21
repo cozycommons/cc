@@ -72,7 +72,8 @@ def test_h1_meta_presets_and_owner_only_saves_fridge(monkeypatch):
     assert body["fridge"]["steam_game_excluded"] is True
     assert body["fridge"]["saves_found"] is True
     assert "393100" in body["official_links"]["steam_mwr_mp"]
-    assert "auroramod/h1-mod" in body["official_links"]["h1_mod_releases"]
+    assert "cozycommons/h1-mod" in body["official_links"]["h1_mod_releases"]
+    assert "auroramod/h1-mod" in body["official_links"]["h1_mod_upstream"]
     assert {g["id"] for g in body["gametypes"]} == {"war", "dm", "dom", "sd", "hq", "koth", "kc"}
     assert [d["value"] for d in body["bot_difficulties"]] == [0, 1, 2]
 

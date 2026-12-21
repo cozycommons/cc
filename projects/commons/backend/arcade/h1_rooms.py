@@ -44,7 +44,8 @@ H1_DEFAULT_CFG = "cozy_h1.cfg"
 H1_EXECUTABLE = "h1-mod.exe"
 
 OFFICIAL_LINKS: dict[str, str] = {
-    "h1_mod_releases": "https://github.com/auroramod/h1-mod/releases",
+    "h1_mod_releases": "https://github.com/cozycommons/h1-mod/releases",
+    "h1_mod_upstream": "https://github.com/auroramod/h1-mod",
     "steam_mwr_sp": "https://store.steampowered.com/app/393080/",
     "steam_mwr_mp": "https://store.steampowered.com/app/393100/",
 }

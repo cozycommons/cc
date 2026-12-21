@@ -111,7 +111,7 @@ const DEFAULT_PRESETS = [
 ];
 
 const DEFAULT_OFFICIAL_LINKS = {
-  h1_mod_releases: 'https://github.com/auroramod/h1-mod/releases',
+  h1_mod_releases: 'https://github.com/cozycommons/h1-mod/releases',
   steam_mwr_sp: 'https://store.steampowered.com/app/393080/',
   steam_mwr_mp: 'https://store.steampowered.com/app/393100/',
 };
@@ -546,7 +546,7 @@ export default function H1Lobby() {
               </p>
               <div className="halo-lobby-actions">
                 <a className="halo-btn" href={officialLinks.h1_mod_releases} target="_blank" rel="noopener noreferrer">
-                  auroramod/h1-mod Releases
+                  Cozy H1-Mod Releases (Pinned GPL-3.0)
                 </a>
                 <a className="halo-btn" href={officialLinks.steam_mwr_mp} target="_blank" rel="noopener noreferrer">
                   Steam MWR (AppID 393100)
