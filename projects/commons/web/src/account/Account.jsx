@@ -4,6 +4,7 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import { AVATAR_IMAGE_MAX_EDGE, compactImage, uniqueImageFolder } from '../dice/imageUpload.js';
 import { connectorUrl } from '../connect/Connect.jsx';
+import Fridge from './Fridge.jsx';
 import {
   accountRequest, commonsSupabase, returnToFromReferrer, safeReturnTo, showCommonsProfile, signInToCommons, useCommonsIdentity,
 } from '../components/commonsIdentity.js';
@@ -514,7 +515,7 @@ export default function Account({ navigate = defaultNavigate } = {}) {
           <p className="cc-account-muted">Just want to play? <Link to="/arcade">Play Arcade as a guest</Link>.</p>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
-          : <><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /></>}
+          : <><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></>}
     </main>
   </div>;
 }

@@ -1,0 +1,111 @@
+name: CodeQL
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".agents/**"
+  schedule:
+    - cron: "23 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has_languages: ${{ steps.select.outputs.has_languages }}
+      languages: ${{ steps.select.outputs.languages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: select
+        name: Select changed CodeQL languages
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          all_languages = ["actions", "csharp", "go", "javascript-typescript", "python"]
+
+          if os.environ["EVENT_NAME"] != "pull_request":
+              selected = all_languages
+          else:
+              base_sha = os.environ["BASE_SHA"]
+              head_sha = os.environ["HEAD_SHA"]
+              merge_base = subprocess.check_output(
+                  ["git", "merge-base", base_sha, head_sha], text=True
+              ).strip()
+              changed = [
+                  p
+                  for p in subprocess.check_output(
+                      ["git", "diff", "--name-only", "--no-renames", "-z", merge_base, head_sha, "--"]
+                  ).decode().rstrip("\0").split("\0")
+                  if p
+              ]
+              langs = set()
+              for path in changed:
+                  suffix = Path(path).suffix.lower()
+                  if path.startswith(".github/workflows/") and suffix in {".yml", ".yaml"}:
+                      langs.add("actions")
+                  elif suffix == ".py":
+                      langs.add("python")
+                  elif suffix in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
+                      langs.add("javascript-typescript")
+                  elif suffix == ".go" or Path(path).name in {"go.mod", "go.sum"}:
+                      langs.add("go")
+                  elif suffix in {".cs", ".csproj"}:
+                      langs.add("csharp")
+              selected = [lang for lang in all_languages if lang in langs]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"has_languages={str(bool(selected)).lower()}\n")
+              out.write(f"languages={json.dumps(selected, separators=(',', ':'))}\n")
+          print("Selected CodeQL languages:", json.dumps(selected))
+          PYTHON
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: detect
+    if: needs.detect.outputs.has_languages == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.detect.outputs.languages) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ (matrix.language == 'go' || matrix.language == 'csharp') && 'autobuild' || 'none' }}
+          queries: security-extended
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: "/language:${{ matrix.language }}"

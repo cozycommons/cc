@@ -1,0 +1,347 @@
+import React from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockGetSession = vi.fn();
+const mockOnAuthStateChange = vi.fn();
+const mockSupabase = {
+  auth: {
+    getSession: mockGetSession,
+    onAuthStateChange: mockOnAuthStateChange,
+  },
+};
+
+vi.mock('../contexts/SupabaseContext', () => ({
+  useSupabase: () => ({ supabase: mockSupabase }),
+}));
+
+vi.mock('../api', () => ({
+  getUrl: () => 'https://api.example.test',
+}));
+
+import HaloLobby from './HaloLobby.jsx';
+
+const SESSION = {
+  access_token: 'supa-jwt',
+  user: { id: 'u-host', is_anonymous: false },
+};
+
+const META = {
+  maps: [
+    { id: 'bloodgulch', label: 'Blood Gulch' },
+    { id: 'hangemhigh', label: "Hang 'Em High" },
+  ],
+  gametypes: [
+    { id: 'slayer', label: 'Slayer' },
+    { id: 'team_slayer', label: 'Team Slayer' },
+  ],
+  bot_skills: ['recruit', 'easy', 'normal', 'heroic', 'veteran', 'legendary'],
+  server: { online: true, tick_ms_avg: 0.7 },
+};
+
+function makeRoom(overrides = {}) {
+  return {
+    code: 'blood-abc123',
+    host_user_id: 'u-host',
+    is_host: true,
+    status: 'waiting',
+    match_seq: 0,
+    settings: {
+      map: 'bloodgulch',
+      map_label: 'Blood Gulch',
+      gametype: 'slayer',
+      gametype_label: 'Slayer',
+      bots_count: 6,
+      bots_skill: 'normal',
+      bots_teams: 'even',
+    },
+    member_count: 2,
+    members: [
+      { user_id: 'u-host', name: 'MasterChief', ready: true, is_host: true },
+      { user_id: 'u-friend', name: 'Cortana', ready: true, is_host: false },
+    ],
+    launch_url: null,
+    server: { online: true, tick_ms_avg: 0.7 },
+    ...overrides,
+  };
+}
+
+describe('HaloLobby', () => {
+  beforeEach(() => {
+    mockGetSession.mockReset();
+    mockOnAuthStateChange.mockReset();
+    mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    vi.restoreAllMocks();
+  });
+
+  it('shows sign-in gate when signed out', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Sign in to play Halo: Combat Evolved/i)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /← All Games/i }).getAttribute('href')).toBe('/arcade');
+  });
+
+  it('creates a waiting room and launches directly into match when host clicks Start Match', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const waitingRoom = makeRoom();
+    const startedRoom = makeRoom({
+      status: 'in_progress',
+      match_seq: 1,
+      launch_url: 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + 'a'.repeat(64) + '&lobby=blood-abc123#profile=wp.tok',
+    });
+
+    const fetchMock = vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/halo/rooms') && method === 'POST') return { ok: true, json: async () => waitingRoom };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123') && method === 'GET') return { ok: true, json: async () => waitingRoom };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123/start') && method === 'POST') return { ok: true, json: async () => startedRoom };
+      return { ok: false, json: async () => ({ detail: `Unexpected ${method} ${url}` }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const navigateTo = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Dedicated Server Online/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Open Waiting Room/i }));
+
+    expect(await screen.findByText(/Squad Roster \(2 humans\)/i)).toBeTruthy();
+    expect(screen.getByText(/\+ 6 Server AI Bots \(normal\)/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Match for Everyone/i }));
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(startedRoom.launch_url));
+  });
+
+  it('lets the host turn phone aim help off before and after opening a room', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const sent = [];
+    const helpOff = makeRoom({ settings: { ...makeRoom().settings, phone_aim_help: false } });
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (opts.body) sent.push({ method, body: JSON.parse(opts.body) });
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [] }) };
+      return { ok: true, json: async () => helpOff };
+    }));
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={vi.fn()} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const draftSetting = await screen.findByLabelText(/Phone Aim Help/i);
+    expect(draftSetting.value).toBe('on');
+    fireEvent.change(draftSetting, { target: { value: 'off' } });
+    fireEvent.click(screen.getByRole('button', { name: /Open Waiting Room/i }));
+    await screen.findByText(/Squad Roster/i);
+    expect(sent.find(({ method }) => method === 'POST').body.phone_aim_help).toBe(false);
+
+    const roomSetting = screen.getByLabelText(/Phone Aim Help/i);
+    expect(roomSetting.value).toBe('off');
+    fireEvent.change(roomSetting, { target: { value: 'on' } });
+    await waitFor(() => expect(sent.find(({ method }) => method === 'PATCH')?.body).toEqual({ phone_aim_help: true }));
+  });
+
+  it('shows Join Match Now for late joiners entering an in-progress room', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'supa-jwt', user: { id: 'u-friend', is_anonymous: false } } },
+    });
+    const inProgress = makeRoom({
+      is_host: false,
+      status: 'in_progress',
+      match_seq: 1,
+      launch_url: 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + 'b'.repeat(64) + '&lobby=blood-abc123#profile=wp.tok',
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms')) return { ok: true, json: async () => ({ rooms: [inProgress] }) };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123')) return { ok: true, json: async () => inProgress };
+      return { ok: false, json: async () => ({ detail: 'Unexpected' }) };
+    }));
+    const navigateTo = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo/blood-abc123']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const joinBtn = await screen.findByRole('button', { name: /Join Match Now \(Blood Gulch\)/i });
+    expect(navigateTo).not.toHaveBeenCalled();
+    fireEvent.click(joinBtn);
+    expect(navigateTo).toHaveBeenCalledWith(inProgress.launch_url);
+  });
+
+  const launchUrl = (letter) => 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + letter.repeat(64) + '#profile=wp.tok';
+
+  function openAt(entry, { rooms = [], replies }) {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const call = `${opts.method || 'GET'} ${url.split('/arcade/halo/')[1]}`;
+      calls.push(call);
+      if (call === 'GET meta') return { ok: true, json: async () => META };
+      if (call === 'GET rooms') return { ok: true, json: async () => ({ rooms }) };
+      if (replies[call]) return { ok: true, json: async () => replies[call] };
+      return { ok: false, json: async () => ({ detail: `Unexpected ${call}` }) };
+    }));
+    const navigateTo = vi.fn();
+    render(
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    return { navigateTo, calls };
+  }
+
+  it('goes straight from a play link into a new match, once', async () => {
+    const started = makeRoom({ status: 'in_progress', match_seq: 1, launch_url: launchUrl('d') });
+    const { navigateTo, calls } = openAt('/arcade/halo?play=1', {
+      replies: { 'POST rooms': makeRoom(), 'POST rooms/blood-abc123/start': started, 'GET rooms/blood-abc123': started },
+    });
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(started.launch_url));
+    await screen.findByRole('button', { name: /Join Match Now/i });
+    expect(navigateTo).toHaveBeenCalledTimes(1);
+    expect(calls.filter((call) => call === 'POST rooms')).toHaveLength(1);
+  });
+
+  it('joins the running match from Play Now instead of starting another', async () => {
+    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 3, launch_url: launchUrl('e') });
+    const { navigateTo, calls } = openAt('/arcade/halo', { rooms: [live], replies: { 'GET rooms/blood-abc123': live } });
+    await screen.findByText(/A Blood Gulch match is running/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Play Now' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(live.launch_url));
+    expect(calls.some((call) => call.startsWith('POST'))).toBe(false);
+  });
+
+  it('starts a fresh match when the listed one has gone to sleep', async () => {
+    const asleep = makeRoom({ code: 'blood-old111', status: 'in_progress', match_seq: 2, needs_relaunch: true });
+    const started = makeRoom({ status: 'in_progress', match_seq: 1, launch_url: launchUrl('f') });
+    const { navigateTo, calls } = openAt('/arcade/halo?play=1', {
+      rooms: [asleep],
+      replies: {
+        'GET rooms/blood-old111': asleep, 'POST rooms/blood-old111/leave': { left: true },
+        'POST rooms': makeRoom(), 'POST rooms/blood-abc123/start': started, 'GET rooms/blood-abc123': started,
+      },
+    });
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(started.launch_url));
+    expect(calls).toContain('POST rooms/blood-old111/leave');
+  });
+
+  it('drops a friend with an invite link into the running match, once', async () => {
+    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, launch_url: launchUrl('a') });
+    const { navigateTo } = openAt('/arcade/halo/blood-abc123?play=1', { replies: { 'GET rooms/blood-abc123': live } });
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(live.launch_url));
+    await screen.findByRole('button', { name: /Join Match Now/i });
+    expect(navigateTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the lobby and the reason when a match cannot start', async () => {
+    const { navigateTo } = openAt('/arcade/halo?play=1', { replies: { 'POST rooms': makeRoom() } });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Unexpected POST rooms\/blood-abc123\/start/);
+    expect(screen.getByRole('button', { name: 'Play Now' }).disabled).toBe(false);
+    expect(navigateTo).not.toHaveBeenCalled();
+  });
+
+  it('wakes a sleeping match via POST /join when needs_relaunch is set and blocks Start when server is busy', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const relaunchedUrl = 'https://play.example.test/arcade/w/wl.tok/?play=1&join=' + 'c'.repeat(64) + '&lobby=blood-abc123&map=bloodgulch#profile=wp.tok';
+    const staleRoom = makeRoom({
+      status: 'in_progress',
+      match_seq: 1,
+      launch_url: null,
+      needs_relaunch: true,
+      server: { online: false, standby: true },
+    });
+
+    const fetchMock = vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123') && method === 'GET') return { ok: true, json: async () => staleRoom };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123/join') && method === 'POST') {
+        return { ok: true, json: async () => ({ ...staleRoom, launch_url: relaunchedUrl, needs_relaunch: false }) };
+      }
+      return { ok: false, json: async () => ({ detail: `Unexpected ${method} ${url}` }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const navigateTo = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/halo/blood-abc123']}>
+        <Routes>
+          <Route path="/arcade/halo/:code?" element={<HaloLobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const joinBtn = await screen.findByRole('button', { name: /Join Match Now \(Blood Gulch\)/i });
+    fireEvent.click(joinBtn);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(relaunchedUrl));
+  });
+
+  it('detects connected couch controllers and syncs local_players to the room', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: SESSION } });
+    const couchRoom = makeRoom({ total_human_players: 2 });
+    const readyBodies = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/halo/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123') && method === 'GET') return { ok: true, json: async () => couchRoom };
+      if (url.endsWith('/arcade/halo/rooms/blood-abc123/ready') && method === 'POST') {
+        readyBodies.push(JSON.parse(opts.body));
+        return { ok: true, json: async () => ({ ...couchRoom, total_human_players: 4 }) };
+      }
+      return { ok: false, json: async () => ({ detail: `Unexpected ${method} ${url}` }) };
+    }));
+    const origGetGamepads = navigator.getGamepads;
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [
+        { index: 0, id: 'Xbox Wireless Controller (STANDARD GAMEPAD)', connected: true, buttons: [], axes: [] },
+        { index: 1, id: 'DualSense Wireless Controller', connected: true, buttons: [], axes: [] },
+      ],
+    });
+    try {
+      render(
+        <MemoryRouter initialEntries={['/arcade/halo/blood-abc123']}>
+          <Routes>
+            <Route path="/arcade/halo/:code?" element={<HaloLobby />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByText(/P1 · Xbox Wireless Controller/i)).toBeTruthy();
+      expect(screen.getByText(/P2 · DualSense Wireless Controller/i)).toBeTruthy();
+      await waitFor(() => expect(readyBodies).toContainEqual({ local_players: 2 }));
+    } finally {
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: origGetGamepads });
+    }
+  });
+});

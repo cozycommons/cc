@@ -1,9 +1,12 @@
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from dice import notifications
 from dice.rating_replay import build_rating_plan
 from dice.routes import router
 from dice.schemas import DiceGame
@@ -3139,3 +3142,22 @@ def test_exempting_the_viewer_never_changes_anyone_elses_animal():
     assert "a" not in as_a.aliases
     assert as_a.aliases == {key: value for key, value in everyone.aliases.items() if key != "a"}
     assert len({name for _, name in everyone.aliases.values()}) == 3
+
+
+def test_failed_sms_logs_only_recipient_id(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    phone = "+15550100123"
+    db = _FakeSupabase()
+    db.tables["dice_profiles"] = [
+        {"user_id": "player-42", "phone_number": phone, "sms_notifications_enabled": True}
+    ]
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "fake")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "fake")
+    monkeypatch.setenv("TWILIO_PHONE_NUMBER", "+15550100999")
+    client = Mock()
+    client.messages.create.side_effect = ValueError(f"Invalid destination {phone}")
+    monkeypatch.setattr("twilio.rest.Client", lambda *_: client)
+    game = SimpleNamespace(id="g1", ranked=True, winner_team=1, players=[], team1_score=5, team2_score=2)
+    notifications.notify_ranked_game(db, game, initialize_runtime_policy({}, lambda: None))
+    client.messages.create.assert_called_once()
+    assert "player-42" in caplog.text
+    assert phone not in caplog.text

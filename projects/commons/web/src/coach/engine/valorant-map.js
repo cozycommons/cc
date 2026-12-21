@@ -7,6 +7,9 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
   let realGeometry = false;
   let mapDetails = Promise.resolve();
   let mapMinimap = null;
+  let playBounds = null;
+  let disposed = false;
+  let detailAbort = null;
 
   const MAP_SKIES = {
     abyss: { top: 0x1e2c44, mid: 0x3b4f6e, horizon: 0x74859c, ground: 0x262e3a, sun: 0xfff0d8, skyCol: 0xbfd4f5, groundCol: 0x5c687a, fog: 0x4b5c74, sunI: 2.0, skyI: 1.95 },
@@ -73,9 +76,19 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     full.fog = null;
     if (!mapGroup) return;
     scene.remove(mapGroup);
+    const seenTextures = new Set();
     mapGroup.traverse((o) => {
       o.geometry?.dispose();
-      for (const m of [o.material].flat()) { m?.map?.dispose(); m?.dispose(); }
+      for (const m of [o.material].flat()) {
+        if (m?.map && !seenTextures.has(m.map)) {
+          seenTextures.add(m.map);
+          if (typeof m.map.image?.close === "function") {
+            try { m.map.image.close(); } catch {}
+          }
+          m.map.dispose();
+        }
+        m?.dispose();
+      }
     });
     mapGroup = null;
   }
@@ -97,15 +110,18 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
   // each mesh once plus instance matrices, in two tiers (structure near the play area first, then the
   // rest), then small base-colour textures. Each tier is drawn as soon as it arrives.
   async function buildScene(name, M) {
+    detailAbort?.abort();
+    const abort = detailAbort = new AbortController();
     const base = `/api/maps3d/${encodeURIComponent(name)}`;
     const get = async (part) => {
-      const r = await coachFetch(`${base}/${part}`);
+      const r = await coachFetch(`${base}/${part}`, { signal: abort.signal });
       if (!r.ok) throw new Error(`${part}: ${r.status}`);
       return r;
     };
     const t0 = performance.now();
     $("msg").textContent = "Loading the map…";
     const S = await (await get("scene.json.gz")).json();
+    if (disposed || abort.signal.aborted) return;
     clearMap();
     mapGroup = new THREE.Group();
     scene.add(mapGroup);
@@ -203,7 +219,9 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     const play = S.play || [-5000, -5000, -1000, 5000, 5000, 1000];
     const lo = W(play[0], play[1], play[2]), hi = W(play[3], play[4], play[5]);
     const playBox = new THREE.Box3().setFromPoints([lo, hi]);
+    playBounds = playBox;
     const centre = lo.clone().add(hi).multiplyScalar(0.5), reach = lo.distanceTo(hi) / 2;
+    if (!M.floors.length) mapCenter.copy(centre);
     const preset = MAP_SKIES[String(name || "").trim().toLowerCase()] || null;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
@@ -254,15 +272,16 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
       walls.push(mesh);
     }
     await tier(0);
-    window.kayo3d.firstView = Math.round(performance.now() - t0);
+    if (disposed || abort.signal.aborted) return;
+    if (window.kayo3d) window.kayo3d.firstView = Math.round(performance.now() - t0);
     $("msg").textContent = "";
     const thisMapGroup = mapGroup;
     mapDetails = (async () => {
       await tier(1);
-      if (mapGroup !== thisMapGroup) return;
+      if (disposed || abort.signal.aborted || mapGroup !== thisMapGroup) return;
       for (const box of doors.values()) callouts.push({ name: "Door", at: box.getCenter(new THREE.Vector3()).setY(box.max.y + 0.3) });
       const tex = await (await get("tex.bin")).arrayBuffer();
-      if (mapGroup !== thisMapGroup) return;
+      if (disposed || abort.signal.aborted || mapGroup !== thisMapGroup) return;
       const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       const matsByTex = new Map();
       S.materials.forEach((m, i) => {
@@ -275,7 +294,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
       const CHUNK = 12;
       const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
       for (let start = 0; start < S.textures.length; start += CHUNK) {
-        if (mapGroup !== thisMapGroup) return;
+        if (disposed || abort.signal.aborted || mapGroup !== thisMapGroup) return;
         const end = Math.min(start + CHUNK, S.textures.length);
         const batch = [];
         for (let idx = start; idx < end; idx++) {
@@ -290,13 +309,24 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
           );
         }
         const decoded = await Promise.all(batch);
-        if (mapGroup !== thisMapGroup) {
-          for (const { texture } of decoded) texture.dispose();
+        if (disposed || abort.signal.aborted || mapGroup !== thisMapGroup) {
+          for (const { texture } of decoded) {
+            if (typeof texture.image?.close === "function") {
+              try { texture.image.close(); } catch {}
+            }
+            texture.dispose();
+          }
           return;
         }
         for (const { idx, texture } of decoded) {
           const list = matsByTex.get(idx);
-          if (!list) continue;
+          if (!list) {
+            if (typeof texture.image?.close === "function") {
+              try { texture.image.close(); } catch {}
+            }
+            texture.dispose();
+            continue;
+          }
           for (const mi of list) {
             materials[mi].map = texture;
             materials[mi].color = srgb(S.materials[mi].tint);
@@ -305,8 +335,8 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
         }
         if (end < S.textures.length) await nextFrame();
       }
-      window.kayo3d.fullView = Math.round(performance.now() - t0);
-    })().catch((e) => console.warn("Map detail:", e)).finally(() => { invalidate(); });
+      if (!disposed && window.kayo3d) window.kayo3d.fullView = Math.round(performance.now() - t0);
+    })().catch((e) => { if (!disposed && e?.name !== "AbortError") console.warn("Map detail:", e); }).finally(() => { if (!disposed) invalidate(); });
   }
 
 
@@ -330,7 +360,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     placeCallouts(M);
     realGeometry = true;
     mapName = name;
-    $("about-map").textContent = "The map is drawn from your installed private 3D map pack, in one colour. Doors and other moving objects are left out.";
+    $("about-map").textContent = "The map is drawn from your installed private 3D map pack, in one color. Doors and other moving objects are left out.";
     $("msg").textContent = "";
   }
 
@@ -356,6 +386,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     mapDetails = Promise.resolve();
     const M = await (await coachFetch(`/api/maps3d/${encodeURIComponent(name)}`)).json();
     mapMinimap = M.minimap || null;
+    playBounds = null;
     realGeometry = false;
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.toneMappingExposure = 1.0;
@@ -456,7 +487,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     const zAll = slabs.map((s) => s[3]).sort((a, b) => a - b);
     const zLo = zAll[Math.floor(zAll.length * 0.02)] ?? 0, zHi = zAll[Math.floor(zAll.length * 0.98)] ?? 1;
 
-    if (mapGroup) scene.remove(mapGroup);
+    clearMap();
     mapGroup = new THREE.Group();
     const box = new THREE.BoxGeometry(1, 1, 1);
     const floorMesh = new THREE.InstancedMesh(box, cutaway(new THREE.MeshLambertMaterial()), slabs.length);
@@ -489,7 +520,15 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     $("msg").textContent = M.floors.length ? "" : "No replays of this map yet, so there is no floor to draw.";
   }
 
-  return { load: round => buildMap(round.map), get walls() { return walls; }, get center() { return mapCenter; },
+  function dispose() {
+    disposed = true;
+    detailAbort?.abort();
+    detailAbort = null;
+    clearMap();
+    mapName = null;
+  }
+
+  return { load: round => buildMap(round.map), dispose, get walls() { return walls; }, get center() { return mapCenter; },
     get callouts() { return callouts; }, get solid() { return realGeometry; }, get details() { return mapDetails; },
-    get minimap() { return mapMinimap; } };
+    get playBounds() { return playBounds; }, get minimap() { return mapMinimap; } };
 }

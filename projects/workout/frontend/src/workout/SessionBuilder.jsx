@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  getRankedExercises, getSelectableExercises,
+  getRankedExercises, getSelectableExercises, peekRankedExercises, peekSelectableExercises, prefetchRankedExercises,
 } from "./api";
+import { useWorkoutQuery } from "./useWorkoutQuery";
 import { ArrowLeftRight, Play, Plus, X } from "lucide-react";
 import { Badge } from "../components/ui/badge.jsx";
 import { Button, IconButton } from "../components/ui/button.jsx";
@@ -74,6 +75,12 @@ function normalizePreviewExercise(rawExercise) {
     ...exercise,
     targetWeight: (rawExercise?.targetWeight ?? rawExercise?.target_weight) == null ? null : exercise.targetWeight,
   };
+}
+
+function normalizePreviewExercises(rows) {
+  return Array.isArray(rows)
+    ? rows.map(normalizePreviewExercise).filter(exercise => exercise.id && exercise.name)
+    : [];
 }
 
 function buildGeneratedSession(rankedExercises, timeBudget) {
@@ -149,68 +156,72 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
   const [sessionMode, setSessionMode] = useState("auto");
   const [timeBudget, setTimeBudget] = useState("medium");
   const [tomorrow] = useState("lift");
-  const [rankedExercises, setRankedExercises] = useState([]);
-  const [selectableExercises, setSelectableExercises] = useState([]);
-  const [libraryLoading, setLibraryLoading] = useState(true);
-  const [libraryError, setLibraryError] = useState(null);
-  const [session, setSession] = useState(null);
-  const [customExerciseIds, setCustomExerciseIds] = useState([]);
+  const [swapsByBudget, setSwapsByBudget] = useState({});
+  const [customSelections, setCustomSelections] = useState([]);
   const [customSearchQuery, setCustomSearchQuery] = useState("");
   const [customStatus, setCustomStatus] = useState("");
-  const [retry, setRetry] = useState(0);
   const searchRef = useRef(null);
 
+  const peekRanked = useCallback(() => peekRankedExercises({ timeBudget }), [timeBudget]);
+  const loadRanked = useCallback(options => getRankedExercises({ ...options, timeBudget }), [timeBudget]);
+  const ranked = useWorkoutQuery(peekRanked, loadRanked, { enabled: sessionMode === "auto" });
+  const selectable = useWorkoutQuery(peekSelectableExercises, getSelectableExercises);
+  const selectableExercises = useMemo(() => normalizePreviewExercises(selectable.data), [selectable.data]);
+  const generated = useMemo(() => {
+    const exercises = normalizePreviewExercises(ranked.data);
+    return exercises.length ? buildGeneratedSession(exercises, timeBudget) : null;
+  }, [ranked.data, timeBudget]);
+  const selectableById = useMemo(() => new Map(
+    selectableExercises.map(exercise => [exercise.id, exercise]),
+  ), [selectableExercises]);
+  const swaps = swapsByBudget[timeBudget];
+  const session = useMemo(() => {
+    if (!generated || !swaps || !selectable.data) return generated;
+    const usedIds = new Set(generated.groups.flatMap(group => group.exercises.map(exercise => exercise.id)));
+    const groups = generated.groups.map(group => ({
+      ...group,
+      exercises: group.exercises.map(exercise => {
+        const replacement = selectableById.get(swaps[exercise.id]);
+        if (!replacement || usedIds.has(replacement.id)) return exercise;
+        usedIds.delete(exercise.id);
+        usedIds.add(replacement.id);
+        const blockIndex = exercise.sourceMeta?.backendBlockIndex ?? exercise.backendBlockIndex ?? 0;
+        const pairId = exercise.sourceMeta?.supersetPairId ?? exercise.supersetPairId ?? null;
+        const next = createCanonicalExercise(previewBlockFromRankedExercise(replacement, blockIndex, pairId));
+        if (replacement.targetWeight == null) next.targetWeight = null;
+        return next;
+      }),
+    }));
+    const totalSeconds = groups.flatMap(group => group.exercises)
+      .reduce((seconds, exercise) => seconds + exercise.sourceMeta.estimatedSeconds, 0);
+    return { ...generated, groups, totalTime: Math.round(totalSeconds / 60) };
+  }, [generated, selectable.data, selectableById, swaps]);
   useEffect(() => {
-    let cancelled = false;
+    if (!selectable.data) return;
+    setCustomSelections(previous => previous.every(id => selectableById.has(id))
+      ? previous : previous.filter(id => selectableById.has(id)));
+    setSwapsByBudget(previous => {
+      if (Object.values(previous).every(budget => Object.values(budget).every(id => selectableById.has(id)))) return previous;
+      return Object.fromEntries(Object.entries(previous).map(([budget, selections]) => [
+        budget, Object.fromEntries(Object.entries(selections).filter(([, id]) => selectableById.has(id))),
+      ]));
+    });
+  }, [selectable.data, selectableById]);
+  const customExerciseIds = useMemo(() => new Set(customSelections), [customSelections]);
+  const customExercises = useMemo(() => customSelections.map(id => selectableById.get(id)).filter(Boolean),
+    [customSelections, selectableById]);
 
-    async function loadRankedExercises() {
-      setLibraryLoading(true);
-      setLibraryError(null);
-      try {
-        const [response, catalog] = await Promise.all([
-          getRankedExercises({ forceRefresh: true, timeBudget }),
-          getSelectableExercises(),
-        ]);
-        if (cancelled) return;
-        setSelectableExercises(catalog.map(normalizePreviewExercise));
-        setRankedExercises(
-          (Array.isArray(response) ? response : [])
-            .map(normalizePreviewExercise)
-            .filter((exercise) => exercise.id && exercise.name),
-        );
-        setLibraryError(null);
-      } catch (error) {
-        if (cancelled) return;
-        setRankedExercises([]);
-        setLibraryError(error?.message || "Failed to load exercise library.");
-      } finally {
-        if (!cancelled) setLibraryLoading(false);
-      }
-    }
-    loadRankedExercises();
-    return () => {
-      cancelled = true;
-    };
-  }, [profileSettingsVersion, retry, timeBudget]);
-
-  useEffect(() => {
-    if (sessionMode === "auto") {
-      setSession(rankedExercises.length > 0 ? buildGeneratedSession(rankedExercises, timeBudget) : null);
-    }
-  }, [timeBudget, rankedExercises, sessionMode]);
+  const modeQuery = sessionMode === "auto" ? ranked : selectable;
+  const libraryLoading = !session && sessionMode === "auto" ? ranked.loading
+    : sessionMode === "custom" && selectable.loading && !customExercises.length;
+  const libraryError = modeQuery.data === undefined && modeQuery.error
+    && (sessionMode === "auto" ? !session : !customExercises.length) ? modeQuery.error.message : null;
 
   const selectedExerciseIds = useMemo(
     () => new Set((session?.groups || []).flatMap((group) => (
       group.exercises || []
     ).map((exercise) => exercise.id))),
     [session?.groups],
-  );
-
-  const customExercises = useMemo(
-    () => customExerciseIds
-      .map((id) => selectableExercises.find((exercise) => exercise.id === id))
-      .filter(Boolean),
-    [customExerciseIds, selectableExercises],
   );
 
   const customSession = useMemo(
@@ -225,7 +236,7 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
     if (!query) return [];
     return selectableExercises
       .filter((exercise) => (
-        !customExerciseIds.includes(exercise.id) &&
+        !customExerciseIds.has(exercise.id) &&
         exerciseSearchText(exercise).includes(query)
       ))
       .slice(0, 8);
@@ -240,18 +251,13 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
   };
 
   const handleSwap = (groupId, exercise, replacement) => {
-    const blockIndex = exercise.sourceMeta?.backendBlockIndex ?? exercise.backendBlockIndex ?? 0;
-    const pairId = exercise.sourceMeta?.supersetPairId ?? exercise.supersetPairId ?? null;
-    const nextExercise = createCanonicalExercise(previewBlockFromRankedExercise(replacement, blockIndex, pairId));
-    if (replacement.targetWeight == null) nextExercise.targetWeight = null;
-    setSession((previous) => {
-      const groups = previous.groups.map((group) => group.id === groupId
-        ? { ...group, exercises: group.exercises.map((block) => block.id === exercise.id ? nextExercise : block) }
-        : group);
-      const totalSeconds = groups.flatMap((group) => group.exercises)
-        .reduce((seconds, block) => seconds + block.sourceMeta.estimatedSeconds, 0);
-      return { ...previous, groups, totalTime: Math.round(totalSeconds / 60) };
-    });
+    const index = session.groups.find(group => group.id === groupId)?.exercises.indexOf(exercise);
+    const original = generated.groups.find(group => group.id === groupId)?.exercises[index];
+    if (!original) return;
+    setSwapsByBudget(previous => ({
+      ...previous,
+      [timeBudget]: { ...previous[timeBudget], [original.id]: replacement.id },
+    }));
   };
 
   const clearCustomSearch = () => {
@@ -260,13 +266,13 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
   };
 
   const handleAddCustomExercise = (exercise) => {
-    setCustomExerciseIds((previous) => previous.includes(exercise.id) ? previous : [...previous, exercise.id]);
+    setCustomSelections(previous => previous.includes(exercise.id) ? previous : [...previous, exercise.id]);
     setCustomStatus(`Added ${exercise.name}.`);
     clearCustomSearch();
   };
 
   const handleRemoveCustomExercise = (exercise) => {
-    setCustomExerciseIds((previous) => previous.filter((id) => id !== exercise.id));
+    setCustomSelections(previous => previous.filter(id => id !== exercise.id));
     setCustomStatus(`Removed ${exercise.name}.`);
     searchRef.current?.focus();
   };
@@ -274,7 +280,6 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
   const handleSessionTypeChange = (value) => {
     if (!value) return;
     if (value === "custom") {
-      setSession(null);
       setSessionMode("custom");
       return;
     }
@@ -283,7 +288,7 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
   };
 
   const canStart = !libraryLoading && !libraryError && Boolean(activePreviewSession?.groups?.length);
-  const settings = getWorkoutProfileSettings();
+  const settings = useMemo(() => getWorkoutProfileSettings(), [profileSettingsVersion]);
   const workingTimePerSetSeconds = toPositiveInt(
     settings?.workingTimePerSetSeconds,
     DEFAULT_WORKING_TIME_PER_SET_SECONDS,
@@ -329,7 +334,12 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
         onValueChange={handleSessionTypeChange}
       >
         {SESSION_TYPE_OPTIONS.map(({ value, label }) => (
-          <SegmentedControlItem key={value} value={value}>{label}</SegmentedControlItem>
+          <SegmentedControlItem
+            key={value}
+            value={value}
+            onPointerEnter={value !== "custom" && value !== timeBudget ? () => void prefetchRankedExercises({ timeBudget: value }) : undefined}
+            onFocus={value !== "custom" && value !== timeBudget ? () => void prefetchRankedExercises({ timeBudget: value }) : undefined}
+          >{label}</SegmentedControlItem>
         ))}
       </SegmentedControl>
 
@@ -337,7 +347,7 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
       {libraryError && (
         <div className="grid justify-items-start gap-2">
           <StatusMessage tone="danger">Could not load exercises. {libraryError}</StatusMessage>
-          <Button variant="secondary" onClick={() => setRetry((previous) => previous + 1)}>Retry</Button>
+          <Button variant="secondary" onClick={modeQuery.retry}>Retry</Button>
         </div>
       )}
 
@@ -365,17 +375,13 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
       )}
 
       {!libraryLoading && !libraryError && sessionMode === "auto" && !showGeneratedPreview && (
-        rankedExercises.length > 0 && !session ? (
-          <StatusMessage live>Generating session…</StatusMessage>
-        ) : (
-          <div className="grid justify-items-start gap-2">
-            <StatusMessage>No suggested exercises fit your weekly targets and recovery today.</StatusMessage>
-            <Button variant="secondary" onClick={() => {
-              handleSessionTypeChange("custom");
-              requestAnimationFrame(() => searchRef.current?.focus());
-            }}>Choose exercises</Button>
-          </div>
-        )
+        <div className="grid justify-items-start gap-2">
+          <StatusMessage>No suggested exercises fit your weekly targets and recovery today.</StatusMessage>
+          <Button variant="secondary" onClick={() => {
+            handleSessionTypeChange("custom");
+            requestAnimationFrame(() => searchRef.current?.focus());
+          }}>Choose exercises</Button>
+        </div>
       )}
 
       {sessionMode === "custom" && (
@@ -452,12 +458,17 @@ export default function SessionBuilder({ onStartSession, profileSettingsVersion 
             variant="primary"
             size="lg"
             className="w-full"
-            onClick={() => onStartSession({
-              ...activePreviewSession,
-              timeBudget,
-              tomorrow,
-              startTime: new Date().toISOString(),
-            })}
+            onClick={() => {
+              const sessionId = crypto.randomUUID();
+              onStartSession({
+                ...activePreviewSession,
+                id: sessionId,
+                sessionId,
+                timeBudget,
+                tomorrow,
+                startTime: new Date().toISOString(),
+              });
+            }}
           >
             <Play size={18} aria-hidden="true" />
             Start workout

@@ -8,21 +8,25 @@ from fastapi.testclient import TestClient
 
 import request_validation
 from commons_account import routes
+from tests.jwt_helpers import JwtTestIssuer
 
 SECRET = 'SYNTHETIC-SECRET-VALUE'
+USER_ID = '00000000-0000-4000-8000-000000000001'
+JWT = JwtTestIssuer()
 
 
 @pytest.fixture
 def client():
     app = FastAPI()
     request_validation.install(app)
+    app.state.supabase_jwt = JWT.verifier()
     app.state.mcp_supabase = SimpleNamespace(auth=SimpleNamespace(
-        get_user=lambda _: SimpleNamespace(user=SimpleNamespace(id='u1', email='sam@example.test'))))
+        get_user=lambda _: SimpleNamespace(user=SimpleNamespace(id=USER_ID, email='sam@example.test'))))
     app.include_router(routes.router, prefix='/account')
     return TestClient(app)
 
 
-AUTH = {'Authorization': 'Bearer session'}
+AUTH = JWT.auth_header(USER_ID, email='sam@example.test')
 
 
 @pytest.mark.parametrize('body', [

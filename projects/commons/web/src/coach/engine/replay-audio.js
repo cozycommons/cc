@@ -10,12 +10,17 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
   let enabled = !isReference;
   let ctx = null;
   let noiseBuf = null;
+  let audioBroken = false;
   let lastT = null;
   let roundKey = "";
   let shotIdx = 0;
   let stepIdx = 0;
   let flashIdx = 0;
   let killIdx = 0;
+  let utilIdx = 0;
+  let breakIdx = 0;
+  let spikeIdx = 0;
+  let lastSpikeBeepT = -99;
   let soundBudget = 0;
   let lastBudgetMs = 0;
 
@@ -23,17 +28,28 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
   let steps = [];
   let flashes = [];
   let kills = [];
+  let utilities = [];
+  let wallBreaks = [];
+  let spikes = [];
   let unitsPerMetre = 100;
 
   function ensureCtx() {
+    if (audioBroken) return null;
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      ctx = new AC();
-      const len = Math.floor(ctx.sampleRate * 0.25);
-      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const ch = noiseBuf.getChannelData(0);
-      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      try {
+        ctx = new AC();
+        const len = Math.floor(ctx.sampleRate * 0.25);
+        noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const ch = noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      } catch {
+        ctx = null;
+        noiseBuf = null;
+        audioBroken = true;
+        return null;
+      }
     }
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
     return ctx;
@@ -135,7 +151,7 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
     osc.stop(now + 0.13);
   }
 
-  function playFlashPop(pan, gain) {
+  function playFlashPop(pan, gain, isBlindedSelf = false) {
     const audio = ensureCtx();
     if (!audio || !allowSound()) return;
     const now = audio.currentTime;
@@ -143,11 +159,92 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
     osc.type = "sine";
     osc.frequency.setValueAtTime(1900, now);
     osc.frequency.exponentialRampToValueAtTime(420, now + 0.18);
-    const out = route(audio, pan, 0.13 * gain);
+    const out = route(audio, pan, (isBlindedSelf ? 0.18 : 0.13) * gain);
     out.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
     osc.connect(out);
     osc.start(now);
     osc.stop(now + 0.2);
+
+    if (isBlindedSelf) {
+      // Gentle damped high-frequency ear-ring cue when the viewed player is flashed
+      const ring = audio.createOscillator();
+      ring.type = "sine";
+      ring.frequency.setValueAtTime(3400, now);
+      ring.frequency.exponentialRampToValueAtTime(2850, now + 0.65);
+      const rOut = route(audio, 0, 0.045);
+      rOut.gain.exponentialRampToValueAtTime(0.0001, now + 0.68);
+      ring.connect(rOut);
+      ring.start(now);
+      ring.stop(now + 0.7);
+    }
+  }
+
+  function playSpikeEvent(kind, pan, gain) {
+    const audio = ensureCtx();
+    if (!audio || !allowSound()) return;
+    const now = audio.currentTime;
+    const osc = audio.createOscillator();
+    if (kind === "defuse") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.setValueAtTime(780, now + 0.08);
+      osc.frequency.setValueAtTime(1040, now + 0.16);
+      const out = route(audio, pan, 0.16 * gain);
+      out.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      osc.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.35);
+    } else if (kind === "plant") {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(440, now + 0.18);
+      const out = route(audio, pan, 0.16 * gain);
+      out.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+      osc.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.27);
+    } else {
+      // Escalating spike countdown pulse beep
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(kind === "beep_urgent" ? 1320 : 980, now);
+      const out = route(audio, pan, (kind === "beep_urgent" ? 0.11 : 0.075) * gain);
+      out.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+      osc.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.09);
+    }
+  }
+
+  function playUtilityCue(kind, pan, gain) {
+    const audio = ensureCtx();
+    if (!audio || !allowSound()) return;
+    const now = audio.currentTime;
+    if (kind === "wall" || kind === "wall_break") {
+      // Crystalline ice crystallize or shatter chime
+      const osc = audio.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(kind === "wall_break" ? 1420 : 640, now);
+      osc.frequency.exponentialRampToValueAtTime(kind === "wall_break" ? 310 : 1260, now + 0.16);
+      const out = route(audio, pan, (kind === "wall_break" ? 0.14 : 0.10) * gain);
+      out.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+      osc.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.19);
+      return;
+    }
+    if (!noiseBuf) return;
+    const src = audio.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = audio.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(kind === "molly" ? 900 : 380, now);
+    filter.Q.setValueAtTime(kind === "molly" ? 2.1 : 1.0, now);
+    const out = route(audio, pan, 0.10 * gain);
+    out.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    src.connect(filter);
+    filter.connect(out);
+    src.start(now);
+    src.stop(now + 0.17);
   }
 
   function playCue(type,pan,gain) {
@@ -190,6 +287,13 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
     while (flashIdx < flashes.length && flashes[flashIdx].popT <= t) flashIdx++;
     killIdx = 0;
     while (killIdx < kills.length && kills[killIdx].t <= t) killIdx++;
+    utilIdx = 0;
+    while (utilIdx < utilities.length && utilities[utilIdx].t <= t) utilIdx++;
+    breakIdx = 0;
+    while (breakIdx < wallBreaks.length && wallBreaks[breakIdx].t <= t) breakIdx++;
+    spikeIdx = 0;
+    while (spikeIdx < spikes.length && spikes[spikeIdx].t <= t) spikeIdx++;
+    lastSpikeBeepT = t;
     lastT = t;
   }
 
@@ -200,8 +304,21 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
     steps = Array.isArray(R?.intel?.steps) ? R.intel.steps : [];
     kills = Array.isArray(R?.kills) ? R.kills : [];
     flashes = (R?.flashes || []).filter(f => f.pop)
-      .map(f => ({ source:f, popT:f.pop[0], x:f.pop[1], y:f.pop[2] }))
+      .map(f => ({ source: f, popT: f.pop[0], x: f.pop[1], y: f.pop[2], hits: f.hits || [] }))
       .sort((a, b) => a.popT - b.popT);
+    utilities = (R?.utility || [])
+      .filter(u => u && Array.isArray(u.at))
+      .map(u => ({ t: u.t, kind: u.kind, x: u.at[0], y: u.at[1] }))
+      .sort((a, b) => a.t - b.t);
+    wallBreaks = (R?.utility || [])
+      .filter(u => u && u.kind === "wall" && u.broken_at != null && Array.isArray(u.at))
+      .map(u => ({ t: u.broken_at, x: u.at[0], y: u.at[1] }))
+      .sort((a, b) => a.t - b.t);
+    spikes = (R?.spike || [])
+      .filter(sp => sp && Array.isArray(sp.at))
+      .map(sp => ({ t: sp.t, kind: sp.kind || "plant", x: sp.at[0], y: sp.at[1] }))
+      .sort((a, b) => a.t - b.t);
+    lastSpikeBeepT = -99;
     lastT = null;
     syncButton();
   }
@@ -261,8 +378,43 @@ export function createReplayAudio({ btnToggle, isReference = false }) {
     while (flashIdx < flashes.length && flashes[flashIdx].popT <= t) {
       const fl = flashes[flashIdx++];
       if (fl.source===selected) continue;
-      const sp = spatial(listener, fl.x, fl.y, SHOT_RADIUS_M);
-      if (sp) playFlashPop(sp.pan, sp.gain);
+      const blindedSelf = !!viewedId && fl.hits.some(h => (h.player || h.puuid) === viewedId);
+      const sp = blindedSelf ? { pan: 0, gain: 1.0 } : spatial(listener, fl.x, fl.y, SHOT_RADIUS_M);
+      if (sp) playFlashPop(sp.pan, sp.gain, blindedSelf);
+    }
+    while (utilIdx < utilities.length && utilities[utilIdx].t <= t) {
+      const u = utilities[utilIdx++];
+      const sp = spatial(listener, u.x, u.y, SOUND_RADIUS_M);
+      if (sp) playUtilityCue(u.kind, sp.pan, sp.gain);
+    }
+    while (breakIdx < wallBreaks.length && wallBreaks[breakIdx].t <= t) {
+      const wb = wallBreaks[breakIdx++];
+      const sp = spatial(listener, wb.x, wb.y, SOUND_RADIUS_M);
+      if (sp) playUtilityCue("wall_break", sp.pan, sp.gain);
+    }
+    while (spikeIdx < spikes.length && spikes[spikeIdx].t <= t) {
+      const spEv = spikes[spikeIdx++];
+      const sp = spatial(listener, spEv.x, spEv.y, SHOT_RADIUS_M) || { pan: 0, gain: 0.45 };
+      playSpikeEvent(spEv.kind, sp.pan, sp.gain);
+    }
+    // Escalating planted-spike countdown beeps
+    let activePlant = null;
+    let isDefused = false;
+    for (let i = 0; i < spikes.length; i++) {
+      if (spikes[i].t > t) break;
+      if (spikes[i].kind === "plant") activePlant = spikes[i];
+      else if (spikes[i].kind === "defuse") isDefused = true;
+    }
+    if (activePlant && !isDefused) {
+      const age = t - activePlant.t;
+      if (age >= 0.4 && age < 45) {
+        const interval = age > 40 ? 0.16 : age > 35 ? 0.25 : age > 20 ? 0.5 : 1.0;
+        if (t - lastSpikeBeepT >= interval) {
+          lastSpikeBeepT = t;
+          const sp = spatial(listener, activePlant.x, activePlant.y, SHOT_RADIUS_M);
+          if (sp) playSpikeEvent(age > 35 ? "beep_urgent" : "beep", sp.pan, sp.gain);
+        }
+      }
     }
     while (killIdx < kills.length && kills[killIdx].t <= t) {
       const k = kills[killIdx++];

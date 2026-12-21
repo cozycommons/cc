@@ -12,10 +12,34 @@ let finished = false;
 // Extra keys and gamepad buttons press the key the game already uses for that
 // action. The launch carries the resolved bindings (projects/commons/backend/arcade/controls.py).
 // Registered before Ruffle loads so the capture listener runs first.
-const bindInput = ({targets, keys, buttons}) => {
+const BOXHEAD_GAMES = new Set([
+  'boxhead-2play', 'boxhead-zombie-wars', 'boxhead-more-rooms', 'boxhead-rooms', 'boxhead-halloween',
+]);
+const BOXHEAD_AIM_GAMES = new Set(['boxhead-2play', 'boxhead-zombie-wars']);
+// Reserved non-bindable Flash keyCodes used by our Boxhead SWF twin-stick + auto-aim mods.
+const AIM_KEYS = {
+  aim_up: ['BracketLeft', '[', 219],
+  aim_down: ['BracketRight', ']', 221],
+  aim_left: ['Semicolon', ';', 186],
+  aim_right: ['Quote', "'", 222],
+  auto_aim: ['Backquote', '`', 192],
+};
+// Minimum key pulse for Boxhead's 25 Hz logic tick (borrowed from Tetris Friends sub-tick tap latching).
+const BOXHEAD_MIN_TAP_MS = 48;
+
+const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, options = {}) => {
+  const isBoxhead = BOXHEAD_GAMES.has(options.game);
+  const isBoxhead2P = options.game === 'boxhead-2play';
+  const hasAimMod = BOXHEAD_AIM_GAMES.has(options.game);
+  let keys = new Map(Object.entries(initialKeys || {}));
+  let buttons = new Map(Object.entries(initialButtons || {}));
+  let mouseAssist = Boolean(isBoxhead && options.mouseAssist === true);
+  let autoPause = Boolean(isBoxhead && options.game !== 'boxhead-zombie-wars' && options.autoPause === true);
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
   let player = null;
   const held = new Map(); // action -> set of physical, remapped, pad and touch sources
+  const downAt = new Map(); // action -> performance.now() timestamp when pressed
+  const latchTimers = new Map(); // action -> timeout id holding a sub-tick tap open
   const native = new Map(Object.entries(targets).map(([action, key]) => [key.code, action]));
   const deepestFocus = () => {
     let element = document.activeElement;
@@ -38,16 +62,144 @@ const bindInput = ({targets, keys, buttons}) => {
     held.delete(action);
     return true;
   };
+  const eventReceiver = () => (gameTarget?.isConnected ? gameTarget : null)
+    || player?.shadowRoot?.activeElement
+    || player?.shadowRoot?.querySelector?.('#container, canvas')
+    || deepestFocus();
   const dispatch = (type, action, repeat = false) => {
     const target = targets[action];
+    if (!target) return;
     const event = new KeyboardEvent(type, {code: target.code, key: target.key, bubbles: true,
       cancelable: true, composed: true, repeat});
     // KeyboardEvent ignores keyCode/which in its init dictionary; Flash games read them.
     for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => target.key_code});
-    (gameTarget?.isConnected ? gameTarget : deepestFocus()).dispatchEvent(event);
+    eventReceiver().dispatchEvent(event);
+  };
+  const dispatchRaw = (type, code, key, keyCode) => {
+    const event = new KeyboardEvent(type, {code, key, bubbles: true, cancelable: true, composed: true});
+    for (const name of ['keyCode', 'which']) Object.defineProperty(event, name, {get: () => keyCode});
+    eventReceiver().dispatchEvent(event);
   };
   const press = (type, action, source, repeat = false) => {
-    if (transition(type, action, source, repeat)) dispatch(type, action, repeat);
+    if (type === 'keydown') {
+      const pending = latchTimers.get(action);
+      if (pending !== undefined) {
+        clearTimeout(pending);
+        latchTimers.delete(action);
+        const sources = held.get(action);
+        if (sources) {
+          sources.add(source);
+          return;
+        }
+        held.set(action, new Set([source]));
+        return;
+      }
+      if (transition(type, action, source, repeat)) {
+        downAt.set(action, performance.now());
+        dispatch(type, action, repeat);
+      }
+      return;
+    }
+    if (transition(type, action, source, repeat)) {
+      const elapsed = performance.now() - (downAt.get(action) || 0);
+      if (isBoxhead && !source.startsWith('mouse:') && elapsed < BOXHEAD_MIN_TAP_MS && !document.hidden) {
+        const timer = setTimeout(() => {
+          latchTimers.delete(action);
+          if (!held.has(action)) dispatch('keyup', action, false);
+        }, Math.max(1, Math.ceil(BOXHEAD_MIN_TAP_MS - elapsed)));
+        latchTimers.set(action, timer);
+        return;
+      }
+      dispatch(type, action, repeat);
+    }
+  };
+  const aimSources = new Map(); // source -> Set of AIM_KEYS names
+  const aimHeld = new Set();
+  const syncAim = () => {
+    const active = new Set();
+    for (const set of aimSources.values()) for (const k of set) active.add(k);
+    for (const k of active) if (!aimHeld.has(k)) {
+      aimHeld.add(k);
+      const [code, key, keyCode] = AIM_KEYS[k];
+      dispatchRaw('keydown', code, key, keyCode);
+    }
+    for (const k of aimHeld) if (!active.has(k)) {
+      aimHeld.delete(k);
+      const [code, key, keyCode] = AIM_KEYS[k];
+      dispatchRaw('keyup', code, key, keyCode);
+    }
+  };
+  const setAim = (source, list) => {
+    if (!hasAimMod) return;
+    if (list && list.length) aimSources.set(source, new Set(list));
+    else aimSources.delete(source);
+    syncAim();
+  };
+  const vectorToAim = (dx, dy, deadzone = 0.24) => {
+    const dist = Math.hypot(dx, dy);
+    if (!Number.isFinite(dist) || dist < deadzone) return [];
+    const nx = dx / dist;
+    const ny = dy / dist;
+    const out = [];
+    if (nx < -0.38) out.push('aim_left');
+    if (nx > 0.38) out.push('aim_right');
+    if (ny < -0.38) out.push('aim_up');
+    if (ny > 0.38) out.push('aim_down');
+    return out;
+  };
+  const releaseAim = () => {
+    aimSources.clear();
+    syncAim();
+  };
+  // Virtual Digit1-Digit9 weapon cycler for older Boxhead games without native prev/next keys.
+  let weaponSlot = 0;
+  let weaponPulseTimer = null;
+  let weaponPulseKey = null;
+  const cycleWeapon = step => {
+    if (!isBoxhead) return;
+    const action = step > 0 ? 'next_weapon' : 'prev_weapon';
+    if (Object.hasOwn(targets, action)) {
+      press('keydown', action, 'cycle:' + action);
+      press('keyup', action, 'cycle:' + action);
+      return;
+    }
+    if (weaponPulseTimer !== null) {
+      clearTimeout(weaponPulseTimer);
+      if (weaponPulseKey) dispatchRaw('keyup', ...weaponPulseKey);
+    }
+    weaponSlot = (weaponSlot + (step > 0 ? 1 : -1) + 9) % 9;
+    const digit = String(weaponSlot + 1);
+    weaponPulseKey = ['Digit' + digit, digit, 49 + weaponSlot];
+    dispatchRaw('keydown', ...weaponPulseKey);
+    weaponPulseTimer = setTimeout(() => {
+      weaponPulseTimer = null;
+      if (weaponPulseKey) dispatchRaw('keyup', ...weaponPulseKey);
+      weaponPulseKey = null;
+    }, 55);
+  };
+  const releaseAll = () => {
+    releaseAim();
+    for (const [action, timer] of latchTimers) {
+      clearTimeout(timer);
+      if (!held.has(action)) dispatch('keyup', action, false);
+    }
+    latchTimers.clear();
+    for (const action of held.keys()) dispatch('keyup', action);
+    held.clear();
+  };
+  const p2Held = new Set();
+  const P2_MAP = [
+    [12, 'KeyW', 'w', 87], [13, 'KeyS', 's', 83], [14, 'KeyA', 'a', 65], [15, 'KeyD', 'd', 68],
+    [0, 'Space', ' ', 32], [2, 'Space', ' ', 32], [7, 'Space', ' ', 32],
+    [4, 'KeyQ', 'q', 81], [5, 'KeyE', 'e', 69],
+  ];
+  const P2_KEYS = Object.fromEntries(P2_MAP.map(([, code, key, keyCode]) => [code, [key, keyCode]]));
+  const releaseP2 = () => {
+    for (const code of p2Held) {
+      const [key, keyCode] = P2_KEYS[code];
+      dispatchRaw('keyup', code, key, keyCode);
+    }
+    p2Held.clear();
   };
   for (const type of ['keydown', 'keyup']) {
     addEventListener(type, event => {
@@ -56,42 +208,213 @@ const bindInput = ({targets, keys, buttons}) => {
       const source = 'key:' + event.code;
       const direct = native.get(event.code);
       if (direct && transition(type, direct, source, event.repeat)) return; // Keep the normal native fast path.
-      const action = keys[event.code];
+      const action = keys.get(event.code);
       if (!direct && !action) return;
       event.preventDefault(); event.stopImmediatePropagation();
       if (action) press(type, action, source, event.repeat);
     }, true);
   }
+  // Experimental Desktop Mouse Aim & Fire (opt-in): right-click aims & shoots, scroll wheel switches weapons.
+  let wheelTimer = null;
+  let wheelAction = null;
+  let rightMouseDown = false;
+  const focusPlayer = () => {
+    if (!player) return;
+    if (!document.hasFocus() || document.activeElement !== player) {
+      player.focus({preventScroll: true});
+      const target = deepestFocus();
+      if (target !== document.body) gameTarget = target;
+    }
+  };
+  const updateMouseAim = event => {
+    if (!hasAimMod || !player) return;
+    const rect = player.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dx = event.clientX - (rect.left + rect.width / 2);
+    const dy = event.clientY - (rect.top + rect.height / 2);
+    setAim('mouse', vectorToAim(dx, dy, 16));
+  };
+  if (isBoxhead && Object.hasOwn(targets, 'fire')) {
+    addEventListener('contextmenu', event => {
+      if (mouseAssist) event.preventDefault();
+    }, true);
+    addEventListener('mousedown', event => {
+      if (!mouseAssist || finished || event.button !== 2) return;
+      event.preventDefault();
+      focusPlayer();
+      rightMouseDown = true;
+      updateMouseAim(event);
+      press('keydown', 'fire', 'mouse:right');
+    }, true);
+    addEventListener('mousemove', event => {
+      if (!mouseAssist || !rightMouseDown || finished) return;
+      updateMouseAim(event);
+    }, true);
+    addEventListener('mouseup', event => {
+      if (event.button !== 2) return;
+      rightMouseDown = false;
+      setAim('mouse', []);
+      press('keyup', 'fire', 'mouse:right');
+    }, true);
+    addEventListener('wheel', event => {
+      if (!mouseAssist || finished || !event.deltaY) return;
+      const step = event.deltaY < 0 ? -1 : 1;
+      const action = step < 0 ? 'prev_weapon' : 'next_weapon';
+      event.preventDefault();
+      focusPlayer();
+      if (!Object.hasOwn(targets, action)) {
+        cycleWeapon(step);
+        return;
+      }
+      if (wheelTimer !== null) {
+        clearTimeout(wheelTimer);
+        if (wheelAction) press('keyup', wheelAction, 'mouse:wheel');
+      }
+      wheelAction = action;
+      press('keydown', action, 'mouse:wheel');
+      wheelTimer = setTimeout(() => {
+        wheelTimer = null;
+        if (wheelAction) press('keyup', wheelAction, 'mouse:wheel');
+        wheelAction = null;
+      }, 55);
+    }, {passive: false, capture: true});
+  }
   // The parent sends actions, never raw DOM input or an arbitrary key code.
   // A held touch is one game keydown; the movie owns DAS/ARR timing.
   let touchReady = false;
-  addEventListener('message', event => {
-    const {type, action, down} = event.data || {};
-    if (!touchReady || finished || event.source !== parent || event.origin !== commons ||
-        type !== 'arcade-touch' || typeof action !== 'string' ||
-        typeof down !== 'boolean' || !Object.hasOwn(targets, action)) return;
-    if (down) {
-      if (!document.hasFocus() || document.activeElement !== player) {
-        player.focus({preventScroll: true});
-        const target = deepestFocus();
-        if (target !== document.body) gameTarget = target;
-      }
+  let touchMode = false;
+  const tellTouchMode = active => {
+    touchMode = Boolean(active);
+    if (player && typeof player.as3_touchActive === 'function') {
+      try { player.as3_touchActive(touchMode); } catch {}
     }
+  };
+  const fallbackAimDirs = new Set();
+  const syncFallbackAim = next => {
+    for (const dir of next) if (!fallbackAimDirs.has(dir) && Object.hasOwn(targets, dir)) {
+      fallbackAimDirs.add(dir);
+      press('keydown', dir, 'touch:aim-dir');
+    }
+    for (const dir of fallbackAimDirs) if (!next.has(dir)) {
+      fallbackAimDirs.delete(dir);
+      press('keyup', dir, 'touch:aim-dir');
+    }
+  };
+  addEventListener('message', event => {
+    const data = event.data || {};
+    if (event.source !== parent || event.origin !== commons) return;
+    if (data.type === 'arcade-touch-mode' && typeof data.active === 'boolean') {
+      tellTouchMode(data.active);
+      return;
+    }
+    if (data.type === 'arcade-controls' && !finished) {
+      rightMouseDown = false;
+      syncFallbackAim(new Set());
+      releaseAll();
+      if (data.keys && typeof data.keys === 'object') {
+        const nextKeys = new Map();
+        for (const [code, action] of Object.entries(data.keys)) {
+          if (typeof code === 'string' && /^[A-Za-z0-9]{1,24}$/.test(code) &&
+              typeof action === 'string' && Object.hasOwn(targets, action) && !native.has(code)) {
+            nextKeys.set(code, action);
+          }
+        }
+        keys = nextKeys;
+      }
+      if (data.buttons && typeof data.buttons === 'object') {
+        const nextButtons = new Map();
+        for (const [btn, action] of Object.entries(data.buttons)) {
+          if (typeof action === 'string' && Object.hasOwn(targets, action) && /^\d{1,2}$/.test(btn)) {
+            nextButtons.set(btn, action);
+          }
+        }
+        buttons = nextButtons;
+      }
+      if (typeof data.mouseAssist === 'boolean') mouseAssist = Boolean(isBoxhead && data.mouseAssist);
+      if (typeof data.autoPause === 'boolean') {
+        autoPause = Boolean(isBoxhead && options.game !== 'boxhead-zombie-wars' && data.autoPause);
+      }
+      return;
+    }
+    if (data.type === 'arcade-aim') {
+      if (!touchReady || finished || !isBoxhead || !Object.hasOwn(targets, 'fire')) return;
+      const dx = typeof data.dx === 'number' && Number.isFinite(data.dx) ? data.dx : 0;
+      const dy = typeof data.dy === 'number' && Number.isFinite(data.dy) ? data.dy : 0;
+      const firing = data.firing === true;
+      const autoAim = data.autoAim === true;
+      if ((firing || autoAim) && !touchMode) tellTouchMode(true);
+      if (hasAimMod) {
+        setAim('touch', autoAim ? ['auto_aim'] : vectorToAim(dx, dy, 0.24));
+      } else {
+        const nextDirs = new Set();
+        const moving = ['up', 'down', 'left', 'right'].some(d => {
+          const srcs = held.get(d);
+          return srcs && [...srcs].some(s => s !== 'touch:aim-dir');
+        });
+        if (!moving && !autoAim) {
+          for (const k of vectorToAim(dx, dy, 0.24)) nextDirs.add(k.slice(4));
+        }
+        syncFallbackAim(nextDirs);
+      }
+      press(firing ? 'keydown' : 'keyup', 'fire', 'touch:aim-fire');
+      return;
+    }
+    const {type, action, down} = data;
+    if (!touchReady || finished || type !== 'arcade-touch' || typeof action !== 'string' ||
+        typeof down !== 'boolean') return;
+    if (isBoxhead && !Object.hasOwn(targets, action) && (action === 'prev_weapon' || action === 'next_weapon')) {
+      if (down) {
+        if (!touchMode) tellTouchMode(true);
+        cycleWeapon(action === 'next_weapon' ? 1 : -1);
+      }
+      return;
+    }
+    if (!Object.hasOwn(targets, action)) return;
+    if (down && !touchMode) tellTouchMode(true);
     press(down ? 'keydown' : 'keyup', action, 'touch:' + action);
   });
-  // A key released while another window has focus never reports its keyup here.
-  // Release held actions on blur, or the stuck count swallows every later press.
+  // A physical key released while another window has focus never reports its keyup here.
+  // Release non-touch sources on blur, while keeping held on-screen touch buttons intact
+  // (TouchControls owns pointerup/pointercancel/pagehide cleanup in the parent).
   addEventListener('blur', () => {
-    for (const action of held.keys()) dispatch('keyup', action);
-    held.clear();
+    rightMouseDown = false;
+    aimSources.delete('mouse');
+    aimSources.delete('pad');
+    syncAim();
+    for (const [action, timer] of latchTimers) {
+      clearTimeout(timer);
+      if (!held.has(action)) dispatch('keyup', action, false);
+    }
+    latchTimers.clear();
+    for (const [action, sources] of held.entries()) {
+      for (const source of sources) {
+        if (source.startsWith('touch:')) continue;
+        sources.delete(source);
+      }
+      if (!sources.size) {
+        held.delete(action);
+        dispatch('keyup', action);
+      }
+    }
+    releaseP2();
   });
+  // Opt-in auto-pause on tab hide for zero-mod Boxhead titles (Zombie Wars handles DEACTIVATE natively).
+  if (isBoxhead && options.game !== 'boxhead-zombie-wars' && Object.hasOwn(targets, 'pause')) {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden || !autoPause || finished || !touchReady) return;
+      releaseAll();
+      dispatch('keydown', 'pause', false);
+      setTimeout(() => dispatch('keyup', 'pause', false), 55);
+    });
+  }
   const enableTouch = host => {
     player = host;
     const target = deepestFocus();
     if (target !== document.body) gameTarget = target;
     touchReady = true;
+    if (touchMode) tellTouchMode(true);
   };
-  if (!Object.keys(buttons).length || !navigator.getGamepads) return enableTouch;
+  if ((!buttons.size && !isBoxhead) || !navigator.getGamepads) return enableTouch;
   // The left stick doubles as the d-pad (standard buttons 12-15).
   const stick = (pad, axis, sign) => sign * (pad.axes[axis] || 0) > 0.5;
   const pressed = pad => button => pad.buttons[button]?.pressed ||
@@ -99,21 +422,93 @@ const bindInput = ({targets, keys, buttons}) => {
     (button === 14 && stick(pad, 0, -1)) || (button === 15 && stick(pad, 0, 1));
   const down = new Set(); // "pad:button" currently held
   let gamepadFrame = null;
+  let lastPadCount = -1;
+  let padLbWasDown = false;
+  let padRbWasDown = false;
   const poll = () => {
     const now = new Set();
-    let connected = false;
-    for (const pad of navigator.getGamepads()) {
-      if (!pad?.connected) continue;
-      connected = true;
-      const isDown = pressed(pad);
-      for (const button of Object.keys(buttons)) if (isDown(Number(button))) now.add(pad.index + ':' + button);
+    const p2Now = new Set();
+    const pads = [...navigator.getGamepads()].filter(pad => pad?.connected);
+    if (pads.length !== lastPadCount) {
+      lastPadCount = pads.length;
+      if (isBoxhead) send('arcade-pads', {count: pads.length});
     }
-    for (const id of now) if (!down.has(id)) press('keydown', buttons[id.split(':')[1]], 'pad:' + id);
-    for (const id of down) if (!now.has(id)) press('keyup', buttons[id.split(':')[1]], 'pad:' + id);
+    if (isBoxhead && pads.length) {
+      const p1 = pads[0];
+      const isDown1 = pressed(p1);
+      for (const button of buttons.keys()) if (isDown1(Number(button))) now.add(p1.index + ':' + button);
+      if (Object.hasOwn(targets, 'fire')) {
+        for (const extraBtn of [7, 2]) {
+          if (!buttons.has(String(extraBtn)) && isDown1(extraBtn)) now.add(p1.index + ':fire:' + extraBtn);
+        }
+        // Right stick twin-stick aim & fire (Amber style) + R3 / unbound Y Brawl Stars auto-aim.
+        const rx = p1.axes[2] || 0;
+        const ry = p1.axes[3] || 0;
+        const rAim = vectorToAim(rx, ry, 0.45);
+        if (rAim.length) {
+          setAim('pad', rAim);
+          now.add(p1.index + ':fire:rstick');
+        } else if (hasAimMod && (isDown1(11) || (!buttons.has('3') && isDown1(3)))) {
+          setAim('pad', ['auto_aim']);
+          now.add(p1.index + ':fire:autoaim');
+        } else {
+          setAim('pad', []);
+        }
+      }
+      // Virtual Digit1-Digit9 weapon cycling on LB/RB for older Boxhead games without native prev/next keys.
+      if (!Object.hasOwn(targets, 'prev_weapon')) {
+        const lbDown = Boolean(isDown1(4));
+        if (lbDown && !padLbWasDown) cycleWeapon(-1);
+        padLbWasDown = lbDown;
+      }
+      if (!Object.hasOwn(targets, 'next_weapon')) {
+        const rbDown = Boolean(isDown1(5));
+        if (rbDown && !padRbWasDown) cycleWeapon(1);
+        padRbWasDown = rbDown;
+      }
+      const p2 = isBoxhead2P ? pads[1] : null;
+      if (p2) {
+        const isDown2 = pressed(p2);
+        for (const [btn, code] of P2_MAP) if (isDown2(btn)) p2Now.add(code);
+      }
+    } else {
+      setAim('pad', []);
+      padLbWasDown = false;
+      padRbWasDown = false;
+      for (const pad of pads) {
+        const isDown = pressed(pad);
+        for (const button of buttons.keys()) if (isDown(Number(button))) now.add(pad.index + ':' + button);
+      }
+    }
+    const actionFor = id => {
+      const parts = id.split(':');
+      return parts[1] === 'fire' ? 'fire' : buttons.get(parts[1]);
+    };
+    for (const id of now) if (!down.has(id)) {
+      const action = actionFor(id);
+      if (action) press('keydown', action, 'pad:' + id);
+    }
+    for (const id of down) if (!now.has(id)) {
+      const action = actionFor(id);
+      if (action) press('keyup', action, 'pad:' + id);
+    }
     down.clear(); for (const id of now) down.add(id);
-    gamepadFrame = connected ? requestAnimationFrame(poll) : null;
+    for (const code of p2Now) if (!p2Held.has(code)) {
+      p2Held.add(code);
+      const [key, keyCode] = P2_KEYS[code];
+      dispatchRaw('keydown', code, key, keyCode);
+    }
+    for (const code of p2Held) if (!p2Now.has(code)) {
+      p2Held.delete(code);
+      const [key, keyCode] = P2_KEYS[code];
+      dispatchRaw('keyup', code, key, keyCode);
+    }
+    gamepadFrame = pads.length ? requestAnimationFrame(poll) : null;
   };
   addEventListener('gamepadconnected', () => {
+    if (gamepadFrame === null) gamepadFrame = requestAnimationFrame(poll);
+  });
+  addEventListener('gamepaddisconnected', () => {
     if (gamepadFrame === null) gamepadFrame = requestAnimationFrame(poll);
   });
   poll();
@@ -152,9 +547,11 @@ function bindCoop(player) {
       port.close();
     };
     try {
-      stream = player.shadowRoot.querySelector('canvas').captureStream(30);
+      stream = player.shadowRoot.querySelector('canvas').captureStream(60);
+      const track = stream.getVideoTracks()[0];
+      if (track && 'contentHint' in track) track.contentHint = 'motion';
       peer = new RTCPeerConnection();
-      peer.addTrack(stream.getVideoTracks()[0], stream);
+      peer.addTrack(track, stream);
       const channel = peer.createDataChannel('player2');
       channel.onopen = () => port.postMessage({type: 'connected'});
       channel.onclose = stop;
@@ -286,14 +683,105 @@ function roomsProxy(rooms) {
 
 // Flashvars for the movie's rooms (blocks-and-friends docs/ROOMS.md). A challenge link
 // reopens this cabinet on the Commons page with the join code in `room`.
+const text = value => typeof value === 'string' && value !== '';
 function roomsVars(rooms) {
   if (!rooms) return {};
-  const text = value => typeof value === 'string' && value !== '';
   return {roomsHost: rooms.host, roomsPort: String(rooms.port),
     ...(text(rooms.room) ? {room: rooms.room} : {}),
-    ...(text(rooms.game) ? {roomsLink: commons + '/arcade?game=' + encodeURIComponent(rooms.game) + '&room={code}'} : {}),
-    ...(text(rooms.name) ? {playerName: rooms.name} : {}),
-    ...(text(rooms.avatar) ? {playerAvatar: rooms.avatar} : {})};
+    ...(text(rooms.room) && rooms.rejoin === true ? {roomRejoin: '1'} : {}),
+    ...(text(rooms.game) ? {roomsLink: commons + '/arcade?game=' + encodeURIComponent(rooms.game) + '&room={code}'} : {})};
+}
+
+function playerVars(player) {
+  if (!player || typeof player !== 'object') return {};
+  return {...(text(player.name) ? {playerName: player.name} : {}),
+    ...(text(player.avatar) ? {playerAvatar: player.avatar} : {}),
+    ...(Number.isSafeInteger(player.rank) && player.rank > 0 ? {playerRank: String(player.rank)} : {}),
+    ...(Number.isSafeInteger(player.half_stars) && player.half_stars >= 0 ? {playerHalfStars: String(player.half_stars)} : {})};
+}
+
+const SHELL_TABS = {rstris: 'hub', '': 'hub', sprint: 'sprint', marathon: 'marathon', battle: 'battle',
+  practice: 'practice', 'shell-practice': 'practice', room: 'room',
+  ultra: 'hub', survival: 'hub', mono: 'hub', nblox: 'hub'};
+function bindShellMode() {
+  window.arcadePracticeCall = (name, args) => {
+    const mode = args?.[0];
+    if (name === 'blocksShellMode' && typeof mode === 'string' && Object.hasOwn(SHELL_TABS, mode)) {
+      send('arcade-shell-mode', {mode: SHELL_TABS[mode]});
+    }
+  };
+}
+
+const UPSCALE_MODES = new Set(['crisp', 'pixel', 'smooth', 'perf']);
+const UPSCALE_LABELS = {crisp: 'HD Sharp', pixel: 'Pixel Crisp', smooth: 'Smooth HD', perf: 'Max FPS'};
+const UPSCALE_QUALITY = {crisp: 'high', pixel: 'high', smooth: 'best', perf: 'low'};
+const BOXHEAD_RATES = new Set([0, 60, 100, 120, 144]);
+
+function bindDisplay(player, initial) {
+  let mode = UPSCALE_MODES.has(initial.upscale) ? initial.upscale : '';
+  let hudOn = Boolean(initial.perfHud);
+  const hud = document.querySelector('#perf');
+  let rafId = null;
+  let lastTs = 0;
+  let lastPaint = 0;
+  let hitches = 0;
+  const deltas = [];
+  const syncCanvas = () => {
+    const canvas = player?.shadowRoot?.querySelector('canvas');
+    if (canvas) canvas.style.imageRendering = mode === 'pixel' ? 'pixelated' : '';
+  };
+  const applyUpscale = next => {
+    mode = UPSCALE_MODES.has(next) ? next : '';
+    if (mode) document.body.dataset.upscale = mode;
+    else delete document.body.dataset.upscale;
+    syncCanvas();
+  };
+  const stopHud = () => {
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    rafId = null;
+    if (hud) hud.hidden = true;
+  };
+  const stepHud = ts => {
+    if (!hudOn) return stopHud();
+    if (lastTs) {
+      const dt = ts - lastTs;
+      if (dt > 0 && dt < 1000) {
+        deltas.push(dt);
+        if (deltas.length > 90) deltas.shift();
+        if (dt > 34) hitches += 1;
+      }
+    }
+    lastTs = ts;
+    if (hud && ts - lastPaint >= 350 && deltas.length) {
+      lastPaint = ts;
+      const sorted = [...deltas].sort((a, b) => a - b);
+      const avg = deltas.reduce((sum, v) => sum + v, 0) / deltas.length;
+      const p99 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
+      const label = UPSCALE_LABELS[mode] || 'Native';
+      hud.textContent = `${Math.round(1000 / avg)} fps · ${avg.toFixed(1)} ms (p99 ${p99.toFixed(0)} ms) · hitches ${hitches} · ${label}`;
+    }
+    rafId = requestAnimationFrame(stepHud);
+  };
+  const applyHud = next => {
+    hudOn = Boolean(next);
+    if (!hud) return;
+    if (!hudOn) return stopHud();
+    deltas.length = 0;
+    hitches = 0;
+    lastTs = 0;
+    lastPaint = 0;
+    hud.hidden = false;
+    hud.textContent = `Measuring… · ${UPSCALE_LABELS[mode] || 'Native'}`;
+    if (rafId === null) rafId = requestAnimationFrame(stepHud);
+  };
+  applyUpscale(mode);
+  applyHud(hudOn);
+  addEventListener('message', event => {
+    if (event.source !== parent || event.origin !== commons || event.data?.type !== 'arcade-display') return;
+    if (typeof event.data.upscale === 'string') applyUpscale(event.data.upscale);
+    if (typeof event.data.perfHud === 'boolean') applyHud(event.data.perfHud);
+  });
+  return syncCanvas;
 }
 
 addEventListener('message', async event => {
@@ -303,15 +791,23 @@ addEventListener('message', async event => {
   const {launch, settings} = event.data;
   try {
     const shelled = launch.trusted === true && launch.game === 'blocks-shell';
+    const classicFlash = !shelled && launch.kind === 'flash';
+    const display = (settings && typeof settings.display === 'object' && settings.display) || {};
+    const isBoxheadGame = BOXHEAD_GAMES.has(launch.game);
+    const upscale = classicFlash && UPSCALE_MODES.has(display.upscale)
+      ? display.upscale : (classicFlash && isBoxheadGame ? 'crisp' : '');
     if (shelled) document.body.dataset.shell = '';
-    const enableTouch = bindInput(shelled ? {...launch.input, keys: {}} : launch.input);
+    const enableTouch = bindInput(shelled ? {...launch.input, keys: {}} : launch.input,
+      {game: launch.game, mouseAssist: display.mouseAssist, autoPause: display.autoPause});
     // The launch names the pinned package version; its runtime, assets and game API live under it.
     const base = new URL(launch.root || '.', location.href).href.replace(/\/$/, '');
     const practicing = launch.trusted === true && launch.game === 'practice';
     const battlePractice = launch.trusted === true && launch.game === 'battle-practice';
     const pinnedPractice = practicing || battlePractice;
-    const runtime = await loadPlayer(base + '/player/' + (pinnedPractice ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled);
+    const bridged = pinnedPractice || (shelled && launch.bridge === true);
+    const runtime = await loadPlayer(base + '/player/' + (bridged ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled);
     const player = runtime.createPlayer();
+    const syncCanvas = bindDisplay(player, {upscale, perfHud: display.perfHud});
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
     // Observe the successful record acknowledgement without reading protocol bodies.
     const fetch = window.fetch.bind(window);
@@ -344,9 +840,17 @@ addEventListener('message', async event => {
     const trusted = launch.trusted === true;
     const rooms = launch.rooms && typeof launch.rooms.host === 'string' && Number.isInteger(launch.rooms.port)
       ? launch.rooms : null;
+    const requestedRate = isBoxheadGame && BOXHEAD_RATES.has(display.frameRate)
+      ? display.frameRate : (isBoxheadGame ? 60 : launch.frame_rate);
+    const classicConfig = classicFlash ? {
+      scale: 'showAll', forceScale: true, letterbox: 'off',
+      wmode: 'direct', logLevel: 'error', maxExecutionDuration: 15,
+      quality: UPSCALE_QUALITY[upscale] || 'high',
+    } : {};
     player.config = {publicPath: base + '/player/', autoplay: 'on', splashScreen: false,
       contextMenu: 'off', openUrlMode: 'deny', urlRewriteRules: rules,
-      ...(!shelled && launch.frame_rate ? {frameRate: launch.frame_rate} : {}),
+      ...classicConfig,
+      ...(!shelled && requestedRate ? {frameRate: requestedRate} : {}),
       allowScriptAccess: trusted, allowNetworking: trusted ? 'all' : 'internal',
       unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0, socketProxy: roomsProxy(rooms)};
     // Names are imported from the legacy page into the private package.
@@ -358,6 +862,7 @@ addEventListener('message', async event => {
     }
     if (practicing) bindPractice(player);
     if (battlePractice) bindBattlePractice(player);
+    if (shelled && bridged) bindShellMode();
     // A hidden tab or another window takes the keys without a word to the movie. Taking
     // focus from the player tells the shell (its keys-lost hook), which pauses a solo run
     // and shows its keys-off notice in a room match. A key from here could not: Esc and P
@@ -389,6 +894,7 @@ addEventListener('message', async event => {
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
       parameters: {...(shelled && launch.shell_mode ? {startMode: launch.shell_mode} : {}),
+        ...playerVars(launch.player),
         ...roomsVars(rooms),
         ...(launch.state_sync === true ? {stateUrl: base + '/compat/state'} : {}),
         sessionId: launch.session, sessionToken: '', loginId: '1',
@@ -397,6 +903,7 @@ addEventListener('message', async event => {
         isAnalyticsEnabled: 'false', apiUrl: base + '/compat/api', showChallenge: '0',
         prerollId: '-1', foeUserIds: '', blockedToByUserIds: '', theGamePath: ''}});
     status.textContent = '';
+    syncCanvas();
     player.focus({preventScroll: true});
     enableTouch(player);
     if (launch.coop && launch.game === 'boxhead-2play') bindCoop(player);

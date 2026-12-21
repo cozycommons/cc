@@ -59,8 +59,8 @@ def _has_current_user_dep(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
         if not is_depends or not default.args:
             continue
         dep = default.args[0]
-        if (isinstance(dep, ast.Name) and dep.id == "current_user") or (
-            isinstance(dep, ast.Attribute) and dep.attr == "current_user"
+        if (isinstance(dep, ast.Name) and dep.id in {"current_user", "current_user_live"}) or (
+            isinstance(dep, ast.Attribute) and dep.attr in {"current_user", "current_user_live"}
         ):
             return True
     return False
@@ -236,6 +236,7 @@ SQL_LINT_BASELINES = (
     (BACKEND_ROOT / "migrations", 105),
     (BACKEND_ROOT / "cc_mcp" / "migrations", 3),
     (BACKEND_ROOT / "floor_planner" / "migrations", 2),
+    (BACKEND_ROOT / "fridge" / "migrations", 0),
     (BACKEND_ROOT / "trips" / "migrations", 3),
 )
 

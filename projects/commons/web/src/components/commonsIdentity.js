@@ -36,11 +36,11 @@ async function apiBase() {
   return getUrl();
 }
 
-export async function accountRequest(path, { method = 'GET', body, credentials } = {}) {
+export async function commonsRequest(path, { method = 'GET', body, credentials } = {}) {
   const { data } = await client.auth.getSession();
   const token = data?.session?.access_token;
   if (!token) throw new Error('Sign in to manage your account.');
-  const response = await fetch(`${await apiBase()}/account${path}`, {
+  const response = await fetch(`${await apiBase()}${path}`, {
     method,
     credentials,
     headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -48,8 +48,16 @@ export async function accountRequest(path, { method = 'GET', body, credentials }
   });
   if (response.status === 204) return null;
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Something went wrong. Try again.');
+  if (!response.ok) {
+    const error = new Error(typeof payload.detail === 'string' ? payload.detail : 'Something went wrong. Try again.');
+    if (typeof payload.error?.code === 'string') error.code = payload.error.code;
+    throw error;
+  }
   return payload;
+}
+
+export function accountRequest(path, options) {
+  return commonsRequest(`/account${path}`, options);
 }
 
 async function loadProfile(user) {

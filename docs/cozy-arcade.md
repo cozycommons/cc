@@ -161,8 +161,11 @@ can't plan a piece in time, the built-in CPU takes that piece.
 Only the verified movies and Ruffle build advertise their Practice modes. The
 versioned `ruffle-practice-v1.js` player is derived from the archived Ruffle
 by replacing the one verified ExternalInterface glue function. It invokes
-only the Practice hooks for that mode. The stock player, all scored modes, and the
-player frame CSP stay unchanged. To support another build, verify the
+only the Practice hooks for that mode. A shell package whose `player/ruffle.js`
+is that same verified build also gets it: its launch says `bridge: true`, and
+the frame answers only `blocksShellMode(mode)`, the shell's report of the
+catalog mode it entered, by posting `arcade-shell-mode` so the page's mode tabs follow the game. Other scored modes, the stock
+player and the player frame CSP stay unchanged. To support another build, verify the
 event, overlay or opponent input loop for each Practice mode before updating the recognized hashes.
 
 ### Browser regression check
@@ -253,7 +256,8 @@ When it is set (`projects/commons/backend/arcade/origin.py`):
   posts only to its verified parent origin, never `*`. The player origin is
   never its own allowed parent.
 - Frame CSP: `default-src 'none'`, scripts and connections `'self'` only
-  (WebAssembly allowed, eval not), `frame-ancestors` the Commons frontends.
+  (WebAssembly allowed, eval not), media `'self' blob: data:` (Ruffle's silent
+  `data:` audio probe), `frame-ancestors` the Commons frontends.
   Commons page CSP: `frame-src` adds the player frame when the frontend is built
   with `VITE_ARCADE_PLAYER_ORIGIN`.
 
@@ -367,6 +371,18 @@ Keys reach the game only while its frame has keyboard focus. When the page
 itself takes focus during a run (a click on the side panel, say), a **Click to
 keep playing** notice covers the board until a click returns focus to the game.
 
+### Leaderboards
+
+`GET /arcade/leaderboards?scope=everyone|friends` (Commons bearer) ranks one row
+per player from `arcade_standings`: Sprint's best 40-line time, Marathon's best
+score (with its level) and Battle's current rank and stars. Each board has the
+top 10 plus the caller's own row when it falls outside them; ties share a
+place. `friends` limits the board to the caller and everyone they have played
+in a room (`arcade_head_to_head`). Names are the Arcade nickname, else the
+Commons display name. `arcade_leaderboard` and `arcade_rivals` are
+service-role-only SQL functions. The Tetris Friends lobby shows a board per mode
+and the head-to-head list to signed-in players.
+
 The earlier SQLite store was never configured on the deployed backend. Local
 proof databases contain synthetic runs and are not production state. The local
 classic client's accounts and recordings are untouched.
@@ -461,14 +477,15 @@ inside Commons rather than requiring server administration.
 
 `projects/commons/backend/arcade/rooms.py` is the first Arcade service games use for live play:
 small rooms joined by a challenge link and a bounded WebSocket relay between
-their members. The relay forwards opaque game bytes. It does not interpret
-moves, decide winners or record results; results and ratings are a separate
-contract that must not trust a single client's report.
+their members. The relay forwards game bytes without interpreting moves. It
+reads one thing: each player's own `end` message, to record the result of a
+two-player match (below). That record is a friendly head-to-head, not a rating:
+it never moves rank or stars.
 
 It is on by default. Setting `ARCADE_ROOMS=off` disables it so the socket
-refuses the handshake (HTTP 403). No migration, table or credential is
-involved: rooms are in-memory and end when their last member leaves or the
-process restarts.
+refuses the handshake (HTTP 403). Rooms are in-memory and end when their last
+member leaves or the process restarts; only decided match results reach the
+database.
 
 ### Connection and identity
 
@@ -485,6 +502,14 @@ reloaded or reopened page is a new launch session for the same user, so a join
 also takes back that user's seat: one whose socket dropped and is held for the
 grace period, or, in a full room, one whose older socket has not yet been seen
 to close (it gets 4409, as any replaced socket does).
+
+The reloaded page finds that seat itself. `GET /arcade/rooms/held` (Commons
+bearer, API host) returns `{"room": "<room>.<invite>"}` for the user's most
+recently dropped seat still inside its grace period, or `{"room": null}`. The
+Arcade page asks once after loading and, if a seat is held, launches Battle
+with that join code and `rejoin: true`, which the frame passes as the flashvar
+`roomRejoin=1` so the movie can join without a press. The match in
+progress when the page closed still counts as a quit for that player.
 
 ### Envelope
 
@@ -553,6 +578,30 @@ full and every member is ready and connected.
 
 The capability is checked when the socket says hello, not again during a match.
 
+### Match results and head-to-head
+
+When a two-player room starts a match, the relay remembers which member is
+which account. Each movie reports only its own game's end as a reliable message,
+JSON `{"m": match, "k": "end", "reason", "t", "kod", "sent", "height"}`
+(blocks-and-friends `docs/ROOMS.md`). The relay decodes reliable messages for
+that `end` of the current match and, once it holds both, judges them exactly as
+the movie's `BattleRoom.judge` does: one loss (`topout`, `ko`, `quit`) decides
+it, two losses go to whoever fell later, and on time it is knock-outs taken,
+then lines sent, then the lower stack. A member that leaves, is dropped, or
+never returns inside the grace period forfeits a match it has not ended, and a
+reloaded page that marks itself ready without an end counts as `quit`. Each
+match is decided once; a later or duplicate `end` is ignored.
+
+The decided result goes to `arcade_record_match` (migration
+`0112_dice_arcade_head_to_head.sql`) in a worker thread, off the event loop. It
+updates `arcade_head_to_head` from both sides: wins, losses, draws and when the
+pair last played. Guest launches (`g.` capabilities) and a player against
+their own account are never recorded. A modified client can misreport its own
+end, so the record is as trustworthy as the two friends playing.
+
+`GET /arcade/head-to-head` (Commons bearer) lists the caller's opponents, most
+recent first, with their in-game name, avatar tile and record.
+
 ### Deployment path and scaling
 
 The API runs as one uvicorn process (`projects/commons/backend/release.py`), and the relay is
@@ -583,12 +632,14 @@ limits, so a stream client and a text client can share a room.
   movie as the flashvars `roomsHost` and `roomsPort`, and maps exactly that
   pair to `ws(s)://<frame origin>/arcade/rooms/stream`. The name never
   resolves. Guest launches get no rooms.
-- **Who and where.** The launch's `rooms` also carries what the movie shows
-  the other member before a match, since the relay carries no names: `name`
-  (the Commons display name, omitted when there is none) and `avatar` (the
-  player's Arcade tile). It carries `game`, the cabinet id, so a host can share
-  a challenge link, and `room` when the launch asked for one. The frame passes
-  them as the flashvars `playerName`, `playerAvatar`, `roomsLink`
+- **Who and where.** Every signed-in launch, rooms on or off, carries
+  `player`: `name` (the Commons display name, omitted when there is none),
+  `avatar` (the player's Arcade tile) and `rank` (the Battle rank from
+  `arcade_standings`, 1 before any Battle). The frame passes them as the
+  flashvars `playerName`, `playerAvatar` and `playerRank`; the movie shows them
+  to the other member, since the relay carries no names. The launch's `rooms`
+  carries `game`, the cabinet id, so a host can share a challenge link, and
+  `room` when the launch asked for one. The frame passes them as `roomsLink`
   (`<Commons origin>/arcade?game=<game>&room={code}`; the movie fills in
   `{code}`) and `room`. Opening such a link selects that cabinet, and Play
   sends `{game, room}` to `POST /arcade/sessions`. A join code is
@@ -660,3 +711,91 @@ unimplemented; live Battle between players is bead arcade-1nv.9.
 Rooms and relay tests (`projects/commons/backend/tests/test_arcade_rooms.py`) run two or more clients per room through the real socket route: matches start together, reliable messages are ordered, acknowledged and deduplicated, snapshots replace, rooms are isolated, and frame, payload and rate limits, grace expiry, replacement, resume replay and a reopened page reclaiming its seat are enforced. Launch capabilities come from a test double; their database lookup is the existing `Store.session`. The stream tests cover frames split across messages and several frames in one, the hello deadline against trickled bytes, bad and encrypted capabilities, a room shared by a text and a stream client, resume, malformed frames and the shared limits.
 
 Restart verification: a local Chromium run played the original Sprint movie to top-out, observed the server acknowledgement, focused Play again, restarted with Enter and loaded a new player session. This flow used synthetic authentication and an in-memory run store; database persistence is covered separately. The existing blocked blob-worker warning and two console 404 messages remain. No CSP permission was added.
+
+## Web bundles and secret shareable short links
+
+A package manifest (version 3) can also carry asset-free standalone WebGL/WASM bundles (`"kind": "web_bundle"`, `"web_root": "web/<game_id>/"`, `"entry": "web/<game_id>/index.html"`), such as the open-source OpenCE WebGL 2 engine for Halo: Combat Evolved. Players supply their own media locally in browser OPFS storage; no copyrighted game files are stored or served.
+
+- **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
+- **Admin share management (API origin only, verified Commons admins):**
+  - `POST /arcade/web-shares` (or MCP tool `arcade_create_web_share`) mints a 16-character URL-safe capability code (96 bits of OS entropy) pinned to a package version digest with a bounded TTL (`1..8760` hours, default `168`), returning `https://<player-origin>/arcade/s/{code}/` once.
+  - `GET /arcade/web-shares` (or `arcade_list_web_shares`) lists active share metadata without ever exposing raw secret codes. Only SHA-256 hashes of codes are stored in `arcade-packages/shares/web-shares.json.gz`.
+  - `DELETE /arcade/web-shares/{share_id}` (or `arcade_revoke_web_share`) revokes a share immediately; subsequent requests return `404`.
+  - Active shares automatically protect their pinned package version during `PackageStore.prune()`.
+- **Credential-free isolated playback (player origin only when `ARCADE_PLAYER_ORIGIN` is configured):**
+  - `GET /arcade/s/{code}` redirects (`307`) valid codes to `/arcade/s/{code}/` so relative module/WASM paths resolve under the share prefix.
+  - `GET /arcade/s/{code}/{asset_path:path}` serves files strictly inside `web/<game_id>/` with `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, pre-compressed gzip for `.wasm`/`.js`, and a restrictive CSP enabling WebGL 2, WASM, pthreads workers, OPFS, and WebRTC signaling brokers while blocking third-party scripts.
+- **Ephemeral VPS map data and per-account profile sync:**
+  - `GET /arcade/s/{code}/data/maps.json` and `GET /arcade/s/{code}/data/maps/{filename}` stream optional unbacked-up map files staged locally on the VPS under `ARCADE_EPHEMERAL_DATA_DIR/<game_id>/maps` (default `/tmp/cozy-arcade-ephemeral`), gated strictly by a live share code and filename allowlist.
+  - Signed-in Commons accounts sync their OPFS `save/` files, `config.toml`, performance preset, and up to 5 named save-state slots via `GET/PUT /arcade/web-profiles/{game_id}`, or via a game-scoped 7-day `wp.<jwt>` token (`POST /arcade/web-profiles/{game_id}/token` → `GET/PUT /arcade/s/{code}/profile`). Blobs are gzip-compressed (`<= 8 MiB`) in private Storage under `web-profiles/{user_id}/{game_id}.json.gz`.
+
+## Tailnet staging
+
+A private copy of Arcade on a tailnet, for playing with test accounts
+and two-player rooms. It runs the production backend and frontend images built
+from `main`, against its own synthetic Supabase project. It never reads or
+writes production data or uses production credentials. Everything lives in
+`scripts/arcade-staging/`. `<host>` below is the staging machine's tailnet name, `ARCADE_STAGING_TAILNET_HOST`.
+
+| Origin | URL | Serves |
+| --- | --- | --- |
+| Page | `https://<host>:8453/arcade` | frontend image (nginx, production CSP) plus `/staging/` sign-in |
+| Player | `https://<host>:8454` | backend image, player routes only (`ARCADE_PLAYER_ORIGIN`) |
+| API | `https://<host>:8455` | backend image, every other route |
+| Supabase | `https://<host>:8456` | staging project `cozy-arcade-staging` (auth) |
+
+Tailscale Serve keeps the `Host` header, so one backend container answers
+the player and API origins and the player-origin guard separates them as in
+production. The four ports are tailnet-only HTTPS Serve entries; Funnel is off.
+On the host, the containers listen on loopback: API 8871, page 8872, sign-in
+8873, Supabase 56321 (database 56322).
+
+**Sign-in.** Open `https://<host>:8453/staging/` and pick
+an account: `matthew` (Commons admin), `ada`, `grace`, `linus`, `katherine`,
+`alan` or `barbara`. `/staging/as/<name>?next=/arcade` signs in directly. It is
+an ordinary Supabase password grant against the staging project; the
+passwords exist only in the host's state file. The page stores the session the
+way supabase-js does, so the rest of the site is the production bundle. One
+browser profile holds one account; play the second side in a private window
+or another browser profile.
+
+The sign-in service and the API container refuse to start unless
+`ARCADE_STAGING=1`, every origin is `https://<tailnet host>:<port>`, the
+database is the staging project's loopback port, no variable names a
+production host, and no `.env.local` is present (`staging_guard.py`). Production
+never runs these files.
+
+**Commands** (in WSL, from this checkout):
+
+```bash
+python3 scripts/arcade-staging/stack.py setup          # staging Supabase project and host secrets
+python3 scripts/arcade-staging/stack.py deploy         # build main's images if main moved, then swap
+python3 scripts/arcade-staging/stack.py reset          # Arcade runs, standings and profiles back to the seed
+python3 scripts/arcade-staging/stack.py publish PACKAGE.tar.gz
+python3 scripts/arcade-staging/stack.py status
+python3 -m unittest discover -s scripts/arcade-staging  # the guard's tests
+```
+
+**Agents.** `play.mjs` drives the real page in headless Chromium:
+
+```bash
+node scripts/arcade-staging/play.mjs open --as ada --game sprint
+node scripts/arcade-staging/play.mjs sprint --as ada            # plays to the end, checks the saved run
+node scripts/arcade-staging/play.mjs room --as ada --with grace # live Battle room through its join link
+```
+
+Set `ARCADE_STAGING_PLAYWRIGHT` to a `playwright` or `playwright-core`
+package directory when it is not resolvable, and `ARCADE_STAGING_OUT` for
+screenshots and the JSON log.
+
+**Auto-deploy.** A host scheduler runs `deploy.py` every 15 minutes at low
+priority. It skips the pass while the host's player-active marker is fresh. It
+fast-forwards a clean arcade-games `main` and, when it moved, builds the
+package with `sdk/release.py` and publishes it through `/arcade/package` as
+the staging admin. It then runs `stack.py deploy origin/main`, which
+fast-forwards this checkout when it is clean, builds both images for a new
+`main` and swaps the containers. If the new build fails its health checks, the
+previous build is started again. Only the current and previous builds and
+packages are kept. `deployed.json` (WSL state) and `watchdog.json` (host
+state) record the SHAs; `watchdog.json` has `lag: true` when either deployment
+is behind its `origin/main` or the pass failed.

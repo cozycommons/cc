@@ -5,15 +5,17 @@ import {MemoryRouter} from 'react-router-dom';
 import Arcade from './Arcade';
 const shared=vi.hoisted(()=>({session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
-vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:{
+const mockSupabase=vi.hoisted(()=>({
  auth:{getSession:async()=>({data:{session:shared.session}}),
  onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}), signInWithOAuth:vi.fn()}
-}})}));
+}));
+vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:mockSupabase})}));
 vi.mock('../api',()=>({getUrl:()=> 'http://localhost:8000'}));
 beforeEach(()=>{
  shared.bundle={installed:true,can_install:false};
  shared.profile=null;
  shared.session={user:{id:'alice'},access_token:'test-access'};
+ mockSupabase.auth.signInWithOAuth.mockClear();
  vi.stubGlobal('fetch',vi.fn(async(url,options={})=>({ok:true,json:async()=>{
   if(url.endsWith('/account'))return shared.profile ?? {user_id:'alice'};
   if(url.split('?')[0].endsWith('/runs'))return [];
@@ -40,14 +42,26 @@ it('loads server settings and saves the selected handling values',async()=>{
  expect(save[1].headers.Authorization).toBe('Bearer test-access');
 });
 it('points shell players to in-game handling without removing the other drawer controls', async () => {
- shared.bundle = {installed:true, can_install:true, games:[{id:'sprint', title:'Sprint', shell:true}]};
+ shared.bundle = {
+  installed:true, can_install:true,
+  avatar_base:'/arcade/v/abc/assets/main/assets/images/avatars/',
+  avatars:['1.gif', '19.gif', '99.gif'],
+  games:[{id:'sprint', title:'Sprint', shell:true}],
+ };
  renderArcade('/arcade/sprint');
  fireEvent.click(await screen.findByRole('button', {name:'Settings'}));
  expect(await screen.findByText(/set in the game’s own Settings, from its pause menu/)).toBeInTheDocument();
  expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
  expect(screen.queryByLabelText('ARR')).not.toBeInTheDocument();
  expect(screen.getByLabelText('Sound')).toBeInTheDocument();
+ expect(screen.getByLabelText('In-game name')).toBeInTheDocument();
  expect(screen.getByLabelText('Install game package')).toBeInTheDocument();
+ fireEvent.change(screen.getByLabelText('In-game name'), {target: {value: 'Soggy Noodle'}});
+ fireEvent.click(screen.getByRole('button', {name: 'Avatar 19'}));
+ fireEvent.click(screen.getByRole('button', {name: 'Save settings'}));
+ await screen.findByText('Saved');
+ const putCall = fetch.mock.calls.find(([, opts]) => opts.method === 'PUT');
+ expect(JSON.parse(putCall[1].body)).toMatchObject({nickname: 'Soggy Noodle', avatar: '19.gif'});
 });
 it('saves a WASD preset for this game with the profile',async()=>{
  renderArcade();
@@ -197,15 +211,15 @@ it('picks a game from the catalog and launches that game with its own controls a
  expect(JSON.parse(launch[1].body)).toEqual({game:'battle'});
 });
 
-it('shows a Battle run’s match type, and none for an older record',async()=>{
+it('shows a Battle run’s opponent and match type, and none for an older record',async()=>{
  shared.bundle={installed:true,can_install:false,version:'a'.repeat(64),games:[{id:'battle',title:'Battle',frame_rates:[0,60]}]};
  const base=fetch.getMockImplementation();
  fetch.mockImplementation(async(url,options={})=>url.split('?')[0].endsWith('/runs')?{ok:true,json:async()=>[
-  {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing'}},
+  {id:'r1',game:'battle',started_at:2,complete:true,metrics:{won:true,kos:2,match_type:'last-one-standing',opponent:'Grace H.'}},
   {id:'r3',game:'battle',started_at:1.5,complete:true,metrics:{tied:true,kos:0,match_type:'timed'}},
   {id:'r2',game:'battle',started_at:1,complete:true,metrics:{won:false,kos:1}}]}:base(url,options));
  renderArcade('/arcade?game=battle');
- await screen.findByText('Last one standing · 2 KOs');
+ await screen.findByText('vs Grace H. · Last one standing · 2 KOs');
  expect(screen.getByText('Won')).toBeInTheDocument();
  expect(screen.getByText('1 KO')).toBeInTheDocument();
  expect(screen.getByText('Lost')).toBeInTheDocument();
@@ -534,7 +548,20 @@ it('renders classic Flash/WASM games with authentic controls, aspect ratio, and 
  expect(screen.queryByRole('button', {name: 'Settings'})).toBeNull();
  fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
  const iframe = await screen.findByTitle('Boxhead 2Play Rooms game');
- expect(iframe.closest('.arcade-stage').style.getPropertyValue('--stage-aspect')).toBe('640/480');
+ const stageEl = iframe.closest('.arcade-stage');
+ expect(stageEl.style.getPropertyValue('--stage-aspect')).toBe('640/480');
+ expect(Number(stageEl.style.getPropertyValue('--stage-ratio'))).toBeCloseTo(640 / 480, 4);
+ expect(iframe.closest('main.arcade')).toHaveAttribute('data-shell-cabinet');
+ // Live upscaling preset switcher, FPS HUD toggle, and Boxhead Controls drawer
+ const postMessage = vi.fn();
+ Object.defineProperty(iframe, 'contentWindow', {value: {postMessage, focus: vi.fn()}, configurable: true});
+ fireEvent.click(screen.getByRole('button', {name: 'Pixel'}));
+ expect(postMessage).toHaveBeenCalledWith({type: 'arcade-display', upscale: 'pixel', perfHud: false}, 'http://localhost:8000');
+ fireEvent.click(screen.getByRole('button', {name: 'FPS'}));
+ expect(postMessage).toHaveBeenCalledWith({type: 'arcade-display', upscale: 'pixel', perfHud: true}, 'http://localhost:8000');
+ fireEvent.click(screen.getByRole('button', {name: 'Controls'}));
+ expect(screen.getByRole('complementary', {name: 'Boxhead controls and display'})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button', {name: 'Close'}));
  fireEvent.click(screen.getByRole('button', {name: 'Host Co-op'}));
  fireEvent.click(await screen.findByRole('button', {name: 'Open Co-op Room'}));
  expect(await screen.findByDisplayValue(/coop=zomb1234&role=guest/)).toBeInTheDocument();
@@ -574,21 +601,25 @@ it('displays Mods & Previews recipes with TTL states and launches ready builds b
 });
 
 it('renders package-provided game thumbnails and falls back to vector art on error', async () => {
+ const assets = '/arcade/v/' + 'a'.repeat(64) + '/assets/classic/';
+ const thumb = assets + 'strike-force-heroes-2/thumb.png';
  shared.bundle = {
   installed: true,
   can_install: false,
   games: [
-   {id: 'strike-force-heroes-2', title: 'Strike Force Heroes 2', kind: 'flash', group: 'Classic Games',
-    thumb_url: '/arcade/v/' + 'a'.repeat(64) + '/assets/classic/strike-force-heroes-2/thumb.png'},
+   {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash', group: 'Classic Games', thumb_url: assets + 'armor-mayhem/thumb.png'},
+   {id: 'strike-force-heroes-2', title: 'Strike Force Heroes 2', kind: 'flash', group: 'Classic Games', thumb_url: thumb},
   ],
  };
- const {container} = renderArcade('/arcade');
- await screen.findByRole('heading', {name: 'Classic Games'});
- const imgs = container.querySelectorAll('img.arcade-mode-thumb');
- expect(imgs.length).toBeGreaterThanOrEqual(1);
- expect(imgs[0].getAttribute('src')).toBe('http://localhost:8000/arcade/v/' + 'a'.repeat(64) + '/assets/classic/strike-force-heroes-2/thumb.png');
- fireEvent.error(imgs[0]);
- await waitFor(() => expect(container.querySelectorAll('img.arcade-mode-thumb').length).toBe(imgs.length - 1));
+ await act(async () => { renderArcade('/arcade'); });
+ const shelf = within(screen.getByRole('region', {name: 'Classic Games'}));
+ const card = shelf.getByRole('link', {name: 'Strike Force Heroes 2'});
+ const image = card.querySelector('img.arcade-mode-thumb');
+ expect(image).toHaveAttribute('src', 'http://localhost:8000' + thumb);
+ fireEvent.error(image);
+ expect(image).not.toBeInTheDocument();
+ expect(card.querySelector('svg.arcade-mode-art')).toBeInTheDocument();
+ expect(shelf.getByRole('link', {name: 'Armor Mayhem'}).querySelector('img.arcade-mode-thumb')).toBeInTheDocument();
 });
 
 const shellGames = [
@@ -621,6 +652,21 @@ it('puts one Tetris Friends card alongside the classics and launches the hub in 
  fireEvent.click(shelf.getByRole('link', {name: 'Tetris Friends'}));
  await screen.findByTitle('Blocks and Friends game');
  expect(JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/sessions'))[1].body)).toEqual({game: 'rstris'});
+});
+
+it('relaunches Battle into a held room seat and asks the movie to rejoin it', async () => {
+ shared.bundle = {installed: true, games: shellGames};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/rooms/held')
+  ? {ok: true, json: async () => ({room: 'abcdefghijkl.' + 'x'.repeat(24)})}
+  : url.endsWith('/sessions')
+   ? {ok: true, json: async () => ({id: 'shell-rejoin', game: 'blocks-shell', shell_mode: 'battle', title: 'Blocks and Friends'})}
+   : base(url, options));
+ renderArcade();
+ await screen.findByTitle('Blocks and Friends game');
+ const launches = fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'));
+ expect(launches).toHaveLength(1);
+ expect(JSON.parse(launches[0][1].body)).toEqual({game: 'battle', room: 'abcdefghijkl.' + 'x'.repeat(24), rejoin: true});
 });
 
 it.each([['Sprint','sprint'], ['Marathon','marathon'], ['Battle','battle'], ['Practice','shell-practice']])(
@@ -662,6 +708,15 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
  expect(container.querySelector('.arcade-bar .portal-stick')).toBeInTheDocument();
  expect(container.querySelector('.arcade-layout')).toHaveAttribute('data-centered', 'true');
  expect(container.querySelector('.arcade-side')).toBeNull();
+ const shellMode = (mode, origin = 'http://localhost:8000') => fireEvent(window, new MessageEvent('message',
+  {origin, source: iframe.contentWindow, data: {type: 'arcade-shell-mode', mode}}));
+ shellMode('marathon');
+ expect(screen.getByRole('button', {name: /^Marathon/})).toHaveClass('active');
+ shellMode('practice', 'http://evil.test');
+ shellMode('settings');
+ expect(screen.getByRole('button', {name: /^Marathon/})).toHaveClass('active');
+ shellMode('room');
+ expect(screen.getByRole('button', {name: /^2P Room/})).toHaveClass('active');
  const postMessage = vi.fn();
  Object.defineProperty(iframe, 'contentWindow', {value: {postMessage, focus: vi.fn()}, configurable: true});
  fireEvent.click(screen.getByRole('button', {name: /Battle/}));
@@ -671,4 +726,55 @@ it('renders Rstris cover thumb_url, unified portal header, and centered cabinet 
  expect(container.querySelector('main.arcade')).toHaveAttribute('data-theme', 'light');
  fireEvent.click(screen.getByRole('button', {name: 'Dark'}));
  expect(container.querySelector('main.arcade')).toHaveAttribute('data-theme', 'dark');
+});
+
+it('shows leaderboards and head-to-head on the Tetris Friends lobby for a signed-in player only', async () => {
+ shared.bundle = {installed: true, games: shellGames};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.includes('/arcade/leaderboards')
+  ? {ok: true, json: async () => ({scope: 'everyone', size: 10, boards: {sprint: [], marathon: [], battle: []}})}
+  : url.endsWith('/arcade/head-to-head') ? {ok: true, json: async () => ({rivals: []})} : base(url, options));
+ renderArcade('/arcade?game=rstris');
+ for (const mode of ['Sprint', 'Marathon', 'Battle']) {
+  expect(await screen.findByRole('region', {name: mode + ' leaderboard'})).toBeVisible();
+ }
+ expect(await screen.findByRole('region', {name: 'Head-to-head'})).toBeVisible();
+ cleanup();
+ renderArcade('/arcade?game=marathon');
+ expect(await screen.findByRole('region', {name: 'Marathon leaderboard'})).toBeVisible();
+ expect(screen.queryByRole('region', {name: 'Sprint leaderboard'})).toBeNull();
+ cleanup();
+ shared.session = null;
+ fetch.mockClear();
+ fetch.mockImplementation(async url => ({ok: true, json: async () => url.endsWith('/guest/catalog')
+  ? {installed: true, games: shellGames} : {}}));
+ renderArcade('/arcade?game=rstris');
+ await screen.findByRole('button', {name: 'Play Sprint'});
+ expect(screen.queryByRole('region', {name: /leaderboard/})).toBeNull();
+ expect(fetch.mock.calls.some(([url]) => url.includes('leaderboards'))).toBe(false);
+});
+
+it('does not show the focus-loss overlay while on-screen touch controls are active', async () => {
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'launch-touch-away', frame: 'http://localhost:8000/arcade/frame',
+    input: {targets: {left: {code: 'ArrowLeft'}, hard: {code: 'Space'}}}})}
+  : base(url, options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ const frame = await screen.findByTitle('Sprint game');
+ vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+ vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+ fireEvent.click(await screen.findByRole('button', {name: 'Touch controls'}));
+ await act(async () => window.dispatchEvent(new MessageEvent('message', {
+  origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'}
+ })));
+ expect(await screen.findByRole('group', {name: 'On-screen controls'})).toBeVisible();
+ const outside = screen.getByRole('button', {name: 'Touch controls'});
+ outside.focus();
+ await act(async () => {
+  window.dispatchEvent(new Event('focus'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+ });
+ expect(screen.queryByRole('button', {name: /Click to keep playing/})).toBeNull();
 });

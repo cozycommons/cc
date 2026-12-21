@@ -145,7 +145,7 @@ export function makeCoverage(main,api,select,close){
       round=r;flash=f;settings=trial;index=selected;
       api.play(false);
       get("cv-flight").hidden=get("cv-body").hidden=true;
-      get("cv-change").hidden=!flash.kind?.startsWith("kayo_flash_drive_");
+      get("cv-change").hidden=!/kayo_flash/i.test(String(flash.kind || ""));
       get("cv-status").textContent="Checking sightlines from recorded positions…";
       const call=request=new AbortController();
       try{

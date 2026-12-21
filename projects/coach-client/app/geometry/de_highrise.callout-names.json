@@ -1,0 +1,469 @@
+{
+ "about": "Hand-picked names for the groups source_callouts.py finds on de_highrise, borrowed from active-duty maps by role (timing window, long or short lane into a site, high perch, the passage under one, CT connector). Swaths are keyed by the rule that made them, fight spaces by their lowest nav area number, spots by theirs. like is the analogy, why the role it is matched on. game is the nearest name in csgo/NavPlace.db, the only names a nav mesh can hold.",
+ "swaths": {
+  "T spawn": {
+   "name": "T Side",
+   "game": "TSpawn"
+  },
+  "Mid": {
+   "name": "Mid",
+   "game": "Middle"
+  },
+  "A approach": {
+   "name": "A Main",
+   "game": "SideAlley"
+  },
+  "A site": {
+   "name": "A Site",
+   "game": "BombsiteA"
+  },
+  "B approach": {
+   "name": "B Main",
+   "game": "Alley"
+  },
+  "B site": {
+   "name": "B Site",
+   "game": "BombsiteB"
+  },
+  "CT spawn": {
+   "name": "CT Side",
+   "game": "CTSpawn"
+  }
+ },
+ "fights": {
+  "31": {
+   "name": "Long A",
+   "game": "LongA",
+   "like": "Dust2 Long A",
+   "why": "the open outside lane Ts take into A; both sides reach it at about 14 s"
+  },
+  "127": {
+   "name": "Hell",
+   "game": "Hell",
+   "like": "Nuke Hell",
+   "why": "the passage under the roofs (Heaven, Heli Deck) on the way to A Long"
+  },
+  "14": {
+   "name": "Long Doors",
+   "game": "LongDoors",
+   "like": "Dust2 Long Doors",
+   "why": "the T-held mouth of the long route to A; Ts are there 8 s before CTs can be"
+  },
+  "42": {
+   "name": "Heaven",
+   "game": "Heaven",
+   "like": "Nuke Heaven",
+   "why": "the high roof over the approach to A that looks down on the site"
+  },
+  "26": {
+   "name": "Short",
+   "game": "Short",
+   "like": "Dust2 Short",
+   "why": "the short way from Mid onto A; it sees A Site and Mid, CTs get there first"
+  },
+  "1": {
+   "name": "Ladder Room",
+   "game": "Ladder",
+   "like": "Train Ladder Room",
+   "why": "the CT room with the ladder beside A, where CTs hold from 8 s"
+  },
+  "17": {
+   "name": "A Site",
+   "game": "BombsiteA"
+  },
+  "171": {
+   "name": "Library",
+   "game": "BackofA",
+   "like": "Inferno Library",
+   "why": "the small CT room at the back of A, the last part Ts reach"
+  },
+  "24": {
+   "name": "Door",
+   "game": "SideDoor",
+   "like": "Dust2 and Mirage Door",
+   "why": "the doorway from Top Banana into mid; both sides arrive together at about 13 s."
+  },
+  "35": {
+   "name": "Catwalk",
+   "game": "Catwalk",
+   "like": "Mirage Catwalk",
+   "why": "the raised way from Mid onto B; CTs see it 2 s before Ts arrive"
+  },
+  "113": {
+   "name": "Banana",
+   "game": "Banana",
+   "like": "Inferno Banana",
+   "why": "the long T lane into B; Ts are in it 5 s before CTs, where early B fights start"
+  },
+  "43": {
+   "name": "B Site",
+   "game": "BombsiteB"
+  },
+  "50": {
+   "name": "Underpass",
+   "game": "Underpass",
+   "like": "Mirage Underpass",
+   "why": "the lower passage that comes up beside B; CTs reach it 9 s before Ts"
+  },
+  "125": {
+   "name": "Stairs",
+   "game": "TunnelStairs",
+   "like": "Mirage Stairs",
+   "why": "the stairs where the tunnels climb out toward B; CTs get there 6 s first"
+  },
+  "2": {
+   "name": "CT Spawn",
+   "game": "CTSpawn",
+   "why": "where CTs start and the halls and stairs behind both sites; 68 bot deaths in 2,242 rounds"
+  },
+  "3": {
+   "into": "2"
+  },
+  "4": {
+   "name": "Connector",
+   "game": "Connector",
+   "like": "Overpass Connector",
+   "why": "the CT rotate between the sites; it sees B Site and the Ladder Room side of A"
+  },
+  "10": {
+   "name": "Office",
+   "game": "Office",
+   "why": "the pillared office is CT ground over A, and no other map has a room in this role"
+  },
+  "21": {
+   "into": "2"
+  },
+  "70": {
+   "into": "2"
+  },
+  "83": {
+   "into": "2"
+  },
+  "99": {
+   "name": "Hut",
+   "game": "Hut",
+   "like": "Nuke Hut",
+   "why": "the small CT room watching where the tunnels come out by B"
+  },
+  "6": {
+   "name": "Tunnels",
+   "game": "Tunnels",
+   "like": "Dust2 Tunnels",
+   "why": "the T tunnel toward B; Ts are in it 4 s before CTs"
+  },
+  "87": {
+   "name": "Pipe",
+   "game": "Pipe",
+   "like": "Overpass Pipe",
+   "why": "the tight underground junction under mid, where the tunnels split toward B and toward A"
+  },
+  "53": {
+   "name": "Secret",
+   "game": "Secret",
+   "like": "Nuke Secret",
+   "why": "the underground branch from the tunnels toward A"
+  },
+  "195": {
+   "name": "Ramp",
+   "game": "Ramp",
+   "like": "Nuke Ramp",
+   "why": "the T-side way down into the tunnels"
+  },
+  "25": {
+   "name": "Truck",
+   "game": "Truck",
+   "why": "the white truck in the T yard toward A is unmistakable; Outside Long already names the lane"
+  },
+  "45": {
+   "name": "Mid",
+   "game": "Middle"
+  },
+  "46": {
+   "name": "Heli Deck",
+   "game": "Helicopter",
+   "why": "the helicopter platform is unmistakable, and no map has a T-side roof in this role"
+  },
+  "8": {
+   "name": "Top Mid",
+   "game": "TopofMid",
+   "like": "Dust2 Top Mid",
+   "why": "the T end of mid; Ts own it 12 s before CTs and look down mid from it"
+  },
+  "20": {
+   "name": "T Ramp",
+   "game": "TRamp",
+   "like": "Inferno T Ramp",
+   "why": "the T room that feeds Banana"
+  },
+  "9": {
+   "into": "13"
+  },
+  "12": {
+   "into": "13"
+  },
+  "13": {
+   "name": "T Spawn",
+   "game": "TSpawn",
+   "why": "where Ts start and the rooms and yards around it; 55 bot deaths in 2,242 rounds, so no fight needs a finer call"
+  },
+  "16": {
+   "into": "13"
+  },
+  "19": {
+   "into": "13"
+  },
+  "38": {
+   "into": "13"
+  },
+  "90": {
+   "into": "13"
+  },
+  "129": {
+   "into": "13"
+  }
+ },
+ "spots": {
+  "207": {
+   "name": "Car",
+   "game": "LongA",
+   "like": "Dust2 Car",
+   "why": "holds the end of Long A where it opens onto the site, from the corner"
+  },
+  "462": {
+   "name": "Balcony",
+   "game": "Balcony",
+   "like": "Inferno Balcony",
+   "why": "holds A Site and Heaven from the raised ledge on A"
+  },
+  "96": {
+   "name": "Goose",
+   "game": "BombsiteA",
+   "like": "Dust2 Goose",
+   "why": "holds Short and Mid from the corner at the mid entrance to A"
+  },
+  "149": {
+   "name": "Default",
+   "game": "BombsiteB",
+   "like": "Dust2 Default",
+   "why": "the open plant spot in bomb zone B; holds Catwalk and Mid"
+  },
+  "48": {
+   "name": "Coffins",
+   "game": "BackofB",
+   "like": "Inferno Coffins",
+   "why": "holds B from its far side; half its deaths come after 47 s, in retakes"
+  },
+  "79": {
+   "name": "B Doors",
+   "game": "BDoors",
+   "like": "Dust2 B Doors",
+   "why": "holds the CT way into B, from 9 s"
+  },
+  "59": {
+   "name": "Van",
+   "game": "BombsiteB",
+   "like": "Mirage Van",
+   "why": "holds Catwalk's exit onto B from cover on the site"
+  },
+  "366": {
+   "name": "Window",
+   "game": "Window",
+   "like": "Mirage Window",
+   "why": "holds Mid, Catwalk and Door from the high window over mid"
+  },
+  "101": {
+   "name": "Xbox",
+   "game": "Middle",
+   "like": "Dust2 Xbox",
+   "why": "holds Catwalk and B from the cover where they meet Mid"
+  },
+  "103": {
+   "name": "CT Mid",
+   "game": "Middle",
+   "like": "Dust2 CT Mid",
+   "why": "holds Short, Ladder Room and Heaven from the CT end of mid"
+  },
+  "112": {
+   "name": "Logs",
+   "game": "Banana",
+   "like": "Inferno Logs",
+   "why": "holds Banana and T Ramp from the corner at the Banana exit"
+  },
+  "42": {
+   "name": "Vents",
+   "game": "Vents",
+   "like": "Nuke Vents",
+   "why": "holds Heli Deck, Long Doors and Top Mid from the vent roof"
+  },
+  "265": {
+   "name": "Top Hut",
+   "game": "Hut",
+   "like": "Nuke Hut Roof",
+   "why": "holds Underpass and Short from the raised step over Hut"
+  },
+  "24": {
+   "name": "Top Banana",
+   "game": "Banana",
+   "like": "Inferno Top Banana",
+   "why": "the T side of Door at the end of Banana, where Ts stack before going through."
+  }
+ },
+ "points": [
+  {
+   "name": "A Default",
+   "game": "BombsiteA",
+   "like": "Dust2 Default",
+   "why": "the plant spot by the pallet of barrels inside bomb zone A",
+   "at": [
+    1008,
+    716,
+    128
+   ],
+   "r": 90
+  },
+  {
+   "name": "Triple",
+   "game": "Crates",
+   "like": "Mirage Triple",
+   "why": "the three crates (two stacked) at the back of A, cover for holding the site",
+   "at": [
+    1000,
+    1082,
+    128
+   ],
+   "r": 80
+  },
+  {
+   "name": "Firebox",
+   "game": "BombsiteA",
+   "like": "Mirage Firebox",
+   "why": "the cable spools and crate on A where Short comes onto the site",
+   "at": [
+    1192,
+    552,
+    128
+   ],
+   "r": 70
+  },
+  {
+   "name": "Bottom Ladder",
+   "game": "LadderBottom",
+   "like": "Vertigo Ladders",
+   "why": "the foot of the ladder from Long A up to Heaven",
+   "at": [
+    1562,
+    100,
+    128
+   ],
+   "r": 60
+  },
+  {
+   "name": "Top Ladder",
+   "game": "LadderTop",
+   "like": "Vertigo Ladders",
+   "why": "the top of the Long A ladder on the Heaven roof",
+   "at": [
+    1600,
+    0,
+    312
+   ],
+   "r": 80
+  },
+  {
+   "name": "A Window",
+   "game": "Window",
+   "like": "Mirage Window",
+   "why": "the office window over A, a CT perch onto the site",
+   "at": [
+    1382,
+    1621,
+    176
+   ],
+   "r": 100
+  },
+  {
+   "name": "Heli",
+   "game": "Helicopter",
+   "like": "Highrise landmark",
+   "why": "the helicopter on the deck, cover in the middle of the roof",
+   "at": [
+    994,
+    8,
+    321
+   ],
+   "r": 140
+  },
+  {
+   "name": "Mid Box",
+   "game": "Middle",
+   "like": "Mirage and Dust2 boxes",
+   "why": "beside the stack of four crates in Mid, cover between Top Mid and Catwalk",
+   "at": [
+    470,
+    -40,
+    128
+   ],
+   "r": 100
+  },
+  {
+   "name": "Truck",
+   "game": "Truck",
+   "like": "Highrise landmark",
+   "why": "the white truck and trailer at the T end, cover for Ts leaving Top Mid",
+   "at": [
+    1176,
+    -997,
+    129
+   ],
+   "r": 140
+  },
+  {
+   "name": "B Box",
+   "game": "BombsiteB",
+   "like": "Mirage and Dust2 boxes",
+   "why": "the tall metal container where Catwalk comes out onto B",
+   "at": [
+    50,
+    100,
+    128
+   ],
+   "r": 70
+  },
+  {
+   "name": "B Ladder",
+   "game": "Ladder",
+   "like": "Vertigo Ladders",
+   "why": "the foot of the ladder from Underpass up onto B",
+   "at": [
+    -112,
+    588,
+    -32
+   ],
+   "r": 60
+  },
+  {
+   "name": "Ninja",
+   "game": "BombsiteB",
+   "like": "Mirage Ninja",
+   "why": "the hidden nook on B with no view out, a corner entering players must clear",
+   "at": [
+    -550,
+    275,
+    128
+   ],
+   "r": 50
+  },
+  {
+   "name": "Barrels",
+   "game": "Tunnels",
+   "like": "Overpass Barrels",
+   "why": "the six barrels in the tunnels, cover where they meet Pipe",
+   "at": [
+    405,
+    -296,
+    -32
+   ],
+   "r": 70
+  }
+ ]
+}

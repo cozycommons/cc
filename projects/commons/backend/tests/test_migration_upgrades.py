@@ -25,7 +25,7 @@ def shipped_release(tmp_path_factory):
 @pytest.fixture
 def candidate_release(tmp_path):
     backend = tmp_path / "backend"
-    for directory in ("migrations", "commons/migrations", "trips/migrations", "floor_planner/migrations", "cc_mcp/migrations"):
+    for directory in ("migrations", "commons/migrations", "trips/migrations", "floor_planner/migrations", "cc_mcp/migrations", "fridge/migrations"):
         shutil.copytree(REPO / "projects/commons/backend" / directory, backend / directory)
     shutil.copy(REPO / "projects/commons/backend/migration_runner.py", backend)
     shutil.copy(REPO / "projects/commons/backend/schema_catalog_v1.sql", backend)

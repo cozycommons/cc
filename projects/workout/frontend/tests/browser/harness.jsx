@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { Button } from '@ui-sdk/react/button';
 import WorkoutApp from '../../src/workout/App';
 import ActiveWorkoutFlow from '../../src/workout/ActiveWorkoutFlow';
+import { peek, prime } from '../../src/workout/queryCache';
 import { MOCK_SESSION } from '../../src/workout/constants';
 import { createAgent } from '@ui-sdk/react/agent';
 import { registerWorkoutTools } from '../../src/workout/webmcp';
@@ -36,4 +37,13 @@ function Harness() {
 }
 const fixtureUser = { id: '00000000-0000-4000-8000-000000000001' };
 setWorkoutAccount(fixtureUser.id);
+if (new URLSearchParams(location.search).has('calendarCache')) {
+  window.evictCalendarMarkers = key => {
+    const before = peek(fixtureUser.id, key).hasData;
+    for (let month = 1; month <= 12; month++) {
+      prime(fixtureUser.id, `calendarMonth:2020-${String(month).padStart(2, '0')}`, { days: [] });
+    }
+    return { before, after: peek(fixtureUser.id, key).hasData };
+  };
+}
 createRoot(document.getElementById('root')).render(new URLSearchParams(location.search).has('app') ? <WorkoutApp user={fixtureUser} /> : new URLSearchParams(location.search).has('activeSession') ? <main className="jk-workout"><ActiveWorkoutFlow session={MOCK_SESSION} onExit={() => {}} /></main> : <Harness />);

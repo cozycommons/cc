@@ -20,7 +20,7 @@ export function measure(r, me, enemy, t, shot) {
   const bearing = Math.atan2(dy, dx) * 180 / Math.PI;
   const elevation = Math.atan2(dz, Math.hypot(dx, dy)) * 180 / Math.PI;
   const x = wrap(yaw - bearing), y = pitch - elevation;
-  return { t, yaw, bearing, x, y, error: Math.hypot(x, y),
+  return { t, yaw, bearing, elevation, x, y, error: Math.hypot(x, y),
     speed: a[7] == null ? null : a[7] / 100, other: b[7] == null ? null : b[7] / 100 };
 }
 
@@ -28,10 +28,24 @@ export function fights(r) {
   return (r.intel?.fights || []).filter(f => f.enemy && r.tracks[f.me]?.length && r.tracks[f.enemy]?.length);
 }
 
-export function analyze(r, f) {
+export function sightOffset(clip, at) {
+  const metrics = clip?.metrics_json || {};
+  const v = at?.y ?? metrics.sight_v_deg;
+  if (metrics.height_difference) return metrics.height_difference;
+  if (!Number.isFinite(v)) return '';
+  if (Math.abs(v) >= 3 && at?.elevation * v < 0 && Math.abs(at.elevation) >= Math.abs(v) / 2) {
+    return at.elevation > 0 ? 'above you' : 'below you';
+  }
+  return Math.abs(v) <= 1 ? 'head height' : Math.abs(v).toFixed(1) + '° ' + (v < 0 ? 'low' : 'high');
+}
+
+export function analyze(r, f, clip) {
   const { me, enemy, t, enemy_saw: sight } = f;
   // An earlier encounter with the same player isn't evidence of this peek.
-  const contact = !sight?.smoked && sight?.you_t != null && t - sight.you_t <= 3.5 && sight.you_t <= t
+  const measured = clip?.metrics_json?.sight_in_round_ms;
+  const contact = Number.isFinite(measured) && measured / 1000 >= r.start && measured / 1000 <= t + .005
+    ? Math.min(t, measured / 1000)
+    : !sight?.smoked && sight?.you_t != null && t - sight.you_t <= 3.5 && sight.you_t <= t
     ? sight.you_t : null;
   const start = contact ?? Math.max(r.start, t - 1.6);
   const shots = r.shots.filter(s => s[1] === me && s[0] >= start && s[0] <= t + 0.01);

@@ -2,7 +2,7 @@ import { coachFetch } from "./coachBridge.js";
 import { makeCoverage } from "./coverage.js";
 import { throwLesson } from "./throw-lesson.js";
 import { comparison as createComparison } from "./what-if.js";
-import { flashPerspectives, analyze, correction, fights, nearest, timeline, wrap } from "./study-analysis.js";
+import { flashPerspectives, analyze, correction, fights, nearest, sightOffset, timeline, wrap } from "./study-analysis.js";
 
 const paths = {
   play:"M7 4v16l13-8z", pause:"M8 5v14M16 5v14", prev:"M5 5v14M19 5L9 12l10 7z",
@@ -12,7 +12,7 @@ const paths = {
   focus:"M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5M12 9v6m-3-3h6",
 };
 const icon = id => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[id] + '"/></svg>';
-const button = (id, text) => '<button id="fs-' + id + '" title="' + text + '" aria-label="' + text + '">' + icon(id) + '</button>';
+const button = (id, text) => '<button type="button" id="fs-' + id + '" title="' + text + '" aria-label="' + text + '">' + icon(id) + '</button>';
 const $ = id => document.getElementById("fs-" + id);
 const clock = t => (t < 0 ? "−" : "") + String(Math.floor(Math.abs(t) / 60)).padStart(2,"0") + ":" + (Math.abs(t) % 60).toFixed(2).padStart(5,"0");
 const direction = d => Math.abs(d).toFixed(1) + "° " + (d < 0 ? "left" : "right");
@@ -25,73 +25,46 @@ export function createStudy(api) {
   let guide = null, review = null;
   let predicting = false, guess = null, hold = 0.5;
   let compared, comparison, pending = 0, loading = false, notice = "", lastPlaying, lastNote, lastGraph;
-  const { visual, qs, stage, hostEl, signal, onBack, onToggleFullTools, onShare } = api;
+  let active = true;
+  let currentClip, phase, freezeTimer;
+  const playlist = api.playlist;
+  function clearFreeze() {
+    clearTimeout(freezeTimer);
+    phase = null;
+  }
+  api.signal.addEventListener("abort", clearFreeze);
+  const { visual, qs, stage, hostEl, signal } = api;
+  const stageHomeParent = stage.parentElement;
+  const stageHomeNext = stage.nextSibling;
   const main = document.createElement("div");
   main.id = "fs-shell";
   (hostEl || document.body).append(main);
   main.innerHTML = `
-    <div class="fs-top">
-      <button type="button" id="fs-exit" class="coach-studio-back" aria-label="Back to Tape">← Tape</button>
-      <strong id="fs-map"></strong>
-      <select id="fs-round" aria-label="Round"></select>
-      <button id="fs-clips" aria-expanded="false">Clips</button><div class="fs-fights">${button("back","Previous fight")}<select id="fs-fight" aria-label="Fight"></select>${button("forward","Next fight")}</div>
-      <div class="coach-mode-seg" role="group" aria-label="Viewer mode">
-        <button type="button" class="is-active" aria-pressed="true" disabled>Fight Study</button>
-        <button type="button" id="fs-full">Full Replay</button>
-      </div>
-      <button type="button" id="fs-share" hidden>Share</button>
+    <div id="fs-subbar">
+      <div id="fs-modes">${["Watch","Aim","Movement","Utility","Opponent"].map(m=>'<button type="button" data-mode="'+m.toLowerCase()+'">'+m+'</button>').join("")}</div>
+      <div class="fs-fights">${button("back","Previous fight")}<select id="fs-fight" aria-label="Fight"></select>${button("forward","Next fight")}</div>
     </div>
-    <div id="fs-modes">${["Watch","Aim","Movement","Utility","Opponent"].map(m=>'<button data-mode="'+m.toLowerCase()+'">'+m+'</button>').join("")}</div>
     <div id="fs-unavailable" role="status" hidden></div>
     <div id="fs-style" hidden role="group" aria-label="Flash presentation">
-      <button id="fs-game">Game view</button><button id="fs-study">Analysis</button>
+      <button type="button" id="fs-game">Game view</button><button type="button" id="fs-study">Analysis</button>
       <select id="fs-listen" aria-label="Flash audio" hidden><option value="actual">Hear original</option><option value="trial">Hear trial</option></select>
     </div>
     <div id="fs-film"></div>
     <div id="fs-strip">
       <div id="fs-marks"></div>
       <input type="range" id="fs-seek" min="0" max="1" step=".0001" aria-label="Seek between events">
-      <div class="fs-controls"><button id="fs-tools" aria-expanded="false">More</button><time id="fs-clock"></time><nav>${button("prev","Previous event")}${button("play","Play")}${button("next","Next event")}</nav>
-        <div>${button("volume","Directional sound")}<button id="fs-rate" title="Playback speed">1×</button>${button("loop","Loop clip")}${button("focus","Expand viewer")}</div>
+      <div class="fs-controls"><button type="button" id="fs-tools" aria-expanded="false">More</button><time id="fs-clock"></time><nav>${button("prev","Previous event")}${button("play","Play")}${button("next","Next event")}</nav>
+        <div>${button("volume","Directional sound")}<button type="button" id="fs-rate" title="Playback speed">1×</button>${button("loop","Loop clip")}${button("focus","Expand viewer")}</div>
       </div>
     </div>
     <div id="fs-lesson"><div class="fs-copy"><small id="fs-tag"></small><h2 id="fs-head"></h2><p id="fs-note"></p></div>
-    <button id="fs-guide" hidden></button><div id="fs-analysis"><div id="fs-chart"></div>
+    <button type="button" id="fs-guide" hidden></button><div id="fs-analysis"><div id="fs-chart"></div>
       <label id="fs-hold" hidden>Adjust hold <input id="fs-amount" type="range" min="10" max="100" value="50" step="5"><output id="fs-percent">50%</output></label>
       <div id="fs-adjust" hidden><label>Yaw <input id="fs-yaw" type="range" min="-75" max="75" value="0"><output id="fs-y"></output></label>
       <label>Pitch <input id="fs-pitch" type="range" min="-55" max="55" value="0"><output id="fs-p"></output></label>
       <select id="fs-kind" aria-label="Throw type"><option value="overhand">Overhand</option><option value="underhand">Underhand</option></select></div>
     </div>
-    <div class="fs-actions"><button id="fs-check" hidden>Check coverage</button><button id="fs-predict">Call the angle</button><button id="fs-alt"></button><button hidden id="fs-compare"></button><button id="fs-replay">Replay approach</button></div></div>`;
-  $("exit").onclick = () => onBack?.();
-  $("full").onclick = () => onToggleFullTools?.();
-  const shareBtn = $("share");
-  if (shareBtn && typeof onShare === "function") {
-    shareBtn.hidden = false;
-    shareBtn.onclick = async () => {
-      const prev = shareBtn.textContent;
-      shareBtn.disabled = true;
-      shareBtn.textContent = "Copying…";
-      try {
-        const result = await onShare({ round: r?.round ?? 0, t: Number(api.time().toFixed(2)), mode: "study" });
-        const copied = typeof result === "object" ? result?.copied : Boolean(result);
-        const url = typeof result === "object" ? result?.url : "";
-        if (copied) {
-          shareBtn.textContent = "Link copied!";
-        } else if (url) {
-          window.prompt("Copy this unlisted share link:", url);
-          shareBtn.textContent = "Link ready";
-        } else {
-          shareBtn.textContent = "Copy failed";
-        }
-      } catch {
-        shareBtn.textContent = "Copy failed";
-      } finally {
-        shareBtn.disabled = false;
-        setTimeout(() => { if (shareBtn.isConnected) shareBtn.textContent = prev; }, 2200);
-      }
-    };
-  }
+    <div class="fs-actions"><button type="button" id="fs-check" hidden>Check coverage</button><button type="button" id="fs-predict">Call the angle</button><button type="button" id="fs-alt"></button><button type="button" hidden id="fs-compare"></button><button type="button" id="fs-replay">Replay approach</button></div></div>`;
   $("film").append(stage);
   stage.insertAdjacentHTML("beforeend", '<div id="fs-view"></div><div id="fs-state"></div><button id="fs-place" aria-label="Mark the expected head position" hidden></button>');
   const pov=document.createElement("select");
@@ -108,9 +81,9 @@ export function createStudy(api) {
   function selectedOpponent(){
     return duel.perspectives?.find(p=>p.id===pov.value);
   }
-  for (const name of ["clips","tools"]) {
-    $(name).onclick=()=>{
-      $(name).setAttribute("aria-expanded",main.classList.toggle("show-"+name));
+  if ($("tools")) {
+    $("tools").onclick=()=>{
+      $("tools").setAttribute("aria-expanded",main.classList.toggle("show-tools"));
       window.dispatchEvent(new Event("resize"));
     };
   }
@@ -170,27 +143,29 @@ export function createStudy(api) {
         body:JSON.stringify({index:r.flashes.indexOf(flash),observer:agent.id,reaction:"recorded",kind,yaw,pitch})
       });
       const data=await res.json();
-      if(id!==pending || kind!==$("kind").value || yaw!==+$("yaw").value || pitch!==+$("pitch").value)return;
+      if(signal.aborted || id!==pending || !$("teach") || kind!==$("kind").value || yaw!==+$("yaw").value || pitch!==+$("pitch").value)return;
       if(!res.ok || !data.pov || !data.path?.length)throw Error(data.error||"No flight available");
       guide=review=null;
       switchMode("watch");
       original={range:{from:duel.from,to:duel.to},marks:duel.marks,looping};
       teaching.start(r,flash,agent,data,kind,yaw,pitch,chapter,time);
     }catch(e){
-      if(id===pending){
+      if(!signal.aborted && id===pending && $("teach")){
         put("teach","Retry lesson");
         put("state",e.message);
         if(!pair.active && mode==="opponent"){pair.start("recorded");syncStyle();}
       }
     }finally{
-      $("teach").disabled=false;
-      if($("teach").textContent==="Preparing lesson…")put("teach","Teach me this throw");
+      if(!signal.aborted && $("teach")){
+        $("teach").disabled=false;
+        if($("teach").textContent==="Preparing lesson…")put("teach","Teach me this throw");
+      }
     }
   }
   $("teach").onclick=()=>teach();
   let useGame=qs.get("style")!=="analysis";
   function syncStyle(){
-    const enabled=mode==="opponent" && selectedOpponent() && duel.flash.kind?.startsWith("kayo_flash_drive_");
+    const enabled=mode==="opponent" && selectedOpponent() && /kayo_flash/i.test(String(duel.flash?.kind || ""));
     $("style").hidden=!enabled;
     // Hide local-only tucked-hold control (not backed in cloud mode).
     cover.hidden = true;
@@ -319,7 +294,7 @@ export function createStudy(api) {
       b.hidden=!pov.hidden && !["watch","utility"].includes(b.dataset.mode);
       if (b.dataset.mode==="watch") b.textContent=pov.hidden?"Watch":"My POV";
       b.setAttribute("aria-pressed", b.dataset.mode === mode);
-      const unavailable = (b.dataset.mode === "utility" && !(flash?.path?.length || flash?.pop)) ||
+      const unavailable = (b.dataset.mode === "utility" && !(flash?.path?.length || flash?.pop) && !roundThrows().length) ||
         (b.dataset.mode === "opponent" && !enemy) || (b.dataset.mode === "movement" && !duel.at) ||
         (b.dataset.mode === "aim" && !duel.at);
       b.setAttribute("aria-disabled",String(unavailable));
@@ -329,8 +304,7 @@ export function createStudy(api) {
     put("view", mode === "opponent" ? (selectedOpponent()?.agent || duel.enemy_agent) + "  /  POV" :
       mode === "movement" ? "Approach  /  3D" : mode === "utility" ? "Flash  /  Follow" :
       (r.players[me]?.agent || "Player") + "  /  POV");
-    // Hide local-only coverage button (not backed in cloud mode).
-    $("check").hidden = true;
+    $("check").hidden = !duel.flash?.pop;
     const canSim = Boolean(flash?.kind && String(flash.kind).toLowerCase().includes("kayo_flash"));
     $("alt").hidden = mode === "opponent" || mode === "watch" || (mode === "aim" && (Math.abs(duel.at.x)>=80 || Math.abs(duel.at.y)>=80)) || (mode === "utility" && !canSim);
     $("predict").hidden = mode!=="watch" || !duel.at;
@@ -340,8 +314,8 @@ export function createStudy(api) {
     $("adjust").hidden = !(mode === "utility" && alt);
     $("chart").hidden = !$("adjust").hidden;
     main.dataset.mode = mode;
-    // Keep local-only What-if / Teach / Coverage comparison bar hidden in cloud mode.
-    pair.sync(r, null, null);
+    cover.hidden = !(mode === "opponent" && enemy);
+    pair.sync(r, duel.flash, mode === "opponent" ? selectedOpponent() : null);
     syncStyle();
     lastNote = lastGraph = null;
     api.invalidate();
@@ -408,11 +382,7 @@ export function createStudy(api) {
     sync();
     if (guide && mode==="utility" && !$("alt").hidden) $("alt").click();
   }
-  function syncLink() {
-    // Embedded inside Cozy Coach SPA; avoid mutating browser history URL.
-  }
-  let linkTimer;
-  function select(index, t) {
+  function select(index, t, preservePlaying = false, clip = null) {
     exitCoverage();savedHold=0;
     exitTeaching();
     guide=null;
@@ -433,8 +403,10 @@ export function createStudy(api) {
       duel = { me:isolated.player, flash:isolated, from:Math.max(r.start,isolated.t-1),
         to:Math.min(r.end,(isolated.pop?.[0]??isolated.t+2)+(qs.has("book")?2.6:2)), marks,
         trace:[], shots:[], start:isolated.t, t:isolated.t };
-    } else if (f) duel = analyze(r,f);
-    else {
+    } else if (f) {
+      duel = analyze(r, f, clip);
+      if (duel.at) duel.offset = sightOffset(clip, duel.at);
+    } else {
       const flash = r.flashes.find(a=>a.player===me);
       duel = { me, from:r.start, to:r.end, flash, marks:[],
         trace:[], shots:[], start:r.start, t:r.end };
@@ -452,8 +424,8 @@ export function createStudy(api) {
     $("back").disabled = !index && !r.round;
     $("forward").disabled = index >= (all.length || $("fight").length)-1 && r.round >= r.rounds.length-1;
     switchMode(isolated && (isolated.path?.length || isolated.pop) ? "utility" : "watch");
-    const safeT = t != null && t < duel.to - 0.15 ? t : null;
-    jump(safeT ?? duel.from);
+    const safeT = t != null && t >= duel.from && t < duel.to - 0.15 ? t : null;
+    jump(safeT ?? duel.from, preservePlaying);
   }
   function renderMarks(){
     ruler = timeline(duel);
@@ -467,16 +439,15 @@ export function createStudy(api) {
       $("marks").append(b);
     }
   }
-  async function open(n, t, last=false, requested=null, fightAt=null) {
+  async function open(n, t, last=false, requested=null, fightAt=null, clip=null) {
     if (loading) return;
     loading = true;
     pending++;
     api.play(false);
     main.inert = true;
     try {
-      r = await api.load(n);
-      put("map", r.map);
-      $("round").replaceChildren(...r.rounds.map(a=>new Option("Round "+(a.n+1), a.n,false,a.n===r.round)));
+      if (!playlist || r?.round !== n) r = await api.load(n);
+      if (signal.aborted) return;
       const all = fights(r);
       $("fight").replaceChildren(...all.map((a,i)=>new Option((i+1)+" / "+all.length+" · "+a.enemy_agent,i)));
       if (!all.length) $("fight").add(new Option("Full round",0));
@@ -485,11 +456,54 @@ export function createStudy(api) {
       const targetT = fightAt ?? t;
       const index = targetT != null && all.length ? all.reduce((best,f,i)=>Math.abs(targetT-f.t)<Math.abs(targetT-all[best].t)?i:best,0)
         : last ? (all.length || $("fight").length)-1 : 0;
-      select(Number.isInteger(requested) && requested>=0 && requested<$("fight").length ? requested : index,t);
+      if (playlist && (!all[index] || targetT == null || Math.abs(targetT - all[index].t) > .03)) {
+        throw Error("No tracked duel at this time. Choose another clip.");
+      }
+      select(Number.isInteger(requested) && requested>=0 && requested<$("fight").length ? requested : index,t,false,clip);
     } finally {
       main.inert = loading = false;
     }
   }
+  async function reviewClip() {
+    if (loading || signal.aborted) return;
+    while (!signal.aborted && playlist() && playlist() !== currentClip) {
+      clearFreeze();
+      currentClip = playlist();
+      const { clip, onSight, onError } = currentClip;
+      try {
+        await open(clip.round_num, null, false, null, clip.metrics_json.t_in_round_ms / 1000, clip);
+      } catch (error) {
+        if (!signal.aborted && currentClip === playlist()) onError(error.message);
+        continue;
+      }
+      if (signal.aborted || currentClip !== playlist()) continue;
+      const anchor = duel.contact ?? duel.t;
+      duel.from = Math.max(r.start, anchor - 2);
+      duel.to = Math.min(r.end, Math.max(duel.t + .25, anchor + 1));
+      phase = duel.at ? "approach" : "result";
+      onSight(duel.offset || "No clear sight");
+      jump(duel.from, true);
+    }
+  }
+
+  function updatePlaylist(t, playing) {
+    if (!phase || currentClip !== playlist()) return;
+    if (phase === "approach" && t >= duel.contact) {
+      phase = "freeze";
+      freezeTimer = setTimeout(() => {
+        if (currentClip !== playlist()) return;
+        phase = "result";
+        api.play(true);
+      }, 2000);
+    } else if (phase === "result" && !playing && t >= duel.to) {
+      phase = "done";
+      currentClip.onEnd();
+    }
+    put("view", phase === "freeze" ? "Frozen at first sight" : phase === "approach" ? "Approach"
+      : t >= duel.t ? (duel.kind === "kill" ? "Kill" : "Death") : "Result");
+    main.style.setProperty("--clip-progress", String((t - duel.from) / Math.max(.01, duel.to - duel.from)));
+  }
+
   function navigate(step) {
     const i = $("fight").selectedIndex + step;
     const count = fights(r).length || $("fight").length;
@@ -498,15 +512,33 @@ export function createStudy(api) {
     else open(r.round+step,null,step<0).catch(fail);
   }
   function fail(error) { put("state",error.message); }
-  $("round").onchange = () => open(+$("round").value).catch(fail);
   $("fight").onchange = () => select(+$("fight").value);
   $("back").onclick = () => navigate(-1);
   $("forward").onclick = () => navigate(1);
+  function roundThrows() {
+    const own = r.flashes.filter(f => f.player && r.players[f.player]?.me);
+    const offset = $("fight").length - own.length;
+    return own.map((flash, i) => ({ flash, index: offset + i })).filter(({ flash }) => flash.path?.length || flash.pop);
+  }
+
   function openLens(next){
+    if (next === "utility" && !(duel.flash?.path?.length || duel.flash?.pop)) {
+      const choices = roundThrows();
+      $("unavailable").hidden = false;
+      put("unavailable", choices.length ? "No flash near this fight. Pick a throw from this round." : "No recorded flash in this round. Try another round.");
+      for (const { flash, index } of choices) {
+        const choice = document.createElement("button");
+        choice.type = "button";
+        choice.textContent = clock(flash.t) + " · " + flash.label;
+        choice.onclick = () => select(index);
+        $("unavailable").append(choice);
+      }
+      return;
+    }
     const tab=$("modes").querySelector('[data-mode="'+next+'"]');
     if(tab?.getAttribute("aria-disabled")==="true"){
       $("unavailable").hidden=false;
-      put("unavailable",next==="utility"?"No recorded flash near this fight. Choose another clip.":next==="opponent"?"No tracked opponent for this clip.":"No reliable first sight for this fight. Use Watch or Opponent to review the exchange.");
+      put("unavailable",next==="opponent"?"No tracked opponent for this clip.":"No reliable first sight for this fight. Use Watch or Opponent to review the exchange.");
       return;
     }
     const contact=duel.contact??duel.t;
@@ -518,6 +550,8 @@ export function createStudy(api) {
   }
   $("modes").onclick = e => { if(e.target.dataset.mode) openLens(e.target.dataset.mode); };
   $("seek").oninput = () => jump(ruler.time(+$("seek").value));
+  $("seek").addEventListener("pointerup", () => $("seek")?.blur(), { signal });
+  $("seek").addEventListener("change", () => $("seek")?.blur(), { signal });
   function step(dir) {
     const marks = dir>0 ? duel.marks : [...duel.marks].reverse();
     jump(marks.find(m=>(m.t-api.time())*dir>.015)?.t ?? (dir>0?duel.to:duel.from));
@@ -543,10 +577,16 @@ export function createStudy(api) {
   const audio = document.getElementById("btn-audio");
   $("volume").setAttribute("aria-pressed",audio.getAttribute("aria-pressed") || "false");
   $("volume").onclick = () => { audio.click(); $("volume").setAttribute("aria-pressed",audio.getAttribute("aria-pressed")); };
-  $("full").onclick = () => onToggleFullTools?.({ round: r?.round ?? 0, t: api.time() });
   $("replay").onclick = () => jump(tucked ? (selectedOpponent()?duel.flash.t-.35:tucked.pose[0]-1) : mode==="utility" ? duel.flash.t-.35 : mode==="movement" ? duel.start-2.5 : mode==="aim" ? duel.start-.5 : duel.from, true);
   document.addEventListener("keydown",e=>{
-    if (!duel || loading || e.altKey || e.ctrlKey || e.metaKey || e.target.matches("input,select")) return;
+    if (playlist || !active || !duel || loading || e.altKey || e.ctrlKey || e.metaKey || e.target.matches("input,select,textarea")) return;
+    if (e.key === "Escape" && main.classList.contains("expanded")) {
+      e.preventDefault();
+      main.classList.remove("expanded");
+      $("focus")?.setAttribute("aria-pressed", "false");
+      window.dispatchEvent(new Event("resize"));
+      return;
+    }
     if (e.code==="Space" && !e.target.matches("button")) { e.preventDefault(); $("play").click(); }
     if (e.key==="ArrowLeft" || e.key==="ArrowRight") {
       e.preventDefault();
@@ -678,7 +718,7 @@ export function createStudy(api) {
         (flash.path?.length>1?"Replay the throw to follow it.":"Only the pop is located. The flight was not recorded.")];
     }
     if (mode==="movement" && alt) {
-      if (!visual.comparison) return ["Movement", "No shorter route to compare", "There isn’t enough continuous movement for a half-metre step back."];
+      if (!visual.comparison) return ["Movement", "No shorter route to compare", "There isn’t enough continuous movement for a half-meter step back."];
       const change = !comparison ? "Visibility unavailable" : comparison.after
         ? (comparison.before ? "Both sightlines look blocked" : "The earlier stop keeps cover between you")
         : (comparison.before ? "The earlier stop opens the angle" : "The earlier stop still exposes you");
@@ -703,6 +743,8 @@ export function createStudy(api) {
           "Your view turned "+direction(delta.turn)+". The bearing to "+name+" shifted "+direction(delta.shift)+". Both players affect that angle." :
           "The view changed too much to isolate a small correction."];
       }
+      if (duel.offset?.endsWith(" you")) return ["First sight", name + " was " + duel.offset,
+        "The change in elevation accounts for the gap. Check the angle before adjusting your aim."];
       return ["Estimated first sight · static map",Math.abs(at.x)<.3 ? "Centered horizontally" : "You held "+direction(at.x),
         "Your aim was "+Math.abs(at.y).toFixed(1)+"° "+(at.y<0?"low":"high")+" relative to "+name+"’s head. Step to Shot to see how the gap changed."];
     }
@@ -753,13 +795,75 @@ export function createStudy(api) {
     slow:t=>teaching.slow(t),
     get tracking(){return visual.tracking;},
     get practice(){return coverage.flight || teaching.trial;},
-    get gameFlash(){return (coverage.flash?.kind?.startsWith("kayo_flash_drive_") && coverage.flash) || teaching.flash || (useGame && !$("style").hidden ? duel.flash : null);},
+    get gameFlash(){return (/kayo_flash/i.test(String(coverage.flash?.kind || "")) && coverage.flash) || teaching.flash || (useGame && !$("style").hidden ? duel.flash : null);},
     get trialKind(){return $("kind").value;},
     get trialAudio(){return $("listen").value==="trial";},
     get trial(){return pair.trial;},
     get hiddenPlayer(){return predicting ? duel.enemy : null;},
-    get begin(){return duel?.from ?? 0;}, get end(){return stopAt ?? duel?.to ?? Infinity;}, get loop(){return stopAt==null && looping;},
+    get begin(){return duel?.from ?? 0;}, get end(){return phase === "approach" ? duel.contact : stopAt ?? duel?.to ?? Infinity;}, get loop(){return stopAt==null && looping;},
+    getShareState() {
+      return {
+        round: r?.round ?? 0,
+        t: Number(api.time().toFixed(2)),
+        mode: "study",
+        clip: $("fight")?.selectedIndex ?? 0,
+        lens: mode,
+      };
+    },
+    openRound(n) {
+      return open(n).catch(fail);
+    },
+    activate(roundObj, opts = {}) {
+      active = true;
+      main.hidden = false;
+      if (stage.parentElement !== $("film")) $("film").append(stage);
+      const viewTag = stage.querySelector("#fs-view");
+      const stateTag = stage.querySelector("#fs-state");
+      if (viewTag) viewTag.hidden = false;
+      if (stateTag) stateTag.hidden = false;
+      if (roundObj) {
+        r = roundObj;
+        const all = fights(r);
+        $("fight").replaceChildren(...all.map((a, i) => new Option((i + 1) + " / " + all.length + " · " + a.enemy_agent, i)));
+        if (!all.length) $("fight").add(new Option("Full round", 0));
+        const mine = r.flashes.filter(a => a.player && r.players[a.player]?.me);
+        for (const flash of mine) $("fight").add(new Option(clock(flash.t) + " · " + flash.label, $("fight").length));
+        const targetT = opts.fightAt ?? opts.t ?? api.time();
+        const index = targetT != null && all.length
+          ? all.reduce((best, f, i) => Math.abs(targetT - f.t) < Math.abs(targetT - all[best].t) ? i : best, 0)
+          : 0;
+        const chosen = Number.isInteger(opts.clip) && opts.clip >= 0 && opts.clip < $("fight").length ? opts.clip : index;
+        select(chosen, opts.t ?? null, Boolean(opts.playing));
+      }
+      const tab = opts.lens ? [...$("modes").children].find(b => b.dataset.mode === opts.lens && b.getAttribute("aria-disabled") !== "true") : null;
+      if (tab && !tab.hidden) switchMode(tab.dataset.mode);
+    },
+    deactivate() {
+      active = false;
+      clearFreeze();
+      cancelStep();
+      resetPrediction();
+      clearTimeout(debounce);
+      pending++;
+      exitCoverage();
+      exitTeaching();
+      pair.clear?.();
+      clearCover();
+      visual.clear?.();
+      main.hidden = true;
+      const viewTag = stage.querySelector("#fs-view");
+      const stateTag = stage.querySelector("#fs-state");
+      const placeBtn = stage.querySelector("#fs-place");
+      if (viewTag) viewTag.hidden = true;
+      if (stateTag) stateTag.hidden = true;
+      if (placeBtn) placeBtn.hidden = true;
+      if (stageHomeParent && stage.parentElement !== stageHomeParent) {
+        stageHomeParent.insertBefore(stage, stageHomeNext);
+      }
+    },
+    reviewClip,
     async start() {
+      if (playlist) return reviewClip();
       const t = qs.has("t") ? Number(qs.get("t")) : null;
       const fightAt = qs.has("fightAt") ? Number(qs.get("fightAt")) : null;
       await open(
@@ -768,16 +872,12 @@ export function createStudy(api) {
         false,
         qs.has("clip")?Number(qs.get("clip")):null,
         Number.isFinite(fightAt)?fightAt:null,
+        api.initialClip,
       );
       if (qs.has("flashIndex")) {
         const flash = r.flashes[Number(qs.get("flashIndex"))];
         const pos = r.flashes.filter(a=>r.players[a.player]?.me).indexOf(flash);
         if (pos >= 0) select(Math.max(1,fights(r).length)+pos, t);
-      }
-      if (qs.has("book")) {
-        const back = main.querySelector(".fs-top a");
-        back.href = "/my-flashes?" + new URLSearchParams({match:r.match_id, throw:qs.get("book")});
-        back.setAttribute("aria-label","Back to my flashes");
       }
       const tab = [...$("modes").children].find(b=>b.dataset.mode===qs.get("lens")&&b.getAttribute("aria-disabled")!=="true");
       const target=duel?.perspectives.find(p=>p.agent===qs.get("pov"));
@@ -807,7 +907,7 @@ export function createStudy(api) {
         guide=true;
         if (mode==="utility" && !$("alt").hidden) $("alt").click();
       }
-      if (qs.get("whatif")==="1" && mode==="opponent" && selectedOpponent() && duel.flash.kind?.startsWith("kayo_flash_drive_")) {
+      if (qs.get("whatif")==="1" && mode==="opponent" && selectedOpponent() && /kayo_flash/i.test(String(duel.flash?.kind || ""))) {
         if (trial) {
           $("kind").value=trial[1];
           $("yaw").value=trial[2];
@@ -817,7 +917,7 @@ export function createStudy(api) {
       }
       syncStyle();
       const chapter=qs.get("lesson") || (guide && mode==="watch" && !review ? "3" : null);
-      if(trial && /^[1-4]$/.test(chapter) && duel.perspectives.length && duel.flash?.kind?.startsWith("kayo_flash_drive_")){
+      if(trial && /^[1-4]$/.test(chapter) && duel.perspectives.length && /kayo_flash/i.test(String(duel.flash?.kind || ""))){
         $("kind").value=trial[1];
         $("yaw").value=trial[2];
         $("pitch").value=trial[3];
@@ -827,17 +927,14 @@ export function createStudy(api) {
       if (qs.get("play")==="1") api.play(true);
     },
     update(t,playing) {
-      if (!duel || loading) return;
+      if (!active || !duel || loading) return;
+      if (playlist) return updatePlaylist(t, playing);
       if (stopAt!=null && !playing) cancelStep();
       visual.update({round:r, mode,t,me:duel.me,enemy:duel.enemy,contact:duel.contact,flash:duel.flash,alternative:alt,preview});
       if (visual.comparison !== compared) {
         compared = visual.comparison;
         comparison = compared && api.compare(compared);
         lastNote = null;
-      }
-      if (!playing || lastPlaying!==playing) {
-        clearTimeout(linkTimer);
-        if (!playing) linkTimer=setTimeout(()=>syncLink(t),120);
       }
       if (lastPlaying!==playing) {
         lastPlaying=playing;
@@ -886,7 +983,7 @@ export function createStudy(api) {
       if (mode!=="aim" || !duel || api.time()<duel.start-.01 || api.time()>duel.t) return;
       // Crop the actual render before the drawing buffer is cleared.
       const size=Math.min(154,w*.23,h*.34), x=w-size-14, y=52;
-      if (size<60 || y+size>h-40) return;
+      if (size<80 || y+size>h-40) return;
       const crop=size*canvas.width/w/2.5;
       ctx.save();
       ctx.beginPath();ctx.arc(x+size/2,y+size/2,size/2,0,Math.PI*2);ctx.clip();
@@ -898,6 +995,39 @@ export function createStudy(api) {
       ctx.restore();
     },
     annotate(ctx,t,w,h,project,scale) {
+      if (playlist) {
+        if (phase !== "freeze" && !(phase === "approach" && t >= duel.contact)) return;
+        const row = nearest(r.tracks[duel.enemy], t);
+        const head = row && project([row[1], row[2], row[3] + 76]);
+        if (!head) return;
+        const colors = getComputedStyle(main);
+        const x = w / 2, y = h / 2;
+        ctx.save();
+        ctx.shadowColor = colors.getPropertyValue("--bg");
+        ctx.shadowBlur = 4;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = colors.getPropertyValue("--text");
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(Math.min(head.x, x) - 56, head.y);
+        ctx.lineTo(Math.max(head.x, x) + 56, head.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = colors.getPropertyValue("--accent");
+        ctx.beginPath();
+        ctx.moveTo(x - 10, y); ctx.lineTo(x + 10, y);
+        ctx.moveTo(x, y - 10); ctx.lineTo(x, y + 10);
+        ctx.moveTo(x + 18, y); ctx.lineTo(x + 18, head.y);
+        ctx.stroke();
+        const label = duel.offset;
+        const labelY = Math.max(14, Math.min(h - 14, (head.y + y) / 2));
+        ctx.fillStyle = colors.getPropertyValue("--bg");
+        ctx.fillRect(x + 24, labelY - 12, 88, 24);
+        ctx.fillStyle = colors.getPropertyValue("--text");
+        ctx.fillText(label, x + 68, labelY);
+        ctx.restore();
+        return;
+      }
       if(teaching.active){teaching.annotate(ctx,t,w,h,project);return;}
       if (reviewStep(t) && review.pid) {
         const row=nearest(r.tracks[review.pid],t);
@@ -939,11 +1069,13 @@ export function createStudy(api) {
         const row=nearest(r.tracks[enemy],t);
         const pt=row && project([row[1],row[2],row[3]+76]);
         if (pt && pt.x>0 && pt.x<w && pt.y>0 && pt.y<h) {
+          const boxX = Math.max(8, Math.min(w - 100, pt.x - 110));
+          const boxY = Math.max(8, Math.min(h - 32, pt.y - 62));
           ctx.strokeStyle="#ff9d77";ctx.lineWidth=1.6;
           ctx.beginPath();ctx.arc(pt.x,pt.y,12,0,Math.PI*2);ctx.stroke();
-          ctx.beginPath();ctx.moveTo(pt.x,pt.y-12);ctx.lineTo(pt.x-24,pt.y-42);ctx.stroke();
-          ctx.fillStyle="#10171ef2";ctx.fillRect(pt.x-110,pt.y-62,92,24);
-          ctx.fillStyle="#ffaf8d";ctx.fillText(duel.enemy_agent,pt.x-64,pt.y-50);
+          ctx.beginPath();ctx.moveTo(pt.x,pt.y-12);ctx.lineTo(boxX + 46, boxY + 24);ctx.stroke();
+          ctx.fillStyle="#10171ef2";ctx.fillRect(boxX, boxY, 92, 24);
+          ctx.fillStyle="#ffaf8d";ctx.fillText(duel.enemy_agent, boxX + 46, boxY + 12);
         }
       }
       if (alt && Math.abs(at.x)<80 && Math.abs(at.y)<80) {

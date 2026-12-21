@@ -105,6 +105,273 @@ function WasmCore() {
   </>;
 }
 
+function HaloRing() {
+  return <>
+    {/* Deep space stars */}
+    <path fill="#132c47" d="M0 24h64v16H0z"/>
+    <path fill="#1b4363" d="M24 27h40v13H24z"/>
+    <path fill="#cfefff" d="M6 5h1v1H6zm14 3h1v1h-1zm33 4h1v1h-1zm8 2h1v1h-1zM9 17h1v1H9zm48 5h1v1h-1zM4 28h1v1H4z"/>
+    <path fill="#ffd98a" d="M21 11h1v1h-1zm41 6h1v1h-1z"/>
+    {/* Crescent moon */}
+    <path fill="#1c3d5e" d="M10 8h6v6h-6z"/>
+    <path fill="#8ad8ff" d="M14 8h2v6h-2zm-1-1h2v1h-2zm0 7h2v1h-2z"/>
+    {/* Planetary horizon & sun flare */}
+    <path fill="#0a1626" d="M0 32h64v8H0z"/>
+    <path fill="#4be3ff" d="M0 31h64v1H0z"/>
+    <path fill="#ffbf66" d="M46 29h8v3h-8zm2-1h4v1h-4z"/>
+    <path fill="#fff4cc" d="M49 30h2v2h-2z"/>
+    {/* Back inner Halo ring (terrain + oceans) */}
+    <path fill="#143752" d="M26 7h14v2h5v2h3v3h2v4h-3v-3h-3v-2h-5v-2H27v2h-5v2h-3v3h-3v-4h2v-3h3V9h5z"/>
+    <path fill="#2d7a94" d="M27 8h12v2h5v2h2v2h-3v-1h-4v-2H27v2h-4v1h-3v-2h2v-2h5z"/>
+    <path fill="#5fc8a5" d="M30 8h5v2h-5zm9 2h4v1h-4zM23 11h3v1h-3z"/>
+    {/* Front outer Forerunner metallic hull */}
+    <path fill="#0b1d30" d="M16 17h3v4h3v2h5v2h12v-2h5v-2h3v-4h3v5h-2v3h-4v2h-5v2H27v-2h-5v-2h-4v-3h-2z"/>
+    <path fill="#5d88a8" d="M17 18h2v3h3v2h5v2h12v-2h5v-2h3v-3h2v4h-2v2h-4v2h-4v2H27v-2h-4v-2h-4v-2h-2z"/>
+    <path fill="#8ff4ff" d="M22 23h5v1h-5zm6 2h10v1H28zm11-2h5v1h-5z"/>
+    <path fill="#d8fbff" d="M31 25h4v1h-4z"/>
+  </>;
+}
+
+function StormtrooperFront() {
+  return <>
+    {/* Calm space sky & desert horizon */}
+    <path fill="#142642" d="M0 21h64v11H0z"/>
+    <path fill="#223554" d="M0 26h64v6H0z"/>
+    {/* Sparse crisp stars */}
+    <path fill="#cfefff" d="M5 4h1v1H5zm22 3h1v1h-1zm31-2h1v1h-1zm3 11h1v1h-1zM4 17h1v1H4z"/>
+    <path fill="#ffd98a" d="M18 5h1v1h-1zm38 3h1v1h-1z"/>
+    {/* Star Destroyer silhouette upper-left */}
+    <path fill="#1f314d" d="M2 10h12v1h6v1h5v1h-5v1h-8v1H4v-1H2z"/>
+    <path fill="#6d85a6" d="M3 10h11v1h6v1h4v1H12v-1H3z"/>
+    <path fill="#bdd0e6" d="M5 10h8v1H5zm5 1h7v1h-7z"/>
+    <path fill="#3c5273" d="M5 8h5v2H5z"/>
+    <path fill="#9fb6d1" d="M5 7h1v1H5zm4 0h1v1H9zM6 8h3v1H6z"/>
+    <path fill="#5de4ff" d="M1 11h1v2H1z"/>
+    {/* Twin suns low on left horizon */}
+    <path fill="#ff8f3d" d="M6 28h7v3H6zm1-1h5v1H7z"/>
+    <path fill="#ffd269" d="M7 28h5v3H7zm1-1h3v1H8z"/>
+    <path fill="#fff1b8" d="M8 29h3v2H8zm7 0h3v2h-3z"/>
+    {/* Clean horizon & ground */}
+    <path fill="#101828" d="M0 32h64v8H0z"/>
+    <path fill="#e3a054" d="M0 31h64v1H0z"/>
+    {/* Shoulders, black neck & top of chest armor */}
+    <path fill="#09101d" d="M23 36h4v-2h5v-4h20v4h5v2h4v4H23z"/>
+    <path fill="#e6eef7" d="M24 37h8v3h-8zm2-2h7v2h-7zm26 2h8v3h-8zm-1-2h7v2h-7zm-15 1h12v4H36z"/>
+    <path fill="#ffffff" d="M26 35h6v2h-6zm-2 2h5v2h-5zm12-1h7v2h-7z"/>
+    <path fill="#9fb4cc" d="M54 35h4v5h-4zm2 2h4v3h-4zm-11-1h3v4h-3z"/>
+    {/* Stormtrooper helmet silhouette */}
+    <path fill="#09101d" d="M36 4h12v1h3v1h2v2h1v2h1v4h1v2h1v8h-1v4h-2v2h-2v1H32v-1h-2v-2h-2v-4h-1v-8h1v-2h1v-4h1V8h1V6h2V5h3z"/>
+    {/* Glossy white dome */}
+    <path fill="#e6eef7" d="M36 5h12v1h3v1h1v2h1v4H31V9h1V7h1V6h3z"/>
+    <path fill="#ffffff" d="M36 5h9v1h-9zm-3 1h9v1h-9zm-1 1h7v2h-7zm-1 2h4v4h-4z"/>
+    <path fill="#9fb4cc" d="M48 6h3v1h-3zm2 1h2v2h-2zm1 2h2v4h-2z"/>
+    <path fill="#6d839e" d="M52 9h1v4h-1z"/>
+    {/* Brow band & ear caps */}
+    <path fill="#0b1220" d="M30 13h24v1H30zm8 1h8v1h-8z"/>
+    <path fill="#334155" d="M32 13h6v1h-6z"/>
+    <path fill="#8aa1ba" d="M28 17h2v7h-2zm26 0h2v7h-2z"/>
+    <path fill="#0b1220" d="M28 19h1v2h-1zm27 0h1v2h-1z"/>
+    {/* Faceplate & flared cheeks */}
+    <path fill="#e6eef7" d="M30 14h24v7h1v7h-2v2H31v-2h-2v-7h1z"/>
+    <path fill="#ffffff" d="M30 14h3v14h-3zm9 1h6v6h-6zm-10 6h3v7h-3z"/>
+    <path fill="#9fb4cc" d="M51 14h3v14h-3zm2 7h2v7h-2zm-4 7h4v2h-4z"/>
+    <path fill="#6d839e" d="M53 17h1v11h-1z"/>
+    {/* Eye lenses, cheek traps, blue stripes & frown vocoder */}
+    <path fill="#0b1220" d="M31 15h8v2h-1v1h-6v-1h-1zm14 0h8v2h-1v1h-6v-1h-1z"/>
+    <path fill="#2d3e56" d="M32 15h3v1h-3zm14 0h3v1h-3z"/>
+    <path fill="#627894" d="M30 19h4v2h-4zm20 0h4v2h-4z"/>
+    <path fill="#3b82f6" d="M30 23h2v1h-2zm0 2h2v1h-2zm22-2h2v1h-2zm0 2h2v1h-2z"/>
+    <path fill="#0b1220" d="M38 22h8v1h2v1h1v2h-3v-1h-1v-1h-6v1h-1v1h-3v-2h1v-1h2z"/>
+    <path fill="#475569" d="M39 22h1v1h-1zm2 0h2v1h-2zm3 0h1v1h-1z"/>
+    {/* Chin vocoder & aerators */}
+    <path fill="#0b1220" d="M39 27h6v3h-6z"/>
+    <path fill="#334155" d="M40 27h1v2h-1zm3 0h1v2h-1z"/>
+    <path fill="#1e293b" d="M33 27h3v3h-3zm15 0h3v3h-3z"/>
+    <path fill="#8aa1ba" d="M34 28h1v1h-1zm16 0h1v1h-1z"/>
+  </>;
+}
+
+function MinecraftBeta() {
+  return <>
+    {/* Pixel sky & distant clouds */}
+    <path fill="#7ec2f5" d="M0 0h64v26H0z"/>
+    <path fill="#ebf7ff" d="M6 5h12v3H6zm36 3h16v3H42zm-18 6h10v2H24z"/>
+    {/* Rolling blocky grass hills */}
+    <path fill="#458a3b" d="M0 24h64v16H0z"/>
+    <path fill="#5eb348" d="M0 24h22v4H0zm22 2h20v4H22zm20-4h22v6H42z"/>
+    {/* Center voxel grass/dirt block */}
+    <path fill="#20301c" d="M21 10h22v22H21z"/>
+    <path fill="#7c5333" d="M22 17h20v14H22z"/>
+    <path fill="#634024" d="M24 20h3v3h-3zm11 2h4v3h-4zm-7 5h4v3h-4zm10 1h3v2h-3z"/>
+    <path fill="#966a45" d="M29 19h3v2h-3zm-5 6h3v2h-3zm11-4h3v2h-3z"/>
+    <path fill="#5db643" d="M22 11h20v6H22z"/>
+    <path fill="#7fe05e" d="M22 11h20v2H22z"/>
+    <path fill="#479434" d="M22 16h4v3h-4zm7 0h5v4h-5zm9 0h4v3h-4z"/>
+  </>;
+}
+
+function ModernWarfare() {
+  return <>
+    {/* Night-ops sky & distant skyline */}
+    <path fill="#0b1a14" d="M0 0h64v40H0z"/>
+    <path fill="#132e22" d="M0 0h64v18H0z"/>
+    <path fill="#1b4332" d="M4 11h8v7H4zm10-3h7v10h-7zm34 2h10v8H48zm-10 3h7v5h-7z"/>
+    {/* Tactical NVG radar sweep rings & crosshair */}
+    <path fill="#2d6a4f" d="M23 5h18v1H23zm-4 4h2v14h-2zm24 0h2v14h-2zm-20 18h18v1H23z"/>
+    <path fill="#52b788" d="M31 7h2v5h-2zm0 12h2v5h-2zm-9-4h5v2h-5zm13 0h5v2h-5z"/>
+    <path fill="#95d5b2" d="M31 15h2v2h-2z"/>
+    {/* Chopper silhouette top-left */}
+    <path fill="#74c69d" d="M8 5h10v1H8zm4 1h2v2h-2zm-3 2h7v2H9zm-3 1h3v1H6z"/>
+    {/* Shipment shipping containers foreground */}
+    <path fill="#152b22" d="M0 28h64v12H0z"/>
+    <path fill="#2c4f3e" d="M3 25h17v11H3zm41 0h17v11H44z"/>
+    <path fill="#40916c" d="M5 27h2v7H5zm4 0h2v7H9zm4 0h2v7h-2zm33 0h2v7h-2zm4 0h2v7h-2zm4 0h2v7h-2z"/>
+    <path fill="#d8f3dc" d="M24 31h16v2H24z"/>
+    <path fill="#74c69d" d="M27 34h10v2H27z"/>
+  </>;
+}
+
+function BoxheadArena() {
+  return <>
+    {/* Tiled concrete arena floor */}
+    <path fill="#333c47" d="M0 0h64v40H0z"/>
+    <path fill="#3d4754" d="M0 0h16v10H0zm32 0h16v10H32zM16 10h16v10H16zm32 0h16v10H48zM0 20h16v10H0zm32 0h16v10H32zM16 30h16v10H16zm32 0h16v10H48z"/>
+    {/* Arena concrete walls */}
+    <path fill="#1e252e" d="M0 0h64v4H0zm0 36h64v4H0z"/>
+    <path fill="#5a6778" d="M0 4h64v2H0z"/>
+    {/* Explosive red barrels */}
+    <path fill="#7f1d1d" d="M8 10h6v8H8zm48 20h6v8h-6z"/>
+    <path fill="#ef4444" d="M9 11h4v6H9zm48 20h4v6h-4z"/>
+    <path fill="#fde047" d="M9 13h4v2H9zm48 20h4v2h-4z"/>
+    {/* P1 Bambo (red jacket, blocky head) */}
+    <path fill="#111827" d="M22 14h8v14h-8z"/>
+    <path fill="#fbbf24" d="M23 15h6v5h-6z"/>
+    <path fill="#111827" d="M24 17h1v1h-1zm3 0h1v1h-1z"/>
+    <path fill="#dc2626" d="M23 20h6v5h-6z"/>
+    <path fill="#1f2937" d="M23 25h2v2h-2zm4 0h2v2h-2z"/>
+    {/* Gun & bright muzzle flash right */}
+    <path fill="#94a3b8" d="M30 21h5v2h-5z"/>
+    <path fill="#fef08a" d="M35 20h4v4h-4z"/>
+    <path fill="#f97316" d="M39 21h3v2h-3z"/>
+    {/* P2 Rambo (blue jacket) */}
+    <path fill="#111827" d="M13 21h8v13h-8z"/>
+    <path fill="#fcd34d" d="M14 22h6v4h-6z"/>
+    <path fill="#111827" d="M15 24h1v1h-1zm3 0h1v1h-1z"/>
+    <path fill="#2563eb" d="M14 26h6v5h-6z"/>
+    <path fill="#1f2937" d="M14 31h2v2h-2zm4 0h2v2h-2z"/>
+    {/* Approaching green Boxhead zombies */}
+    <path fill="#14532d" d="M44 10h7v12h-7zm8 12h7v12h-7z"/>
+    <path fill="#4ade80" d="M45 11h5v4h-5zm8 12h5v4h-5z"/>
+    <path fill="#ef4444" d="M46 13h1v1h-1zm2 0h1v1h-1zm6 12h1v1h-1zm2 0h1v1h-1z"/>
+    <path fill="#475569" d="M45 15h5v5h-5zm8 12h5v5h-5z"/>
+  </>;
+}
+
+function BoxheadZombieWars() {
+  return <>
+    {/* Dusk industrial yard */}
+    <path fill="#231c2e" d="M0 0h64v40H0z"/>
+    <path fill="#312840" d="M0 20h64v20H0z"/>
+    <path fill="#433857" d="M4 24h10v2H4zm20 4h14v2H24zm26-2h10v2H50z"/>
+    {/* Fortified timber/steel barricades */}
+    <path fill="#451a03" d="M17 12h4v22h-4z"/>
+    <path fill="#b45309" d="M18 13h2v6h-2zm0 8h2v6h-2zm0 8h2v4h-2z"/>
+    {/* Automated MG Sentry Turret */}
+    <path fill="#0f172a" d="M6 17h10v10H6z"/>
+    <path fill="#f59e0b" d="M7 18h8v5H7z"/>
+    <path fill="#fef08a" d="M8 19h3v2H8z"/>
+    <path fill="#64748b" d="M15 20h6v2h-6z"/>
+    {/* Tracer fire stream */}
+    <path fill="#fde047" d="M23 20h6v2h-6zm10 0h7v2h-7z"/>
+    <path fill="#fb923c" d="M29 20h3v2h-3z"/>
+    {/* Red Devil boss & green zombie horde */}
+    <path fill="#450a0a" d="M44 10h12v18H44z"/>
+    <path fill="#dc2626" d="M46 11h8v7h-8zm-1-2h2v3h-2zm8 0h2v3h-2z"/>
+    <path fill="#fef08a" d="M47 14h2v2h-2zm4 0h2v2h-2z"/>
+    <path fill="#991b1b" d="M46 18h8v8h-8z"/>
+    <path fill="#14532d" d="M35 23h7v11h-7zm19 4h7v10h-7z"/>
+    <path fill="#4ade80" d="M36 24h5v4h-5zm19 4h5v4h-5z"/>
+    <path fill="#f97316" d="M41 19h4v4h-4z"/>
+  </>;
+}
+
+function BoxheadHalloween() {
+  return <>
+    {/* Midnight purple sky & full harvest moon */}
+    <path fill="#1b1033" d="M0 0h64v40H0z"/>
+    <path fill="#2d1a52" d="M0 0h64v22H0z"/>
+    <path fill="#fef08a" d="M46 4h10v10H46z"/>
+    <path fill="#fde047" d="M48 6h3v3h-3z"/>
+    {/* Graveyard ground & tombstones */}
+    <path fill="#1f2937" d="M0 22h64v18H0z"/>
+    <path fill="#4b5563" d="M6 16h6v8H6zm24 1h5v7h-5z"/>
+    <path fill="#9ca3af" d="M7 17h4v2H7zm24 1h3v2h-3z"/>
+    {/* Glowing jack-o'-lantern */}
+    <path fill="#9a3412" d="M16 25h10v9H16z"/>
+    <path fill="#f97316" d="M17 26h8v7h-8z"/>
+    <path fill="#16a34a" d="M20 23h2v3h-2z"/>
+    <path fill="#fef08a" d="M18 28h2v2h-2zm4 0h2v2h-2zm-3 3h4v1h-4z"/>
+    {/* Zombie silhouettes */}
+    <path fill="#14532d" d="M40 19h7v13h-7zm11 3h7v12h-7z"/>
+    <path fill="#4ade80" d="M41 20h5v4h-5zm11 3h5v4h-5z"/>
+    <path fill="#ef4444" d="M42 22h1v1h-1zm2 0h1v1h-1zm9 3h1v1h-1zm2 0h1v1h-1z"/>
+  </>;
+}
+
+function ArmorMayhem() {
+  return <>
+    {/* Sci-fi low-gravity industrial chamber */}
+    <path fill="#0b1526" d="M0 0h64v40H0z"/>
+    <path fill="#132540" d="M0 0h64v24H0z"/>
+    <path fill="#1e3a5f" d="M4 6h12v14H4zm44 4h12v14H48z"/>
+    {/* Floating steel platforms */}
+    <path fill="#334155" d="M0 31h64v9H0zm2 20h18v3H2zm42-4h18v3H44z"/>
+    <path fill="#64748b" d="M0 31h64v2H0zm2 20h18v1H2zm42-4h18v1H44z"/>
+    {/* Glowing cyan Energy Crystal */}
+    <path fill="#0891b2" d="M48 16h8v12h-8z"/>
+    <path fill="#22d3ee" d="M50 13h4v15h-4z"/>
+    <path fill="#cffafe" d="M51 15h2v10h-2z"/>
+    {/* Armored Sci-Fi Trooper with jetpack & plasma shot */}
+    <path fill="#0f172a" d="M17 10h12v18H17z"/>
+    <path fill="#e2e8f0" d="M19 11h8v6h-8zm0 7h8v7h-8z"/>
+    <path fill="#f97316" d="M22 13h5v3h-5z"/>
+    <path fill="#38bdf8" d="M20 19h5v2h-5z"/>
+    {/* Jetpack flame */}
+    <path fill="#38bdf8" d="M14 18h3v6h-3z"/>
+    <path fill="#7dd3fc" d="M14 24h3v4h-3z"/>
+    {/* Plasma rifle & beam */}
+    <path fill="#475569" d="M27 19h8v3h-8z"/>
+    <path fill="#22d3ee" d="M36 20h10v2H36z"/>
+    <path fill="#ffffff" d="M38 20h4v1h-4z"/>
+  </>;
+}
+
+function StrikeForceHeroes() {
+  return <>
+    {/* Action sunset / explosion sky */}
+    <path fill="#1f1629" d="M0 0h64v40H0z"/>
+    <path fill="#7c2d12" d="M0 10h64v18H0z"/>
+    <path fill="#ea580c" d="M0 18h64v10H0z"/>
+    <path fill="#facc15" d="M36 13h16v12H36z"/>
+    <path fill="#fef08a" d="M40 16h8v7h-8z"/>
+    {/* Steel facility catwalk & caution stripes */}
+    <path fill="#111827" d="M0 28h64v12H0z"/>
+    <path fill="#374151" d="M0 28h64v3H0z"/>
+    <path fill="#facc15" d="M4 33h6v3H4zm14 0h6v3h-6zm14 0h6v3h-6zm14 0h6v3h-6zm14 0h4v3h-4z"/>
+    {/* Commando Squad Hero silhouette with glowing green tactical visor */}
+    <path fill="#090d16" d="M14 9h12v20H14z"/>
+    <path fill="#334155" d="M16 10h8v6h-8zm-1 7h10v9H15z"/>
+    <path fill="#22c55e" d="M20 12h4v2h-4z"/>
+    <path fill="#86efac" d="M22 12h2v1h-2z"/>
+    {/* Tactical rifle & muzzle flash */}
+    <path fill="#1e293b" d="M25 18h12v3H25zm3 3h3v3h-3z"/>
+    <path fill="#fef08a" d="M37 17h5v5h-5z"/>
+    {/* Secondary squadmate silhouette right */}
+    <path fill="#1e293b" d="M51 16h8v12h-8z"/>
+    <path fill="#38bdf8" d="M52 18h3v2h-3z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -114,17 +381,30 @@ const SCENES = {
   flash: {Scene: FlashShooter, background: '#264663'},
   coop: {Scene: CoopArena, background: '#255a58'},
   wasm: {Scene: WasmCore, background: '#273654'},
+  'boxhead-2play': {Scene: BoxheadArena, background: '#333c47'},
+  'boxhead-more-rooms': {Scene: BoxheadArena, background: '#333c47'},
+  'boxhead-rooms': {Scene: BoxheadArena, background: '#333c47'},
+  'boxhead-zombie-wars': {Scene: BoxheadZombieWars, background: '#231c2e'},
+  'boxhead-halloween': {Scene: BoxheadHalloween, background: '#1b1033'},
+  'armor-mayhem': {Scene: ArmorMayhem, background: '#0b1526'},
+  'strike-force-heroes-2': {Scene: StrikeForceHeroes, background: '#1f1629'},
+  'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
+  openbf: {Scene: StormtrooperFront, background: '#0b162a'},
+  web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
+  'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
+  h1: {Scene: ModernWarfare, background: '#0b1a14'},
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
-export default function ModeArt({mode, kind, coop, thumb, transparent = false}) {
+export default function ModeArt({mode, kind, coop, thumb, transparent = false, priority = false}) {
   const [broken, setBroken] = useState(false);
   useEffect(() => { setBroken(false); }, [thumb]);
   if (thumb && !broken) {
-    return <img className="arcade-mode-art arcade-mode-thumb" src={thumb} alt="" loading="lazy"
+    return <img className="arcade-mode-art arcade-mode-thumb" src={thumb} alt=""
+      {...(priority ? {fetchPriority: 'high'} : {loading: 'lazy'})}
       width="192" height="120" onError={() => setBroken(true)} />;
   }
-  const key = SCENES[mode] ? mode : coop ? 'coop' : kind === 'wasm' ? 'wasm' : kind === 'flash' ? 'flash' : 'battle';
+  const key = SCENES[mode] ? mode : kind === 'web_bundle' ? 'web_bundle' : coop ? 'coop' : kind === 'wasm' ? 'wasm' : kind === 'flash' ? 'flash' : 'battle';
   const {Scene, background} = SCENES[key];
   return <svg className="arcade-mode-art" viewBox="0 0 64 40" width="192" height="120" shapeRendering="crispEdges" aria-hidden="true">
     {!transparent && <path fill={background} d="M0 0h64v40H0z"/>}

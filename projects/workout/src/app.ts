@@ -56,7 +56,7 @@ function methodNotAllowed(allow: string) {
   return response;
 }
 const methods: Record<string, string> = {
-  '/health': 'GET', '/exercises': 'GET, POST', '/exercises/detail': 'GET',
+  '/health': 'GET', '/bootstrap': 'GET', '/exercises': 'GET, POST', '/exercises/detail': 'GET',
   '/exercises/preferences': 'GET, PUT', '/exercises/ranked': 'GET', '/exercises/selectable': 'GET',
   '/profile': 'GET, PUT', '/profile/settings': 'GET, PUT', '/session/active': 'GET, PUT, DELETE',
   '/session/preview': 'POST', '/session/swap/alternatives': 'POST', '/session/swap/apply': 'POST',
@@ -122,6 +122,12 @@ export class WorkoutApp {
     const historyIndex = () => this.indexedHistory ??= history(repo.sessions());
     switch (`${request.method} ${path}`) {
       case 'GET /health': return json(ok);
+      case 'GET /bootstrap': return json({
+        ...ok,
+        user_id: request.headers.get('X-Commons-App-User')?.toLowerCase() ?? null,
+        active: repo.active(),
+        settings: settingsView(repo),
+      });
       case 'GET /exercises': return json(repo.library());
       case 'GET /exercises/detail': return json(repo.library().map(ex => detail(repo, ex)));
       case 'GET /exercises/selectable': return json(selectable(repo, historyIndex()));
@@ -170,19 +176,44 @@ export class WorkoutApp {
       }
       case 'GET /session/active': return json(repo.active());
       case 'PUT /session/active': {
-        const { session_id, session, progress } = await body(request, schemas.active);
+        const { session_id, session, progress, writer_id, revision } = await body(request, schemas.active);
         return this.storage.transaction(() => {
           if (repo.session(session_id)) throw new schemas.ApiError(409, 'This workout has already been completed.');
-          const updated_at = nowISO().replace(/Z$/, '');
           const identity = { user_id: userId };
-          repo.write(tables.active, { ...identity, session_id, session_payload: session, progress_payload: progress, updated_at, deleted_at: null },
-            repo.select(tables.active, identity)[0]);
+          const current = repo.select(tables.active, identity)[0];
+          if (writer_id && current?.value.session_id === session_id && current.value.discarded_writer_id === writer_id) {
+            return json(null);
+          }
+          if (writer_id && current?.value.writer_id === writer_id && revision !== undefined
+            && typeof current.value.revision === 'number' && current.value.revision > revision) {
+            return json(repo.active());
+          }
+          const updated_at = nowISO().replace(/Z$/, '');
+          repo.write(tables.active, {
+            ...identity, session_id, session_payload: session, progress_payload: progress, updated_at, deleted_at: null,
+            writer_id: writer_id ?? null, revision: revision ?? null, discarded_writer_id: null,
+          }, current);
           return json(repo.active() ?? { session_id, session, progress, updated_at });
         });
       }
-      case 'DELETE /session/active':
-        this.storage.transaction(() => repo.clearActive(search.get('session_id') ?? undefined));
+      case 'DELETE /session/active': {
+        const sessionId = search.get('session_id') ?? undefined;
+        const writerId = search.get('writer_id');
+        this.storage.transaction(() => {
+          if (!sessionId || !writerId) {
+            repo.clearActive(sessionId);
+            return;
+          }
+          const identity = { user_id: userId };
+          const current = repo.select(tables.active, identity)[0];
+          if (!current || current.value.deleted_at || current.value.session_id === sessionId) {
+            repo.write(tables.active, {
+              ...identity, session_id: sessionId, deleted_at: nowISO(), discarded_writer_id: writerId,
+            }, current);
+          }
+        });
         return json(ok);
+      }
       case 'POST /session/complete': {
         const entry = finish(repo, await body(request, schemas.complete));
         this.indexedHistory = undefined;

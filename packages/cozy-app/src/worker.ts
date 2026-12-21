@@ -1,8 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
+import { blobRoutes, type BlobEnv } from './blobs.ts';
 import { defineApp, type ActionContext, type App, type AppUser } from './index.ts';
 import { singleton, userId, userObject } from './http.ts';
 
-export interface AppEnv {
+export interface AppEnv extends BlobEnv {
   APP: DurableObjectNamespace;
   ASSETS: Fetcher;
 }
@@ -111,6 +112,10 @@ export function createWorker(definition: App) {
 
       const user = identity(request.headers);
       if (!user) return json({ detail: 'Authentication required' }, 401);
+      if (env.BLOBS) {
+        const blob = blobRoutes(env, request, user);
+        if (blob) return blob;
+      }
       if (path === `/api/${app.name}/health` && request.method === 'GET') {
         return json({ status: 'ok', user_id: user.id, role: user.role });
       }

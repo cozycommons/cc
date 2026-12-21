@@ -15,6 +15,9 @@ RUN npm run build:mcp-app
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_TRIM_THRESHOLD_=65536 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
 
@@ -22,7 +25,7 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends postgresql-client \
-    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/locale/* \
     && groupadd --system --gid 999 app \
     && useradd --system --uid 999 --gid app --home-dir /app --shell /usr/sbin/nologin app
 
@@ -31,10 +34,15 @@ RUN apt-get update \
 # into the image), keeping the image size the same while making rebuilds fast.
 COPY projects/commons/backend/requirements.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --require-hashes --only-binary=:all: --requirement requirements.txt
+    pip install --require-hashes --only-binary=:all: --requirement requirements.txt \
+    && rm -rf /usr/local/lib/python3.12/site-packages/pip \
+              /usr/local/lib/python3.12/site-packages/_pytest \
+              /usr/local/lib/python3.12/site-packages/pytest* \
+    && find /usr/local/lib/python3.12/site-packages -type d \( -name '__pycache__' -o -name 'tests' \) -prune -exec rm -rf {} +
 
 # Application source comes last: changes here invalidate only this layer.
 COPY --chown=app:app projects/commons/backend/ /app/
+RUN rm -rf /app/tests && find /app -type d -name '__pycache__' -prune -exec rm -rf {} +
 COPY --from=mcp-app-builder --chown=app:app /repo/projects/commons/web/dist-mcp-app/mcp-view.html /app/cc_mcp/static/view-v1.html
 
 USER 999:999

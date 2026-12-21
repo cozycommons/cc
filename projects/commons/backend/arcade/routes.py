@@ -3,26 +3,55 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import tarfile
 import time
 from functools import lru_cache
-from pathlib import Path
-from urllib.parse import unquote
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import player_origin
+from .shares import (
+    DEFAULT_TTL_HOURS,
+    MAX_TTL_HOURS,
+    MIN_TTL_HOURS,
+    SHARE_CODE_RE,
+    SHARE_ID_RE,
+    WebShareStore,
+    shared_web_shares,
+)
+from .ephemeral_cache import EphemeralAssetCache, is_allowed_asset_name, shared_ephemeral_cache
+from .fridge_maps import MAX_WARM_MAPS, list_fridge_maps, serve_fridge_map, warm_fridge_maps
+from .web_profiles import (
+    LAUNCH_TICKET_RE,
+    MAX_RAW_JSON_BYTES,
+    ProfileConflict,
+    WebProfileStore,
+    issue_launch_ticket,
+    issue_profile_token,
+    shared_web_profiles,
+    user_key,
+    verify_launch_ticket,
+    verify_profile_token,
+)
 from . import controls, github_releases, guest, practice, wire
 from .coop import router as coop_router
+from .h1_rooms import router as h1_rooms_router
+from .halo_rooms import router as halo_rooms_router
+from .openbf_relay import router as openbf_relay_router
+from .openbf_rooms import router as openbf_rooms_router
+from .mc_beta import router as mc_beta_router
 from .recipes import router as recipes_router
 from .rooms import router as rooms_router
 
@@ -30,6 +59,11 @@ router = APIRouter()
 router.include_router(rooms_router)
 router.include_router(recipes_router)
 router.include_router(coop_router)
+router.include_router(halo_rooms_router)
+router.include_router(h1_rooms_router)
+router.include_router(openbf_rooms_router)
+router.include_router(openbf_relay_router)
+router.include_router(mc_beta_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.
@@ -37,6 +71,25 @@ def store(request: Request) -> Store:
 
 def package_store(request: Request) -> PackageStore:
     return request.app.state.arcade_packages
+
+def web_share_store(request: Request) -> WebShareStore:
+    existing = getattr(request.app.state, "arcade_web_shares", None)
+    if existing is not None:
+        return existing
+    return shared_web_shares(getattr(request.app.state, "mcp_supabase", None))
+
+def web_profile_store(request: Request) -> WebProfileStore:
+    existing = getattr(request.app.state, "arcade_web_profiles", None)
+    if existing is not None:
+        return existing
+    return shared_web_profiles(getattr(request.app.state, "mcp_supabase", None))
+
+
+def ephemeral_cache(request: Request) -> EphemeralAssetCache:
+    existing = getattr(request.app.state, "arcade_ephemeral_cache", None)
+    if existing is not None:
+        return existing
+    return shared_ephemeral_cache()
 
 def package(request: Request) -> Package:
     # A local package is still supported for offline development.
@@ -75,6 +128,7 @@ class LaunchRequest(BaseModel):
     room: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}$")
     # Optional pinned package digest (for launching a warmed friend mod / PR preview recipe).
     version: str | None = Field(default=None, pattern=DIGEST.pattern)
+    rejoin: bool = False
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -85,10 +139,21 @@ class Settings(BaseModel):
     sound: bool = True
     frame_rate: Literal[0, 60, 100, 144, 240] = 60
     opponent_level: int = Field(default=0, ge=0, le=21)
+    nickname: str = Field(default="", max_length=16)
+    avatar: str | None = Field(default=None, pattern=r"^([1-9]\d{0,2}\.gif)?$")
+
+    @field_validator("nickname")
+    @classmethod
+    def clean_nickname(cls, value: str) -> str:
+        cleaned = " ".join(ch for ch in value.strip().split())
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("In-game name must use printable characters")
+        return cleaned[:16]
 
 @router.get("/profile")
 def get_profile(user=Depends(current_user), state=Depends(store)):
-    return state.profile(str(user.id))["settings"]
+    profile = state.profile(str(user.id))
+    return {**profile["settings"], "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
 
 @router.get("/handling")
 def get_handling(user=Depends(current_user), state=Depends(store)):
@@ -101,15 +166,17 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
     problem = controls.validate(payload.controls)
     if problem:
         raise HTTPException(400, problem)
-    state.save_profile(str(user.id), payload.model_dump())
-    return payload
+    data = payload.model_dump()
+    avatar = data.pop("avatar", None)
+    state.save_profile(str(user.id), data, avatar=avatar)
+    return {**data, "avatar": avatar or wire.DEFAULT_AVATAR}
 
 @router.get("/controls")
 def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=Depends(store)):
     if not controls.GAME_ID.match(game):
         raise HTTPException(400, "Invalid game")
     profile = state.profile(str(user.id))
-    return controls.describe(game, controls_for(profile["legacy_settings"]),
+    return controls.describe(game, controls.game_keys_for(game, controls_for(profile["legacy_settings"])),
                              controls.binding_for(profile["settings"], game))
 
 @router.get("/runs")
@@ -118,6 +185,28 @@ def get_runs(game: str | None = None, user=Depends(current_user), state=Depends(
         raise HTTPException(400, "Invalid game")
     # A run that was started but never recorded (quit, reload, Retry) is not history.
     return state.runs(str(user.id), game, finished_only=True)
+
+BOARD_GAMES = ("sprint", "marathon", "battle")
+BOARD_SIZE = 10
+RIVALS_SHOWN = 20
+
+
+def with_avatar(row: dict) -> dict:
+    return {**row, "avatar": row.get("avatar") or wire.DEFAULT_AVATAR}
+
+
+@router.get("/leaderboards")
+def get_leaderboards(scope: Literal["everyone", "friends"] = "everyone", user=Depends(current_user),
+                     state=Depends(store)):
+    friends = scope == "friends"
+    return {"scope": scope, "size": BOARD_SIZE, "boards": {
+        game: [with_avatar(row) for row in state.leaderboard(game, str(user.id), friends, BOARD_SIZE)]
+        for game in BOARD_GAMES}}
+
+
+@router.get("/head-to-head")
+def get_head_to_head(user=Depends(current_user), state=Depends(store)):
+    return {"rivals": [with_avatar(row) for row in state.rivals(str(user.id), RIVALS_SHOWN)]}
 
 def controls_for(xml: str) -> dict[str, int]:
     root = wire.parse_xml(xml)
@@ -154,7 +243,7 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
             "entry": game["entry"], "origins": bundle.manifest["origins"],
             "api_hosts": bundle.manifest.get("api_hosts", []),
             "callbacks": game["callbacks"],
-            "input": controls.resolve(controls_for(profile["legacy_settings"]),
+            "input": controls.resolve(controls.game_keys_for(game_id, controls_for(profile["legacy_settings"])),
                                       controls.binding_for(profile["settings"], game_id)),
             **extra}
 
@@ -166,18 +255,32 @@ SHELL_HUB = "rstris"
 ROOMS_SOCKET = {"host": "arcade-rooms.invalid", "port": 443}
 
 
+def battle_standing(state, user_id: str) -> dict:
+    standing = state.standing(user_id, "battle") or {}
+    if standing.get("rank") is None or standing.get("half_stars") is None:
+        return dict(wire.FIRST_BATTLE)
+    return {"rank": standing["rank"], "half_stars": standing["half_stars"]}
+
+
+def with_player(payload: dict, state, user_id: str, profile: dict) -> dict:
+    player = {"avatar": profile.get("avatar") or wire.DEFAULT_AVATAR, **battle_standing(state, user_id)}
+    if name := state.display_name(user_id):
+        player["name"] = name
+    return {**payload, "player": player}
+
+
 def with_rooms(request: Request, payload: dict, state, user_id: str, profile: dict,
                choice: LaunchRequest) -> dict:
-    """Signed-in launches learn the rooms address while the relay is on, with what the
-    movie shows the other member (the relay carries no names) and the cabinet a
-    challenge link reopens. The frame turns these into flashvars."""
+    """Signed-in launches learn the rooms address while the relay is on, and the
+    cabinet a challenge link reopens. The frame turns these into flashvars."""
+    payload = with_player(payload, state, user_id, profile)
     if request is None or not getattr(request.app.state, "arcade_rooms", None):
         return payload
-    rooms = {**ROOMS_SOCKET, "game": choice.game, "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
-    if name := state.display_name(user_id):
-        rooms["name"] = name
+    rooms = {**ROOMS_SOCKET, "game": choice.game}
     if choice.room:
         rooms["room"] = choice.room
+        if choice.rejoin:
+            rooms["rejoin"] = True
     return {**payload, "rooms": rooms}
 
 
@@ -196,7 +299,7 @@ def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> d
     game = {"entry": bundle.shell.entry, "title": "Blocks and Friends", "callbacks": {}}
     # Keep the existing pad bindings, but the shell owns physical keys and FPS.
     payload = launch_payload(bundle, mode, game, 0, session, profile, trusted, origin)
-    return {**payload, "game": wire.SHELL, "shell_mode": mode,
+    return {**payload, "game": wire.SHELL, "shell_mode": mode, "bridge": bundle.practice_player is not None,
             "input": {**payload["input"], "keys": {}}}
 
 
@@ -217,6 +320,19 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
     if game_id in {wire.SHELL, SHELL_PRACTICE, SHELL_HUB}:
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
+    if game.get("kind") == "web_bundle":
+        display_name = state.display_name(str(user.id))
+        ticket = issue_launch_ticket(str(user.id), game_id, bundle.digest)
+        profile_tok = issue_profile_token(str(user.id), game_id, display_name=display_name)
+        base = player_origin() or str(request.base_url).rstrip("/")
+        return {
+            "kind": "web_bundle",
+            "game": game_id,
+            "title": game.get("title") or game_id,
+            "launch_url": f"{base}/arcade/w/{ticket['ticket']}/",
+            "profile_token": profile_tok["token"],
+            "expires_at": ticket["expires_at"],
+        }
     profile = state.profile(str(user.id))
     frame_rate = profile["settings"]["frame_rate"]
     if frame_rate not in game.get("frame_rates", [0]):
@@ -282,8 +398,8 @@ def _portal_extras(request: Request) -> dict:
     client = getattr(request.app.state, "mcp_supabase", None)
     if client is not None:
         try:
-            from .recipes import RecipeStore
-            items = RecipeStore(client).list()
+            from .recipes import portal_recipes
+            items = portal_recipes(client)
             if items:
                 extras["recipes"] = items
         except Exception:
@@ -296,11 +412,25 @@ def _portal_extras(request: Request) -> dict:
     return extras
 
 
+GUEST_CATALOG_CACHE = "public, max-age=30, stale-while-revalidate=300"
+
+
+def etag_matches(if_none_match: str, etag: str) -> bool:
+    candidates = {candidate.strip().removeprefix("W/") for candidate in if_none_match.split(",")}
+    return "*" in candidates or etag in candidates
+
+
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
     games = catalog_games(request, bundle, guests=True) if bundle and bundle.trusted else []
-    return {"installed": bool(games), "games": games, **_portal_extras(request)}
+    response = JSONResponse({"installed": bool(games), "games": games, **_portal_extras(request)})
+    etag = '"' + hashlib.sha256(response.body).hexdigest()[:32] + '"'
+    headers = {"Cache-Control": GUEST_CATALOG_CACHE, "ETag": etag}
+    if etag_matches(request.headers.get("if-none-match", ""), etag):
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return response
 
 
 @router.post("/guest/sessions")
@@ -317,6 +447,8 @@ def launch_guest(choice: LaunchRequest, request: Request, bundle=Depends(package
         bundle, game = entry
     elif bundle.trusted and (game_id in wire.INITS or (bundle.game(game_id) or {}).get("kind") in ("flash", "wasm")):
         game = launch_game(bundle, game_id)
+    elif (bundle.game(game_id) or {}).get("kind") == "web_bundle":
+        raise HTTPException(400, "Web bundle games launch via a secret share link (/arcade/s/{code}/)")
     else:
         raise HTTPException(404, "That game is not available to guests")
     trusted, origin = playback(bundle)
@@ -337,30 +469,60 @@ def guest_session(payload: dict, session: dict) -> dict:
 # `private` keeps shared caches out: these are private packages, and access grants
 # (arcade-1nv.20) will scope the URLs per player. Six hours matches a game session.
 IMMUTABLE = {"Cache-Control": "private, max-age=21600, immutable"}
+IMMUTABLE_ASSET = {"Cache-Control": "private, max-age=31536000, immutable"}
+# Open-source WebGL/WASM engine binaries (content-addressed by package digest)
+# are redirected from per-launch tickets to `/arcade/v/{digest}/assets/web/...`
+# so repeat launches and new tickets hit browser disk cache (0 B over the wire).
+IMMUTABLE_WEB_ENGINE = {
+    **IMMUTABLE_ASSET,
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+}
+CACHEABLE_WEB_ENGINE_FILES = {
+    "halo.wasm": "halo.wasm",
+    "halo.data": "halo.data",
+    "pkg/game_bg.wasm": "pkg/game_bg.wasm",
+}
+WEB_SCRIPT_MEDIA_TYPES = {
+    ".wasm": "application/wasm",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+}
+
+
+def web_media_type(name: str, manifest_type: str) -> str:
+    return WEB_SCRIPT_MEDIA_TYPES.get(PurePosixPath(name).suffix.lower(), manifest_type)
 
 def send_file(path: Path, media_type: str | None, accept_encoding: str, cache: dict) -> FileResponse:
-    """A package file, gzipped when a precompressed copy exists and the browser accepts it."""
+    """A package file, served Brotli- or gzip-compressed when a sidecar exists and the browser accepts it."""
     headers = {"X-Content-Type-Options": "nosniff", **cache}
-    compressed = path.with_name(path.name + ".gz")
-    if compressed.is_file():
+    br_path = path.with_name(path.name + ".br")
+    gz_path = path.with_name(path.name + ".gz")
+    if br_path.is_file() or gz_path.is_file():
         headers["Vary"] = "Accept-Encoding"
-        if "gzip" in accept_encoding:
-            return FileResponse(compressed, media_type=media_type or mimetypes.guess_type(path.name)[0],
+        resolved_type = media_type or mimetypes.guess_type(path.name)[0]
+        if br_path.is_file() and "br" in accept_encoding:
+            return FileResponse(br_path, media_type=resolved_type,
+                                headers={**headers, "Content-Encoding": "br"})
+        if gz_path.is_file() and "gzip" in accept_encoding:
+            return FileResponse(gz_path, media_type=resolved_type,
                                 headers={**headers, "Content-Encoding": "gzip"})
     return FileResponse(path, media_type=media_type, headers=headers)
 
 def serve_player(bundle: Package, name: str, accept_encoding: str, cache: dict) -> FileResponse:
     path = (bundle.root / "player" / name).resolve()
-    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix == ".gz":
+    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix in {".gz", ".br"}:
         raise HTTPException(404)
     return send_file(path, None, accept_encoding, cache)
 
-def serve_asset(bundle: Package, key: str, cache: dict) -> FileResponse:
+def serve_asset(bundle: Package, key: str, cache: dict, accept_encoding: str = "") -> FileResponse:
     found = bundle.file(key)
     if not found:
         raise HTTPException(404, "Asset absent from the installed package")
     path, content_type = found
-    return send_file(path, content_type, "", cache)
+    return send_file(path, content_type, accept_encoding, cache)
 
 @router.get("/v/{digest}/player/{name}")
 def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
@@ -376,8 +538,14 @@ def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
     return serve_player(bundle, name, encoding, IMMUTABLE)
 
 @router.get("/v/{digest}/assets/{key:path}")
-def pinned_asset(key: str, bundle=Depends(pinned)):
-    return serve_asset(bundle, key, IMMUTABLE)
+def pinned_asset(key: str, request: Request, bundle=Depends(pinned)):
+    if not key.startswith("web/"):
+        return serve_asset(bundle, key, IMMUTABLE_ASSET, request.headers.get("accept-encoding", ""))
+    found = bundle.file(key)
+    if not found:
+        raise HTTPException(404, "Asset absent from the installed package")
+    path, content_type = found
+    return send_file(path, web_media_type(key, content_type), request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
 
 @router.post("/v/{digest}/compat/api")
 async def pinned_game_api(request: Request, state=Depends(store), bundle=Depends(pinned)):
@@ -393,8 +561,8 @@ def player_file(name: str, request: Request, bundle=Depends(package)):
     return serve_player(bundle, name, request.headers.get("accept-encoding", ""), {})
 
 @router.get("/assets/{key:path}")
-def asset(key: str, bundle=Depends(package)):
-    return serve_asset(bundle, key, {})
+def asset(key: str, request: Request, bundle=Depends(package)):
+    return serve_asset(bundle, key, {}, request.headers.get("accept-encoding", ""))
 
 MAX_PLAYER_STATE = 128 * 1024
 
@@ -515,7 +683,7 @@ def frame(request: Request):
     # keeps the socket proxy working where 'self' does not match ws(s) schemes.
     rooms = " " + rooms_stream_url(request) if getattr(request.app.state, "arcade_rooms", None) else ""
     policy = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
-              f"connect-src 'self'{rooms}; img-src 'self' data: blob:; media-src 'self' blob:; "
+              f"connect-src 'self'{rooms}; img-src 'self' data: blob:; media-src 'self' blob: data:; "
               "object-src 'none'; base-uri 'none'; form-action 'none'; "
               "frame-ancestors " + " ".join(origins))
     return FileResponse(Path(__file__).with_name("frame.html"), headers={
@@ -531,10 +699,33 @@ def frame_script(request: Request):
 def frame_style():
     return FileResponse(Path(__file__).with_name("frame.css"), media_type="text/css")
 
-def require_package_admin(request: Request, user=Depends(current_user)):
+def require_package_admin(request: Request, user=Depends(current_user_live)):
+    require_live_user(user)
     if not getattr(user, "email_confirmed_at", None) or user_role(request.app.state.mcp_supabase, user.id) != "admin":
         raise HTTPException(403, "Only a Commons admin can install game packages")
     return user
+
+AVATAR_PREFIX = "main/assets/images/avatars/"
+
+
+def package_avatars(bundle: Package) -> dict:
+    digest = getattr(bundle, "digest", None)
+    assets = getattr(bundle, "manifest", {}).get("assets", {}) if digest else {}
+    tiles = []
+    for key in assets:
+        if key.startswith(AVATAR_PREFIX) and key.endswith(".gif"):
+            name = key[len(AVATAR_PREFIX):]
+            stem = name[:-4]
+            if stem.isdigit() and int(stem) >= 1:
+                tiles.append((int(stem), name))
+    if not tiles:
+        return {}
+    tiles.sort()
+    return {
+        "avatar_base": f"/arcade/v/{digest}/assets/{AVATAR_PREFIX}",
+        "avatars": [name for _, name in tiles],
+    }
+
 
 @router.get("/package")
 def package_status(request: Request, user=Depends(current_user)):
@@ -544,7 +735,8 @@ def package_status(request: Request, user=Depends(current_user)):
     extras = _portal_extras(request)
     if bundle is None:
         return {"installed": False, "can_install": can_install, "version": None, "games": [], **extras}
-    return {"installed": True, "can_install": can_install, "version": bundle.digest, "games": catalog_games(request, bundle), **extras}
+    return {"installed": True, "can_install": can_install, "version": bundle.digest,
+            "games": catalog_games(request, bundle), **package_avatars(bundle), **extras}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):
@@ -601,3 +793,674 @@ async def install_github_package(payload: GitHubPublishRequest, request: Request
         detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
         raise HTTPException(400, detail) from None
     return {"installed": True, **published}
+
+
+# Secret shareable short links for unlisted WebGL / WASM web bundles (/arcade/s/{code}/).
+# Served on the credential-free player origin with COOP/COEP isolation so SharedArrayBuffer,
+# Emscripten pthreads, WebGL 2, and local OPFS storage work on first load.
+WEB_BUNDLE_CSP = (
+    "default-src 'none'; "
+    "script-src 'self' 'wasm-unsafe-eval' blob:; "
+    "worker-src 'self' blob:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self'; "
+    "media-src 'self' blob: data:; "
+    "manifest-src 'self'; "
+    "connect-src 'self' blob: data: wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081{relay}; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'none'; "
+    "frame-ancestors 'none'"
+)
+_CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+
+
+def web_bundle_csp(request: Request) -> str:
+    origin = player_origin() or f"{request.url.scheme}://{request.url.netloc}"
+    parts = urlsplit(origin)
+    relay = ""
+    if _CSP_HOST_RE.fullmatch(parts.netloc or ""):
+        scheme = "wss" if parts.scheme == "https" else "ws"
+        relay = f" {scheme}://{parts.netloc}"
+    return WEB_BUNDLE_CSP.format(relay=relay)
+
+
+WEB_BUNDLE_HEADERS = {
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "private, no-store",
+}
+
+
+class CreateWebShareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game: str = Field(pattern=controls.GAME_ID.pattern)
+    version: str | None = Field(default=None, pattern=DIGEST.pattern)
+    ttl_hours: int = Field(default=DEFAULT_TTL_HOURS, ge=MIN_TTL_HOURS, le=MAX_TTL_HOURS)
+    label: str | None = Field(default=None, max_length=80)
+
+
+def _share_base_url(request: Request) -> str:
+    return player_origin() or str(request.base_url).rstrip("/")
+
+
+def _resolve_share_bundle(request: Request, digest: str) -> Package | None:
+    local = local_package()
+    if local and local.digest == digest:
+        return local
+    packages = getattr(request.app.state, "arcade_packages", None)
+    if packages is None:
+        return None
+    return packages.version(digest)
+
+
+@router.post("/web-shares")
+def create_web_share(
+    payload: CreateWebShareRequest,
+    request: Request,
+    user=Depends(require_package_admin),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    bundle = pinned(payload.version, request) if payload.version else package(request)
+    game = bundle.game(payload.game)
+    if game is None:
+        raise HTTPException(404, "That game is not in the installed package")
+    if game.get("kind") != "web_bundle":
+        raise HTTPException(400, "Secret short links are only supported for web_bundle games")
+    try:
+        created = shares.create(
+            game=payload.game,
+            digest=bundle.digest,
+            created_by=str(user.id),
+            ttl_hours=payload.ttl_hours,
+            label=payload.label,
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    url = f"{_share_base_url(request)}/arcade/s/{created['code']}/"
+    return JSONResponse(
+        {**created, "title": game["title"], "url": url},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/web-shares")
+def list_web_shares(
+    include_inactive: bool = False,
+    user=Depends(require_package_admin),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    return JSONResponse(
+        {"shares": shares.list(include_inactive=include_inactive)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/web-shares/{share_id}")
+def revoke_web_share(
+    share_id: str,
+    user=Depends(require_package_admin),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    if not SHARE_ID_RE.fullmatch(share_id):
+        raise HTTPException(404, "Share not found")
+    revoked = shares.revoke(share_id)
+    if revoked is None:
+        raise HTTPException(404, "Share not found")
+    return JSONResponse(revoked, headers={"Cache-Control": "no-store"})
+
+
+_SAFE_SHARE_CHARS = {c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"}
+_SAFE_TICKET_CHARS = {c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-."}
+_EPHEMERAL_MAP_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_HALO_CORE_MAPS = frozenset({"ui.map", "loading.tga"})
+_HALO_MP_MAPS = frozenset({
+    "beavercreek.map", "bloodgulch.map", "boardingaction.map", "carousel.map",
+    "chillout.map", "damnation.map", "hangemhigh.map", "longest.map",
+    "prisoner.map", "putput.map", "ratrace.map", "sidewinder.map", "wizard.map",
+})
+_HALO_CAMPAIGN_MAPS = frozenset({
+    "a10.map", "a30.map", "a50.map", "b30.map", "b40.map",
+    "c10.map", "c20.map", "c40.map", "d20.map", "d40.map",
+})
+
+
+def _ephemeral_maps_dir(game_id: str) -> Path | None:
+    """Resolve the unbacked-up ephemeral VPS maps folder for a validated game_id, if staged."""
+    if not controls.GAME_ID.match(game_id):
+        return None
+    base = Path(os.environ.get("ARCADE_EPHEMERAL_DATA_DIR", "/tmp/cozy-arcade-ephemeral")).resolve()
+    maps_dir = (base / game_id / "maps").resolve()
+    if not maps_dir.is_relative_to(base) or not maps_dir.is_dir():
+        return None
+    return maps_dir
+
+
+def _ephemeral_map_files(game_id: str) -> dict[str, Path]:
+    """Enumerate safe, non-symlink .map / loading.tga files in the ephemeral VPS directory."""
+    maps_dir = _ephemeral_maps_dir(game_id)
+    if maps_dir is None:
+        return {}
+    found: dict[str, Path] = {}
+    for entry in sorted(maps_dir.iterdir(), key=lambda p: p.name.lower()):
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        name = entry.name
+        if not _EPHEMERAL_MAP_RE.fullmatch(name):
+            continue
+        lower = name.lower()
+        if not (lower.endswith(".map") or lower == "loading.tga"):
+            continue
+        found[name] = entry
+    return found
+
+
+def _classify_map(name: str, game_id: str | None = None) -> str:
+    lower = name.lower()
+    if (game_id or "").strip().lower() == "openbf":
+        if lower in {"paks.json", "catalog.json"}:
+            return "manifest"
+        if lower.startswith(("core-", "load-screens-")):
+            return "core"
+        return "chunk"
+    if lower in _HALO_CORE_MAPS:
+        return "core"
+    if lower in _HALO_MP_MAPS:
+        return "multiplayer"
+    if lower in _HALO_CAMPAIGN_MAPS:
+        return "campaign"
+    return "custom"
+
+
+@router.get("/web-profiles/{game_id}")
+def get_web_profile(
+    game_id: str,
+    user=Depends(current_user),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    if not controls.GAME_ID.match(game_id):
+        raise HTTPException(400, "Invalid game")
+    saved = profiles.get(str(user.id), game_id)
+    if saved is None:
+        return JSONResponse(
+            {"synced": False, "game": game_id, "rev": 0, "user_key": user_key(str(user.id)), "files": {}, "slots": []},
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse({"synced": True, **saved}, headers={"Cache-Control": "no-store"})
+
+
+@router.put("/web-profiles/{game_id}")
+async def put_web_profile(
+    game_id: str,
+    request: Request,
+    user=Depends(current_user),
+    state: Store = Depends(store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    if not controls.GAME_ID.match(game_id):
+        raise HTTPException(400, "Invalid game")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_RAW_JSON_BYTES:
+            raise HTTPException(413, "Profile save state exceeds size limit")
+    try:
+        payload = json.loads(bytes(body).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "Invalid JSON payload") from None
+    display_name = await run_in_threadpool(state.display_name, str(user.id))
+    try:
+        saved = await run_in_threadpool(profiles.put, str(user.id), game_id, payload, display_name=display_name)
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers={"Cache-Control": "no-store"})
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/web-profiles/{game_id}/token")
+def create_web_profile_token(
+    game_id: str,
+    user=Depends(current_user_live),
+    state: Store = Depends(store),
+):
+    require_live_user(user)
+    if not controls.GAME_ID.match(game_id):
+        raise HTTPException(400, "Invalid game")
+    display_name = state.display_name(str(user.id))
+    issued = issue_profile_token(str(user.id), game_id, display_name=display_name)
+    return JSONResponse(issued, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/s/{code}")
+def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_store)):
+    if not SHARE_CODE_RE.fullmatch(code) or shares.resolve(code) is None:
+        raise HTTPException(404)
+    # Reconstruct from a static allowlist so the relative Location header cannot carry untrusted characters.
+    safe_code = "".join(_SAFE_SHARE_CHARS[ch] for ch in code)
+    return RedirectResponse(
+        url=f"/arcade/s/{safe_code}/",
+        status_code=307,
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+class EphemeralCacheSweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dry_run: bool = False
+    evict_game: str | None = Field(default=None, pattern=controls.GAME_ID.pattern)
+
+
+class WarmMapsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    files: list[str] = Field(min_length=1, max_length=MAX_WARM_MAPS)
+
+    @field_validator("files")
+    @classmethod
+    def valid_map_names(cls, value: list[str]) -> list[str]:
+        for name in value:
+            if not isinstance(name, str) or not name:
+                raise ValueError("Invalid map filename")
+        return value
+
+
+@router.get("/ephemeral-cache")
+def get_ephemeral_cache_status(
+    _user=Depends(require_package_admin),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    return JSONResponse(cache.status(), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/ephemeral-cache/sweep")
+def sweep_ephemeral_cache(
+    payload: EphemeralCacheSweepRequest | None = None,
+    _user=Depends(require_package_admin),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    req = payload or EphemeralCacheSweepRequest()
+    try:
+        report = cache.sweep(force=True, dry_run=req.dry_run, evict_game=req.evict_game)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(report, headers={"Cache-Control": "no-store"})
+
+
+def _serve_web_bundle_maps_manifest(
+    game_id: str,
+    cache: EphemeralAssetCache,
+    *,
+    request: Request | None = None,
+    owner_user_id: str | None = None,
+) -> JSONResponse:
+    files_map = cache.game_maps(game_id)
+    fridge_assets = list_fridge_maps(request, owner_user_id, game_id)
+    items = []
+    mp_files: list[str] = []
+    mp_bytes = 0
+    camp_files: list[str] = []
+    camp_bytes = 0
+    total_bytes = 0
+    seen_names: set[str] = set()
+    for name, path in files_map.items():
+        size = path.stat().st_size
+        total_bytes += size
+        seen_names.add(name)
+        category = _classify_map(name, game_id)
+        items.append({"name": name, "size": size, "category": category, "url": f"data/maps/{name}"})
+        if category in {"core", "multiplayer"}:
+            mp_files.append(name)
+            mp_bytes += size
+        elif category == "campaign":
+            camp_files.append(name)
+            camp_bytes += size
+    for name, asset in sorted(fridge_assets.items(), key=lambda kv: kv[0].lower()):
+        if name in seen_names:
+            continue
+        size = asset.size
+        category = _classify_map(name, game_id)
+        items.append({
+            "name": name,
+            "size": size,
+            "category": category,
+            "url": f"data/maps/{name}",
+            "source": "fridge",
+            "state": asset.state,
+            "bytes_ready": asset.bytes_ready,
+            "sha256": asset.sha256,
+        })
+        if category in {"core", "multiplayer"}:
+            mp_files.append(name)
+            mp_bytes += size
+        elif category == "campaign":
+            camp_files.append(name)
+            camp_bytes += size
+    return JSONResponse(
+        {
+            "available": bool(items),
+            "ephemeral": True,
+            "fridge_available": bool(fridge_assets),
+            "game": game_id,
+            "cache": {
+                "ttl_seconds": cache.ttl_seconds,
+                "max_bytes": cache.max_bytes,
+                "game_bytes": total_bytes,
+            },
+            "files": items,
+            "packs": {
+                "multiplayer": {"available": any(i["category"] == "multiplayer" for i in items), "files": mp_files, "bytes": mp_bytes},
+                "campaign": {"available": bool(camp_files), "files": camp_files, "bytes": camp_bytes},
+            },
+        },
+        headers=dict(WEB_BUNDLE_HEADERS),
+    )
+
+
+def _serve_web_bundle_map_file(
+    game_id: str,
+    filename: str,
+    cache: EphemeralAssetCache,
+    *,
+    request: Request | None = None,
+    owner_user_id: str | None = None,
+) -> Response:
+    if not is_allowed_asset_name(filename, game_id):
+        raise HTTPException(404)
+    path = cache.game_maps(game_id).get(filename)
+    if path is not None:
+        cache.touch(game_id, filename)
+        return FileResponse(path, media_type="application/octet-stream", headers={**WEB_BUNDLE_HEADERS, "X-Content-Type-Options": "nosniff"})
+    if request is not None and owner_user_id:
+        fridge_resp = serve_fridge_map(request, owner_user_id, game_id, filename, dict(WEB_BUNDLE_HEADERS))
+        if fridge_resp is not None:
+            return fridge_resp
+    raise HTTPException(404)
+
+
+def _serve_web_bundle_get_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
+    claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
+    if claims is None:
+        raise HTTPException(401, "Missing or expired profile sync token")
+    saved = profiles.get(claims["user_id"], game_id)
+    if saved is None:
+        return JSONResponse(
+            {
+                "synced": False,
+                "game": game_id,
+                "user_id": claims["user_id"],
+                "user_key": user_key(claims["user_id"]),
+                "rev": 0,
+                "display_name": claims.get("display_name"),
+                "preset": "smooth",
+                "config_toml": None,
+                "files": {},
+                "slots": [],
+            },
+            headers=dict(WEB_BUNDLE_HEADERS),
+        )
+    return JSONResponse(
+        {"synced": True, **saved, "display_name": claims.get("display_name") or saved.get("display_name")},
+        headers=dict(WEB_BUNDLE_HEADERS),
+    )
+
+
+async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
+    claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
+    if claims is None:
+        raise HTTPException(401, "Missing or expired profile sync token")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_RAW_JSON_BYTES:
+            raise HTTPException(413, "Profile save state exceeds size limit")
+    try:
+        payload = json.loads(bytes(body).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "Invalid JSON payload") from None
+    try:
+        saved = await run_in_threadpool(
+            profiles.put, claims["user_id"], game_id, payload, display_name=claims.get("display_name"),
+        )
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers=dict(WEB_BUNDLE_HEADERS))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
+
+
+def _serve_web_bundle_asset(game_id: str, digest: str, asset_path: str, request: Request) -> Response:
+    bundle = _resolve_share_bundle(request, digest)
+    if bundle is None:
+        raise HTTPException(404)
+    game = bundle.game(game_id)
+    if game is None or game.get("kind") != "web_bundle":
+        raise HTTPException(404)
+    web_root = game.get("web_root")
+    if not isinstance(web_root, str) or not web_root.startswith("web/") or not web_root.endswith("/"):
+        raise HTTPException(404)
+
+    raw_rel = asset_path.lstrip("/")
+    if not raw_rel:
+        rel = "index.html"
+    else:
+        if "\\" in raw_rel or "\x00" in raw_rel:
+            raise HTTPException(404)
+        parsed = PurePosixPath(raw_rel)
+        if parsed.is_absolute() or ".." in parsed.parts or any(part in {"", "."} for part in parsed.parts):
+            raise HTTPException(404)
+        rel = parsed.as_posix()
+
+    found = bundle.file(web_root + rel)
+    if not found:
+        raise HTTPException(404)
+    safe_rel = CACHEABLE_WEB_ENGINE_FILES.get(rel)
+    if safe_rel is not None:
+        return RedirectResponse(
+            url=f"/arcade/v/{bundle.digest}/assets/{web_root}{safe_rel}",
+            status_code=307,
+            headers=dict(WEB_BUNDLE_HEADERS),
+        )
+    path, content_type = found
+    headers = dict(WEB_BUNDLE_HEADERS)
+    if content_type.startswith("text/html"):
+        headers["Content-Security-Policy"] = web_bundle_csp(request)
+    return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)
+
+
+@router.get("/s/{code}/data/maps.json")
+def web_share_maps_manifest(
+    code: str,
+    shares: WebShareStore = Depends(web_share_store),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_maps_manifest(share["game"], cache)
+
+
+@router.post("/s/{code}/data/maps/warm")
+def web_share_warm_maps(code: str):
+    raise HTTPException(404)
+
+
+@router.get("/s/{code}/data/maps/{filename}")
+def web_share_map_file(
+    code: str,
+    filename: str,
+    shares: WebShareStore = Depends(web_share_store),
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_map_file(share["game"], filename, cache)
+
+
+@router.get("/s/{code}/profile")
+def web_share_get_profile(
+    code: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_get_profile(share["game"], request, profiles)
+
+
+@router.put("/s/{code}/profile")
+async def web_share_put_profile(
+    code: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return await _serve_web_bundle_put_profile(share["game"], request, profiles)
+
+
+@router.get("/s/{code}/{asset_path:path}")
+def web_share_asset(
+    code: str,
+    asset_path: str,
+    request: Request,
+    shares: WebShareStore = Depends(web_share_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_asset(share["game"], share["digest"], asset_path, request)
+
+
+@router.get("/w/{ticket}")
+def member_web_launch_redirect(ticket: str):
+    if not LAUNCH_TICKET_RE.fullmatch(ticket) or verify_launch_ticket(ticket) is None:
+        raise HTTPException(404)
+    safe_ticket = "".join(_SAFE_TICKET_CHARS[ch] for ch in ticket)
+    return RedirectResponse(
+        url=f"/arcade/w/{safe_ticket}/",
+        status_code=307,
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@router.get("/w/{ticket}/data/maps.json")
+def member_web_launch_maps_manifest(
+    ticket: str,
+    request: Request,
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_maps_manifest(claims["game"], cache, request=request, owner_user_id=claims["user_id"])
+
+
+@router.post("/w/{ticket}/data/maps/warm")
+def member_web_launch_warm_maps(
+    ticket: str,
+    payload: WarmMapsRequest,
+    request: Request,
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    game_id = claims["game"]
+    requested = list(dict.fromkeys(payload.files))
+    base_headers = dict(WEB_BUNDLE_HEADERS)
+    if any(not is_allowed_asset_name(name, game_id) for name in requested):
+        return JSONResponse(
+            {"error": {"code": "invalid_request"}},
+            status_code=422,
+            headers={**base_headers, "X-Content-Type-Options": "nosniff"},
+        )
+    local_maps = cache.game_maps(game_id)
+    local_hits: dict[str, dict] = {}
+    fridge_needed: list[str] = []
+    for name in requested:
+        local_path = local_maps.get(name)
+        if local_path is not None:
+            local_hits[name] = {
+                "name": name,
+                "state": "hot",
+                "size": local_path.stat().st_size,
+                "source": "ephemeral",
+            }
+        else:
+            fridge_needed.append(name)
+    if not fridge_needed:
+        return JSONResponse(
+            {"items": [local_hits[name] for name in requested], "missing": []},
+            headers={**base_headers, "X-Content-Type-Options": "nosniff"},
+        )
+    resp = warm_fridge_maps(request, claims["user_id"], game_id, fridge_needed, base_headers)
+    if resp.status_code != 200 or not local_hits:
+        return resp
+    body = json.loads(resp.body)
+    fridge_by_name = {item["name"]: item for item in body.get("items", [])}
+    merged_items = [
+        local_hits[name] if name in local_hits else fridge_by_name[name]
+        for name in requested
+        if name in local_hits or name in fridge_by_name
+    ]
+    return JSONResponse(
+        {"items": merged_items, "missing": body.get("missing", [])},
+        headers={**base_headers, "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get("/w/{ticket}/data/maps/{filename}")
+def member_web_launch_map_file(
+    ticket: str,
+    filename: str,
+    request: Request,
+    cache: EphemeralAssetCache = Depends(ephemeral_cache),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_map_file(claims["game"], filename, cache, request=request, owner_user_id=claims["user_id"])
+
+
+@router.get("/w/{ticket}/profile")
+def member_web_launch_get_profile(
+    ticket: str,
+    request: Request,
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_get_profile(claims["game"], request, profiles)
+
+
+@router.put("/w/{ticket}/profile")
+async def member_web_launch_put_profile(
+    ticket: str,
+    request: Request,
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return await _serve_web_bundle_put_profile(claims["game"], request, profiles)
+
+
+@router.get("/w/{ticket}/{asset_path:path}")
+def member_web_launch_asset(
+    ticket: str,
+    asset_path: str,
+    request: Request,
+):
+    claims = verify_launch_ticket(ticket)
+    if claims is None:
+        raise HTTPException(404)
+    return _serve_web_bundle_asset(claims["game"], claims["digest"], asset_path, request)

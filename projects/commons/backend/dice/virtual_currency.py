@@ -126,13 +126,22 @@ def reconcile_match_winner_markets(
                 "dice_virtual_settle_market",
                 {"p_market_id": market["id"], "p_winner_selection": winner_selection},
             ).execute()
+        clear_cache = getattr(client, "clear_cache", None)
+        if callable(clear_cache):
+            clear_cache()
         return
 
     # In-progress closed markets stay pending. Only prior settlements need a
     # compensating void/refund when their official result disappears.
+    settled_cleared = False
     for market in markets:
         if market["status"] == "settled":
             client.rpc(
                 "dice_virtual_settle_market",
                 {"p_market_id": market["id"], "p_winner_selection": None},
             ).execute()
+            settled_cleared = True
+    if settled_cleared:
+        clear_cache = getattr(client, "clear_cache", None)
+        if callable(clear_cache):
+            clear_cache()

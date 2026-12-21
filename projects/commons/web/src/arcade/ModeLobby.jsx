@@ -1,27 +1,31 @@
-import React from 'react';
-import {Gamepad2, Users, Trophy, Wrench, Keyboard, UserRound, ChevronRight, LayoutGrid} from 'lucide-react';
+import React, {Suspense, useState} from 'react';
+import {Gamepad2, Users, Trophy, Keyboard, UserRound, ChevronRight, LayoutGrid, Star, Info, Play, Smartphone, Monitor, MousePointer2} from 'lucide-react';
 import {Link} from 'react-router-dom';
-import {getUrl} from '../api';
+import {lazyWithRecovery} from '../lazyWithRecovery.js';
+import {playerAssetUrl} from './playerOrigin';
 import ModeArt from './ModeArt';
+import ArcadeSubNav from './ArcadeSubNav';
 import RecipesShelf from './RecipesShelf';
 
 function resolveThumb(game) {
-  const raw = game?.thumb_url;
-  if (!raw || typeof raw !== 'string') return null;
-  if (!raw.startsWith('/')) return null;
-  try {
-    return getUrl().replace(/\/+$/, '') + raw;
-  } catch {
-    return raw;
-  }
+  return playerAssetUrl(game?.thumb_url);
 }
 
+const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
+
+const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1', h1: '/arcade/h1'};
+
 function modeLink(id) {
+  if (LOBBY_PATHS[id]) return LOBBY_PATHS[id];
   return '/arcade?game=' + encodeURIComponent(id);
 }
 
 function isClassic(game) {
-  return game?.kind === 'flash' || game?.kind === 'wasm' || game?.group === 'Classic Games';
+  return game?.kind === 'flash' || game?.kind === 'wasm' || game?.kind === 'web_bundle' || game?.group === 'Classic Games';
+}
+
+function isXbox(game) {
+  return game?.kind === 'web_bundle';
 }
 
 function BlockBoard() {
@@ -59,12 +63,111 @@ const CLASSICS = {
     summary: 'Survive wave after wave of zombies, solo or with a friend.',
     controls: {'Player 1': 'Arrow keys', 'P1 fire': '/', 'P1 switch': ', / .', 'Player 2': 'W A S D', 'P2 fire': 'Space', 'P2 switch': 'Q / E', Pause: 'P'},
   },
+  'boxhead-zombie-wars': {
+    genre: 'Survival · HD Mod', by: 'Sean Cooper', site: 'Crazy Monkey Games', year: 2008,
+    badge: 'HD Mod',
+    summary: 'Defend arenas with barricades, MG/mortar/rocket turrets, airstrikes, and bosses — HD & performance modded.',
+    controls: {Move: 'W A S D / Arrows', 'Fire / Place': 'Space / R-Click', Weapons: 'Q / E · Scroll · 0–9', Pause: 'P / Esc'},
+  },
+  'boxhead-more-rooms': {
+    genre: 'Survival', by: 'Sean Cooper', site: 'Crazy Monkey Games', year: 2007,
+    summary: 'Expanded single-player arenas with Devils, faster waves, and classic upgrades.',
+    controls: {Move: 'W A S D / Arrows', Fire: 'Space / R-Click', Weapons: '0–9', Pause: 'P'},
+  },
+  'boxhead-rooms': {
+    genre: 'Survival', by: 'Sean Cooper', site: 'Crazy Monkey Games', year: 2006,
+    summary: 'The original Rooms zombie survival arenas that defined Boxhead.',
+    controls: {Move: 'W A S D / Arrows', Fire: 'Space / R-Click', Weapons: '0–9', Pause: 'P'},
+  },
+  'boxhead-halloween': {
+    genre: 'Survival', by: 'Sean Cooper', site: 'Crazy Monkey Games', year: 2006,
+    summary: 'The original 2006 Halloween Special where Boxhead began.',
+    controls: {Move: 'W A S D / Arrows', Fire: 'Space / R-Click', Weapons: '0–9', Pause: 'P'},
+  },
   'strike-force-heroes-2': {
     genre: 'Action', by: 'Sky9 Games', site: 'Armor Games', year: 2013,
     summary: 'Build a squad of five soldier classes and take on the campaign.',
     controls: {Move: 'A / D', Jump: 'W / ↑', Crouch: 'S / ↓', 'Aim & fire': 'Mouse', Reload: 'R / Right click', Switch: 'Q / Shift', Killstreak: 'E / Ctrl'},
   },
+  'halo-ce': {
+    genre: 'Xbox · FPS', by: 'Bungie · OpenCE', site: 'WebGL 2', year: 2001,
+    summary: 'Multiplayer System Link with friends and the full 10-mission Campaign in your browser with cloud saves.',
+    highlights: ['System Link multiplayer', '10-mission Campaign', 'Cloud saves'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', 'Interact / Use': 'E / Tab', Reload: 'R', Grenade: 'G / Right click', Melee: 'F', Pause: 'Esc'},
+  },
+  openbf: {
+    genre: 'Xbox · Shooter', by: 'openbf contributors', site: 'WebGPU', year: 2004,
+    renderer: 'WebGPU',
+    summary: 'Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
+    highlights: ['Online rooms for 8', 'Clone Wars & Galactic Civil War', 'AI bots', 'Cloud saves'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
+  },
+  'minecraft-beta': {
+    genre: 'Survival · Friends Server', by: 'Mojang · Project Poseidon', site: 'Native Prism Launcher', year: 2011,
+    summary: 'Classic Beta 1.7.3 survival with Cozy Commons allowlist and instant scale-to-zero hibernation.',
+  },
+  h1: {
+    genre: 'PC · FPS', by: 'Cozy Launcher', site: 'Cozy Launcher', year: 2016,
+    renderer: 'Cozy Launcher',
+    eyebrow: 'New Release · Cozy Launcher',
+    isNew: true,
+    summary: 'Jump into private friends & bots matches straight from Cozy Commons using your own local install and saved FPS controls.',
+    highlights: ['Private friends & bots', '1-Click Cozy Launcher', 'Shared sensitivity & FOV'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse', 'ADS': 'Right click', Jump: 'Space', Sprint: 'Shift', Crouch: 'C', Prone: 'Ctrl', Reload: 'R'},
+  },
 };
+
+const H1_SPOTLIGHT_ENTRY = {
+  id: 'h1',
+  title: 'MWR',
+  kind: 'launcher',
+  coop: true,
+};
+
+const MINECRAFT_BETA_ENTRY = {
+  id: 'minecraft-beta',
+  title: 'Minecraft Beta 1.7.3',
+  kind: 'server',
+  group: 'Friends Servers',
+};
+
+function rendererOf(game) {
+  return CLASSICS[game?.id]?.renderer || 'WebGL 2';
+}
+
+function xboxBadge(game) {
+  return game.coop ? rendererOf(game) + ' · Co-op' : rendererOf(game);
+}
+
+const POINTER_GAMES = new Set(['armor-mayhem', 'strike-force-heroes-2']);
+export const BOXHEAD_ORDER = ['boxhead-2play', 'boxhead-zombie-wars', 'boxhead-more-rooms', 'boxhead-rooms', 'boxhead-halloween'];
+const BOXHEAD_SHORT = {
+  'boxhead-2play': ['2Play Rooms', '2P Co-op & Deathmatch'],
+  'boxhead-zombie-wars': ['Zombie Wars', 'HD Mod · Turrets & Bosses'],
+  'boxhead-more-rooms': ['More Rooms', 'Expanded 1P Arenas'],
+  'boxhead-rooms': ['The Rooms', '2006 Classic'],
+  'boxhead-halloween': ['Halloween', 'The Original'],
+};
+
+function isBoxheadId(id) {
+  return typeof id === 'string' && id.startsWith('boxhead-');
+}
+
+function inputOf(game) {
+  if (game.id === 'rstris' || MODES[game.id]) return {label: 'Touch', Icon: Smartphone};
+  if (game.id === 'minecraft-beta') return {label: 'PC launcher', Icon: Monitor};
+  if (isXbox(game) || POINTER_GAMES.has(game.id)) return {label: 'Keyboard & mouse', Icon: MousePointer2};
+  if (isBoxheadId(game.id)) return {label: 'WASD · Pad · Touch', Icon: Gamepad2};
+  if (isClassic(game)) return {label: 'Keyboard', Icon: Keyboard};
+  return null;
+}
+
+function InputPill({game}) {
+  const input = inputOf(game);
+  if (!input) return null;
+  const {label, Icon} = input;
+  return <span className="portal-input"><Icon size={12} aria-hidden="true" />{label}</span>;
+}
 const MODES = {
   sprint: ['40 lines', 'Clear 40 lines as fast as you can.'],
   marathon: ['High score', 'Keep clearing lines as the speed climbs.'],
@@ -83,19 +186,23 @@ export function rstrisHubFor(games) {
 
 const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
 
-function Cover({game, transparent = false}) {
+function Cover({game, transparent = false, priority = false}) {
   const thumb = resolveThumb(game);
   return <span className="portal-cover" data-mode={game.id}>
     {game.id === 'rstris' && !thumb ? <BlockBoard /> :
-      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={thumb} transparent={transparent} />}
+      <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={thumb} transparent={transparent} priority={priority} />}
   </span>;
 }
 
-function GameCard({game, modeCount, onLaunch, launching}) {
+function GameCard({game, modeCount, onLaunch, launching, priority = false}) {
   const info = CLASSICS[game.id];
   const mode = MODES[game.id];
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
-  const badge = game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
+  const badge = isXbox(game)
+    ? xboxBadge(game)
+    : game.id === 'minecraft-beta' ? 'Cozy Allowlist'
+    : info?.badge ? info.badge
+    : game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
   function handleClick(event) {
     if (!directShell || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
@@ -103,10 +210,13 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   }
   return <li>
     <Link className="portal-card" to={modeLink(game.id)} aria-label={game.title} onClick={handleClick}>
-      <Cover game={game} />
+      <Cover game={game} priority={priority} />
       <span className="portal-card-head">
         <strong>{game.title}</strong>
-        {badge && <span className="portal-tag">{badge}</span>}
+        <span className="portal-tags">
+          {badge && <span className="portal-tag">{badge}</span>}
+          <InputPill game={game} />
+        </span>
       </span>
       <span className="portal-summary">{info?.summary || game.description || mode?.[1]}</span>
       <span className="portal-card-foot">
@@ -117,7 +227,87 @@ function GameCard({game, modeCount, onLaunch, launching}) {
   </li>;
 }
 
-function ModePicker({modes, extras, onPlay, launching}) {
+const GUEST_SPOTLIGHTS = [
+  {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true},
+  {id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false},
+];
+
+const loadSpotlightInfoDialog = () => import('./SpotlightInfoDialog.jsx');
+const SpotlightInfoDialog = lazyWithRecovery(loadSpotlightInfoDialog);
+
+function preloadSpotlightInfoDialog() {
+  loadSpotlightInfoDialog().catch(() => {});
+}
+
+function SpotlightActions({game, guest, signInHref, onPlay, launching, ready}) {
+  if (guest) return <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>;
+  if (game.kind === 'launcher') {
+    return <Link className="portal-spot-play" to={LOBBY_PATHS[game.id]}><Play size={16} aria-hidden="true" />Open Lobby</Link>;
+  }
+  return ready && MATCH_PATHS[game.id]
+    ? <Link className="portal-spot-play" to={MATCH_PATHS[game.id]}><Play size={16} aria-hidden="true" />Play now</Link>
+    : <button type="button" className="portal-spot-play" disabled={launching || !ready} onClick={() => onPlay(game.id)}>
+      <Play size={16} aria-hidden="true" />{launching ? 'Starting…' : 'Play now'}
+    </button>;
+}
+
+function XboxSpotlight({games, guest, signInHref, onPlay, launching, ready}) {
+  const [picked, setPicked] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const game = games[Math.min(picked, games.length - 1)];
+  const info = CLASSICS[game.id];
+  const isLauncher = game.kind === 'launcher';
+  const eyebrow = info?.eyebrow || 'Featured · Xbox Games';
+  const highlights = info?.highlights || [rendererOf(game), ...(game.coop ? ['Multiplayer'] : [])];
+  const actions = <SpotlightActions game={game} guest={guest} signInHref={signInHref} onPlay={onPlay} launching={launching} ready={ready} />;
+  const preload = {onMouseEnter: preloadSpotlightInfoDialog, onFocus: preloadSpotlightInfoDialog};
+  function showInfo() {
+    setRequested(true);
+    setOpen(true);
+  }
+  return <section className="portal-spotlight" data-release={isLauncher ? 'new' : undefined} aria-labelledby="portal-spotlight-title">
+    <button type="button" className="portal-spot-art" onClick={showInfo} {...preload} aria-label={'About ' + game.title}>
+      <Cover game={game} priority />
+    </button>
+    <div className="portal-spot-copy">
+      <p className="portal-spot-eyebrow">
+        <Star size={14} aria-hidden="true" />
+        {eyebrow}
+      </p>
+      <h2 id="portal-spotlight-title">{game.title}</h2>
+      <p className="portal-spot-summary">{info?.summary || game.description}</p>
+      <ul className="portal-spot-chips">{highlights.map(item => <li key={item}>{item}</li>)}</ul>
+      <p className="portal-spot-inputs"><InputPill game={game} /><span className="portal-input">{rendererOf(game)}</span></p>
+      <div className="portal-spot-actions">
+        {actions}
+        {isLauncher ? (
+          <Link className="portal-spot-more" to="/arcade/launcher">
+            <Monitor size={16} aria-hidden="true" />Cozy Launcher Setup
+          </Link>
+        ) : !guest && LOBBY_PATHS[game.id] && (
+          <Link className="portal-spot-more" to={LOBBY_PATHS[game.id]}>
+            <Users size={16} aria-hidden="true" />Multiplayer Lobby
+          </Link>
+        )}
+        <button type="button" className="portal-spot-more" onClick={showInfo} {...preload}><Info size={16} aria-hidden="true" />Game info</button>
+      </div>
+      {guest && <p className="portal-spot-note">{isLauncher ? 'Sign in to host or join private Cozy Launcher rooms.' : 'Xbox Games need a Cozy Commons account for cloud saves.'}</p>}
+      {games.length > 1 && <nav className="portal-spot-picker" aria-label="Xbox Games">
+        {games.map((item, index) => <button type="button" key={item.id} aria-pressed={item === game} onClick={() => setPicked(index)}>
+          {CLASSICS[item.id]?.isNew && <em className="portal-spot-new">New</em>}
+          <Cover game={item} /><span>{item.title}</span>
+        </button>)}
+      </nav>}
+    </div>
+    {requested && <Suspense fallback={null}>
+      <SpotlightInfoDialog open={open} onOpenChange={setOpen} game={game} info={info} renderer={rendererOf(game)}
+        highlights={highlights} cover={<Cover game={game} />} actions={actions} href={modeLink(game.id)} />
+    </Suspense>}
+  </section>;
+}
+
+function ModePicker({modes, extras, onPlay, launching, ready}) {
   return <section className="portal-panel" aria-labelledby="portal-modes">
     <h2 id="portal-modes"><Gamepad2 />Choose a mode</h2>
     <ul className="portal-modes">
@@ -137,7 +327,7 @@ function ModePicker({modes, extras, onPlay, launching}) {
         </>;
         const cls = cardUrl ? 'portal-mode portal-mode--sprite' : 'portal-mode';
         return <li key={mode.id}>
-          {mode.shell ? <button className={cls} data-mode={mode.id} aria-label={'Play ' + title} disabled={launching}
+          {mode.shell ? <button className={cls} data-mode={mode.id} aria-label={'Play ' + title} disabled={launching || !ready}
             onClick={() => onPlay(mode.id)}>{contents}</button> :
             <Link className={cls} data-mode={mode.id} to={modeLink(mode.id)} aria-label={title}>{contents}</Link>}
         </li>;
@@ -168,67 +358,169 @@ function KeyGuide({game}) {
 }
 
 function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, launching, invite}) {
-  const coop = games.find(game => game.coop);
-  if (!coop && !rooms.length) return null;
+  const coop = games.find(game => game.coop && !isXbox(game));
+  const detailCoop = Boolean(detail?.coop && !isXbox(detail));
+  if (!rooms.length && !invite && !detailCoop) return null;
   return <section className="portal-panel" aria-labelledby="portal-coop-rooms">
     <h2 id="portal-coop-rooms"><Users />Live Co-op Rooms</h2>
     <div className="portal-panel-body">
-      {rooms.length ? <ul className="portal-coop-list">
+      {rooms.length > 0 && <ul className="portal-coop-list">
         {rooms.map(room => <li key={room.room}>
           <span><strong>{room.host_name}</strong><br />{games.find(game => game.id === room.game_id)?.title || room.game_id}</span>
           <Link to={modeLink(room.game_id) + '&coop=' + encodeURIComponent(room.room) + '&role=guest'}>Join P2</Link>
         </li>)}
-      </ul> : !invite && <p>No open rooms right now.</p>}
-      {detail?.coop ? guest ? <p>{canSignIn ? <><a href={signInHref}>Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
+      </ul>}
+      {detailCoop ? guest ? <p>{canSignIn ? <><a href={signInHref}>Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
         <button type="button" className="portal-host" disabled={launching} onClick={onHost}>Host Co-op</button>
         : coop && <p><Link to={modeLink(coop.id)}>Play {coop.title} ›</Link></p>}
     </div>
   </section>;
 }
 
+function gridClass(count) {
+  return count === 1 ? 'portal-grid portal-grid--single' : 'portal-grid';
+}
+
+function BoxheadSeriesPicker({games, currentId, onPlay, launching, ready}) {
+  if (games.length < 2) return null;
+  return <section className="portal-panel" aria-labelledby="portal-boxhead-series">
+    <h2 id="portal-boxhead-series"><Gamepad2 />Boxhead Series — Play Any Release</h2>
+    <ul className="portal-series-grid">
+      {games.map(entry => {
+        const [shortTitle, tag] = BOXHEAD_SHORT[entry.id] || [entry.title, 'Classic'];
+        const active = entry.id === currentId;
+        return <li key={entry.id}>
+          <div className="portal-series-card" data-current={active || undefined}>
+            <div>
+              <strong>{shortTitle}</strong>
+              <span>{tag}</span>
+            </div>
+            <div className="portal-series-actions">
+              <button type="button" className="portal-series-play" disabled={launching || !ready}
+                onClick={() => onPlay(entry.id)}>
+                <Play size={13} aria-hidden="true" />Play
+              </button>
+              {!active && <Link to={modeLink(entry.id)}>Details</Link>}
+            </div>
+          </div>
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
+const CATALOG_FILTERS = [
+  {id: 'all', label: 'All'},
+  {id: 'boxhead', label: 'Boxhead'},
+  {id: 'shooters', label: 'Shooters'},
+  {id: 'coop', label: 'Co-op'},
+];
+
+function matchesFilter(game, filter) {
+  if (filter === 'all') return true;
+  if (filter === 'boxhead') return isBoxheadId(game.id);
+  if (filter === 'shooters') return POINTER_GAMES.has(game.id) || isBoxheadId(game.id);
+  if (filter === 'coop') return Boolean(game.coop || game.id === 'rstris');
+  return true;
+}
+
 export default function ModeLobby({
-  games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history,
-  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children,
+  games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
+  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, fridge, children, ready = true,
 }) {
+  const [catalogFilter, setCatalogFilter] = useState('all');
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
-  const catalog = hub ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id)] : games;
+  const xboxGames = games.filter(game => isXbox(game));
+  const baseSpotlight = xboxGames.length ? xboxGames : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
+  const spotlight = baseSpotlight.length ? [...baseSpotlight, H1_SPOTLIGHT_ENTRY] : [];
+  const priorityCovers = spotlight.length && !detail ? 1 : 2;
+  const classicCatalog = hub
+    ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
+    : games.filter(game => !isXbox(game));
+  const boxheadSeries = BOXHEAD_ORDER.map(id => classicCatalog.find(g => g.id === id)).filter(Boolean);
+  const filteredClassic = classicCatalog.filter(game => matchesFilter(game, catalogFilter));
+  const showFilters = classicCatalog.length >= 4 && boxheadSeries.length >= 1;
+  const catalog = [...classicCatalog, ...xboxGames];
   const classic = isClassic(detail);
   const info = CLASSICS[detail?.id];
   const inRstris = hub && detail && (detail === hub || MODES[detail.id]);
+  const inBoxhead = Boolean(detail && isBoxheadId(detail.id));
   const others = catalog.filter(game => game !== (inRstris ? hub : detail));
   return <div className="arcade-portal">
+    <ArcadeSubNav active="all" />
     <nav className="portal-crumb" aria-label="Breadcrumb">
       <LayoutGrid size={15} /><Link to="/arcade">All games</Link>
       {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={modeLink(hub.id)}>{hub.title}</Link></>}
       {detail && <><ChevronRight size={14} /><Link to={modeLink(detail.id)} aria-current="page">{detail.title}</Link></>}
     </nav>
+    {!detail && spotlight.length > 0 && <XboxSpotlight games={spotlight} guest={guest} signInHref={signInHref} onPlay={onMode} launching={launching} ready={ready} />}
     <div className="portal-columns">
       <div className="portal-main">
-        {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
-          <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{catalog.length} {catalog.length === 1 ? 'game' : 'games'}</span></h2>
-          <ul className="portal-grid">{catalog.map(game => <GameCard key={game.id} game={game} modeCount={modes.length} onLaunch={onMode} launching={launching} />)}</ul>
+        {!detail && classicCatalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
+          <h2 id="portal-games"><Gamepad2 />Classic Games <span aria-hidden="true">{filteredClassic.length} {filteredClassic.length === 1 ? 'game' : 'games'}</span></h2>
+          {showFilters && <div className="portal-filter-bar" role="group" aria-label="Filter games">
+            {CATALOG_FILTERS.map(f => <button key={f.id} type="button" aria-pressed={catalogFilter === f.id}
+              onClick={() => setCatalogFilter(f.id)}>{f.label}</button>)}
+          </div>}
+          <ul className={gridClass(filteredClassic.length)}>{filteredClassic.map((game, index) => <GameCard key={game.id} game={game} modeCount={modes.length}
+            onLaunch={ready ? onMode : undefined} launching={launching} priority={index < priorityCovers} />)}</ul>
+        </section>}
+        {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-servers">
+          <h2 id="portal-servers"><Users />Friends Servers <span aria-hidden="true">1 server</span></h2>
+          <ul className={gridClass(1)}><GameCard game={MINECRAFT_BETA_ENTRY} modeCount={0} /></ul>
+        </section>}
+        {!detail && <section className="portal-panel portal-catalog" aria-labelledby="portal-tunnel-lobbies">
+          <h2 id="portal-tunnel-lobbies">
+            <Users />Cozy Launcher Games <span aria-hidden="true">1 game</span>
+            <span className="portal-head-links">
+              <Link to="/arcade/lobbies">All Multiplayer</Link>
+              <Link to="/arcade/launcher">Cozy Launcher</Link>
+            </span>
+          </h2>
+          <ul className="portal-grid portal-grid--single">
+            <li>
+              <Link className="portal-card" to="/arcade/h1" aria-label="MWR">
+                <span className="portal-cover" data-mode="h1"><ModeArt mode="h1" /></span>
+                <span className="portal-card-head">
+                  <strong>MWR</strong>
+                  <span className="portal-tag">Cozy Launcher · Bots</span>
+                </span>
+                <span className="portal-summary">
+                  Private friends &amp; bots matches launched straight from Cozy Commons with your own local PC install.
+                </span>
+                <span className="portal-card-foot">
+                  <span>PC · FPS · 2016</span>
+                  <span>Open lobby <ChevronRight size={14} /></span>
+                </span>
+              </Link>
+            </li>
+          </ul>
         </section>}
         {guestSeat}
+        {!detail && fridge}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
           <h2 id="portal-title"><Gamepad2 />{detail.title}</h2>
           <div className="portal-feature">
             <Cover game={detail} />
             <div>
-              <strong>{classic ? (detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
-                {detail.coop && ' · 2P WebRTC Co-op'}</strong>
+              <strong>{isXbox(detail) ? 'Xbox · ' + rendererOf(detail) : classic ? (detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
+                {detail.coop && (isXbox(detail) ? ' · Multiplayer & Campaign' : ' · 2P WebRTC Co-op')}</strong>
               {info && <p className="portal-byline">{info.by} · {info.site}, {info.year}</p>}
               <p>{detail === hub && hub.shell ? 'Choose a mode in the game, check your stats or invite a friend. You can also start a mode below.' : info?.summary || detail.description || MODES[detail.id]?.[1]}</p>
-              {detail.id === 'boxhead-2play' && <p>Pick Cooperative or Death Match for two players. Use Controls on the room screen to change keys.</p>}
+              {detail.id === 'boxhead-2play' && <p>HD upscaled 4:3 cabinet with Solo WASD + Mouse Assist, 1P/2P couch gamepads, and 60 fps pacing. Switch to Classic 2P in the cabinet bar for shared keyboard or Death Match.</p>}
+              {detail.id === 'boxhead-zombie-wars' && <p>AS3 HD &amp; performance mod: high-res baked arenas, cached kill-score HUD (zero explosion stutters), native auto-pause on tab switch, and WASD + Mouse Assist.</p>}
               {(detail !== hub || hub.shell) && <div className="portal-play">{children}</div>}
             </div>
           </div>
         </section> : !catalog.length && <div className="portal-panel portal-panel-body">{children}</div>}
-        {hub && detail === hub && <ModePicker modes={modes} extras={extras} onPlay={onMode} launching={launching} />}
+        {inBoxhead && <BoxheadSeriesPicker games={boxheadSeries} currentId={detail.id} onPlay={onMode} launching={launching} ready={ready} />}
+        {hub && detail === hub && <ModePicker modes={modes} extras={extras} onPlay={onMode} launching={launching} ready={ready} />}
         {detail && !classic && (history || (guest && canSignIn && <section className="portal-panel">
           <h2><Trophy />Your runs</h2>
           <div className="portal-panel-body"><a href={signInHref}>Sign in</a> to track your personal bests and recent runs.</div>
         </section>))}
+        {boards}
         {detail && others.length > 0 && <section className="portal-panel">
           <h2><LayoutGrid />More games</h2>
           <ul className="portal-related">{others.map(game => <li key={game.id}>
@@ -257,10 +549,7 @@ export default function ModeLobby({
         </section>
         {detail && <KeyGuide game={detail} />}
         <Rooms rooms={coopRooms} games={games} detail={detail} guest={guest} canSignIn={canSignIn} signInHref={signInHref} onHost={onHost} launching={launching} invite={invite} />
-        {recipes.length ? <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} /> :
-          <section className="portal-panel"><h2><Wrench />Mods &amp; Previews</h2>
-            <div className="portal-panel-body">No builds available right now.</div>
-          </section>}
+        {recipes.length > 0 && <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} />}
       </aside>
     </div>
   </div>;

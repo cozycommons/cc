@@ -9,10 +9,17 @@ import os
 import re
 from urllib.parse import urlsplit
 
-# Everything the frame document loads, plus the trusted compatibility API and the
-# rooms byte stream, which its movie reaches with a per-launch game capability
-# (never a Commons session).
-PLAYER_PATH = re.compile(r"^/arcade/(frame|frame\.js|frame\.css|rooms/stream|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+))$")
+# Everything the frame document loads, plus the trusted compatibility API, the
+# rooms byte stream, secret short links (`/arcade/s/{code}/...`), and signed-in
+# member web_bundle launch routes (`/arcade/w/{ticket}/...`), all served without
+# Commons cookies or bearer tokens.
+PLAYER_PATH = re.compile(
+    r"^/arcade/(frame|frame\.js|frame\.css|rooms/stream"
+    r"|relay/[a-z0-9][a-z0-9-]{3,31}"
+    r"|s/[A-Za-z0-9_-]{8,32}(/.*)?"
+    r"|w/wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}(/.*)?"
+    r"|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+))$"
+)
 
 
 def player_origin(value: str | None = None) -> str | None:

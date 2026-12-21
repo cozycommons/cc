@@ -40,8 +40,20 @@ async function publicCoachFetch(path, options = {}) {
   return response.json();
 }
 
-export function getCoachHealth(token) {
-  return coachFetch(token, '/coach/health');
+export function getTapeEnrollment(token, id) {
+  return coachFetch(token, `/coach/devices/enrollments/${encodeURIComponent(id)}`);
+}
+
+export function decideTapeEnrollment(token, id, action) {
+  return coachFetch(token, `/coach/devices/enrollments/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+}
+
+export function getTapeDevices(token) {
+  return coachFetch(token, '/coach/devices');
+}
+
+export function revokeTapeDevice(token, id) {
+  return coachFetch(token, `/coach/devices/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
 }
 
 export function getCoachBootstrap(token, gameId = 'valorant') {
@@ -105,20 +117,12 @@ export function pinCoachReplay(token, matchId, pinned, gameId = 'valorant') {
   });
 }
 
-export function createCoachMatchShare(token, matchId, { gameId = 'valorant', rotate = false } = {}) {
-  return coachFetch(token, `/coach/matches/${encodeURIComponent(matchId)}/share`, {
+export function setCoachMatchVisibility(token, matchId, isPublic, gameId = 'valorant') {
+  return coachFetch(token, `/coach/matches/${encodeURIComponent(matchId)}/visibility`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ game_id: gameId, rotate }),
+    body: JSON.stringify({ game_id: gameId, public: Boolean(isPublic) }),
   });
-}
-
-export function revokeCoachMatchShare(token, matchId, gameId = 'valorant') {
-  return coachFetch(
-    token,
-    `/coach/matches/${encodeURIComponent(matchId)}/share?game_id=${encodeURIComponent(gameId)}`,
-    { method: 'DELETE' },
-  );
 }
 
 export function getSharedCoachMatch(shareToken) {
@@ -185,10 +189,26 @@ async function sha256Hex(buffer) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function maybeGzipJsonUpload(file, rawBuffer) {
+  const bytes = new Uint8Array(rawBuffer);
+  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (isGzip || !/\.json$/i.test(file?.name || '')) return rawBuffer;
+  if (typeof CompressionStream !== 'function') {
+    throw new Error('This browser cannot compress plain .json files automatically; please upload a .json.gz replay.');
+  }
+  const compressedStream = new Blob([rawBuffer]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Response(compressedStream).arrayBuffer();
+}
+
 export async function uploadParsedReplayFile(token, file, { gameId = 'valorant', matchId } = {}) {
-  const raw = await file.arrayBuffer();
+  const raw = await maybeGzipJsonUpload(file, await file.arrayBuffer());
   const sha = await sha256Hex(raw);
-  const resolvedId = (matchId || file.name.replace(/\.json\.gz$/i, '').replace(/\.[^.]+$/, '')).trim();
+  const baseName = (matchId || file.name.replace(/\.json\.gz$/i, '').replace(/\.[^.]+$/, '')).trim();
+  const resolvedId =
+    baseName
+      .replace(/[^A-Za-z0-9._:-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 128) || `replay-${Date.now()}`;
   const began = await beginReplayUpload(token, {
     gameId,
     matchId: resolvedId,
@@ -214,6 +234,68 @@ export function simulateFlashThrow(token, payload) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+}
+
+export function checkFlashHold(token, payload) {
+  return coachFetch(token, '/coach/flash/hold', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function checkPublicFlashHold(payload) {
+  return publicCoachFetch('/coach/public/flash/hold', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function checkSharedFlashHold(shareToken, payload) {
+  return publicCoachFetch(`/coach/shared/${encodeURIComponent(shareToken)}/flash/hold`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listMatchNotes(matchId, { token = '', gameId = 'valorant', shareToken = null } = {}) {
+  if (shareToken) {
+    return publicCoachFetch(`/coach/shared/${encodeURIComponent(shareToken)}/notes`);
+  }
+  if (token) {
+    return coachFetch(
+      token,
+      `/coach/matches/${encodeURIComponent(matchId)}/notes?game_id=${encodeURIComponent(gameId)}`,
+    );
+  }
+  return publicCoachFetch(
+    `/coach/public/matches/${encodeURIComponent(matchId)}/notes?game_id=${encodeURIComponent(gameId)}`,
+  );
+}
+
+export function addMatchNote(token, matchId, { gameId = 'valorant', roundNum = 0, tSec = 0, mode = 'round', tag = 'note', text }) {
+  return coachFetch(token, `/coach/public/matches/${encodeURIComponent(matchId)}/notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      game_id: gameId,
+      round_num: roundNum,
+      t_sec: tSec,
+      mode,
+      tag,
+      text,
+    }),
+  });
+}
+
+export function deleteMatchNote(token, matchId, noteId, { gameId = 'valorant' } = {}) {
+  return coachFetch(
+    token,
+    `/coach/public/matches/${encodeURIComponent(matchId)}/notes/${encodeURIComponent(noteId)}?game_id=${encodeURIComponent(gameId)}`,
+    { method: 'DELETE' },
+  );
 }
 
 export function improveFlashThrow(token, payload) {
@@ -263,30 +345,3 @@ export function saveCues(token, { gameId = 'valorant', activeCues, readinessLog,
   });
 }
 
-export function listPracticeRuns(token, gameId = 'valorant', limit = 30) {
-  return coachFetch(token, `/coach/practice?game_id=${encodeURIComponent(gameId)}&limit=${limit}`);
-}
-
-export function addPracticeRun(token, { gameId = 'valorant', source = 'coach_native', drillType, scoreJson = {} }) {
-  return coachFetch(token, '/coach/practice', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      game_id: gameId,
-      source,
-      drill_type: drillType,
-      score_json: scoreJson,
-    }),
-  });
-}
-
-export async function fetchPrivateMapAsset(token, assetRoot, filename, { signal } = {}) {
-  const response = await fetch(`${getUrl()}${assetRoot}/${encodeURIComponent(filename)}`, {
-    headers: authHeaders(token),
-    signal,
-  });
-  if (!response.ok) {
-    throw new Error(`Asset ${filename} failed (HTTP ${response.status})`);
-  }
-  return response;
-}

@@ -1,0 +1,22 @@
+<label class="muted" id="naming-wrap" hidden><input type="checkbox" id="naming"> Name places</label>
+    <div id="namer">
+      <div id="place-level" role="group" aria-label="What to name"><button type="button" data-level="region" aria-pressed="true">Big regions</button><button type="button" data-level="piece" aria-pressed="false">Small pieces</button><button type="button" data-level="callout" aria-pressed="false">Proposed</button></div>
+      <div id="callout-level" role="group" aria-label="Which proposed callouts" hidden><button type="button" data-sub="swaths" aria-pressed="true">Swaths</button><button type="button" data-sub="fights" aria-pressed="false">Fight spaces</button><button type="button" data-sub="spots" aria-pressed="false">Spots</button></div>
+      <form id="namer-form" hidden><i id="namer-chip"></i><input id="namer-name" list="place-options" maxlength="60" autocomplete="off" autocapitalize="words" enterkeyhint="done" aria-label="Name for this place"><button type="button" id="namer-accept" hidden>Accept</button><button id="namer-save">Save</button><button type="button" id="namer-skip">Skip</button><button type="button" id="namer-close" aria-label="Close">✕</button></form>
+      <div id="namer-more"><button type="button" id="namer-cut" hidden>Cut a part out</button><button type="button" id="namer-back" hidden>Put its squares back</button></div>
+      <p id="namer-hint" class="muted"></p>
+      <datalist id="place-options"></datalist>
+    </div>
+<aside id="place-editor">
+    <button id="places-toggle" aria-label="Show or hide the list of places"></button>
+    <section id="places">
+      <h2>Places on this map</h2>
+      <p class="muted">Tap the coloured floor or a name, type what you call it and press Save. It moves on to the next one you have not done. Big regions are the map's current places. Small pieces are rooms, stairs and doorways inside them, for names that need to be finer. Give two the same name to make them one place. If a piece is still two places to you, pick it and press Cut a part out, then tap the squares that belong together and name them. Proposed holds callouts grouped by what each spot sees and when each side gets there: swaths, the fight spaces in them and the spots in those. Each stays proposed (dashed) until you press Accept or type your own name.</p>
+      <p id="place-count"></p>
+      <div id="place-list"></div>
+      <label class="muted">Hide everything above this height <input type="range" id="place-cut"></label>
+      <p id="place-saved" class="muted" aria-live="polite"></p>
+      <button id="place-copy">Copy for csgo-bots</button>
+      <textarea id="place-json" readonly aria-label="Your names as JSON"></textarea>
+    </section>
+</aside>

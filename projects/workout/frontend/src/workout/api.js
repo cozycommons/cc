@@ -1,260 +1,287 @@
-import { api } from "../api";
-import { getWorkoutAccount } from "./account";
+import { api } from '../api.js';
+import { getWorkoutAccount } from './account.js';
+import {
+  accountEpoch, broadcastInvalidation, cachedQueries, clearAccount, easternDate, invalidate,
+  isAccountEpoch, load, patch, peek, prime, subscribeRemoteInvalidation, sundayWeekStart,
+} from './queryCache.js';
 
+const libraryKey = 'exerciseLibrary';
+const selectableKey = 'selectableExercises';
+const preferenceKey = 'exercisePreferences';
+const settingsKey = 'profileSettings';
+const rankedPrefix = 'rankedExercises:';
+const monthPrefix = 'calendarMonth:';
+const logPrefix = 'activityLog:';
+const weekPrefix = 'weeklySummary:';
+const exerciseDependencies = [selectableKey, `${rankedPrefix}*`];
+const metadataWrites = new Map();
+const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
-const _calendarMonthCache = new Map();
-const _activityLogCache = new Map();
-const _weeklySummaryCache = new Map();
-const _exerciseLibraryCache = new Map();
-const _rankedExerciseCache = new Map();
-const _exercisePreferencesCache = new Map();
-const _profileSettingsCache = new Map();
-
-function authScopedCacheKey(token) {
-  return token;
+function requireAccount() {
+  const account = getWorkoutAccount();
+  if (!account) throw new Error('You must be signed in to use workout features.');
+  return account;
 }
 
-function calendarMonthCacheKey(year, month) {
-  const normalizedYear = Number(year);
-  const normalizedMonth = String(Number(month)).padStart(2, '0');
-  return `${normalizedYear}-${normalizedMonth}`;
+function read(key) {
+  return { ...peek(getWorkoutAccount(), key), key };
 }
 
-function activityLogCacheKey(activityType, limit, startDate, endDate) {
-  return `${activityType || 'all'}:${limit ?? 'none'}:${startDate || 'none'}:${endDate || 'none'}`;
+function query(key, method, path, body, options) {
+  const account = requireAccount();
+  const epoch = accountEpoch(account);
+  return load(account, key, ({ signal }) => api.request(method, path, body, { account, epoch, signal }), options);
 }
 
-function weeklySummaryCacheKey(referenceDate) {
-  return String(referenceDate || '');
+function invalidateQueries(account, patterns) {
+  invalidate(account, key => patterns.some(pattern => pattern.endsWith('*')
+    ? key.startsWith(pattern.slice(0, -1)) : key === pattern));
+  broadcastInvalidation(account, 'queries', patterns);
 }
 
-function normalizeDateParam(value) {
-  if (!value) return null;
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const year = value.getFullYear();
-    const month = String(value.getMonth() + 1).padStart(2, '0');
-    const day = String(value.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  }
-  return String(value);
-}
-
-function clearAllCalendarCaches() {
-  _calendarMonthCache.clear();
-  _activityLogCache.clear();
-  _weeklySummaryCache.clear();
-}
-async function requireWorkoutAccessToken() {
-  const token = getWorkoutAccount();
-  if (!token) {
-    throw new Error('You must be signed in to use workout features.');
-  }
-  return token;
+function withConfirmedRow(rows, row, idKey) {
+  if (!Array.isArray(rows) || !row?.[idKey]) return undefined;
+  return rows.some(item => item[idKey] === row[idKey])
+    ? rows.map(item => item[idKey] === row[idKey] ? { ...item, ...row } : item)
+    : [row, ...rows];
 }
 
 export async function getWorkoutHealth() {
-  const token = await requireWorkoutAccessToken();
-  return api.get("/workout/health", token);
+  return api.get('/workout/health', { account: requireAccount() });
 }
 
-export async function getExerciseLibrary({ forceRefresh = false } = {}) {
-  const token = await requireWorkoutAccessToken();
-  const cacheKey = authScopedCacheKey(token);
-  if (!forceRefresh && _exerciseLibraryCache.has(cacheKey)) {
-    return _exerciseLibraryCache.get(cacheKey);
-  }
-  const response = await api.get("/workout/exercises/detail", token);
-  _exerciseLibraryCache.set(cacheKey, response);
-  return response;
+export const peekExerciseLibrary = () => read(libraryKey);
+export const peekSelectableExercises = () => read(selectableKey);
+export const peekExercisePreferences = () => read(preferenceKey);
+export const peekWorkoutProfileSettings = () => read(settingsKey);
+export const peekRankedExercises = ({ timeBudget = null } = {}) => read(`${rankedPrefix}${timeBudget || 'all'}`);
+
+export async function getExerciseLibrary(options) {
+  return query(libraryKey, 'GET', '/workout/exercises/detail', null, options);
 }
 
-export async function getSelectableExercises() {
-  const token = await requireWorkoutAccessToken();
-  return api.get('/workout/exercises/selectable', token);
+export async function getSelectableExercises(options) {
+  return query(selectableKey, 'GET', '/workout/exercises/selectable', null, options);
 }
 
-export async function getRankedExercises({ forceRefresh = false, timeBudget = null } = {}) {
-  const token = await requireWorkoutAccessToken();
-  const cacheKey = `${authScopedCacheKey(token)}:${timeBudget || "all"}`;
-  if (!forceRefresh && _rankedExerciseCache.has(cacheKey)) {
-    return _rankedExerciseCache.get(cacheKey);
-  }
-  const response = await api.get(`/workout/exercises/ranked${timeBudget ? `?time_budget=${encodeURIComponent(timeBudget)}` : ''}`, token);
-  _rankedExerciseCache.set(cacheKey, response);
+export async function getRankedExercises({ timeBudget = null, ...options } = {}) {
+  const search = timeBudget ? `?time_budget=${encodeURIComponent(timeBudget)}` : '';
+  return query(`${rankedPrefix}${timeBudget || 'all'}`, 'GET', `/workout/exercises/ranked${search}`, null, options);
+}
+
+export async function listExercisePreferences(options) {
+  return query(preferenceKey, 'GET', '/workout/exercises/preferences', null, options);
+}
+
+export async function getWorkoutProfileSettings(options) {
+  return query(settingsKey, 'GET', '/workout/profile/settings', null, options);
+}
+
+export function primeBootstrapData(account, bootstrap) {
+  if (bootstrap?.settings) prime(account, settingsKey, bootstrap.settings);
+}
+
+export const resetWorkoutCaches = clearAccount;
+export const invalidateProfileDependentQueries = account => invalidate(
+  account, key => key.startsWith(rankedPrefix) || key.startsWith(weekPrefix),
+);
+
+async function mutate(method, path, body, onSuccess, account = requireAccount(), epoch = accountEpoch(account)) {
+  const response = await api.request(method, path, body, { account, epoch });
+  if (isAccountEpoch(account, epoch)) onSuccess(account, response);
   return response;
 }
 
 export async function updateExerciseMetadata(exerciseId, payload) {
-  const token = await requireWorkoutAccessToken();
-  const response = await api.request('PATCH', `/workout/exercises/${encodeURIComponent(exerciseId)}`, payload, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+  const account = requireAccount();
+  const epoch = accountEpoch(account);
+  const key = JSON.stringify([account, exerciseId]);
+  const pending = metadataWrites.get(key);
+  const write = (pending ?? Promise.resolve()).catch(() => {}).then(() => {
+    if (!isAccountEpoch(account, epoch)) throw new Error('The workout account changed.');
+    return mutate('PATCH', `/workout/exercises/${encodeURIComponent(exerciseId)}`, payload, (id, response) => {
+      patch(id, libraryKey, rows => withConfirmedRow(rows, response, 'id'));
+      broadcastInvalidation(id, 'queries', [libraryKey]);
+      invalidateQueries(id, exerciseDependencies);
+    }, account, epoch);
   });
-  _exerciseLibraryCache.delete(authScopedCacheKey(token));
-  for (const key of _rankedExerciseCache.keys()) {
-    if (key.startsWith(`${authScopedCacheKey(token)}:`)) _rankedExerciseCache.delete(key);
+  metadataWrites.set(key, write);
+  try {
+    return await write;
+  } finally {
+    if (metadataWrites.get(key) === write) metadataWrites.delete(key);
   }
-  return response;
 }
 
 export async function createExercise(payload) {
-  const token = await requireWorkoutAccessToken();
-  const response = await api.post('/workout/exercises', payload, token);
-  _exerciseLibraryCache.delete(authScopedCacheKey(token));
-  _rankedExerciseCache.delete(authScopedCacheKey(token));
-  return response;
-}
-
-export async function listExercisePreferences({ forceRefresh = false } = {}) {
-  const token = await requireWorkoutAccessToken();
-  const cacheKey = authScopedCacheKey(token);
-  if (!forceRefresh && _exercisePreferencesCache.has(cacheKey)) {
-    return _exercisePreferencesCache.get(cacheKey);
-  }
-  const response = await api.get('/workout/exercises/preferences', token);
-  _exercisePreferencesCache.set(cacheKey, response);
-  return response;
+  return mutate('POST', '/workout/exercises', payload, (account, response) => {
+    patch(account, libraryKey, rows => withConfirmedRow(rows, response, 'id'));
+    broadcastInvalidation(account, 'queries', [libraryKey]);
+    invalidateQueries(account, [preferenceKey, ...exerciseDependencies]);
+  });
 }
 
 export async function updateExercisePreference(exerciseId, isEnabled) {
-  const token = await requireWorkoutAccessToken();
-  const response = await api.request('PUT', '/workout/exercises/preferences', {
-    exercise_id: exerciseId,
-    is_enabled: Boolean(isEnabled),
-  }, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+  const payload = { exercise_id: exerciseId, is_enabled: Boolean(isEnabled) };
+  return mutate('PUT', '/workout/exercises/preferences', payload, (account, response) => {
+    patch(account, preferenceKey, rows => withConfirmedRow(rows, { ...payload, ...response }, 'exercise_id'));
+    broadcastInvalidation(account, 'queries', [preferenceKey]);
+    invalidateQueries(account, exerciseDependencies);
   });
-  const cacheKey = authScopedCacheKey(token);
-  const cached = _exercisePreferencesCache.get(cacheKey);
-  if (Array.isArray(cached)) {
-    let matched = false;
-    const updated = cached.map((pref) => {
-      if (pref?.exercise_id !== exerciseId) return pref;
-      matched = true;
-      return { ...pref, is_enabled: Boolean(isEnabled) };
-    });
-    if (!matched) {
-      updated.push({ exercise_id: exerciseId, is_enabled: Boolean(isEnabled) });
-    }
-    _exercisePreferencesCache.set(cacheKey, updated);
-  }
-  return response;
-}
-
-export async function getWorkoutProfileSettings({ forceRefresh = false } = {}) {
-  const token = await requireWorkoutAccessToken();
-  const cacheKey = authScopedCacheKey(token);
-  if (!forceRefresh && _profileSettingsCache.has(cacheKey)) {
-    return _profileSettingsCache.get(cacheKey);
-  }
-  const response = await api.get('/workout/profile/settings', token);
-  _profileSettingsCache.set(cacheKey, response);
-  return response;
 }
 
 export async function updateWorkoutProfileSettings(payload) {
-  const token = await requireWorkoutAccessToken();
-  const response = await api.request('PUT', '/workout/profile/settings', payload, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+  return mutate('PUT', '/workout/profile/settings', payload, (account, response) => {
+    prime(account, settingsKey, response);
+    broadcastInvalidation(account, 'queries', [settingsKey]);
+    invalidateQueries(account, [`${rankedPrefix}*`, `${weekPrefix}*`]);
   });
-  const cacheKey = authScopedCacheKey(token);
-  _profileSettingsCache.set(cacheKey, response);
-  return response;
 }
 
-/** @deprecated Use getRankedExercises() and assemble/filter sessions client-side. */
 export async function buildSession(payload) {
-  const token = await requireWorkoutAccessToken();
-  return api.post("/workout/session/preview", payload, token);
-}
-/** @deprecated Use substitute_group_id from getRankedExercises() for client-side swaps. */
-export async function getSessionSwapAlternatives(payload) {
-  const token = await requireWorkoutAccessToken();
-  return api.post('/workout/session/swap/alternatives', payload, token);
+  return api.post('/workout/session/preview', payload, { account: requireAccount() });
 }
 
-/** @deprecated Use substitute_group_id from getRankedExercises() for client-side swaps. */
+export async function getSessionSwapAlternatives(payload) {
+  return api.post('/workout/session/swap/alternatives', payload, { account: requireAccount() });
+}
+
 export async function applySessionSwap(payload) {
-  const token = await requireWorkoutAccessToken();
-  return api.post('/workout/session/swap/apply', payload, token);
+  return api.post('/workout/session/swap/apply', payload, { account: requireAccount() });
 }
 
 export async function getActiveWorkoutSession() {
-  const token = await requireWorkoutAccessToken();
-  return api.get('/workout/session/active', token);
+  return api.get('/workout/session/active', { account: requireAccount() });
 }
 
-export async function saveActiveWorkoutSession(payload) {
-  const token = await requireWorkoutAccessToken();
-  return api.request('PUT', '/workout/session/active', payload, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-  });
+export async function saveActiveWorkoutSession(payload, { account = requireAccount(), ...options } = {}) {
+  return api.request('PUT', '/workout/session/active', payload, { account, ...options });
 }
 
-export async function clearActiveWorkoutSession(sessionId = null) {
-  const token = await requireWorkoutAccessToken();
+export async function clearActiveWorkoutSession(sessionId, { account = requireAccount(), writerId } = {}) {
+  const query = new URLSearchParams();
+  if (sessionId) query.set('session_id', sessionId);
+  if (writerId) query.set('writer_id', writerId);
+  return api.request('DELETE', `/workout/session/active?${query}`, null, { account, keepalive: true });
+}
+
+export function invalidateWorkoutHistory(account) {
+  invalidateActivity(account, [], 'lift');
+}
+
+function normalizeDateParam(value) {
+  if (!value) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return toNaiveLocalDateTime(value).slice(0, 10);
+  return String(value);
+}
+
+function toNaiveLocalDateTime(value) {
+  const date = new Date(value);
+  const pad = number => String(number).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function normalizedMonth(year, month) {
+  return `${String(Number(year)).padStart(4, '0')}-${String(Number(month)).padStart(2, '0')}`;
+}
+
+function monthRange(month) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const end = new Date(`${month}-01T00:00:00Z`);
+  end.setUTCMonth(monthNumber, 0);
+  return { year, month: monthNumber, startDate: `${month}-01`, endDate: `${month}-${end.getUTCDate()}` };
+}
+
+export function calendarActivityRange(year, month) {
+  const { startDate, endDate } = monthRange(normalizedMonth(year, month));
+  return { startDate, endDate, limit: null };
+}
+
+function logQuery({ activityType = null, limit = 200, startDate = null, endDate = null } = {}) {
+  const start = normalizeDateParam(startDate);
+  const end = normalizeDateParam(endDate);
+  const explicitLimit = limit !== null && limit !== '';
+  const boundedLimit = explicitLimit && Number.isFinite(Number(limit))
+    ? Math.max(1, Math.min(200, Number(limit))) : null;
   const params = new URLSearchParams();
-  if (sessionId) params.set('session_id', String(sessionId));
-  const query = params.toString();
-  return api.request('DELETE', `/workout/session/active${query ? `?${query}` : ''}`, null, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-  });
+  if (activityType) params.set('activity_type', activityType);
+  if (boundedLimit !== null) params.set('limit', String(boundedLimit));
+  if (start && end) {
+    params.set('start_date', start);
+    params.set('end_date', end);
+  }
+  return {
+    key: `${logPrefix}${activityType || 'all'}:${boundedLimit ?? 'none'}:${start || 'none'}:${end || 'none'}`,
+    params, start, end, boundedLimit, activityType,
+  };
 }
 
-export async function saveSession(payload) {
-  const token = await requireWorkoutAccessToken();
-  const request = api.post("/workout/session/complete", payload, token).catch((error) => {
-      if (!String(error?.message || '').includes('Method Not Allowed')) {
-        throw error;
+function activityMatches(dates, type, key) {
+  if (key.startsWith(logPrefix)) {
+    const [rangeType, , start, end] = key.slice(logPrefix.length).split(':');
+    if (type && rangeType !== 'all' && rangeType !== type) return false;
+    return !dates.length || start === 'none' || dates.some(date => start <= date && date <= end);
+  }
+  if (key.startsWith(monthPrefix)) {
+    return !dates.length || dates.some(date => key === `${monthPrefix}${date.slice(0, 7)}`);
+  }
+  if (key.startsWith(weekPrefix)) {
+    return !dates.length || dates.some(date => key === `${weekPrefix}${sundayWeekStart(date)}`);
+  }
+  return false;
+}
+
+subscribeRemoteInvalidation(({ accountId, scope, keys: [type, ...dates] }) => {
+  if (scope === 'activity' && dates.every(date => datePattern.test(date))) {
+    invalidate(accountId, key => activityMatches(dates, type, key));
+  }
+});
+
+function invalidateActivity(account, dates, type, { unknownDate = false, previousType = type, deletedId } = {}) {
+  const validDates = unknownDate ? [] : [...new Set(dates.filter(date => typeof date === 'string' && datePattern.test(date)))];
+  const rangeType = previousType === type ? type : null;
+  const matches = key => activityMatches(validDates, rangeType, key);
+  if (deletedId) {
+    for (const [key, rows] of cachedQueries(account, key => key.startsWith(logPrefix) && matches(key))) {
+      if (Array.isArray(rows) && rows.some(row => row.id === deletedId)) {
+        patch(account, key, entries => entries.filter(row => row.id !== deletedId));
       }
-      return api.request('PUT', '/workout/session/complete', payload, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-    });
-  return request.then((response) => {
-    clearAllCalendarCaches();
-    return response;
+    }
+  }
+  invalidate(account, matches);
+  broadcastInvalidation(account, 'activity', [rangeType || '', ...validDates]);
+  if (!type || !previousType || type === 'lift' || previousType === 'lift') invalidateQueries(account, exerciseDependencies);
+}
+
+function cachedActivity(account, id) {
+  for (const [, rows] of cachedQueries(account, key => key.startsWith(logPrefix))) {
+    const activity = Array.isArray(rows) && rows.find(row => row.id === id);
+    if (activity) return activity;
+  }
+}
+
+export async function saveSession(payload, { account = requireAccount() } = {}) {
+  const epoch = account === getWorkoutAccount() ? accountEpoch(account) : null;
+  const path = '/workout/session/complete';
+  const response = await api.post(path, payload, { account, epoch }).catch(error => {
+    if (error.status !== 405 && !String(error.message).includes('Method Not Allowed')) throw error;
+    return api.request('PUT', path, payload, { account, epoch });
   });
+  if (isAccountEpoch(account, epoch)) invalidateActivity(account, [response?.date ?? payload.date], 'lift');
+  return response;
 }
 
-// Format a timestamp as a naive (no timezone) local datetime string, e.g.
-// "2026-06-15T12:45:00". The manual lift form sends a naive `started_at`
-// (`${date}T12:00:00`), so the derived `finished_at` must stay in the same
-// naive/local frame; using `.toISOString()` (UTC) here would mix tz-awareness
-// and corrupt the computed duration.
-function toNaiveLocalDateTime(ms) {
-  const d = new Date(ms);
-  const pad = (n) => String(n).padStart(2, '0');
-  return (
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-  );
-}
-
-export async function logLift(payload) {
+function liftTimes(payload) {
   const date = normalizeDateParam(payload?.date);
   const durationMinutes = Number(payload?.duration_minutes || 0);
   const startedAt = payload?.started_at || `${date}T12:00:00`;
-  const finishedAt = payload?.finished_at || toNaiveLocalDateTime(
-    new Date(startedAt).getTime() + durationMinutes * 60 * 1000,
-  );
+  const finishedAt = payload?.finished_at || toNaiveLocalDateTime(new Date(startedAt).getTime() + durationMinutes * 60_000);
+  return { date, durationMinutes, startedAt, finishedAt };
+}
+
+export async function logLift(payload) {
+  const { date, startedAt, finishedAt } = liftTimes(payload);
   return saveSession({
     session_id: payload?.session_id || `manual-lift-${Date.now()}`,
     completed_sets: payload?.completed_sets || [],
@@ -266,32 +293,18 @@ export async function logLift(payload) {
   });
 }
 
-export async function updateActivity(activityId, payload) {
-  const token = await requireWorkoutAccessToken();
-  const response = await api.request(
-    'PATCH',
-    `/workout/activity/${encodeURIComponent(activityId)}`,
-    payload,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-    },
-  );
-  // A date edit can move an activity to a different month, so clear all
-  // calendar caches rather than just the new date's month.
-  clearAllCalendarCaches();
-  return response;
+export async function updateActivity(activityId, payload, previous = cachedActivity(requireAccount(), activityId)) {
+  return mutate('PATCH', `/workout/activity/${encodeURIComponent(activityId)}`, payload, (account, response) => {
+    const type = response?.activity_type ?? payload?.activity_type;
+    invalidateActivity(account, [previous?.date, response?.date ?? normalizeDateParam(payload?.date)], type, {
+      unknownDate: !datePattern.test(previous?.date ?? ''),
+      previousType: previous?.activity_type ?? previous?.type ?? null,
+    });
+  });
 }
 
-export async function updateLiftActivity(activityId, payload) {
-  const date = normalizeDateParam(payload?.date);
-  const durationMinutes = Number(payload?.duration_minutes || 0);
-  const startedAt = payload?.started_at || `${date}T12:00:00`;
-  const finishedAt = payload?.finished_at || toNaiveLocalDateTime(
-    new Date(startedAt).getTime() + durationMinutes * 60 * 1000,
-  );
+export async function updateLiftActivity(activityId, payload, previous) {
+  const { date, durationMinutes, startedAt, finishedAt } = liftTimes(payload);
   return updateActivity(activityId, {
     activity_type: 'lift',
     session_id: payload?.session_id || `manual-lift-${Date.now()}`,
@@ -302,90 +315,99 @@ export async function updateLiftActivity(activityId, payload) {
     date,
     note: payload?.note || '',
     duration_minutes: durationMinutes,
+  }, previous);
+}
+
+export const peekCalendarMonth = (year, month) => read(`${monthPrefix}${normalizedMonth(year, month)}`);
+export const peekWeeklySummary = referenceDate => read(`${weekPrefix}${sundayWeekStart(normalizeDateParam(referenceDate))}`);
+export const peekActivityLog = options => read(logQuery(options).key);
+
+export async function getCalendarMonth(year, month, options) {
+  const monthKey = normalizedMonth(year, month);
+  return query(`${monthPrefix}${monthKey}`, 'POST', '/workout/calendar/month', { year, month }, {
+    historical: monthKey < easternDate().slice(0, 7), ...options,
   });
 }
 
-export async function getCalendarMonth(year, month, { forceRefresh = false } = {}) {
-  const token = await requireWorkoutAccessToken();
-  const cacheKey = JSON.stringify([authScopedCacheKey(token), calendarMonthCacheKey(year, month)]);
-  if (!forceRefresh && _calendarMonthCache.has(cacheKey)) {
-    return _calendarMonthCache.get(cacheKey);
-  }
-  const response = await api.post('/workout/calendar/month', { year, month }, token);
-  _calendarMonthCache.set(cacheKey, response);
-  return response;
+export async function getWeeklySummary(referenceDate, options) {
+  const date = normalizeDateParam(referenceDate);
+  const week = sundayWeekStart(date);
+  return query(`${weekPrefix}${week}`, 'POST', '/workout/calendar/weekly-summary', { reference_date: date }, {
+    historical: week < sundayWeekStart(easternDate()), ...options,
+  });
 }
 
-export async function getWeeklySummary(referenceDate, { forceRefresh = false } = {}) {
-  const token = await requireWorkoutAccessToken();
-  const cacheKey = JSON.stringify([authScopedCacheKey(token), weeklySummaryCacheKey(referenceDate)]);
-  if (!forceRefresh && _weeklySummaryCache.has(cacheKey)) {
-    return _weeklySummaryCache.get(cacheKey);
+function deriveMonthMarkers(rows, { year, month, endDate }) {
+  const byDay = new Map();
+  for (const { date, activity_type: type } of rows) {
+    if (!type) continue;
+    if (!byDay.has(date)) byDay.set(date, new Set());
+    byDay.get(date).add(type);
   }
-  const response = await api.post('/workout/calendar/weekly-summary', { reference_date: referenceDate }, token);
-  _weeklySummaryCache.set(cacheKey, response);
-  return response;
+  const lastDay = Number(endDate.slice(-2));
+  const prefix = endDate.slice(0, 8);
+  return {
+    year, month, days: Array.from({ length: lastDay }, (_, index) => {
+      const date = `${prefix}${String(index + 1).padStart(2, '0')}`;
+      const activities = [...(byDay.get(date) ?? [])];
+      const summary = activities.map(type => type.split('_').filter(Boolean)
+        .map(word => word[0].toUpperCase() + word.slice(1)).join(' ')).join(', ');
+      return { date, activities, summary };
+    }),
+  };
 }
-export async function listActivityLog({
-  activityType = null,
-  limit = 200,
-  startDate = null,
-  endDate = null,
-  forceRefresh = false,
-} = {}) {
-  const token = await requireWorkoutAccessToken();
-  const params = new URLSearchParams();
-  if (activityType) params.set('activity_type', activityType);
-  const normalizedStartDate = normalizeDateParam(startDate);
-  const normalizedEndDate = normalizeDateParam(endDate);
-  if ((normalizedStartDate && !normalizedEndDate) || (!normalizedStartDate && normalizedEndDate)) {
-    throw new Error('startDate and endDate must be provided together.');
-  }
-  const hasExplicitLimit = limit !== null && limit !== undefined && limit !== '';
-  const parsedLimit = hasExplicitLimit ? Number(limit) : NaN;
-  const boundedLimit = hasExplicitLimit && Number.isFinite(parsedLimit)
-    ? Math.max(1, Math.min(200, parsedLimit))
-    : null;
-  const cacheKey = JSON.stringify([authScopedCacheKey(token), activityLogCacheKey(
-    activityType,
-    boundedLimit,
-    normalizedStartDate,
-    normalizedEndDate,
-  )]);
-  if (!forceRefresh && _activityLogCache.has(cacheKey)) {
-    return _activityLogCache.get(cacheKey);
-  }
-  if (boundedLimit != null) params.set('limit', String(boundedLimit));
-  if (normalizedStartDate && normalizedEndDate) {
-    params.set('start_date', normalizedStartDate);
-    params.set('end_date', normalizedEndDate);
-  }
-  const query = params.toString();
-  const response = await api.get(`/workout/activity/log${query ? `?${query}` : ''}`, token);
-  _activityLogCache.set(cacheKey, response);
-  return response;
+
+export async function listActivityLog(options = {}) {
+  const account = requireAccount();
+  const { key, params, start, end, boundedLimit, activityType } = logQuery(options);
+  if (Boolean(start) !== Boolean(end)) throw new Error('startDate and endDate must be provided together.');
+  const month = start?.slice(0, 7);
+  const range = start && datePattern.test(start) && monthRange(month);
+  const canDeriveMarkers = !activityType && boundedLimit === null && range
+    && start === range.startDate && end === range.endDate;
+  const search = params.toString();
+  const historical = Boolean(end && end < `${easternDate().slice(0, 7)}-01`);
+  const epoch = accountEpoch(account);
+  return load(account, key, ({ signal }) => api.get(`/workout/activity/log${search ? `?${search}` : ''}`, { account, epoch, signal }), {
+    historical, ...options,
+    onStore: canDeriveMarkers ? rows => {
+      if (Array.isArray(rows)) prime(account, `${monthPrefix}${month}`, deriveMonthMarkers(rows, range), { historical });
+    } : undefined,
+  });
 }
 
 export async function logMuayThai(payload) {
-  const token = await requireWorkoutAccessToken();
-  const response = await api.post('/workout/activity/muay-thai', payload, token);
-  clearAllCalendarCaches();
-  return response;
+  return mutate('POST', '/workout/activity/muay-thai', payload, (account, response) => {
+    invalidateActivity(account, [response?.date ?? normalizeDateParam(payload?.date)], 'muay_thai');
+  });
 }
 
 export async function logRun(payload) {
-  const token = await requireWorkoutAccessToken();
-  const response = await api.post('/workout/activity/run', payload, token);
-  clearAllCalendarCaches();
-  return response;
+  return mutate('POST', '/workout/activity/run', payload, (account, response) => {
+    invalidateActivity(account, [response?.date ?? normalizeDateParam(payload?.date)], 'run');
+  });
 }
 
-export async function deleteActivity(activityId) {
-  const token = await requireWorkoutAccessToken();
-  await api.request('DELETE', `/workout/activity/${encodeURIComponent(activityId)}`, null, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
+export async function deleteActivity(activityId, previous = cachedActivity(requireAccount(), activityId)) {
+  await mutate('DELETE', `/workout/activity/${encodeURIComponent(activityId)}`, null, account => {
+    invalidateActivity(account, [previous?.date], previous?.activity_type ?? (previous?.type === 'mt' ? 'muay_thai' : previous?.type), {
+      unknownDate: !datePattern.test(previous?.date ?? ''),
+      deletedId: activityId,
+    });
   });
-  clearAllCalendarCaches();
 }
+
+function prefetch(readQuery, fetchQuery) {
+  return getWorkoutAccount() && readQuery().stale ? fetchQuery().catch(() => undefined) : Promise.resolve();
+}
+
+export const prefetchExerciseLibrary = () => prefetch(peekExerciseLibrary, getExerciseLibrary);
+export const prefetchSelectableExercises = () => prefetch(peekSelectableExercises, getSelectableExercises);
+export const prefetchExercisePreferences = () => prefetch(peekExercisePreferences, listExercisePreferences);
+export const prefetchWorkoutProfileSettings = () => prefetch(peekWorkoutProfileSettings, getWorkoutProfileSettings);
+export const prefetchRankedExercises = options => prefetch(() => peekRankedExercises(options), () => getRankedExercises(options));
+export const prefetchCalendarMonth = (year, month, options) => prefetch(
+  () => peekCalendarMonth(year, month), () => getCalendarMonth(year, month, options),
+);
+export const prefetchWeeklySummary = date => prefetch(() => peekWeeklySummary(date), () => getWeeklySummary(date));
+export const prefetchActivityLog = options => prefetch(() => peekActivityLog(options), () => listActivityLog(options));

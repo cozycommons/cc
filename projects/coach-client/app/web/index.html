@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tape</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<!--
+  Question-first home page. Keep new copy passing copylint.py (test_copy.py enforces it).
+-->
+<style>
+  :root { --bg: #101318; --panel: #171B22; --line: #262C36; --text: #ECEEF2; --muted: #9AA3B2; --soft: #B8C0CC;
+          --accent: #F5B83D; --you: #5B9BFF; --peer: #4A5261; --bad: #FF8A3D; --good: #7DD3A8; --hi: #1B2434; --peer-dot: #5EC8D8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 Inter, system-ui, sans-serif; }
+  a { color: var(--accent); text-decoration: none; } a:hover { color: #FFD27A; }
+  nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; padding: 12px 32px; border-bottom: 1px solid var(--line); }
+  nav .brand { font: 700 18px 'Space Grotesk', sans-serif; margin-right: 12px; color: var(--text); }
+  nav button, nav a.tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; padding: 10px 0; cursor: pointer; }
+  nav button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+  nav details.more { position: relative; }
+  nav details.more summary { list-style: none; cursor: pointer; color: var(--muted); padding: 10px 0; }
+  nav details.more summary::-webkit-details-marker { display: none; }
+  nav details.more summary::after { content: " ▾"; }
+  nav details.more.on summary { color: var(--text); font-weight: 600; }
+  nav .menu { position: absolute; z-index: 5; top: 44px; left: 0; min-width: 220px; display: flex; flex-direction: column; padding: 8px 16px;
+              background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px #0008; }
+  nav .menu button, nav .menu a.tab { text-align: left; border-bottom: 0; }
+  .dots { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; max-width: 320px; }
+  .dots i { width: 22px; height: 22px; border-radius: 50%; background: var(--line); }
+  .dots i.g { background: var(--good); }
+  .dots.tight { gap: 6px; margin: 0; max-width: none; } .dots.tight i { width: 16px; height: 16px; }
+  .trs .tr { display: grid; grid-template-columns: 200px minmax(0, 1fr) 140px; gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .trs .tr:first-child { border-top: 0; padding-top: 0; }
+  @media (max-width: 800px) { .trs .tr { grid-template-columns: 1fr auto; } .trs .tr > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }
+  .stk { display: flex; height: 22px; border-radius: 6px; overflow: hidden; background: var(--line); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; font-size: 13px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  .meter { position: relative; height: 8px; margin-top: 14px; border-radius: 4px; background: var(--line); }
+  .meter b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+  .meter u { position: absolute; top: -4px; width: 2px; height: 16px; background: var(--text); }
+  .ex { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 20px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .ex:first-child { border-top: 0; padding-top: 0; }
+  .ex:last-child { padding-bottom: 0; }
+  .ex .where { font: 700 20px 'Space Grotesk', sans-serif; }
+  .ex-list { gap: 0; }
+  .ex a.play { display: inline-block; margin-top: 8px; font-weight: 600; }
+  @media (max-width: 800px) { .ex { grid-template-columns: 1fr; gap: 4px; } }
+  .maps { display: flex; flex-wrap: wrap; gap: 8px; }
+  .maps button { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+  .maps button.on { background: var(--hi); color: var(--text); border-color: var(--you); }
+  .steps { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 20px; margin: 0; }
+  .steps dt { color: var(--muted); font-size: 14px; font-weight: 600; padding-top: 2px; }
+  .steps dd { margin: 0; }
+  @media (max-width: 800px) { .steps { grid-template-columns: 1fr; gap: 2px; } .steps dd { margin-bottom: 10px; } }
+  main { max-width: 1120px; margin: 0 auto; padding: 40px 32px 80px; display: flex; flex-direction: column; gap: 48px; }
+  .eyebrow { color: var(--muted); font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
+  h1 { margin: 8px 0 0; font: 700 38px/1.18 'Space Grotesk', sans-serif; max-width: 920px; }
+  h2 { margin: 0 0 16px; font: 600 26px 'Space Grotesk', sans-serif; }
+  .lead { margin: 12px 0 0; color: var(--soft); font-size: 19px; max-width: 800px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 800px) { .grid3, .grid2 { grid-template-columns: 1fr; } main { padding: 28px 16px 60px; } nav { padding: 10px 16px; } h1 { font-size: 30px; } }
+  .stat .label { color: var(--muted); font-size: 14px; }
+  .stat .num { font: 700 42px 'Space Grotesk', sans-serif; }
+  .stat .note { color: var(--soft); font-size: 14px; }
+  .fix { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .fix .n { font: 700 28px 'Space Grotesk', sans-serif; color: var(--accent); }
+  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .lineup-player { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; background: #000; }
+  .muted { color: var(--muted); } .soft { color: var(--soft); } .good { color: var(--good); } .bad { color: var(--bad); }
+  .bars .row { display: grid; grid-template-columns: 280px minmax(0, 1fr) 140px; gap: 20px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }
+  .bars .row:first-child { border-top: 0; }
+  @media (max-width: 800px) { .bars .row { grid-template-columns: 1fr; gap: 6px; } }
+  .bar { height: 12px; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 12px 14px; text-align: left; border-top: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; border-top: 0; }
+  td.you, th.you { background: var(--hi); }
+  .scroll { overflow-x: auto; }
+  .moment { display: grid; grid-template-columns: 150px minmax(0, 1fr) 150px; gap: 20px; align-items: center; }
+  @media (max-width: 800px) { .moment { grid-template-columns: 1fr; } }
+  .moment.done { opacity: .5; }
+  .moment .where { font: 700 20px 'Space Grotesk', sans-serif; }
+  button.ghost { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #3A4352; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+  .funnel .lbl { display: flex; justify-content: space-between; margin-top: 8px; }
+  .funnel .bar { height: 26px; }
+  form.add { display: flex; gap: 12px; flex-wrap: wrap; }
+  form.add input { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid #3A4352; background: var(--panel); color: var(--text); font: inherit; min-width: 220px; }
+  .spot { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 20px; align-items: start; }
+  @media (max-width: 800px) { .spot { grid-template-columns: 1fr; gap: 6px; } }
+  .spot .where { font: 700 20px 'Space Grotesk', sans-serif; }
+  .focus { border-color: var(--accent); }
+  .focus h1 { font-size: 30px; margin-top: 6px; }
+  .fgames { display: grid; gap: 0; margin-top: 18px; }
+  .fgame { display: grid; grid-template-columns: 240px minmax(0, 1fr) 190px; gap: 16px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  .fgame:first-child { border-top: 0; }
+  .fbar { position: relative; height: 16px; }
+  .fbar b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .fbar u { position: absolute; top: -4px; width: 2px; height: 24px; background: var(--text); }
+  .fbar.abar { height: 8px; margin-top: 6px; }
+  .fbar.abar u { top: -3px; height: 14px; }
+  .confidence { display: inline; font: 400 14px/1.5 Inter, system-ui, sans-serif; }
+  .confidence button { margin: 0 2px; padding: 2px 7px; border: 1px solid currentColor; border-radius: 999px;
+                       background: var(--bg); color: var(--muted); font: 600 12px Inter, system-ui, sans-serif;
+                       white-space: nowrap; vertical-align: middle; cursor: pointer; }
+  .confidence.solid button { color: var(--good); }
+  .confidence.leaning button { color: var(--accent); }
+  .confidence .confidence-note { display: none; margin: 4px 0; color: var(--soft); }
+  .confidence button[aria-expanded="true"] + .confidence-note { display: block; }
+  @media (max-width: 800px) { .fgame { grid-template-columns: 1fr auto; } .fgame > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }
+</style>
+<link rel="stylesheet" href="/practice.css">
+</head>
+<body>
+<nav>
+  <span class="brand">Tape</span>
+  <button data-tab="report">My game</button>
+  <button data-tab="lineups">Learn</button>
+  <button data-tab="watch">Review</button>
+  <a class="tab" href="/before-queue">Before you queue</a>
+  <a class="tab" href="/match">Match mode</a>
+  <details class="more"><summary>More</summary><div class="menu">
+    <button data-tab="agents">Am I bad on my agent?</button>
+    <button data-tab="flashes">My flashes</button>
+    <button data-tab="rivals">Rivals</button>
+    <a class="tab" href="/tools">Map tools</a>
+  </div></details>
+</nav>
+<main id="view"><div class="muted">Loading your report…</div></main>
+
+<script src="/practice.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const pct = (x) => (x == null ? "?" : `${Math.round(x * 100)}%`);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const list = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+let R = null, reportError = "", tab = "report";
+try { tab = localStorage.getItem("kayo-tab") || "report"; } catch {}
+const pageParams = new URLSearchParams(location.search);
+let selectedLineup = pageParams.get("lineup");
+if (selectedLineup || pageParams.get("tab") === "lineups") tab = "lineups";
+else if (pageParams.get("tab") === "watch") tab = "watch";
+
+function row(agent, key) { return R.agents[agent]?.rows.find((r) => r.key === key); }
+
+function evidenceTag(e, comparison) {
+  if (!e) return "";
+  const label = { solid: "Solid", leaning: "Leaning", "early call": "Early call" }[e.label];
+  return ` <span class="confidence ${esc(e.label)}"><button type="button" aria-expanded="false"
+    aria-label="${label}, ${esc(comparison)}" title="${esc(e.say)}">${label}</button><span class="confidence-note">${esc(e.say)}</span></span>`;
+}
+
+// One dot per teammate who died within 15 m of you: what followed in the next 3 seconds.
+const KINDS = [["you", "you killed their killer", "var(--good)"], ["team", "another teammate did", "var(--peer-dot)"],
+               ["died", "you died too", "var(--bad)"], ["none", "nobody traded", "var(--peer)"]];
+const COLOR = Object.fromEntries(KINDS.map(([k, , c]) => [k, c]));
+
+function tradeRows(T) {
+  return T.games.map((g) => `<div class="tr"><div><b>${esc(g.map)}</b> <span class="muted">${esc(g.date.slice(5))} · ${esc(g.agent)}</span></div>
+    <div class="dots tight">${g.kinds.map((k) => `<i style="background:${COLOR[k]}"></i>`).join("")}</div>
+    <div class="muted" style="text-align:right">you traded ${g.kinds.filter((k) => k === "you").length} of ${g.kinds.length} ${g.replay ? `· <a href="/watch3d?replay=${encodeURIComponent(g.match_id)}">Watch in 3D</a>` : ""}</div></div>`).join("");
+}
+
+function tradeBar(label, share, evidence) {
+  return `<div class="tr"><div>${label}</div><div class="stk">${KINDS.map(([k, , c]) => `<b style="width:${100 * share[k]}%;background:${c}"></b>`).join("")}</div>
+    <div class="muted" style="text-align:right">${pct(share.you)} traded${evidenceTag(evidence?.you, "you traded")}</div></div>`;
+}
+
+function tradeOutcomes(label, group) {
+  if (!group?.evidence) return "";
+  return `<div class="legend muted"><b>${label}</b>${KINDS.slice(1).map(([k, name, color]) =>
+    `<span><i style="background:${color}"></i>${name}${evidenceTag(group.evidence[k], name)}</span>`).join("")}</div>`;
+}
+
+function exampleRound(e) {
+  const mate = esc(e.mate_agent || "teammate"), you = e.me_at ? ` at ${esc(e.me_at)}` : "";
+  return `<div class="ex"><div><div class="where">${esc(e.map)}</div><div class="muted">${esc(e.date)} · round ${e.round} · <b style="color:var(--accent)">${clock(e.clock)}</b></div></div>
+    <div><strong>Your ${mate} died${e.mate_at ? ` at ${esc(e.mate_at)}` : ""}${e.killer_agent ? ` to their ${esc(e.killer_agent)}` : ""}. You were ${e.d} m away${you} and nobody traded.</strong>
+    <div class="soft">Your team lost the round. In the replay, start at ${clock(Math.min(100, e.clock + 5))} from your view: where was the ${esc(e.killer_agent || "enemy")} standing, and could you have peeked them?</div>
+    ${e.replay ? `<a class="play" href="/tools?replay=${encodeURIComponent(e.match_id)}&round=${e.round - 1}&t=${Math.max(0, e.t - 5)}">▶ Play it on the map</a> <a class="play" href="/watch3d?replay=${encodeURIComponent(e.match_id)}">Watch in 3D</a>` : ""}</div></div>`;
+}
+
+// One dot per attack round where you stepped onto a site before the plant.
+const ENTRY = [["first_close", "first on, a teammate within 3 s", "var(--good)"], ["behind_close", "within 3 s of the first teammate", "var(--peer-dot)"],
+               ["first_far", "first on, nobody within 3 s", "var(--bad)"], ["behind_far", "more than 3 s behind", "var(--peer)"]];
+
+function entryRow(r) {
+  const who = r.order === 1
+    ? (r.next_s == null ? "You stepped on first and no teammate followed before the plant or the round ended." : `You stepped on first. Your ${esc(r.next_agent)} followed ${r.next_s} s later.`)
+    : `Your ${esc(r.first_agent)} stepped on ${r.first_by_s} s before you; you were ${r.order} of ${r.of}.`;
+  const near = r.nearest_m != null ? ` The closest teammate was your ${esc(r.nearest_agent)}, ${r.nearest_m} m away.` : "";
+  const fl = r.flash ? ` ${r.flash.by === "you" ? "Your" : `Your ${esc(r.flash.by)}'s`} flash popped ${r.flash.lead_s} s before and blinded ${r.flash.enemies ? `${r.flash.enemies} enem${r.flash.enemies > 1 ? "ies" : "y"}` : "nobody"}.` : "";
+  const end = r.died ? (r.traded ? " You died within 5 s and got traded." : " You died within 5 s and nobody traded.") : "";
+  return `<div class="ex"><div><div class="where">${esc(r.map)} ${esc(r.site)}</div><div class="muted">${esc(r.started_at.slice(0, 10))} · round ${r.round} · <b style="color:var(--accent)">${clock(r.clock)}</b> · ${esc(r.agent)}</div></div>
+    <div><strong>${who}</strong><div class="soft">${near}${fl}${end} ${r.won ? "Your team won the round." : "Your team lost the round."}</div>
+    <a class="play" href="/watch3d?replay=${encodeURIComponent(r.match_id)}">Watch in 3D</a></div></div>`;
+}
+
+function entrySection(E) {
+  if (!E) return "";
+  const together = E.kinds.first_close + E.kinds.behind_close;
+  return `<section class="card"><h2>Going onto a site: ${together} of your ${E.entries} entries had a teammate within ${E.together_s} s</h2>
+      <div class="dots">${E.rows.slice().reverse().map((r) => `<i style="background:${ENTRY.find(([k]) => k === r.kind)[2]}"></i>`).join("")}</div>
+      <div class="legend muted">${ENTRY.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>
+      <p class="soft" style="margin:18px 0 0">You went on first ${E.first} times.${E.median_behind_s != null ? ` When a teammate went first, you stepped on a median ${E.median_behind_s} s after them${E.median_behind_s > E.together_s ? `, which is past the ${E.together_s} s you have to trade them` : ""}.` : ""} A teammate's flash or yours popped in the ${E.flash_lead_s} s before you stepped on in ${E.flashed} of ${E.entries}.</p>
+      <p class="muted" style="font-size:14px">From your ${R.replays} imported replays. You're "on" a site once the nearest named callout is that site (A Site, B Site) and you stay ${E.stay_s} s or die there. Only entries before the plant count.</p></section>
+    <section class="card fix"><span class="n">2</span><div><strong style="font-size:18px">Next attack: step onto the site within 3 seconds of the first teammate</strong>
+      <div class="soft">Stand just behind them as they go in, with your crosshair on the next corner. If they die you can still see and swing their killer.</div></div></section>
+    <section><h2>Your latest entries</h2><div class="card stack ex-list">${E.rows.slice(0, 6).map(entryRow).join("")}</div></section>`;
+}
+
+// The one habit costing you the most win probability per game against your rank, game by game.
+const rounds = (x) => `${x.toFixed(2)} round${Math.abs(x - 1) < 0.005 ? "" : "s"}`;
+function focusCard(F) {
+  if (!F) return "";
+  const peers = F.peer_rank ? `${esc(F.peer_rank)} players` : "Players in the corpus";
+  const worse = F.trend.filter((g) => g.rounds_lost > F.peers_per_game).length;
+  const max = Math.max(F.peers_per_game, ...F.trend.map((g) => g.rounds_lost), 0.1);
+  const games = F.trend.map((g) => {
+    const own = g.lesson && g.lesson !== F.habit ? `<div class="muted" style="font-size:13px">Biggest cost this game: ${esc(LESSON[g.lesson] || g.lesson)}</div>` : "";
+    return `<div class="fgame"><div><b>${esc(g.map)}</b> <span class="muted">${esc(g.date.slice(5))} · ${esc(g.agent)}</span>${own}</div>
+      <div class="fbar" title="${esc(g.map)} ${esc(g.date)}: ${rounds(g.rounds_lost)} lost in ${g.times} moments"><b style="width:${100 * g.rounds_lost / max}%;background:var(${g.rounds_lost > F.peers_per_game ? "--bad" : "--good"})"></b><u style="left:${100 * F.peers_per_game / max}%"></u></div>
+      <div class="muted" style="text-align:right">${rounds(g.rounds_lost)}, ${g.times} time${g.times === 1 ? "" : "s"}${g.replay ? ` · <a href="/watch3d?replay=${encodeURIComponent(g.match_id)}">3D</a>` : ""}</div></div>`;
+  }).join("");
+  const m = F.moment, C = F.corpus;
+  const watch = m ? `<p style="margin:16px 0 0"><a class="play" href="/watch3d?replay=${encodeURIComponent(m.match_id)}&round=${m.round}&t=${m.t}">▶ Watch the costliest one in 3D</a>
+      <span class="soft">${esc(m.map)}, ${esc(m.date)}, round ${m.round + 1}: your team's chance to win the round went from ${pct(m.before)} to ${pct(m.after)}.</span></p>` : "";
+  const spread = F.clear ? "" : " Your gap is inside the normal game-to-game spread for this many games, so a few more games will tell whether it holds.";
+  return `<section class="card focus"><div class="eyebrow">Your focus · from your ${F.games} ranked games</div>
+    <h1>${esc(F.label)} costs you ${rounds(F.you_per_game)} a game. ${peers} lose ${rounds(F.peers_per_game)}.${evidenceTag(F.evidence, "habit cost against peers")}</h1>
+    <p class="lead" style="font-size:17px">${esc(F.fix)}</p>
+    <div class="fgames">${games}</div>
+    <p class="soft" style="margin:14px 0 0">Each bar is one game, oldest first. The white line is a typical ${esc(F.peer_rank || "ranked")} game. It cost you more than that in ${worse} of your ${F.games} games, ${F.times} times in all.${spread}</p>
+    ${watch}
+    <p class="muted" style="font-size:14px;margin:14px 0 0">A round's win chance comes from players alive on each side, the spike and the clock, fitted on ${(C.matches || 0).toLocaleString()} ranked matches. Teams win ${pct(C.won_with)} of rounds where this happens and ${pct(C.won_without)} where it doesn't.${evidenceTag(C.evidence, "round wins with and without this habit")} Iron to Silver players lose ${C.low_ranks} rounds a game to it and Ascendant to Radiant players lose ${C.high_ranks}. Your typical ${esc(F.peer_rank || "ranked")} game is from ${F.peer_games.toLocaleString()} player-games.</p></section>`;
+}
+// Gunfights you won, game by game, against your rank's players in lobbies of your rank (fights.py).
+function fightCard(G) {
+  if (!G) return "";
+  const up = G.up_rank ? ` ${esc(G.up_rank)} players there win ${pct(G.up)}.${evidenceTag(G.up_evidence, `gunfights against the ${G.up_rank} rate`)}` : "";
+  // Crosshair at first sight (aim.py): a second, thinner bar under the games that have a replay on a mapped level.
+  const A = R.aim || { games: {}, maps: [] }, aims = Object.values(A.games);
+  const aimMax = Math.max(20, ...aims.map((a) => Math.max(a.you, a.lobby)));
+  const median = (xs) => { const s = xs.slice().sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const games = G.trend.map((g) => {
+    const rate = g.duels ? g.won / g.duels : 0, a = A.games[g.match_id];
+    const aimBar = a ? `<div class="fbar abar" title="${esc(g.map)} ${esc(g.date)}: crosshair ${a.you}° off at first sight, lobby ${a.lobby}°"><b style="width:${100 * a.you / aimMax}%;background:var(${a.you <= a.lobby ? "--good" : "--bad"})"></b><u style="left:${100 * a.lobby / aimMax}%"></u></div>` : "";
+    return `<div class="fgame"><div><b>${esc(g.map)}</b> <span class="muted">${esc(g.date.slice(5))} · ${esc(g.agent)}</span></div>
+      <div><div class="fbar" title="${esc(g.map)} ${esc(g.date)}: won ${g.won} of ${g.duels}"><b style="width:${100 * rate}%;background:var(${rate >= G.peers ? "--good" : "--bad"})"></b><u style="left:${100 * G.peers}%"></u></div>${aimBar}</div>
+      <div class="muted" style="text-align:right">${g.won} of ${g.duels}${a ? `<br>${Math.round(a.you)}° off, lobby ${Math.round(a.lobby)}°` : ""}</div></div>`;
+  }).join("");
+  const aimLine = aims.length ? `<p class="soft" style="margin:10px 0 0">Your crosshair was ${median(aims.map((a) => a.you)).toFixed(1)}° off at first sight and the lobby was ${median(aims.map((a) => a.lobby)).toFixed(1)}° off.${evidenceTag(A.evidence, "crosshair angle against the lobby")}</p>` : "";
+  // Spray control (aim.spray_report): hit rate of your first three bullets and of bullet 7 on, against the lobby.
+  const S = R.spray?.line, far = S && S.far != null && S.far_lobby != null && S.far_n >= 10 && S.far - S.far_lobby >= 1.5;
+  const sprayLine = S && S.early != null && S.late != null ? `<p class="soft" style="margin:6px 0 0"
+    title="${S.n_early} and ${S.n_late} of your bullets. The lobby rate is the median of the other players in your replays.">
+    With ${esc(S.label)}, your first three bullets hit ${pct(S.early)} against ${pct(S.early_lobby)} for the lobby.${evidenceTag(S.evidence?.early, "first three bullets against the lobby")}
+    From bullet seven on, you hit ${pct(S.late)} against ${pct(S.late_lobby)} for the lobby.${evidenceTag(S.evidence?.late, "late bullets against the lobby")}
+    ${S.early !== S.late && S.evidence?.early_vs_late ? `Your ${S.early > S.late ? "early" : "late"} bullets hit more often.${evidenceTag(S.evidence.early_vs_late, "your early bullets against your late bullets")}` : ""}
+    ${far ? ` Past 20 m you fire ${S.far} bullets a spray and the lobby fires ${S.far_lobby}.${evidenceTag(S.evidence?.far, "long-range spray length against the lobby")}` : ""}
+    ${R.spray.watch ? ` <a href="/watch3d?spray=1">See one in 3D ▸</a>` : ""}</p>` : "";
+  const caught = A.maps.length ? `<p style="margin:12px 0 0">${A.maps.map((m) => `<a class="play" href="/watch3d?caught=${encodeURIComponent(m)}">Where you got caught on ${esc(m)} ▸</a>`).join(" &nbsp; ")}</p>` : "";
+  const w = G.watch;
+  const watch = w ? `<p style="margin:16px 0 0"><a class="play" href="/watch3d?replay=${encodeURIComponent(w.match_id)}&round=${w.round}&t=${w.t}">▶ Watch a gunfight you lost in 3D</a>
+      <span class="muted">${esc(w.map)}, round ${w.round + 1}${w.m != null ? `, ${w.m} m` : ""}</span></p>` : "";
+  return `<section class="card${G.lead ? " focus" : ""}"><div class="eyebrow">${G.lead ? "Your focus" : "Your fights"} · ${G.duels} gunfights in ${G.games} ranked games</div>
+    <h1>You won ${pct(G.you)} of your gunfights, while ${esc(G.rank)} players in ${esc(G.rank)} lobbies win ${pct(G.peers)}.${evidenceTag(G.evidence, `gunfights against the ${G.rank} rate`)}${up}</h1>
+    ${aimLine}${sprayLine}<div class="fgames">${games}</div>${watch}${caught}
+    <section class="practice-panel" id="practice"></section></section>`;
+}
+const LESSON = { post_plant: "dying after the plant", site_alone: "going onto a site alone", opening: "dying first",
+                 isolated: "dying far from teammates", untraded: "dying untraded near a teammate", missed_trade: "teammates dying near you untraded" };
+
+function viewReport() {
+  const main = R.main_agent, T = R.trades, f = R.flashes.agents[main] || {}, hs = row(main, "headshot");
+  const head = `<div class="eyebrow">${R.matches} games · ${esc(R.your_rank || "unranked")} lobbies · ${esc(main || "")}</div>`;
+  const practice = `<section class="card practice-panel" id="practice"></section>`;
+  if (!T) return `<header>${head}<h1>Play a few ranked games and they'll show up here.</h1></header>${practice}`;
+  const share = Object.fromEntries(KINDS.map(([k]) => [k, T.you[k] / T.chances]));
+  const P = T.peers, top = T.top;
+  const tile = (label, you, peers, note, good) => `<div class="card stat"><div class="label">${label}</div><div class="num">${pct(you)}</div><div class="note">${note}</div>
+      ${peers != null ? `<div class="meter"><b style="width:${Math.min(100, 70 * you / Math.max(you, peers))}%;background:var(${good ? "--good" : "--bad"})"></b><u style="left:${Math.min(100, 70 * peers / Math.max(you, peers))}%"></u></div>` : ""}</div>`;
+  const dots = f.enemy_with_pos ? `<section class="card"><h2>Your ${f.enemy_with_pos} flashes that blinded an enemy</h2>
+      <div class="dots">${Array.from({ length: f.enemy_with_pos }, (_, i) => `<i class="${i < f.someone_close ? "g" : ""}"></i>`).join("")}</div>
+      <div class="muted"><span class="good">●</span> a teammate was within 12 m to shoot them &nbsp; ● nobody close enough</div></section>` : "";
+  const why = P ? `<p class="soft" style="margin:18px 0 0">In ${esc(T.peer_rank)} lobbies the team wins ${pct(P.won.you)} of rounds where the death gets traded and ${pct(P.won.none)} where nobody trades.${evidenceTag(T.habit_evidence, "round wins when you trade versus when nobody trades")} Your team won ${T.won.died} of the ${T.you.died} rounds where you died too.</p>` : "";
+  const lead = R.fights?.lead ? fightCard(R.fights) : focusCard(R.focus) + fightCard(R.fights);
+  return `<header>${head}</header>${lead}${R.fights ? "" : practice}<header><h1>You traded ${T.you.you} of the ${T.chances} teammates who died next to you.</h1></header>
+    <section class="card"><h2>Each teammate who died within ${T.near_m} m of you, game by game</h2>
+      <div class="trs">${tradeRows(T)}</div>
+      <div class="legend muted">${KINDS.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div></section>
+    ${P ? `<section class="card"><h2>Out of every chance like this</h2><div class="trs">
+      ${tradeBar("<b>You</b>", share)}${tradeBar(`${esc(T.peer_rank)} players`, P.share, P.evidence)}${top ? tradeBar("Immortal players", top.share, top.evidence) : ""}</div>
+      ${tradeOutcomes(`You vs ${esc(T.peer_rank)}`, P)}${tradeOutcomes("You vs Immortal", top)}${why}</section>` : ""}
+    <section class="card fix"><span class="n">1</span><div><strong style="font-size:18px">Next game: when a teammate dies near you, peek their killer within 3 seconds</strong>
+      <div class="soft">The enemy just fired, so you know where they are, and they're often still aimed at your teammate's spot. Pre-aim that angle and swing. Waiting gives them time to reload, move, or get help.</div></div></section>
+    ${T.examples.length ? `<section><h2>Watch these rounds</h2><p class="soft" style="margin-top:0">Career, then the match, then Replay. Pick the round and drag to the time shown.</p><div class="card stack ex-list">${T.examples.map(exampleRound).join("")}</div></section>` : ""}
+    ${entrySection(R.entries)}
+    ${dots}
+    ${hs ? `<section class="grid2">${tile("Headshot share of hits", hs.you, hs.peers, hs.peers != null ? `${esc(main)} players in ${esc(hs.peer_scope)} lobbies: ${pct(hs.peers)}${evidenceTag(hs.evidence, "headshot share against peers")}` : "", hs.peers == null || hs.you >= hs.peers)}</section>` : ""}
+    <section class="muted" style="font-size:14px;border-top:1px solid var(--line);padding-top:16px">Compared with ${R.corpus_matches.toLocaleString()} ranked matches from Iron to Radiant. With ${R.matches} games of yours these numbers will move; each new game adds a row above.</section>`;
+}
+
+function bars(agent) {
+  const A = R.agents[agent];
+  const rows = A.rows.filter((r) => r.peers != null && !r.lobby_relative);
+  return `<div class="card bars">${rows.map((r) => {
+    const max = Math.max(r.you, r.peers) * 1.25 || 1, worse = r.higher_is_better ? r.you < r.peers : r.you > r.peers;
+    return `<div class="row"><div><strong>${esc(r.label)}</strong>${r.peer_scope === "all ranks" ? `<div class="muted" style="font-size:13px">compared across all ranks</div>` : ""}</div>
+      <div class="stack" style="gap:6px"><div class="bar" style="background:var(--you);width:${(100 * r.you) / max}%"></div><div class="bar" style="background:var(--peer);width:${(100 * r.peers) / max}%"></div></div>
+      <div style="text-align:right"><b class="${worse ? "bad" : "good"}">${pct(r.you)}</b> <span class="muted">vs ${pct(r.peers)}</span>${evidenceTag(r.evidence, r.label)}</div></div>`;
+  }).join("")}</div>`;
+}
+
+function viewAgents() {
+  const agents = Object.keys(R.agents).sort((a, b) => R.agents[b].games - R.agents[a].games);
+  const K = R.kayo_by_rank, mine = R.agents["KAY/O"];
+  const kayoTable = K.ranks.length ? `<section><h2>How KAY/O players play at each rank</h2>
+    <p class="soft" style="margin-top:0">Medians per rank from ranked lobbies; the last column is you.</p>
+    <div class="card scroll" style="padding:0"><table><tr><th></th>${K.ranks.map((r) => `<th>${r}<div class="muted" style="font-size:12px">${K.games[r]} games</div></th>`).join("")}${mine ? `<th class="you">You</th>` : ""}</tr>
+    ${K.rows.map((r) => `<tr><td>${esc(r.label)}</td>${K.ranks.map((k) => `<td>${r.values[k] == null ? "–" : r.per_round ? r.values[k].toFixed(2) : pct(r.values[k])}${evidenceTag(r.evidence?.[k], `${r.label} against ${k}`)}</td>`).join("")}${mine ? `<td class="you">${(() => { const y = mine.rows.find((x) => x.key === r.key); return y ? (r.per_round ? y.you.toFixed(2) : pct(y.you)) : "–"; })()}</td>` : ""}</tr>`).join("")}
+    <tr><td>First fight on attack (s into round)</td>${K.ranks.map((k) => `<td>${K.first_fight_attack[k] == null ? "–" : Math.round(K.first_fight_attack[k])}${evidenceTag(K.timing_evidence?.[k], `first attack fight against ${k}`)}</td>`).join("")}${mine ? `<td class="you">${mine.first_fight_attack.you == null ? "–" : Math.round(mine.first_fight_attack.you)}</td>` : ""}</tr>
+    </table></div></section>` : "";
+  return `<header><div class="eyebrow">Am I bad on my agent?</div>
+      <h1>You compared with players on the same agent in lobbies of your rank.</h1>
+      <p class="lead">Blue is you, grey is their median. Lobby-relative stats like kills per round are left out because every lobby averages the same.</p></header>
+    ${agents.map((a) => `<section><h2>${esc(a)} <span class="muted" style="font-size:16px">${R.agents[a].games} games, ${R.agents[a].rounds} rounds${R.agents[a].peer_group ? `, vs ${esc(R.agents[a].peer_group)} (${R.agents[a].peer_players} players)` : ""}</span></h2>
+      ${R.agents[a].games < 3 ? `<p class="soft">With ${R.agents[a].games} game${R.agents[a].games > 1 ? "s" : ""} on ${esc(a)} this is too few to judge; five would be enough.</p>` : ""}${bars(a)}</section>`).join("")}
+    ${kayoTable}`;
+}
+
+function viewFlashes() {
+  const agents = Object.entries(R.flashes.agents).sort((a, b) => b[1].thrown - a[1].thrown);
+  return `<header><div class="eyebrow">My flashes · from ${R.replays} replays</div>
+  <a class="play" href="/watch3d?lesson=flashes">Practice Phoenix flashes in three rounds</a>
+      <h1>What each flash did: who it blinded, for how long, and whether anyone got the kill.</h1>
+      <p class="lead">Blind times and who was hit come from Valorant's replay data. "Then killed" means your team killed the blinded enemy before the blind ended, plus 1 s.</p></header>
+    <section class="grid2">${agents.map(([a, f]) => `<div class="card funnel"><h2 style="font-size:22px">${esc(a)}</h2>
+      <div class="lbl"><span>Thrown</span><b>${f.thrown}</b></div><div class="bar" style="background:var(--peer);width:100%"></div>
+      <div class="lbl"><span>Blinded an enemy${f.median_blind_s ? ` (median ${f.median_blind_s} s)` : ""}</span><b>${f.hit_enemy || 0}</b></div><div class="bar" style="background:var(--you);width:${(100 * (f.hit_enemy || 0)) / f.thrown}%"></div>
+      <div class="lbl"><span>Blinded enemy then killed</span><b>${f.converted || 0}</b></div><div class="bar" style="background:var(--good);width:${Math.max(1, (100 * (f.converted || 0)) / f.thrown)}%"></div>
+      <p class="soft" style="margin:14px 0 0">${f.enemy_with_pos ? `Someone on your team was within 12 m of the blinded enemy in ${f.someone_close} of ${f.enemy_with_pos}; the closest was usually ${f.median_closest_m} m away. ` : ""}${f.hit_mate ? `${f.hit_mate} blinded a teammate, ${f.mate_far} of them more than 5 m from you.` : "None blinded a teammate."}</p></div>`).join("")}</section>
+    <section><h2>Make a flash count</h2><div class="grid2">
+      <div class="card"><strong>Throw from within 12 m of the corner</strong><div class="soft">Use the right-click pop-flash (1 s fuse) and peek as it pops, so the enemy is still blind when you see them.</div></div>
+      <div class="card"><strong>Throw only when someone will peek on it</strong><div class="soft">Say "flashing hookah, go on pop" and wait for your entry to answer before you throw.</div></div>
+      <div class="card"><strong>Put the wall between your team and the pop</strong><div class="soft">Bank it off the wall so it pops past the corner, where your team can't see it and the enemy holding the angle can.</div></div>
+      <div class="card"><strong>Call it before it leaves your hand</strong><div class="soft">Teammates you blind are usually several meters away looking toward the pop; a call gives them time to turn.</div></div>
+    </div></section>`;
+}
+
+function momentText(m) {
+  const subject = m.rank ? m.agent : "you";
+  const facts = [];
+  if (m.pop) facts.push(`Popped near ${m.pop}.`);
+  if (m.enemies.length) {
+    const target = m.enemies[0].at;
+    const sameSpot = target && m.enemies.every((e) => e.at === target);
+    const who = list(m.enemies.map((e) => e.agent)) + (sameSpot ? ` at ${target}` : "");
+    const secs = Math.max(...m.enemies.map((e) => e.seconds));
+    const duration = m.enemies.every((e) => e.seconds === secs) ? `${secs} s` : `up to ${secs} s`;
+    if (m.closest_m != null) facts.push(`The closest player on ${m.rank ? "the thrower's" : "your"} team was ${m.closest_m} m from a blinded enemy ${m.pop ? "at the pop" : "as the blind started"}.`);
+    if (m.teammates.length) facts.push(`Also blinded ${list(m.teammates.map((t) => t.agent))} on the thrower's team.`);
+    if (m.self_blind) facts.push(`Blinded the thrower for ${m.self_blind} s.`);
+    return { title: `From ${m.from || "the throw spot"}, ${subject} blinded ${who} for ${duration}.`, body: facts.join(" ") };
+  }
+  if (m.teammates.length) facts.push(`Blinded ${list(m.teammates.map((t) => `${t.agent} for ${t.seconds} s`))} on the thrower's team.`);
+  if (m.self_blind) facts.push(`Blinded the thrower for ${m.self_blind} s.`);
+  return { title: `No enemy was blinded for 0.5 s or longer${m.from ? ` on this throw from ${m.from}` : ""}.`, body: facts.join(" ") };
+}
+
+function flashFollowup(m) {
+  if (!m.enemies.length) return "No long enemy blind to follow. Check the angle in the replay to see whether anyone was holding it.";
+  const hit = m.shot_followup;
+  const facts = [];
+  if (hit) facts.push(`${list(hit.shooters)} dealt ${hit.damage} damage to blinded enemies before their vision came back.`);
+  if (m.converted) facts.push("The thrower's team killed a blinded enemy in the follow-up window.");
+  else if (hit) facts.push("No kill followed.");
+  else if (m.has_damage_data) facts.push("No hit or kill on a blinded enemy was recorded. Someone may still have peeked or taken space.");
+  else facts.push("No kill followed. This import has no shot damage data.");
+  return facts.join(" ");
+}
+
+function flashDrill(m) {
+  if (m.rank) return "Watch where the thrower stands and whether their team swings before the blind wears off.";
+  const from = m.from || "your replay spot";
+  if (m.teammates.length) {
+    const at = m.teammates[0].at || "their replay spot";
+    return `In a custom game, start at ${from} with a teammate at ${at}. Call the flash and try making it pop past their cover. Ask if they could peek without getting blinded.`;
+  }
+  if (!m.enemies.length) return "If the angle was empty, keep the throw as a candidate. To test its coverage, have a partner hold that angle and check whether the pop blinds them.";
+  const target = m.enemies[0]?.at || "the angle";
+  if (m.converted || m.shot_followup) return `Try to repeat this throw from ${from} and the timing of the swing into ${target}.`;
+  return `In a custom game, repeat the throw from ${from} with a teammate ready to peek ${target}. Call the flash and have them swing as it pops.`;
+}
+
+let flashFilter = "highlights", flashLimit = 12;
+function viewWatch() {
+  let done = {};
+  try { done = JSON.parse(localStorage.getItem("kayo-watched") || "{}"); } catch {}
+  const { moments, casts, examples } = R.flashes;
+  const choices = {
+    highlights: ["Highlights", moments], all: ["All mine", casts],
+    missed: ["No long enemy blind", casts.filter(m => !m.enemies.length)],
+    blinded: ["Enemy blinded", casts.filter(m => m.enemies.length)],
+    followed: ["Hit or kill followed", casts.filter(m => m.shot_followup || m.converted)],
+    examples: ["Platinum+ examples", examples],
+  };
+  const ms = choices[flashFilter][1];
+  return `<header><div class="eyebrow">Demo review · ${casts.length} of your flashes</div>
+  <a class="play" href="/watch3d?lesson=flashes">Practice Phoenix flashes in three rounds</a>
+      <h1>Watch a flash, then try one change.</h1>
+      <p class="lead">Judge the throw and the follow-up separately. A replay can show who was blinded and who took damage. It can't prove an empty angle was a bad target.</p></header>
+    <div role="group" aria-label="Flash review filters" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px">${Object.entries(choices).map(([k, [label, rows]]) => `<button class="ghost" data-flash-filter="${k}" aria-pressed="${k === flashFilter}">${label} (${rows.length})</button>`).join("")}</div>
+    ${flashFilter === "examples" ? `<p class="muted">These Platinum or higher players were in your imported matches. Use these as examples, since different agents and situations aren't directly comparable.</p>` : ""}
+    ${ms.length ? "" : `<p class="muted">${casts.length ? "No flashes in this view." : "Download a replay in Valorant and import it from Map tools."}</p>`}
+    <section class="stack">${ms.slice(0, flashLimit).map((m) => {
+      const id = m.rank ? `${m.match_id}-${m.round}-${m.t}-${m.caster}` : `${m.match_id}-${m.round}-${Math.round(m.clock)}`;
+      const t = momentText(m);
+      const link = `/watch3d?replay=${encodeURIComponent(m.match_id)}&round=${m.round - 1}&t=${Math.max(-3, m.t - 3).toFixed(2)}&view=round&follow=${encodeURIComponent(m.caster)}`;
+      return `<div class="card moment ${done[id] ? "done" : ""}"><div><div class="where">${esc(m.map)}</div><div class="muted">Round ${m.round} · <b style="color:var(--accent)">${clock(m.clock)}</b></div></div>
+        <div>${m.rank ? `<p class="muted" style="margin:0 0 4px">${esc(m.rank)} · ${esc(m.agent)}</p>` : ""}<strong style="font-size:17px">${esc(t.title)}</strong>${t.body ? `<div class="soft">${esc(t.body)}</div>` : ""}
+          <p style="margin:8px 0 0"><b>Follow-up</b> ${esc(flashFollowup(m))}</p>
+          <p style="margin:8px 0 0"><b>Try</b> ${esc(flashDrill(m))}</p></div>
+        <div class="stack"><a class="play" href="${esc(link)}">▶ Watch in 3D</a>
+          <button class="ghost" data-id="${esc(id)}">${done[id] ? "Watched ✓" : "Mark watched"}</button></div></div>`;
+    }).join("")}</section>${ms.length > flashLimit ? `<p><button class="ghost" id="more-flashes">Show ${Math.min(12, ms.length - flashLimit)} more</button></p>` : ""}`;
+}
+
+// ---------- rivals ----------
+let RV = null, rivalMsg = "";
+const OTHER = { attack: "defend", defense: "attack" };
+const pctOf = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "?");
+const tenth = (x) => (x == null ? "?" : Math.round(x * 10) / 10);
+
+function rivalSpot(s) {
+  const you = OTHER[s.side];
+  const by = Math.round(s.median_s) + 3, close = !s.from || s.from === s.at;
+  if (s.kind === "kill") {
+    return { title: `${s.count} early kills from ${s.at}`,
+      body: close
+        ? `On ${s.side} they took ${s.count} close-range kills inside ${s.at} in the first 20 s across ${s.games} games, ${s.median_s} s in on the median. ${s.side === "attack"
+            ? `When you defend ${s.map}, expect them in ${s.at} by ${Math.round(s.median_s)} s and hold it in a crossfire with a teammate.`
+            : `When you attack ${s.map}, flash or clear ${s.at} before you walk in during the first ${by} s.`}`
+        : `On ${s.side} they took ${s.count} kills from ${s.at} in the first 20 s across ${s.games} games, ${s.median_s} s in on the median, mostly on players at ${s.from}. When you ${you} ${s.map}, put a flash or smoke on ${s.at} before you show at ${s.from} in the first ${by} s.` };
+  }
+  return { title: `${s.count} early deaths at ${s.at}`,
+    body: `On ${s.side} they died ${s.count} times at ${s.at} in the first 20 s across ${s.games} games, ${s.median_s} s in on the median${close ? "" : `, killed from ${s.from}`}. When you ${you} ${s.map}, hold ${s.from || s.at} with a teammate in that window, since they keep taking that fight.` };
+}
+
+function rivalCard(r) {
+  const fb = r.first_blood || {}, top = r.agents.find((a) => a.attack_s != null && a.peer_attack_s != null && a.games >= 3);
+  const main = R.main_agent, mineT = R.agents[main]?.first_fight_attack, mineF = row(main, "in_first_fight");
+  const h = top ? `On ${top.agent}, ${r.name} takes their first attack fight ${top.attack_s} s after barriers drop. ${top.agent} players in ${r.rank} lobbies wait until ${tenth(top.peer_attack_s)} s.`
+    : `${r.name} has ${r.games} ranked games stored.`;
+  const fbLine = fb.kill_rounds && fb.death_rounds ? `Their team won ${pctOf(fb.kill_won, fb.kill_rounds)} of the ${fb.kill_rounds} rounds where they got the first kill and ${pctOf(fb.death_won, fb.death_rounds)} of the ${fb.death_rounds} where they died first.` : "";
+  const spots = r.spots.map((s) => {
+    const t = rivalSpot(s);
+    return `<div class="card spot"><div><div class="where">${esc(s.map)}</div><div class="muted">they ${s.side === "attack" ? "attack" : "defend"} · ${s.median_s} s</div></div>
+      <div><strong style="font-size:17px">${esc(t.title)}</strong><div class="soft">${esc(t.body)}</div></div></div>`;
+  }).join("");
+  const agentRows = r.agents.map((a) => `<tr><td>${esc(a.agent)}</td><td>${a.games}</td><td>${a.wins}-${a.games - a.wins}</td><td>${a.kd}</td><td>${a.acs}</td>
+      <td>${a.attack_s ?? "?"} s <span class="muted">/ ${tenth(a.peer_attack_s)} s</span>${a.attack_s != null && a.peer_attack_s != null ? evidenceTag(a.evidence?.attack, "rival's first attack fight against peers") : ""}</td>
+      <td>${pct(a.in_first_fight)} <span class="muted">/ ${pct(a.peer_in_first_fight)}</span>${a.in_first_fight != null && a.peer_in_first_fight != null ? evidenceTag(a.evidence?.opening, "rival's first fight rate against peers") : ""}</td></tr>`).join("");
+  const shared = r.shared.map((g) => `<tr><td>${esc((g.started_at || "").slice(0, 10))}</td><td>${esc(g.map)}</td><td>${g.teammates ? "Same team" : "Against you"}</td>
+      <td>them ${esc(g.them.agent)} ${g.them.k}/${g.them.d}</td><td>you ${esc(g.you.agent)} ${g.you.k}/${g.you.d}</td><td class="${g.you_won ? "good" : "bad"}">${g.you_won ? "You won" : "You lost"}</td>
+      <td>${g.teammates ? "" : `they killed you ${g.they_killed_you}, you killed them ${g.you_killed_them}`}</td></tr>`).join("");
+  const copy = top && mineT?.you != null ? `<section><h2>What to copy</h2><div class="card"><div class="soft">Your first attack fight on ${esc(main)} comes at ${Math.round(mineT.you)} s and you're in the round's first fight in ${pct(mineF?.you)} of rounds. On ${esc(top.agent)} they fight at ${top.attack_s} s${evidenceTag(r.you_evidence?.attack, "your first attack fight against your rival's")} and are in the first fight in ${pct(top.in_first_fight)} of rounds.${evidenceTag(r.you_evidence?.opening, "your first fight rate against your rival's")} On KAY/O that means going in second behind your entry at their timing, with the flash ready for the corner your entry is about to clear.</div></div></section>` : "";
+  return `<header><div class="eyebrow">${esc(r.name)}#${esc(r.tag)} · ${esc(r.tier_now || "unrated")}, peak ${esc(r.tier_peak || "?")}, was ${esc(r.tier_first || "?")} on ${esc((r.first_game || "").slice(0, 10))} · ${r.wins}-${r.games - r.wins} in ${r.games} games · ${esc(r.rank || "?")} lobbies</div>
+      <h1>${esc(h)}${evidenceTag(top?.evidence?.attack, "rival's first attack fight against peers")}</h1>${fbLine ? `<p class="lead">${esc(fbLine)}${evidenceTag(fb.evidence, "round wins after an opening kill versus an opening death")}</p>` : ""}</header>
+    <section class="grid3">
+      <div class="card stat"><div class="label">Deaths over 20 m from any teammate, untraded</div><div class="num">${pct(r.isolated_death)}</div><div class="note">They often fight alone, so a second player on the angle wins the trade.</div></div>
+      <div class="card stat"><div class="label">On defense, over 30 m from the spike at plant</div><div class="num">${pct(r.far_at_plant)}</div><div class="note">A fake on the other site tends to pull them away from the retake.</div></div>
+      <div class="card stat"><div class="label">Trade a teammate who dies within 15 m</div><div class="num">${pct(r.trade_rate)}</div><div class="note">Across every agent they played in these games.</div></div>
+    </section>
+    ${spots ? `<section><h2>Where they take early fights</h2><div class="stack">${spots}</div><p class="muted" style="font-size:14px">Places are the nearest named callout to the kill. A spot is listed once it happens 3 or more times across 2 or more games.</p></section>` : ""}
+    ${copy}
+    <section><h2>Agents</h2><div class="card scroll" style="padding:0"><table><tr><th>Agent</th><th>Games</th><th>W-L</th><th>K/D</th><th>ACS</th><th>First attack fight <span class="muted">/ peers</span></th><th>In first fight <span class="muted">/ peers</span></th></tr>${agentRows}</table></div></section>
+    <section><h2>Maps</h2><div class="soft">${r.maps.map((m) => `${esc(m.map)} ${m.wins}-${m.games - m.wins}`).join(" · ")}</div></section>
+    ${shared ? `<section><h2>Games with you</h2><div class="card scroll" style="padding:0"><table>${shared}</table></div></section>` : ""}`;
+}
+
+function viewRivals() {
+  const form = `<form class="add" id="rival-form"><input name="riot_id" placeholder="name#tag" required><button class="ghost" type="submit">Add or refresh a rival</button><span class="muted" style="align-self:center">${esc(rivalMsg)}</span></form>`;
+  if (!RV) { loadRivals(); return `<div class="muted">Loading rivals…</div>`; }
+  if (!RV.rivals.length) return `<header><h1>No rivals yet.</h1><p class="lead">Add a Riot ID to pull their last 50 ranked games. It takes about two minutes.</p></header>${form}`;
+  return `${form}${RV.rivals.map(rivalCard).join(`<hr style="border:0;border-top:1px solid var(--line);width:100%">`)}`;
+}
+
+function loadRivals() {
+  fetch("/api/rivals").then((r) => r.json()).then((d) => { RV = d; if (tab === "rivals") render(); })
+    .catch((e) => { RV = { rivals: [] }; rivalMsg = `Could not load rivals: ${e.message}`; if (tab === "rivals") render(); });
+}
+
+function bindRivals() {
+  const f = $("#rival-form");
+  if (!f) return;
+  f.onsubmit = (ev) => {
+    ev.preventDefault();
+    const id = new FormData(f).get("riot_id");
+    rivalMsg = "Fetching their games, about two minutes…"; render();
+    fetch("/api/rivals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ riot_id: id }) })
+      .then((r) => r.json()).then((d) => { rivalMsg = d.error ? d.error : `Stored ${d.games} games.`; RV = null; render(); })
+      .catch((e) => { rivalMsg = e.message; render(); });
+  };
+}
+
+let catalog = null, catalogError = "", loadingCatalog = false;
+const lineupLabels = { stand: "Where to stand", aim: "Where to aim", throw: "How to throw", coverage: "What it covers", when: "When to throw" };
+
+async function lineupRequest(path, method = "GET") {
+  const response = await fetch(path, { method });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+async function loadCatalog() {
+  if (loadingCatalog) return;
+  loadingCatalog = true;
+  try {
+    catalog = await lineupRequest("/api/lineup-catalog");
+  } catch (e) {
+    catalogError = e.message;
+  } finally {
+    loadingCatalog = false;
+  }
+  if (tab === "lineups") render();
+}
+
+function lineupStatus(saved) {
+  if (!saved) return `<p class="muted">Save this lineup to start spaced review.</p><button class="ghost" id="save-lineup">I've learned this</button>`;
+  const progress = saved.learned ? "Learned in spaced review." : "Saved for spaced review.";
+  const due = saved.is_due ? "Review is due now." : `Next review on ${esc(saved.due)}.`;
+  return `<p class="good">${progress} ${due} <a href="/match">Open practice in Match mode</a>.</p>`;
+}
+
+function viewLineups() {
+  const heading = `<header><a href="/my-flashes" style="display:inline-block;margin-bottom:18px;font-weight:700">Practice flashes from your own games ↗</a><h1>One knife lineup per map</h1><p class="lead">Watch it, throw it in a custom game until it lands 3 times in a row, then save it.</p></header>`;
+  if (catalogError) return heading + `<p class="bad">Could not load lineups. ${esc(catalogError)}</p>`;
+  if (!catalog) {
+    loadCatalog();
+    return heading + `<p class="muted">Loading lineups…</p>`;
+  }
+  const entry = catalog.find((l) => l.id === selectedLineup) || catalog[0];
+  if (!entry) return heading + `<p class="muted">No lineups are available.</p>`;
+  selectedLineup = entry.id;
+  const source = `<a href="${esc(entry.source)}" target="_blank" rel="noopener">Watch on ${esc(entry.site)}</a>`;
+  let player = "";
+  if (entry.video && entry.player === "video") {
+    player = `<video class="lineup-player" controls playsinline preload="metadata" aria-label="${esc(entry.title)}" src="${esc(entry.video)}"></video>`;
+  } else if (entry.video && entry.player === "iframe") {
+    player = `<iframe class="lineup-player" title="${esc(entry.title)}" src="${esc(entry.video)}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+  }
+  return `${heading}
+    <section class="stack">
+      <div class="maps" role="group" aria-label="Map">${catalog.map((l) => `<button data-lineup="${esc(l.id)}" class="${l.id === entry.id ? "on" : ""}" aria-pressed="${l.id === entry.id}">${esc(l.map)}</button>`).join("")}</div>
+      <article class="card stack" style="gap:16px">
+        ${player}
+        <div><h2 style="margin-bottom:4px">${esc(entry.title)}</h2><p class="muted" style="margin:0;font-size:14px">Video by ${esc(entry.credit)}. ${source}</p></div>
+        <dl class="steps">${Object.entries(lineupLabels).map(([key, label]) => `<dt>${label}</dt><dd>${esc(entry.steps[key])}</dd>`).join("")}</dl>
+        <div id="lineup-progress" aria-live="polite">${lineupStatus(entry.saved)}</div>
+        <p class="bad" id="lineup-save-error" role="alert" hidden></p>
+      </article>
+    </section>`;
+}
+
+function bindLineups() {
+  const maps = document.querySelectorAll("button[data-lineup]");
+  if (!maps.length) return;
+  maps.forEach((b) => b.onclick = () => { selectedLineup = b.dataset.lineup; render(); $(`button[data-lineup="${selectedLineup}"]`)?.focus(); });
+  const save = $("#save-lineup");
+  if (!save) return;
+  save.onclick = async () => {
+    const id = selectedLineup;
+    const error = $("#lineup-save-error");
+    save.disabled = true;
+    error.hidden = true;
+    try {
+      const saved = await lineupRequest(`/api/lineup-catalog/${encodeURIComponent(id)}/save`, "POST");
+      const entry = catalog?.find((l) => l.id === id);
+      if (entry) entry.saved = saved;
+      if (tab === "lineups" && selectedLineup === id && $("#lineup-progress")) {
+        $("#lineup-progress").innerHTML = lineupStatus(saved);
+      }
+    } catch (e) {
+      error.textContent = `Could not save the lineup. ${e.message}`;
+      error.hidden = false;
+      save.disabled = false;
+    }
+  };
+}
+
+const VIEWS = { report: viewReport, agents: viewAgents, flashes: viewFlashes, watch: viewWatch, rivals: viewRivals, lineups: viewLineups };
+if (!Object.hasOwn(VIEWS, tab)) tab = "report";
+const needsReport = () => tab !== "lineups" && tab !== "rivals";
+function render() {
+  document.querySelectorAll("nav button[data-tab]").forEach((b) => {
+    const selected = b.dataset.tab === tab;
+    b.classList.toggle("on", selected);
+    b.setAttribute("aria-pressed", selected);
+  });
+  const more = $("nav details.more");
+  more.classList.toggle("on", !!more.querySelector("button.on"));
+  more.open = false;
+  $("#view").innerHTML = needsReport() && !R
+    ? (reportError ? `<div class="bad">Could not load the report. ${esc(reportError)}</div>` : `<div class="muted">Loading your report…</div>`)
+    : VIEWS[tab]();
+  bindRivals();
+  bindLineups();
+  window.fillPractice($("#practice"));
+  document.querySelectorAll("[data-flash-filter]").forEach(b => b.onclick = () => {
+    flashFilter = b.dataset.flashFilter;
+    flashLimit = 12;
+    render();
+    $(`[data-flash-filter="${flashFilter}"]`)?.focus();
+  });
+  const moreFlashes = $("#more-flashes");
+  if (moreFlashes) moreFlashes.onclick = () => {
+    flashLimit += 12;
+    render();
+  };
+  document.querySelectorAll("button[data-id]").forEach((b) => b.onclick = () => {
+    let done = {};
+    try { done = JSON.parse(localStorage.getItem("kayo-watched") || "{}"); } catch {}
+    done[b.dataset.id] = !done[b.dataset.id];
+    try { localStorage.setItem("kayo-watched", JSON.stringify(done)); } catch {}
+    render();
+  });
+}
+document.querySelectorAll("nav button[data-tab]").forEach((b) => b.onclick = () => {
+  if (tab === b.dataset.tab && !catalogError) return;
+  tab = b.dataset.tab;
+  if (tab === "lineups") { catalog = null; catalogError = ""; }
+  const url = new URL(location.href);
+  if (url.searchParams.has("lineup") || url.searchParams.has("tab")) {
+    url.searchParams.delete("lineup");
+    url.searchParams.delete("tab");
+    history.replaceState(null, "", url);
+  }
+  try { localStorage.setItem("kayo-tab", tab); } catch {}
+  render();
+});
+$("#view").addEventListener("click", (event) => {
+  const button = event.target.closest(".confidence button");
+  if (button) button.setAttribute("aria-expanded", button.getAttribute("aria-expanded") !== "true");
+});
+render();
+fetch("/api/report").then((r) => r.json()).then((d) => { R = d; if (needsReport()) render(); })
+  .catch((e) => { reportError = e.message; if (needsReport()) render(); });
+</script>
+</body>
+</html>

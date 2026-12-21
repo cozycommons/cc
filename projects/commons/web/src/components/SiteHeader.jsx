@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import AccountMenu from './AccountMenu.jsx';
 import CozyMascot from './CozyMascot.jsx';
+import ProjectsMenu from '../projects/ProjectsMenu.jsx';
 import './SiteHeader.css';
 
 // BrowserRouter records each entry's position in history.state.idx: 0 for the
@@ -68,6 +69,7 @@ export default function SiteHeader({
         <Link to="/" className="cc-sitebar-home" aria-label="Cozy Commons home">
           {/* The site has no dark theme, so the header keeps the light palette in every colour scheme. */}
           <CozyMascot size={32} tone="light" animated className="cc-sitebar-mascot" />
+          {!product && <span className="cc-sitebar-site">Cozy Commons</span>}
         </Link>
         {product && (
           <Link to={to} className={`cc-sitebar-wordmark${icon ? ' cc-sitebar-wordmark--icon' : ''}`} aria-disabled={productDisabled || undefined} onClick={(event) => {
@@ -79,6 +81,7 @@ export default function SiteHeader({
         )}
       </div>
       <div className="cc-sitebar-end">{children}
+        <ProjectsMenu disabled={productDisabled} />
         <AccountMenu items={accountItems} onSignIn={onSignIn} />
       </div>
     </header>

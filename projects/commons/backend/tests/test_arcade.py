@@ -22,8 +22,13 @@ class Profiles:
     def profile(self, user_id):
         return self.profiles.setdefault(user_id, {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML})
 
-    def save_profile(self, user_id, settings, legacy_settings=None):
-        self.profiles[user_id] = {"settings": settings, "legacy_settings": legacy_settings or DEFAULT_XML}
+    def save_profile(self, user_id, settings, legacy_settings=None, avatar=None):
+        existing = self.profiles.get(user_id, {})
+        self.profiles[user_id] = {
+            "settings": settings,
+            "legacy_settings": legacy_settings or existing.get("legacy_settings") or DEFAULT_XML,
+            "avatar": avatar if avatar is not None else existing.get("avatar"),
+        }
 
     def display_name(self, user_id):
         return getattr(self, "names", {}).get(user_id)
@@ -346,6 +351,11 @@ def test_battle_record_is_summarised_and_signals_the_finished_run():
     ("", {}),  # an older record
     ("<MatchType>sudden</MatchType>", {}),
     ("<BattleGameRecord><MatchType>timed</MatchType></BattleGameRecord>", {}),  # only a direct child counts
+    ("<MatchType>timed</MatchType><Opponent> Grace H. </Opponent>", {"match_type": "timed", "opponent": "Grace H."}),
+    ("<Opponent></Opponent>", {}),
+    (f"<Opponent>{'x' * 65}</Opponent>", {}),
+    ("<Opponent>a&#10;b</Opponent>", {}),
+    ("<BattleGameRecord><Opponent>Grace</Opponent></BattleGameRecord>", {}),
 ])
 def test_battle_record_keeps_its_match_type_and_duration(fields, expected):
     root = wire.parse_xml(f"<CreateBattleBucketGameRecordRQ><WonGame>true</WonGame>{fields}</CreateBattleBucketGameRecordRQ>")
@@ -434,7 +444,7 @@ def test_versioned_files_are_cached_privately_and_the_runtime_is_sent_gzipped(tm
     assert "content-encoding" not in plain.headers and plain.headers["vary"] == "Accept-Encoding"
     assert client.get(root + "/player/ruffle.js.gz").status_code == 404
     asset = client.get(root + "/assets/main/m.swf")
-    assert asset.content == movie and asset.headers["cache-control"].startswith("private")
+    assert asset.content == movie and asset.headers["cache-control"] == "private, max-age=31536000, immutable"
     # The unversioned routes stay uncached; they follow whichever version is active.
     assert "cache-control" not in client.get("/arcade/assets/main/m.swf").headers
     routes.load_package.cache_clear()
@@ -670,6 +680,44 @@ def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path)
         assert client.post("/arcade/" + path, json={"game": wire.SHELL}).status_code == 404
 
 
+def test_shell_launch_carries_the_player_and_offers_the_no_eval_bridge_for_the_verified_ruffle(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from arcade.package_store import unpack
+    from tests.test_arcade_package import package_bytes
+
+    shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
+    stock = unpack(package_bytes(games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "stock")
+    bridged = unpack(package_bytes(movie=b"other", games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "bridged")
+    runtime = b"before;" + practice.STOCK + b";after"
+    (bridged.root / "player" / "ruffle.js").write_bytes(runtime)
+    monkeypatch.setattr(practice, "RUFFLE_DIGEST", sha256(runtime).hexdigest())
+    state = Profiles()
+    state.names = {"alice": "Alice B."}
+    current = {"bundle": stock}
+    app = FastAPI()
+    app.dependency_overrides.update({current_user: lambda: SimpleNamespace(id="alice"),
+                                     package: lambda: current["bundle"], store: lambda: state})
+    app.include_router(router, prefix="/arcade")
+    app.state.arcade_packages = SimpleNamespace(current=lambda: current["bundle"],
+                                                version={stock.digest: stock, bridged.digest: bridged}.get)
+    client = TestClient(app)
+
+    payload = client.post("/arcade/sessions", json={"game": "sprint"}).json()
+    assert payload["bridge"] is False
+    assert payload["player"] == {"name": "Alice B.", "avatar": wire.DEFAULT_AVATAR, **wire.FIRST_BATTLE}
+    assert "rooms" not in payload
+    assert client.get(payload["root"] + "/player/" + practice.PLAYER).status_code == 404
+
+    current["bundle"] = bridged
+    state.standings = {"battle": {"rank": 6, "half_stars": 3}}
+    payload = client.post("/arcade/sessions", json={"game": "marathon"}).json()
+    assert payload["bridge"] is True and payload["player"] | {"name": None} == {"name": None, "avatar": wire.DEFAULT_AVATAR, "rank": 6, "half_stars": 3}
+    assert client.get(payload["root"] + "/player/" + practice.PLAYER).content == b"before;" + practice.LOOKUP + b";after"
+    assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()["bridge"] is True
+    assert "player" not in client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()
+
+
 def test_shell_catalog_keeps_verified_hosted_practice_on_its_own_version(tmp_path, monkeypatch):
     from hashlib import sha256
 
@@ -787,7 +835,7 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
     from fastapi.testclient import TestClient
     from arcade import routes
     from arcade.package_store import PackageStore
-    from commons_account.routes import current_user
+    from commons_account.routes import current_user_live
     from tests.test_arcade_agent_tools import Client as FakeStorageClient
 
     fake_db = FakeStorageClient()
@@ -799,7 +847,7 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
     role = {"value": "member"}
     monkeypatch.setattr(routes, "user_role", lambda _db, _uid: role["value"])
     user = SimpleNamespace(id="u-admin", email_confirmed_at="2026-01-01T00:00:00Z")
-    app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
 
     client = TestClient(app)
     assert client.post("/arcade/package/prune").status_code == 403
@@ -812,3 +860,128 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
 
     bad = client.post("/arcade/package/prune?keep_recent=99")
     assert bad.status_code == 400
+
+
+def test_custom_in_game_nickname_overrides_commons_display_name():
+    from arcade.store import Store
+
+    class FakeTable:
+        def __init__(self, rows):
+            self._rows = rows
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self): return SimpleNamespace(data=self._rows)
+
+    class FakeClient:
+        def __init__(self, nick, commons_name):
+            self._nick = nick
+            self._commons_name = commons_name
+        def table(self, name):
+            if name == "arcade_profiles":
+                return FakeTable([{"settings": {"nickname": self._nick}}])
+            return FakeTable([{"display_name": self._commons_name}])
+
+    assert Store(FakeClient("  BlockKing  ", "Real Name")).display_name("u1") == "BlockKing"
+    assert Store(FakeClient("", "Real Name")).display_name("u1") == "Real Name"
+
+    from arcade.routes import Settings
+    assert Settings(nickname="  T-Spin  Pro  ", avatar="19.gif").nickname == "T-Spin Pro"
+    assert Settings(avatar="99.gif").avatar == "99.gif"
+    with pytest.raises(Exception):
+        Settings(nickname="Bad\x00Name")
+    with pytest.raises(Exception):
+        Settings(nickname="x" * 20)
+    with pytest.raises(Exception):
+        Settings(avatar="0.gif")
+    with pytest.raises(Exception):
+        Settings(avatar="../19.gif")
+
+
+def test_leaderboards_and_head_to_head_are_per_signed_in_player():
+    calls = []
+
+    class Boards(Profiles):
+        def leaderboard(self, game, user_id, friends, limit):
+            calls.append((game, user_id, friends, limit))
+            return [{"place": 1, "me": True, "name": "Ada", "avatar": None, "best_time_ms": 61230}]
+
+        def rivals(self, user_id, limit):
+            return [{"name": "Grace", "avatar": "12.gif", "wins": 2, "losses": 1, "draws": 0,
+                     "last_played_at": "2026-12-16T05:00:00+00:00"}]
+
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides.update({store: Boards})
+    client = TestClient(app)
+    assert client.get("/arcade/leaderboards").status_code == 401
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="ada")
+    boards = client.get("/arcade/leaderboards?scope=friends").json()
+    assert boards["scope"] == "friends" and set(boards["boards"]) == {"sprint", "marathon", "battle"}
+    assert boards["boards"]["sprint"][0]["avatar"] == wire.DEFAULT_AVATAR
+    assert calls == [(game, "ada", True, boards["size"]) for game in ("sprint", "marathon", "battle")]
+    assert client.get("/arcade/leaderboards?scope=world").status_code == 422
+    assert client.get("/arcade/head-to-head").json()["rivals"][0]["avatar"] == "12.gif"
+
+
+def test_boxhead_controls_and_classic_launch_input_isolation(tmp_path):
+    import hashlib
+    from arcade.controls import BOXHEAD, BOXHEAD_DEFAULT_KEYS, BOXHEAD_GAME_KEYS
+    from arcade.package import Package
+
+    pkg_dir = tmp_path / "pkg"
+    (pkg_dir / "files").mkdir(parents=True)
+    bh_bytes = b"FWS\x08BOX"
+    am_bytes = b"FWS\x0aARM"
+    bh_sha = hashlib.sha256(bh_bytes).hexdigest()
+    am_sha = hashlib.sha256(am_bytes).hexdigest()
+    (pkg_dir / "files" / bh_sha).write_bytes(bh_bytes)
+    (pkg_dir / "files" / am_sha).write_bytes(am_bytes)
+    (pkg_dir / "manifest.json").write_text(json.dumps({
+        "version": 3,
+        "wire_key": "testkey1234",
+        "origins": {},
+        "assets": {
+            "boxhead.swf": {"file": bh_sha, "content_type": "application/x-shockwave-flash"},
+            "armor.swf": {"file": am_sha, "content_type": "application/x-shockwave-flash"},
+        },
+        "games": {
+            BOXHEAD: {
+                "title": "Boxhead 2Play Rooms", "entry": "boxhead.swf", "frame_rates": [0],
+                "callbacks": {}, "kind": "flash", "aspect": "640/480", "coop": True,
+            },
+            "armor-mayhem": {
+                "title": "Armor Mayhem", "entry": "armor.swf", "frame_rates": [0],
+                "callbacks": {}, "kind": "flash", "aspect": "800/500", "coop": False,
+            },
+        },
+    }))
+    bundle = Package(pkg_dir)
+
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    state = Profiles()
+    app.dependency_overrides[store] = lambda: state
+    app.dependency_overrides[package] = lambda: bundle
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    client = TestClient(app)
+
+    described = client.get(f"/arcade/controls?game={BOXHEAD}").json()
+    assert described["game"] == BOXHEAD
+    assert described["binding"]["keys"] == BOXHEAD_DEFAULT_KEYS
+    assert {a["id"]: a["game_key"] for a in described["actions"]}["fire"] == "Slash"
+    assert len(described["actions"]) == len(BOXHEAD_GAME_KEYS)
+
+    bh_launch = client.post("/arcade/sessions", json={"game": BOXHEAD}).json()
+    assert bh_launch["input"]["targets"]["fire"] == {"code": "Slash", "key": "/", "key_code": 191}
+    assert bh_launch["input"]["keys"]["KeyW"] == "up"
+    assert bh_launch["input"]["keys"]["Space"] == "fire"
+    assert bh_launch["input"]["buttons"]["0"] == "fire"
+
+    am_launch = client.post("/arcade/sessions", json={"game": "armor-mayhem"}).json()
+    assert am_launch["input"] == {"targets": {}, "keys": {}, "buttons": {}}
+
+    zw_desc = client.get("/arcade/controls?game=boxhead-zombie-wars").json()
+    assert {a["id"]: a["game_key"] for a in zw_desc["actions"]}["fire"] == "Space"
+    assert zw_desc["binding"]["keys"]["prev_weapon"] == "KeyQ"
+    assert zw_desc["binding"]["keys"]["next_weapon"] == "KeyE"

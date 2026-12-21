@@ -11,8 +11,6 @@ Verified Commons admins can also publish private per-map packs from
 """
 from __future__ import annotations
 
-import gzip
-import json
 import tarfile
 from typing import Annotated, Any
 
@@ -38,7 +36,8 @@ from .constants import (
 )
 from .replays import CoachReplayStore
 from .store import CoachStore
-from . import study
+from . import flash_service
+from .flash_service import FlashSearchBusyError
 
 GameId = Annotated[str, StringConstraints(pattern=GAME_ID_RE.pattern)]
 MapId = Annotated[str, StringConstraints(pattern=MAP_ID_RE.pattern)]
@@ -173,7 +172,7 @@ def finalize_replay(
             mode=mode,
             agent=agent,
         )
-    except (LookupError, ValueError) as err:
+    except (FlashSearchBusyError, LookupError, ValueError) as err:
         raise ToolError(str(err)) from None
 
 
@@ -201,27 +200,15 @@ def set_profile(
 
 
 def analyze_match(client, user, match_id: str, game_id: str = DEFAULT_GAME):
-    uid = str(user.id)
     try:
-        raw_gz = replays_for(client).download_replay(uid, game_id, match_id)
-        doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
-        store = store_for(client)
-        profile = store.get_profile(uid, game_id)
-        handles = [a["handle"] for a in (profile.get("accounts") or []) if a.get("handle")]
-        result = study.analyze_replay_document(
-            doc,
-            focus_handle=str(profile.get("handle") or ""),
-            focus_handles=handles,
-        )
-        return store.save_match_analysis(
-            uid,
+        assets = assets_for(client)
+        return replays_for(client).analyze_match(
+            str(user.id),
             game_id,
             match_id,
-            summary=result["summary"],
-            fights=result["fights"],
-            utility_grades=result["utility_grades"],
+            lambda map_id: flash_service.collision_path(assets, game_id, map_id) if map_id else None,
         )
-    except (LookupError, ValueError, OSError) as err:
+    except (FlashSearchBusyError, LookupError, ValueError, OSError) as err:
         raise ToolError(str(err)) from None
 
 

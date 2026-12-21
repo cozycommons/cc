@@ -45,6 +45,7 @@ export function createObserverHud({
   btnIntel,
   onSeek,
   onSwapToEnemy,
+  onIntelToggle,
   onInvalidate,
   isReference = false,
 }) {
@@ -53,6 +54,7 @@ export function createObserverHud({
   let minimap = null, source = false;
   let cards = [];
   let rosterActive = false;
+  let timelineEvents = [];
   function buildRoster() {
     const bar = document.getElementById("gotv");
     const slots = round ? rosterSlots(round, _myTeam) : [];
@@ -87,7 +89,9 @@ export function createObserverHud({
       if (!dead) alive[slotSide]++;
       const selected = id === vp;
       const wLabel = dead ? "Out" : s?.defusing ? "Defusing" : (source ? weaponName(s?.weapon) : s?.weapon) || "—";
-      const hpVal = dead ? 0 : (s?.hp ?? 100);
+      const rawHp = dead ? 0 : (s?.hp ?? 100);
+      const unknownHp = !dead && rawHp < 0;
+      const hpVal = unknownHp ? -1 : Math.max(0, Math.min(100, rawHp));
       if (card.state === s?.time && card.dead === dead && card.selected === selected && card.wLabel === wLabel && card.hpVal === hpVal) continue;
       card.state = s?.time;
       card.dead = dead;
@@ -97,8 +101,12 @@ export function createObserverHud({
       button.classList.toggle("dead", dead);
       button.setAttribute("aria-pressed", String(selected));
       weapon.textContent = wLabel;
-      gear.textContent = dead ? "" : s ? [hpVal + " HP", s.armor && "◆" + s.armor, s.helmet && "H", s.defuser && "Kit"].filter(Boolean).join(" ") : "";
-      hp.style.transform = "scaleX(" + (hpVal / 100) + ")";
+      gear.textContent = dead
+        ? ""
+        : s
+          ? [unknownHp ? "? HP" : hpVal + " HP", s.armor && "◆" + s.armor, s.helmet && "H", s.defuser && "Kit"].filter(Boolean).join(" ")
+          : "";
+      hp.style.transform = "scaleX(" + (dead ? 0 : unknownHp ? 1 : hpVal / 100) + ")";
       button.title = [round.players[id].name, source ? placeName(s?.place) : "", wLabel, gear.textContent.replace("◆", "Armor ").replace(/ H\b/, " Helmet")].filter(Boolean).join(" · ");
     }
     const info = round.roundInfo || {};
@@ -113,7 +121,10 @@ export function createObserverHud({
     };
     const leftLbl = source ? "CT" : (info.leftLabel || "ALLY");
     const rightLbl = source ? "T" : (info.rightLabel || "ENEMY");
-    set("gotv-score", `${leftLbl}  ${score?.[0] ?? "–"} : ${score?.[1] ?? "–"}  ${rightLbl}`);
+    set(
+      "gotv-score",
+      score ? `${leftLbl}  ${score[0] ?? "–"} : ${score[1] ?? "–"}  ${rightLbl}` : `Round ${Number(round.round ?? 0) + 1}`,
+    );
     set("gotv-alive", alive.CT + " vs " + alive.T + " alive");
     set("gotv-result", done && winner ? [winner + " win", reason].filter(Boolean).join(" · ") : "");
     let bombLabel = bomb?.label || "";
@@ -140,8 +151,7 @@ export function createObserverHud({
   let meP = null;
 
   let radarEnabled = !isReference && window.innerWidth >= 840;
-  let intelUserClosed = false;
-  let intelOpen = !isReference && window.innerWidth >= 840;
+  let intelOpen = false;
 
   // Cached minimap images keyed by URL so multi-floor radar switches never blink.
   const imgCache = new Map();
@@ -341,15 +351,36 @@ export function createObserverHud({
       }
     }
 
-    const frag = document.createDocumentFragment();
+    pins.sort((a, b) => a.t - b.t);
+    timelineEvents = pins.map((p) => ({ t: p.t, kind: p.kind, title: p.title }));
+
+    // Cluster visually overlapping pins (< 1.1% apart) while preserving all events for Prev/Next navigation
+    const PRIORITY = { death: 6, fall: 6, kill: 5, explode: 5, plant: 4, defuse: 4, flash: 3, fire: 2, he: 2, smoke: 2, shot: 2, spotted: 1, footsteps: 1 };
+    const clusters = [];
     for (const pin of pins) {
+      const prev = clusters[clusters.length - 1];
+      if (prev && Math.abs(pin.pct - prev.pct) < 1.1) {
+        prev.count += 1;
+        prev.titles.push(pin.title);
+        if ((PRIORITY[pin.kind] || 0) > (PRIORITY[prev.kind] || 0)) {
+          prev.kind = pin.kind;
+          prev.t = pin.t;
+        }
+      } else {
+        clusters.push({ ...pin, count: 1, titles: [pin.title] });
+      }
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const pin of clusters) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "seek-pin pin-" + pin.kind;
+      btn.className = "seek-pin pin-" + pin.kind + (pin.count > 1 ? " pin-cluster" : "");
       btn.style.left = pin.pct.toFixed(2) + "%";
       btn.style.background = CLUE_COLORS[pin.kind] || "#e2e8f0";
-      btn.title = pin.title;
-      btn.setAttribute("aria-label", pin.title);
+      const label = pin.count > 1 ? `${pin.titles[0]} (+${pin.count - 1} more)` : pin.title;
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
       btn.onclick = (e) => {
         e.stopPropagation();
         onSeek?.(pin.t);
@@ -502,9 +533,9 @@ export function createObserverHud({
     const closeBtn = intelPanel.querySelector(".intel-close");
     if (closeBtn) {
       closeBtn.onclick = () => {
-        intelUserClosed = true;
         intelOpen = false;
         syncButtons();
+        onIntelToggle?.(false);
       };
     }
   }
@@ -519,7 +550,7 @@ export function createObserverHud({
   function drawRadar(t, state) {
     if (!ctx || !radarWrap || radarWrap.hidden || !hasRadarData() || !round) return;
 
-    const targetSize = window.innerWidth < 840 ? 156 : 204;
+    const targetSize = Math.min(window.innerWidth < 840 ? 156 : 204, Math.max(80, Math.floor(window.innerHeight * 0.3)));
     if (targetSize !== radarSize) {
       radarSize = targetSize;
       lastRadarKey = "";
@@ -781,11 +812,10 @@ export function createObserverHud({
     preloadMinimapLevels(minimap);
     loadMinimapImage(minimap?.image || null);
 
-    if (fights.length && !intelUserClosed && !isReference) {
-      intelOpen = window.innerWidth >= 840;
+    if (fights.length && !isReference) {
       activeFightIdx = 0;
       renderIntelPanel(0);
-    } else if (!fights.length) {
+    } else {
       intelOpen = false;
     }
 
@@ -834,9 +864,9 @@ export function createObserverHud({
   function toggleIntel(force) {
     if (isReference || !hasIntelData()) return false;
     intelOpen = force !== undefined ? !!force : !intelOpen;
-    intelUserClosed = !intelOpen;
     syncButtons();
     if (intelOpen && activeFightIdx >= 0) renderIntelPanel(activeFightIdx);
+    onIntelToggle?.(intelOpen);
     return intelOpen;
   }
 
@@ -868,6 +898,8 @@ export function createObserverHud({
     activeFight,
     get radarOn() { return !isReference && hasRadarData() && radarEnabled; },
     get intelOn() { return !isReference && hasIntelData() && intelOpen; },
+    get hasIntel() { return !isReference && hasIntelData(); },
+    get timelineEvents() { return timelineEvents; },
     get hasRoster() { return rosterActive; },
     invalidate() { lastRadarKey = ""; },
   };

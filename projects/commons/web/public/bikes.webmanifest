@@ -1,0 +1,22 @@
+{
+  "id": "/bikes",
+  "name": "Cozy Bikes",
+  "short_name": "Bikes",
+  "start_url": "/bikes",
+  "scope": "/bikes",
+  "display": "standalone",
+  "background_color": "#f7f0e4",
+  "theme_color": "#465243",
+  "icons": [
+    {"src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any"}
+  ],
+  "share_target": {
+    "action": "/bikes",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "import_text",
+      "url": "import"
+    }
+  }
+}

@@ -60,7 +60,6 @@ export default function Connect() {
           <div><dt>Grok</dt><dd>If your version supports remote MCP with OAuth, add a custom/remote MCP connector and paste the URL.</dd></div>
           <div><dt>Other MCP clients</dt><dd>Use Streamable HTTP with OAuth, dynamic client registration and PKCE. Clients that only accept pasted API keys or stdio servers cannot use this connector.</dd></div>
         </dl>
-        <p>“Grokbot” and “Dots” are unidentified agents. Their compatibility, and exact Muse and Grok setup menus, have not been verified.</p>
       </section>
       <section aria-labelledby="consent-heading">
         <h2 id="consent-heading">Sign in and approve</h2>

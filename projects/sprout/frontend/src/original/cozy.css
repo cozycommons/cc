@@ -1,0 +1,12 @@
+.sp-original.sprout-desktop .sp-main {
+  margin-left: 0;
+}
+.sp-lesson-back {
+  align-self: flex-start;
+}
+@media (max-width: 1023px) {
+  .sp-original .desk-view .desk-back {
+    position: static;
+    align-self: flex-start;
+  }
+}

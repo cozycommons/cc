@@ -10,6 +10,8 @@ registerdisney.go.com
 fan.api.espn.com
 cdn.nba.com
 gbfs.lyft.com
+maps.app.goo.gl
+goo.gl
 vital.cozycommons.dev
 api.open-meteo.com
 api.partiful.com
@@ -22,6 +24,7 @@ gist.githubusercontent.com
 apps.cozycommons.dev
 chat.cozycommons.dev
 workout.cozycommons.dev
+sprout.cozycommons.dev
 api.github.com
 objects.githubusercontent.com
 release-assets.githubusercontent.com

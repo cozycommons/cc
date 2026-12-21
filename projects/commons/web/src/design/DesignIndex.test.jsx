@@ -115,14 +115,14 @@ describe("Cozy Commons design system", () => {
     renderPage()
 
     await user.click(screen.getByRole("tab", { name: "Navigation" }))
-    expect(screen.getByText(/The lamp is a local pool of amber\./)).toBeVisible()
+    expect(screen.getByText(/Canvas, card, and muted surfaces/)).toBeVisible()
 
-    await user.click(screen.getByRole("tab", { name: "records" }))
-    expect(screen.getByRole("tab", { name: "records" })).toHaveAttribute(
+    await user.click(screen.getByRole("tab", { name: "Records" }))
+    expect(screen.getByRole("tab", { name: "Records" })).toHaveAttribute(
       "aria-selected",
       "true"
     )
-    expect(screen.getByText(/Dice keeps the friendly arguments\./)).toBeVisible()
+    expect(screen.getByText(/Monospace counts and concise labels/)).toBeVisible()
   })
 
   it("changes the comparison with native keyboard selection", async () => {
@@ -163,7 +163,7 @@ describe("Cozy Commons design system", () => {
     await user.click(screen.getByRole("tab", { name: "Forms" }))
     await user.click(screen.getByRole("button", { name: "Confirm locally" }))
     expect(
-      screen.getByText("A few small details need your attention.")
+      screen.getByText("Fix the highlighted fields before continuing.")
     ).toBeInTheDocument()
 
     await user.type(screen.getByLabelText("Your name"), "Mina")

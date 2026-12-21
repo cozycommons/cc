@@ -1,12 +1,14 @@
 """FastAPI routes for Cozy Coach (/coach/*).
 
 Owner routes require a signed-in Commons user (`Depends(current_user)`).
-Unlisted read-only share routes (`/coach/shared/{share_token}/*`) validate a
+Read-only share routes (`/coach/shared/{share_token}/*`) validate a
 192-bit token scoped strictly to one match and that match's map assets.
 """
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from pathlib import Path
 import gzip
 import json
 import tarfile
@@ -14,18 +16,18 @@ import threading
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from arcade import github_releases
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 
-from .assets import CoachMapAssetStore, shared_asset_store
-from . import flash_service, insights, study
+from .assets import CoachMapAssetStore, MapPackageBusyError, shared_asset_store
+from . import flash_service, insights, map_cover, study
 from .constants import (
     DEFAULT_GAME,
     DIGEST_RE,
@@ -37,10 +39,12 @@ from .constants import (
     UPLOAD_ID_RE,
     validate_game_id,
 )
+from .devices import Device, current_coach_device, router as devices_router
 from .replays import CoachReplayStore
 from .store import CoachStore
 
 router = APIRouter()
+router.include_router(devices_router)
 _SHARED_SIM_SEMAPHORE = threading.BoundedSemaphore(2)
 
 GameId = Annotated[str, StringConstraints(pattern=GAME_ID_RE.pattern)]
@@ -74,6 +78,7 @@ def _assets(request: Request) -> CoachMapAssetStore:
 
 
 def _require_verified_admin(request: Request, user) -> None:
+    require_live_user(user)
     if not getattr(user, "email_confirmed_at", None):
         raise HTTPException(403, "Only a verified Commons admin can manage Coach map packages")
     if user_role(_supabase(request), user.id) != "admin":
@@ -124,6 +129,12 @@ class ShareReplayRequest(BaseModel):
     rotate: bool = False
 
 
+class MatchVisibilityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    public: bool
+
+
 class PlaybookUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game_id: GameId = DEFAULT_GAME
@@ -157,18 +168,74 @@ class PublishMapGitHubRequest(BaseModel):
     dry_run: bool = True
 
 
+Position = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+Speed = Annotated[FiniteFloat, Field(ge=-30, le=30)]
+
+
+class FlashActor(BaseModel):
+    id: str | int = ""
+    label: str = ""
+    agent: str = ""
+    eye_cm: Position = Field(validation_alias=AliasChoices("eye_cm", "pos_cm", "eye"))
+    yaw_deg: FiniteFloat | None = Field(default=None, validation_alias=AliasChoices("yaw_deg", "yaw"))
+    pitch_deg: FiniteFloat = 0.0
+
+
+class FlashSmoke(BaseModel):
+    x: FiniteFloat
+    y: FiniteFloat
+    z: FiniteFloat
+    radius: FiniteFloat = 450.0
+
+
+class RecordedAim(BaseModel):
+    kind: Literal["underhand", "overhand"]
+    yaw_deg: FiniteFloat
+    pitch_deg: FiniteFloat
+
+
+FlightSample = tuple[Annotated[FiniteFloat, Field(ge=0, le=10)], FiniteFloat, FiniteFloat, FiniteFloat]
+
+
 class FlashSimulateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     game_id: GameId = DEFAULT_GAME
     map_id: MapId
     version_sha256: Digest | None = None
-    origin_cm: tuple[float, float, float]
+    origin_cm: Position
     yaw_deg: float = Field(ge=-720.0, le=720.0)
     pitch_deg: float = Field(ge=-89.9, le=89.9)
     kind: Literal["overhand", "underhand"] = "overhand"
-    enemies: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
-    mates: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
-    smokes: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
+    enemies: list[FlashActor] = Field(default_factory=list, max_length=16)
+    mates: list[FlashActor] = Field(default_factory=list, max_length=10)
+    smokes: list[FlashSmoke] = Field(default_factory=list, max_length=16)
+    recorded_aim: RecordedAim | None = None
+    recorded_path: list[FlightSample] | None = Field(default=None, max_length=160)
+    recorded_pop: FlightSample | None = None
+    thrower_velocity_m: tuple[Speed, Speed, Speed] | None = None
+
+
+class FlashHoldRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    map_id: MapId
+    version_sha256: Digest | None = None
+    observer_cm: Position
+    player_cm: Position
+    player_samples: list[list[FiniteFloat]] = Field(default_factory=list, max_length=64)
+    smokes: list[FlashSmoke] = Field(default_factory=list, max_length=16)
+    flash_path: list[FlightSample] | None = Field(default=None, max_length=160)
+    flash_pop: FlightSample | None = None
+
+
+class MatchNoteCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_id: GameId = DEFAULT_GAME
+    round_num: int = Field(ge=0, le=99)
+    t_sec: FiniteFloat = Field(ge=0.0, le=600.0)
+    mode: Literal["round", "study", "lab"] = "round"
+    tag: Literal["note", "timing", "utility", "callout", "good"] = "note"
+    text: str = Field(min_length=1, max_length=500)
 
 
 class FlashImproveRequest(BaseModel):
@@ -178,11 +245,11 @@ class FlashImproveRequest(BaseModel):
     version_sha256: Digest | None = None
     match_id: MatchId | None = None
     grade_id: str | None = Field(default=None, max_length=64)
-    origin_cm: tuple[float, float, float] | None = None
+    origin_cm: Position | None = None
     thrower_yaw: float | None = Field(default=None, ge=-360.0, le=360.0)
-    enemies: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
-    mates: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
-    smokes: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
+    enemies: list[FlashActor] = Field(default_factory=list, max_length=10)
+    mates: list[FlashActor] = Field(default_factory=list, max_length=10)
+    smokes: list[FlashSmoke] = Field(default_factory=list, max_length=16)
     force_refresh: bool = False
 
 
@@ -273,6 +340,20 @@ def list_maps(
         raise HTTPException(400, str(err)) from None
 
 
+@lru_cache(maxsize=2)
+def _bind_viewer_metadata(path: Path) -> bytes:
+    metadata = json.loads(path.read_bytes())
+    if not metadata.get("cover"):
+        metadata["cover"] = map_cover.cover(path.parent, "Bind")
+    return json.dumps(metadata, separators=(",", ":")).encode()
+
+
+def _map_response(request: Request, game_id: str, path: Path, content_type: str, headers: dict[str, str]) -> Response:
+    if game_id == "valorant" and path.name == "Bind.json" and request.query_params.get("viewer") == "1":
+        return Response(_bind_viewer_metadata(path), media_type="application/json", headers=headers)
+    return FileResponse(path, media_type=content_type, headers=headers)
+
+
 @router.get("/assets/v/{version_sha256}/{game_id}/{map_id}/{filename}")
 def get_map_asset_file(
     version_sha256: str,
@@ -294,13 +375,13 @@ def get_map_asset_file(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map asset package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map asset package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
     headers = {"Cache-Control": "private, max-age=31536000, immutable"}
     if content_encoding:
         headers["Content-Encoding"] = content_encoding
-    return FileResponse(path, media_type=content_type, headers=headers)
+    return _map_response(request, game_id, path, content_type, headers)
 
 
 @router.get("/matches")
@@ -371,7 +452,6 @@ def create_match_share(
     payload: ShareReplayRequest | None = None,
     user=Depends(current_user),
 ):
-    """Create or return an unlisted read-only share link for one replay."""
     body = payload or ShareReplayRequest()
     try:
         return _store(request).create_or_get_share(
@@ -393,7 +473,6 @@ def delete_match_share(
     game_id: str = Query(DEFAULT_GAME),
     user=Depends(current_user),
 ):
-    """Revoke the unlisted share link for one replay."""
     try:
         return _store(request).revoke_share(str(user.id), game_id, match_id)
     except ValueError as err:
@@ -402,12 +481,31 @@ def delete_match_share(
         raise HTTPException(404, str(err)) from None
 
 
+@router.post("/matches/{match_id}/visibility")
+def set_match_visibility(
+    match_id: str,
+    payload: MatchVisibilityRequest,
+    request: Request,
+    user=Depends(current_user),
+):
+    try:
+        return _store(request).set_match_visibility(
+            str(user.id),
+            payload.game_id,
+            match_id,
+            public=payload.public,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+
+
 @router.get("/shared/{share_token}")
 def get_shared_match(share_token: str, request: Request):
-    """Read-only metadata + single-map asset descriptor for an unlisted shared replay."""
     resolved = _store(request).resolve_shared_match(share_token)
     if resolved is None:
-        raise HTTPException(404, "Shared replay not found or link was revoked")
+        raise HTTPException(404, "Replay link unavailable")
     _owner_uid, match = resolved
     game_id = str(match.get("game_id") or DEFAULT_GAME)
     map_id = str(match.get("map_id") or "").strip().lower()
@@ -430,10 +528,9 @@ def get_shared_match(share_token: str, request: Request):
 
 @router.get("/shared/{share_token}/replay")
 def get_shared_match_replay(share_token: str, request: Request):
-    """Stream the gzipped parsed replay JSON for an unlisted shared match."""
     resolved = _store(request).resolve_shared_match(share_token, include_details=False)
     if resolved is None:
-        raise HTTPException(404, "Shared replay not found or link was revoked")
+        raise HTTPException(404, "Replay link unavailable")
     owner_uid, match = resolved
     game_id = str(match.get("game_id") or DEFAULT_GAME)
     match_id = str(match["match_id"])
@@ -456,7 +553,7 @@ def get_shared_map_asset(share_token: str, version_sha256: str, filename: str, r
     """Stream one verified versioned map asset file strictly scoped to the shared match's map."""
     resolved = _store(request).resolve_shared_match(share_token, include_details=False)
     if resolved is None:
-        raise HTTPException(404, "Shared replay not found or link was revoked")
+        raise HTTPException(404, "Replay link unavailable")
     _owner_uid, match = resolved
     game_id = str(match.get("game_id") or DEFAULT_GAME)
     map_id = str(match.get("map_id") or "").strip().lower()
@@ -466,18 +563,19 @@ def get_shared_map_asset(share_token: str, version_sha256: str, filename: str, r
             map_id,
             version_sha256,
             filename,
+            active_only=True,
         )
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map asset package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map asset package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
     headers = {"Cache-Control": "private, max-age=31536000, immutable"}
     if content_encoding:
         headers["Content-Encoding"] = content_encoding
-    return FileResponse(path, media_type=content_type, headers=headers)
+    return _map_response(request, game_id, path, content_type, headers)
 
 
 @router.post("/shared/{share_token}/flash/simulate")
@@ -489,31 +587,24 @@ async def simulate_shared_flash_throw(
     """Allow bounded read-only Flash Lab single-throw simulation strictly on the shared match's map."""
     store = _store(request)
     assets_store = _assets(request)
-    if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
-        raise HTTPException(429, "Shared flash simulator is busy; please retry in a moment")
-
     def _run():
         resolved = store.resolve_shared_match(share_token, include_details=False)
         if resolved is None:
-            raise HTTPException(404, "Shared replay not found or link was revoked")
+            raise HTTPException(404, "Replay link unavailable")
         _owner_uid, match = resolved
         game_id = str(match.get("game_id") or DEFAULT_GAME)
         map_id = str(match.get("map_id") or "").strip().lower()
         if payload.map_id.strip().lower() != map_id or payload.game_id != game_id:
             raise HTTPException(403, "Flash simulation is restricted to the shared match's map")
-        return flash_service.simulate_throw(
-            assets_store,
-            game_id=game_id,
-            map_id=map_id,
-            origin_cm=payload.origin_cm,
-            yaw_deg=payload.yaw_deg,
-            pitch_deg=payload.pitch_deg,
-            kind=payload.kind,
-            version_sha256=None,
-            enemies=payload.enemies,
-            mates=payload.mates,
-            smokes=payload.smokes,
-        )
+        if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
+            raise HTTPException(429, "Shared flash simulator is busy; please retry in a moment")
+        try:
+            return flash_service.simulate_throw(
+                assets_store,
+                **payload.model_dump(exclude={"version_sha256"}),
+            )
+        finally:
+            _SHARED_SIM_SEMAPHORE.release()
 
     try:
         return await run_in_threadpool(_run)
@@ -523,10 +614,67 @@ async def simulate_shared_flash_throw(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
-    finally:
-        _SHARED_SIM_SEMAPHORE.release()
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
+
+
+@router.get("/shared/{share_token}/notes")
+def get_shared_match_notes(
+    share_token: str,
+    request: Request,
+):
+    """List timestamped film-review notes for a shared replay link (read-only)."""
+    store = _store(request)
+    resolved = store.resolve_shared_match(share_token, include_details=False)
+    if resolved is None:
+        raise HTTPException(404, "Replay link unavailable")
+    _owner_uid, match = resolved
+    notes = store.list_match_notes(
+        str(match.get("game_id") or DEFAULT_GAME),
+        str(match.get("public_id") or match["match_id"]),
+        allow_private=True,
+    )
+    return {"notes": notes or []}
+
+
+@router.post("/shared/{share_token}/flash/hold")
+async def check_shared_flash_hold(
+    share_token: str,
+    payload: FlashHoldRequest,
+    request: Request,
+):
+    """Evaluate tucked cover sightlines strictly on the shared match's map."""
+    store = _store(request)
+    assets_store = _assets(request)
+    def _run():
+        resolved = store.resolve_shared_match(share_token, include_details=False)
+        if resolved is None:
+            raise HTTPException(404, "Replay link unavailable")
+        _owner_uid, match = resolved
+        game_id = str(match.get("game_id") or DEFAULT_GAME)
+        map_id = str(match.get("map_id") or "").strip().lower()
+        if payload.map_id.strip().lower() != map_id or payload.game_id != game_id:
+            raise HTTPException(403, "Hold check is restricted to the shared match's map")
+        if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
+            raise HTTPException(429, "Shared flash simulator is busy; please retry in a moment")
+        try:
+            return flash_service.check_hold_los(
+                assets_store,
+                **payload.model_dump(exclude={"version_sha256"}),
+            )
+        finally:
+            _SHARED_SIM_SEMAPHORE.release()
+
+    try:
+        return await run_in_threadpool(_run)
+    except HTTPException:
+        raise
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
 
 def _public_map_descriptor(map_meta: dict[str, Any], game_id: str) -> dict[str, Any]:
@@ -596,6 +744,88 @@ def get_public_match(
     }
 
 
+@router.get("/public/matches/{match_id}/notes")
+def list_public_match_notes(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+):
+    """List timestamped collaborative review notes for any playable public replay."""
+    try:
+        notes = _store(request).list_match_notes(game_id, match_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if notes is None:
+        raise HTTPException(404, "Replay not found")
+    return {"notes": notes}
+
+
+@router.get("/matches/{match_id}/notes")
+def list_authed_match_notes(
+    match_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """List review notes with per-user delete permissions for any playable replay."""
+    try:
+        notes = _store(request).list_match_notes(game_id, match_id, viewer_uid=str(user.id))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if notes is None:
+        raise HTTPException(404, "Replay not found")
+    return {"notes": notes}
+
+
+@router.post("/public/matches/{match_id}/notes")
+def add_public_match_note(
+    match_id: str,
+    payload: MatchNoteCreateRequest,
+    request: Request,
+    user=Depends(current_user),
+):
+    """Add a timestamped film-review note on any playable replay as the signed-in Commons user."""
+    try:
+        added = _store(request).add_match_note(
+            payload.game_id,
+            match_id,
+            str(user.id),
+            round_num=payload.round_num,
+            t_sec=payload.t_sec,
+            mode=payload.mode,
+            tag=payload.tag,
+            text=payload.text,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    if added is None:
+        raise HTTPException(404, "Replay not found")
+    note, notes = added
+    return {"note": note, "notes": notes}
+
+
+@router.delete("/public/matches/{match_id}/notes/{note_id}")
+def delete_public_match_note(
+    match_id: str,
+    note_id: str,
+    request: Request,
+    game_id: str = Query(DEFAULT_GAME),
+    user=Depends(current_user),
+):
+    """Delete a timestamped film-review note (allowed for the note author or replay owner)."""
+    try:
+        notes = _store(request).delete_match_note(game_id, match_id, note_id, str(user.id))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except PermissionError as err:
+        raise HTTPException(403, str(err)) from None
+    if notes is None:
+        raise HTTPException(404, "Replay not found")
+    return {"notes": notes}
+
+
 @router.get("/public/matches/{match_id}/replay")
 def get_public_match_replay(
     match_id: str,
@@ -612,7 +842,9 @@ def get_public_match_replay(
         raise HTTPException(404, "Replay not found")
     owner_uid, match = resolved
     try:
-        raw_gz = _replays(request).download_replay(owner_uid, norm_game, str(match["match_id"]))
+        raw_gz = _replays(request).download_replay(
+            owner_uid, norm_game, str(match["match_id"]), public_id=match.get("public_id")
+        )
     except (ValueError, LookupError):
         raise HTTPException(404, "Replay not available") from None
     return Response(
@@ -640,18 +872,19 @@ def get_public_map_asset(
             map_id,
             version_sha256,
             filename,
+            active_only=True,
         )
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map asset package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map asset package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
     headers = {"Cache-Control": "public, max-age=31536000, immutable"}
     if content_encoding:
         headers["Content-Encoding"] = content_encoding
-    return FileResponse(path, media_type=content_type, headers=headers)
+    return _map_response(request, game_id, path, content_type, headers)
 
 
 @router.post("/public/flash/simulate")
@@ -667,16 +900,7 @@ async def simulate_public_flash_throw(
     def _run():
         return flash_service.simulate_throw(
             assets_store,
-            game_id=payload.game_id,
-            map_id=payload.map_id,
-            origin_cm=payload.origin_cm,
-            yaw_deg=payload.yaw_deg,
-            pitch_deg=payload.pitch_deg,
-            kind=payload.kind,
-            version_sha256=payload.version_sha256,
-            enemies=payload.enemies,
-            mates=payload.mates,
-            smokes=payload.smokes,
+            **payload.model_dump(exclude={"version_sha256"}),
         )
 
     try:
@@ -685,8 +909,36 @@ async def simulate_public_flash_throw(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
+    finally:
+        _SHARED_SIM_SEMAPHORE.release()
+
+
+@router.post("/public/flash/hold")
+async def check_public_flash_hold(
+    payload: FlashHoldRequest,
+    request: Request,
+):
+    """Evaluate tucked cover sightlines on any active public 3D map."""
+    assets_store = _assets(request)
+    if not _SHARED_SIM_SEMAPHORE.acquire(blocking=False):
+        raise HTTPException(429, "Flash simulator is busy; please retry in a moment")
+
+    def _run():
+        return flash_service.check_hold_los(
+            assets_store,
+            **payload.model_dump(exclude={"version_sha256"}),
+        )
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
     finally:
         _SHARED_SIM_SEMAPHORE.release()
 
@@ -699,31 +951,17 @@ async def analyze_match_endpoint(
     user=Depends(current_user),
 ):
     """Extract Fight Study clips, gunfight metrics, and flash grades for a stored replay."""
-    store = _store(request)
-    replays_store = _replays(request)
-    uid = str(user.id)
-
-    def _run():
-        raw_gz = replays_store.download_replay(uid, game_id, match_id)
-        doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
-        profile = store.get_profile(uid, game_id)
-        handles = [a["handle"] for a in (profile.get("accounts") or []) if a.get("handle")]
-        result = study.analyze_replay_document(
-            doc,
-            focus_handle=str(profile.get("handle") or ""),
-            focus_handles=handles,
-        )
-        return store.save_match_analysis(
-            uid,
+    try:
+        assets = _assets(request)
+        return await run_in_threadpool(
+            _replays(request).analyze_match,
+            str(user.id),
             game_id,
             match_id,
-            summary=result["summary"],
-            fights=result["fights"],
-            utility_grades=result["utility_grades"],
+            lambda map_id: flash_service.collision_path(assets, game_id, map_id) if map_id else None,
         )
-
-    try:
-        return await run_in_threadpool(_run)
+    except flash_service.FlashSearchBusyError as err:
+        raise HTTPException(429, str(err), headers={"Retry-After": "5"}) from None
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
@@ -741,23 +979,35 @@ async def simulate_flash_throw(
         return await run_in_threadpool(
             flash_service.simulate_throw,
             _assets(request),
-            game_id=payload.game_id,
-            map_id=payload.map_id,
-            origin_cm=payload.origin_cm,
-            yaw_deg=payload.yaw_deg,
-            pitch_deg=payload.pitch_deg,
-            kind=payload.kind,
-            version_sha256=payload.version_sha256,
-            enemies=payload.enemies,
-            mates=payload.mates,
-            smokes=payload.smokes,
+            **payload.model_dump(),
         )
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
+
+
+@router.post("/flash/hold")
+async def check_flash_hold(
+    payload: FlashHoldRequest,
+    request: Request,
+    user=Depends(current_user),
+):
+    """Evaluate tucked cover sightlines in a worker thread against the map's collision BVH."""
+    try:
+        return await run_in_threadpool(
+            flash_service.check_hold_los,
+            _assets(request),
+            **payload.model_dump(),
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    except LookupError as err:
+        raise HTTPException(404, str(err)) from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
 
 @router.post("/flash/improve")
@@ -776,9 +1026,9 @@ async def improve_flash_throw(
         effective_map_id = payload.map_id
         origin = payload.origin_cm
         thrower_yaw = payload.thrower_yaw
-        enemies = list(payload.enemies)
-        mates = list(payload.mates)
-        smokes = list(payload.smokes)
+        enemies = [item.model_dump() for item in payload.enemies]
+        mates = [item.model_dump() for item in payload.mates]
+        smokes = [item.model_dump() for item in payload.smokes]
         cached_grade = None
         used_snapshot = False
         actual_path = None
@@ -823,13 +1073,9 @@ async def improve_flash_throw(
             actual_pop = bt.get("pop") if isinstance(bt.get("pop"), list) else None
             actual_blinded_count = int(bt.get("enemies_blinded") or 0)
             if not enemies:
-                if not flash_service._REPLAY_PREP_SEMAPHORE.acquire(blocking=False):
-                    raise flash_service.FlashSearchBusyError("Replay snapshot worker is busy; retry in a moment.")
-                try:
+                with flash_service.replay_prep_slot():
                     raw_gz = replays_store.download_replay(uid, payload.game_id, payload.match_id)
                     doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
-                finally:
-                    flash_service._REPLAY_PREP_SEMAPHORE.release()
                 focus_puuid = str((match_row.get("study_summary_json") or {}).get("focus_puuid") or "")
                 snap = study.build_throw_snapshot(doc, focus_puuid=focus_puuid, t_ms=int(bt.get("t_ms") or 0))
                 enemies = snap["enemies"]
@@ -871,8 +1117,8 @@ async def improve_flash_throw(
         raise HTTPException(400, str(err)) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
-    except (github_releases.MissingAssetError, httpx.HTTPError):
-        raise HTTPException(503, "Map collision package is temporarily unavailable") from None
+    except (MapPackageBusyError, github_releases.MissingAssetError, httpx.HTTPError):
+        raise HTTPException(503, "Map collision package is temporarily unavailable", headers={"Retry-After": "5"}) from None
 
 
 @router.get("/insights")
@@ -914,9 +1160,18 @@ def begin_replay_upload(
     request: Request,
     user=Depends(current_user),
 ):
+    return _begin_upload(request, payload, str(user.id))
+
+
+@router.post("/device/uploads/begin")
+def begin_device_upload(payload: BeginUploadRequest, request: Request, device: Device = Depends(current_coach_device)):
+    return _begin_upload(request, payload, device.user_id)
+
+
+def _begin_upload(request: Request, payload: BeginUploadRequest, user_id: str):
     try:
         return _replays(request).begin_upload(
-            str(user.id),
+            user_id,
             payload.game_id,
             payload.match_id,
             expected_sha256=payload.expected_sha256,
@@ -933,14 +1188,38 @@ def finalize_replay_upload(
     request: Request,
     user=Depends(current_user),
 ):
+    return _finalize_upload(request, upload_id, payload, str(user.id))
+
+
+@router.post("/device/uploads/{upload_id}/finalize")
+def finalize_device_upload(
+    upload_id: UploadId,
+    payload: FinalizeUploadRequest,
+    request: Request,
+    tasks: BackgroundTasks,
+    device: Device = Depends(current_coach_device),
+):
+    result = _finalize_upload(request, upload_id, payload, device.user_id)
+    game = result["game_id"]
+    assets = _assets(request)
+    tasks.add_task(
+        _replays(request).analyze_match, device.user_id, game, result["match_id"],
+        lambda map_id: flash_service.collision_path(assets, game, map_id) if map_id else None,
+    )
+    return {"match_id": result["match_id"], "analysis_status": result["analysis_status"]}
+
+
+def _finalize_upload(request: Request, upload_id: str, payload: FinalizeUploadRequest, user_id: str):
     try:
         return _replays(request).finalize_upload(
-            str(user.id),
+            user_id,
             upload_id,
             map_id=payload.map_id,
             mode=payload.mode,
             agent=payload.agent,
         )
+    except flash_service.FlashSearchBusyError as err:
+        raise HTTPException(429, str(err), headers={"Retry-After": "5"}) from None
     except LookupError as err:
         raise HTTPException(404, str(err)) from None
     except ValueError as err:
@@ -1039,7 +1318,7 @@ def create_practice(request: Request, payload: PracticeRunCreate, user=Depends(c
 def admin_publish_map_github(
     payload: PublishMapGitHubRequest,
     request: Request,
-    user=Depends(current_user),
+    user=Depends(current_user_live),
 ):
     _require_verified_admin(request, user)
     assets = _assets(request)

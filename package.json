@@ -7,7 +7,8 @@
   },
   "scripts": {
     "cozy:create": "node scripts/create-cozy-app.mjs",
+    "cozy:publish": "node scripts/cozy-publish.mjs",
     "cozy:sync": "node scripts/cozy-sync.mjs",
-    "cozy:test": "node --test scripts/test_create_cozy_app.mjs packages/cozy-app/tests/*.test.mjs"
+    "cozy:test": "node --test scripts/test_create_cozy_app.mjs scripts/test_cozy_publish.mjs packages/cozy-app/tests/*.test.mjs"
   }
 }

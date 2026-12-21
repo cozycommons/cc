@@ -11,7 +11,7 @@ from .controls import DEFAULT_PAD, SPRINT
 
 # `controls` holds bindings per game id; a game without one uses controls.default_binding().
 DEFAULTS = {"das_ms": 200, "arr_ms": 35, "controls": {},
-            "sound": True, "opponent_level": 0, "frame_rate": 60}
+            "sound": True, "opponent_level": 0, "frame_rate": 60, "nickname": ""}
 DEFAULT_XML = "<UserSettings><CurDas>9001</CurDas><CurArr>9007</CurArr></UserSettings>"
 
 def upgrade(settings: dict) -> dict:
@@ -43,16 +43,25 @@ class Store:
                 "avatar": row["avatar"]}
 
     def display_name(self, user_id: str) -> str | None:
-        """The Commons profile name, the one players edit on their profile page."""
+        """Custom Arcade in-game nickname if set, otherwise the Commons profile name."""
+        arows = (self.client.table("arcade_profiles").select("settings")
+                 .eq("user_id", user_id).limit(1).execute().data)
+        if arows and isinstance(arows[0].get("settings"), dict):
+            nick = str(arows[0]["settings"].get("nickname") or "").strip()
+            if nick:
+                return nick[:16]
         rows = (self.client.table("commons_profiles").select("display_name")
                 .eq("user_id", user_id).limit(1).execute().data)
         return rows[0]["display_name"] if rows else None
 
-    def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None):
+    def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None,
+                     avatar: str | None = None):
         self.profile(user_id)
         changes = {"settings": settings}
         if legacy_settings is not None:
             changes["legacy_settings"] = legacy_settings
+        if avatar is not None:
+            changes["avatar"] = avatar or None
         self.client.table("arcade_profiles").update(changes).eq("user_id", user_id).execute()
 
     def player_state(self, user_id: str) -> dict:
@@ -149,3 +158,16 @@ class Store:
                 .select("runs_recorded,best_time_ms,best_score,best_level,rank,half_stars")
                 .eq("user_id", user_id).eq("game", game).limit(1).execute().data)
         return rows[0] if rows else None
+
+    def record_match(self, user_id: str, opponent_id: str, outcome: str):
+        self.client.rpc("arcade_record_match", {
+            "p_user_id": user_id, "p_opponent_id": opponent_id, "p_outcome": outcome,
+        }).execute()
+
+    def leaderboard(self, game: str, user_id: str, friends: bool, limit: int) -> list[dict]:
+        return self.client.rpc("arcade_leaderboard", {
+            "p_game": game, "p_user_id": user_id, "p_friends": friends, "p_limit": limit,
+        }).execute().data
+
+    def rivals(self, user_id: str, limit: int) -> list[dict]:
+        return self.client.rpc("arcade_rivals", {"p_user_id": user_id, "p_limit": limit}).execute().data

@@ -1,0 +1,831 @@
+import hashlib
+import time
+from types import SimpleNamespace
+from uuid import uuid4
+
+import anyio
+import pytest
+from starlette.requests import Request
+from fastapi import FastAPI, Response
+from fastapi.testclient import TestClient
+
+from fridge import cache, routes
+from fridge.cache import CacheConfig
+from fridge.origin import ContentOriginGuard
+from tests.test_fridge import age_key, enroll, enrolled_node, fridge, needs_database, sealed
+
+SECRET = b'test-ticket-secret'
+CONTENT = 'https://content.example'
+
+
+def config(tmp_path, max_bytes=100, max_item_bytes=60, content_origin=None, secret=SECRET) -> CacheConfig:
+    return CacheConfig(tmp_path, max_bytes, max_item_bytes, secret, content_origin)
+
+
+def app(client, settings: CacheConfig, user_id: str | None = None, guarded: bool = False):
+    application = FastAPI()
+    application.state.fridge_supabase = client
+    application.state.fridge_cache = settings
+    application.include_router(routes.router, prefix='/fridge')
+    if user_id:
+        application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
+        application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=user_id)
+    if guarded:
+        application.add_middleware(ContentOriginGuard, origin=settings.content_origin)
+    return application
+
+
+def http(client, settings: CacheConfig, user_id: str | None = None, base_url='http://testserver', guarded=False):
+    return TestClient(app(client, settings, user_id, guarded), base_url=base_url)
+
+
+@pytest.fixture(autouse=True)
+def quick_waits(monkeypatch):
+    monkeypatch.setattr(routes, 'WAIT_SECONDS', 0.4)
+    monkeypatch.setattr(routes, 'POLL_SECONDS', 0.05)
+    routes._last_sweep[0] = float('-inf')
+
+
+def test_tickets_resist_forgery_and_carry_owner_library_and_expiry():
+    owner, library = str(uuid4()), str(uuid4())
+    minted = cache.mint_ticket(SECRET, owner, library, 2_000_000_000)
+    assert len(minted) == 96
+    assert cache.open_ticket(SECRET, minted) == (owner, library, 2_000_000_000)
+    assert cache.open_ticket(b'other', minted) is None
+    flipped = minted[:40] + ('A' if minted[40] != 'A' else 'B') + minted[41:]
+    assert cache.open_ticket(SECRET, flipped) is None
+    assert cache.open_ticket(SECRET, minted[:-1]) is None
+    assert cache.open_ticket(SECRET, '../' + minted[3:]) is None
+
+
+def test_forged_and_expired_tickets_are_refused_before_any_lookup(tmp_path):
+    settings = config(tmp_path)
+    reader = http(None, settings)
+    stale = cache.mint_ticket(SECRET, str(uuid4()), str(uuid4()), int(time.time()) - 1)
+    response = reader.get(f'/fridge/c/{stale}/a.mp4')
+    assert (response.status_code, response.json()) == (410, {'error': {'code': 'expired'}})
+    assert response.headers['cache-control'] == 'private, no-store'
+    assert response.headers['x-content-type-options'] == 'nosniff'
+    assert response.headers['referrer-policy'] == 'no-referrer'
+    forged = cache.mint_ticket(b'guess', str(uuid4()), str(uuid4()), int(time.time()) + 60)
+    assert reader.get(f'/fridge/c/{forged}/a.mp4').json() == {'error': {'code': 'forbidden'}}
+    assert http(None, config(tmp_path, secret=None)).get(f'/fridge/c/{forged}/a.mp4').status_code == 404
+
+
+def test_tickets_are_not_minted_without_a_secret(tmp_path):
+    browser = http(None, config(tmp_path, secret=None), str(uuid4()))
+    assert browser.post(f'/fridge/library/{uuid4()}/ticket').json() == {'error': {'code': 'unavailable'}}
+
+
+def test_byte_ranges():
+    assert cache.byte_range(None, 100) is None
+    assert cache.byte_range('bytes=10-19', 100) == (10, 19)
+    assert cache.byte_range('bytes=90-', 100) == (90, 99)
+    assert cache.byte_range('bytes=90-500', 100) == (90, 99)
+    assert cache.byte_range('bytes=-5', 100) == (95, 99)
+    assert cache.byte_range('bytes=-500', 100) == (0, 99)
+    assert cache.byte_range('bytes=100-', 100) is False
+    assert cache.byte_range('bytes=20-10', 100) is False
+    assert cache.byte_range('bytes=-0', 100) is False
+    assert cache.byte_range('bytes=0-1,5-6', 100) is None
+    assert cache.byte_range('items=0-1', 100) is None
+
+
+def test_api_origin_serves_only_allowlisted_types_inline_and_sandboxed():
+    for inline in ['video/mp4', 'audio/ogg', 'image/png', 'image/avif', 'application/pdf', 'text/plain; charset=utf-8',
+                   'text/vtt']:
+        headers = cache.disposition_headers(inline, 'a/b', False)
+        assert headers['Content-Security-Policy'] == 'sandbox' and 'Content-Disposition' not in headers
+    for risky in ['text/html', 'image/svg+xml', 'application/javascript', 'application/xml', 'text/xml',
+                  'application/octet-stream']:
+        headers = cache.disposition_headers(risky, 'dir/evil name".html', False)
+        assert headers['Content-Disposition'] == "attachment; filename*=UTF-8''evil%20name%22.html"
+    assert cache.disposition_headers('text/html', 'index.html', True) == {'Content-Type': 'text/html'}
+
+
+def test_content_origin_guard_strips_credentials_and_hides_other_routes():
+    inner = FastAPI()
+    seen = {}
+
+    @inner.get('/fridge/c/{ticket}/{path:path}')
+    def content(ticket: str, path: str, response: Response):
+        response.set_cookie('session', 'x')
+        return {'ok': True}
+
+    @inner.middleware('http')
+    async def record(request, call_next):
+        seen['cookie'] = request.headers.get('cookie')
+        seen['authorization'] = request.headers.get('authorization')
+        return await call_next(request)
+
+    @inner.get('/fridge/node/me')
+    def me():
+        return {'ok': True}
+
+    inner.add_middleware(ContentOriginGuard, origin=CONTENT)
+    on_content = TestClient(inner, base_url=CONTENT)
+    answer = on_content.get('/fridge/c/abc/x.html', headers={'Cookie': 'session=1', 'Authorization': 'Bearer fnode_x'})
+    assert answer.status_code == 200 and 'set-cookie' not in answer.headers
+    assert seen == {'cookie': None, 'authorization': None}
+    assert on_content.get('/fridge/node/me').status_code == 404
+    on_api = TestClient(inner)
+    assert on_api.get('/fridge/node/me').status_code == 200
+    assert on_api.get('/fridge/c/abc/x.html').status_code == 404
+
+
+def test_reconcile_deletes_orphans_and_resets_short_files(tmp_path):
+    settings = config(tmp_path)
+    rows = []
+    for name, state, size, ready, written in [('a' * 32, 'filling', 10, 8, 4), ('b' * 32, 'hot', 10, 10, 9),
+                                              ('c' * 32, 'hot', 10, 10, 10), ('d' * 32, 'filling', 10, 4, 6)]:
+        path = settings.item_path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'x' * written)
+        rows.append({'item_id': name, 'state': state, 'size': size, 'bytes_ready': ready})
+    orphan = settings.item_path('e' * 32)
+    orphan.parent.mkdir(parents=True, exist_ok=True)
+    orphan.write_bytes(b'x')
+    assert cache.reconcile(settings, lambda: rows) == (['a' * 32], ['b' * 32])
+    assert not orphan.exists() and not settings.item_path('a' * 32).exists()
+    assert settings.item_path('c' * 32).exists() and settings.item_path('d' * 32).exists()
+
+
+def test_library_bodies_reject_unsafe_paths_and_types():
+    member = {'path': 'clips/a.mp4', 'size': 1, 'sha256': 'a' * 64, 'content_type': 'video/mp4'}
+    base = {'object_sha256': 'b' * 64, 'label': 'clips', 'kind': 'media', 'entry': '', 'members': [member]}
+    assert routes.Publish.model_validate(base)
+    for bad_path in ['../a', '/abs', 'a//b', 'a/./b', 'a\\b', 'a\nb', '', 'x' * 1025]:
+        with pytest.raises(ValueError):
+            routes.Publish.model_validate({**base, 'members': [{**member, 'path': bad_path}]})
+    for bad_type in ['text/html<script>', 'TEXT/HTML', 'video', 'text/plain; boundary=x']:
+        with pytest.raises(ValueError):
+            routes.Publish.model_validate({**base, 'members': [{**member, 'content_type': bad_type}]})
+    with pytest.raises(ValueError):
+        routes.Publish.model_validate({**base, 'members': [member, member]})
+    with pytest.raises(ValueError):
+        routes.Publish.model_validate({**base, 'entry': 'index.html'})
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def blob(name: str, size: int) -> bytes:
+    return (name.encode() * size)[:size]
+
+
+MEDIA = {'a.mp4': ('video/mp4', 40), 'b.mp4': ('video/mp4', 40), 'c.mp4': ('video/mp4', 40),
+         'big.mkv': ('video/x-matroska', 70), 'page.html': ('text/html', 12), 'empty.txt': ('text/plain', 0)}
+
+
+def library_for(client, user_id: str, settings: CacheConfig, members=MEDIA, kind='media'):
+    node_id, auth = enrolled_node(client, user_id, f'n{uuid4().hex[:8]}')
+    machine = http(client, settings)
+    assert machine.post('/fridge/node/heartbeat', headers=auth, json={'has_drive': True, 'version': '1'}).status_code == 200
+    object_sha = uuid4().hex * 2
+    report = {'sha256': object_sha, 'kind': 'archive', 'class': 'regenerable', 'label': 'media', 'size': 1,
+              'packed': 1, 'wrapped_key': sealed(), 'replica': {'drive_account_label': 'main', 'verified_sha256': 'e' * 64}}
+    assert machine.post('/fridge/node/objects', headers=auth, json=report).json() == {'durable': True}
+    published = machine.post('/fridge/node/library', headers=auth, json={
+        'object_sha256': object_sha, 'label': 'clips', 'kind': kind, 'entry': '',
+        'members': [{'path': path, 'size': size, 'sha256': sha(blob(path, size)), 'content_type': kind_}
+                    for path, (kind_, size) in members.items()]})
+    assert published.status_code == 200, published.text
+    return SimpleNamespace(node_id=node_id, auth=auth, machine=machine, object_sha=object_sha,
+                           library_id=published.json()['library_id'],
+                           browser=http(client, settings, user_id))
+
+
+def fill(lib, path: str, data: bytes | None = None) -> dict:
+    task = lib.machine.post('/fridge/node/tasks/claim', headers=lib.auth, json={'kinds': ['thaw']}).json()
+    assert task['params']['path'] == path and task['sha256'] == lib.object_sha
+    size = task['params']['size']
+    data = blob(path, size) if data is None else data
+    answer = lib.machine.put(f"/fridge/node/cache/{task['params']['item_id']}", headers={
+        **lib.auth, 'Content-Range': f'bytes 0-{size - 1}/{size}'}, content=data)
+    lib.machine.post(f"/fridge/node/tasks/{task['task_id']}/complete", headers=lib.auth, json={'result': {}})
+    return answer.json()
+
+
+def states(lib) -> dict:
+    return {m['path']: (m['state'], m['pinned'])
+            for m in lib.browser.get(f'/fridge/library/{lib.library_id}/members').json()['members']}
+
+
+def warm(lib, *paths):
+    return lib.browser.post(f'/fridge/library/{lib.library_id}/warm', json={'paths': list(paths)})
+
+
+@needs_database
+def test_reservation_evicts_least_recent_hot_items_and_refuses_when_pinned_and_queued_fill_the_cap(fridge, tmp_path):
+    client, (alice, _), sql = fridge
+    settings = config(tmp_path)
+    lib = library_for(client, alice, settings)
+    assert warm(lib, 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
+    assert fill(lib, 'a.mp4') == {'bytes_ready': 40, 'state': 'hot'}
+    assert warm(lib, 'b.mp4').json()['items'][0]['state'] == 'queued'
+    assert fill(lib, 'b.mp4')['state'] == 'hot'
+    a_item = cache.item_id(lib.library_id, 'a.mp4')
+    assert settings.item_path(a_item).read_bytes() == blob('a.mp4', 40)
+
+    assert warm(lib, 'c.mp4').json()['items'][0]['state'] == 'queued'
+    assert not settings.item_path(a_item).exists()
+    assert states(lib)['a.mp4'] == ('cold', False) and states(lib)['b.mp4'] == ('hot', False)
+
+    b_item = cache.item_id(lib.library_id, 'b.mp4')
+    assert lib.browser.post(f'/fridge/cache/{b_item}/pin').json() == {'pinned': True}
+    full = warm(lib, 'a.mp4')
+    assert (full.status_code, full.json()) == (507, {'error': {'code': 'cache_full'}})
+    assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND params->>'path'='a.mp4'") == '1'
+    big = warm(lib, 'big.mkv')
+    assert (big.status_code, big.json()) == (413, {'error': {'code': 'too_large'}})
+    assert warm(lib, 'nope.mp4').status_code == 404
+
+    usage = lib.browser.get('/fridge/cache').json()
+    assert {k: usage[k] for k in ('used_bytes', 'reserved_bytes', 'cap_bytes', 'pinned_bytes')} == {
+        'used_bytes': 40, 'reserved_bytes': 40, 'cap_bytes': 100, 'pinned_bytes': 40}
+    assert sorted((i['path'], i['state'], i['pinned']) for i in usage['items']) == [
+        ('b.mp4', 'hot', True), ('c.mp4', 'queued', False)]
+
+
+@needs_database
+def test_pins_hold_at_most_half_the_cap_and_one_thaw_task_per_item(fridge, tmp_path):
+    client, (alice, _), sql = fridge
+    settings = config(tmp_path)
+    lib = library_for(client, alice, settings)
+    warm(lib, 'a.mp4', 'b.mp4')
+    assert warm(lib, 'a.mp4', 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
+    assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND kind='thaw'") == '2'
+    a_item, b_item = (cache.item_id(lib.library_id, p) for p in ('a.mp4', 'b.mp4'))
+    assert lib.browser.post(f'/fridge/cache/{a_item}/pin').json() == {'pinned': True}
+    limited = lib.browser.post(f'/fridge/cache/{b_item}/pin')
+    assert (limited.status_code, limited.json()) == (507, {'error': {'code': 'pin_limit'}})
+    assert lib.browser.post(f'/fridge/cache/{a_item}/unpin').json() == {'pinned': False}
+    assert lib.browser.post(f'/fridge/cache/{b_item}/pin').json() == {'pinned': True}
+    assert lib.browser.post(f"/fridge/cache/{'f' * 32}/pin").status_code == 404
+    assert lib.browser.post('/fridge/cache/<b>/pin').status_code == 422
+
+
+@needs_database
+def test_ttl_sweep_deletes_expired_unpinned_items_and_their_bytes(fridge, tmp_path):
+    client, (alice, _), sql = fridge
+    settings = config(tmp_path)
+    lib = library_for(client, alice, settings)
+    assert lib.browser.put('/fridge/settings', json={'cache_ttl_hours': 2}).json() == {
+        'auto_approve_tailnet': True, 'cache_ttl_hours': 2}
+    assert lib.browser.put('/fridge/settings', json={'cache_ttl_hours': 721}).status_code == 422
+    warm(lib, 'a.mp4')
+    fill(lib, 'a.mp4')
+    warm(lib, 'b.mp4')
+    fill(lib, 'b.mp4')
+    a_item, b_item = (cache.item_id(lib.library_id, p) for p in ('a.mp4', 'b.mp4'))
+    assert sql(f"SELECT expires_at - last_access_at FROM fridge_cache_items WHERE item_id='{a_item}'") == '02:00:00'
+    lib.browser.post(f'/fridge/cache/{b_item}/pin')
+    sql(f"UPDATE fridge_cache_items SET expires_at = now() - interval '1 second' WHERE item_id IN ('{a_item}','{b_item}')")
+    items = lib.browser.get('/fridge/cache').json()['items']
+    assert [(i['path'], i['pinned']) for i in items] == [('b.mp4', True)]
+    assert not settings.item_path(a_item).exists() and settings.item_path(b_item).exists()
+
+    assert lib.browser.delete(f'/fridge/cache/{b_item}').status_code == 204
+    assert not settings.item_path(b_item).exists()
+    assert lib.browser.get('/fridge/cache').json()['items'] == []
+
+
+@needs_database
+def test_upload_resumes_at_bytes_ready_and_a_sha_mismatch_returns_the_item_to_cold(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path)
+    lib = library_for(client, alice, settings)
+    _, other_alice = enrolled_node(client, alice, 'other')
+    _, bob_auth = enrolled_node(client, bob, 'bob')
+    warm(lib, 'a.mp4')
+    task = lib.machine.post('/fridge/node/tasks/claim', headers=lib.auth, json={'kinds': ['thaw']}).json()
+    item = task['params']['item_id']
+    assert task['params'] == {'item_id': item, 'path': 'a.mp4', 'size': 40, 'offset': 0}
+    data = blob('a.mp4', 40)
+
+    def put(start, end, payload, auth=lib.auth, total=40):
+        return lib.machine.put(f'/fridge/node/cache/{item}', content=payload,
+                               headers={**auth, 'Content-Range': f'bytes {start}-{end}/{total}'})
+    assert put(0, 9, data[:10], bob_auth).json() == {'error': {'code': 'not_found'}}
+    assert put(0, 9, data[:10], other_alice).json() == {'error': {'code': 'lease_lost'}}
+    assert put(0, 9, data[:10]).json() == {'bytes_ready': 10, 'state': 'filling'}
+    assert put(0, 9, data[:10]).json() == {'error': {'code': 'conflict', 'detail': 10}}
+    assert put(20, 29, data[20:30]).json() == {'error': {'code': 'conflict', 'detail': 10}}
+    assert put(10, 40, data[10:] + b'x').json() == {'error': {'code': 'invalid_request'}}
+    assert put(10, 19, data[10:19]).json() == {'error': {'code': 'invalid_request'}}
+    assert put(10, 19, data[10:20], total=41).json() == {'error': {'code': 'invalid_request'}}
+    assert lib.machine.put(f'/fridge/node/cache/{item}', content=b'x', headers=lib.auth).status_code == 422
+    assert put(10, 19, data[10:20]).json() == {'bytes_ready': 20, 'state': 'filling'}
+    assert states(lib)['a.mp4'] == ('filling', False)
+    rows = lib.browser.get(f'/fridge/library/{lib.library_id}/members').json()['members']
+    assert next(m for m in rows if m['path'] == 'a.mp4')['bytes_ready'] == 20
+
+    mismatch = put(20, 39, b'z' * 20)
+    assert (mismatch.status_code, mismatch.json()) == (409, {'error': {'code': 'replica_mismatch'}})
+    assert not settings.item_path(item).exists()
+    assert sql(f"SELECT state, bytes_ready FROM fridge_cache_items WHERE item_id='{item}'") == 'cold|0'
+    assert lib.machine.post(f"/fridge/node/tasks/{task['task_id']}/fail", headers=lib.auth,
+                            json={'code': 'sha_mismatch'}).status_code == 200
+
+    assert warm(lib, 'a.mp4').json()['items'][0]['state'] == 'queued'
+    assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND kind='thaw'") == '1'
+    assert fill(lib, 'a.mp4') == {'bytes_ready': 40, 'state': 'hot'}
+    assert settings.item_path(item).read_bytes() == data
+    assert put(0, 9, data[:10]).json() == {'error': {'code': 'lease_lost'}}
+
+
+@needs_database
+def test_tickets_serve_ranges_only_for_their_owners_library(fridge, tmp_path):
+    client, (alice, bob), _ = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    minted = lib.browser.post(f'/fridge/library/{lib.library_id}/ticket').json()
+    assert minted['base_url'].startswith('http://testserver/fridge/c/') and minted['base_url'].endswith('/')
+    base = minted['base_url'].removeprefix('http://testserver')
+    reader = http(client, settings)
+    warm(lib, 'a.mp4')
+    fill(lib, 'a.mp4')
+    data = blob('a.mp4', 40)
+
+    whole = reader.get(base + 'a.mp4')
+    assert (whole.status_code, whole.content) == (200, data)
+    assert whole.headers['etag'] == f'"{sha(data)}"'
+    assert whole.headers['content-type'] == 'video/mp4'
+    assert whole.headers['content-security-policy'] == 'sandbox'
+    assert 'content-disposition' not in whole.headers
+    for name, value in routes.CONTENT_HEADERS.items():
+        assert whole.headers[name] == value
+    part = reader.get(base + 'a.mp4', headers={'Range': 'bytes=10-19'})
+    assert (part.status_code, part.content, part.headers['content-range']) == (206, data[10:20], 'bytes 10-19/40')
+    assert reader.get(base + 'a.mp4', headers={'Range': 'bytes=-5'}).content == data[-5:]
+    beyond = reader.get(base + 'a.mp4', headers={'Range': 'bytes=40-'})
+    assert (beyond.status_code, beyond.headers['content-range']) == (416, 'bytes */40')
+    assert reader.get(base + 'missing.mp4').status_code == 404
+    empty = reader.get(base + 'empty.txt')
+    assert (empty.status_code, empty.content) == (200, b'')
+
+    warm(lib, 'page.html')
+    fill(lib, 'page.html')
+    page = reader.get(base + 'page.html')
+    assert page.content == blob('page.html', 12)
+    assert page.headers['content-disposition'] == "attachment; filename*=UTF-8''page.html"
+
+    on_content = http(client, config(tmp_path, max_bytes=1000, content_origin=CONTENT), base_url=CONTENT, guarded=True)
+    inline = on_content.get(base + 'page.html', headers={'Cookie': 'sb-access-token=x'})
+    assert inline.headers['content-type'] == 'text/html'
+    assert 'content-disposition' not in inline.headers and 'content-security-policy' not in inline.headers
+    assert on_content.get('/fridge/library').status_code == 404
+
+    bob_browser = http(client, settings, bob)
+    assert bob_browser.post(f'/fridge/library/{lib.library_id}/ticket').status_code == 404
+    bobs = cache.mint_ticket(SECRET, bob, lib.library_id, int(time.time()) + 60)
+    assert reader.get(f'/fridge/c/{bobs}/a.mp4').json() == {'error': {'code': 'not_found'}}
+
+
+@needs_database
+def test_cold_and_filling_members_wait_then_answer_thawing(fridge, tmp_path):
+    client, (alice, _), sql = fridge
+    settings = config(tmp_path)
+    lib = library_for(client, alice, settings)
+    base = lib.browser.post(f'/fridge/library/{lib.library_id}/ticket').json()['base_url'].removeprefix('http://testserver')
+    reader = http(client, settings)
+    started = time.monotonic()
+    cold = reader.get(base + 'a.mp4')
+    assert (cold.status_code, cold.json(), cold.headers['retry-after']) == (503, {'error': {'code': 'thawing'}}, '5')
+    assert time.monotonic() - started >= routes.WAIT_SECONDS
+    assert states(lib)['a.mp4'] == ('queued', False)
+    task = lib.machine.post('/fridge/node/tasks/claim', headers=lib.auth, json={'kinds': ['thaw']}).json()
+    data = blob('a.mp4', 40)
+    lib.machine.put(f"/fridge/node/cache/{task['params']['item_id']}", content=data[:16],
+                    headers={**lib.auth, 'Content-Range': 'bytes 0-15/40'})
+    assert reader.get(base + 'a.mp4', headers={'Range': 'bytes=0-9'}).content == data[:10]
+    assert reader.get(base + 'a.mp4', headers={'Range': 'bytes=20-'}).status_code == 503
+    partial = reader.get(base + 'a.mp4')
+    assert partial.status_code == 200 and partial.headers['content-length'] == '40'
+    assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND kind='thaw'") == '1'
+
+
+@needs_database
+def test_publish_is_idempotent_and_unpublish_evicts(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path)
+    lib = library_for(client, alice, settings)
+    again = lib.machine.post('/fridge/node/library', headers=lib.auth, json={
+        'object_sha256': lib.object_sha, 'label': 'renamed', 'kind': 'site', 'entry': 'page.html',
+        'members': [{'path': 'page.html', 'size': 12, 'sha256': sha(blob('page.html', 12)), 'content_type': 'text/html'}]})
+    assert again.json() == {'library_id': lib.library_id}
+    listed = lib.browser.get('/fridge/library').json()['items']
+    assert [(i['label'], i['kind'], i['entry'], i['member_count'], i['bytes']) for i in listed] == [
+        ('renamed', 'site', 'page.html', len(MEDIA), sum(size for _, size in MEDIA.values()))]
+    unknown = lib.machine.post('/fridge/node/library', headers=lib.auth, json={
+        'object_sha256': 'f' * 64, 'label': 'x', 'kind': 'media', 'entry': '',
+        'members': [{'path': 'a', 'size': 1, 'sha256': 'a' * 64, 'content_type': 'video/mp4'}]})
+    assert unknown.json() == {'error': {'code': 'not_found'}}
+
+    warm(lib, 'a.mp4')
+    fill(lib, 'a.mp4')
+    item = cache.item_id(lib.library_id, 'a.mp4')
+    _, bob_auth = enrolled_node(client, bob, 'bob')
+    assert lib.machine.delete(f'/fridge/node/library/{lib.library_id}', headers=bob_auth).status_code == 404
+    assert lib.machine.delete(f'/fridge/node/library/{lib.library_id}', headers=lib.auth).status_code == 204
+    assert not settings.item_path(item).exists()
+    assert sql(f"SELECT count(*) FROM fridge_cache_items WHERE item_id='{item}'") == '0'
+    assert lib.browser.get('/fridge/library').json() == {'items': []}
+
+
+@needs_database
+def test_members_page_by_path(fridge, tmp_path):
+    client, (alice, _), _ = fridge
+    settings = config(tmp_path, max_bytes=10_000)
+    many = {f'f{i:04d}.txt': ('text/plain', 1) for i in range(routes.MEMBER_PAGE + 3)}
+    lib = library_for(client, alice, settings, many)
+    first = lib.browser.get(f'/fridge/library/{lib.library_id}/members').json()
+    assert len(first['members']) == routes.MEMBER_PAGE and first['next'] == f'f{routes.MEMBER_PAGE - 1:04d}.txt'
+    rest = lib.browser.get(f'/fridge/library/{lib.library_id}/members', params={'cursor': first['next']}).json()
+    assert [m['path'] for m in rest['members']] == [f'f{i:04d}.txt' for i in range(routes.MEMBER_PAGE, routes.MEMBER_PAGE + 3)]
+    assert rest['next'] is None
+
+
+@needs_database
+def test_one_owner_never_sees_or_opens_another_owners_library_or_cache(fridge, tmp_path):
+    client, (alice, bob), _ = fridge
+    settings = config(tmp_path)
+    lib = library_for(client, alice, settings)
+    warm(lib, 'a.mp4')
+    fill(lib, 'a.mp4')
+    item = cache.item_id(lib.library_id, 'a.mp4')
+    bob_lib = library_for(client, bob, settings, {'x.mp4': ('video/mp4', 1)})
+    bob_browser = bob_lib.browser
+    assert [i['library_id'] for i in bob_browser.get('/fridge/library').json()['items']] == [bob_lib.library_id]
+    assert bob_browser.get(f'/fridge/library/{lib.library_id}/members').status_code == 404
+    assert bob_browser.post(f'/fridge/library/{lib.library_id}/warm', json={'paths': ['a.mp4']}).status_code == 404
+    assert bob_browser.post(f'/fridge/library/{lib.library_id}/ticket').status_code == 404
+    assert bob_browser.get('/fridge/cache').json()['items'] == []
+    assert bob_browser.get('/fridge/cache').json()['used_bytes'] == 0
+    for route in (f'/fridge/cache/{item}/pin', f'/fridge/cache/{item}/unpin'):
+        assert bob_browser.post(route).status_code == 404
+    assert bob_browser.delete(f'/fridge/cache/{item}').status_code == 404
+    assert bob_lib.machine.put(f'/fridge/node/cache/{item}', content=b'x' * 40,
+                               headers={**bob_lib.auth, 'Content-Range': 'bytes 0-39/40'}).status_code == 404
+    assert bob_lib.machine.delete(f'/fridge/node/library/{lib.library_id}', headers=bob_lib.auth).status_code == 404
+    assert bob_lib.machine.post('/fridge/node/library', headers=bob_lib.auth, json={
+        'object_sha256': lib.object_sha, 'label': 'steal', 'kind': 'media', 'entry': '',
+        'members': [{'path': 'a', 'size': 1, 'sha256': 'a' * 64, 'content_type': 'video/mp4'}]}).status_code == 404
+    assert settings.item_path(item).exists()
+    assert lib.browser.get('/fridge/cache').json()['used_bytes'] == 40
+
+
+@needs_database
+def test_a_node_auto_approves_its_owners_tailnet_machine_only_when_allowed(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path)
+    machine, browser = http(client, settings), http(client, settings, alice)
+    approver_id, approver = enrolled_node(client, alice, 'desk')
+
+    started, body = enroll(machine, name='laptop')
+
+    def approve(enrollment_id, key, auth=approver):
+        return machine.post(f'/fridge/node/enrollments/{enrollment_id}/approve', headers=auth,
+                            json={'age_public_key': key, 'witness': 'tailnet_owner'})
+    assert approve(started['enrollment_id'], age_key()).json() == {'error': {'code': 'forbidden'}}
+    assert machine.post(f"/fridge/node/enrollments/{started['enrollment_id']}/approve", headers=approver,
+                        json={'age_public_key': body['age_public_key'], 'witness': 'reachable'}).status_code == 422
+    assert approve(started['enrollment_id'], body['age_public_key']).json() == {'state': 'approved'}
+    assert approve(started['enrollment_id'], body['age_public_key']).json() == {'state': 'approved'}
+    polled = machine.post(f"/fridge/enroll/{started['enrollment_id']}/poll", json={'poll_token': started['poll_token']}).json()
+    assert polled['state'] == 'approved' and polled['node_token'].startswith('fnode_')
+    listed = {n['node_id']: n for n in browser.get('/fridge/nodes').json()['nodes']}
+    assert (listed[polled['node_id']]['approved_by_node_id'], listed[polled['node_id']]['approval_witness']) == (
+        approver_id, 'tailnet_owner')
+    assert (listed[approver_id]['approved_by_node_id'], listed[approver_id]['approval_witness']) == (None, None)
+
+    theirs, theirs_body = enroll(machine, name='bob-laptop')
+    assert http(client, settings, bob).post(f"/fridge/enrollments/{theirs['enrollment_id']}/approve").json() == {
+        'state': 'approved'}
+    taken = approve(theirs['enrollment_id'], theirs_body['age_public_key'])
+    assert (taken.status_code, taken.json()) == (409, {'error': {'code': 'conflict'}})
+
+    assert browser.get('/fridge/settings').json() == {'auto_approve_tailnet': True, 'cache_ttl_hours': 168}
+    assert browser.put('/fridge/settings', json={'auto_approve_tailnet': False}).json() == {
+        'auto_approve_tailnet': False, 'cache_ttl_hours': 168}
+    later, later_body = enroll(machine, name='tablet')
+    assert approve(later['enrollment_id'], later_body['age_public_key']).json() == {'error': {'code': 'forbidden'}}
+    assert sql(f"SELECT state FROM fridge_enrollments WHERE id='{later['enrollment_id']}'") == 'pending'
+    assert approve(str(uuid4()), later_body['age_public_key'], {'Authorization': 'Bearer fnode_x'}).status_code == 401
+
+
+@needs_database
+def test_startup_reconciliation_resets_short_fills_and_drops_orphans(fridge, tmp_path):
+    client, (alice, _), sql = fridge
+    settings = config(tmp_path)
+    lib = library_for(client, alice, settings)
+    warm(lib, 'a.mp4')
+    task = lib.machine.post('/fridge/node/tasks/claim', headers=lib.auth, json={'kinds': ['thaw']}).json()
+    item = task['params']['item_id']
+    lib.machine.put(f'/fridge/node/cache/{item}', content=blob('a.mp4', 40)[:20],
+                    headers={**lib.auth, 'Content-Range': 'bytes 0-19/40'})
+    with settings.item_path(item).open('r+b') as handle:
+        handle.truncate(5)
+    orphan = settings.item_path('0' * 32)
+    orphan.parent.mkdir(parents=True, exist_ok=True)
+    orphan.write_bytes(b'x')
+    routes.reconcile_cache(app(client, settings))
+    assert not orphan.exists() and not settings.item_path(item).exists()
+    assert sql(f"SELECT state, bytes_ready FROM fridge_cache_items WHERE item_id='{item}'") == 'queued|0'
+    resumed = lib.machine.put(f'/fridge/node/cache/{item}', content=b'x' * 10,
+                              headers={**lib.auth, 'Content-Range': 'bytes 20-29/40'})
+    assert resumed.json() == {'error': {'code': 'conflict', 'detail': 0}}
+
+
+def test_env_config_defaults():
+    settings = cache.config_from_env({})
+    assert (settings.directory.as_posix(), settings.max_bytes, settings.max_item_bytes, settings.ticket_secret,
+            settings.content_origin) == ('/var/lib/cozy-fridge-cache', 10 << 30, 4 << 30, None, None)
+    assert settings.pin_cap == 5 << 30
+    assert cache.config_from_env({'FRIDGE_CONTENT_ORIGIN': 'https://Files.Example/'}).content_origin == 'https://files.example'
+    with pytest.raises(RuntimeError):
+        cache.config_from_env({'FRIDGE_CONTENT_ORIGIN': 'http://files.example'})
+
+
+def test_v2_origin_tickets_round_trip_and_reject_tampering(tmp_path):
+    owner, library_id = str(uuid4()), str(uuid4())
+    exp = int(time.time()) + 300
+    origin = 'https://sprout.cozycommons.dev'
+    tok = cache.mint_ticket(SECRET, owner, library_id, exp, origin=origin)
+    assert tok.startswith('v2_')
+    assert cache.open_ticket_with_origin(SECRET, tok) == (owner, library_id, exp, origin)
+    assert cache.open_ticket(SECRET, tok) == (owner, library_id, exp)
+    middle = len(tok) // 2
+    tampered = tok[:middle] + ('A' if tok[middle] != 'A' else 'B') + tok[middle + 1:]
+    assert cache.open_ticket_with_origin(SECRET, tampered) is None
+    with pytest.raises(ValueError):
+        cache.mint_ticket(SECRET, owner, library_id, exp, origin='https://evil.example/path')
+    reader = http(None, config(tmp_path))
+    preflight = reader.options(f'/fridge/c/{tok}/lesson1.mp4')
+    assert preflight.status_code == 204
+    assert preflight.headers['access-control-allow-origin'] == origin
+    assert 'access-control-allow-credentials' not in preflight.headers
+    assert reader.options(f'/fridge/c/{tampered}/lesson1.mp4').status_code == 403
+
+
+@needs_database
+def test_app_scoped_library_isolates_entries_and_mints_origin_bound_tickets(fridge, tmp_path, monkeypatch):
+    client, (alice, _), _ = fridge
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    settings = config(tmp_path, max_bytes=1000)
+    plain = library_for(client, alice, settings)
+    sprout_sha = 'c' * 64
+    assert plain.machine.post('/fridge/node/objects', headers=plain.auth, json={
+        'sha256': sprout_sha, 'kind': 'archive', 'class': 'cited', 'label': 'canto-101', 'size': 40, 'packed': 30,
+        'wrapped_key': 'YWdl', 'replica': {'drive_account_label': 'main', 'verified_sha256': 'd' * 64},
+    }).status_code == 200
+    pub = plain.machine.post('/fridge/node/library', headers=plain.auth, json={
+        'object_sha256': sprout_sha, 'label': 'canto-101', 'kind': 'media', 'entry': '', 'app': 'sprout',
+        'members': [{'path': 'ep1.mp4', 'size': 40, 'sha256': sha(blob('ep1.mp4', 40)), 'content_type': 'video/mp4'}],
+    })
+    assert pub.status_code == 200, pub.text
+    sprout_id = pub.json()['library_id']
+
+    app_headers = {'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+                   'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}
+    bad_headers = {**app_headers, 'X-Commons-Apps-Caller': 'wrong'}
+    assert plain.browser.get('/fridge/library', headers=bad_headers).status_code == 403
+    listed = plain.browser.get('/fridge/library', headers=app_headers).json()['items']
+    assert [(i['library_id'], i['label'], i['app']) for i in listed] == [(sprout_id, 'canto-101', 'sprout')]
+    assert plain.browser.get(f'/fridge/library/{plain.library_id}/members', headers=app_headers).status_code == 404
+    assert plain.browser.post(f'/fridge/library/{plain.library_id}/ticket', headers=app_headers, json={}).status_code == 404
+
+    minted = plain.browser.post(f'/fridge/library/{sprout_id}/ticket', headers=app_headers, json={}).json()
+    assert '/fridge/c/v2_' in minted['base_url']
+    assert plain.browser.post(f'/fridge/library/{sprout_id}/warm', headers=app_headers,
+                              json={'paths': ['ep1.mp4']}).status_code == 200
+    task = plain.machine.post('/fridge/node/tasks/claim', headers=plain.auth, json={'kinds': ['thaw']}).json()
+    data = blob('ep1.mp4', 40)
+    plain.machine.put(f"/fridge/node/cache/{task['params']['item_id']}",
+                      headers={**plain.auth, 'Content-Range': 'bytes 0-39/40'}, content=data)
+    plain.machine.post(f"/fridge/node/tasks/{task['task_id']}/complete", headers=plain.auth, json={'result': {}})
+
+    reader = http(client, settings)
+    resp = reader.get(minted['base_url'].removeprefix('http://testserver') + 'ep1.mp4')
+    assert resp.status_code == 200 and resp.content == data
+    assert resp.headers['access-control-allow-origin'] == 'https://sprout.cozycommons.dev'
+    assert resp.headers['cross-origin-resource-policy'] == 'cross-origin'
+    assert 'access-control-allow-credentials' not in resp.headers
+
+
+def test_library_grants_routes_enforce_owner_scope_app_isolation_and_immediate_ticket_revocation(tmp_path, monkeypatch):
+    alice, bob, carol = str(uuid4()), str(uuid4()), str(uuid4())
+    sprout_lib_id, private_lib_id = str(uuid4()), str(uuid4())
+    payload = b'hello-sprout-audio'
+    payload_sha = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    settings = config(tmp_path, max_bytes=1000)
+
+    class FakeGrantStore:
+        def __init__(self):
+            self.libs = {
+                sprout_lib_id: {
+                    'id': sprout_lib_id, 'owner_user_id': alice, 'label': 'sprout-packs', 'kind': 'media',
+                    'entry': '', 'app': 'sprout', 'member_count': 1, 'bytes': len(payload),
+                    'published_at': '2026-12-17T00:00:00+00:00',
+                },
+                private_lib_id: {
+                    'id': private_lib_id, 'owner_user_id': alice, 'label': 'private-course', 'kind': 'media',
+                    'entry': '', 'app': 'sprout', 'member_count': 1, 'bytes': len(payload),
+                    'published_at': '2026-12-17T00:00:00+00:00',
+                },
+            }
+            self.grants: list[dict] = []
+            self.warm_owners: list[tuple[str, str, list[str]]] = []
+            self.items: dict[str, dict] = {}
+            iid = cache.item_id(sprout_lib_id, 'packs.json')
+            dest = settings.item_path(iid)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(payload)
+            self.items[iid] = {
+                'item_id': iid, 'owner_user_id': alice, 'library_id': sprout_lib_id, 'path': 'packs.json',
+                'size': len(payload), 'sha256': payload_sha, 'state': 'hot', 'bytes_ready': len(payload),
+                'pinned': False, 'task_id': None, 'last_access_at': '2026-12-17T00:00:00+00:00', 'expires_at': None,
+            }
+
+        def find_member(self, identifier: str) -> str | None:
+            lookup = {'bob@example.test': bob, '@bob': bob, bob: bob, alice: alice}
+            return lookup.get(identifier.strip().lower()) or lookup.get(identifier.strip())
+
+        def library(self, viewer_id: str, app_slug: str | None = None) -> list[dict]:
+            out = [{**row, 'shared': False} for row in self.libs.values()
+                   if row['owner_user_id'] == viewer_id and (app_slug is None or row['app'] == app_slug)]
+            for g in self.grants:
+                if g['revoked_at'] is None and g['grantee_user_id'] == viewer_id:
+                    row = self.libs[g['library_id']]
+                    if app_slug is None or row['app'] == app_slug:
+                        out.append({**row, 'shared': True, 'owner_name': 'Alice', 'grant_expires_at': g['expires_at']})
+            return out
+
+        def library_entry(self, owner_id: str, lib_id: str) -> dict | None:
+            row = self.libs.get(lib_id)
+            return {**row, 'shared': False} if row and row['owner_user_id'] == owner_id else None
+
+        def accessible_library(self, viewer_id: str, lib_id: str) -> dict | None:
+            row = self.libs.get(lib_id)
+            if not row:
+                return None
+            if row['owner_user_id'] == viewer_id:
+                return {**row, 'shared': False}
+            for g in self.grants:
+                if g['library_id'] == lib_id and g['grantee_user_id'] == viewer_id and g['revoked_at'] is None:
+                    return {**row, 'shared': True, 'grant_expires_at': g['expires_at']}
+            return None
+
+        def library_grants(self, owner_id: str, lib_id: str) -> list[dict]:
+            return [g for g in self.grants
+                    if g['owner_user_id'] == owner_id and g['library_id'] == lib_id and g['revoked_at'] is None]
+
+        def grant_library(self, owner_id: str, lib_id: str, grantee_id: str, expires_at: str | None) -> dict:
+            for g in self.grants:
+                if g['library_id'] == lib_id and g['grantee_user_id'] == grantee_id and g['revoked_at'] is None:
+                    g['expires_at'] = expires_at
+                    return g
+            g = {'id': str(uuid4()), 'library_id': lib_id, 'owner_user_id': owner_id,
+                 'grantee_user_id': grantee_id, 'grantee_name': 'Bob', 'expires_at': expires_at,
+                 'created_at': '2026-12-17T00:00:00+00:00', 'revoked_at': None}
+            self.grants.append(g)
+            return g
+
+        def revoke_library_grant(self, owner_id: str, lib_id: str, grant_id: str) -> bool:
+            for g in self.grants:
+                if g['id'] == grant_id and g['library_id'] == lib_id and g['owner_user_id'] == owner_id and g['revoked_at'] is None:
+                    g['revoked_at'] = '2026-12-17T01:00:00+00:00'
+                    return True
+            return False
+
+        def members(self, lib_id: str, cursor: str | None, limit: int) -> list[dict]:
+            return [{'path': 'packs.json', 'size': len(payload), 'sha256': payload_sha, 'content_type': 'application/json'}]
+
+        def member(self, lib_id: str, path: str) -> dict | None:
+            return {'path': 'packs.json', 'size': len(payload), 'sha256': payload_sha, 'content_type': 'application/json'} if path == 'packs.json' else None
+
+        def items_between(self, lib_id: str, first: str, last: str) -> list[dict]:
+            return [row for row in self.items.values() if row['library_id'] == lib_id]
+
+        def open_items(self, owner_id: str, lib_id: str, paths: list[str], item_ids: list[str], cap: int, item_cap: int) -> dict:
+            self.warm_owners.append((owner_id, lib_id, paths))
+            return {'evicted': [], 'items': [{'path': p, 'item_id': i, 'state': 'hot'} for p, i in zip(paths, item_ids)]}
+
+        def sweep(self) -> list[str]:
+            return []
+
+        def item(self, item_id: str) -> dict | None:
+            return self.items.get(item_id)
+
+    fake = FakeGrantStore()
+
+    def client_for(uid: str | None) -> TestClient:
+        application = app(None, settings, uid)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    alice_http = client_for(alice)
+    bob_http = client_for(bob)
+    carol_http = client_for(carol)
+    reader = client_for(None)
+    app_headers = {'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+                   'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}
+
+    # Before grant: Bob sees nothing and cannot read Alice's library
+    assert bob_http.get('/fridge/library', headers=app_headers).json() == {'items': []}
+    assert bob_http.get(f'/fridge/library/{sprout_lib_id}/members', headers=app_headers).status_code == 404
+
+    # App callers cannot manage grants; self-grant is 422; unknown member is 404
+    assert alice_http.post(f'/fridge/library/{sprout_lib_id}/grants', headers=app_headers,
+                           json={'grantee': 'bob@example.test'}).status_code == 403
+    assert alice_http.post(f'/fridge/library/{sprout_lib_id}/grants', json={'grantee': alice}).status_code == 422
+    assert alice_http.post(f'/fridge/library/{sprout_lib_id}/grants', json={'grantee': 'nobody@example.test'}).status_code == 404
+
+    # Alice grants Bob scoped access to sprout-packs ONLY (not private-course)
+    created = alice_http.post(f'/fridge/library/{sprout_lib_id}/grants',
+                              json={'grantee': 'bob@example.test', 'expires_in_days': 7})
+    assert created.status_code == 201
+    grant = created.json()
+    assert grant['grantee_user_id'] == bob and grant['expires_at'] is not None
+
+    # Bob cannot inspect or manage grants on Alice's library; Carol still sees nothing
+    assert bob_http.get(f'/fridge/library/{sprout_lib_id}/grants').status_code == 404
+    assert bob_http.delete(f"/fridge/library/{sprout_lib_id}/grants/{grant['grant_id']}").status_code == 404
+    assert carol_http.get('/fridge/library', headers=app_headers).json() == {'items': []}
+
+    # Bob sees ONLY sprout-packs (marked shared=True), not private-course
+    bob_items = bob_http.get('/fridge/library', headers=app_headers).json()['items']
+    assert [(i['library_id'], i['shared'], i['owner_name']) for i in bob_items] == [(sprout_lib_id, True, 'Alice')]
+    assert bob_http.get(f'/fridge/library/{private_lib_id}/members', headers=app_headers).status_code == 404
+
+    # Bob warms and streams packs.json; warming routes to Alice (the library owner), not Bob!
+    assert bob_http.post(f'/fridge/library/{sprout_lib_id}/warm', headers=app_headers,
+                         json={'paths': ['packs.json']}).status_code == 200
+    assert fake.warm_owners[-1] == (alice, sprout_lib_id, ['packs.json'])
+
+    minted = bob_http.post(f'/fridge/library/{sprout_lib_id}/ticket', headers=app_headers, json={}).json()
+    content_path = minted['base_url'].removeprefix('http://testserver') + 'packs.json'
+    resp = reader.get(content_path)
+    assert resp.status_code == 200 and resp.content == payload
+
+    # Alice revokes Bob's grant -> Bob's already-minted ticket stops working IMMEDIATELY
+    assert alice_http.delete(f"/fridge/library/{sprout_lib_id}/grants/{grant['grant_id']}").status_code == 204
+    assert bob_http.get('/fridge/library', headers=app_headers).json() == {'items': []}
+    assert reader.get(content_path).status_code == 404
+
+
+@needs_database
+def test_library_read_grant_end_to_end_thaws_via_owner_and_revokes_immediately(fridge, tmp_path, monkeypatch):
+    client, (alice, bob), _ = fridge
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    settings = config(tmp_path, max_bytes=1000)
+    alice_lib = library_for(client, alice, settings)
+    bob_browser = http(client, settings, bob)
+    reader = http(client, settings)
+
+    # Grant Bob access by UUID
+    res = alice_lib.browser.post(f'/fridge/library/{alice_lib.library_id}/grants', json={'grantee': bob})
+    assert res.status_code == 201, res.text
+    grant_id = res.json()['grant_id']
+
+    listed = bob_browser.get('/fridge/library').json()['items']
+    assert [(i['library_id'], i['shared']) for i in listed] == [(alice_lib.library_id, True)]
+    assert bob_browser.get(f'/fridge/library/{alice_lib.library_id}/grants').status_code == 404
+
+    # Bob warms cold member -> Alice's enrolled node claims & fulfills the thaw task
+    assert bob_browser.post(f'/fridge/library/{alice_lib.library_id}/warm', json={'paths': ['a.mp4']}).status_code == 200
+    task = alice_lib.machine.post('/fridge/node/tasks/claim', headers=alice_lib.auth, json={'kinds': ['thaw']}).json()
+    data = blob('a.mp4', 40)
+    assert alice_lib.machine.put(
+        f"/fridge/node/cache/{task['params']['item_id']}",
+        headers={**alice_lib.auth, 'Content-Range': 'bytes 0-39/40'},
+        content=data,
+    ).status_code == 200
+    assert alice_lib.machine.post(f"/fridge/node/tasks/{task['task_id']}/complete",
+                                  headers=alice_lib.auth, json={'result': {}}).status_code == 200
+
+    # Bob mints ticket and streams content
+    minted = bob_browser.post(f'/fridge/library/{alice_lib.library_id}/ticket', json={}).json()
+    content_path = minted['base_url'].removeprefix('http://testserver') + 'a.mp4'
+    resp = reader.get(content_path)
+    assert resp.status_code == 200 and resp.content == data
+
+    # Revoke immediately invalidates Bob's existing ticket and hides the library
+    assert alice_lib.browser.delete(f'/fridge/library/{alice_lib.library_id}/grants/{grant_id}').status_code == 204
+    assert bob_browser.get('/fridge/library').json() == {'items': []}
+    assert reader.get(content_path).status_code == 404
+
+
+def test_a_capped_body_refuses_oversize_input_without_a_content_length():
+    chunks = [b'{"a":' + b' ' * 40, b'1}']
+
+    async def receive():
+        chunk = chunks.pop(0)
+        return {'type': 'http.request', 'body': chunk, 'more_body': bool(chunks)}
+
+    request = Request({'type': 'http', 'method': 'POST', 'headers': []}, receive)
+    with pytest.raises(routes.FridgeError) as refused:
+        anyio.run(routes.body, request, routes.Claim, 16)
+    assert refused.value.status == 413

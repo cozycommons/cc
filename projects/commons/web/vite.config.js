@@ -102,10 +102,10 @@ export default defineConfig(({ mode }) => {
         // Sandboxes serve same-origin placeholders (Codespaces, trips-dev --built) and need no policy;
         // the Dockerfile's COPY of dist/nginx.conf still fails loudly if a real image build lands here.
         if (codespacesSandbox || supabaseUrl === DICE_SAME_ORIGIN) return;
-        const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''));
+        const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''), clientEnv('VITE_FRIDGE_CONTENT_ORIGIN', ''));
         const template = fs.readFileSync(path.resolve(__dirname, 'nginx.conf'), 'utf8');
         this.emitFile({ type: 'asset', fileName: 'nginx.conf', source: template
-          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CREDENTIALS}', policies.credentials) });
+          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CREDENTIALS}', policies.credentials).replaceAll('${CSP_FRIDGE}', policies.fridge) });
       },
     }],
     resolve: {
@@ -134,6 +134,8 @@ export default defineConfig(({ mode }) => {
             // Shared CJS helpers must not make the entry preload Supabase.
             if (id.includes('commonjsHelpers') || id.includes('vite/preload-helper') || /node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) return 'react-vendor';
             if (id.includes('/node_modules/@supabase/')) return 'supabase-vendor';
+            if (id.includes('/node_modules/clsx/')) return 'clsx';
+            if (id.includes('/node_modules/tailwind-merge/')) return 'tailwind-merge';
             if (id.includes('/node_modules/recharts/')) return 'recharts';
             if (id.includes('/node_modules/three/build/three.core.js')) return 'three-core';
             if (id.includes('/node_modules/three/build/three.module.js')) return 'three-webgl';

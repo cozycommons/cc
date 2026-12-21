@@ -21,6 +21,7 @@ not a wildcard Supabase project or an independent runtime allowlist.
 | Images | Same origin, data URLs for CSS grain/embedded logos, blob URLs for image processing and scan textures, Supabase storage, Google account photos (`lh3.googleusercontent.com`), ESPN (`a.espncdn.com`, `g.espncdn.com`), user-provided HTTPS avatars and Venmo photos. General pages retain `https:` images because profile APIs accept arbitrary image hosts. |
 | Fantasy fallback | `https://gist.githubusercontent.com/homatthew/a417a860db31c1a9e5c13b08338b7a65/raw/` when API predictions are absent. No other gist accounts are allowed. |
 | Crowdset | API and media entry URLs are same origin. Remote media, thumbnail and preview responses redirect to signed R2 URLs; multipart PUTs also use signed R2 URLs. If hosted through this nginx image, set optional `VITE_CSP_CROWDSET_UPLOAD_ORIGIN` to that exact R2 account origin at build time, for connections and media playback. No R2 wildcard is allowed. Current separate Crowdset hosting does not use this nginx configuration. YouTube imports run on the server, without browser YouTube embeds. |
+| Cozy Fridge content | Only on the `/fridge` document: `media-src`, `img-src` and `frame-src` (PDFs) for `/fridge/c/` on optional `VITE_FRIDGE_CONTENT_ORIGIN`, or on `VITE_API_URL` when it is unset. The ticket in the path is the credential; the page never connects there. Sites and games open the content origin in a new tab, which needs no source. |
 | Arcade player | `frame-src` for `/arcade/frame` on `VITE_API_URL`, plus on optional `VITE_ARCADE_PLAYER_ORIGIN` (the credential-free player host; see `cozy-arcade.md`). The page never connects to the player origin; it only embeds it. |
 | Floor Planner / 3D | Bundled Three.js; scan bytes from the API and archive-contained texture bytes. No remote model/CDN/decoder origins. External scan textures are already rejected by the parser. |
 | OAuth and outgoing links | Google sign-in navigates to Supabase authorization, then Google; consent approves/denies via Supabase auth and navigates to its validated callback. No iframe or form POST is involved. ESPN, Venmo, connector setup and support links are ordinary navigations, not fetch destinations. |
@@ -33,12 +34,22 @@ normalized original URI before serving `index.html`. Named SPA fallback preserve
 that selection; cache headers and CSP are both retained on 200/304/error responses.
 
 Credential documents allow connections only to the exact configured API's
-`/account` and `/account/` subtree, and Supabase auth/storage. They omit analytics,
+`/account` and `/account/` subtree, the Cozy Fridge browser routes
+(`/fridge/nodes`, `/fridge/nodes/`, `/fridge/enrollments/` and
+`/fridge/settings`; never the node routes under `/fridge/node/` or
+`/fridge/enroll`), and Supabase auth/storage. They omit analytics,
 REST, realtime, gist, R2, external CSS/fonts, media and arbitrary HTTPS images.
 Their images allow local/data/blob images, the configured Supabase storage path,
 and Google account photos. Other custom profile photos render the existing
 local generated avatar on these pages. Uploading a replacement still works.
 Inline styles remain necessary for React layout and generated avatars.
+
+`/fridge`, the Cozy Fridge library, is a fourth document kind with the
+credential policy's base. Its connections are `/account`, `/account/`,
+`/fridge/library`, `/fridge/library/`, `/fridge/cache`, `/fridge/cache/`,
+`/fridge/metrics` and Supabase auth/storage; it alone adds the content path
+above to `media-src`, `img-src` and `frame-src`. Arcade lists the owner's
+fridge games through its general policy, which already reaches the API origin.
 
 The React boundary reloads the document before mounting content when navigation
 crosses between general and credential pages, including history navigation.

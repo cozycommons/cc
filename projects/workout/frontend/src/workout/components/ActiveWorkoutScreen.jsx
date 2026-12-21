@@ -11,7 +11,8 @@ import { WORKOUT_STATE } from '../constants';
 import { useActiveWorkout } from '../hooks/useActiveWorkout';
 import { useExerciseTimers, formatClock, formatCountdownClock } from '../hooks/useExerciseTimers';
 import { ExerciseBlock } from './ExerciseBlock';
-import { updateExerciseMetadata, getSelectableExercises } from '../api';
+import { updateExerciseMetadata, getSelectableExercises, peekSelectableExercises } from '../api';
+import { useWorkoutQuery } from '../useWorkoutQuery';
 import { getExerciseOverrides, setExerciseOverride, getWorkoutProfileSettings } from '../store';
 import { estimateSessionTargetSeconds, normalizeRankedExercise, formatTargetReps } from '../sessionModel';
 
@@ -92,33 +93,15 @@ function matchesExerciseSearch(exercise, query) {
 }
 
 export function AddExerciseModal({ open, excludedExerciseIds, onSelect, onClose }) {
-  const [exercises, setExercises] = React.useState([]);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState(null);
+  const selection = useWorkoutQuery(peekSelectableExercises, getSelectableExercises, { enabled: open });
+  const exercises = useMemo(() => (Array.isArray(selection.data) ? selection.data : [])
+    .map(normalizeRankedExercise).filter(exercise => exercise.id && exercise.name), [selection.data]);
+  const loading = selection.loading;
+  const error = selection.data === undefined ? selection.error?.message : null;
   const [query, setQuery] = React.useState('');
 
   React.useEffect(() => {
-    if (!open) return undefined;
-    let cancelled = false;
-    setLoading(true);
-    setExercises([]);
-    setError(null);
-    setQuery('');
-    async function load() {
-      try {
-        const response = await getSelectableExercises();
-        if (cancelled) return;
-        setExercises((Array.isArray(response) ? response : [])
-          .map(normalizeRankedExercise).filter(exercise => exercise.id && exercise.name));
-        setError(null);
-      } catch (err) {
-        if (!cancelled) setError(err?.message || 'Failed to load exercise library.');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    load();
-    return () => { cancelled = true; };
+    if (!open) setQuery('');
   }, [open]);
 
   const results = useMemo(() => {
@@ -183,8 +166,7 @@ export function AddExerciseModal({ open, excludedExerciseIds, onSelect, onClose 
   );
 }
 
-function buildInitialExerciseNotes(session) {
-  const overrides = getExerciseOverrides();
+function buildInitialExerciseNotes(session, overrides) {
   const notes = {};
   const groups = session?.groups || session?.resumeProgress?.groups || session?.blocks || session?.resumeProgress?.blocks || [];
   for (const group of groups) {
@@ -200,7 +182,44 @@ function buildInitialExerciseNotes(session) {
   return notes;
 }
 
-export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress }) {
+function WorkoutClock({
+  isVisible, isResting, startedAt, restStartedAt, restDuration, liftStartedAt, liftDuration,
+  activeExerciseName, targetSeconds, completedSets, totalSets, endRest, onReview,
+}) {
+  const timers = useExerciseTimers({
+    isVisible, isResting, startedAt, restStartedAt, restDuration, liftStartedAt, liftDuration,
+  });
+  const { elapsedSeconds } = timers;
+
+  return (
+    <header className="mb-2 rounded-[var(--radius-lg)] border border-[color:var(--border-subtle)] bg-card px-3.5 py-3 shadow-(--shadow-sm) [@media(min-height:420px)]:sticky [@media(min-height:420px)]:top-0 [@media(min-height:420px)]:z-20">
+      <div className="flex items-start justify-between gap-2">
+        <TopTimer isResting={isResting} timers={timers} activeExerciseName={activeExerciseName} />
+        <div className="flex shrink-0 flex-wrap justify-end gap-1">
+          {isResting && <Button variant="secondary" size="sm" onClick={endRest}>End rest</Button>}
+          <Button
+            variant="secondary"
+            size="sm"
+            id="finish-workout"
+            aria-label="Review workout completion"
+            onClick={onReview}
+          >
+            Finish
+          </Button>
+        </div>
+      </div>
+      <div className="mt-2 grid gap-1">
+        <div className="jk-mono flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
+          <span>Total {formatClock(elapsedSeconds)} / {formatClock(targetSeconds)}</span>
+          <span>{completedSets} / {totalSets} sets</span>
+        </div>
+        <Progress value={elapsedSeconds} max={Math.max(1, targetSeconds)} aria-label="Session time budget" />
+      </div>
+    </header>
+  );
+}
+
+export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress, isVisible = true, profileSettingsVersion }) {
   const beepAudioContextRef = React.useRef(null);
 
   const unlockBeepAudio = useCallback(() => {
@@ -270,7 +289,6 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
     totalSets,
     startedAt,
     restStartedAt,
-    exerciseStartedAt,
     liftStartedAt,
     activeExerciseId: workoutActiveExerciseId,
     formCue,
@@ -293,15 +311,17 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
     moveGroup,
     splitGroup,
   } = workout;
-  const [exerciseNotes, setExerciseNotes] = React.useState(() => buildInitialExerciseNotes(session));
+  const localExerciseOverrides = useMemo(() => getExerciseOverrides(), [session]);
+  const initialNotes = useMemo(() => buildInitialExerciseNotes(session, localExerciseOverrides), [session, localExerciseOverrides]);
+  const [exerciseNotes, setExerciseNotes] = React.useState(initialNotes);
   const [showFinishModal, setShowFinishModal] = React.useState(false);
   const [showAddExerciseModal, setShowAddExerciseModal] = React.useState(false);
   const [deleteTarget, setDeleteTarget] = React.useState(null);
   const deleteTriggerRef = React.useRef(null);
 
   React.useEffect(() => {
-    setExerciseNotes(buildInitialExerciseNotes(session));
-  }, [session]);
+    setExerciseNotes(initialNotes);
+  }, [initialNotes]);
 
   const isResting =
     state === WORKOUT_STATE.INTER_EXERCISE_REST ||
@@ -344,50 +364,15 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
     return null;
   }, [activeExerciseId, exerciseA1, exerciseA2]);
 
-  const settings = getWorkoutProfileSettings();
-  const workingTimePerSetSeconds = Number(settings?.workingTimePerSetSeconds) || 90;
-
-  const [elapsedSeconds, setElapsedSeconds] = React.useState(0);
-  React.useEffect(() => {
-    const startMs = startedAt ? Date.parse(startedAt) : NaN;
-    if (!Number.isFinite(startMs)) {
-      setElapsedSeconds(0);
-      return undefined;
-    }
-
-    const tick = () => {
-      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
-    };
-
-    tick();
-    const id = setInterval(tick, 1000);
-    document.addEventListener('visibilitychange', tick);
-    window.addEventListener('focus', tick);
-    window.addEventListener('pageshow', tick);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener('visibilitychange', tick);
-      window.removeEventListener('focus', tick);
-      window.removeEventListener('pageshow', tick);
-    };
-  }, [startedAt]);
+  const workingTimePerSetSeconds = useMemo(
+    () => getWorkoutProfileSettings().workingTimePerSetSeconds,
+    [profileSettingsVersion],
+  );
 
   const targetSeconds = useMemo(
     () => estimateSessionTargetSeconds({ groups }, { defaultWorkingSetSeconds: workingTimePerSetSeconds }),
     [groups, workingTimePerSetSeconds]
   );
-
-  const timers = useExerciseTimers({
-    state,
-    round,
-    activeExerciseId,
-    activeExercise,
-    restStartedAt,
-    restDuration,
-    workingTimePerSetSeconds,
-    exerciseStartedAt,
-    liftStartedAt,
-  });
 
   React.useEffect(() => {
     return () => {
@@ -454,10 +439,9 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
       if (Object.prototype.hasOwnProperty.call(exerciseNotes, exerciseId)) {
         return exerciseNotes[exerciseId];
       }
-      const overrides = getExerciseOverrides();
-      return String(sessionNotesByExerciseId[exerciseId] || overrides[exerciseId]?.notes || '');
+      return String(sessionNotesByExerciseId[exerciseId] || localExerciseOverrides[exerciseId]?.notes || '');
     },
-    [exerciseNotes, sessionNotesByExerciseId]
+    [exerciseNotes, localExerciseOverrides, sessionNotesByExerciseId]
   );
 
   const handleSaveExerciseNote = useCallback(async (exerciseId, nextNote) => {
@@ -483,30 +467,21 @@ export function ActiveWorkoutScreen({ session, onFinish, onCancel, onProgress })
 
   return (
     <div className="isolate h-full min-h-0 min-w-0 overflow-y-auto overscroll-y-contain bg-background touch-pan-y [@media(min-height:420px)]:scroll-pt-32">
-      <header className="mb-2 rounded-[var(--radius-lg)] border border-[color:var(--border-subtle)] bg-card px-3.5 py-3 shadow-(--shadow-sm) [@media(min-height:420px)]:sticky [@media(min-height:420px)]:top-0 [@media(min-height:420px)]:z-20">
-        <div className="flex items-start justify-between gap-2">
-          <TopTimer isResting={isResting} timers={timers} activeExerciseName={activeExercise?.name} />
-          <div className="flex shrink-0 flex-wrap justify-end gap-1">
-            {isResting && <Button variant="secondary" size="sm" onClick={endRest}>End rest</Button>}
-            <Button
-              variant="secondary"
-              size="sm"
-              id="finish-workout"
-              aria-label="Review workout completion"
-              onClick={() => setShowFinishModal(true)}
-            >
-              Finish
-            </Button>
-          </div>
-        </div>
-        <div className="mt-2 grid gap-1">
-          <div className="jk-mono flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
-            <span>Total {formatClock(elapsedSeconds)} / {formatClock(targetSeconds)}</span>
-            <span>{completedSets} / {totalSets} sets</span>
-          </div>
-          <Progress value={elapsedSeconds} max={Math.max(1, targetSeconds)} aria-label="Session time budget" />
-        </div>
-      </header>
+      <WorkoutClock
+        isVisible={isVisible}
+        isResting={isResting}
+        startedAt={startedAt}
+        restStartedAt={restStartedAt}
+        restDuration={restDuration}
+        liftStartedAt={liftStartedAt[`${activeExerciseId}:${round}`]}
+        liftDuration={Number(activeExercise?.workingSetSeconds ?? workingTimePerSetSeconds) || 0}
+        activeExerciseName={activeExercise?.name}
+        targetSeconds={targetSeconds}
+        completedSets={completedSets}
+        totalSets={totalSets}
+        endRest={endRest}
+        onReview={() => setShowFinishModal(true)}
+      />
 
       {deletedSet && (
         <div className="flex items-center gap-2 border-b border-border bg-muted px-3 py-1 text-sm">

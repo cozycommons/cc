@@ -1,4 +1,4 @@
-import { workoutStorageKey } from './account';
+import { workoutStorageKey } from './account.js';
 
 const KEYS = {
   sessions: 'workout_sessions',
@@ -29,14 +29,22 @@ function load(key) {
 }
 
 function save(key, data) {
-  localStorage.setItem(workoutStorageKey(key), JSON.stringify(data));
+  try {
+    localStorage.setItem(workoutStorageKey(key), JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ── Sessions (completed lifts) ──────────────────────────────────
 
 export function getSessions() {
   const seen = new Set();
-  return (load(KEYS.sessions) || []).filter(session => {
+  const records = load(KEYS.sessions);
+  if (!Array.isArray(records)) return [];
+  return records.filter(session => {
+    if (!session || typeof session !== 'object') return false;
     const key = session.session_id || session.id;
     if (!key) return true;
     if (seen.has(key)) return false;
@@ -53,8 +61,7 @@ export function saveSession(session) {
     : existing.id === record.id);
   if (index === -1) sessions.push(record);
   else sessions[index] = record;
-  save(KEYS.sessions, sessions);
-  return sessions;
+  return save(KEYS.sessions, sessions);
 }
 
 export function updateSession(id, patch) {
@@ -123,6 +130,18 @@ export function normalizeWorkoutProfileSettings(settings) {
     ),
     weeklySetTargets,
   };
+}
+
+export function normalizeBackendWorkoutProfileSettings(settings) {
+  return normalizeWorkoutProfileSettings({
+    workingTimePerSetSeconds: settings?.working_time_per_set_seconds,
+    weeklySetTargets: settings?.weekly_set_targets,
+  });
+}
+
+export function sameWorkoutProfileSettings(a, b) {
+  return a.workingTimePerSetSeconds === b.workingTimePerSetSeconds
+    && MUSCLE_GROUPS.every(group => a.weeklySetTargets[group] === b.weeklySetTargets[group]);
 }
 
 export function getWorkoutProfileSettings() {

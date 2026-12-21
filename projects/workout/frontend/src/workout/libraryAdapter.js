@@ -49,8 +49,11 @@ export function normalizeBackendExercise(rawExercise) {
   const equipmentLabel = String(exercise.equipment || '').trim();
   const equipment = slugify(equipmentLabel) || 'unknown';
   const overrideSets = Number(exercise.user_sets);
-  const defaultSets = Number.isInteger(overrideSets) && overrideSets > 0 ? overrideSets : 3;
-  const seedWeight = Number(exercise?.seeded_weight?.value);
+  const defaultSets = Number.isInteger(overrideSets) && overrideSets > 0
+    ? overrideSets : Number(exercise.sets?.[0]) || 3;
+  const weight = exercise.user_working_weight ?? exercise.seeded_weight?.value;
+  const seedWeight = weight == null ? NaN : Number(weight);
+  const rest = Number(exercise.user_rest_seconds ?? exercise.rest_seconds ?? 90);
 
   return {
     id: String(exercise.id || ''),
@@ -64,15 +67,15 @@ export function normalizeBackendExercise(rawExercise) {
     primaryMuscles: Array.isArray(exercise.primary) ? exercise.primary.map(slugify).filter(Boolean) : [],
     secondaryMuscles: Array.isArray(exercise.secondary) ? exercise.secondary.map(slugify).filter(Boolean) : [],
     defaultSets,
-    repRange: normalizeRange(exercise.reps, [8, 12]),
+    repRange: normalizeRange(exercise.user_rep_range, normalizeRange(exercise.reps, [8, 12])),
     seedWeight: Number.isFinite(seedWeight) ? seedWeight : null,
-    restSeconds: Number(exercise.rest_seconds) || 90,
+    restSeconds: Number.isFinite(rest) ? rest : 90,
     recoveryHours: Number(exercise.recovery_hours) || 48,
     antagonistPairs: Array.isArray(exercise.superset_with) ? exercise.superset_with.map(String) : [],
     substitutes: Array.isArray(exercise.substitutes) ? exercise.substitutes.map(String) : [],
     formCue: String(exercise.cue || ''),
     rationale: String(exercise.why || ''),
-    notes: String(exercise.notes || ''),
+    notes: String(exercise.user_notes ?? exercise.notes ?? ''),
   };
 }
 

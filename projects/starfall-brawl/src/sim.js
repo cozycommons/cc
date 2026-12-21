@@ -16,7 +16,7 @@ export const STAGES = [
   { id: 'skyhold', name: 'SKYHOLD', sub: 'Three platforms above the clouds',
     plats: [{ l: -8.2, r: 8.2, y: 0, bottom: -3.4, solid: true }, { l: -6, r: -2.3, y: 2.9 }, { l: 2.3, r: 6, y: 2.9 }, { l: -1.9, r: 1.9, y: 5.7 }],
     blast: { l: -25, r: 25, t: 20, b: -13 }, spawns: [-3.6, 3.6] },
-  { id: 'zenith', name: 'ZENITH', sub: 'One flat platform. No excuses.',
+  { id: 'zenith', name: 'ZENITH', sub: 'One flat platform',
     plats: [{ l: -9.2, r: 9.2, y: 0, bottom: -2.8, solid: true }],
     blast: { l: -26, r: 26, t: 20, b: -13 }, spawns: [-4, 4] },
   { id: 'forge', name: 'TIDAL FORGE', sub: 'A drifting platform over the foundry',

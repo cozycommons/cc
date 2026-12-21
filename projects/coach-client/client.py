@@ -10,17 +10,26 @@ import argparse
 from datetime import datetime, timezone
 import gzip
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+CLIENT_DIR = Path(__file__).resolve().parent
+if str(CLIENT_DIR) not in sys.path:
+    sys.path.insert(0, str(CLIENT_DIR))
+
+import replay_ingest  # noqa: E402
 
 MAX_REPLAY_BYTES = 25 * 1024 * 1024
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -37,29 +46,67 @@ def default_demos_dir() -> Path:
     return Path.home() / ".local" / "share" / "cozy-coach" / "demos"
 
 
+PARSER_NAMES = ("CliReader.dll", "CliReader.exe", "CliReader")
+PARSER_HOMES = ("cozy-coach", "kayo-lab")
+
+
+def _parser_in(path: Path) -> Path | None:
+    if path.is_file():
+        return path
+    if path.is_dir():
+        for name in PARSER_NAMES:
+            if (path / name).is_file():
+                return path / name
+    return None
+
+
 def discover_vrf_parser(explicit: Path | None = None) -> Path | None:
     candidates: list[Path] = []
     if explicit is not None:
         candidates.append(explicit)
     if env := os.environ.get("COACH_VRF_CLI"):
         candidates.append(Path(env))
-    local_app = os.environ.get("LOCALAPPDATA")
-    if local_app:
-        base = Path(local_app)
-        candidates.extend([
-            base / "cozy-coach" / "vrf-cli" / "ValorantReplayParser.Cli.exe",
-            base / "kayo-lab" / "vrf-cli" / "ValorantReplayParser.Cli.exe",
-            base / "cozy-coach" / "vrf-cli" / "ValorantReplayParser.exe",
-            base / "kayo-lab" / "vrf-cli" / "ValorantReplayParser.exe",
-        ])
-    for name in ("ValorantReplayParser.Cli", "ValorantReplayParser"):
-        found = shutil.which(name)
-        if found:
-            candidates.append(Path(found))
+    if local_app := os.environ.get("LOCALAPPDATA"):
+        candidates.extend(Path(local_app) / home / "vrf-cli" for home in PARSER_HOMES)
+    candidates.append(Path.home() / ".local" / "share" / "cozy-coach" / "vrf-cli")
+    if found := shutil.which("CliReader"):
+        candidates.append(Path(found))
     for cand in candidates:
-        if cand.is_file():
-            return cand
+        if (hit := _parser_in(cand)) is not None:
+            return hit
     return None
+
+
+def discover_dotnet(parser: Path) -> str | None:
+    if env := os.environ.get("COACH_DOTNET"):
+        return env
+    for name in ("dotnet.exe", "dotnet"):
+        bundled = parser.parent.parent / "dotnet" / name
+        if bundled.is_file():
+            return str(bundled)
+    return shutil.which("dotnet")
+
+
+def parser_command(parser: Path) -> list[str]:
+    if parser.suffix.lower() != ".dll":
+        return [str(parser)]
+    dotnet = discover_dotnet(parser)
+    if dotnet is None:
+        raise FileNotFoundError(f"{parser.name} needs the .NET runtime. Set COACH_DOTNET or put dotnet on PATH.")
+    return [dotnet, str(parser)]
+
+
+def load_match_json(path: Path) -> dict:
+    if path.name.lower().endswith(".gz"):
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            doc = json.load(fh)
+    else:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(doc, dict) and isinstance(doc.get("data"), dict) and "metadata" in doc["data"]:
+        doc = doc["data"]
+    if not isinstance(doc, dict):
+        raise ValueError("Match JSON root must be an object")
+    return doc
 
 
 def sha256_file(path: Path) -> str:
@@ -82,12 +129,15 @@ def list_local_demos(
     excluded = exclude_match_ids or set()
     found: list[dict] = []
     for path in demos_dir.glob("*.vrf"):
-        if not path.is_file():
-            continue
         match_id = path.stem.strip()
         if not MATCH_ID_RE.fullmatch(match_id) or match_id in excluded:
             continue
-        st = path.stat()
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
         found.append({
             "game_id": "valorant",
             "match_id": match_id,
@@ -99,17 +149,31 @@ def list_local_demos(
     return found[: max(1, limit)]
 
 
+def _atomic_replace(tmp: Path, target: Path, *, attempts: int = 8, delay: float = 0.05) -> None:
+    for attempt in range(attempts):
+        try:
+            tmp.replace(target)
+            return
+        except PermissionError:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(delay * (attempt + 1))
+
+
 def parse_demo_to_gz(
     demo_path: Path,
     *,
     out_path: Path | None = None,
     parser_path: Path | None = None,
     match_id: str | None = None,
+    match_json: Path | None = None,
     runner=subprocess.run,
 ) -> dict:
     """Convert a local .vrf (or pre-parsed .json/.json.gz) into a verified compact .json.gz."""
     if not demo_path.is_file():
         raise FileNotFoundError(f"Demo file not found: {demo_path}")
+    if match_json is not None and not match_json.is_file():
+        raise FileNotFoundError(f"Match JSON not found: {match_json}")
 
     resolved_match_id = (match_id or demo_path.name.split(".", 1)[0]).strip()
     if not MATCH_ID_RE.fullmatch(resolved_match_id):
@@ -124,50 +188,82 @@ def parse_demo_to_gz(
             doc = json.loads(fh.read().decode("utf-8"))
         if not isinstance(doc, dict):
             raise ValueError("Replay JSON root must be an object")
-        if demo_path.resolve() != target.resolve():
-            shutil.copyfile(demo_path, target)
+        if demo_path.resolve() == target.resolve():
+            size = target.stat().st_size
+            if size <= 0 or size > MAX_REPLAY_BYTES:
+                raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
+        else:
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+            os.close(fd)
+            tmp = Path(tmp_name)
+            try:
+                shutil.copyfile(demo_path, tmp)
+                size = tmp.stat().st_size
+                if size <= 0 or size > MAX_REPLAY_BYTES:
+                    raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
+                _atomic_replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
     elif lower_name.endswith(".json"):
         doc = json.loads(demo_path.read_text(encoding="utf-8"))
         if not isinstance(doc, dict):
             raise ValueError("Replay JSON root must be an object")
         compact = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        with target.open("wb") as raw_fh:
-            with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0, compresslevel=6) as gz:
-                gz.write(compact)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as raw_fh:
+                with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0, compresslevel=6) as gz:
+                    gz.write(compact)
+            size = tmp.stat().st_size
+            if size <= 0 or size > MAX_REPLAY_BYTES:
+                raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
+            _atomic_replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
     elif lower_name.endswith(".vrf"):
+        if match_json is None:
+            raise replay_ingest.ReplayPrerequisiteError(
+                "Parsing a .vrf needs the match's JSON (HenrikDev v4 match shape) to identify players and align "
+                "rounds. Pass --match-json PATH."
+            )
         cli = discover_vrf_parser(parser_path)
         if cli is None:
             raise FileNotFoundError(
-                "ValorantReplayParser CLI not found. Pass --parser PATH or set COACH_VRF_CLI."
+                "ValorantReplayParser CliReader not found. Run setup_vrf.ps1, pass --parser PATH or set COACH_VRF_CLI."
             )
-        with tempfile.TemporaryDirectory(prefix="coach-vrf-") as tmp:
-            raw_json = Path(tmp) / f"{resolved_match_id}.json"
-            proc = runner([str(cli), str(demo_path), "-o", str(raw_json)], capture_output=True, text=True, check=False)
-            if proc.returncode != 0 or not raw_json.is_file():
-                stderr = (proc.stderr or proc.stdout or "").strip()
-                raise RuntimeError(f"Replay parser failed (rc={proc.returncode}): {stderr[:300]}")
-            doc = json.loads(raw_json.read_text(encoding="utf-8"))
-            if not isinstance(doc, dict):
-                raise ValueError("Parsed replay JSON root must be an object")
-            doc.setdefault("match_id", resolved_match_id)
-            compact = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-            with target.open("wb") as raw_fh:
-                with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0, compresslevel=6) as gz:
-                    gz.write(compact)
+        doc = replay_ingest.compact_replay(
+            demo_path,
+            load_match_json(match_json),
+            parser_command(cli),
+            match_id=resolved_match_id,
+            runner=runner,
+        )
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
+            replay_ingest.write_compact(doc, tmp)
+            size = tmp.stat().st_size
+            if size <= 0 or size > MAX_REPLAY_BYTES:
+                raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
+            _atomic_replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
     else:
         raise ValueError(f"Unsupported demo file extension: {demo_path.name!r}")
 
-    size = target.stat().st_size
-    if size <= 0 or size > MAX_REPLAY_BYTES:
-        raise ValueError(f"Parsed replay size {size} bytes is outside 1..{MAX_REPLAY_BYTES}")
     digest = sha256_file(target)
-    return {
+    result = {
         "game_id": "valorant",
         "match_id": resolved_match_id,
         "output_path": str(target),
         "sha256": digest,
         "bytes": size,
     }
+    if lower_name.endswith(".vrf"):
+        result["summary"] = replay_ingest.summary(doc)
+    return result
 
 
 def _validate_upload_url(url: str) -> str:
@@ -180,18 +276,39 @@ def _validate_upload_url(url: str) -> str:
     raise ValueError("put_url must use https:// (or http://localhost for local testing)")
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
+        return None
+
+
+def urlopen(req: Request, timeout: float = 120.0):
+    return build_opener(NoRedirect()).open(req, timeout=timeout)
+
+
+class UploadError(RuntimeError):
+    def __init__(self, status: int):
+        super().__init__(f"Presigned upload failed with HTTP {status}")
+        self.status = status
+
+
 def upload_to_presigned_url(
-    file_path: Path,
+    file_path: Path | bytes | None,
     put_url: str,
     *,
     expected_sha256: str | None = None,
     timeout: float = 120.0,
+    raw_bytes: bytes | None = None,
 ) -> dict:
     """PUT a compact .json.gz replay directly to a single-use presigned URL with zero auth headers."""
-    if not file_path.is_file():
-        raise FileNotFoundError(f"Replay file not found: {file_path}")
     safe_url = _validate_upload_url(put_url)
-    raw = file_path.read_bytes()
+    if raw_bytes is not None:
+        raw = raw_bytes
+    elif isinstance(file_path, (bytes, bytearray)):
+        raw = bytes(file_path)
+    else:
+        if file_path is None or not file_path.is_file():
+            raise FileNotFoundError(f"Replay file not found: {file_path}")
+        raw = file_path.read_bytes()
     if not raw or len(raw) > MAX_REPLAY_BYTES:
         raise ValueError(f"Replay size {len(raw)} bytes is outside 1..{MAX_REPLAY_BYTES}")
 
@@ -217,12 +334,13 @@ def upload_to_presigned_url(
         with urlopen(req, timeout=timeout) as resp:
             status = int(resp.status)
     except HTTPError as err:
-        raise RuntimeError(f"Presigned upload failed with HTTP {err.code}") from None
-    except URLError as err:
-        raise RuntimeError(f"Presigned upload network error: {err.reason}") from None
+        err.close()
+        raise UploadError(err.code) from None
+    except (URLError, TimeoutError, HTTPException, ConnectionError):
+        raise RuntimeError("Presigned upload network error") from None
 
     if not 200 <= status < 300:
-        raise RuntimeError(f"Unexpected upload status: HTTP {status}")
+        raise UploadError(status)
 
     return {
         "ok": True,
@@ -246,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
     p_parse.add_argument("--out", type=Path, default=None)
     p_parse.add_argument("--parser", type=Path, default=None)
     p_parse.add_argument("--match-id", default=None)
+    p_parse.add_argument("--match-json", type=Path, default=None, help="Local match JSON (.json or .json.gz), required for .vrf")
 
     p_upload = sub.add_parser("upload", help="Upload a parsed .json.gz to a single-use presigned PUT URL")
     p_upload.add_argument("--file", type=Path, required=True)
@@ -260,7 +379,8 @@ def main(argv: list[str] | None = None) -> int:
         excluded = {item.strip() for item in args.exclude_match_ids.split(",") if item.strip()}
         result = {"demos": list_local_demos(args.demos_dir or default_demos_dir(), exclude_match_ids=excluded, limit=args.limit)}
     elif args.command == "parse":
-        result = parse_demo_to_gz(args.demo, out_path=args.out, parser_path=args.parser, match_id=args.match_id)
+        result = parse_demo_to_gz(args.demo, out_path=args.out, parser_path=args.parser, match_id=args.match_id,
+                                  match_json=args.match_json)
     elif args.command == "upload":
         result = upload_to_presigned_url(args.file, args.put_url, expected_sha256=args.expected_sha256)
     elif args.command == "inspect":

@@ -6,54 +6,41 @@ from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
-from arcade.recipes import RecipeStore, annotate_recipe, compute_recipe_id, recipe_store, router
-from commons_account.routes import current_user
+from arcade.recipes import compute_recipe_id
+from arcade.routes import router
+from tests.jwt_helpers import JwtTestIssuer
+from tests.test_coach import FakeSupabase
+
+JWT = JwtTestIssuer()
+USER_IDS = {
+    "admin": "00000000-0000-4000-8000-000000000010",
+    "alice": "00000000-0000-4000-8000-000000000011",
+    "bob": "00000000-0000-4000-8000-000000000012",
+    "user-1": "00000000-0000-4000-8000-000000000013",
+}
 
 
-class FakeRecipesDB:
-    def __init__(self):
-        self.rows: dict[str, dict] = {}
+def _as(name: str) -> dict[str, str]:
+    if name in USER_IDS:
+        return JWT.auth_header(USER_IDS[name])
+    return {"Authorization": f"Bearer {name}"}
 
-    def list(self, *, game_id=None, channel=None, include_expired=True):
-        out = []
-        now_s = int(time.time())
-        for row in self.rows.values():
-            if game_id and row["game_id"] != game_id:
-                continue
-            if channel and row["channel"] != channel:
-                continue
-            ann = annotate_recipe(row, now=now_s)
-            if not include_expired and ann["status"] == "expired":
-                continue
-            out.append(ann)
-        return out
 
-    def get(self, recipe_id):
-        row = self.rows.get(recipe_id)
-        return annotate_recipe(row) if row else None
-
-    def upsert(self, doc, *, created_by=None):
-        from arcade.recipes import validate_recipe_doc
-        clean = validate_recipe_doc(doc)
-        now_s = int(time.time())
-        expires_at = None if clean["channel"] == "stable" else now_s + int(clean["ttl_days"]) * 86400
-        row = {**clean, "expires_at": expires_at, "created_by": created_by, "created_at": "2026-12-11T00:00:00Z", "updated_at": "2026-12-11T00:00:00Z"}
-        self.rows[clean["recipe_id"]] = row
-        return annotate_recipe(row, now=now_s)
-
-    def attach(self, recipe_id, package_digest, *, ttl_days=None):
-        row = self.rows.get(recipe_id)
-        if not row:
-            return None
-        now_s = int(time.time())
-        eff_ttl = row["ttl_days"] if ttl_days is None else ttl_days
-        row["package_digest"] = package_digest
-        row["expires_at"] = None if row["channel"] == "stable" else now_s + int(eff_ttl) * 86400
-        return annotate_recipe(row, now=now_s)
-
-    def delete(self, recipe_id):
-        return self.rows.pop(recipe_id, None) is not None
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("ARCADE_PREVIEW_TOKEN", "ci-secret-token")
+    monkeypatch.delenv("ARCADE_PACKAGE_PATH", raising=False)
+    monkeypatch.setattr("arcade.recipes.user_role", lambda db, uid: "admin" if uid == USER_IDS["admin"] else "member")
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    db = FakeSupabase()
+    db.tables["arcade_package_versions"] = [{"digest": value * 64} for value in "bcd"]
+    app.state.supabase_jwt = JWT.verifier()
+    app.state.mcp_supabase = db
+    app.state.arcade_packages = SimpleNamespace(current=lambda: None)
+    return TestClient(app)
 
 
 def _sample_recipe(*, game_id="armor-mayhem", title="Instagib Pistol", channel="mod", ttl_days=14, overrides=None):
@@ -77,14 +64,8 @@ def _sample_recipe(*, game_id="armor-mayhem", title="Instagib Pistol", channel="
     }
 
 
-def test_recipe_lifecycle_canonical_hash_ttl_and_rewarm(monkeypatch):
-    monkeypatch.setenv("ARCADE_PREVIEW_TOKEN", "ci-secret-token")
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
-    db = FakeRecipesDB()
-    app.dependency_overrides[recipe_store] = lambda: db
-    client = TestClient(app)
-
+def test_recipe_lifecycle_canonical_hash_ttl_and_rewarm(client: TestClient) -> None:
+    db = client.app.state.mcp_supabase
     # Unauthenticated POST fails
     doc = _sample_recipe()
     assert client.post("/arcade/recipes", json=doc).status_code == 401
@@ -119,7 +100,7 @@ def test_recipe_lifecycle_canonical_hash_ttl_and_rewarm(monkeypatch):
     assert attached.json()["package_digest"] == digest
 
     # Simulate TTL expiration: recipe stays readable for rebuild, package_digest hidden, status -> expired
-    db.rows[doc["recipe_id"]]["expires_at"] = int(time.time()) - 10
+    db.tables["arcade_recipes"][0]["expires_at"] = int(time.time()) - 10
     expired = client.get(f"/arcade/recipes/{doc['recipe_id']}").json()
     assert expired["status"] == "expired"
     assert expired["package_digest"] is None
@@ -139,14 +120,62 @@ def test_recipe_lifecycle_canonical_hash_ttl_and_rewarm(monkeypatch):
     assert rewarmed.json()["package_digest"] == "c" * 64
 
 
-def test_stable_recipe_forbids_ttl_and_never_expires():
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
-    db = FakeRecipesDB()
-    app.dependency_overrides[recipe_store] = lambda: db
-    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="user-1")
-    client = TestClient(app)
+def test_recipe_writes_require_author_and_keep_original_owner(client: TestClient) -> None:
+    doc = _sample_recipe()
+    path = f"/arcade/recipes/{doc['recipe_id']}"
+    attachment = {"package_digest": "b" * 64, "ttl_days": 1}
+    assert client.post("/arcade/recipes", json=doc, headers=_as("alice")).status_code == 200
+    assert client.post(path + "/attach", json=attachment, headers=_as("bob")).status_code == 403
+    assert client.post("/arcade/recipes", json={**doc, **attachment}, headers=_as("bob")).status_code == 403
+    assert client.delete(path, headers=_as("bob")).status_code == 403
+    assert client.get(path).json()["ttl_days"] == 14
+    assert client.get(path).json()["status"] == "recipe_only"
+    for name in ("alice", "admin", "ci-secret-token"):
+        assert client.post("/arcade/recipes", json=doc, headers=_as(name)).status_code == 200
+        assert client.post(path + "/attach", json=attachment, headers=_as(name)).status_code == 200
+        assert client.app.state.mcp_supabase.tables["arcade_recipes"][0]["created_by"] == USER_IDS["alice"]
+    assert client.delete(path, headers=_as("alice")).status_code == 200
 
+
+def test_recipe_author_is_private_even_in_guest_catalog(client: TestClient) -> None:
+    doc = _sample_recipe(channel="stable", ttl_days=None)
+    assert client.post("/arcade/recipes", json=doc, headers=_as("alice")).status_code == 200
+    recipe = client.get(f"/arcade/recipes/{doc['recipe_id']}").json()
+    assert "created_by" not in recipe
+    assert client.get("/arcade/recipes").json()["recipes"] == [recipe]
+    assert client.get("/arcade/guest/catalog").json()["recipes"] == [recipe]
+
+
+def test_preview_recipe_cannot_be_claimed(client: TestClient) -> None:
+    doc = _sample_recipe()
+    assert client.post("/arcade/recipes", json=doc, headers=_as("ci-secret-token")).status_code == 200
+    assert client.app.state.mcp_supabase.tables["arcade_recipes"][0]["created_by"] is None
+    assert client.post("/arcade/recipes", json=doc, headers=_as("alice")).status_code == 403
+    assert client.delete(f"/arcade/recipes/{doc['recipe_id']}", headers=_as("admin")).status_code == 200
+
+
+def test_recipe_requires_published_digest_on_both_write_paths(client: TestClient) -> None:
+    doc = _sample_recipe()
+    path = f"/arcade/recipes/{doc['recipe_id']}"
+    unknown = {"package_digest": "a" * 64}
+    assert client.post("/arcade/recipes", json=doc, headers=_as("alice")).status_code == 200
+    assert client.post(path + "/attach", json=unknown, headers=_as("alice")).status_code == 400
+    assert client.post("/arcade/recipes", json={**doc, **unknown}, headers=_as("alice")).status_code == 400
+    assert client.get(path).json()["status"] == "recipe_only"
+
+
+def test_recipe_limit_only_blocks_new_rows_for_that_author(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("arcade.recipes.MAX_RECIPES_PER_USER", 1)
+    doc = _sample_recipe()
+    other = _sample_recipe(game_id="another")
+    assert client.post("/arcade/recipes", json=doc, headers=_as("alice")).status_code == 200
+    assert client.post("/arcade/recipes", json=doc, headers=_as("alice")).status_code == 200
+    assert client.post("/arcade/recipes", json=other, headers=_as("alice")).status_code == 429
+    assert client.post("/arcade/recipes", json=other, headers=_as("bob")).status_code == 200
+
+
+def test_stable_recipe_forbids_ttl_and_never_expires(client: TestClient) -> None:
+    client.headers.update(_as("user-1"))
     bad_stable = _sample_recipe(channel="stable", ttl_days=7)
     assert client.post("/arcade/recipes", json=bad_stable).status_code == 400
 
@@ -199,3 +228,31 @@ def test_multigame_package_metadata_and_flash_fallback_fps(tmp_path):
     assert rows[0]["aspect"] == "640/480"
     assert rows[0]["coop"] is True
     assert rows[0]["group"] == "Classic Games"
+
+
+def _stable_recipe(title: str, gravity: float) -> dict:
+    return _sample_recipe(title=title, channel="stable", ttl_days=None, overrides={"gravity": gravity})
+
+
+def test_portal_recipes_are_cached_until_a_recipe_write(client: TestClient) -> None:
+    db = client.app.state.mcp_supabase
+    first, second = _stable_recipe("Moon", 0.2), _stable_recipe("Mars", 0.4)
+    assert client.post("/arcade/recipes", json=first, headers=_as("alice")).status_code == 200
+    listed = client.get("/arcade/guest/catalog").json()["recipes"]
+    assert [recipe["recipe_id"] for recipe in listed] == [first["recipe_id"]]
+    db.tables["arcade_recipes"].clear()
+    assert client.get("/arcade/guest/catalog").json()["recipes"] == listed
+    assert client.post("/arcade/recipes", json=second, headers=_as("alice")).status_code == 200
+    assert [recipe["recipe_id"] for recipe in client.get("/arcade/guest/catalog").json()["recipes"]] == [second["recipe_id"]]
+
+
+def test_guest_catalog_is_publicly_cacheable_and_revalidates_by_etag(client: TestClient) -> None:
+    first = client.get("/arcade/guest/catalog")
+    assert first.headers["cache-control"] == "public, max-age=30, stale-while-revalidate=300"
+    etag = first.headers["etag"]
+    unchanged = client.get("/arcade/guest/catalog", headers={"If-None-Match": f'W/{etag}, "other"'})
+    assert (unchanged.status_code, unchanged.headers["etag"], unchanged.content) == (304, etag, b"")
+    assert client.post("/arcade/recipes", json=_stable_recipe("Moon", 0.2), headers=_as("alice")).status_code == 200
+    changed = client.get("/arcade/guest/catalog", headers={"If-None-Match": etag})
+    assert changed.status_code == 200 and changed.headers["etag"] != etag
+    assert len(changed.json()["recipes"]) == 1

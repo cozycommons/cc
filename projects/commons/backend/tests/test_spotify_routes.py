@@ -39,7 +39,7 @@ def client(db):
     app.include_router(routes.router, prefix="/spotify")
     app.include_router(account_routes.router, prefix="/account")
     account_routes._CONNECT_ATTEMPTS.clear()
-    app.dependency_overrides[account_routes.current_user] = fake_current_user
+    app.dependency_overrides[account_routes.current_user_live] = fake_current_user
     routes._OAUTH_STATES.clear()
     return TestClient(app, base_url="https://api.test")
 

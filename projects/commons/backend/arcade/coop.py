@@ -11,16 +11,18 @@ import re
 import secrets
 import threading
 import time
-from typing import Any, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from commons_account.routes import current_user
 from .controls import GAME_ID
 
 ROOM_CODE = re.compile(r"^[A-Za-z0-9_-]{3,40}$")
 MAX_ROOMS = 200
+MAX_ROOMS_PER_USER = 5
+MAX_SIGNAL_BYTES = 32 * 1024
 MAX_SIGNALS_PER_ROOM = 256
 IDLE_TTL_S = 15 * 60
 
@@ -33,6 +35,7 @@ class CoopRoom:
     game_id: str
     host_user_id: str
     host_name: str
+    guest_user_id: str | None = None
     created_at: float = field(default_factory=time.time)
     touched_at: float = field(default_factory=time.time)
     signals: list[dict] = field(default_factory=list)
@@ -51,17 +54,39 @@ class CoopHub:
         for code in stale:
             del self._rooms[code]
 
+    def _check_room_limit(self, user_id: str) -> None:
+        count = sum(user_id in (room.host_user_id, room.guest_user_id) for room in self._rooms.values())
+        if count >= MAX_ROOMS_PER_USER:
+            raise HTTPException(429, "Co-op room limit reached for this player")
+
+    def _participant_room(self, code: str, role: str, user_id: str) -> CoopRoom:
+        room = self._rooms.get(code)
+        if room is None:
+            raise KeyError("Unknown co-op room")
+        if role == "host":
+            if room.host_user_id != user_id:
+                raise HTTPException(403, "Only the room host can signal as host")
+        elif room.host_user_id == user_id or room.guest_user_id not in (None, user_id):
+            raise HTTPException(403, "Guest seat unavailable")
+        elif room.guest_user_id is None:
+            self._check_room_limit(user_id)
+            room.guest_user_id = user_id
+        return room
+
     def create_room(self, game_id: str, host_user_id: str, host_name: str, code: str | None = None) -> dict:
         if not GAME_ID.match(game_id):
             raise ValueError("Invalid game_id")
         now = time.time()
         with self._lock:
             self._sweep(now)
-            if len(self._rooms) >= self.max_rooms:
-                raise RuntimeError("Co-op room limit reached")
             room_code = code or secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8].lower()
             if not ROOM_CODE.fullmatch(room_code):
                 raise ValueError("Invalid room code")
+            if room_code in self._rooms:
+                raise HTTPException(409, "Co-op room already exists")
+            self._check_room_limit(host_user_id)
+            if len(self._rooms) >= self.max_rooms:
+                raise RuntimeError("Co-op room limit reached")
             room = CoopRoom(code=room_code, game_id=game_id, host_user_id=host_user_id,
                             host_name=host_name or "Player", created_at=now, touched_at=now)
             self._rooms[room_code] = room
@@ -71,11 +96,12 @@ class CoopHub:
         now = time.time()
         with self._lock:
             self._sweep(now)
-            rooms = [r for r in self._rooms.values() if game_id is None or r.game_id == game_id]
+            rooms = [r for r in self._rooms.values()
+                     if r.guest_user_id is None and (game_id is None or r.game_id == game_id)]
             rooms.sort(key=lambda r: r.created_at, reverse=True)
             return [self._summary(r) for r in rooms]
 
-    def post_signal(self, room_code: str, sender: str, kind: str, payload: Any) -> int:
+    def post_signal(self, room_code: str, sender: str, kind: str, payload: dict | None, *, user_id: str) -> int:
         if not ROOM_CODE.fullmatch(room_code or ""):
             raise ValueError("Invalid room code")
         if sender not in ("host", "guest") or kind not in ("offer", "answer", "ice"):
@@ -83,16 +109,14 @@ class CoopHub:
         now = time.time()
         with self._lock:
             self._sweep(now)
-            room = self._rooms.get(room_code)
-            if room is None:
-                raise KeyError("Unknown co-op room")
+            room = self._participant_room(room_code, sender, user_id)
             if len(room.signals) >= MAX_SIGNALS_PER_ROOM:
                 raise RuntimeError("Room signaling buffer full")
             room.touched_at = now
             room.signals.append({"from": sender, "kind": kind, "payload": payload})
             return len(room.signals)
 
-    def poll_signals(self, room_code: str, recipient: str, since: int = 0) -> tuple[list[dict], int]:
+    def poll_signals(self, room_code: str, recipient: str, since: int = 0, *, user_id: str) -> tuple[list[dict], int]:
         if not ROOM_CODE.fullmatch(room_code or ""):
             raise ValueError("Invalid room code")
         if recipient not in ("host", "guest"):
@@ -100,9 +124,7 @@ class CoopHub:
         now = time.time()
         with self._lock:
             self._sweep(now)
-            room = self._rooms.get(room_code)
-            if room is None:
-                raise KeyError("Unknown co-op room")
+            room = self._participant_room(room_code, recipient, user_id)
             room.touched_at = now
             start = max(0, int(since))
             msgs = [m for m in room.signals[start:] if m["from"] != recipient]
@@ -170,9 +192,18 @@ def create_coop_room(payload: CreateCoopRoomRequest, request: Request,
 
 
 @router.post("/coop/signal")
-def post_coop_signal(payload: CoopSignalRequest, user=Depends(current_user), hub: CoopHub = Depends(coop_hub)):
+async def post_coop_signal(request: Request, user=Depends(current_user), hub: CoopHub = Depends(coop_hub)):
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_SIGNAL_BYTES:
+            raise HTTPException(413, "Co-op signal exceeds size limit")
+        body.extend(chunk)
     try:
-        seq = hub.post_signal(payload.room, payload.sender, payload.kind, payload.payload)
+        payload = CoopSignalRequest.model_validate_json(body)
+    except ValidationError:
+        raise HTTPException(422, "Invalid co-op signal") from None
+    try:
+        seq = hub.post_signal(payload.room, payload.sender, payload.kind, payload.payload, user_id=str(user.id))
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except KeyError:
@@ -185,20 +216,22 @@ def post_coop_signal(payload: CoopSignalRequest, user=Depends(current_user), hub
 @router.get("/coop/signal")
 def poll_coop_signal(
     room: str,
+    request: Request,
+    response: Response,
     recipient: Literal["host", "guest"] = "guest",
     since: int = 0,
-    request: Request = None,
     user=Depends(current_user),
     hub: CoopHub = Depends(coop_hub),
 ):
     # Support `?for=host|guest` (exact sdk/coop/coop.mjs query param name).
-    role = request.query_params.get("for", recipient) if request else recipient
+    role = request.query_params.get("for", recipient)
     if role not in ("host", "guest"):
         raise HTTPException(400, "Invalid recipient")
     try:
-        msgs, nxt = hub.poll_signals(room, role, since)
+        msgs, nxt = hub.poll_signals(room, role, since, user_id=str(user.id))
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
     except KeyError:
         raise HTTPException(404, "Unknown co-op room") from None
+    response.headers["Cache-Control"] = "private, no-store"
     return {"messages": msgs, "next": nxt}

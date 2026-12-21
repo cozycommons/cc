@@ -1,11 +1,15 @@
-import { workoutStorageKey } from './account';
+import { getWorkoutAccount, subscribeWorkoutAccountChange, workoutStorageKey } from './account.js';
+import { clearActiveWorkoutSession, saveActiveWorkoutSession } from './api.js';
+
+import { accountEpoch, isAccountEpoch } from './queryCache.js';
+import { getSessions } from './store.js';
 
 import {
   SESSION_SOURCE,
   canonicalSessionFromLegacyBlocks,
   createCanonicalSession,
   legacyBlocksFromCanonicalSession,
-} from './sessionModel';
+} from './sessionModel.js';
 const CURRENT_SESSION_STORAGE_KEY = 'currentSession';
 const COMPLETED_SESSION_STORAGE_PREFIX = 'sessions:';
 
@@ -20,20 +24,22 @@ function readJson(key) {
 }
 
 function writeJson(key, value) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return false;
   try {
     localStorage.setItem(workoutStorageKey(key), JSON.stringify(value));
+    return true;
   } catch {
-    // Ignore quota / serialization failures to avoid blocking the UI.
+    return false;
   }
 }
 
 function removeKey(key) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return false;
   try {
     localStorage.removeItem(workoutStorageKey(key));
+    return true;
   } catch {
-    // Ignore storage failures to avoid blocking the UI.
+    return false;
   }
 }
 
@@ -111,6 +117,10 @@ export function isSessionCompleted(sessionId) {
   return Boolean(sessionId && readJson(`${COMPLETED_SESSION_STORAGE_PREFIX}${sessionId}`));
 }
 
+function hasCompletedSessionRecord(sessionId) {
+  return getSessions().some(record => (record.session_id || record.id) === sessionId);
+}
+
 export function toCurrentSessionSnapshot(session, progressSnapshot = null) {
   if (!session?.id || isSessionCompleted(session.id)) return null;
   const progress = progressSnapshot ?? session.resumeProgress;
@@ -139,13 +149,20 @@ export function toCurrentSessionSnapshot(session, progressSnapshot = null) {
     title: canonicalSession.title || session.title || session.name || 'Workout Session',
     startTime: canonicalSession.startTime || session.startTime || null,
     resumeProgress: normalizedProgress,
-    updatedAt: session.updatedAt || new Date().toISOString(),
+    updatedAt: normalizeSessionTimestamp(session.updatedAt) || new Date().toISOString(),
+    hasRemoteSync: session.hasRemoteSync === true,
+    localDirty: typeof session.localDirty === 'boolean' ? session.localDirty : session.hasRemoteSync !== true,
+    lastSyncedUpdatedAt: normalizeSessionTimestamp(session.lastSyncedUpdatedAt),
   };
 }
 
 export function toActiveSessionPersistencePayload(session, progressSnapshot = null) {
   const snapshot = toCurrentSessionSnapshot(session, progressSnapshot);
   if (!snapshot) return null;
+  return persistencePayload(snapshot);
+}
+
+function persistencePayload(snapshot) {
   return {
     session_id: snapshot.id,
     session: {
@@ -165,30 +182,191 @@ export function toActiveSessionPersistencePayload(session, progressSnapshot = nu
 export function loadCurrentSessionSnapshot() {
   const parsed = readJson(CURRENT_SESSION_STORAGE_KEY);
   if (!parsed || typeof parsed !== 'object') return null;
-  if (isSessionCompleted(parsed.id)) {
+  if (isSessionCompleted(parsed.id) || hasCompletedSessionRecord(parsed.id)) {
     clearCurrentSessionSnapshot();
     return null;
   }
-  const snapshot = toCurrentSessionSnapshot(parsed, parsed.resumeProgress);
-  if (!snapshot) return null;
-  return {
-    ...snapshot,
-    updatedAt: parsed.updatedAt || snapshot.updatedAt,
-  };
+  return toCurrentSessionSnapshot(parsed, parsed.resumeProgress);
+}
+
+export function normalizeSessionTimestamp(value) {
+  if (typeof value !== 'string' || !value) return null;
+  const iso = value.replace(' ', 'T');
+  const millis = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`);
+  return Number.isFinite(millis) ? new Date(millis).toISOString() : null;
+}
+
+export function reconcileActiveSession(active) {
+  const local = loadCurrentSessionSnapshot();
+  if (active === null && local?.hasRemoteSync && !local.localDirty) {
+    clearCurrentSessionSnapshot();
+    return null;
+  }
+  if (!active?.session_id) return local;
+  if (local?.id !== active.session_id && hasCompletedSessionRecord(active.session_id)) return local;
+
+  const updatedAt = normalizeSessionTimestamp(active.updated_at);
+  if (local?.id === active.session_id && (local.localDirty || (updatedAt && local.updatedAt > updatedAt))) {
+    return { ...local, localDirty: true };
+  }
+  const remote = toCurrentSessionSnapshot({
+    ...active.session,
+    id: active.session_id,
+    resumeProgress: active.progress,
+    updatedAt,
+    hasRemoteSync: true,
+    localDirty: false,
+    lastSyncedUpdatedAt: updatedAt,
+  });
+  if (remote) writeJson(CURRENT_SESSION_STORAGE_KEY, remote);
+  return remote ?? local;
 }
 
 export function saveCurrentSessionSnapshot(session, progressSnapshot = null) {
   const snapshot = toCurrentSessionSnapshot(session, progressSnapshot);
-  if (!snapshot) return null;
-  writeJson(CURRENT_SESSION_STORAGE_KEY, snapshot);
-  return snapshot;
+  return Boolean(snapshot && writeJson(CURRENT_SESSION_STORAGE_KEY, snapshot));
 }
 
-export function clearCurrentSessionSnapshot() {
-  removeKey(CURRENT_SESSION_STORAGE_KEY);
+export function clearCurrentSessionSnapshot(sessionId) {
+  if (sessionId && readJson(CURRENT_SESSION_STORAGE_KEY)?.id !== sessionId) return false;
+  return removeKey(CURRENT_SESSION_STORAGE_KEY);
 }
 
 export function saveCompletedSessionSnapshot(sessionId, record) {
-  if (!sessionId || !record) return;
-  writeJson(`${COMPLETED_SESSION_STORAGE_PREFIX}${sessionId}`, record);
+  return Boolean(sessionId && record && writeJson(`${COMPLETED_SESSION_STORAGE_PREFIX}${sessionId}`, record));
+}
+
+export function createActiveSessionWriter(write, delay = 300) {
+  let timer;
+  let queued;
+  let ready = false;
+  const inFlight = new Set();
+
+  function drain(keepalive = false) {
+    if (!queued || !ready || (!keepalive && inFlight.size)) return;
+    if (keepalive && [...inFlight].some(request => request.keepalive)) return;
+    const { payload, onSaved, onConflict } = queued;
+    const canKeepalive = keepalive && new TextEncoder().encode(JSON.stringify(payload)).length < 60_000;
+    if (inFlight.size && !canKeepalive) return;
+    queued = undefined;
+    ready = false;
+    const request = { sessionId: payload.session_id, keepalive: canKeepalive };
+    inFlight.add(request);
+    request.settled = (async () => {
+      try {
+        const response = await write(payload, { keepalive: canKeepalive });
+        onSaved?.(response);
+      } catch (error) {
+        if (error.status === 409) onConflict?.();
+        else if (!error.isAuthError) console.warn('Failed to sync active workout progress.', error);
+      } finally {
+        inFlight.delete(request);
+        drain();
+      }
+    })();
+  }
+
+  return {
+    queue(payload, { onSaved, onConflict } = {}) {
+      queued = { payload, onSaved, onConflict };
+      ready = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        ready = true;
+        drain();
+      }, delay);
+    },
+    flush({ keepalive = false } = {}) {
+      clearTimeout(timer);
+      ready = true;
+      drain(keepalive);
+    },
+    cancel(sessionId) {
+      if (!sessionId || queued?.payload.session_id === sessionId) {
+        clearTimeout(timer);
+        queued = undefined;
+        ready = false;
+      }
+      const requests = [...inFlight].filter(request => !sessionId || request.sessionId === sessionId);
+      if (requests.length) return Promise.all(requests.map(request => request.settled));
+    },
+  };
+}
+
+let activeWriter;
+
+subscribeWorkoutAccountChange(() => {
+  activeWriter?.cancel();
+  activeWriter = undefined;
+});
+
+export function persistActiveSessionProgress(session, progress, onConflict) {
+  const account = getWorkoutAccount();
+  const snapshot = toCurrentSessionSnapshot(session, progress);
+  if (!snapshot || !account) return false;
+
+  const epoch = accountEpoch(account);
+  if (!activeWriter) {
+    activeWriter = {
+      ...createActiveSessionWriter((payload, options) => saveActiveWorkoutSession(payload, { ...options, account, epoch })),
+      id: crypto.randomUUID(),
+      revision: 0,
+    };
+  }
+  const writer = activeWriter;
+  const previous = readJson(CURRENT_SESSION_STORAGE_KEY);
+  const sameSession = previous?.id === snapshot.id;
+  const updatedAt = new Date(Math.max(Date.now(), sameSession ? Date.parse(previous.updatedAt) + 1 || 0 : 0)).toISOString();
+  const local = {
+    ...snapshot,
+    localDirty: true,
+    hasRemoteSync: sameSession ? previous.hasRemoteSync === true : snapshot.hasRemoteSync,
+    lastSyncedUpdatedAt: sameSession ? normalizeSessionTimestamp(previous.lastSyncedUpdatedAt) : snapshot.lastSyncedUpdatedAt,
+    updatedAt,
+  };
+  const saved = writeJson(CURRENT_SESSION_STORAGE_KEY, local);
+  const revision = ++writer.revision;
+  const isCurrent = () => getWorkoutAccount() === account && isAccountEpoch(account, epoch) && activeWriter === writer;
+  writer.queue({ ...persistencePayload(local), writer_id: writer.id, revision }, {
+    onSaved(remote) {
+      if (!saved || !isCurrent() || revision !== writer.revision || remote?.session_id !== local.id) return;
+      const latest = readJson(CURRENT_SESSION_STORAGE_KEY);
+      const syncedAt = normalizeSessionTimestamp(remote.updated_at);
+      if (latest?.updatedAt === updatedAt && JSON.stringify(latest) === JSON.stringify(local)) {
+        saveCurrentSessionSnapshot({
+          ...latest, updatedAt: syncedAt ?? latest.updatedAt, localDirty: false, lastSyncedUpdatedAt: syncedAt, hasRemoteSync: true,
+        });
+      }
+    },
+    onConflict() {
+      if (!isCurrent()) return;
+      writer.cancel(local.id);
+      clearCurrentSessionSnapshot(local.id);
+      onConflict?.();
+    },
+  });
+  return saved;
+}
+
+export function cancelPendingActiveSessionSync(sessionId) {
+  return activeWriter?.cancel(sessionId);
+}
+
+export function discardActiveSession(sessionId) {
+  cancelPendingActiveSessionSync(sessionId);
+  clearCurrentSessionSnapshot(sessionId);
+  return clearActiveWorkoutSession(sessionId, { writerId: activeWriter?.id });
+}
+
+export function listenForActiveSessionFlush() {
+  const flush = () => activeWriter?.flush({ keepalive: true });
+  const flushOnHide = () => {
+    if (document.visibilityState === 'hidden') flush();
+  };
+  document.addEventListener('visibilitychange', flushOnHide);
+  window.addEventListener('pagehide', flush);
+  return () => {
+    document.removeEventListener('visibilitychange', flushOnHide);
+    window.removeEventListener('pagehide', flush);
+  };
 }
