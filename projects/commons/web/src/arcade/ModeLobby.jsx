@@ -8,7 +8,10 @@ import ArcadeSubNav from './ArcadeSubNav';
 import RecipesShelf from './RecipesShelf';
 
 function resolveThumb(game) {
-  return playerAssetUrl(game?.thumb_url);
+  const raw = game?.thumb_url;
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return playerAssetUrl(raw);
 }
 
 const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
@@ -92,6 +95,26 @@ const CLASSICS = {
     genre: 'Action', by: 'Sky9 Games', site: 'Armor Games', year: 2013,
     summary: 'Build a squad of five soldier classes and take on the campaign.',
     controls: {Move: 'A / D', Jump: 'W / ↑', Crouch: 'S / ↓', 'Aim & fire': 'Mouse', Reload: 'R / Right click', Switch: 'Q / Shift', Killstreak: 'E / Ctrl'},
+  },
+  'bejeweled-blitz': {
+    genre: 'Puzzle', by: 'PopCap Games', site: 'Classic Flash', year: 2009,
+    summary: 'Sixty seconds of classic gem-matching cascades, Flame Gems, Star Gems, and Hypercubes.',
+    controls: {Swap: 'Click / Tap two adjacent gems'},
+  },
+  'bejeweled-2': {
+    genre: 'Puzzle', by: 'PopCap Games', site: 'Classic Flash', year: 2004,
+    summary: 'Classic and Action match-3 gem puzzling from PopCap.',
+    controls: {Swap: 'Click / Tap two adjacent gems'},
+  },
+  'bejeweled-twist': {
+    genre: 'Puzzle', by: 'PopCap Games', site: 'Classic Flash', year: 2008,
+    summary: 'Rotate 2×2 clusters of gems clockwise to spark chains and Flame Gems.',
+    controls: {Rotate: 'Click / Tap a 2×2 cluster'},
+  },
+  'plants-vs-zombies': {
+    genre: 'Tower Defense', by: 'PopCap Games', site: 'Classic Flash', year: 2009,
+    summary: 'Collect sunlight, plant Peashooters and Wall-nuts, and keep zombies off the lawn.',
+    controls: {'Collect & plant': 'Click / Tap'},
   },
   'halo-ce': {
     genre: 'Xbox · FPS', by: 'Bungie · OpenCE', site: 'WebGL 2', year: 2001,
@@ -484,6 +507,7 @@ export default function ModeLobby({
                 onClick={() => onLaunchExternal?.(svc.id)}
                 aria-label={svc.title}
               >
+                <Cover game={svc} />
                 <span className="portal-card-head">
                   <strong>{svc.title}</strong>
                   <span className="portal-tag">{svc.group || 'Hosted Worlds'}</span>
