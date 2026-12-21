@@ -2842,10 +2842,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and url.path == "/api/tape/status":
                 return self.send_json(200, UPLOADS.status())
             if method == "POST" and url.path in ("/api/tape/connect", "/api/tape/disconnect"):
-                host = self.headers.get("Host", "")
-                if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"} or (
-                    self.headers.get("Origin") != f"http://{host}" or self.headers.get_content_type() != "application/json"
-                ):
+                if self.headers.get_content_type() != "application/json":
                     raise ApiError(403, "Open Tools on this PC.")
                 if url.path == "/api/tape/connect":
                     TAPE.connect()
@@ -2943,11 +2940,27 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _allowed_hosts(self) -> set[str]:
+        bound, port = self.server.server_address[:2]
+        names = {"127.0.0.1", "localhost", "[::1]"}
+        if bound not in ("", "0.0.0.0", "::"):
+            names.add(f"[{bound}]" if ":" in bound else bound)
+        return {f"{name}:{port}" for name in names}
+
+    def _from_this_app(self) -> bool:
+        host = self.headers.get("Host", "")
+        if host not in self._allowed_hosts():
+            return False
+        return self.command == "GET" or self.headers.get("Origin") == f"http://{host}"
+
     def _serve(self) -> None:
         global _last_request, _active_requests
         with _CACHE_LOCK:
             _active_requests += 1
         try:
+            if not self._from_this_app():
+                self.send_json(403, {"error": "Open Tape Client from this computer."})
+                return
             self.route(self.command)
         finally:
             with _CACHE_LOCK:
