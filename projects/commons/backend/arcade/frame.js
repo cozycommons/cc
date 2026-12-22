@@ -890,10 +890,12 @@ addEventListener('message', async event => {
         }
       });
     }
+    const isTouchDevice = Boolean(window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
     await player.ruffle().load({url: base + '/assets/' + launch.entry,
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
       parameters: {...(shelled && launch.shell_mode ? {startMode: launch.shell_mode} : {}),
+        ...(shelled && isTouchDevice ? {touch: '1'} : {}),
         ...playerVars(launch.player),
         ...roomsVars(rooms),
         ...(launch.state_sync === true ? {stateUrl: base + '/compat/state'} : {}),
@@ -906,6 +908,9 @@ addEventListener('message', async event => {
     syncCanvas();
     player.focus({preventScroll: true});
     enableTouch(player);
+    if (shelled && isTouchDevice && typeof player.as3_touchActive === 'function') {
+      try { player.as3_touchActive(true); } catch {}
+    }
     if (launch.coop && launch.game === 'boxhead-2play') bindCoop(player);
     send('arcade-input-ready');
   } catch {

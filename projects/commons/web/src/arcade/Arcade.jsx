@@ -204,7 +204,9 @@ export default function Arcade() {
   const [away, setAway] = useState(false);
   const isTouchDevice = useRef(Boolean(window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0)).current;
   const isIOS = useRef(Boolean(/iPad|iPhone|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))).current;
+  // Rstris Friends uses native swipe/tap gestures on touch devices; keep the D-pad opt-in for shell.
   const [touch, setTouch] = useState(isTouchDevice);
+  const [shellPad, setShellPad] = useState(false);
   const [haptics, setHaptics] = useState(false);
   const standalone = Boolean(
     window.matchMedia?.('(display-mode: standalone)').matches
@@ -550,9 +552,11 @@ export default function Arcade() {
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
   const padSupported = !classicLaunch || boxheadCabinet;
-  const showPad = touch && padSupported && touchAvailable && inputReady && !finished;
+  const padOn = shell ? shellPad : touch;
+  const togglePad = () => (shell ? setShellPad(value => !value) : setTouch(value => !value));
+  const showPad = padOn && padSupported && touchAvailable && inputReady && !finished;
   useEffect(() => {
-    if (!inputReady || showPad) {setAway(false); return;}
+    if (!inputReady || showPad || (shell && isTouchDevice)) {setAway(false); return;}
     frame.current?.contentWindow?.focus();
     let timer;
     // Focus moves into the frame after the page's blur, so read it once the move settles.
@@ -838,7 +842,7 @@ export default function Arcade() {
         </button>}
         {!ephemeral && <button type="button" aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel"
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('runs', event)}>Your runs</button>}
-        {touchAvailable && touch && navigator.vibrate && <button type="button" aria-pressed={haptics}
+        {touchAvailable && padOn && navigator.vibrate && <button type="button" aria-pressed={haptics}
           onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
         <button type="button" onMouseDown={event => event.preventDefault()}
           onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
@@ -931,8 +935,8 @@ export default function Arcade() {
           {(touch || isIOS) && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">For true fullscreen on iPhone, tap Safari’s Share menu → Add to Home Screen, then open Cozy Arcade.</p>}
           </>}
-        </ModeLobby> : <div className="arcade-layout" data-touch={padSupported && touch && touchAvailable || undefined} data-centered={unifiedCabinet || undefined}>
-        <div className="arcade-stage" ref={stage} data-touch={padSupported && touch && touchAvailable || undefined}
+        </ModeLobby> : <div className="arcade-layout" data-touch={padSupported && padOn && touchAvailable || undefined} data-centered={unifiedCabinet || undefined}>
+        <div className="arcade-stage" ref={stage} data-touch={padSupported && padOn && touchAvailable || undefined}
           data-shell-pad={(shell || boxheadCabinet) && touchAvailable || undefined}
           data-immersive={immersive || undefined}
           data-portrait-fill={shell || undefined}
@@ -958,17 +962,17 @@ export default function Arcade() {
             {standalone && <button type="button" className="arcade-immersive-btn" onMouseDown={event => event.preventDefault()}
               onClick={goToCatalog} disabled={launching}>← Games</button>}
             <div className="arcade-immersive-actions">
-              {(shell || (boxheadCabinet && (isTouchDevice || touch))) && touchAvailable && <button type="button" className="arcade-immersive-btn"
-                aria-pressed={touch} onMouseDown={event => event.preventDefault()}
-                onClick={() => setTouch(value => !value)}>{touch ? 'Hide pad' : 'Show pad'}</button>}
+              {(shell || (boxheadCabinet && (isTouchDevice || padOn))) && touchAvailable && <button type="button" className="arcade-immersive-btn"
+                aria-pressed={padOn} onMouseDown={event => event.preventDefault()}
+                onClick={togglePad}>{padOn ? 'Hide pad' : 'Show pad'}</button>}
               <button type="button" className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
                 onClick={exitFullscreen}>Exit fullscreen</button>
             </div>
           </div>
           {padSupported && showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} onAim={boxheadCabinet ? touchAim : undefined} haptics={haptics}/>}
-          {(shell || (boxheadCabinet && (isTouchDevice || touch))) && touchAvailable && <div className="arcade-shell-pad-toggle">
-            <button type="button" aria-expanded={touch} onMouseDown={event => event.preventDefault()}
-              onClick={() => setTouch(value => !value)}>{touch ? 'Hide buttons' : 'Show buttons'}</button>
+          {(shell || (boxheadCabinet && (isTouchDevice || padOn))) && touchAvailable && <div className="arcade-shell-pad-toggle">
+            <button type="button" aria-expanded={padOn} onMouseDown={event => event.preventDefault()}
+              onClick={togglePad}>{padOn ? 'Hide buttons' : 'Show buttons'}</button>
           </div>}
         </div>
         {shell ? <section className="arcade-shell-strip" aria-label="Tetris Friends overview">
