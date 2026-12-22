@@ -11,6 +11,25 @@ opens that mode's page without starting a run. Mode links and browser Back
 leave the player. The Player Card's Sprint time is the fastest completed
 40-line finish in the returned run history, not an all-time standing.
 
+## Pages
+
+Every game is reached from its card on `/arcade` or `/arcade/lobbies`. Nothing
+on an Arcade page opens raw Cozy Fridge files; Fridge content reaches a game
+only through that game's own lobby (OpenBF maps, MWR saves).
+
+| Route | Purpose | Guest | Signed in | Launch path |
+| --- | --- | --- | --- | --- |
+| `/arcade` | Home: Xbox spotlight, Classic Games, Friends Servers | Classic Flash and Tetris play as guest; spotlight shows "Sign in to play" | Adds run history, recipes, co-op rooms | Card → `/arcade?game=<id>` → Ruffle player |
+| `/arcade?game=<id>` | One game's detail page | Play as guest | Play, saved runs | In-page player |
+| `/arcade/lobbies` | Multiplayer index: MWR, Halo, OpenBF, Minecraft | Links visible | Links into each lobby | Card → lobby route |
+| `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
+| `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
+| `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) rooms | Sign-in prompt | Rooms, `?play=1` starts a match | Web bundle; the player's own media in OPFS |
+| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) rooms | Sign-in prompt | Rooms, Fridge maps | Web bundle |
+| `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
+| `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
+| `/arcade/s/:code` | Secret web-bundle share link | Plays | Plays, profile sync | Player origin |
+
 ## Catalog and package versions
 
 A package's `manifest.json` (version 3) lists its games under `games`, each with
