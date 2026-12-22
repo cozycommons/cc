@@ -957,8 +957,13 @@ def ticket(library_id: UUID, request: Request, user=Depends(current_user), fridg
         raise FridgeError(503, 'unavailable')
     app_slug, app_origin = app_caller_scope(request)
     readable_library(fridge, str(user.id), library_id, app_slug)
+    return library_ticket(request, config, str(user.id), str(library_id), app_origin)
+
+
+def library_ticket(request: Request, config: CacheConfig, viewer_user_id: str, library_id: str,
+                   origin: str | None = None) -> dict:
     expires_at = int(time.time()) + cache.TICKET_SECONDS
-    minted = cache.mint_ticket(config.ticket_secret, str(user.id), str(library_id), expires_at, origin=app_origin)
+    minted = cache.mint_ticket(config.ticket_secret, viewer_user_id, library_id, expires_at, origin=origin)
     base = config.content_origin or str(request.base_url).rstrip('/')
     return {'base_url': f'{base}/fridge/c/{minted}/',
             'expires_at': datetime.fromtimestamp(expires_at, timezone.utc).isoformat(),
