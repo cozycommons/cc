@@ -315,3 +315,33 @@ func TestLocatorStreamsDirectlyByIDWithoutMetadataLookups(t *testing.T) {
 		t.Fatalf("queries=%d ranges=%v", queries, f.ranges)
 	}
 }
+
+func TestFilesInSameNamedFoldersAreAllFound(t *testing.T) {
+	f := newFakeDrive(t)
+	root := f.add("root", "coldstore", folderMime, nil)
+	for _, host := range []string{"a", "b"} {
+		logs := f.add(root.id, "access", folderMime, nil)
+		hour := f.add(logs.id, "hour", folderMime, nil)
+		f.add(hour.id, host+".jsonl", "application/octet-stream", []byte(host))
+	}
+	ctx := context.Background()
+	d := New(Options{API: f.srv.URL, HTTP: f.srv.Client(), Root: "coldstore", Interval: time.Microsecond})
+	listed, err := d.List(ctx, "access")
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("list = %+v %v", listed, err)
+	}
+	for _, info := range listed {
+		obj, err := d.Open(ctx, info.Path)
+		if err != nil {
+			t.Fatalf("%s is listed but does not open: %v", info.Path, err)
+		}
+		obj.Close()
+	}
+	before := len(f.files)
+	if _, err := d.Put(ctx, "access/hour/b.jsonl", strings.NewReader("bb"), 2); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := d.Stat(ctx, "access/hour/b.jsonl"); err != nil || st.Size != 2 || len(f.files) != before {
+		t.Fatalf("stat %+v %v, files %d -> %d", st, err, before, len(f.files))
+	}
+}
