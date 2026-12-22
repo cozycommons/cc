@@ -56,6 +56,7 @@ MAX_WAITERS = 8
 POLL_SECONDS = 0.5
 SWEEP_SECONDS = 300.0
 READ_BLOCK = 1 << 20
+WHOLE_REPLY_BYTES = 16 << 20
 HOT_CONTENT_CACHE_TTL_S = 15.0
 HOT_CONTENT_CACHE_MAX = 512
 UPLOAD_HASH_CACHE_MAX = 128
@@ -1175,6 +1176,10 @@ def wait_for(fridge: Store, item_id: str, position: int) -> dict:
         return wait_on_bell(fridge, item_id, position)
     finally:
         WAITERS.release()
+
+
+def wait_for_range(fridge: Store, item_id: str, start: int, end: int) -> dict:
+    return wait_for(fridge, item_id, end if end - start < WHOLE_REPLY_BYTES else start)
 
 
 def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:

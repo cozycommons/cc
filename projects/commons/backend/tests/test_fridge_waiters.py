@@ -33,3 +33,20 @@ def test_waiting_on_a_thaw_is_bounded_and_answers_retry_when_full(monkeypatch):
 
     assert fridge_routes.wait_for(store, "hot", 50)["state"] == "hot"
     assert fridge_routes.wait_for(store, "filling", 5)["bytes_ready"] == 10
+
+
+def test_a_short_range_waits_for_its_last_byte_so_it_is_never_cut_off(monkeypatch):
+    monkeypatch.setattr(fridge_routes, "WAIT_SECONDS", 0.0)
+    store = FillingStore({"filling": {"item_id": "filling", "state": "filling", "bytes_ready": 10, "size": 100}})
+
+    assert fridge_routes.wait_for_range(store, "filling", 0, 9)["bytes_ready"] == 10
+    with pytest.raises(FridgeError) as refused:
+        fridge_routes.wait_for_range(store, "filling", 0, 10)
+    assert refused.value.status == 503
+
+
+def test_a_long_range_starts_as_soon_as_its_first_byte_lands():
+    size = fridge_routes.WHOLE_REPLY_BYTES * 2
+    store = FillingStore({"filling": {"item_id": "filling", "state": "filling", "bytes_ready": 10, "size": size}})
+
+    assert fridge_routes.wait_for_range(store, "filling", 0, size - 1)["bytes_ready"] == 10

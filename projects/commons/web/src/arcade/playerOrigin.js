@@ -13,6 +13,15 @@ export function playerAssetUrl(path, origins) {
   return playerBase(origins) + path;
 }
 
+const DIRECT_LAUNCH = {mw2: {play: '1', bots: '4'}};
+
+export function webBundleQuery({game}, room) {
+  const params = new URLSearchParams(DIRECT_LAUNCH[game]);
+  if (/^[A-Za-z0-9_-]{8,128}$/.test(room || '')) params.set('room', room);
+  const query = params.toString();
+  return query && `?${query}`;
+}
+
 export function webBundleHash({launch_url: launchUrl, game, profile_token: profileToken}) {
   const params = new URLSearchParams();
   if (profileToken) params.set('profile', profileToken);

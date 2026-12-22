@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from .bo1_fridge import issue_bo1_fridge_token
-from .origin import player_origin
+from .origin import public_origin, public_websocket_origin
 from .store import Store
 
 GAME_ID = "bo1"
@@ -603,10 +603,7 @@ def _store(conn: HTTPConnection) -> Store:
 
 
 def relay_base_url(conn: HTTPConnection, code: str) -> str:
-    base = player_origin() or f"{conn.url.scheme}://{conn.url.netloc}"
-    scheme, _, rest = base.partition("://")
-    ws_scheme = "wss" if scheme in {"https", "wss"} else "ws"
-    return f"{ws_scheme}://{rest}/arcade/bo1/relay/{code}"
+    return f"{public_websocket_origin(conn)}/arcade/bo1/relay/{code}"
 
 
 def relay_url(conn: HTTPConnection, code: str, ticket: str) -> str:
@@ -729,8 +726,7 @@ async def get_bo1_room(
     room = hub.join(code, user_id=uid, name=name)
     ticket = issue_bo1_relay_ticket(code, uid)
     fridge_tok = issue_bo1_fridge_token(uid)
-    api_origin = f"{request.url.scheme}://{request.url.netloc}"
-    fridge_base = f"{api_origin}/arcade/bo1/fridge"
+    fridge_base = f"{public_origin(request)}/arcade/bo1/fridge"
     ws_url = relay_url(request, code, ticket["ticket"])
     mode = room["mode"]
     return {

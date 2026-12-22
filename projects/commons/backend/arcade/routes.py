@@ -21,7 +21,7 @@ from commons_roles import user_role
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
-from .origin import player_origin
+from .origin import player_origin, public_websocket_origin
 from .shares import (
     DEFAULT_TTL_HOURS,
     MAX_TTL_HOURS,
@@ -902,12 +902,8 @@ _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
 def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
-    origin = player_origin() or f"{request.url.scheme}://{request.url.netloc}"
-    parts = urlsplit(origin)
-    relay = ""
-    if _CSP_HOST_RE.fullmatch(parts.netloc or ""):
-        scheme = "wss" if parts.scheme == "https" else "ws"
-        relay = f" {scheme}://{parts.netloc}"
+    origin = public_websocket_origin(request)
+    relay = f" {origin}" if _CSP_HOST_RE.fullmatch(urlsplit(origin).netloc or "") else ""
     policy = WEB_BUNDLE_CSP.format(relay=relay)
     if frame_ancestors:
         policy = policy.replace("frame-ancestors 'none'", "frame-ancestors " + " ".join(frame_ancestors))

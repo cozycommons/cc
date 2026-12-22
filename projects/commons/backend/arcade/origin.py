@@ -9,6 +9,8 @@ import os
 import re
 from urllib.parse import urlsplit
 
+from starlette.requests import HTTPConnection
+
 # Everything the frame document loads, plus the trusted compatibility API, the
 # rooms byte stream, secret short links (`/arcade/s/{code}/...`), and signed-in
 # member web_bundle launch routes (`/arcade/w/{ticket}/...`), all served without
@@ -33,6 +35,20 @@ def player_origin(value: str | None = None) -> str | None:
             or not parts.hostname or parts.username or parts.password or parts.path.strip("/") or parts.query or parts.fragment):
         raise RuntimeError("ARCADE_PLAYER_ORIGIN must be an HTTPS origin (HTTP only on loopback) with no path")
     return f"{parts.scheme}://{parts.netloc.lower()}"
+
+
+
+def public_origin(conn: HTTPConnection) -> str:
+    if configured := player_origin():
+        return configured
+    host = conn.url.hostname or ""
+    behind_tls_proxy = "." in host and not host.replace(".", "").isdigit()
+    secure = behind_tls_proxy or conn.url.scheme in {"https", "wss"}
+    return f"{'https' if secure else 'http'}://{conn.url.netloc}"
+
+
+def public_websocket_origin(conn: HTTPConnection) -> str:
+    return "ws" + public_origin(conn).removeprefix("http")
 
 
 class PlayerOriginGuard:

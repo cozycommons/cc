@@ -38,7 +38,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 
-from commons_account.routes import current_user, current_user_live
+from commons_account.routes import bearer, current_user, current_user_live
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
 from fridge.store import Store as FridgeStore
@@ -406,7 +406,7 @@ async def _fridge_owner_user_id(request: Request) -> str:
         if claims is None:
             raise HTTPException(401, "Invalid or expired BO1 Fridge token.")
         return claims["user_id"]
-    user = await current_user(request)
+    user = current_user(request, await bearer(request))
     uid = str(getattr(user, "id", "") or "")
     if not uid:
         raise HTTPException(401, "Sign in with Cozy Commons to access your BO1 Fridge library.")
@@ -669,7 +669,7 @@ def bo1_fridge_stream_file(
         if row is None:
             item_id = fridge_cache.item_id(library_id, member_path)
             try:
-                row = fridge_routes.wait_for(fridge, item_id, s_start)
+                row = fridge_routes.wait_for_range(fridge, item_id, s_start, s_end)
             except fridge_routes.FridgeError as error:
                 record()
                 return JSONResponse(

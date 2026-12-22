@@ -372,7 +372,7 @@ def _stream_asset(
     start, end = wanted or (0, size - 1)
     if row is None:
         try:
-            row = fridge_routes.wait_for(fridge, item_id, start)
+            row = fridge_routes.wait_for_range(fridge, item_id, start, end)
         except fridge_routes.FridgeError as error:
             record()
             return JSONResponse(
