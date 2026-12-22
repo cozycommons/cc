@@ -42,6 +42,7 @@ describe('DiceHeader match action', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stats' }));
 
     expect(screen.getByText('/dice/stats')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stats' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('ignores a stale opt-out when exposing Stats', () => {
