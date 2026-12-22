@@ -55,7 +55,7 @@ type Drive struct {
 	opts    Options
 	limit   limiter
 	mu      sync.Mutex
-	folders map[string]string
+	folders map[string][]string
 }
 
 type file struct {
@@ -95,7 +95,7 @@ func New(opts Options) *Drive {
 		opts.ChunkSize = defaultChunk
 	}
 	opts.API = strings.TrimRight(opts.API, "/")
-	return &Drive{opts: opts, limit: limiter{every: opts.Interval}, folders: map[string]string{}}
+	return &Drive{opts: opts, limit: limiter{every: opts.Interval}, folders: map[string][]string{}}
 }
 
 type limiter struct {
@@ -269,17 +269,37 @@ func (d *Drive) query(ctx context.Context, q string, each func(file)) error {
 	}
 }
 
-func (d *Drive) child(ctx context.Context, parent, name string) (file, error) {
+func (d *Drive) named(ctx context.Context, parents []string, name string) ([]file, error) {
 	var found []file
-	q := fmt.Sprintf("name = '%s' and '%s' in parents and trashed = false", escape(name), escape(parent))
-	if err := d.query(ctx, q, func(f file) { found = append(found, f) }); err != nil {
-		return file{}, err
+	for _, parent := range parents {
+		q := fmt.Sprintf("name = '%s' and '%s' in parents and trashed = false", escape(name), escape(parent))
+		if err := d.query(ctx, q, func(f file) { found = append(found, f) }); err != nil {
+			return nil, err
+		}
 	}
 	if len(found) == 0 {
-		return file{}, remote.ErrNotFound
+		return nil, remote.ErrNotFound
 	}
 	sort.SliceStable(found, func(i, j int) bool { return found[i].ID < found[j].ID })
+	return found, nil
+}
+
+func (d *Drive) child(ctx context.Context, parents []string, name string) (file, error) {
+	found, err := d.named(ctx, parents, name)
+	if err != nil {
+		return file{}, err
+	}
 	return found[0], nil
+}
+
+func folderIDs(found []file) []string {
+	var ids []string
+	for _, f := range found {
+		if f.MimeType == folderMime {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids
 }
 
 func (d *Drive) mkdir(ctx context.Context, parent, name string) (string, error) {
@@ -313,54 +333,54 @@ func segments(rel string) ([]string, error) {
 	return strings.Split(clean[1:], "/"), nil
 }
 
-func (d *Drive) folder(ctx context.Context, segs []string, create bool) (string, error) {
+func (d *Drive) folder(ctx context.Context, segs []string, create bool) ([]string, error) {
 	key := strings.Join(segs, "/")
 	d.mu.Lock()
-	id, ok := d.folders[key]
+	ids, ok := d.folders[key]
 	d.mu.Unlock()
 	if ok {
-		return id, nil
+		return ids, nil
 	}
-	var parent string
 	if len(segs) == 0 {
 		if d.opts.RootFolderID != "" {
-			parent = d.opts.RootFolderID
+			ids = []string{d.opts.RootFolderID}
 		} else {
-			parent = "root"
+			ids = []string{"root"}
 			for _, name := range strings.Split(strings.Trim(d.opts.Root, "/"), "/") {
-				f, err := d.child(ctx, parent, name)
+				found, err := d.named(ctx, ids, name)
 				if err != nil {
-					return "", err
+					return nil, err
 				}
-				if f.MimeType != folderMime {
-					return "", remote.ErrNotFound
+				if ids = folderIDs(found); len(ids) == 0 {
+					return nil, remote.ErrNotFound
 				}
-				parent = f.ID
 			}
 		}
 	} else {
-		p, err := d.folder(ctx, segs[:len(segs)-1], create)
+		parents, err := d.folder(ctx, segs[:len(segs)-1], create)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		f, err := d.child(ctx, p, segs[len(segs)-1])
+		found, err := d.named(ctx, parents, segs[len(segs)-1])
 		switch {
 		case errors.Is(err, remote.ErrNotFound) && create:
-			if parent, err = d.mkdir(ctx, p, segs[len(segs)-1]); err != nil {
-				return "", err
+			id, err := d.mkdir(ctx, parents[0], segs[len(segs)-1])
+			if err != nil {
+				return nil, err
 			}
+			ids = []string{id}
 		case err != nil:
-			return "", err
-		case f.MimeType != folderMime:
-			return "", remote.ErrBadPath
+			return nil, err
 		default:
-			parent = f.ID
+			if ids = folderIDs(found); len(ids) == 0 {
+				return nil, remote.ErrBadPath
+			}
 		}
 	}
 	d.mu.Lock()
-	d.folders[key] = parent
+	d.folders[key] = ids
 	d.mu.Unlock()
-	return parent, nil
+	return ids, nil
 }
 
 func (d *Drive) Ping(ctx context.Context) error {
@@ -373,11 +393,11 @@ func (d *Drive) lookup(ctx context.Context, rel string) (file, error) {
 	if err != nil {
 		return file{}, err
 	}
-	parent, err := d.folder(ctx, segs[:len(segs)-1], false)
+	parents, err := d.folder(ctx, segs[:len(segs)-1], false)
 	if err != nil {
 		return file{}, err
 	}
-	f, err := d.child(ctx, parent, segs[len(segs)-1])
+	f, err := d.child(ctx, parents, segs[len(segs)-1])
 	if err != nil {
 		return file{}, err
 	}
@@ -414,7 +434,7 @@ func (d *Drive) List(ctx context.Context, prefix string) ([]remote.Info, error) 
 	if err != nil {
 		return nil, err
 	}
-	id, err := d.folder(ctx, segs, false)
+	ids, err := d.folder(ctx, segs, false)
 	if errors.Is(err, remote.ErrNotFound) {
 		return nil, nil
 	}
@@ -423,7 +443,10 @@ func (d *Drive) List(ctx context.Context, prefix string) ([]remote.Info, error) 
 	}
 	var out []remote.Info
 	type dir struct{ id, path string }
-	queue := []dir{{id, strings.Join(segs, "/")}}
+	var queue []dir
+	for _, id := range ids {
+		queue = append(queue, dir{id, strings.Join(segs, "/")})
+	}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -589,19 +612,19 @@ func (d *Drive) Put(ctx context.Context, rel string, r io.Reader, size int64) (r
 	if err != nil {
 		return remote.Info{}, err
 	}
-	parent, err := d.folder(ctx, segs[:len(segs)-1], true)
+	parents, err := d.folder(ctx, segs[:len(segs)-1], true)
 	if err != nil {
 		return remote.Info{}, err
 	}
 	name := segs[len(segs)-1]
-	existing, err := d.child(ctx, parent, name)
+	existing, err := d.child(ctx, parents, name)
 	if err != nil && !errors.Is(err, remote.ErrNotFound) {
 		return remote.Info{}, err
 	}
 	if err == nil && existing.MimeType == folderMime {
 		return remote.Info{}, remote.ErrBadPath
 	}
-	session, err := d.startUpload(ctx, parent, name, existing.ID, size)
+	session, err := d.startUpload(ctx, parents[0], name, existing.ID, size)
 	if err != nil {
 		return remote.Info{}, err
 	}
