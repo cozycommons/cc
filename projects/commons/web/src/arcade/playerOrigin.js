@@ -17,7 +17,7 @@ export function webBundleHash({launch_url: launchUrl, game, profile_token: profi
   const params = new URLSearchParams();
   if (profileToken) params.set('profile', profileToken);
   if (game && /^[a-z0-9-]+$/.test(game)) {
-    params.set('fridge_api', `${launchUrl.replace(/[?#].*$/, '').replace(/\/?$/, '/')}arcade/${game}/fridge`);
+    params.set('fridge_api', `${new URL(launchUrl).pathname.replace(/\/?$/, '/')}arcade/${game}/fridge`);
   }
   return params.toString();
 }
