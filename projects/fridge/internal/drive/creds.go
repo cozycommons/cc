@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/config"
 	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
@@ -52,7 +53,21 @@ type driveConfig struct {
 	RootFolderID string `json:"root_folder_id"`
 }
 
+const (
+	credentialReads = 4
+	credentialPause = 50 * time.Millisecond
+)
+
 func LoadCredentials(p config.Paths) (Credentials, error) {
+	c, err := readCredentials(p)
+	for i := 1; i < credentialReads && (errors.Is(err, ErrNoClient) || errors.Is(err, ErrNoToken)); i++ {
+		time.Sleep(credentialPause)
+		c, err = readCredentials(p)
+	}
+	return c, err
+}
+
+func readCredentials(p config.Paths) (Credentials, error) {
 	var c Credentials
 	var cfg driveConfig
 	cfgErr := config.ReadJSON(p.Drive, &cfg)

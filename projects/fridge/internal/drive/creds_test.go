@@ -293,3 +293,32 @@ func TestLoginPKCE(t *testing.T) {
 		t.Fatalf("no client: %v", err)
 	}
 }
+
+type flakyKeychain struct {
+	*keystore.Memory
+	missing int
+}
+
+func (k *flakyKeychain) Get(name string) ([]byte, error) {
+	if name == config.DriveClient && k.missing > 0 {
+		k.missing--
+		return nil, keystore.ErrNotFound
+	}
+	return k.Memory.Get(name)
+}
+
+func TestHalfReadLoginIsReadAgain(t *testing.T) {
+	keychain := &flakyKeychain{Memory: &keystore.Memory{}}
+	paths := testPaths(t, keychain, "os")
+	if err := SaveCredentials(paths, Credentials{Client: Client{"cid", "csecret"}, Token: &oauth2.Token{RefreshToken: "keep-refresh"}}); err != nil {
+		t.Fatal(err)
+	}
+	keychain.missing = 2
+	if c, err := LoadCredentials(paths); err != nil || c.Client.Secret != "csecret" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	keychain.missing = 100
+	if _, err := LoadCredentials(paths); !errors.Is(err, ErrNoClient) {
+		t.Fatalf("a login that stays incomplete = %v", err)
+	}
+}
