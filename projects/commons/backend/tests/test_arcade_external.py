@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade import external_services, routes
+from fridge import cache
 
 
 class FakeStore:
@@ -142,3 +144,67 @@ def test_external_launch_returns_404_and_503_cleanly(monkeypatch):
     client = _app_with_user(monkeypatch)
     assert client.post("/arcade/external/unknown/launch").status_code == 404
     assert client.post("/arcade/external/missing-secret/launch").status_code == 503
+
+
+FRIDGE_SECRET = b"fridge-ticket-secret"
+SERVICE_SECRET = "test-service-secret-0123456789"
+OWNER_ID = "11111111-1111-4111-8111-111111111111"
+LIBRARY_ID = "22222222-2222-4222-8222-222222222222"
+
+
+class FakeFridge:
+    def app_library(self, library_id: str, app: str) -> dict | None:
+        if (library_id, app) != (LIBRARY_ID, "sample-farm"):
+            return None
+        return {"id": library_id, "owner_user_id": OWNER_ID, "app": app}
+
+
+def _service_request(secret: str = SERVICE_SECRET, **claims) -> dict:
+    payload = {"purpose": "fridge-ticket", "library_id": LIBRARY_ID, "exp": int(time.time()) + 60, **claims}
+    encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
+    digest = hmac.new(secret.encode(), encoded.encode(), hashlib.sha256).digest()
+    return {"ticket": f"{encoded}.{base64.urlsafe_b64encode(digest).rstrip(b'=').decode()}"}
+
+
+def _hosted_game_client(monkeypatch, tmp_path) -> TestClient:
+    services = [
+        {"id": sid, "title": sid, "url": f"https://{sid}.example.test", "sso_secret_env": "FV_COZY_SSO_SECRET"}
+        for sid in ("sample-farm", "other-game")
+    ]
+    monkeypatch.setenv("ARCADE_EXTERNAL_GAMES_JSON", json.dumps(services))
+    monkeypatch.setenv("FV_COZY_SSO_SECRET", SERVICE_SECRET)
+    client = _app_with_user(monkeypatch)
+    client.app.state.fridge_store = FakeFridge()
+    client.app.state.fridge_cache = cache.CacheConfig(tmp_path, 100, 60, FRIDGE_SECRET, "https://content.example")
+    return client
+
+
+def test_hosted_game_server_reads_only_the_library_published_for_it(monkeypatch, tmp_path):
+    client = _hosted_game_client(monkeypatch, tmp_path)
+    answer = client.post("/arcade/external/sample-farm/fridge-ticket", json=_service_request())
+    assert answer.status_code == 200
+    assert answer.headers["cache-control"] == "no-store"
+    base, _, ticket = answer.json()["base_url"].rstrip("/").rpartition("/")
+    assert base == "https://content.example/fridge/c"
+    assert cache.open_ticket(FRIDGE_SECRET, ticket)[:2] == (OWNER_ID, LIBRARY_ID)
+    assert client.post("/arcade/external/other-game/fridge-ticket", json=_service_request()).status_code == 404
+
+
+def test_fridge_ticket_refuses_requests_the_service_did_not_sign_for_it(monkeypatch, tmp_path):
+    client = _hosted_game_client(monkeypatch, tmp_path)
+    launch = external_services.mint_sso_ticket(
+        sub="user-1234", username="chef", first_name="A", last_name="B", is_admin=True, secret=SERVICE_SECRET,
+    )
+    refused = [
+        _service_request(secret="another-secret-0123456789"),
+        _service_request(exp=int(time.time()) - 1),
+        _service_request(exp=int(time.time()) + 3600),
+        _service_request(library_id="not-a-uuid"),
+        _service_request(library_id=7),
+        _service_request(purpose="launch"),
+        {"ticket": launch},
+        {"ticket": "garbage"},
+        {"ticket": "\u00e9.\u00e9"},
+    ]
+    assert [client.post("/arcade/external/sample-farm/fridge-ticket", json=body).status_code for body in refused] == [403] * len(refused)
+    assert client.post("/arcade/external/unknown/fridge-ticket", json=_service_request()).status_code == 403
