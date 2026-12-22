@@ -181,8 +181,7 @@ export default function TripsApp() {
   const signIn = async (name) => { setError(''); setSigningIn(true); try { if (name) await auth.signInLocal(name); else await auth.signIn(); } catch (e) { setError(e.message); } finally { setSigningIn(false); } };
   const signOut = async () => { try { setProfileOpen(false); await auth.signOut(); } catch (e) { setError(e.message); } };
   return <div className="cc-page trips"><a href="#trips-main" className="trips-skip">Skip to trip</a>
-    {/* Sign-in lives on the Trips welcome, which also offers the local test accounts. */}
-    <SiteHeader product="Cozy Trips" to="/trips" icon={<Suitcase size={26} />} onSignIn={null}
+    <SiteHeader product="Cozy Trips" to="/trips" icon={<Suitcase size={26} />} onSignIn={localDemo ? () => signIn('Matt') : undefined}
       accountItems={auth.user ? [{ label: 'Venmo for trips', onSelect: () => setProfileOpen(true) }] : []}>
       {localDemo && <span className="trips-demo-badge">LOCAL</span>}
     </SiteHeader>

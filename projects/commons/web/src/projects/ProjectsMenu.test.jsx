@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import SiteHeader from '../components/SiteHeader.jsx';
 
 function openMenu(props) {
-  render(<MemoryRouter initialEntries={['/bikes']}><SiteHeader product="Bikes" to="/bikes" onSignIn={null} {...props} /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/bikes']}><SiteHeader product="Bikes" to="/bikes" {...props} /></MemoryRouter>);
   const trigger = screen.getByRole('button', { name: 'All projects' });
   fireEvent.click(trigger);
   return trigger;

@@ -4,6 +4,7 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import { AVATAR_IMAGE_MAX_EDGE, compactImage, uniqueImageFolder } from '../dice/imageUpload.js';
 import { connectorUrl } from '../connect/Connect.jsx';
+import { PROJECT_SHELVES } from '../projects/projectCatalog.js';
 import Fridge from './Fridge.jsx';
 import {
   accountRequest, commonsSupabase, returnToFromReferrer, safeReturnTo, showCommonsProfile, signInToCommons, signOutOfCommons, useCommonsIdentity,
@@ -475,6 +476,13 @@ function LinkedAccounts({ hash, search, navigate }) {
 
 const isArcade = (path) => /^\/arcade(?:[/?#]|$)/.test(path || '');
 
+function appName(path) {
+  if (isArcade(path)) return 'Cozy Arcade';
+  if (path === '/') return 'Cozy Commons';
+  const root = `/${path.split(/[/?#]/)[1]}`;
+  return PROJECT_SHELVES.flatMap((shelf) => shelf.projects).find((project) => project.href === root)?.name || 'where you were';
+}
+
 function SignedInAs({ profile, onSwitch }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -525,9 +533,9 @@ export default function Account({ navigate = defaultNavigate } = {}) {
   };
 
   return <div className="cc-page cc-account-page">
-    <SiteHeader product="Account" to="/account" onSignIn={null} />
+    <SiteHeader product="Account" to="/account" returnTo={returnTo} />
     <main id="account-main">
-      {returnTo && <p className="cc-account-back"><a href={returnTo}>← Back to {isArcade(returnTo) ? 'Cozy Arcade' : 'where you were'}</a></p>}
+      {returnTo && <p className="cc-account-back"><a href={returnTo}>← Back to {appName(returnTo)}</a></p>}
       <h1>{status === 'signed-out' ? 'Sign in to Cozy Commons' : 'Your account'}</h1>
       {status === 'loading' ? <p role="status" className="cc-account-muted">Loading…</p>
         : status === 'signed-out' ? <section className="cc-account-section">
@@ -535,7 +543,7 @@ export default function Account({ navigate = defaultNavigate } = {}) {
             ? 'One account covers every arcade game: rooms, saves, run history and your Cozy Fridge.'
             : 'One account covers every project: your profile, linked accounts, connected agents and Cozy Fridge.'}</p>
           <button type="button" className="cc-button cc-button--primary" onClick={signIn}>Continue with Google</button>
-          <p className="cc-account-muted">Google asks which account to use{returnTo ? ', then you go back to the page you came from' : ''}.</p>
+          <p className="cc-account-muted">Google asks which account to use{returnTo ? `, then you go back to ${appName(returnTo)}` : ''}.</p>
           <p className="cc-account-muted">Just want to play? <Link to="/arcade">Play Arcade as a guest</Link>.</p>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>

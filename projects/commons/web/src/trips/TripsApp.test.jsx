@@ -256,8 +256,8 @@ it('opens the joined trip itself after accepting an invite, not the trip list', 
   expect(screen.queryByRole('heading', { name: 'Your trips' })).not.toBeInTheDocument();
 });
 
-it('leaves sign-in to the Trips welcome, not the header', () => {
+it('offers sign-in in the header and on the Trips welcome', () => {
   open();
-  expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Continue with Google/ })).toBeInTheDocument();
 });

@@ -191,7 +191,8 @@ export function useDiceAuth() {
       if (localSignIn.error) throw localSignIn.error;
       return;
     }
-    await startGoogleSignIn(supabase, `${window.location.origin}${window.location.pathname}`);
+    const { error } = await startGoogleSignIn(supabase);
+    if (error) throw error;
   };
 
   const signOut = async () => {

@@ -7,7 +7,7 @@ const experiments = backend + '/sousvide/experiments';
 export default function Science() {
   return (
     <div className="sv-page ch-page">
-      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" onSignIn={null} />
+      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" />
       <main className="sv-main ch-science">
         <h1 className="cc-h1">Science &amp; Sources</h1>
         <section>

@@ -195,6 +195,14 @@ whether to build a standalone Cozy App instead), follow `docs/connectors.md`.
 Follow Jason's design preferences in `docs/crowdset/DESIGN.md`. That document also
 records the current Crowdset feature scope.
 
+Every page shows the shared account control: Sign in, or an avatar menu with
+Your account, Switch account and Sign out. Use `<SiteHeader>`, or `<AccountMenu>`
+from `projects/commons/web/src/components/` inside a custom header (arcade pages
+use `<ArcadeAccount>`). Never write another sign-in or sign-out button for a
+header. Signing in returns to the page it started from; build that address only
+with `returnHere()` in `src/auth/googleSignIn.js`. `accountCoverage.test.js`
+fails for a route without the control; list real exceptions there with a reason.
+
 For Cozy Commons React interfaces, follow
 [Cozy Wabi design](.agents/skills/cozy-wabi-design/SKILL.md) and use
 `.commons-theme` from `projects/commons/web/src/design/commons-theme.css`. Shared

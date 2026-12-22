@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { returnHere, withoutSignInError } from '../auth/googleSignIn.js';
 
 // The signed-in Cozy Commons identity, shared by every project's header.
 //
@@ -117,7 +118,7 @@ export function safeReturnTo(raw, origin = window.location.origin) {
   const value = raw.trim();
   if (!value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return null;
   try {
-    const parsed = new URL(value, origin);
+    const parsed = withoutSignInError(new URL(value, origin));
     if (parsed.origin !== origin) return null;
     if (parsed.pathname === '/account' || parsed.pathname.startsWith('/account/')) return null;
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
@@ -140,10 +141,7 @@ export function returnToFromReferrer(referrer = document.referrer, origin = wind
 export async function signInToCommons(returnTo = null) {
   const { auth } = await import('../supabase.js');
   const safe = safeReturnTo(returnTo);
-  const destination = safe
-    ? `${window.location.origin}${safe}`
-    : `${window.location.origin}${window.location.pathname}${window.location.search}`;
-  await auth.signInWithGoogle(destination);
+  await auth.signInWithGoogle(safe ? `${window.location.origin}${safe}` : returnHere());
 }
 
 export async function signOutOfCommons() {

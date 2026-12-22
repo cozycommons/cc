@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
+import { accountsHere } from '../auth/accountsHere.js';
 import { signInToCommons, signOutOfCommons, useCommonsIdentity } from './commonsIdentity.js';
 import './AccountMenu.css';
 
-// The signed-in person, on every page: their avatar opens a menu with the
-// account page, agent connections, the product's own links and sign out.
+// The one account control, on every page (accountCoverage.test.js checks): Sign in
+// when signed out, otherwise an avatar menu with the account page, agent
+// connections, the product's own links, Switch account and Sign out.
 //
 // `items` are product links, `{ label, to }` or `{ label, onSelect }`.
-// `onSignIn` replaces Google sign-in (a local harness); `null` hides the button
-// for products whose own page owns sign-in. `showName` puts the name beside the avatar.
-export default function AccountMenu({ items = [], onSignIn, showName = false }) {
+// Signing in returns to the current page, or to `returnTo` when given.
+// `onSignIn` replaces Google sign-in (a local harness). `showName` puts the name
+// beside the avatar.
+export default function AccountMenu({ items = [], onSignIn, returnTo, showName = false }) {
   const { status, profile } = useCommonsIdentity();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
@@ -26,13 +29,13 @@ export default function AccountMenu({ items = [], onSignIn, showName = false }) 
   }, [open]);
   useEffect(() => { if (status !== 'signed-in') setOpen(false); }, [status]);
 
+  if (!accountsHere) return null;
   if (status === 'loading') return <span className="cc-account-placeholder" aria-hidden="true" />;
   const signIn = async () => {
     setError('');
-    try { await (onSignIn || signInToCommons)(); } catch (err) { setError(err?.message || 'Could not start sign-in.'); }
+    try { await (onSignIn ? onSignIn() : signInToCommons(returnTo)); } catch (err) { setError(err?.message || 'Could not start sign-in.'); }
   };
   if (status === 'signed-out') {
-    if (onSignIn === null) return null;
     return <span className="cc-account">
       <button type="button" className="cc-account-signin" onClick={signIn}>Sign in</button>
       {error && <span role="alert" className="cc-account-error">{error}</span>}
@@ -58,14 +61,14 @@ export default function AccountMenu({ items = [], onSignIn, showName = false }) 
             <PlayerAvatar profile={profile} size={40} linkToProfile={false} />
             <div><strong>{profile.display_name}</strong>{profile.email && <span>{profile.email}</span>}</div>
           </div>
-          <a href="/account" onClick={close}>Your account</a>
+          {window.location.pathname !== '/account' && <a href="/account" onClick={close}>Your account</a>}
           <a href="/account#agents" onClick={close}>Connected agents</a>
           {items.length > 0 && <hr />}
           {items.map((item) => (item.to
             ? <Link key={item.label} to={item.to} onClick={close}>{item.label}</Link>
             : <button key={item.label} type="button" onClick={() => { close(); item.onSelect(); }}>{item.label}</button>))}
           <hr />
-          {!onSignIn && onSignIn !== null && <button type="button" onClick={() => { close(); signIn(); }}>Switch account</button>}
+          <button type="button" onClick={() => { close(); signIn(); }}>Switch account</button>
           <button type="button" onClick={signOut}>Sign out</button>
         </nav>
       )}
