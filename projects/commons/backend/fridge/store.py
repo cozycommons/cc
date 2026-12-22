@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import logging
+from queue import SimpleQueue
 import re
+import threading
 
 from postgrest.exceptions import APIError
 from supabase import Client
@@ -59,11 +61,58 @@ def iso(moment: datetime) -> str:
     return moment.isoformat()
 
 
+class UsageWriter:
+    """Saves usage counts on its own thread.
+
+    A stream reports its bytes when it closes. For a dropped download that can happen
+    inside garbage collection, on a thread that already holds the database client's
+    lock, so the caller must never touch the database or take a lock. SimpleQueue.put
+    is safe there.
+    """
+
+    def __init__(self):
+        self._pending = SimpleQueue()
+        self._start_lock = threading.Lock()
+        self._thread = None
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        with self._start_lock:
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name='fridge-usage', daemon=True)
+                self._thread.start()
+
+    def put(self, client: Client, counts: dict) -> None:
+        self._pending.put((client, counts))
+
+    def flush(self, timeout: float = 5) -> bool:
+        self.start()
+        done = threading.Event()
+        self._pending.put((None, done))
+        return done.wait(timeout)
+
+    def _run(self) -> None:
+        while True:
+            client, counts = self._pending.get()
+            if client is None:
+                counts.set()
+                continue
+            try:
+                client.rpc('fridge_record_usage', counts).execute()
+            except Exception as error:
+                logger.warning('fridge usage metric write failed for endpoint=%s: %s', counts['p_endpoint'], error)
+
+
+usage_writer = UsageWriter()
+
+
 class Store:
     open_items_returns_prior_state = True
 
     def __init__(self, client: Client):
         self.client = client
+        usage_writer.start()
 
     def table(self, name: str):
         return self.client.table(f'fridge_{name}')
@@ -448,22 +497,19 @@ class Store:
     ) -> None:
         if not any((hot_hits, cold_thaws, evictions, bytes_thawed, bytes_served, thaw_ms, thaw_samples)):
             return
-        try:
-            self.client.rpc('fridge_record_usage', {
-                'p_owner_user_id': owner_user_id,
-                'p_app': app or 'direct',
-                'p_endpoint': endpoint,
-                'p_library_label': library_label,
-                'p_hot_hits': max(0, int(hot_hits)),
-                'p_cold_thaws': max(0, int(cold_thaws)),
-                'p_evictions': max(0, int(evictions)),
-                'p_bytes_thawed': max(0, int(bytes_thawed)),
-                'p_bytes_served': max(0, int(bytes_served)),
-                'p_thaw_ms': max(0, int(thaw_ms)),
-                'p_thaw_samples': max(0, int(thaw_samples)),
-            }).execute()
-        except Exception:
-            logger.warning('fridge usage metric write failed for endpoint=%s', endpoint, exc_info=True)
+        usage_writer.put(self.client, {
+            'p_owner_user_id': owner_user_id,
+            'p_app': app or 'direct',
+            'p_endpoint': endpoint,
+            'p_library_label': library_label,
+            'p_hot_hits': max(0, int(hot_hits)),
+            'p_cold_thaws': max(0, int(cold_thaws)),
+            'p_evictions': max(0, int(evictions)),
+            'p_bytes_thawed': max(0, int(bytes_thawed)),
+            'p_bytes_served': max(0, int(bytes_served)),
+            'p_thaw_ms': max(0, int(thaw_ms)),
+            'p_thaw_samples': max(0, int(thaw_samples)),
+        })
 
     def usage_daily(self, owner_user_id: str, days: int) -> list[dict]:
         clamped = max(1, min(365, int(days)))

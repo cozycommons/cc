@@ -199,6 +199,17 @@
       try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
     }
 
+    // The Fridge token leaves the address on load, so a refresh has none. The lobby can issue another.
+    function lobbyUrl() {
+      var room = params.get('room') || '';
+      if (window.location.hostname.indexOf('api.') !== 0 || !/^[a-z0-9-]+$/i.test(room)) return '';
+      return 'https://' + window.location.hostname.slice(4) + '/arcade/bo1/' + room;
+    }
+    if (!fridgeToken && params.get('autostart') === '1' && lobbyUrl()) {
+      window.location.replace(lobbyUrl());
+      return;
+    }
+
     var initialMode = (paramOf('mode') || 'zm').toLowerCase() === 'mp' ? 'mp' : 'zm';
     modeSelect.value = initialMode;
 

@@ -8,6 +8,7 @@ import { getUrl } from '../api';
 import './halo-lobby.css';
 
 const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
+const WARM_WAIT_MS = 1500;
 
 const DEFAULT_META = {
   game: 'bo1',
@@ -238,6 +239,7 @@ export default function Bo1Lobby({
   const [joinCode, setJoinCode] = useState('');
   const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
   const [busy, setBusy] = useState(false);
+  const [launching, setLaunching] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
@@ -378,8 +380,15 @@ export default function Bo1Lobby({
       return;
     }
     setError('');
-    if (fridgeStatus?.ready) await queueMapFiles().catch(() => null);
+    setLaunching(true);
+    if (fridgeStatus?.ready) {
+      await Promise.race([
+        queueMapFiles().catch(() => null),
+        new Promise((done) => { setTimeout(done, WARM_WAIT_MS); }),
+      ]);
+    }
     navigateTo(target);
+    setTimeout(() => setLaunching(false), 5000);
   }
 
   const queueMapFiles = () => request('bo1/fridge/warm', 'POST', {
@@ -570,9 +579,9 @@ export default function Bo1Lobby({
                       type="button"
                       className="halo-btn halo-btn-primary"
                       onClick={launchInBrowser}
-                      disabled={busy || !activeClientUrl}
+                      disabled={busy || launching || !activeClientUrl}
                     >
-                      Launch BO1 {room.settings.mode_label} →
+                      {launching ? 'Opening Black Ops…' : `Launch BO1 ${room.settings.mode_label} →`}
                     </button>
                   )}
                   {room.is_host && (

@@ -320,3 +320,63 @@ def test_a_failed_metrics_write_does_not_fail_the_upload(tmp_path):
     up = client.put(f"/fridge/node/cache/{cache.item_id(lib_id, 'a.mp4')}", content=payload,
                     headers={'Content-Range': f'bytes 0-{len(payload) - 1}/{len(payload)}'})
     assert (up.status_code, up.json()['state']) == (200, 'hot')
+
+
+def test_dropped_stream_never_waits_for_the_database_lock(tmp_path):
+    import threading
+
+    from fridge import routes as fridge_routes
+    from fridge.store import Store, usage_writer
+
+    client_lock = threading.Lock()
+    saved = []
+
+    class LockedClient:
+        def rpc(self, name, counts):
+            return SimpleNamespace(execute=lambda: self.save(counts))
+
+        def save(self, counts):
+            with client_lock:
+                saved.append(counts['p_bytes_served'])
+
+    store = Store(LockedClient())
+    config = CacheConfig(tmp_path, max_bytes=GIB, max_item_bytes=GIB, ticket_secret=SECRET, content_origin=None)
+    path = config.item_path('ab' * 32)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'x' * (4 * 1024 * 1024))
+    row = {'item_id': 'ab' * 32, 'state': 'hot', 'size': 4 * 1024 * 1024, 'bytes_ready': 4 * 1024 * 1024}
+    blocks = fridge_routes.stream(
+        store, config, row, 0, row['size'] - 1,
+        on_done=lambda sent: fridge_routes.record_usage(store, 'owner', 'arcade', 'arcade_map', 'bo1-game', bytes_served=sent),
+    )
+    first = len(next(blocks))
+
+    closed = threading.Event()
+
+    def drop_while_holding_the_client_lock():
+        with client_lock:
+            blocks.close()
+            closed.set()
+
+    threading.Thread(target=drop_while_holding_the_client_lock, daemon=True).start()
+    assert closed.wait(3), 'closing a dropped stream waited for the database client lock'
+    assert usage_writer.flush()
+    assert saved == [first]
+
+
+def test_failed_usage_writes_do_not_stop_later_ones():
+    from fridge.store import Store, usage_writer
+
+    saved = []
+
+    class FlakyClient:
+        def rpc(self, name, counts):
+            if counts['p_library_label'] == 'bad':
+                raise RuntimeError('postgrest 503')
+            return SimpleNamespace(execute=lambda: saved.append(counts['p_library_label']))
+
+    store = Store(FlakyClient())
+    store.record_usage('owner', 'arcade', 'arcade_map', 'bad', hot_hits=1)
+    store.record_usage('owner', 'arcade', 'arcade_map', 'good', hot_hits=1)
+    assert usage_writer.flush()
+    assert saved == ['good']
