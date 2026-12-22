@@ -162,7 +162,7 @@ export default function TripsApp() {
   const workspaceKey = `${auth.user?.id}:${joinId ? `join:${joinId}` : tripId || 'home'}`;
   const headerProfile = auth.profile || { user_id: auth.user?.id,
     display_name: auth.user?.user_metadata?.full_name || auth.user?.user_metadata?.name || auth.user?.email || 'Me',
-    avatar_url: auth.user?.user_metadata?.avatar_url || auth.user?.user_metadata?.picture };
+    avatar_url: null };
   const [error, setError] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
