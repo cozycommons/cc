@@ -22,7 +22,7 @@ const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rise
 
 const GUEST_SETTINGS = {sound: true};
 const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 'room']);
-const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)', mw2: 'Call of Duty: Modern Warfare 2 / 3', bo1: 'Call of Duty: Black Ops (BO1)'};
+const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)', mw2: 'Call of Duty: Modern Warfare 3', bo1: 'Call of Duty: Black Ops (BO1)'};
 
 const FOCUS_KEY = 'arcade.practice.focus';
 const CLASSIC_DISPLAY_KEY = 'arcade.classic.display';
@@ -906,7 +906,7 @@ export default function Arcade() {
     {error && <p className="arcade-error" role="alert">{error}</p>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
       (listing || guest || settings) && <>
-        {!launch ? <ModeLobby games={modes} hub={rstrisHub} ready={ready}
+        {!launch ? <ModeLobby games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
           guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
             <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)

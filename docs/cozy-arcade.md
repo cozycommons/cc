@@ -26,7 +26,7 @@ only through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) rooms | Sign-in prompt | Rooms, `?play=1` starts a match | Web bundle; the player's own media in OPFS |
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) rooms | Sign-in prompt | Rooms, Fridge maps | Web bundle |
-| `/arcade?game=mw2` | Modern Warfare 2 / 3 (iw4L) | Sign-in prompt | Bots, friends relay | Web bundle; the player's own game folder or Cozy Fridge |
+| `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Bots, friends relay | Web bundle; the player's own game folder or Cozy Fridge |
 | `/arcade/bo1/:code?` | Black Ops (2010) rooms | Sign-in prompt | Rooms, launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
@@ -40,6 +40,12 @@ a `title`, an `entry` movie, the `frame_rates` it supports and its page
 vendored player. A version 2 manifest (one top-level `entry`) still loads, as
 Sprint alone. `GET /arcade/package` returns the active version's digest and its
 games.
+
+A manifest may also map game ids to image assets under `covers`, for games the
+package does not hold (Black Ops and Modern Warfare Remastered). The catalog and
+`GET /arcade/package` return those URLs, plus the thumbs of web bundles a guest
+is not shown, as `covers`. A game without one gets a drawing from `ModeArt.jsx`.
+Official art belongs in the private package, never in this repository.
 
 Every published archive is an immutable version named by its SHA-256 digest
 (`arcade_package_versions`, migration 0097). Publishing validates the whole

@@ -18,6 +18,7 @@ import {
 import PortalLogo from './PortalLogo';
 import ArcadeSubNav from './ArcadeSubNav';
 import ModeArt from './ModeArt';
+import { useArcadeCovers } from './guestCatalog';
 import { THEME_KEY, savedArcadeTheme } from './ArcadeSkeleton';
 import {
   FPS_CONTROL_PRESETS,
@@ -104,6 +105,7 @@ function activePresetId(c) {
 
 export default function LauncherPage() {
   const [theme, setTheme] = useState(savedArcadeTheme);
+  const coverOf = useArcadeCovers();
   const [osTab, setOsTab] = useState('windows');
   const [copied, setCopied] = useState('');
   const [fpsControls, setFpsControls] = useState(loadSavedFpsControls);
@@ -426,7 +428,7 @@ export default function LauncherPage() {
                   <li key={game.id}>
                     <div className="portal-card launcher-game-card">
                       <Link className="portal-cover" data-mode={game.id} to={game.lobbyTo} aria-label={game.name}>
-                        <ModeArt mode={game.id} />
+                        <ModeArt mode={game.id} thumb={coverOf(game.id)} />
                       </Link>
                       <div className="portal-card-head">
                         <strong>{game.name}</strong>

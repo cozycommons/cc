@@ -294,6 +294,31 @@ function ModernWarfare() {
   </>;
 }
 
+function ModernWarfare3() {
+  return <>
+    {/* Ash-white sky over a burning Manhattan */}
+    <path fill="#dfe4de" d="M0 0h64v24H0z"/>
+    <path fill="#c3cbc3" d="M0 12h64v12H0z"/>
+    <path fill="#a4aea6" d="M0 18h64v8H0z"/>
+    {/* Smoke columns */}
+    <path fill="#8b958e" d="M8 2h5v3h3v4h-2v6h-5v-5H7V6h1zm44 3h5v4h2v5h-3v6h-5v-6h-1V9h2z"/>
+    <path fill="#6d7770" d="M10 7h3v10h-3zm43 4h3v9h-3z"/>
+    {/* Broken skyline */}
+    <path fill="#59635d" d="M0 16h5v-3h4v3h3v12H0zm14 3h4v-6h1v-3h1v3h1v6h3v9H14zm28-1h4v-4h5v3h3v11H42zm13 2h4v-3h5v11h-9z"/>
+    <path fill="#3a423d" d="M0 23h7v-2h6v4h6v-3h5v6H0zm41 2h5v-3h7v2h6v-3h5v7H41z"/>
+    <path fill="#a7d129" d="M3 18h1v1H3zm15 1h1v1h-1zm29-2h1v1h-1zm12 4h1v1h-1z"/>
+    {/* Street and wreck fire */}
+    <path fill="#161a18" d="M0 28h64v12H0z"/>
+    <path fill="#c2541c" d="M7 26h3v-2h2v2h2v4H7zm45 1h2v-2h2v2h2v3h-6z"/>
+    <path fill="#ffd34d" d="M9 27h2v3H9zm44 1h2v2h-2z"/>
+    {/* Operator, head bowed, rifle upright */}
+    <path fill="#0a0c0b" d="M29 7h7v2h2v7h-2v2h-1v2h5v2h4v4h2v14H19V27h2v-4h4v-2h4v-3h-1v-2h-1V9h2z"/>
+    <path fill="#0a0c0b" d="M21 3h2v7h1v5h1v9h-5v-9h-1v-4h2z"/>
+    <path fill="#2b322e" d="M29 9h2v5h-2zm-2 14h3v2h-3zm9 0h4v2h-4zm-13 5h3v8h-3z"/>
+    <path fill="#a7d129" d="M34 12h3v1h-3zm-6 17h9v2h-9zm0 4h9v1h-9z"/>
+  </>;
+}
+
 function BoxheadArena() {
   return <>
     {/* Tiled concrete arena floor */}
@@ -698,10 +723,9 @@ const SCENES = {
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
   openbf: {Scene: StormtrooperFront, background: '#0b162a'},
   bo1: {Scene: Bo1SystemLink, background: '#0a0d12'},
-  web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
   h1: {Scene: ModernWarfare, background: '#0b1a14'},
-  mw2: {Scene: ModernWarfare, background: '#0b1a14'},
+  mw2: {Scene: ModernWarfare3, background: '#dfe4de'},
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
@@ -713,7 +737,7 @@ export default function ModeArt({mode, kind, coop, thumb, transparent = false, p
       {...(priority ? {fetchPriority: 'high'} : {loading: 'lazy'})}
       width="192" height="120" onError={() => setBroken(true)} />;
   }
-  const key = SCENES[mode] ? mode : kind === 'web_bundle' ? 'web_bundle' : coop ? 'coop' : kind === 'wasm' ? 'wasm' : kind === 'flash' ? 'flash' : 'battle';
+  const key = SCENES[mode] ? mode : kind === 'web_bundle' || kind === 'wasm' ? 'wasm' : coop ? 'coop' : kind === 'flash' ? 'flash' : 'battle';
   const {Scene, background} = SCENES[key];
   return <svg className="arcade-mode-art" viewBox="0 0 64 40" width="192" height="120" shapeRendering="crispEdges" aria-hidden="true">
     {!transparent && <path fill={background} d="M0 0h64v40H0z"/>}

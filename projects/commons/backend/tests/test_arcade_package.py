@@ -254,3 +254,50 @@ def test_package_validates_raster_thumbnails_and_catalog_emits_versioned_thumb_u
 
     with pytest.raises(ValueError, match="Invalid game thumbnail asset"):
         unpack(build_with_thumb("image/svg+xml"), tmp_path / "bad-svg")
+
+
+def test_covers_reach_guests_for_launcher_games_and_web_bundles(tmp_path, monkeypatch):
+    import io
+    import tarfile
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from arcade import routes
+    from arcade.package_store import unpack
+
+    page, art = b"<!doctype html>", b"\xff\xd8\xffFAKE"
+    page_d, art_d = (hashlib.sha256(body).hexdigest() for body in (page, art))
+
+    def build(covers, content_type="image/jpeg"):
+        manifest = {
+            "version": 3, "wire_key": "test-package-key", "origins": {}, "covers": covers,
+            "games": {"mw2": {"title": "Modern Warfare 3", "entry": "web/mw2/index.html", "kind": "web_bundle", "web_root": "web/mw2/",
+                              "thumb": "thumbs/mw2.jpg", "frame_rates": [0], "callbacks": {}}},
+            "assets": {"web/mw2/index.html": {"file": page_d, "content_type": "text/html"},
+                       "thumbs/mw2.jpg": {"file": art_d, "content_type": "image/jpeg"},
+                       "thumbs/bo1.jpg": {"file": art_d, "content_type": content_type}},
+        }
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name, body in [("manifest.json", json.dumps(manifest).encode()), ("player/ruffle.js", b"player"),
+                               ("files/" + page_d, page), ("files/" + art_d, art)]:
+                info = tarfile.TarInfo(name)
+                info.size = len(body)
+                tar.addfile(info, io.BytesIO(body))
+        return buf.getvalue()
+
+    bundle = unpack(build({"bo1": "thumbs/bo1.jpg"}), tmp_path / "ok")
+    monkeypatch.setattr(routes, "local_package", lambda: bundle)
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/arcade")
+    catalog = TestClient(app).get("/arcade/guest/catalog").json()
+    root = f"/arcade/v/{bundle.digest}/assets/thumbs/"
+    assert catalog["covers"] == {"mw2": root + "mw2.jpg", "bo1": root + "bo1.jpg"}
+    assert catalog["games"] == []
+
+    for index, (covers, content_type) in enumerate([
+        ({"bo1": "thumbs/missing.jpg"}, "image/jpeg"), ({"bo1": "thumbs/bo1.jpg"}, "image/svg+xml"),
+        ({"../bo1": "thumbs/bo1.jpg"}, "image/jpeg"), ({"bo1": ["thumbs/bo1.jpg"]}, "image/jpeg"),
+        (["bo1"], "image/jpeg"),
+    ]):
+        with pytest.raises(ValueError, match="Invalid game cover"):
+            unpack(build(covers, content_type), tmp_path / f"bad-{index}")

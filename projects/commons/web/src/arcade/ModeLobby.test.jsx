@@ -46,13 +46,29 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/halo');
   });
 
-  it('launches Modern Warfare 2 / 3 from the spotlight through the shared web bundle session', () => {
+  it('launches Modern Warfare 3 from the spotlight through the shared web bundle session', () => {
     const onMode = vi.fn();
-    const mw2 = { id: 'mw2', title: 'Call of Duty: Modern Warfare 2 / 3', kind: 'web_bundle', group: 'Xbox Games' };
+    const mw2 = { id: 'mw2', title: 'Call of Duty: Modern Warfare 3', kind: 'web_bundle', group: 'Xbox Games' };
     renderLobby({ games: [...GAMES.filter((g) => g.kind !== 'web_bundle'), mw2], onMode });
-    expect(screen.getByRole('heading', { name: 'Call of Duty: Modern Warfare 2 / 3' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Call of Duty: Modern Warfare 3' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Play now' }));
     expect(onMode).toHaveBeenCalledWith('mw2');
+  });
+
+  it('gives every Call of Duty game its own cover, from the package or drawn', () => {
+    const covers = { bo1: '/arcade/v/abc/assets/thumbs/bo1.jpg', h1: '/arcade/v/abc/assets/thumbs/h1.jpg', mw2: '/arcade/v/abc/assets/thumbs/mw2.jpg' };
+    const guest = { games: GAMES.filter((g) => g.kind !== 'web_bundle'), guest: true };
+    const art = (root, id) => root.querySelector(`.portal-spot-picker [data-mode="${id}"], .portal-catalog [data-mode="${id}"]`);
+
+    const packaged = renderLobby({ ...guest, covers });
+    for (const id of ['bo1', 'h1', 'mw2']) {
+      expect(art(packaged.container, id).querySelector('img').getAttribute('src')).toMatch(new RegExp(`${covers[id]}$`));
+    }
+    packaged.unmount();
+
+    const drawn = renderLobby(guest);
+    const scenes = ['bo1', 'h1', 'mw2'].map((id) => art(drawn.container, id).querySelector('svg').innerHTML);
+    expect(new Set(scenes).size).toBe(3);
   });
 
   it('shows guests a sign-in spotlight for Halo and Battlefront', () => {
