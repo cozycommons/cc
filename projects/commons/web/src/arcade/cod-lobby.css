@@ -106,6 +106,30 @@
   background: rgba(0, 0, 0, 0.45);
 }
 
+.cod-lobby-page .arcade-sign-in {
+  border-color: var(--cod-line);
+  border-top: 3px solid var(--cod-accent);
+  border-radius: 3px;
+  background: var(--cod-panel);
+  color: inherit;
+}
+.cod-lobby-page .arcade-sign-in h2 {
+  font: 400 24px/1.2 var(--cod-title);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.cod-lobby-page .arcade-sign-in :is(p, .arcade-sign-in-note) { color: var(--cod-soft); }
+.cod-lobby-page .arcade-sign-in .arcade-sign-in-note a { color: var(--cod-accent); }
+.cod-lobby-page .arcade-sign-in .arcade-sign-in-button,
+.cod-lobby-page .arcade-sign-in .arcade-sign-in-button:hover {
+  border-color: var(--cod-accent);
+  border-radius: 2px;
+  background: var(--cod-accent);
+  box-shadow: none;
+  color: #140d05;
+}
+.cod-lobby-page .arcade-sign-in .arcade-sign-in-button:hover { filter: brightness(1.12); }
+
 .cod-hero {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
