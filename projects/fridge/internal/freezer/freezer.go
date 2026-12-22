@@ -126,14 +126,74 @@ type SyncResult struct {
 	SnapshotLoaded  *string `json:"snapshot_loaded"`
 	SegmentsApplied int     `json:"segments_applied"`
 	SegmentsListed  int     `json:"segments_listed"`
+	AccessLogError  string  `json:"access_log_error,omitempty"`
+}
+
+const syncFetches = 6
+
+func (f *Freezer) fetchInOrder(ctx context.Context, dir string, names []string, apply func(string, []byte) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type fetched struct {
+		raw []byte
+		err error
+	}
+	window := make(chan chan fetched, syncFetches-1)
+	go func() {
+		defer close(window)
+		for _, name := range names {
+			result := make(chan fetched, 1)
+			select {
+			case window <- result:
+			case <-ctx.Done():
+				return
+			}
+			go func() {
+				raw, err := f.ReadAll(ctx, dir+"/"+name)
+				result <- fetched{raw, err}
+			}()
+		}
+	}()
+	for _, name := range names {
+		result, ok := <-window
+		if !ok {
+			return ctx.Err()
+		}
+		got := <-result
+		if got.err != nil {
+			return got.err
+		}
+		if err := apply(name, got.raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Freezer) applySealedSegment(name string, raw []byte) error {
+	body, err := keys.OpenMaybe(raw, f.Keys)
+	if errors.Is(err, keys.ErrNotRecipient) || errors.Is(err, keys.ErrNoIdentity) {
+		return fmt.Errorf("segment %s: %w", name, err)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: segment %s does not open: %v", catalog.ErrBadSegment, name, err)
+	}
+	records, err := catalog.ParseSegment(body)
+	if err == nil {
+		err = f.Catalog.ApplySegment(name, records)
+	}
+	if err != nil {
+		return fmt.Errorf("segment %s: %w", name, err)
+	}
+	return nil
 }
 
 func (f *Freezer) Sync(ctx context.Context) (*SyncResult, error) {
-	loaded, err := f.loadSnapshot(ctx)
+	infos, err := f.Remote.List(ctx, CatalogDir)
 	if err != nil {
 		return nil, err
 	}
-	infos, err := f.Remote.List(ctx, Segments)
+	loaded, err := f.loadSnapshot(ctx, infos)
 	if err != nil {
 		return nil, err
 	}
@@ -142,42 +202,26 @@ func (f *Freezer) Sync(ctx context.Context) (*SyncResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := 0
+	var missing []string
 	for _, name := range listed {
-		if !strings.HasSuffix(name, ".jsonl") || applied[name] {
-			continue
+		if strings.HasSuffix(name, ".jsonl") && !applied[name] {
+			missing = append(missing, name)
 		}
-		raw, err := f.ReadAll(ctx, Segments+"/"+name)
-		if err != nil {
-			return nil, err
-		}
-		body, err := keys.OpenMaybe(raw, f.Keys)
-		if errors.Is(err, keys.ErrNotRecipient) || errors.Is(err, keys.ErrNoIdentity) {
-			return nil, fmt.Errorf("segment %s: %w", name, err)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: segment %s does not open: %v", catalog.ErrBadSegment, name, err)
-		}
-		records, err := catalog.ParseSegment(body)
-		if err != nil {
-			return nil, fmt.Errorf("segment %s: %w", name, err)
-		}
-		if err := f.Catalog.ApplySegment(name, records); err != nil {
-			return nil, fmt.Errorf("segment %s: %w", name, err)
-		}
-		n++
+	}
+	if err := f.fetchInOrder(ctx, Segments, missing, f.applySealedSegment); err != nil {
+		return nil, err
 	}
 	if err := f.Catalog.SetState("last_sync", ISOTime(f.Now())); err != nil {
 		return nil, err
 	}
-	return &SyncResult{loaded, n, len(listed)}, nil
+	res := &SyncResult{SnapshotLoaded: loaded, SegmentsApplied: len(missing), SegmentsListed: len(listed)}
+	if err := errors.Join(f.pushAccess(ctx), f.pullAccess(ctx, baseNames(infos, AccessDir))); err != nil {
+		res.AccessLogError = err.Error()
+	}
+	return res, nil
 }
 
-func (f *Freezer) loadSnapshot(ctx context.Context) (*string, error) {
-	infos, err := f.Remote.List(ctx, CatalogDir)
-	if err != nil {
-		return nil, err
-	}
+func (f *Freezer) loadSnapshot(ctx context.Context, infos []remote.Info) (*string, error) {
 	var snaps []string
 	for _, n := range baseNames(infos, CatalogDir) {
 		if strings.HasPrefix(n, "snapshot-") && strings.HasSuffix(n, ".sqlite.zst") {
@@ -259,11 +303,15 @@ func (f *Freezer) WriteSegment(ctx context.Context, records []catalog.Record) (s
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(sealed)
-	if err := f.UploadVerified(ctx, Segments+"/"+name, bytes.NewReader(sealed), int64(len(sealed)), hex.EncodeToString(sum[:])); err != nil {
+	if err := f.uploadBytes(ctx, Segments+"/"+name, sealed); err != nil {
 		return "", err
 	}
 	return name, f.Catalog.ApplySegment(name, records)
+}
+
+func (f *Freezer) uploadBytes(ctx context.Context, rel string, body []byte) error {
+	sum := sha256.Sum256(body)
+	return f.UploadVerified(ctx, rel, bytes.NewReader(body), int64(len(body)), hex.EncodeToString(sum[:]))
 }
 
 func (f *Freezer) UploadVerified(ctx context.Context, rel string, r io.Reader, size int64, sha string) error {
@@ -446,24 +494,31 @@ func AutoBlock(src string) (int, error) {
 }
 
 type Summary struct {
-	Status        string          `json:"status,omitempty"`
-	ID            string          `json:"id"`
-	Kind          string          `json:"kind"`
-	Namespace     string          `json:"namespace"`
-	Name          string          `json:"name"`
-	RemotePath    string          `json:"remote_path"`
-	SHA256        string          `json:"sha256"`
-	ContentSHA256 string          `json:"content_sha256"`
-	Packed        int64           `json:"packed"`
-	Unpacked      int64           `json:"unpacked"`
-	FileCount     int64           `json:"file_count"`
-	CreatedAt     string          `json:"created_at"`
-	Meta          json.RawMessage `json:"meta"`
-	Segment       string          `json:"segment,omitempty"`
+	Status        string   `json:"status,omitempty"`
+	ID            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	Namespace     string   `json:"namespace"`
+	Name          string   `json:"name"`
+	Purpose       string   `json:"purpose"`
+	Tags          []string `json:"tags"`
+	Host          string   `json:"host"`
+	SourcePath    *string  `json:"source_path"`
+	RemotePath    string   `json:"remote_path,omitempty"`
+	SHA256        string   `json:"sha256,omitempty"`
+	ContentSHA256 string   `json:"content_sha256"`
+	Packed        int64    `json:"packed"`
+	Unpacked      int64    `json:"unpacked"`
+	FileCount     int64    `json:"file_count"`
+	CreatedAt     string   `json:"created_at"`
+	Segment       string   `json:"segment,omitempty"`
 }
 
 func Summarize(status string, o catalog.Object) Summary {
-	return Summary{status, o.ID, o.Kind, o.Namespace, o.Name, o.RemotePath, o.SHA256, o.ContentSHA256, o.Packed, o.Unpacked, o.FileCount, o.CreatedAt, o.Meta, ""}
+	return Summary{
+		Status: status, ID: o.ID, Kind: o.Kind, Namespace: o.Namespace, Name: o.Name, Purpose: o.Purpose, Tags: o.Tags,
+		Host: o.Host, SourcePath: o.SourcePath, RemotePath: o.RemotePath, SHA256: o.SHA256, ContentSHA256: o.ContentSHA256,
+		Packed: o.Packed, Unpacked: o.Unpacked, FileCount: o.FileCount, CreatedAt: o.CreatedAt,
+	}
 }
 
 func ValidName(namespace, name string) error {
@@ -668,6 +723,7 @@ func (f *Freezer) Thaw(ctx context.Context, ref, dest string) (*ThawResult, erro
 	if err != nil {
 		return nil, objectErr(o, err)
 	}
+	f.NoteAccess(Access{Via: ViaThaw, Object: o.ID, Bytes: o.Packed})
 	return &ThawResult{ID: o.ID, Dest: dest, Files: len(members), BytesRead: o.Packed, SHA256Verified: true}, nil
 }
 
@@ -709,6 +765,7 @@ func (f *Freezer) ThawMember(ctx context.Context, ref, member, dest string) (*Th
 	if err != nil {
 		return nil, err
 	}
+	f.NoteAccess(Access{Via: ViaMember, Object: o.ID, Member: member, Bytes: read})
 	return &ThawResult{ID: o.ID, Dest: target, Member: member, BytesRead: read, SHA256Verified: true}, nil
 }
 

@@ -60,6 +60,9 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge find [--path] QUERY [--limit N]
                             search objects (or member file paths with --path)
   fridge stats              counts and sizes per kind and namespace
+  fridge usage [NAMESPACE] [--unused-days N]
+                            retrievals per object on every machine, largest first;
+                            --unused-days keeps objects not stored or read in N days
   fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB]
                 [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]]
   fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]
@@ -600,6 +603,18 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			}
 			return map[string]any{"objects": summaries(objs)}, nil
 		})
+	case "usage":
+		a, err := parseArgs(args[1:], "unused-days")
+		if err != nil || len(a.pos) > 1 {
+			return nil, errUsage
+		}
+		days, err := strconv.Atoi(a.one("unused-days", "0"))
+		if err != nil || days < 0 {
+			return nil, errUsage
+		}
+		return withLocalFreezer(p, func(f *freezer.Freezer) (any, error) {
+			return f.Usage(strings.Join(a.pos, ""), days)
+		})
 	case "stats":
 		if len(args) != 1 {
 			return nil, errUsage
@@ -747,6 +762,7 @@ func summaries(objs []catalog.Object) []freezer.Summary {
 	out := make([]freezer.Summary, len(objs))
 	for i, o := range objs {
 		out[i] = freezer.Summarize("", o)
+		out[i].RemotePath, out[i].SHA256 = "", ""
 	}
 	return out
 }

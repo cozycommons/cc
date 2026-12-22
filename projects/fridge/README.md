@@ -18,11 +18,18 @@ export FRIDGE_FREEZER=/path/to/freezer
 ./fridge thaw photos/2026/trip ./restored --member img/001.jpg
 ./fridge table put steps.jsonl --table rl/steps --partition 2026-12
 ./fridge query "SELECT count(*) FROM rl_steps"
+./fridge usage photos --unused-days 180
 ```
 
 Catalog commands use the Drive freezer from `drive.json`; `FRIDGE_FREEZER`
 points them at a local freezer directory instead.
-`fridge query` runs the `duckdb` CLI from `PATH` or `FRIDGE_DUCKDB`.
+`fridge query` runs the `duckdb` CLI from `PATH` or `FRIDGE_DUCKDB`, and
+downloads only the tables the SQL names.
+
+`fridge serve` syncs the catalog every five minutes, so searches need no
+`fridge sync` while it runs. `fridge usage` counts retrievals from every
+machine; `log_since` is the first one recorded, so an object unread since then
+may still have been read earlier.
 
 Every command prints one JSON document and never prompts. Exit codes: 0 ok,
 1 failed, 2 not found, 3 integrity or format, 4 identity, 5 would overwrite or

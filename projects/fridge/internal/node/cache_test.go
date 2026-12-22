@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -254,20 +255,34 @@ func TestServeThawsAClaimedTaskAndCompletes(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	var log bytes.Buffer
+	var syncs atomic.Int32
+	syncCatalog := func(ctx context.Context) (int, error) {
+		if syncs.Add(1) == 1 {
+			return 0, ErrUnavailable
+		}
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
 	go func() {
-		done <- Serve(ctx, Env{Paths: paths, Log: &log}, ServeOptions{Members: fakeMembers{plain, object, "clips/a.mp4"}, Idle: 5 * time.Millisecond, Chunk: 1000})
+		done <- Serve(ctx, Env{Paths: paths, Log: &log}, ServeOptions{
+			Members: fakeMembers{plain, object, "clips/a.mp4"}, Idle: 5 * time.Millisecond, Chunk: 1000,
+			Sync: syncCatalog, SyncBeat: time.Millisecond,
+		})
 	}()
 	for {
 		fc.mu.Lock()
 		n := len(fc.completed)
 		fc.mu.Unlock()
-		if n > 0 || ctx.Err() != nil {
+		if (n > 0 && syncs.Load() > 1) || ctx.Err() != nil {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
 	<-done
+	if syncs.Load() != 2 {
+		t.Fatalf("catalog syncs = %d, want a retry after the failure and none while one runs", syncs.Load())
+	}
 	if len(fc.completed) != 1 || fc.completed[0] != `{"result":{"bytes":2048}}` || !bytes.Equal(fc.data, plain) {
 		t.Fatalf("completed %v failed %v log %s", fc.completed, fc.failed, log.String())
 	}
