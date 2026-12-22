@@ -43,6 +43,16 @@ const BROWSER_MULTIPLAYER_GAMES = [
     cta: 'Open Battlefront lobby',
   },
   {
+    id: 'bo1',
+    title: 'Call of Duty: Black Ops (BO1)',
+    to: '/arcade/bo1',
+    tags: ['WebGPU · Fridge', 'Native Windows'],
+    summary:
+      'Zombies (4P) and Multiplayer (18P) over System Link with Cozy Fridge streaming, browser WebGPU, or native Windows.',
+    meta: 'Xbox 360 · FPS · 2010',
+    cta: 'Open BO1 lobby',
+  },
+  {
     id: 'mw2',
     title: 'Call of Duty: Modern Warfare 2 / 3',
     to: '/arcade?game=mw2',

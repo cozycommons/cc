@@ -210,6 +210,69 @@ function MinecraftBeta() {
   </>;
 }
 
+function Bo1SystemLink() {
+  return <>
+    {/* Cold War night sky, smoky fog bands & Mystery Box atmospheric glow */}
+    <path fill="#10151e" d="M0 12h64v19H0z"/>
+    <path fill="#171e29" d="M0 20h64v11H0z"/>
+    <path fill="#241710" d="M35 0h19v31H35z"/>
+    <path fill="#3b2111" d="M38 0h13v29H38z"/>
+    {/* Cold War numbers broadcast phosphor flecks (upper-left sky) */}
+    <path fill="#1f3b35" d="M5 5h1v3H5zm3 0h2v1H8zm1 1h1v2H9zm-1 2h2v1H8zm5-3h1v3h-1zm3 0h2v1h-2zm0 1h1v1h-1zm1 1h1v1h-1zm-1 1h2v1h-2z"/>
+    <path fill="#34d399" d="M5 5h1v1H5zm4 1h1v1H9zm4-1h1v1h-1zm4 2h1v1h-1z"/>
+    {/* Iconic Mystery Box sky beam */}
+    <path fill="#6b3410" d="M40 0h9v26h-9z"/>
+    <path fill="#d97706" d="M41 0h7v26h-7z"/>
+    <path fill="#f59e0b" d="M42 0h5v26h-5z"/>
+    <path fill="#fef08a" d="M43 0h3v26h-3z"/>
+    <path fill="#ffffff" d="M44 1h1v25h-1z"/>
+    {/* Rising ember sparks around the beam */}
+    <path fill="#fb923c" d="M39 5h1v1h-1zm11 4h1v1h-1zm-12 9h1v1h-1zm11 3h1v1h-1z"/>
+    <path fill="#fde047" d="M40 13h1v1h-1zm9 8h1v1h-1zm-9 10h1v1h-1z"/>
+    {/* Kino der Toten theater silhouette & ruined bunker roofline */}
+    <path fill="#080a0f" d="M0 17h4v-3h4v-2h5v2h4v3h4v14H0zm51 2h4v-2h5v2h4v12H51z"/>
+    <path fill="#222c3a" d="M8 12h5v1H8zm-4 2h4v1H4zm9 0h4v1h-4zM0 17h4v1H0zm17 0h4v1h-4zm38 0h5v1h-5z"/>
+    {/* Cold War radio mast & blinking red beacon on right bunker */}
+    <path fill="#1b2430" d="M57 7h2v10h-2z"/>
+    <path fill="#2d3a4b" d="M56 10h4v1h-4zm0 4h4v1h-4z"/>
+    <path fill="#ef4444" d="M57 5h2v2h-2z"/>
+    <path fill="#fca5a5" d="M58 5h1v1h-1z"/>
+    {/* Glowing Perk machine (Juggernog) inside left theater alcove */}
+    <path fill="#14090b" d="M5 21h9v10H5z"/>
+    <path fill="#7f1d1d" d="M7 22h5v9H7z"/>
+    <path fill="#ef4444" d="M8 23h3v4H8z"/>
+    <path fill="#fca5a5" d="M9 23h1v2H9z"/>
+    <path fill="#fbbf24" d="M8 28h3v1H8zm-2 3h7v1H6z"/>
+    {/* Mystery Box wooden crate & glowing lid seam */}
+    <path fill="#170e07" d="M37 25h15v7H37z"/>
+    <path fill="#5c3416" d="M38 27h13v4H38z"/>
+    <path fill="#854d20" d="M38 27h13v1H38zm0 3h13v1H38z"/>
+    <path fill="#f59e0b" d="M38 25h13v2H38z"/>
+    <path fill="#fef08a" d="M39 26h11v1H39z"/>
+    <path fill="#fde047" d="M40 28h2v1h-2zm1 1h1v1h-1zm7-1h2v1h-2zm1 1h1v1h-1z"/>
+    {/* Dark foreground rubble & warm horizon spill */}
+    <path fill="#06080c" d="M0 32h64v8H0z"/>
+    <path fill="#78350f" d="M31 31h25v1H31z"/>
+    <path fill="#d97706" d="M37 31h15v1H37zm2 1h11v1H39z"/>
+    {/* Foreground zombie silhouette with moonlight & Mystery Box rim lighting */}
+    <path fill="#05070a" d="M23 14h6v1h2v2h1v6h-1v2h-1v2h4v2h2v11H16V29h2v-2h4v-2h-1v-2h-1v-6h1v-2h2z"/>
+    <path fill="#29384d" d="M23 14h3v1h-3zm-2 1h2v2h-2zm-1 2h1v6h-1zm-2 10h4v1h-4zm-2 2h2v8h-2z"/>
+    <path fill="#b45309" d="M29 15h2v2h-2zm2 2h1v6h-1zm-1 10h4v1h-4zm4 2h2v8h-2z"/>
+    <path fill="#f59e0b" d="M31 18h1v4h-1zm3 10h1v4h-1z"/>
+    {/* Iconic glowing yellow/amber zombie eyes */}
+    <path fill="#b45309" d="M22 19h4v2h-4zm6 0h4v2h-4z"/>
+    <path fill="#f59e0b" d="M23 19h2v2h-2zm6 0h2v2h-2z"/>
+    <path fill="#fef08a" d="M23 19h2v1h-2zm6 0h2v1h-2z"/>
+    <path fill="#ffffff" d="M24 19h1v1h-1zm6 0h1v1h-1z"/>
+    {/* Distant glowing zombie eyes in the shadows */}
+    <path fill="#f59e0b" d="M53 26h1v1h-1zm3 0h1v1h-1zm-42 1h1v1h-1zm2 0h1v1h-1z"/>
+    <path fill="#fef08a" d="M53 26h1v1h-1zm3 0h1v1h-1z"/>
+    {/* Crisp Cold War tactical reticle & HUD corner ticks */}
+    <path fill="#34d399" d="M2 2h4v1H2zm0 1h1v3H2zm56-1h4v1h-4zm3 1h1v3h-1zM2 37h4v1H2zm0-3h1v3H2zm56 3h4v1h-4zm3-3h1v3h-1z"/>
+    <path fill="#f59e0b" d="M26 10h1v2h-1zm0 26h1v2h-1zM14 19h2v1h-2zm21 0h2v1h-2z"/>
+  </>;
+}
+
 function ModernWarfare() {
   return <>
     {/* Night-ops sky & distant skyline */}
@@ -634,6 +697,7 @@ const SCENES = {
   'hill-bike': {Scene: HillBike, background: '#dceef5'},
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
   openbf: {Scene: StormtrooperFront, background: '#0b162a'},
+  bo1: {Scene: Bo1SystemLink, background: '#0a0d12'},
   web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
   h1: {Scene: ModernWarfare, background: '#0b1a14'},

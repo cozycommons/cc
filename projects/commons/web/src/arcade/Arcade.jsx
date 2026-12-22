@@ -22,7 +22,7 @@ const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rise
 
 const GUEST_SETTINGS = {sound: true};
 const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 'room']);
-const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)', mw2: 'Call of Duty: Modern Warfare 2 / 3'};
+const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)', mw2: 'Call of Duty: Modern Warfare 2 / 3', bo1: 'Call of Duty: Black Ops (BO1)'};
 
 const FOCUS_KEY = 'arcade.practice.focus';
 const CLASSIC_DISPLAY_KEY = 'arcade.classic.display';
@@ -344,13 +344,15 @@ export default function Arcade() {
   async function launchExternal(serviceId) {
     if (!session || launchingExternal) return;
     setLaunchingExternal(serviceId); setError('');
+    const launchTab = window.open('', '_blank');
+    if (launchTab) launchTab.opener = null;
     try {
       const result = await request('external/' + encodeURIComponent(serviceId) + '/launch', 'POST');
-      if (result?.url) {
-        const opened = window.open(result.url, '_blank', 'noopener,noreferrer');
-        if (!opened) window.location.assign(result.url);
-      }
+      if (!result?.url) throw new Error('Could not launch external game.');
+      if (launchTab) launchTab.location.replace(result.url);
+      else window.location.assign(result.url);
     } catch (err) {
+      launchTab?.close();
       setError(err.message || 'Could not launch external game.');
     } finally {
       setLaunchingExternal('');

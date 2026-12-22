@@ -1020,6 +1020,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/fridge/library/{library_id}/grants"),
         ("DELETE", "/fridge/library/{library_id}/grants/{grant_id}"),
         # Arcade verified-admin package/share/cache routes & 7-day web profile token minting
+        ("POST", "/arcade/bo1/fridge/token"),
         ("POST", "/arcade/package"),
         ("POST", "/arcade/package/github"),
         ("POST", "/arcade/package/prune"),

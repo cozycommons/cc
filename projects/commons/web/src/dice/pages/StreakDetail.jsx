@@ -41,7 +41,7 @@ export default function StreakDetail() {
         <div className="flex items-center gap-3 min-w-0">
           <PlayerAvatar profile={record} size={64} linkToProfile={false} />
           <div className="min-w-0">
-            <p className="jk-label">WIN STREAK</p>
+            <p className="jk-label">RANKED WIN STREAK</p>
             <h1 className="jk-display text-3xl truncate">{record.display_name}</h1>
           </div>
         </div>
