@@ -6,7 +6,7 @@ import { AVATAR_IMAGE_MAX_EDGE, compactImage, uniqueImageFolder } from '../dice/
 import { connectorUrl } from '../connect/Connect.jsx';
 import Fridge from './Fridge.jsx';
 import {
-  accountRequest, commonsSupabase, returnToFromReferrer, safeReturnTo, showCommonsProfile, signInToCommons, useCommonsIdentity,
+  accountRequest, commonsSupabase, returnToFromReferrer, safeReturnTo, showCommonsProfile, signInToCommons, signOutOfCommons, useCommonsIdentity,
 } from '../components/commonsIdentity.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import './account.css';
@@ -473,6 +473,26 @@ function LinkedAccounts({ hash, search, navigate }) {
   </section>;
 }
 
+const isArcade = (path) => /^\/arcade(?:[/?#]|$)/.test(path || '');
+
+function SignedInAs({ profile, onSwitch }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = async (action, failure) => {
+    setBusy(true); setError('');
+    try { await action(); } catch (err) { setError(err?.message || failure); }
+    setBusy(false);
+  };
+  return <section aria-label="Signed in" className="cc-account-section cc-account-session">
+    <p>Signed in as <strong>{profile.email || profile.display_name}</strong></p>
+    <div className="cc-account-confirm">
+      <button type="button" className="cc-button cc-button--secondary" disabled={busy} onClick={() => run(onSwitch, 'Could not start sign-in.')}>Switch account</button>
+      <button type="button" className="cc-button cc-button--ghost" disabled={busy} onClick={() => run(signOutOfCommons, 'Could not sign out.')}>Sign out</button>
+    </div>
+    {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
+  </section>;
+}
+
 const defaultNavigate = (url) => window.location.assign(url);
 
 export default function Account({ navigate = defaultNavigate } = {}) {
@@ -507,15 +527,19 @@ export default function Account({ navigate = defaultNavigate } = {}) {
   return <div className="cc-page cc-account-page">
     <SiteHeader product="Account" to="/account" onSignIn={null} />
     <main id="account-main">
-      <h1>Your account</h1>
+      {returnTo && <p className="cc-account-back"><a href={returnTo}>← Back to {isArcade(returnTo) ? 'Cozy Arcade' : 'where you were'}</a></p>}
+      <h1>{status === 'signed-out' ? 'Sign in to Cozy Commons' : 'Your account'}</h1>
       {status === 'loading' ? <p role="status" className="cc-account-muted">Loading…</p>
         : status === 'signed-out' ? <section className="cc-account-section">
-          <p>Sign in to edit your profile and manage connected agents.</p>
+          <p>{isArcade(returnTo)
+            ? 'One account covers every arcade game: rooms, saves, run history and your Cozy Fridge.'
+            : 'One account covers every project: your profile, linked accounts, connected agents and Cozy Fridge.'}</p>
           <button type="button" className="cc-button cc-button--primary" onClick={signIn}>Continue with Google</button>
+          <p className="cc-account-muted">Google asks which account to use{returnTo ? ', then you go back to the page you came from' : ''}.</p>
           <p className="cc-account-muted">Just want to play? <Link to="/arcade">Play Arcade as a guest</Link>.</p>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
-          : <><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></>}
+          : <><SignedInAs profile={profile} onSwitch={() => signInToCommons(returnTo)} /><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></>}
     </main>
   </div>;
 }

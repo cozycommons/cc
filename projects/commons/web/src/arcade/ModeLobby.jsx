@@ -4,6 +4,7 @@ import {Link} from 'react-router-dom';
 import {lazyWithRecovery} from '../lazyWithRecovery.js';
 import {playerAssetUrl} from './playerOrigin';
 import ModeArt from './ModeArt';
+import { SignInLink } from './ArcadeSignIn.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import RecipesShelf from './RecipesShelf';
 
@@ -289,8 +290,8 @@ function preloadSpotlightInfoDialog() {
   loadSpotlightInfoDialog().catch(() => {});
 }
 
-function SpotlightActions({game, guest, signInHref, onPlay, launching, ready}) {
-  if (guest) return <a className="portal-spot-play" href={signInHref}><Play size={16} aria-hidden="true" />Sign in to play</a>;
+function SpotlightActions({game, guest, onPlay, launching, ready}) {
+  if (guest) return <SignInLink className="portal-spot-play"><Play size={16} aria-hidden="true" />Sign in to play</SignInLink>;
   if (game.kind === 'launcher') {
     return <Link className="portal-spot-play" to={LOBBY_PATHS[game.id]}><Play size={16} aria-hidden="true" />Open Lobby</Link>;
   }
@@ -306,8 +307,9 @@ function SpotlightActions({game, guest, signInHref, onPlay, launching, ready}) {
     </button>;
 }
 
-function XboxSpotlight({games, guest, signInHref, onPlay, launching, ready}) {
-  const [picked, setPicked] = useState(0);
+function XboxSpotlight({games, featured, guest, onPlay, launching, ready}) {
+  const [chosen, setPicked] = useState(null);
+  const picked = chosen ?? Math.max(0, games.findIndex(entry => entry.id === featured));
   const [open, setOpen] = useState(false);
   const [requested, setRequested] = useState(false);
   const game = games[Math.min(picked, games.length - 1)];
@@ -315,7 +317,7 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching, ready}) {
   const isLauncher = game.kind === 'launcher';
   const eyebrow = info?.eyebrow || 'Featured · Xbox Games';
   const highlights = info?.highlights || [rendererOf(game), ...(game.coop ? ['Multiplayer'] : [])];
-  const actions = <SpotlightActions game={game} guest={guest} signInHref={signInHref} onPlay={onPlay} launching={launching} ready={ready} />;
+  const actions = <SpotlightActions game={game} guest={guest} onPlay={onPlay} launching={launching} ready={ready} />;
   const preload = {onMouseEnter: preloadSpotlightInfoDialog, onFocus: preloadSpotlightInfoDialog};
   function showInfo() {
     setRequested(true);
@@ -412,7 +414,7 @@ function KeyGuide({game}) {
   </section>;
 }
 
-function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, launching, invite}) {
+function Rooms({rooms, games, guest, canSignIn, detail, onHost, launching, invite}) {
   const coop = games.find(game => game.coop && !isXbox(game));
   const detailCoop = Boolean(detail?.coop && !isXbox(detail));
   if (!rooms.length && !invite && !detailCoop) return null;
@@ -425,7 +427,7 @@ function Rooms({rooms, games, guest, canSignIn, signInHref, detail, onHost, laun
           <Link to={modeLink(room.game_id) + '&coop=' + encodeURIComponent(room.room) + '&role=guest'}>Join P2</Link>
         </li>)}
       </ul>}
-      {detailCoop ? guest ? <p>{canSignIn ? <><a href={signInHref}>Sign in</a> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
+      {detailCoop ? guest ? <p>{canSignIn ? <><SignInLink /> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
         <button type="button" className="portal-host" disabled={launching} onClick={onHost}>Host Co-op</button>
         : coop && <p><Link to={modeLink(coop.id)}>Play {coop.title} ›</Link></p>}
     </div>
@@ -480,8 +482,8 @@ function matchesFilter(game, filter) {
 }
 
 export default function ModeLobby({
-  games, covers = {}, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
-  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children, ready = true,
+  games, covers = {}, hub, detail, guest, photo, canSignIn, recentBest, history, boards,
+  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, featured, children, ready = true,
   externalServices = [], launchingExternal = '', onLaunchExternal,
 }) {
   const [catalogFilter, setCatalogFilter] = useState('all');
@@ -515,7 +517,8 @@ export default function ModeLobby({
       {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={modeLink(hub.id)}>{hub.title}</Link></>}
       {detail && <><ChevronRight size={14} /><Link to={modeLink(detail.id)} aria-current="page">{detail.title}</Link></>}
     </nav>
-    {!detail && spotlight.length > 0 && <XboxSpotlight games={spotlight} guest={guest} signInHref={signInHref} onPlay={onMode} launching={launching} ready={ready} />}
+    {!detail && guestSeat && <div className="portal-gate">{guestSeat}</div>}
+    {!detail && spotlight.length > 0 && <XboxSpotlight games={spotlight} featured={featured} guest={guest} onPlay={onMode} launching={launching} ready={ready} />}
     <div className="portal-columns">
       <div className="portal-main">
         {!detail && classicCatalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-games">
@@ -584,7 +587,7 @@ export default function ModeLobby({
             {!xboxGames.some(g => g.id === 'bo1') && <GameCard game={covered(BO1_ENTRY)} modeCount={0} />}
           </ul>
         </section>}
-        {guestSeat}
+        {detail && guestSeat}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
           <h2 id="portal-title"><Gamepad2 />{detail.title}</h2>
           <div className="portal-feature">
@@ -604,7 +607,7 @@ export default function ModeLobby({
         {hub && detail === hub && <ModePicker modes={modes} extras={extras} onPlay={onMode} launching={launching} ready={ready} />}
         {detail && !classic && (history || (guest && canSignIn && <section className="portal-panel">
           <h2><Trophy />Your runs</h2>
-          <div className="portal-panel-body"><a href={signInHref}>Sign in</a> to track your personal bests and recent runs.</div>
+          <div className="portal-panel-body"><SignInLink /> to track your personal bests and recent runs.</div>
         </section>))}
         {boards}
         {detail && others.length > 0 && <section className="portal-panel">
@@ -625,7 +628,7 @@ export default function ModeLobby({
                   <path fill="#f4583d" d="M4 3h9v2H4zm-1 2h4v2H3zm2 10h8v3H5z"/></svg>
               </span>}
               <div><strong>{guest ? 'Welcome, guest' : 'Welcome back'}</strong>
-                {guest ? canSignIn && <a href={signInHref}>Sign in</a> : <a href="/account">Edit profile</a>}</div>
+                {guest ? canSignIn && <SignInLink /> : <a href="/account">Your account</a>}</div>
             </div>
             <p>{guest ? 'Guest runs aren’t saved.' : 'Your runs and settings are saved.'}</p>
             {!guest && (!detail || inRstris || detail.id === 'sprint') && <p className="portal-best">
@@ -634,7 +637,7 @@ export default function ModeLobby({
           </div>
         </section>
         {detail && <KeyGuide game={detail} />}
-        <Rooms rooms={coopRooms} games={games} detail={detail} guest={guest} canSignIn={canSignIn} signInHref={signInHref} onHost={onHost} launching={launching} invite={invite} />
+        <Rooms rooms={coopRooms} games={games} detail={detail} guest={guest} canSignIn={canSignIn} onHost={onHost} launching={launching} invite={invite} />
         {recipes.length > 0 && <RecipesShelf recipes={recipes} onPlayRecipe={onPlayRecipe} launching={launching} />}
       </aside>
     </div>

@@ -3,7 +3,7 @@ import {render,screen,fireEvent,waitFor,cleanup,act,within} from '@testing-libra
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {MemoryRouter} from 'react-router-dom';
 import Arcade from './Arcade';
-const shared=vi.hoisted(()=>({session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
+const shared=vi.hoisted(()=>({signIn:vi.fn(()=>Promise.resolve()),session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
 const mockSupabase=vi.hoisted(()=>({
  auth:{getSession:async()=>({data:{session:shared.session}}),
@@ -11,6 +11,10 @@ const mockSupabase=vi.hoisted(()=>({
 }));
 vi.mock('../contexts/SupabaseContext',()=>({useSupabase:()=>({supabase:mockSupabase})}));
 vi.mock('../api',()=>({getUrl:()=> 'http://localhost:8000'}));
+vi.mock('../components/commonsIdentity.js',()=>({signInToCommons:shared.signIn,signOutOfCommons:vi.fn(),useCommonsIdentity:()=>
+ shared.session&&!shared.session.user.is_anonymous
+  ?{status:'signed-in',user:shared.session.user,profile:{user_id:shared.session.user.id,display_name:'Alice',...shared.profile}}
+  :{status:'signed-out',user:null,profile:null}}));
 beforeEach(()=>{
  shared.bundle={installed:true,can_install:false};
  shared.profile=null;
@@ -316,7 +320,8 @@ it('plays and replays as a guest without fetching or writing account data',async
  fireEvent.click(await screen.findByRole('link', {name: 'Tetris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Battle',exact:true}));
  expect(screen.getAllByRole('link',{name:'Sign in'}).map(link => link.getAttribute('href')))
-  .toEqual(['/account?next=%2Farcade%3Fgame%3Dbattle','/account?next=%2Farcade%3Fgame%3Dbattle','/account?next=%2Farcade%3Fgame%3Dbattle']);
+  .toEqual(['/account?next=%2Farcade%3Fgame%3Dbattle','/account?next=%2Farcade%3Fgame%3Dbattle']);
+ expect(screen.getByRole('button',{name:'Sign in'})).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Play as guest'}));
  const frame=await screen.findByTitle('Battle game');
  const post=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
@@ -453,17 +458,23 @@ it('treats a Dice anonymous session as a guest and offers Commons sign-in', asyn
  renderArcade();
  expect(await screen.findByRole('button', {name: 'Play as guest'})).toBeEnabled();
  expect(screen.getAllByRole('link', {name: 'Sign in'})[0]).toHaveAttribute('href', '/account?next=%2Farcade');
- expect(screen.queryByRole('link', {name: 'Your profile'})).not.toBeInTheDocument();
+ expect(screen.queryByRole('link', {name: 'Your account'})).not.toBeInTheDocument();
  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/arcade/guest/catalog']);
 });
 
-it('links to profile editing from the Arcade header with the saved account photo', async () => {
- shared.profile = {user_id: 'alice', display_name: 'Alice', avatar_url: 'https://example.test/avatar.webp'};
+it('shows who is signed in from the Arcade header, with ways to switch or sign out', async () => {
+ shared.profile = {user_id: 'alice', display_name: 'Alice', email: 'alice@example.test', avatar_url: 'https://example.test/avatar.webp'};
  renderArcade();
- const profile = await screen.findByRole('link', {name: 'Your profile'});
- expect(profile).toHaveAttribute('href', '/account');
- await waitFor(() => expect(screen.getByRole('link', {name: 'Your profile'}).querySelector('img'))
-  .toHaveAttribute('src', 'https://example.test/avatar.webp'));
+ const trigger = await screen.findByRole('button', {name: 'Account: Alice'});
+ expect(trigger).toHaveTextContent('Alice');
+ expect(trigger.querySelector('img')).toHaveAttribute('src', 'https://example.test/avatar.webp');
+ fireEvent.click(trigger);
+ const menu = screen.getByRole('navigation', {name: 'Account'});
+ expect(menu).toHaveTextContent('alice@example.test');
+ expect(within(menu).getByRole('link', {name: 'Your account'})).toHaveAttribute('href', '/account');
+ expect(within(menu).getByRole('button', {name: 'Sign out'})).toBeInTheDocument();
+ fireEvent.click(within(menu).getByRole('button', {name: 'Switch account'}));
+ expect(shared.signIn).toHaveBeenCalled();
  expect(screen.queryByRole('link', {name: 'Sign in'})).not.toBeInTheDocument();
 });
 

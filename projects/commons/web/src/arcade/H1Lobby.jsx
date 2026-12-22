@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeSession } from './useArcadeSession.js';
+import { SignInGate } from './ArcadeSignIn.jsx';
+import LobbyBar from './LobbyBar.jsx';
 import { getUrl } from '../api';
 import {
   FPS_CONTROL_PRESETS,
@@ -158,10 +161,9 @@ export function buildCozyLauncherUri({ game = 'h1', room, ticket, apiBase }) {
 export default function H1Lobby({ onLaunchUri } = {}) {
   const { code } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
   const { supabase } = useSupabase();
 
-  const [session, setSession] = useState(undefined);
+  const session = useArcadeSession(supabase);
   const [meta, setMeta] = useState(null);
   const [presets, setPresets] = useState(DEFAULT_PRESETS);
   const [activePreset, setActivePreset] = useState('');
@@ -188,21 +190,6 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   const apiBase = getUrl().replace(/\/$/, '');
   const token = session?.access_token || '';
   const currentUserId = session?.user?.id || '';
-  const signInHref = '/account?next=' + encodeURIComponent(location.pathname + location.search);
-
-  useEffect(() => {
-    let active = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (active) setSession(data?.session ?? null);
-    });
-    const { data: sub } = supabase.auth.onAuthStateChange((_ev, next) => {
-      if (active) setSession(next ?? null);
-    });
-    return () => {
-      active = false;
-      sub?.subscription?.unsubscribe?.();
-    };
-  }, [supabase]);
 
   const apiFetch = useCallback(
     async (path, options = {}) => {
@@ -482,23 +469,27 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   const clientCmd = buildH1ClientCommand(room?.launch);
   const serverCmd = buildH1ServerCommand(room?.launch);
 
-  if (session === undefined) {
-    return <main className="halo-lobby-page"><p>Checking Commons session…</p></main>;
-  }
+  const bar = (
+    <LobbyBar title="Cozy MWR Lobby">
+      <Link to="/arcade/launcher" className="halo-btn">Cozy Launcher</Link>
+    </LobbyBar>
+  );
 
-  if (session === null) {
+  if (!session) {
     return (
       <main className="halo-lobby-page">
+        {bar}
         <div className="halo-lobby-wrap">
-          <div className="halo-card">
-            <h1>Cozy MWR Waiting Room</h1>
-            <p>
-              Sign in with your Commons account to create or join a private MWR room powered by open-source{' '}
-              <code>auroramod/h1-mod</code> and <code>cozy-tunnel</code> (UDP 27016). Zero game files are hosted
-              here — install MWR through your own Steam account.
-            </p>
-            <Link className="halo-btn halo-btn-primary" to={signInHref}>Sign in to continue</Link>
-          </div>
+          <section className="halo-hero">
+            <h1>Cozy MWR</h1>
+          </section>
+          {session === undefined ? (
+            <section className="halo-card"><p>Opening MWR lobby…</p></section>
+          ) : (
+            <SignInGate title="Sign in to play Modern Warfare Remastered">
+              Rooms are private to Cozy Commons members. The game runs from your own Steam install; no game files are hosted here.
+            </SignInGate>
+          )}
         </div>
       </main>
     );
@@ -506,13 +497,9 @@ export default function H1Lobby({ onLaunchUri } = {}) {
 
   return (
     <main className="halo-lobby-page">
+      {bar}
       <div className="halo-lobby-wrap">
         <header className="halo-hero">
-          <div className="halo-lobby-actions">
-            <Link to="/arcade">← All Games</Link>
-            <Link to="/arcade/lobbies">Multiplayer</Link>
-            <Link to="/arcade/launcher">Cozy Launcher</Link>
-          </div>
           <h1>Cozy MWR</h1>
           <p>
             Private friends &amp; bots lobbies via open-source <code>auroramod/h1-mod</code> +{' '}

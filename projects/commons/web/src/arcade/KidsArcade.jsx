@@ -2,6 +2,8 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {Home, Lock, Snowflake, Volume2, VolumeX, X} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
+import {useArcadeSession} from './useArcadeSession.js';
+import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import {playerAssetUrl} from './playerOrigin';
 import ModeArt from './ModeArt';
@@ -129,7 +131,7 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
 
 export default function KidsArcade() {
   const {supabase} = useSupabase();
-  const [session, setSession] = useState(undefined);
+  const session = useArcadeSession(supabase);
   const [bundle, setBundle] = useState(null);
   const [fridgeItems, setFridgeItems] = useState([]);
   const [kidsSettings, setKidsSettings] = useState(loadLocalPrefs);
@@ -199,21 +201,6 @@ export default function KidsArcade() {
     }
     return response.json();
   }, [api, supabase]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const receiveSession = (authSession) => {
-      if (cancelled) return;
-      const value = authSession?.user?.is_anonymous ? null : authSession;
-      setSession(value ?? null);
-    };
-    supabase.auth.getSession().then(({data}) => receiveSession(data.session)).catch(() => receiveSession(null));
-    const {data: sub} = supabase.auth.onAuthStateChange((_ev, authSession) => receiveSession(authSession));
-    return () => {
-      cancelled = true;
-      sub?.subscription?.unsubscribe();
-    };
-  }, [supabase]);
 
   // Load Kids games catalog + profile-level kids settings + optional Kids Fridge items
   useEffect(() => {
@@ -543,7 +530,7 @@ export default function KidsArcade() {
               </ol>
               <div className="kids-parent-links">
                 <Link className="kids-pill" to="/arcade">Open Full Cozy Arcade</Link>
-                {guest && <a className="kids-pill" href="/account?next=%2Farcade%2Fkids">Sign in for Profile Sync</a>}
+                {guest ? <SignInLink className="kids-pill" /> : <a className="kids-pill" href="/account">Your account</a>}
               </div>
             </section>
           </div>

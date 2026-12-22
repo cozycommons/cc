@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Check, Copy, Download, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeSession } from './useArcadeSession.js';
+import { ArcadeAccount, SignInGate } from './ArcadeSignIn.jsx';
 import { getUrl } from '../api';
 import SproutCompanion from './SproutCompanion';
 import './minecraft-lobby.css';
@@ -37,11 +39,9 @@ function statusCopy(server) {
 
 export default function MinecraftLobby() {
   const { supabase } = useSupabase();
-  const route = useLocation();
-  const signInHref = '/account?next=' + encodeURIComponent(route.pathname + route.search);
   const api = getUrl().replace(/\/$/, '');
 
-  const [session, setSession] = useState(undefined);
+  const session = useArcadeSession(supabase);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [username, setUsername] = useState('');
@@ -51,20 +51,6 @@ export default function MinecraftLobby() {
   const [copiedPackUrl, setCopiedPackUrl] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    supabase.auth.getSession().then(({ data: res }) => {
-      if (active) setSession(res?.session ?? null);
-    });
-    const { data: sub } = supabase.auth.onAuthStateChange((_evt, next) => {
-      if (active) setSession(next ?? null);
-    });
-    return () => {
-      active = false;
-      sub?.subscription?.unsubscribe();
-    };
-  }, [supabase]);
 
   const request = useCallback(async (path, method = 'GET', body) => {
     const { data: res } = await supabase.auth.getSession();
@@ -219,8 +205,11 @@ export default function MinecraftLobby() {
     <main className="mc-lobby">
       <div className="mc-shell">
         <nav className="mc-nav" aria-label="Breadcrumb">
-          <Link to="/arcade">← Back to Cozy Arcade</Link>
-          <span className="mc-version-pill">Minecraft {server?.version || 'Beta 1.7.3'}</span>
+          <Link to="/arcade">← All Games</Link>
+          <div className="mc-nav-end">
+            <span className="mc-version-pill">Minecraft {server?.version || 'Beta 1.7.3'}</span>
+            <ArcadeAccount />
+          </div>
         </nav>
 
         <header className="mc-hero">
@@ -275,14 +264,9 @@ export default function MinecraftLobby() {
         {notice && <p className="mc-banner mc-banner-ok" role="status">{notice}</p>}
 
         {session === null ? (
-          <section className="mc-card mc-signin">
-            <h2>Sign in to join the Cozy allowlist</h2>
-            <p>
-              This server is private to Cozy Commons members. Sign in to link your Minecraft Java
-              username and wake the server.
-            </p>
-            <a className="mc-btn mc-btn-primary" href={signInHref}>Sign in with Cozy Commons</a>
-          </section>
+          <SignInGate title="Sign in to play Beta Minecraft">
+            The server only lets in Cozy Commons members. Sign in to link your Minecraft Java username and wake it.
+          </SignInGate>
         ) : (
           <div className="mc-grid">
             <section className="mc-card" aria-labelledby="mc-link-heading">

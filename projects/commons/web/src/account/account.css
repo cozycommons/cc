@@ -5,6 +5,10 @@ body.cc-account-body { margin: 0; background: var(--paper); color: var(--ink); f
 .cc-account-page p { margin: 8px 0 0; }
 .cc-account-page a { color: var(--espresso); text-underline-offset: 3px; }
 .cc-account-section { padding: 28px 0; border-top: var(--hairline); scroll-margin-top: 16px; }
+.cc-account-session { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 0; }
+.cc-account-session p { margin: 0; overflow-wrap: anywhere; }
+.cc-account-page .cc-account-back { margin: 0 0 12px; font-size: 14px; }
+.cc-account-section > .cc-button { margin-top: 16px; }
 .cc-account-muted { color: var(--ink-soft); font-size: 13px; }
 
 .cc-account-profile { display: flex; gap: 20px; align-items: flex-start; }

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import PortalLogo from './PortalLogo';
 import ArcadeSubNav from './ArcadeSubNav';
+import { ArcadeAccount, SignedOutGate } from './ArcadeSignIn.jsx';
 import ModeArt from './ModeArt';
 import { useArcadeCovers } from './guestCatalog';
 import { THEME_KEY, savedArcadeTheme } from './ArcadeSkeleton';
@@ -174,6 +175,7 @@ export default function LauncherPage() {
             </>
           )}
         </button>
+        <ArcadeAccount />
       </header>
 
       <div className="arcade-portal">
@@ -230,6 +232,7 @@ export default function LauncherPage() {
 
         <div className="portal-columns">
           <div className="portal-main">
+            <SignedOutGate title="Sign in to host or join rooms" />
             {/* Visual FPS Controls Tuner */}
             <section className="portal-panel" aria-labelledby="launcher-fps-controls-title">
               <h2 id="launcher-fps-controls-title">

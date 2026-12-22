@@ -2,6 +2,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {Moon, Sun} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
+import {useCommonsIdentity} from '../components/commonsIdentity.js';
+import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import {playerBase, webBundleHash, webBundleQuery} from './playerOrigin';
 import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
@@ -146,7 +148,8 @@ export default function Arcade() {
   const owner = useRef(undefined);
   const guest = session === null;
   const [settings, setSettings] = useState(null);
-  const [photo, setPhoto] = useState(null);
+  const {profile: identity} = useCommonsIdentity();
+  const photo = session ? identity?.avatar_url : null;
   const [controls, setControls] = useState(null);
   const [handling, setHandling] = useState(null);
   const [runs, setRuns] = useState([]);
@@ -372,7 +375,7 @@ export default function Arcade() {
       const nextOwner = value?.user.id ?? null;
       if (owner.current !== nextOwner) {
         owner.current = nextOwner;
-        setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setHandling(null); setPhoto(null);
+        setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setHandling(null);
         setRuns([]); setBundle(null); setFinished(false);
         setError(''); setPanel(null); setSaved(false);
       }
@@ -426,14 +429,6 @@ export default function Arcade() {
       setLaunchingExternal('');
     }
   }
-  useEffect(() => {
-    if (!session) return;
-    let cancelled = false;
-    request('/account').then(profile => {
-      if (!cancelled && profile.user_id === session.user.id) setPhoto(profile.avatar_url);
-    }).catch(() => { /* Play still works when the profile photo is unavailable. */ });
-    return () => { cancelled = true; };
-  }, [session?.user.id]);
   // The shell's movies own DAS and ARR; the drawer shows what they play, read when it opens.
   useEffect(() => {
     if (!session || !panel || !shellSelection) return;
@@ -820,10 +815,7 @@ export default function Arcade() {
         title={theme === 'dark' ? 'Switch to light daylight skyline' : 'Switch to dark starfall skyline'}>
         {theme === 'dark' ? <><Sun size={15} aria-hidden="true" />Light</> : <><Moon size={15} aria-hidden="true" />Dark</>}
       </button>
-      {session ? <a className="arcade-account" href="/account">
-        {photo && <img className="arcade-avatar" src={photo} alt="" width="24" height="24" />}
-        Your profile
-      </a> : guest && supabase && <a className="arcade-account" href={signInHref}>Sign in</a>}
+      {supabase && <ArcadeAccount />}
     </header>
     {shell && <div className="arcade-shell-subbar">
       <button type="button" className="arcade-shell-back" onClick={goToCatalog} disabled={launching}>← All Games</button>
@@ -909,14 +901,11 @@ export default function Arcade() {
         {!launch ? <ModeLobby games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
           guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
-            <p className="portal-panel portal-panel-body"><a href={signInHref}>Sign in</a> to join room {invite} as Player 2. Reopen this invitation after signing in.</p>)
+            <SignInGate title={`Sign in to join ${detail.title}`}>Your friend saved you the Player 2 seat in room {invite}.</SignInGate>)
             : guest && xboxRequest ? (
-              <section className="portal-panel portal-panel-body">
-                <strong>Xbox Games require a Cozy Commons account</strong>
-                <p><a href={signInHref}>Sign in with Cozy Commons</a> to play {xboxRequest.title}{joinRoom ? ' and join your friend’s room' : ''} with cloud profile sync.</p>
-              </section>
+              <SignInGate title={`Sign in to play ${xboxRequest.title}`}>{joinRoom ? 'Your friend’s room opens as soon as you’re signed in.' : null}</SignInGate>
             ) : null}
-          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
+          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} featured={xboxRequest?.id} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching}
           externalServices={guest ? [] : externalServices} launchingExternal={launchingExternal} onLaunchExternal={launchExternal}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>

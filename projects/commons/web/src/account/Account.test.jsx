@@ -4,14 +4,14 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Account from './Account.jsx';
 
-const mocked = vi.hoisted(() => ({ identity: null, request: vi.fn(), shown: vi.fn(), signIn: vi.fn() }));
+const mocked = vi.hoisted(() => ({ identity: null, request: vi.fn(), shown: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }));
 vi.mock('../components/commonsIdentity.js', () => ({
   useCommonsIdentity: () => mocked.identity,
   accountRequest: (...args) => mocked.request(...args),
   commonsRequest: async (path) => (path === '/fridge/nodes' ? { nodes: [] } : null),
   showCommonsProfile: (...args) => mocked.shown(...args),
   signInToCommons: (...args) => mocked.signIn(...args),
-  signOutOfCommons: vi.fn(),
+  signOutOfCommons: (...args) => mocked.signOut(...args),
   commonsSupabase: () => null,
   safeReturnTo: (raw) => (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/account') ? raw : null),
   returnToFromReferrer: () => mocked.referrer ?? null,
@@ -36,6 +36,21 @@ it('asks signed-out visitors to sign in', () => {
   expect(mocked.signIn).toHaveBeenCalled();
   expect(mocked.request).not.toHaveBeenCalled();
   expect(screen.getByRole('link', { name: 'Play Arcade as a guest' })).toHaveAttribute('href', '/arcade');
+});
+
+it('says which account is signed in, and lets the player switch, sign out or go back', async () => {
+  mocked.referrer = '/arcade?game=mw2';
+  mocked.request.mockResolvedValue([]);
+  open();
+  const session = screen.getByRole('region', { name: 'Signed in' });
+  expect(session).toHaveTextContent('sam@example.test');
+  expect(screen.getByRole('link', { name: '← Back to Cozy Arcade' })).toHaveAttribute('href', '/arcade?game=mw2');
+  fireEvent.click(within(session).getByRole('button', { name: 'Switch account' }));
+  await waitFor(() => expect(mocked.signIn).toHaveBeenCalledWith('/arcade?game=mw2'));
+  await waitFor(() => expect(within(session).getByRole('button', { name: 'Sign out' })).toBeEnabled());
+  mocked.signOut.mockRejectedValueOnce(new Error('Network down'));
+  fireEvent.click(within(session).getByRole('button', { name: 'Sign out' }));
+  expect(await within(session).findByRole('alert')).toHaveTextContent('Network down');
 });
 
 it('renames the Commons profile and shows it in the header', async () => {

@@ -21,14 +21,20 @@
   gap: 12px;
 }
 
-.mc-nav a {
+.mc-nav-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mc-nav > a {
   color: #a9d9b4;
   text-decoration: none;
   font-weight: 600;
   font-size: 14px;
 }
 
-.mc-nav a:hover {
+.mc-nav > a:hover {
   text-decoration: underline;
 }
 
@@ -424,13 +430,6 @@
   margin-top: 4px;
   font-size: 13px;
   color: #9cb4a0;
-}
-
-.mc-signin {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
 }
 
 .mc-sr-only {

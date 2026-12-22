@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeSession } from './useArcadeSession.js';
+import { SignInGate } from './ArcadeSignIn.jsx';
+import LobbyBar from './LobbyBar.jsx';
 import { getUrl } from '../api';
 import './halo-lobby.css';
 
@@ -128,9 +131,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const route = useLocation();
   const { supabase } = useSupabase();
   const api = getUrl().replace(/\/+$/, '');
-  const signInHref = '/account?next=' + encodeURIComponent(route.pathname + route.search);
 
-  const [session, setSession] = useState(undefined);
+  const session = useArcadeSession(supabase);
   const [meta, setMeta] = useState(DEFAULT_META);
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
@@ -146,18 +148,6 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const sawWaitingRef = useRef(false);
   const playOnArrivalRef = useRef(false);
   const handledPlayLinkRef = useRef(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!supabase) { setSession(null); return undefined; }
-    supabase.auth.getSession().then(({ data }) => {
-      if (!cancelled) setSession(data?.session?.user?.is_anonymous ? null : data?.session ?? null);
-    }).catch(() => { if (!cancelled) setSession(null); });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, value) => {
-      if (!cancelled) setSession(value?.user?.is_anonymous ? null : value ?? null);
-    });
-    return () => { cancelled = true; subscription.unsubscribe(); };
-  }, [supabase]);
 
   const request = useCallback(async (path, method = 'GET', body) => {
     const { data } = await supabase.auth.getSession();
@@ -393,20 +383,11 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
 
   return (
     <main className="halo-lobby-page openbf-lobby-page">
-      <header className="halo-lobby-bar">
-        <div className="halo-lobby-wrap halo-lobby-bar-inner">
-          <div className="halo-lobby-brand">
-            <Link to="/arcade" className="halo-btn">← All Games</Link>
-            <span className="openbf-lobby-mark" aria-hidden="true" />
-            <span>Cozy Battlefront Lobby</span>
-          </div>
-          {session && (
-            <div className="halo-lobby-actions">
-              <button type="button" className="halo-btn" onClick={openMapManager} disabled={busy}>Manage Maps / Classic Launcher →</button>
-            </div>
-          )}
-        </div>
-      </header>
+      <LobbyBar title="Cozy Battlefront Lobby" mark={<span className="openbf-lobby-mark" aria-hidden="true" />}>
+        {session && (
+          <button type="button" className="halo-btn" onClick={openMapManager} disabled={busy}>Manage Maps / Classic Launcher →</button>
+        )}
+      </LobbyBar>
 
       <div className="halo-lobby-wrap">
         <section className="halo-hero">
@@ -424,11 +405,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
         {session === undefined ? (
           <section className="halo-card"><p>Opening Battlefront lobby…</p></section>
         ) : !session ? (
-          <section className="halo-card halo-card-live">
-            <h2>Sign in to play Star Wars: Battlefront</h2>
-            <p>Battlefront direct-launch, online rooms, Cozy Fridge maps, and cloud profiles are for signed-in Cozy Commons members.</p>
-            <div><a href={signInHref} className="halo-btn halo-btn-primary">Sign in with Cozy Commons</a></div>
-          </section>
+          <SignInGate title="Sign in to play Star Wars: Battlefront" />
         ) : quickPlaying ? (
           <section className="halo-card halo-card-live" role="status">
             <h2>Deploying into Battlefront…</h2>
