@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +232,43 @@ func TestVersionAndOfflineCatalogCommands(t *testing.T) {
 	}
 	if _, code, _ := runCLI(t, "find", "--path"); code != 64 {
 		t.Fatalf("find --path without query: exit %d", code)
+	}
+}
+
+func TestSearchStaysSmallAndUsageCountsRetrievals(t *testing.T) {
+	isolate(t)
+	t.Setenv("FRIDGE_FREEZER", t.TempDir())
+	if _, code, raw := runCLI(t, "key", "init"); code != 0 {
+		t.Fatal(raw)
+	}
+	src := t.TempDir()
+	for i := range 200 {
+		os.WriteFile(filepath.Join(src, "frame-"+strconv.Itoa(i)+".json"), []byte(strconv.Itoa(i)), 0o644)
+	}
+	if _, code, raw := runCLI(t, "freeze", src, "--ns", "runs", "--name", "one", "--purpose", "arm sweep"); code != 0 {
+		t.Fatal(raw)
+	}
+	for _, args := range [][]string{{"ls", "runs"}, {"find", "sweep"}} {
+		doc, code, raw := runCLI(t, args...)
+		objects, _ := doc["objects"].([]any)
+		if code != 0 || len(objects) != 1 || len(raw) > 1024 || objects[0].(map[string]any)["purpose"] != "arm sweep" {
+			t.Fatalf("%v: %d, %d bytes: %.300s", args, code, len(raw), raw)
+		}
+	}
+	if doc, _, _ := runCLI(t, "usage", "runs"); doc["log_since"] != nil || doc["objects"].([]any)[0].(map[string]any)["last_access"] != nil {
+		t.Fatalf("usage before any retrieval: %v", doc)
+	}
+	if _, code, raw := runCLI(t, "thaw", "runs/one", filepath.Join(t.TempDir(), "f"), "--member", "frame-7.json"); code != 0 {
+		t.Fatal(raw)
+	}
+	doc, code, raw := runCLI(t, "usage", "runs")
+	if code != 0 || doc["objects"].([]any)[0].(map[string]any)["accesses"] != float64(1) {
+		t.Fatalf("usage: %d %s", code, raw)
+	}
+	if doc, _, _ := runCLI(t, "usage", "--unused-days", "30"); len(doc["objects"].([]any)) != 0 {
+		t.Fatalf("a new object is listed as unused: %v", doc)
+	}
+	if _, code, _ := runCLI(t, "usage", "--unused-days", "-1"); code != 64 {
+		t.Fatalf("negative days: exit %d", code)
 	}
 }

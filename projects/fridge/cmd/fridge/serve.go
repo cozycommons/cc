@@ -58,8 +58,27 @@ func (m *freezerMembers) StreamMember(ctx context.Context, sha, path string, w i
 	if err != nil {
 		return err
 	}
-	_, err = m.f.StreamMember(ctx, o, path, w)
-	return err
+	read, err := m.f.StreamMember(ctx, o, path, w)
+	if err != nil {
+		return err
+	}
+	m.f.NoteAccess(freezer.Access{Via: freezer.ViaServe, Object: o.ID, Member: path, Bytes: read})
+	return nil
+}
+
+func syncCatalog(p config.Paths) func(context.Context) (int, error) {
+	return func(ctx context.Context) (int, error) {
+		f, err := openFreezer(p)
+		if err != nil {
+			return 0, err
+		}
+		defer f.Close()
+		res, err := f.Sync(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return res.SegmentsApplied, nil
+	}
 }
 
 func serve(p config.Paths, logPath string) (any, error) {
@@ -115,6 +134,7 @@ func serveDrive(ctx context.Context, p config.Paths, e node.Env) (bool, error) {
 	if f, err := openFreezer(p); err == nil {
 		defer f.Close()
 		opts.Members = &freezerMembers{f: f}
+		opts.Sync = syncCatalog(p)
 	}
 	return opts.Members != nil, node.Serve(ctx, e, opts)
 }

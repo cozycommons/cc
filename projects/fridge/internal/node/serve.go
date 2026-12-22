@@ -30,6 +30,8 @@ type MemberReader interface {
 
 type ServeOptions struct {
 	Members  MemberReader
+	Sync     func(ctx context.Context) (applied int, err error)
+	SyncBeat time.Duration
 	Thaws    int
 	Idle     time.Duration
 	Beat     time.Duration
@@ -48,6 +50,9 @@ func (o *ServeOptions) defaults() {
 	}
 	if o.Beat == 0 {
 		o.Beat = time.Minute
+	}
+	if o.SyncBeat == 0 {
+		o.SyncBeat = 5 * time.Minute
 	}
 	if o.TaskBeat == 0 {
 		o.TaskBeat = taskBeat
@@ -156,19 +161,38 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 	slots := make(chan struct{}, o.Thaws)
 	var running sync.WaitGroup
 	defer running.Wait()
+	if o.Sync != nil {
+		syncCtx, stopSync := context.WithCancel(ctx)
+		synced := make(chan struct{})
+		defer func() {
+			stopSync()
+			<-synced
+		}()
+		go func() {
+			defer close(synced)
+			for syncCtx.Err() == nil {
+				applied, err := o.Sync(syncCtx)
+				if syncCtx.Err() == nil && (err != nil || applied > 0) {
+					log.event(map[string]any{"event": "sync", "ok": err == nil, "code": eventCode(o, err), "segments": applied})
+				}
+				wait(syncCtx, o.SyncBeat)
+			}
+		}()
+	}
 	for ctx.Err() == nil {
 		select {
 		case <-driveChanged:
 			return ErrDriveChanged
 		default:
 		}
-		if driveRejected.Load() {
-			wait(ctx, o.Idle)
-			continue
-		}
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
+			continue
+		}
+		if driveRejected.Load() {
+			<-slots
+			wait(ctx, o.Idle)
 			continue
 		}
 		asked := time.Now()

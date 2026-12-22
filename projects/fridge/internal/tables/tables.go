@@ -352,6 +352,11 @@ func Script(views map[string][]string, sql string) string {
 	return b.String()
 }
 
+func mentions(sql, table string) bool {
+	sql = strings.ToLower(sql)
+	return strings.Contains(sql, table) || strings.Contains(sql, strings.ToLower(Alias(table)))
+}
+
 func Query(ctx context.Context, f *freezer.Freezer, sql string, only []string, limit int) (*QueryResult, error) {
 	if err := CheckReadOnly(sql); err != nil {
 		return nil, err
@@ -368,7 +373,15 @@ func Query(ctx context.Context, f *freezer.Freezer, sql string, only []string, l
 	for _, t := range only {
 		wanted[t] = true
 	}
+	if len(wanted) == 0 {
+		for _, o := range parts {
+			if mentions(sql, o.Namespace) {
+				wanted[o.Namespace] = true
+			}
+		}
+	}
 	res := &QueryResult{Tables: []string{}, Rows: []map[string]any{}}
+	var reads []freezer.Access
 	views := map[string][]string{}
 	for _, o := range parts {
 		if len(wanted) > 0 && !wanted[o.Namespace] && !wanted[Alias(o.Namespace)] {
@@ -384,6 +397,7 @@ func Query(ctx context.Context, f *freezer.Freezer, sql string, only []string, l
 			res.Cached++
 		}
 		views[o.Namespace] = append(views[o.Namespace], local)
+		reads = append(reads, freezer.Access{Via: freezer.ViaQuery, Object: o.ID, Bytes: o.Packed})
 	}
 	if len(views) == 0 {
 		return nil, ErrNoTables
@@ -412,6 +426,7 @@ func Query(ctx context.Context, f *freezer.Freezer, sql string, only []string, l
 		rows, res.Truncated = rows[:limit], true
 	}
 	res.Columns, res.Rows, res.RowCount = cols, rows, len(rows)
+	f.NoteAccess(reads...)
 	return res, nil
 }
 

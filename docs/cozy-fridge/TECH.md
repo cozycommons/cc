@@ -76,6 +76,11 @@ freezer `cold` wrote.
 - Segments: `_catalog/segments/<stamp>-<host>-<hex8>.jsonl`, one JSON record
   per line (`op` `object` or `item`), sealed as one age envelope. Plain-era
   segments are read as they are.
+- Access logs: `_catalog/access/<hour>-<host>.jsonl`, sealed. Each `thaw`,
+  `query` and served thaw appends time, host, T3 thread, object, member and
+  bytes to the machine's log for that hour. `fridge sync` uploads an hour once
+  it has ended and downloads the other machines' logs. A log failure never fails
+  a retrieval or a sync. `verify` is not a retrieval.
 - Snapshots: `_catalog/snapshot-<stamp>-<host>.sqlite.zst`, a zstd SQLite
   database in `cold`'s schema, sealed. `fridge sync` loads the newest one, then
   applies segments it does not cover. The CLI reads snapshots but does not
