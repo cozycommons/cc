@@ -203,9 +203,15 @@ export default function Arcade() {
   // The page, not the game, has keyboard focus: keys would be lost while the run goes on.
   const [away, setAway] = useState(false);
   const isTouchDevice = useRef(Boolean(window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0)).current;
+  const isIOS = useRef(Boolean(/iPad|iPhone|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))).current;
   const [touch, setTouch] = useState(isTouchDevice);
   const [haptics, setHaptics] = useState(false);
-  const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
+  const standalone = Boolean(
+    window.matchMedia?.('(display-mode: standalone)').matches
+    || window.matchMedia?.('(display-mode: fullscreen)').matches
+    || navigator.standalone
+  );
+  const [immersive, setImmersive] = useState(false);
   const [panel, setPanel] = useState(null);
   const [shellView, setShellView] = useState('hub');
   const [theme, setTheme] = useState(savedArcadeTheme);
@@ -245,12 +251,72 @@ export default function Arcade() {
     const manifest = document.createElement('link');
     manifest.rel = 'manifest';
     manifest.href = '/arcade.webmanifest';
-    const icon = document.createElement('link');
-    icon.rel = 'apple-touch-icon';
-    icon.href = '/arcade-icon.png';
-    document.head.append(manifest, icon);
-    return () => {manifest.remove(); icon.remove();};
+    document.head.append(manifest);
+
+    // Update the first apple-touch-icon in <head> (iOS reads the first one, ignoring duplicates).
+    const existingIcon = document.head.querySelector('link[rel="apple-touch-icon"]');
+    const prevIconHref = existingIcon?.getAttribute('href') ?? null;
+    let addedIcon = null;
+    if (existingIcon) {
+      existingIcon.setAttribute('href', '/arcade-icon.png');
+    } else {
+      addedIcon = document.createElement('link');
+      addedIcon.rel = 'apple-touch-icon';
+      addedIcon.href = '/arcade-icon.png';
+      document.head.append(addedIcon);
+    }
+
+    const statusMeta = document.head.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    const prevStatus = statusMeta?.getAttribute('content') ?? null;
+    let addedStatus = null;
+    if (statusMeta) {
+      statusMeta.setAttribute('content', 'black-translucent');
+    } else {
+      addedStatus = document.createElement('meta');
+      addedStatus.name = 'apple-mobile-web-app-status-bar-style';
+      addedStatus.content = 'black-translucent';
+      document.head.append(addedStatus);
+    }
+
+    const titleMeta = document.head.querySelector('meta[name="apple-mobile-web-app-title"]');
+    const prevAppTitle = titleMeta?.getAttribute('content') ?? null;
+    if (titleMeta) titleMeta.setAttribute('content', 'Cozy Arcade');
+
+    return () => {
+      manifest.remove();
+      if (existingIcon && prevIconHref != null) existingIcon.setAttribute('href', prevIconHref);
+      if (addedIcon) addedIcon.remove();
+      if (statusMeta && prevStatus != null) statusMeta.setAttribute('content', prevStatus);
+      if (addedStatus) addedStatus.remove();
+      if (titleMeta && prevAppTitle != null) titleMeta.setAttribute('content', prevAppTitle);
+    };
   }, []);
+
+  useEffect(() => {
+    const themeMeta = document.head.querySelector('meta[name="theme-color"]');
+    if (!themeMeta) return undefined;
+    const prev = themeMeta.getAttribute('content');
+    themeMeta.setAttribute('content', immersive ? '#070b14' : theme === 'light' ? '#2699ee' : '#07142b');
+    return () => {
+      if (prev != null) themeMeta.setAttribute('content', prev);
+    };
+  }, [theme, immersive]);
+
+  useEffect(() => {
+    if (standalone && launch?.id) setImmersive(true);
+  }, [standalone, launch?.id]);
+
+  useEffect(() => {
+    if (!immersive) return undefined;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, [immersive]);
 
   const request = React.useCallback(async function request(path, method = 'GET', body) {
     const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
@@ -596,7 +662,7 @@ export default function Arcade() {
   }
   function update(name, value) {setSettings(previous => ({...previous, [name]: value})); setSaved(false);}
   function returnToModes() {
-    setInputReady(false); setLaunch(null); setFinished(false); setError(''); setPadCount(0);
+    setInputReady(false); setLaunch(null); setFinished(false); setError(''); setPadCount(0); setImmersive(false);
     if (stage.current && document.fullscreenElement === stage.current) void document.exitFullscreen();
   }
   function updateClassicDisplay(patch) {
@@ -674,8 +740,23 @@ export default function Arcade() {
     setSettings(previous => ({...previous, controls: {...previous.controls, [controls.game]: binding}})); setSaved(false);
   }
   async function fullscreen() {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await stage.current?.requestFullscreen?.();
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+      return;
+    }
+    if (immersive) {
+      setImmersive(false);
+      return;
+    }
+    if (document.fullscreenEnabled && stage.current?.requestFullscreen) {
+      await stage.current.requestFullscreen();
+      return;
+    }
+    setImmersive(true);
+  }
+  function exitFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    if (immersive) setImmersive(false);
   }
   function touchInput(action, down) {
     const player = frame.current;
@@ -725,7 +806,7 @@ export default function Arcade() {
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
   const battleWins = runs.filter(run => run.game === 'battle' && run.complete && run.metrics?.won).length;
   const unifiedCabinet = shell || classicCabinet;
-  return <main className="arcade" data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={unifiedCabinet || undefined}>
+  return <main className="arcade" data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={unifiedCabinet || undefined} data-standalone={standalone || undefined} data-immersive={immersive || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/">Cozy Commons</a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}><PortalLogo /></Link></h1>
@@ -759,8 +840,8 @@ export default function Arcade() {
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('runs', event)}>Your runs</button>}
         {touchAvailable && touch && navigator.vibrate && <button type="button" aria-pressed={haptics}
           onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
-        {document.fullscreenEnabled && <button type="button" onMouseDown={event => event.preventDefault()}
-          onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
+        <button type="button" onMouseDown={event => event.preventDefault()}
+          onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
       </div>
     </div>}
     {classicCabinet && <div className="arcade-shell-subbar arcade-classic-subbar">
@@ -815,8 +896,8 @@ export default function Arcade() {
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('coop', event)}>Host Co-op</button>}
         {!finished && <button type="button" onMouseDown={event => event.preventDefault()}
           onClick={() => play()} disabled={!bundle?.installed || installing || launching}>{launching ? 'Starting…' : 'New game'}</button>}
-        {document.fullscreenEnabled && <button type="button" onMouseDown={event => event.preventDefault()}
-          onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
+        <button type="button" onMouseDown={event => event.preventDefault()}
+          onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
       </div>
     </div>}
     {error && <p className="arcade-error" role="alert">{error}</p>}
@@ -847,14 +928,17 @@ export default function Arcade() {
             <p className="arcade-note">{OPPONENTS[opponent].description} Unranked.</p>
           </div>}
           {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
-          {touch && !standalone && !document.fullscreenEnabled &&
-            <p className="arcade-note">On iPhone, open Safari’s Share menu and tap Add to Home Screen for more room to play.</p>}
+          {(touch || isIOS) && !standalone && !document.fullscreenEnabled &&
+            <p className="arcade-note">For true fullscreen on iPhone, tap Safari’s Share menu → Add to Home Screen, then open Cozy Arcade.</p>}
           </>}
         </ModeLobby> : <div className="arcade-layout" data-touch={padSupported && touch && touchAvailable || undefined} data-centered={unifiedCabinet || undefined}>
-        <div className="arcade-stage" ref={stage} data-touch={padSupported && touch && touchAvailable || undefined} data-shell-pad={(shell || boxheadCabinet) && touchAvailable || undefined}
+        <div className="arcade-stage" ref={stage} data-touch={padSupported && touch && touchAvailable || undefined}
+          data-shell-pad={(shell || boxheadCabinet) && touchAvailable || undefined}
+          data-immersive={immersive || undefined}
+          data-portrait-fill={shell || undefined}
           style={aspectStyle(launch?.aspect || current?.aspect)}>
           <div className="arcade-board">
-            <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; gamepad" />
+            <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen; gamepad" />
             {away && !finished && <button className="arcade-refocus" onClick={refocus}>
               <span>Click to keep playing<small>The game lost keyboard focus.</small></span></button>}
             {practice && inputReady && !coachStarted && !finished &&
@@ -870,8 +954,17 @@ export default function Arcade() {
               </div>
             </section>}
           </div>
-          <button className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
-            onClick={() => void document.exitFullscreen()}>Exit fullscreen</button>
+          <div className="arcade-immersive-bar">
+            {standalone && <button type="button" className="arcade-immersive-btn" onMouseDown={event => event.preventDefault()}
+              onClick={goToCatalog} disabled={launching}>← Games</button>}
+            <div className="arcade-immersive-actions">
+              {(shell || (boxheadCabinet && (isTouchDevice || touch))) && touchAvailable && <button type="button" className="arcade-immersive-btn"
+                aria-pressed={touch} onMouseDown={event => event.preventDefault()}
+                onClick={() => setTouch(value => !value)}>{touch ? 'Hide pad' : 'Show pad'}</button>}
+              <button type="button" className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
+                onClick={exitFullscreen}>Exit fullscreen</button>
+            </div>
+          </div>
           {padSupported && showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} onAim={boxheadCabinet ? touchAim : undefined} haptics={haptics}/>}
           {(shell || (boxheadCabinet && (isTouchDevice || touch))) && touchAvailable && <div className="arcade-shell-pad-toggle">
             <button type="button" aria-expanded={touch} onMouseDown={event => event.preventDefault()}
@@ -917,7 +1010,7 @@ export default function Arcade() {
               onClick={event => togglePanel('runs', event)}>Your runs</button>}
             {coopSupported && session && <button aria-expanded={panel === 'coop'} aria-controls="arcade-coop-panel" onMouseDown={event => event.preventDefault()}
               onClick={event => togglePanel('coop', event)}>Host Co-op</button>}
-            {document.fullscreenEnabled && <button onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setError('Fullscreen is unavailable.'))}>Fullscreen</button>}
+            <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
           </div>
           {coopRoom && inputReady && coopSupported && session && <CoopHost room={coopRoom.room} player={frame} origin={frameOrigin} request={request} />}
           {!classicLaunch && touchAvailable && <div className="arcade-actions">

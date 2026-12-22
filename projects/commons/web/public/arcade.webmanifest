@@ -1,12 +1,14 @@
 {
   "id": "/arcade",
   "name": "Cozy Arcade",
-  "short_name": "Arcade",
+  "short_name": "Cozy Arcade",
   "start_url": "/arcade",
   "scope": "/arcade",
   "display": "standalone",
-  "background_color": "#191631",
-  "theme_color": "#191631",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#07142b",
+  "theme_color": "#07142b",
   "icons": [
     {"src": "/arcade-icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any"}
   ]

@@ -820,3 +820,73 @@ it('closes the new tab when a hosted world cannot launch', async () => {
  await waitFor(() => expect(launchTab.close).toHaveBeenCalledTimes(1));
  expect(launchTab.location.replace).not.toHaveBeenCalled();
 });
+
+it('falls back to viewport-fill immersive fullscreen when native fullscreen is unavailable (iPhone Safari)', async () => {
+ Object.defineProperty(document, 'fullscreenEnabled', {configurable: true, value: false});
+ try {
+  renderArcade();
+  fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+  const button = await screen.findByRole('button', {name: 'Fullscreen'});
+  const stage = screen.getByTitle('Sprint game').closest('.arcade-stage');
+  expect(stage).not.toHaveAttribute('data-immersive');
+  fireEvent.click(button);
+  expect(stage).toHaveAttribute('data-immersive', 'true');
+  expect(document.body.style.overflow).toBe('hidden');
+  fireEvent.click(screen.getByRole('button', {name: 'Exit fullscreen'}));
+  expect(stage).not.toHaveAttribute('data-immersive');
+  expect(document.body.style.overflow).toBe('');
+ } finally {
+  delete document.fullscreenEnabled;
+ }
+});
+
+it('auto-enters full-height portrait immersive mode and configures iOS PWA head tags in standalone mode', async () => {
+ const iconEl = document.createElement('link');
+ iconEl.rel = 'apple-touch-icon';
+ iconEl.href = '/apple-touch-icon.png';
+ const statusEl = document.createElement('meta');
+ statusEl.name = 'apple-mobile-web-app-status-bar-style';
+ statusEl.content = 'default';
+ const titleEl = document.createElement('meta');
+ titleEl.name = 'apple-mobile-web-app-title';
+ titleEl.content = 'Cozy Commons';
+ document.head.append(iconEl, statusEl, titleEl);
+
+ Object.defineProperty(navigator, 'standalone', {configurable: true, value: true});
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [{id: 'sprint', title: 'Sprint', shell: true}],
+ };
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'launch-ios', game: 'blocks-shell', title: 'Tetris Friends'})}
+  : base(url, options));
+
+ try {
+  const view = renderArcade('/arcade?game=rstris');
+  expect(iconEl.getAttribute('href')).toBe('/arcade-icon.png');
+  expect(statusEl.getAttribute('content')).toBe('black-translucent');
+  expect(titleEl.getAttribute('content')).toBe('Cozy Arcade');
+
+  fireEvent.click(await screen.findByRole('button', {name: 'Play Tetris Friends'}));
+  const frame = await screen.findByTitle('Tetris Friends game');
+  const stage = frame.closest('.arcade-stage');
+  await waitFor(() => expect(stage).toHaveAttribute('data-immersive', 'true'));
+  expect(stage).toHaveAttribute('data-portrait-fill', 'true');
+  expect(screen.getByRole('button', {name: '← Games'})).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', {name: '← Games'}));
+  await waitFor(() => expect(screen.queryByTitle('Tetris Friends game')).not.toBeInTheDocument());
+
+  view.unmount();
+  expect(iconEl.getAttribute('href')).toBe('/apple-touch-icon.png');
+  expect(statusEl.getAttribute('content')).toBe('default');
+  expect(titleEl.getAttribute('content')).toBe('Cozy Commons');
+ } finally {
+  delete navigator.standalone;
+  iconEl.remove();
+  statusEl.remove();
+  titleEl.remove();
+ }
+});
