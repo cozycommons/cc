@@ -345,8 +345,11 @@ export default function Arcade() {
     if (!session || launchingExternal) return;
     setLaunchingExternal(serviceId); setError('');
     try {
-      const result = await request('external/' + encodeURIComponent(serviceId) + '/launch', {method: 'POST'});
-      if (result?.url) window.open(result.url, '_blank', 'noopener,noreferrer');
+      const result = await request('external/' + encodeURIComponent(serviceId) + '/launch', 'POST');
+      if (result?.url) {
+        const opened = window.open(result.url, '_blank', 'noopener,noreferrer');
+        if (!opened) window.location.assign(result.url);
+      }
     } catch (err) {
       setError(err.message || 'Could not launch external game.');
     } finally {
