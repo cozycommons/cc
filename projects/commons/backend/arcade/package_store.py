@@ -27,15 +27,15 @@ from .controls import GAME_ID
 from .package import Package
 
 BUCKET = "arcade-packages"
-MAX_UPLOAD = 100 * 1024 * 1024
+MAX_UPLOAD = 250 * 1024 * 1024
 SINGLE_OBJECT_LIMIT = 36 * 1024 * 1024
 CHUNK_SIZE = 24 * 1024 * 1024
-MAX_UPLOAD_PARTS = 8
+MAX_UPLOAD_PARTS = 12
 PARTS_PREFIX = "parts"
 CHUNK_FORMAT = "cozy-chunked-v1"
 GITHUB_FORMAT = "cozy-github-v1"
 AUTO_PRUNE_KEEP = 3
-MAX_UNPACKED = 260 * 1024 * 1024
+MAX_UNPACKED = 600 * 1024 * 1024
 FRAME_RATES = {0, 60, 100, 144, 240}
 GAME_KINDS = {"rstris", "flash", "wasm", "web_bundle"}
 ASPECT_RATIO = re.compile(r"^[1-9]\d{0,3}/[1-9]\d{0,3}$")
