@@ -16,9 +16,11 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -689,6 +691,8 @@ func (f *Freezer) Dictionary(ctx context.Context, dictID *string) ([]byte, error
 	return keys.OpenMaybe(raw, f.Keys)
 }
 
+const memberFetches = 8
+
 type ThawResult struct {
 	ID             string `json:"id"`
 	Dest           string `json:"dest"`
@@ -767,6 +771,65 @@ func (f *Freezer) ThawMember(ctx context.Context, ref, member, dest string) (*Th
 	}
 	f.NoteAccess(Access{Via: ViaMember, Object: o.ID, Member: member, Bytes: read})
 	return &ThawResult{ID: o.ID, Dest: target, Member: member, BytesRead: read, SHA256Verified: true}, nil
+}
+
+func memberPattern(glob string) *regexp.Regexp {
+	pattern := strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(glob))
+	return regexp.MustCompile(`^(?:.*/)?` + pattern + `$`)
+}
+
+func (f *Freezer) ThawMatching(ctx context.Context, ref, glob, dest string) (*ThawResult, error) {
+	o, err := f.Resolve(ref)
+	if err != nil {
+		return nil, err
+	}
+	members, err := f.Catalog.Members(o.ID)
+	if err != nil {
+		return nil, err
+	}
+	pattern := memberPattern(glob)
+	members = slices.DeleteFunc(members, func(m catalog.Member) bool { return !pattern.MatchString(m.Path) })
+	if len(members) == 0 {
+		return nil, objectErr(o, fmt.Errorf("%w: %s", ErrNoMember, glob))
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	read := make([]int64, len(members))
+	slots := make(chan struct{}, memberFetches)
+	var wg sync.WaitGroup
+	for i, m := range members {
+		slots <- struct{}{}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			target, err := archive.SafeTarget(dest, m.Path)
+			if err == nil {
+				err = os.MkdirAll(filepath.Dir(target), 0o755)
+			}
+			if err == nil {
+				err = archive.WriteFile(target, func(w io.Writer) error {
+					var err error
+					read[i], err = f.StreamMember(ctx, o, m.Path, w)
+					return err
+				})
+			}
+			if err != nil {
+				cancel(err)
+			}
+		})
+	}
+	wg.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	var total int64
+	for _, n := range read {
+		total += n
+	}
+	f.NoteAccess(Access{Via: ViaMember, Object: o.ID, Member: glob, Bytes: total})
+	return &ThawResult{ID: o.ID, Dest: dest, Files: len(members), Member: glob, BytesRead: total, SHA256Verified: true}, nil
 }
 
 func WrappedKey(o *catalog.Object) ([]byte, error) {

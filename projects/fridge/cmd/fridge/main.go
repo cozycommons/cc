@@ -67,7 +67,9 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
                 [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]]
   fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]
   fridge unpublish REF
-  fridge thaw REF DEST [--member PATH]
+  fridge thaw REF DEST [--member PATH | --match GLOB]
+                            restore an object, one file, or every file whose path
+                            or path suffix matches GLOB (* also crosses folders)
   fridge verify [REF] [--full] [--limit N]
                             verify remote objects (or full cryptographic contents with --full)
   fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
@@ -669,13 +671,16 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		}
 		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return unpublishObject(ctx, p, f, args[1]) })
 	case "thaw":
-		a, err := parseArgs(args[1:], "member")
-		if err != nil || len(a.pos) != 2 {
+		a, err := parseArgs(args[1:], "member", "match")
+		if err != nil || len(a.pos) != 2 || (a.one("member", "") != "" && a.one("match", "") != "") {
 			return nil, errUsage
 		}
 		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
 			if m := a.one("member", ""); m != "" {
 				return f.ThawMember(ctx, a.pos[0], m, a.pos[1])
+			}
+			if glob := a.one("match", ""); glob != "" {
+				return f.ThawMatching(ctx, a.pos[0], glob, a.pos[1])
 			}
 			return f.Thaw(ctx, a.pos[0], a.pos[1])
 		})
