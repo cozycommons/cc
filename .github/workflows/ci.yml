@@ -511,9 +511,9 @@ jobs:
       - name: Build Crowdset container
         run: >-
           docker build --tag crowdset-ci -f projects/commons/backend/crowdset/Dockerfile
-          --build-arg VITE_API_URL=http://127.0.0.1:8000
-          --build-arg VITE_SUPABASE_URL=http://127.0.0.1:54321
-          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_ci_placeholder .
+          --build-arg VITE_API_URL=https://api-q7x9m2v4k8.cozycommons.invalid
+          --build-arg VITE_SUPABASE_URL=https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z .
       - name: Verify hosted container
         run: |
           set -euo pipefail
@@ -557,9 +557,9 @@ jobs:
           CI_TEST_FILES: ${{ needs.changes.outputs.frontend_files }}
       - run: npm run build:check
         env:
-          VITE_API_URL: http://127.0.0.1:8000
-          VITE_SUPABASE_URL: http://127.0.0.1:54321
-          VITE_SUPABASE_ANON_KEY: sb_publishable_ci_placeholder
+          VITE_API_URL: https://api-q7x9m2v4k8.cozycommons.invalid
+          VITE_SUPABASE_URL: https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          VITE_SUPABASE_ANON_KEY: sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
       - run: docker logout >/dev/null 2>&1 || true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -576,9 +576,9 @@ jobs:
           --cache-to=type=gha,scope=commons-web,mode=max
           --tag cozy-commons-frontend-ci
           -f projects/commons/web/Dockerfile
-          --build-arg VITE_API_URL=http://127.0.0.1:8000
-          --build-arg VITE_SUPABASE_URL=http://127.0.0.1:54321
-          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_ci_placeholder
+          --build-arg VITE_API_URL=https://api-q7x9m2v4k8.cozycommons.invalid
+          --build-arg VITE_SUPABASE_URL=https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
           .
       - name: Smoke test frontend container
         run: |
