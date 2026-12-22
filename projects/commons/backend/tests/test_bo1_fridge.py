@@ -19,7 +19,7 @@ from arcade.bo1_fridge import (
     verify_bo1_fridge_token,
 )
 from arcade.bo1_rooms import _store, Bo1RoomHub, router as bo1_rooms_router
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
 
@@ -94,6 +94,7 @@ def _make_client(store: FakeFridgeStore, user_id: str = "alice") -> TestClient:
     app.state.fridge_store = store
     app.state.arcade_bo1_rooms = Bo1RoomHub(max_rooms=8)
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=user_id)
+    app.dependency_overrides[current_user_live] = lambda: SimpleNamespace(id=user_id)
     app.dependency_overrides[_store] = lambda: SimpleNamespace(display_name=lambda u: f"Op-{u}")
     return TestClient(app)
 

@@ -35,7 +35,7 @@ for (let i = 0; i < XISO_MAGIC_TEXT.length; ++i) {
 }
 
 const RESERVED_WIN_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
-const INVALID_COMPONENT_CHARS = /[\x00-\x1f\x7f<>:"/\\|?*]/;
+const INVALID_COMPONENT_CHARS = /[\p{Cc}<>:"/\\|?*]/u;
 
 function createAbortError(message = 'Operation aborted') {
   const err = new Error(message);

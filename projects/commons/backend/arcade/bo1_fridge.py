@@ -38,7 +38,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
 from fridge.store import Store as FridgeStore
@@ -64,8 +64,8 @@ logger = logging.getLogger(__name__)
 
 BO1_FRIDGE_TOKEN_PREFIX = "bo1f."
 BO1_FRIDGE_TOKEN_PURPOSE = "bo1-fridge-thaw"
-BO1_FRIDGE_TOKEN_TTL_SECONDS = 30 * 60
 BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS = 2 * 3600
+BO1_FRIDGE_TOKEN_TTL_SECONDS = BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS
 BO1_FRIDGE_TOKEN_RE = re.compile(r"^bo1f\.[A-Za-z0-9_-]{24,400}\.[A-Za-z0-9_-]{22}$")
 WRONG_PURPOSE_PREFIXES = ("br.", "or.", "mw2f.", "mw2t.", "wl.", "wp.")
 
@@ -78,9 +78,8 @@ STORE_ERRORS = (httpx.HTTPError, APIError)
 
 BO1_WEB_DIR = Path(__file__).with_name("bo1_web")
 BO1_WEB_SHELL = BO1_WEB_DIR / "cozy_bo1_shell.html"
-BO1_WEB_ASSETS: dict[str, str] = {
-    "xiso_browser.mjs": "text/javascript; charset=utf-8",
-    "stfs_browser.mjs": "text/javascript; charset=utf-8",
+BO1_WEB_ASSETS: dict[str, Path] = {
+    name: BO1_WEB_DIR / name for name in ("xiso_browser.mjs", "stfs_browser.mjs")
 }
 BO1_WEB_HEADERS: dict[str, str] = {
     "Cross-Origin-Opener-Policy": "same-origin",
@@ -445,20 +444,17 @@ def bo1_web_shell() -> Response:
 
 @web_router.get("/{asset}")
 def bo1_web_asset(asset: str) -> Response:
-    media_type = BO1_WEB_ASSETS.get(asset)
-    if media_type is None:
+    path = BO1_WEB_ASSETS.get(asset)
+    if path is None or not path.is_file():
         return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=BO1_WEB_HEADERS)
-    path = BO1_WEB_DIR / asset
-    if not path.is_file():
-        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=BO1_WEB_HEADERS)
-    return FileResponse(path, media_type=media_type, headers=BO1_WEB_HEADERS)
+    return FileResponse(path, media_type="text/javascript; charset=utf-8", headers=BO1_WEB_HEADERS)
 
 
 @fridge_router.post("/token")
 async def bo1_fridge_mint_token(
     response: Response,
     body: Bo1FridgeTokenRequest | None = None,
-    user: Any = Depends(current_user),
+    user: Any = Depends(current_user_live),
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "private, no-store"
     ttl = body.ttl_seconds if body is not None else BO1_FRIDGE_TOKEN_TTL_SECONDS
