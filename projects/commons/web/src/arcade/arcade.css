@@ -876,6 +876,42 @@
     linear-gradient(160deg,#0b1f18,#06130e 72%);
   box-shadow:inset 0 0 0 1px #74c69d44,inset 0 -3px 0 #52b78866,0 3px 0 #021a11,0 10px 26px #00110c55;
 }
+.portal-spotlight[data-game=bo1]{
+  --spot:#f08a24;--spot-soft:#e4d6bf;--spot-chip:#2a1a10;--spot-glow:#f08a2455;
+  background:
+    repeating-linear-gradient(0deg,#0000003d 0 1px,transparent 1px 3px),
+    radial-gradient(90% 90% at 100% 0%,#8a2c10 0%,transparent 58%),
+    linear-gradient(160deg,#1a120d,#080706 72%);
+}
+.portal-spotlight[data-game=mw2]{
+  --spot:#6fd49a;--spot-soft:#cfe0d6;--spot-chip:#10231b;--spot-glow:#6fd49a44;
+  background:
+    linear-gradient(#6fd49a12 1px,transparent 1px) 0 0/100% 18px,
+    radial-gradient(100% 90% at 100% 0%,#1f5a43 0%,transparent 58%),
+    linear-gradient(160deg,#0d1814,#050908 72%);
+}
+.portal-spotlight[data-game=h1]{
+  --spot:#b5d66b;--spot-soft:#d5dfc9;--spot-chip:#1d2618;--spot-glow:#b5d66b44;
+  background:
+    linear-gradient(#b5d66b12 1px,transparent 1px) 0 0/40px 40px,
+    linear-gradient(90deg,#b5d66b12 1px,transparent 1px) 0 0/40px 40px,
+    radial-gradient(100% 90% at 100% 0%,#586b3a 0%,transparent 58%),
+    linear-gradient(160deg,#1a221b,#0a0e0b 72%);
+}
+.portal-spotlight:is([data-game=bo1],[data-game=mw2],[data-game=h1]){
+  box-shadow:inset 0 0 0 1px var(--spot-glow),inset 0 -3px 0 var(--spot),0 3px 0 #050505,0 10px 26px #0006}
+.portal-spotlight:is([data-game=bo1],[data-game=mw2],[data-game=h1]) h2{
+  font:400 clamp(30px,4.2vw,46px)/1 Impact,Haettenschweiler,'Arial Narrow',sans-serif;letter-spacing:.02em;text-transform:uppercase;text-shadow:0 2px #000}
+.portal-spotlight:is([data-game=bo1],[data-game=mw2],[data-game=h1]) .portal-spot-art .portal-cover{
+  border-color:var(--spot);box-shadow:0 0 0 1px #050505,0 0 28px var(--spot-glow);background:#0a0a09}
+.portal-spotlight:is([data-game=bo1],[data-game=mw2],[data-game=h1]) .portal-spot-eyebrow{border-radius:2px;background:var(--spot);color:#10100c}
+.portal-spotlight:is([data-game=bo1],[data-game=mw2],[data-game=h1]) .portal-spot-summary{color:var(--spot-soft)}
+.portal-spotlight:is([data-game=bo1],[data-game=mw2],[data-game=h1]) :is(.portal-spot-chips li,.portal-input){
+  border-color:var(--spot-glow);border-radius:2px;background:var(--spot-chip);color:var(--spot-soft)}
+.arcade .portal-spotlight:is([data-game=bo1],[data-game=mw2],[data-game=h1]) .portal-spot-play{
+  border:1px solid var(--spot);border-radius:2px;background:var(--spot);color:#10100c;box-shadow:none;text-shadow:none}
+.arcade .portal-spotlight:is([data-game=bo1],[data-game=mw2],[data-game=h1]) .portal-spot-more{
+  border-color:var(--spot-glow);border-radius:2px;background:var(--spot-chip);color:var(--spot-soft)}
 .portal-spot-picker button{position:relative}
 .portal-spot-new{
   position:absolute;top:5px;right:5px;z-index:2;padding:1px 6px;border-radius:999px;

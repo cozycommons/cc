@@ -1,14 +1,34 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
+import ModeArt from './ModeArt.jsx';
+import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import './halo-lobby.css';
+import './cod-lobby.css';
 
 const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
 const WARM_WAIT_MS = 1500;
+
+const KEYS = [
+  ['Move', 'W A S D'],
+  ['Look', 'Mouse'],
+  ['Fire', 'Left click'],
+  ['Aim', 'Right click'],
+  ['Jump / Select', 'Space'],
+  ['Crouch / Back', 'C'],
+  ['Reload / Use', 'R'],
+  ['Switch weapon', '1'],
+  ['Grenade', 'G'],
+  ['Tactical', 'Q'],
+  ['Knife', 'F'],
+  ['Sprint', 'Shift'],
+  ['Menus', 'Arrow keys'],
+  ['Start / Pause', 'Enter or Esc'],
+];
 
 const DEFAULT_META = {
   game: 'bo1',
@@ -39,6 +59,8 @@ const DEFAULT_META = {
   client_url: '/arcade/bo1/web/',
   client_urls: { zm: '/arcade/bo1/web/', mp: '/arcade/bo1/web/' },
 };
+
+const ROOM_LOST = new Set([403, 404, 409]);
 
 const DEFAULT_DRAFT = {
   mode: 'zm',
@@ -114,47 +136,51 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, fridge = nul
   return target.toString();
 }
 
-function ByoAssetNotice({ fridgeStatus = null, signedIn = false }) {
+function GameFiles({ fridgeStatus }) {
   const labels = Array.isArray(fridgeStatus?.libraries)
     ? fridgeStatus.libraries.map((lib) => String(lib?.label || '').trim().toLowerCase()).filter(Boolean)
     : [];
-  const hasGame = labels.some((l) => l === 'bo1-game' || l === 'bo1-360' || l === 'bo1');
-  const hasTu11 = labels.some((l) => l === 'bo1-tu11' || l === 'bo1-360');
+  const missing = [
+    !labels.some((l) => ['bo1-game', 'bo1-360', 'bo1'].includes(l)) && 'the game',
+    !labels.some((l) => ['bo1-tu11', 'bo1-360'].includes(l)) && 'title update 11',
+  ].filter(Boolean);
 
   return (
-    <section className="halo-card" aria-label="Cozy Fridge and BO1 launch architecture">
-      <h2>Cozy Fridge Streaming · Local Native Windows · Browser WebGPU</h2>
-      <p>
-        Cozy Commons hosts zero copyrighted Call of Duty game files. Play using your own private{' '}
-        <strong>Cozy Fridge</strong> libraries (<code>bo1-game</code> + <code>bo1-tu11</code>, streamed on demand in
-        8 MiB chunks), run <strong>Local Native Windows</strong> (<code>bo1zm.exe</code> with 4P split-screen via{' '}
-        <code>cozy_bo1.py sync</code>), or launch straight into <strong>Browser WebGPU</strong> (with drag-and-drop
-        local browser OPFS fallback for your Xbox 360 ISO + TU11).
-      </p>
-      {signedIn && (
-        <div className="halo-pill-row" aria-label="Cozy Fridge readiness">
-          {fridgeStatus === null ? (
-            <span className="halo-pill"><span className="halo-dot" />Checking Cozy Fridge…</span>
-          ) : fridgeStatus.ready ? (
-            <>
-              <span className="halo-pill"><span className="halo-dot ok" />Cozy Fridge Ready</span>
-              <span className="halo-pill">
-                <span className={`halo-dot ${hasGame ? 'ok' : ''}`} />
-                bo1-game: {hasGame ? 'ready' : 'missing'}
-              </span>
-              <span className="halo-pill">
-                <span className={`halo-dot ${hasTu11 ? 'ok' : ''}`} />
-                bo1-tu11: {hasTu11 ? 'ready' : 'not found'}
-              </span>
-            </>
-          ) : (
-            <span className="halo-pill">
-              <span className="halo-dot" />
-              Cozy Fridge: Not frozen yet (bo1-game + bo1-tu11) — OPFS drag-and-drop fallback available
-            </span>
-          )}
-        </div>
+    <section className="halo-card" aria-label="Your game files">
+      <h2>Your game files</h2>
+      {fridgeStatus === null ? (
+        <p>Checking your Cozy Fridge…</p>
+      ) : fridgeStatus.ready ? (
+        <p>
+          <span className="halo-dot ok" style={{ display: 'inline-block', marginRight: '8px' }} aria-hidden="true" />
+          Black Ops is ready in your Cozy Fridge.
+          {missing.length > 0 && ` Could not find ${missing.join(' or ')}.`}
+        </p>
+      ) : (
+        <p>
+          Black Ops is not in your Cozy Fridge yet. You can still play: open the game and drop in your own Xbox 360 disc
+          image and title update 11.
+        </p>
       )}
+      <p>Cozy Commons does not host any Call of Duty files. The game runs from your own copy.</p>
+    </section>
+  );
+}
+
+function HowToPlay() {
+  return (
+    <section className="halo-card" aria-label="How to play">
+      <h2>How to play</h2>
+      <ol className="cod-steps">
+        <li>Press <strong>Play</strong>. The game takes about a minute to start.</li>
+        <li>Click the game, then press <strong>Enter</strong> on the title screen.</li>
+        <li>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong> or <strong>Multiplayer</strong>.</li>
+        <li>Choose <strong>Solo</strong> to play alone, or <strong>System Link</strong> with friends from this room.</li>
+        <li>Pick your map again in the game. The first round may pause while it downloads.</li>
+      </ol>
+      <dl className="cod-keys">
+        {KEYS.map(([action, key]) => <div key={action}><dt>{action}</dt><dd><kbd>{key}</kbd></dd></div>)}
+      </dl>
     </section>
   );
 }
@@ -230,11 +256,14 @@ export default function Bo1Lobby({
   const api = getUrl().replace(/\/+$/, '');
 
   const session = useArcadeSession(supabase);
+  const coverOf = useArcadeCovers();
+  const lastSettings = useRef(null);
   const [meta, setMeta] = useState(DEFAULT_META);
   const [rooms, setRooms] = useState([]);
   const [fridgeStatus, setFridgeStatus] = useState(null);
   const [modeFilter, setModeFilter] = useState('all');
   const [room, setRoom] = useState(null);
+  const [roomProblem, setRoomProblem] = useState(null);
   const [draft, setDraft] = useState(DEFAULT_DRAFT);
   const [joinCode, setJoinCode] = useState('');
   const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
@@ -255,7 +284,11 @@ export default function Bo1Lobby({
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const payload = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Request failed.');
+    if (!resp.ok) {
+      const failure = new Error(typeof payload.detail === 'string' ? payload.detail : 'Request failed.');
+      failure.status = resp.status;
+      throw failure;
+    }
     return payload;
   }, [api, supabase]);
 
@@ -287,27 +320,39 @@ export default function Bo1Lobby({
     return () => { cancelled = true; };
   }, [session, request]);
 
+  const loseRoom = useCallback((err) => {
+    setRoom(null);
+    setError('');
+    setRoomProblem({ closed: err.status === 404, message: err.message });
+  }, []);
+
   useEffect(() => {
-    if (!session || !code) { setRoom(null); return undefined; }
+    setRoom(null);
+    setRoomProblem(null);
+    if (!session || !code) return undefined;
     let cancelled = false;
     let id = null;
     const poll = async () => {
       try {
         const state = await request(`bo1/rooms/${encodeURIComponent(code)}`);
         if (cancelled) return;
+        lastSettings.current = state.settings;
         setRoom(state);
         setError('');
       } catch (err) {
         if (cancelled) return;
-        setError(err.message);
-        setRoom(null);
-        clearInterval(id);
+        if (ROOM_LOST.has(err.status)) {
+          clearInterval(id);
+          loseRoom(err);
+        } else {
+          setError(err.message);
+        }
       }
     };
-    poll();
     id = setInterval(poll, 2000);
+    poll();
     return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request]);
+  }, [session, code, request, loseRoom]);
 
   const roomPath = (suffix = '') => `bo1/rooms/${encodeURIComponent(room.code)}${suffix}`;
 
@@ -322,10 +367,16 @@ export default function Bo1Lobby({
     }
   }
 
-  const createRoom = () => run(async () => {
-    const created = await request('bo1/rooms', 'POST', draft);
+  const createRoom = (settings) => run(async () => {
+    const created = await request('bo1/rooms', 'POST', settings);
     navigate(`/arcade/bo1/${created.code}`);
   });
+
+  const reopenRoom = () => createRoom(snapSettings(
+    meta,
+    DEFAULT_DRAFT,
+    lastSettings.current || { mode: code.startsWith('mp') ? 'mp' : 'zm' },
+  ));
 
   const updateSettings = (patch) => run(async () => {
     const next = await request(roomPath(), 'PATCH', patch);
@@ -341,7 +392,7 @@ export default function Bo1Lobby({
   const startMatch = () => run(async () => {
     const next = await request(roomPath('/start'), 'POST');
     setRoom((prev) => ({ ...prev, ...next }));
-    setToast('Room marked In Match. Launch BO1 and host or join via System Link.');
+    setToast('Room marked as in match.');
   });
 
   const kick = (userId, ban) => run(async () => {
@@ -367,20 +418,29 @@ export default function Bo1Lobby({
 
   async function launchInBrowser() {
     if (!room?.relay?.url) return;
-    const base = resolvedClientUrl(room.settings.mode);
-    const target = buildBo1LaunchUrl(base, {
-      roomCode: room.code,
-      wsUrl: room.relay.url,
-      mode: room.settings.mode,
-      fridge: room.fridge || null,
+    setError('');
+    setLaunching(true);
+    let current;
+    try {
+      current = await request(roomPath());
+    } catch (err) {
+      setLaunching(false);
+      if (ROOM_LOST.has(err.status)) loseRoom(err);
+      else setError(err.message);
+      return;
+    }
+    const target = buildBo1LaunchUrl(resolvedClientUrl(current.settings.mode), {
+      roomCode: current.code,
+      wsUrl: current.relay?.url,
+      mode: current.settings.mode,
+      fridge: current.fridge || null,
       apiOrigin: api,
     });
     if (!target) {
-      setError('Configure a valid BO1 Browser Client URL (https:// or localhost) before launching.');
+      setLaunching(false);
+      setError('Enter a valid game address (https:// or localhost) before launching.');
       return;
     }
-    setError('');
-    setLaunching(true);
     if (fridgeStatus?.ready) {
       await Promise.race([
         queueMapFiles().catch(() => null),
@@ -398,14 +458,14 @@ export default function Bo1Lobby({
 
   const warmFridge = () => run(async () => {
     const res = await queueMapFiles();
-    setToast(`Pre-warming ${res.queued_members} Fridge chunks for ${room.settings.map_label}.`);
+    setToast(`Getting ${room.settings.map_label} ready: ${res.queued_members} files queued.`);
   });
 
   function copyNativeSyncCommand() {
     if (!room?.fridge?.token || !room?.fridge?.game_url) return;
     const base = room.fridge.game_url.replace(/\/game\/$/, '');
-    const cmd = `py -I tools/cozy_bo1.py sync --fridge-url ${base} --token ${room.fridge.token} --out C:\\Users\\Matt\\bo1-data --mode ${room.settings.mode} --map ${room.settings.map}`;
-    copyText(cmd, 'Native Fridge sync command copied.');
+    const cmd = `py -I tools/cozy_bo1.py sync --fridge-url ${base} --token ${room.fridge.token} --out bo1-data --mode ${room.settings.mode} --map ${room.settings.map}`;
+    copyText(cmd, 'Windows download command copied.');
   }
 
   async function copyText(text, done) {
@@ -429,42 +489,41 @@ export default function Bo1Lobby({
   const activeClientUrl = room ? resolvedClientUrl(room.settings.mode) : resolvedClientUrl(draft.mode);
 
   return (
-    <main className="halo-lobby-page">
-      <LobbyBar title="Cozy Black Ops Lobby">
-        {code && <Link to="/arcade/bo1" className="halo-btn">All BO1 Rooms</Link>}
+    <main className="halo-lobby-page cod-lobby-page bo1-lobby-page">
+      <LobbyBar title="Black Ops">
+        {code && <Link to="/arcade/bo1" className="halo-btn">All rooms</Link>}
       </LobbyBar>
 
       <div className="halo-lobby-wrap">
-        <section className="halo-hero">
-          <span className="halo-eyebrow">Cozy Commons · Xbox 360 · Cozy Fridge · WebGPU · Native</span>
-          <h1>CALL OF DUTY: BLACK OPS (BO1)</h1>
-          <div className="halo-pill-row">
-            <span className="halo-pill"><span className="halo-dot ok" />Zombies (4P · Native Split-Screen) · Multiplayer (18P)</span>
-            <span className="halo-pill"><span className="halo-dot ice" />Cozy Fridge 8 MiB Streaming · 12-Byte System Link Relay ({meta.subnet || '10.36.0.0/24'})</span>
+        <header className="cod-hero">
+          <div>
+            <p className="cod-hero-game">Call of Duty</p>
+            <h1>Black Ops</h1>
+            <p className="cod-hero-lede">
+              Hold out in Kino der Toten or fight over Nuketown, right in your browser. Zombies takes up to 4 players and
+              Multiplayer up to 18.
+            </p>
           </div>
-        </section>
+          <figure className="cod-hero-art"><ModeArt mode="bo1" thumb={coverOf('bo1')} /></figure>
+        </header>
 
         {error && <div className="halo-error" role="alert">{error}</div>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (
-          <section className="halo-card"><p>Opening Black Ops 1 lobby…</p></section>
+          <section className="halo-card"><p>Opening the Black Ops lobby…</p></section>
         ) : !session ? (
-          <>
-            <SignInGate title="Sign in to play Call of Duty: Black Ops" />
-            <ByoAssetNotice signedIn={false} />
-          </>
+          <SignInGate title="Sign in to play Call of Duty: Black Ops" />
         ) : !code ? (
-          <div style={{ display: 'grid', gap: '16px' }}>
-            <ByoAssetNotice fridgeStatus={fridgeStatus} signedIn />
+          <div className="cod-lobby-stack">
             <div className="halo-grid">
               <section className="halo-card halo-card-live">
-                <h2>Create a BO1 Room</h2>
-                <p>Choose Zombies (max 4) or Multiplayer (max 18), pick a map, and invite friends onto the same virtual System Link LAN.</p>
+                <h2>Open a room</h2>
+                <p>Pick a mode, then play alone or send friends the link.</p>
                 <SettingsFields meta={meta} settings={draft} disabled={busy} onChange={(next) => setDraft(next)} />
                 <div className="halo-lobby-actions">
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={createRoom} disabled={busy}>
-                    {busy ? 'Creating…' : `Open ${modeInfo(meta, draft.mode).label} Room`}
+                  <button type="button" className="halo-btn halo-btn-primary" onClick={() => createRoom(draft)} disabled={busy}>
+                    {busy ? 'Opening…' : `Open ${modeInfo(meta, draft.mode).label} room`}
                   </button>
                 </div>
                 <form className="halo-lobby-actions" onSubmit={joinByCode}>
@@ -475,15 +534,15 @@ export default function Bo1Lobby({
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value)}
                   />
-                  <button type="submit" className="halo-btn">Join by Code</button>
+                  <button type="submit" className="halo-btn">Join by code</button>
                 </form>
               </section>
 
               <section className="halo-card">
                 <div className="halo-lobby-actions" style={{ justifyContent: 'space-between' }}>
-                  <h2>Active Rooms</h2>
+                  <h2>Open rooms</h2>
                   <div className="halo-lobby-actions" role="group" aria-label="Filter rooms by mode">
-                    {[['all', 'All'], ['zm', 'Zombies'], ['mp', 'MP']].map(([id, label]) => (
+                    {[['all', 'All'], ['zm', 'Zombies'], ['mp', 'Multiplayer']].map(([id, label]) => (
                       <button
                         key={id}
                         type="button"
@@ -497,7 +556,7 @@ export default function Bo1Lobby({
                   </div>
                 </div>
                 {filteredRooms.length === 0 ? (
-                  <p>No active Black Ops 1 rooms yet. Open a Zombies or Multiplayer room and share the link.</p>
+                  <p>No rooms are open yet.</p>
                 ) : (
                   <ul className="halo-roster">
                     {filteredRooms.map((r) => (
@@ -507,31 +566,46 @@ export default function Bo1Lobby({
                             {r.settings.mode_label} · {r.settings.map_label} · {r.settings.gametype_label}
                           </strong>
                           <p>
-                            <code>{r.code}</code> · {r.member_count}/{r.max_players} players ({r.peer_count} live on relay) ·{' '}
-                            {r.status === 'in_progress' ? 'In Match' : 'Waiting'}
+                            <code>{r.code}</code> · {r.member_count}/{r.max_players} players ·{' '}
+                            {r.status === 'in_progress' ? 'In match' : 'Waiting'}
                           </p>
                         </div>
-                        <Link to={`/arcade/bo1/${r.code}`} className="halo-btn halo-btn-primary">Enter Room</Link>
+                        <Link to={`/arcade/bo1/${r.code}`} className="halo-btn halo-btn-primary">Enter room</Link>
                       </li>
                     ))}
                   </ul>
                 )}
               </section>
             </div>
+            <GameFiles fridgeStatus={fridgeStatus} />
           </div>
+        ) : roomProblem ? (
+          <section className="halo-card">
+            <h2>{roomProblem.closed ? 'This room closed' : 'You can’t join this room'}</h2>
+            <p>
+              {roomProblem.closed
+                ? 'Rooms close when the host leaves or the server restarts. Open a new one to keep playing.'
+                : roomProblem.message}
+            </p>
+            <div className="halo-lobby-actions">
+              <button type="button" className="halo-btn halo-btn-primary" onClick={reopenRoom} disabled={busy}>
+                {busy ? 'Opening…' : 'Open a new room'}
+              </button>
+              <Link to="/arcade/bo1" className="halo-btn">See open rooms</Link>
+            </div>
+          </section>
         ) : !room ? (
           <section className="halo-card">
             <p>Joining room <code>{code}</code>…</p>
             <Link to="/arcade/bo1" className="halo-btn">Back to rooms</Link>
           </section>
         ) : (
-          <div style={{ display: 'grid', gap: '16px' }}>
-            <ByoAssetNotice fridgeStatus={fridgeStatus} signedIn />
+          <div className="cod-lobby-stack">
             <div className="halo-grid">
               <section className={`halo-card ${room.status === 'in_progress' ? 'halo-card-live' : ''}`}>
                 <div className="halo-lobby-actions" style={{ justifyContent: 'space-between' }}>
                   <h2>
-                    {room.settings.mode_label} {room.status === 'in_progress' ? 'In Match' : 'Lobby'} · <code>{room.code}</code>
+                    {room.settings.mode_label} {room.status === 'in_progress' ? 'in match' : 'room'} · <code>{room.code}</code>
                   </h2>
                   <div className="halo-lobby-actions">
                     <button
@@ -539,35 +613,24 @@ export default function Bo1Lobby({
                       className="halo-btn halo-btn-gold"
                       onClick={() => copyText(`${window.location.origin}/arcade/bo1/${room.code}`, 'Invite link copied.')}
                     >
-                      Copy Invite Link
-                    </button>
-                    <button
-                      type="button"
-                      className="halo-btn"
-                      onClick={() => copyText(room.code, 'Room code copied.')}
-                    >
-                      Copy Code
+                      Copy invite link
                     </button>
                   </div>
                 </div>
-                <p>
-                  Relay: <code>{room.relay?.base_url || 'pending'}</code> · Subnet <code>{room.subnet}</code> ·{' '}
-                  <strong>{room.peer_count}</strong> live console{room.peer_count === 1 ? '' : 's'} connected
-                </p>
                 <SettingsFields
                   meta={meta}
                   settings={room.settings}
                   disabled={!room.is_host || busy}
                   onChange={updateSettings}
                 />
+                <p>The map you pick here downloads first. You still choose the map inside the game.</p>
                 {!clientUrl && !meta.client_urls?.[room.settings.mode] && !meta.client_url && !import.meta.env?.VITE_BO1_CLIENT_URL && (
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', color: '#9eb6cf' }}>
-                    BO1 Browser Client URL (optional override when server BO1_CLIENT_URL is unset)
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px' }}>
+                    Game address
                     <input
                       className="halo-select"
                       type="url"
-                      aria-label="BO1 Browser Client URL"
-                      placeholder="https://bo1.cozycommons.dev/ or http://127.0.0.1:8088/"
+                      placeholder="https://… or http://localhost:8088/"
                       value={customClientUrl}
                       onChange={(e) => updateCustomClientUrl(e.target.value)}
                     />
@@ -581,46 +644,51 @@ export default function Bo1Lobby({
                       onClick={launchInBrowser}
                       disabled={busy || launching || !activeClientUrl}
                     >
-                      {launching ? 'Opening Black Ops…' : `Launch BO1 ${room.settings.mode_label} →`}
+                      {launching ? 'Opening Black Ops…' : `Play ${room.settings.mode_label}`}
                     </button>
                   )}
                   {room.is_host && (
                     <button type="button" className="halo-btn" onClick={startMatch} disabled={busy}>
-                      {room.status === 'in_progress' ? 'Bump Match' : 'Mark In Match'}
+                      {room.status === 'in_progress' ? 'Mark new match' : 'Mark in match'}
                     </button>
                   )}
                   {!room.is_host && room.status === 'waiting' && (
                     <button type="button" className="halo-btn" onClick={toggleReady} disabled={busy}>
-                      {me?.ready ? 'Unready' : 'Ready Up'}
+                      {me?.ready ? 'Not ready' : 'Ready up'}
                     </button>
-                  )}
-                  {room.relay?.url && (
-                    <button
-                      type="button"
-                      className="halo-btn"
-                      onClick={() => copyText(room.relay.url, 'System Link WebSocket URL copied.')}
-                    >
-                      Copy Relay URL
-                    </button>
-                  )}
-                  {room.fridge?.token && (
-                    <>
-                      <button type="button" className="halo-btn" onClick={warmFridge} disabled={busy}>
-                        Pre-Warm Fridge Map
-                      </button>
-                      <button type="button" className="halo-btn" onClick={copyNativeSyncCommand} disabled={busy}>
-                        Copy Native Sync
-                      </button>
-                    </>
                   )}
                   <button type="button" className="halo-btn halo-btn-danger" onClick={leaveRoom} disabled={busy}>
-                    {room.is_host ? 'Close Room' : 'Leave Room'}
+                    {room.is_host ? 'Close room' : 'Leave room'}
                   </button>
                 </div>
+                <details>
+                  <summary>Advanced</summary>
+                  <div className="halo-lobby-actions">
+                    {room.relay?.url && (
+                      <button
+                        type="button"
+                        className="halo-btn"
+                        onClick={() => copyText(room.relay.url, 'System Link address copied.')}
+                      >
+                        Copy System Link address
+                      </button>
+                    )}
+                    {room.fridge?.token && (
+                      <>
+                        <button type="button" className="halo-btn" onClick={warmFridge} disabled={busy}>
+                          Get map ready
+                        </button>
+                        <button type="button" className="halo-btn" onClick={copyNativeSyncCommand} disabled={busy}>
+                          Copy Windows download command
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </details>
               </section>
 
               <section className="halo-card">
-                <h2>Active Players ({room.member_count}/{room.max_players} · {room.peer_count} live)</h2>
+                <h2>Players {room.member_count}/{room.max_players}</h2>
                 <ul className="halo-roster">
                   {room.members.map((m) => (
                     <li key={m.user_id}>
@@ -631,7 +699,7 @@ export default function Bo1Lobby({
                       <div className="halo-lobby-actions">
                         {m.is_host && <span className="halo-tag host">Host</span>}
                         <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>
-                          {m.connected ? 'On Relay' : 'Lobby'}
+                          {m.connected ? 'In game' : 'In lobby'}
                         </span>
                         {!m.is_host && (
                           <span className={`halo-tag ${m.ready ? 'ready' : ''}`}>
@@ -650,6 +718,8 @@ export default function Bo1Lobby({
                 </ul>
               </section>
             </div>
+            <HowToPlay />
+            <GameFiles fridgeStatus={fridgeStatus} />
           </div>
         )}
       </div>

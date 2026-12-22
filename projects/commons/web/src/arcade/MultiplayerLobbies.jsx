@@ -46,13 +46,13 @@ const BROWSER_MULTIPLAYER_GAMES = [
   },
   {
     id: 'bo1',
-    title: 'Call of Duty: Black Ops (BO1)',
+    title: 'Call of Duty: Black Ops',
     to: '/arcade/bo1',
-    tags: ['WebGPU · Fridge', 'Native Windows'],
+    tags: ['Play in Browser', 'Zombies'],
     summary:
-      'Zombies (4P) and Multiplayer (18P) over System Link with Cozy Fridge streaming, browser WebGPU, or native Windows.',
+      'Zombies for up to 4 and Multiplayer for up to 18, in your browser from your own copy in Cozy Fridge.',
     meta: 'Xbox 360 · FPS · 2010',
-    cta: 'Open BO1 lobby',
+    cta: 'Open lobby',
   },
   {
     id: 'mw2',

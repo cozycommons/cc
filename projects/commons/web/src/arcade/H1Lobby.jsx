@@ -4,6 +4,8 @@ import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
+import ModeArt from './ModeArt.jsx';
+import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
   FPS_CONTROL_PRESETS,
@@ -12,6 +14,7 @@ import {
   saveFpsControls,
 } from './fpsControls';
 import './halo-lobby.css';
+import './cod-lobby.css';
 
 export { computeCmPer360 };
 
@@ -164,6 +167,7 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   const { supabase } = useSupabase();
 
   const session = useArcadeSession(supabase);
+  const coverOf = useArcadeCovers();
   const [meta, setMeta] = useState(null);
   const [presets, setPresets] = useState(DEFAULT_PRESETS);
   const [activePreset, setActivePreset] = useState('');
@@ -470,19 +474,31 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   const serverCmd = buildH1ServerCommand(room?.launch);
 
   const bar = (
-    <LobbyBar title="Cozy MWR Lobby">
+    <LobbyBar title="Modern Warfare Remastered">
       <Link to="/arcade/launcher" className="halo-btn">Cozy Launcher</Link>
     </LobbyBar>
   );
 
+  const hero = (
+    <header className="cod-hero">
+      <div>
+        <p className="cod-hero-game">Call of Duty</p>
+        <h1>Modern Warfare <em>Remastered</em></h1>
+        <p className="cod-hero-lede">
+          Private matches with friends and bots, on your own Steam copy. It opens on your PC through Cozy Launcher, not in
+          the browser.
+        </p>
+      </div>
+      <figure className="cod-hero-art"><ModeArt mode="h1" thumb={coverOf('h1')} /></figure>
+    </header>
+  );
+
   if (!session) {
     return (
-      <main className="halo-lobby-page">
+      <main className="halo-lobby-page cod-lobby-page h1-lobby-page">
         {bar}
         <div className="halo-lobby-wrap">
-          <section className="halo-hero">
-            <h1>Cozy MWR</h1>
-          </section>
+          {hero}
           {session === undefined ? (
             <section className="halo-card"><p>Opening MWR lobby…</p></section>
           ) : (
@@ -496,35 +512,19 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   }
 
   return (
-    <main className="halo-lobby-page">
+    <main className="halo-lobby-page cod-lobby-page h1-lobby-page">
       {bar}
       <div className="halo-lobby-wrap">
-        <header className="halo-hero">
-          <h1>Cozy MWR</h1>
-          <p>
-            Private friends &amp; bots lobbies via open-source <code>auroramod/h1-mod</code> +{' '}
-            <code>cozy-tunnel</code> (UDP 27016, zero port forwarding, no public server browser).
-          </p>
-          <div className="halo-pill-row">
-            <span className="halo-pill" data-testid="h1-tunnel-badge">
-              <span className="halo-dot ok" />
-              cozy-tunnel · UDP 27016 · LAN-only (sv_lanOnly 1)
-            </span>
-            <span className="halo-pill" data-testid="h1-fridge-saves-badge">
-              <span className={`halo-dot ${savesFound ? 'ice' : ''}`} />
-              Your Fridge (h1-saves): {savesFound ? 'Found' : 'Not Synced'} · Configs/Saves Only (Steam owns 60 GB base game)
-            </span>
-          </div>
-        </header>
+        {hero}
 
         {error && <p className="halo-error" role="alert">{error}</p>}
 
         {!room ? (
           <form className="halo-card" onSubmit={handleCreate}>
-            <h2>Create a Private MWR Room</h2>
+            <h2>Open a private room</h2>
 
             <div>
-              <h3>Match Presets</h3>
+              <h3>Quick picks</h3>
               <div role="group" aria-label="Match presets" className="halo-pill-row">
                 {presets.map((p) => (
                   <button
@@ -565,7 +565,7 @@ export default function H1Lobby({ onLaunchUri } = {}) {
                 />
               </label>
               <label>
-                Bot Difficulty
+                Bot difficulty
                 <select
                   className="halo-select"
                   value={botDifficulty}
@@ -575,7 +575,7 @@ export default function H1Lobby({ onLaunchUri } = {}) {
                 </select>
               </label>
               <label>
-                Max Clients
+                Max players
                 <input
                   className="halo-select"
                   type="number"
@@ -588,26 +588,31 @@ export default function H1Lobby({ onLaunchUri } = {}) {
             </div>
 
             <div className="halo-card" data-testid="h1-byo-notice">
-              <h3>Local BYO Steam + h1-mod Setup</h3>
-              <p>
-                Each player installs <em>Call of Duty: Modern Warfare Remastered</em> through their own Steam PC
-                library and places the official open-source <code>h1-mod.exe</code> release beside it. Keep the ~60 GB
-                Steam game in Steam — use Cozy Fridge (<code>h1-saves</code>, owner-only) strictly for small{' '}
-                <code>players2/</code> personal configs and loadouts.
+              <h3>What each player needs</h3>
+              <ol className="cod-steps">
+                <li>Modern Warfare Remastered installed from their own Steam library.</li>
+                <li>H1-Mod, placed in the same folder as the game.</li>
+                <li>Cozy Launcher, set up once on that PC.</li>
+              </ol>
+              <p data-testid="h1-fridge-saves-badge">
+                <span className={`halo-dot ${savesFound ? 'ok' : ''}`} style={{ display: 'inline-block', marginRight: '8px' }} aria-hidden="true" />
+                {savesFound
+                  ? 'Your settings and loadouts are backed up in your Cozy Fridge.'
+                  : 'Your settings and loadouts are not in your Cozy Fridge yet. You can still play.'}
               </p>
               <div className="halo-lobby-actions">
                 <a className="halo-btn" href={officialLinks.h1_mod_releases} target="_blank" rel="noopener noreferrer">
-                  Cozy H1-Mod Releases (Pinned GPL-3.0)
+                  Get H1-Mod
                 </a>
                 <a className="halo-btn" href={officialLinks.steam_mwr_mp} target="_blank" rel="noopener noreferrer">
-                  Steam MWR (AppID 393100)
+                  Get the game on Steam
                 </a>
               </div>
             </div>
 
             <div className="halo-lobby-actions">
               <button type="submit" className="halo-btn halo-btn-primary" disabled={busy}>
-                {busy ? 'Creating…' : 'Create Private Room'}
+                {busy ? 'Opening…' : 'Open private room'}
               </button>
             </div>
           </form>
@@ -630,8 +635,8 @@ export default function H1Lobby({ onLaunchUri } = {}) {
             </div>
 
             <p>
-              <strong>h1-mod (UDP 27016)</strong> · {room.settings.map_label} · {room.settings.gametype_label} ·{' '}
-              {room.settings.bots_count} bots ({room.settings.bot_difficulty_label}) · Max {room.settings.max_clients}
+              <strong>{room.settings.map_label}</strong> · {room.settings.gametype_label} ·{' '}
+              {room.settings.bots_count} bots ({room.settings.bot_difficulty_label}) · Up to {room.settings.max_clients} players
             </p>
 
             {room.is_host && room.status === 'waiting' && (

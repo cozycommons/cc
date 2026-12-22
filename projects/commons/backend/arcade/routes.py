@@ -1156,6 +1156,11 @@ def create_web_profile_token(
     return JSONResponse(issued, headers={"Cache-Control": "no-store"})
 
 
+@router.get("", include_in_schema=False)
+def arcade_home():
+    return RedirectResponse("https://cozycommons.dev/arcade", status_code=307)
+
+
 @router.get("/s/{code}")
 def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_store)):
     if not SHARE_CODE_RE.fullmatch(code) or shares.resolve(code) is None:

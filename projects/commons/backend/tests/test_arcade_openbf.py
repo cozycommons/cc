@@ -387,3 +387,18 @@ def test_relay_attaches_to_hub_once():
     hub = OpenbfRoomHub()
     relay = OpenbfRelay(hub)
     assert hub.relay is relay
+
+
+def test_openbf_room_survives_a_background_tab_and_a_slow_first_launch():
+    from arcade.openbf_rooms import OpenbfSettings
+
+    now = {"t": 2000.0}
+    hub = OpenbfRoomHub(clock=lambda: now["t"])
+    code = hub.create(user_id="alice", name="Alice", settings=OpenbfSettings())["code"]
+    hub.join(code, user_id="dan", name="Dan")
+    now["t"] += 120
+    hub.sweep()
+    assert set(hub.rooms[code].members) == {"alice", "dan"}
+    now["t"] += 120
+    hub.sweep()
+    assert code not in hub.rooms

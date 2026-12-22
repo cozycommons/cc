@@ -476,3 +476,16 @@ def test_bo1_peer_backpressure_and_rate_limit():
     assert peer.allow_datagram(t0) is False
     assert peer.rate_limited == 1
     assert peer.allow_datagram(t0 + 0.15) is True
+
+
+def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
+    now = {"t": 2000.0}
+    hub = Bo1RoomHub(clock=lambda: now["t"])
+    code = hub.create(user_id="alice", name="Mason", settings=Bo1Settings())["code"]
+    hub.join(code, user_id="cara", name="Bowman")
+    now["t"] += 120.0
+    hub.sweep()
+    assert set(hub.rooms[code].members) == {"alice", "cara"}
+    now["t"] += 120.0
+    hub.sweep()
+    assert code not in hub.rooms

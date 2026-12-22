@@ -10,13 +10,16 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
   #stage { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
   #canvas { display: block; width: min(100vw, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; background: #000; outline: none; }
-  #boot-splash { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, #1a1f2d 0%, #090b10 72%); pointer-events: none; transition: opacity 0.2s ease-out; }
+  #boot-splash { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0 1px, transparent 1px 3px), radial-gradient(ellipse 70% 60% at 50% 12%, #4a1a0c 0%, #140c09 48%, #060505 100%); pointer-events: none; transition: opacity 0.2s ease-out; }
   #boot-splash[hidden] { display: none; }
-  .splash-card { width: min(420px, 88vw); padding: 20px 22px; border-radius: 12px; border: 1px solid var(--line); background: rgba(14, 16, 22, 0.92); display: grid; gap: 10px; text-align: center; }
-  .splash-title { font-size: 16px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #fef08a; }
-  .splash-sub { font: 12px ui-monospace, monospace; color: var(--dim); }
-  .splash-track { height: 6px; border-radius: 999px; background: #1d2230; overflow: hidden; }
-  .splash-fill { height: 100%; width: 32%; border-radius: 999px; background: linear-gradient(90deg, #d97706, #fef08a, #34d399); transform: translateX(0%); }
+  .splash-card { width: min(560px, 88vw); display: grid; gap: 12px; }
+  .splash-over { font: 400 16px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #f08a24; }
+  .splash-title { font: 400 clamp(52px, 11vw, 104px)/0.9 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.02em; text-transform: uppercase; color: #f7f1e6; }
+  .splash-keys { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 0; color: #c9bda9; font-size: 13px; }
+  .splash-keys b { color: #f7f1e6; font-weight: 600; }
+  .splash-sub { font: 13px ui-monospace, monospace; color: #c9bda9; }
+  .splash-track { height: 5px; background: #2b1d15; overflow: hidden; }
+  .splash-fill { height: 100%; width: 32%; background: #f08a24; transform: translateX(0%); }
   #banner { position: fixed; top: 0; left: 0; right: 0; padding: 10px 14px; background: var(--bad); color: #fff; font-weight: 600; z-index: 4; }
   #banner[hidden] { display: none; }
   #corner { position: fixed; left: 12px; bottom: 12px; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12px system-ui, sans-serif; cursor: pointer; }
@@ -66,9 +69,11 @@
   <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
   <div id="boot-splash" hidden aria-live="polite">
     <div class="splash-card">
-      <div class="splash-title">Cozy Black Ops · WebGPU</div>
+      <div class="splash-over">Call of Duty</div>
+      <div class="splash-title">Black Ops</div>
       <div class="splash-track"><div class="splash-fill" id="splash-fill"></div></div>
-      <div class="splash-sub" id="splash-status">Preparing WebGPU runtime…</div>
+      <div class="splash-sub" id="splash-status">Getting the game ready…</div>
+      <p class="splash-keys"><span><b>Enter</b> start</span><span><b>Arrows + Space</b> choose</span><span><b>C</b> back</span><span><b>Mouse</b> look and fire</span><span><b>R</b> reload or use</span></p>
     </div>
   </div>
 </div>
