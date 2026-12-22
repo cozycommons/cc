@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -810,3 +811,57 @@ def test_fridge_files_refuse_a_ticket_for_another_game_and_the_api_host(monkeypa
     assert ctx.player.get(f"/arcade/w/{halo_ticket}/arcade/mw2/fridge/file/zone/common_mp.ff").status_code == 404
     mw2_ticket = issue_launch_ticket(ctx.owner_id, "mw2", ctx.env.digest)["ticket"]
     assert ctx.api.get(f"/arcade/w/{mw2_ticket}/arcade/mw2/fridge/files").status_code == 404
+
+
+def test_loading_many_files_lists_the_library_once(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    names = [f"map{index}.map" for index in range(12)]
+    ctx.fridge.add_library(ctx.owner_id, "halo-ce", "arcade", [(name, name.encode(), "application/octet-stream") for name in names])
+    lookups = []
+    library = ctx.fridge.library
+    monkeypatch.setattr(ctx.fridge, "library", lambda *args: lookups.append(args) or library(*args))
+
+    for name in names:
+        assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/{name}").content == name.encode()
+
+    assert len(lookups) == 1
+
+
+def test_a_file_published_after_the_listing_is_still_found(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    ctx.fridge.add_library(ctx.owner_id, "halo-ce", "arcade", [("old.map", b"old", "application/octet-stream")])
+    assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/old.map").status_code == 200
+
+    ctx.fridge.add_library(ctx.owner_id, "halo-ce-more", "arcade", [("new.map", b"new", "application/octet-stream")])
+
+    assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/new.map").content == b"new"
+
+
+@pytest.mark.parametrize("method", ["library", "members", "open_items", "item"])
+def test_a_failed_store_call_asks_the_game_to_retry(monkeypatch, tmp_path, method):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    ctx.fridge.add_library(ctx.owner_id, "halo-ce", "arcade", [("a.map", b"payload", "application/octet-stream")])
+
+    def disconnect(*args, **kwargs):
+        raise httpx.RemoteProtocolError("Server disconnected")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(ctx.fridge, method, disconnect)
+        response = ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/a.map")
+        assert response.status_code == 503
+        assert response.headers["retry-after"] == "5"
+        assert response.json() == {"error": {"code": "unavailable"}}
+
+    assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/a.map").content == b"payload"
+
+
+def test_repeated_ranges_of_a_hot_file_skip_the_store(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    ctx.fridge.add_library(ctx.owner_id, "halo-ce", "arcade", [("a.map", b"0123456789", "application/octet-stream")])
+    url = f"/arcade/w/{ctx.ticket}/data/maps/a.map"
+
+    parts = [ctx.player.get(url, headers={"Range": f"bytes={start}-{start + 1}"}).content for start in range(0, 10, 2)]
+
+    assert b"".join(parts) == b"0123456789"
+    assert len(ctx.fridge.opened_calls) == 1
+    assert sum(event[4].get("bytes_served", 0) for event in ctx.fridge.usage_events) == 10
