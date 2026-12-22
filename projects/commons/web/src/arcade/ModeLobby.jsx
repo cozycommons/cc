@@ -14,7 +14,7 @@ function resolveThumb(game) {
   return playerAssetUrl(raw);
 }
 
-const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
+const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
 
 const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1', h1: '/arcade/h1'};
 
@@ -129,6 +129,13 @@ const CLASSICS = {
     highlights: ['Online rooms for 8', 'Clone Wars & Galactic Civil War', 'AI bots', 'Cloud saves'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
+  bo1: {
+    genre: 'Xbox 360 · System Link', by: 'Cozy Fridge · Native Windows · WebGPU', site: 'WebGPU / Native', year: 2010,
+    renderer: 'WebGPU',
+    summary: 'Zombies (4P) and Multiplayer (18P) over System Link. Instant Cozy Fridge 8 MiB chunked streaming (bo1-game + bo1-tu11), Local Native Windows (bo1zm.exe, 4P split-screen), or Browser WebGPU with local ISO + TU11 OPFS fallback.',
+    highlights: ['Cozy Fridge chunked streaming (bo1-game + bo1-tu11)', 'Local Native Windows (bo1zm.exe · 4P split-screen)', 'Browser WebGPU + OPFS fallback', '10.36.0.0/24 System Link relay'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', Reload: 'R', Interact: 'F', Grenade: 'G', 'ADS / Aim': 'Right click', Scoreboard: 'Tab', Drawer: 'F9'},
+  },
   mw2: {
     genre: 'Xbox · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2009,
     renderer: 'WebGPU',
@@ -156,6 +163,13 @@ const H1_SPOTLIGHT_ENTRY = {
   title: 'MWR',
   kind: 'launcher',
   coop: true,
+};
+
+const BO1_ENTRY = {
+  id: 'bo1',
+  title: 'Call of Duty: Black Ops (BO1)',
+  kind: 'server',
+  group: 'Friends Servers',
 };
 
 const MINECRAFT_BETA_ENTRY = {
@@ -234,6 +248,7 @@ function GameCard({game, modeCount, onLaunch, launching, priority = false}) {
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
   const badge = isXbox(game)
     ? xboxBadge(game)
+    : game.id === 'bo1' ? 'Fridge · WebGPU · Native'
     : game.id === 'minecraft-beta' ? 'Cozy Allowlist'
     : info?.badge ? info.badge
     : game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
@@ -279,6 +294,11 @@ function SpotlightActions({game, guest, signInHref, onPlay, launching, ready}) {
   if (game.kind === 'launcher') {
     return <Link className="portal-spot-play" to={LOBBY_PATHS[game.id]}><Play size={16} aria-hidden="true" />Open Lobby</Link>;
   }
+  if (!isXbox(game) && LOBBY_PATHS[game.id]) {
+    return ready
+      ? <Link className="portal-spot-play" to={LOBBY_PATHS[game.id]}><Play size={16} aria-hidden="true" />Open Lobby</Link>
+      : <button type="button" className="portal-spot-play" disabled><Play size={16} aria-hidden="true" />Open Lobby</button>;
+  }
   return ready && MATCH_PATHS[game.id]
     ? <Link className="portal-spot-play" to={MATCH_PATHS[game.id]}><Play size={16} aria-hidden="true" />Play now</Link>
     : <button type="button" className="portal-spot-play" disabled={launching || !ready} onClick={() => onPlay(game.id)}>
@@ -320,7 +340,7 @@ function XboxSpotlight({games, guest, signInHref, onPlay, launching, ready}) {
           <Link className="portal-spot-more" to="/arcade/launcher">
             <Monitor size={16} aria-hidden="true" />Cozy Launcher Setup
           </Link>
-        ) : !guest && LOBBY_PATHS[game.id] && (
+        ) : !guest && isXbox(game) && LOBBY_PATHS[game.id] && (
           <Link className="portal-spot-more" to={LOBBY_PATHS[game.id]}>
             <Users size={16} aria-hidden="true" />Multiplayer Lobby
           </Link>
@@ -469,7 +489,9 @@ export default function ModeLobby({
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
   const kidsGames = games.filter(game => isKids(game));
   const xboxGames = games.filter(game => isXbox(game));
-  const baseSpotlight = xboxGames.length ? xboxGames : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
+  const baseSpotlight = xboxGames.length
+    ? (xboxGames.some(g => g.id === 'bo1') ? xboxGames : [...xboxGames, BO1_ENTRY])
+    : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
   const spotlight = baseSpotlight.length ? [...baseSpotlight, H1_SPOTLIGHT_ENTRY] : [];
   const priorityCovers = spotlight.length && !detail ? 1 : 2;
   const classicCatalog = hub
@@ -535,13 +557,13 @@ export default function ModeLobby({
         </section>}
         {!detail && <section className="portal-panel portal-catalog" aria-labelledby="portal-tunnel-lobbies">
           <h2 id="portal-tunnel-lobbies">
-            <Users />Cozy Launcher Games <span aria-hidden="true">1 game</span>
+            <Users />Cozy Launcher &amp; System Link Lobbies <span aria-hidden="true">{xboxGames.some(g => g.id === 'bo1') ? '1 game' : '2 games'}</span>
             <span className="portal-head-links">
               <Link to="/arcade/lobbies">All Multiplayer</Link>
               <Link to="/arcade/launcher">Cozy Launcher</Link>
             </span>
           </h2>
-          <ul className="portal-grid portal-grid--single">
+          <ul className={xboxGames.some(g => g.id === 'bo1') ? 'portal-grid portal-grid--single' : 'portal-grid'}>
             <li>
               <Link className="portal-card" to="/arcade/h1" aria-label="MWR">
                 <span className="portal-cover" data-mode="h1"><ModeArt mode="h1" /></span>
@@ -558,6 +580,7 @@ export default function ModeLobby({
                 </span>
               </Link>
             </li>
+            {!xboxGames.some(g => g.id === 'bo1') && <GameCard game={BO1_ENTRY} modeCount={0} />}
           </ul>
         </section>}
         {guestSeat}

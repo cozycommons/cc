@@ -1,0 +1,219 @@
+import React from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockGetSession = vi.fn();
+const mockOnAuthStateChange = vi.fn();
+const mockSupabase = {
+  auth: {
+    getSession: mockGetSession,
+    onAuthStateChange: mockOnAuthStateChange,
+  },
+};
+
+vi.mock('../contexts/SupabaseContext', () => ({
+  useSupabase: () => ({ supabase: mockSupabase }),
+}));
+
+vi.mock('../api', () => ({
+  getUrl: () => 'https://api.example.test',
+}));
+
+import Bo1Lobby, { buildBo1LaunchUrl } from './Bo1Lobby.jsx';
+
+const META = {
+  game: 'bo1',
+  subnet: '10.36.0.0/24',
+  frame_header_bytes: 12,
+  max_datagram_bytes: 4096,
+  max_rooms: 16,
+  modes: [
+    { id: 'zm', label: 'Zombies', max_players: 4, default_map: 'zombie_theater' },
+    { id: 'mp', label: 'Multiplayer', max_players: 18, default_map: 'mp_nuked' },
+  ],
+  maps: [
+    { id: 'zombie_theater', label: 'Kino der Toten', mode: 'zm', gametypes: ['zclassic'] },
+    { id: 'zombietron', label: 'Dead Ops Arcade', mode: 'zm', gametypes: ['zdoa'] },
+    { id: 'mp_nuked', label: 'Nuketown', mode: 'mp', gametypes: ['tdm', 'dom', 'sd'] },
+    { id: 'mp_firingrange', label: 'Firing Range', mode: 'mp', gametypes: ['tdm', 'dom'] },
+  ],
+  gametypes: [
+    { id: 'zclassic', label: 'Classic Zombies' },
+    { id: 'zdoa', label: 'Dead Ops Arcade' },
+    { id: 'tdm', label: 'Team Deathmatch' },
+    { id: 'dom', label: 'Domination' },
+    { id: 'sd', label: 'Search & Destroy' },
+  ],
+  client_url: 'https://bo1.cozycommons.dev/',
+  client_urls: {
+    zm: 'https://bo1.cozycommons.dev/zm/',
+    mp: 'https://bo1.cozycommons.dev/mp/',
+  },
+};
+
+function makeRoom(overrides = {}) {
+  return {
+    code: 'zm-a1b2c3',
+    game: 'bo1',
+    mode: 'zm',
+    mode_label: 'Zombies',
+    host_user_id: 'u-host',
+    is_host: true,
+    status: 'waiting',
+    match_seq: 0,
+    max_players: 4,
+    member_count: 2,
+    peer_count: 2,
+    subnet: '10.36.0.0/24',
+    settings: {
+      mode: 'zm',
+      mode_label: 'Zombies',
+      map: 'zombie_theater',
+      map_label: 'Kino der Toten',
+      gametype: 'zclassic',
+      gametype_label: 'Classic Zombies',
+      max_players: 4,
+    },
+    members: [
+      { user_id: 'u-host', name: 'Mason', ready: true, is_host: true, connected: true, ip: '10.36.0.1' },
+      { user_id: 'u-guest', name: 'Woods', ready: false, is_host: false, connected: true, ip: '10.36.0.2' },
+    ],
+    relay: {
+      url: 'wss://play.example.test/arcade/bo1/relay/zm-a1b2c3?ticket=br.ticket.sig',
+      base_url: 'wss://play.example.test/arcade/bo1/relay/zm-a1b2c3',
+      ticket: 'br.ticket.sig',
+      expires_at: 1999999999,
+      subnet: '10.36.0.0/24',
+      max_players: 4,
+    },
+    ...overrides,
+  };
+}
+
+function renderAt(path, props = {}) {
+  const navigateTo = props.navigateTo || vi.fn();
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/arcade/bo1/:code?" element={<Bo1Lobby navigateTo={navigateTo} {...props} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  return navigateTo;
+}
+
+function signIn(userId) {
+  mockGetSession.mockResolvedValue({
+    data: { session: { access_token: 'supa-jwt', user: { id: userId, is_anonymous: false } } },
+  });
+}
+
+describe('Bo1Lobby', () => {
+  beforeEach(() => {
+    mockGetSession.mockReset();
+    mockOnAuthStateChange.mockReset();
+    mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('builds a safe BO1 launch URL with room, ws, net_cozy_relay_url, mode, and autostart=1', () => {
+    const built = buildBo1LaunchUrl('https://bo1.cozycommons.dev/zm/', {
+      roomCode: 'zm-a1b2c3',
+      wsUrl: 'wss://play.example.test/arcade/bo1/relay/zm-a1b2c3?ticket=br.abc.sig',
+      mode: 'zm',
+    });
+    const parsed = new URL(built);
+    expect(parsed.origin + parsed.pathname).toBe('https://bo1.cozycommons.dev/zm/');
+    expect(parsed.searchParams.get('room')).toBe('zm-a1b2c3');
+    expect(parsed.searchParams.get('ws')).toBe('wss://play.example.test/arcade/bo1/relay/zm-a1b2c3?ticket=br.abc.sig');
+    expect(parsed.searchParams.get('net_cozy_relay_url')).toBe('wss://play.example.test/arcade/bo1/relay/zm-a1b2c3?ticket=br.abc.sig');
+    expect(parsed.searchParams.get('mode')).toBe('zm');
+    expect(parsed.searchParams.get('autostart')).toBe('1');
+    expect(buildBo1LaunchUrl('javascript:alert(1)', { roomCode: 'zm-1', wsUrl: 'wss://x', mode: 'zm' })).toBeNull();
+  });
+
+  it('switches between Zombies (max 4) and Multiplayer (max 18), shows BYO ISO + TU11 notice, and creates a room', async () => {
+    signIn('u-host');
+    const fetchMock = vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ready: true,
+            library_id: 'lib-1',
+            library_label: 'bo1-tu11',
+            libraries: [
+              { id: 'lib-1', label: 'bo1-tu11' },
+              { id: 'lib-2', label: 'bo1-game' },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [makeRoom()] }) };
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'POST') return { ok: true, json: async () => makeRoom({ code: 'mp-998877', mode: 'mp' }) };
+      return { ok: true, json: async () => makeRoom({ code: 'mp-998877', mode: 'mp' }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/arcade/bo1');
+
+    expect(await screen.findByText(/Cozy Fridge Streaming · Local Native Windows · Browser WebGPU/i)).toBeTruthy();
+    expect(await screen.findByText(/Cozy Fridge Ready/i)).toBeTruthy();
+    expect(screen.getByText(/bo1-game: ready/i)).toBeTruthy();
+    expect(screen.getByText(/bo1-tu11: ready/i)).toBeTruthy();
+    const modeSelect = await screen.findByRole('combobox', { name: 'Mode' });
+    const mapSelect = () => screen.getByRole('combobox', { name: 'Map' });
+    const maxSelect = () => screen.getByRole('combobox', { name: 'Max Players' });
+
+    await waitFor(() => expect(within(maxSelect()).getAllByRole('option')).toHaveLength(3));
+    expect(maxSelect().value).toBe('4');
+
+    fireEvent.change(modeSelect, { target: { value: 'mp' } });
+    expect(mapSelect().value).toBe('mp_nuked');
+    expect(maxSelect().value).toBe('18');
+    expect(within(maxSelect()).getAllByRole('option')).toHaveLength(17);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Multiplayer Room' }));
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(([url, opts]) => url.endsWith('/arcade/bo1/rooms') && opts?.method === 'POST');
+      expect(JSON.parse(post[1].body)).toEqual({
+        mode: 'mp',
+        map: 'mp_nuked',
+        gametype: 'tdm',
+        max_players: 18,
+      });
+    });
+  });
+
+  it('renders active players with System Link IPs and launches the BO1 browser client with room, ws, mode, and autostart=1', async () => {
+    signIn('u-host');
+    const room = makeRoom();
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: false, reason: 'no_bo1_library' }) };
+      if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [room] }) };
+      return { ok: true, json: async () => room };
+    }));
+    const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
+
+    expect(await screen.findByText('Mason')).toBeTruthy();
+    expect(screen.getByText('Woods')).toBeTruthy();
+    expect(screen.getByText('10.36.0.1')).toBeTruthy();
+    expect(screen.getByText('10.36.0.2')).toBeTruthy();
+    expect(screen.getByText(/Cozy Fridge Streaming · Local Native Windows · Browser WebGPU/i)).toBeTruthy();
+    expect(await screen.findByText(/Not frozen yet/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Launch BO1 Zombies →' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const launched = new URL(navigateTo.mock.calls[0][0]);
+    expect(launched.origin + launched.pathname).toBe('https://bo1.cozycommons.dev/zm/');
+    expect(launched.searchParams.get('room')).toBe('zm-a1b2c3');
+    expect(launched.searchParams.get('ws')).toBe(room.relay.url);
+    expect(launched.searchParams.get('net_cozy_relay_url')).toBe(room.relay.url);
+    expect(launched.searchParams.get('mode')).toBe('zm');
+    expect(launched.searchParams.get('autostart')).toBe('1');
+  });
+});

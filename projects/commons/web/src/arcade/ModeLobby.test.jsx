@@ -109,6 +109,19 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/openbf');
   });
 
+  it('lists Black Ops 1 System Link lobby card and surfaces it in the Xbox spotlight', () => {
+    renderLobby();
+    const bo1Link = screen.getByRole('link', { name: 'Call of Duty: Black Ops (BO1)' });
+    expect(bo1Link.getAttribute('href')).toBe('/arcade/bo1');
+    expect(within(bo1Link).getByText(/Cozy Fridge/i)).toBeTruthy();
+    expect(within(bo1Link).getByText(/ISO \+ TU11/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Call of Duty: Black Ops (BO1)' }));
+    const spotlight = screen.getByRole('heading', { name: 'Call of Duty: Black Ops (BO1)' }).closest('section');
+    expect(within(spotlight).getByRole('link', { name: /Open Lobby/i }).getAttribute('href')).toBe('/arcade/bo1');
+    expect(within(spotlight).getAllByText(/bo1zm\.exe/i).length).toBeGreaterThan(0);
+  });
+
   it('filters Classic Games by category and lets players launch any Boxhead Series game from the detail picker', () => {
     const onMode = vi.fn();
     const multiGames = [

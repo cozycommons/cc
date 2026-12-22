@@ -26,6 +26,7 @@ const loadArcade = sharedImport(() => import('./arcade/Arcade.jsx'));
 const loadHaloLobby = sharedImport(() => import('./arcade/HaloLobby.jsx'));
 const loadH1Lobby = sharedImport(() => import('./arcade/H1Lobby.jsx'));
 const loadOpenbfLobby = sharedImport(() => import('./arcade/OpenbfLobby.jsx'));
+const loadBo1Lobby = sharedImport(() => import('./arcade/Bo1Lobby.jsx'));
 const loadMinecraftLobby = sharedImport(() => import('./arcade/MinecraftLobby.jsx'));
 function loadArcadeWithCatalog() {
   import('./arcade/guestCatalog.js').then(catalog => catalog.prefetchGuestCatalog()).catch(() => {});
@@ -50,6 +51,7 @@ const KidsArcade = lazyWithRecovery(() => import('./arcade/KidsArcade.jsx'));
 const HaloLobby = lazyWithRecovery(loadHaloLobby);
 const H1Lobby = lazyWithRecovery(loadH1Lobby);
 const OpenbfLobby = lazyWithRecovery(loadOpenbfLobby);
+const Bo1Lobby = lazyWithRecovery(loadBo1Lobby);
 const MinecraftLobby = lazyWithRecovery(loadMinecraftLobby);
 const Account = lazyWithRecovery(() => import('./account/Account.jsx'));
 const FridgeLibrary = lazyWithRecovery(() => import('./fridge/FridgeLibrary.jsx'));
@@ -111,6 +113,7 @@ export default function App() {
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><PreloadedSupabaseRoute load={loadHaloLobby}><HaloLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/h1/:code?" element={<React.Suspense fallback={<p>Opening Cozy MWR…</p>}><PreloadedSupabaseRoute load={loadH1Lobby}><H1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><PreloadedSupabaseRoute load={loadOpenbfLobby}><OpenbfLobby /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/arcade/bo1/:code?" element={<React.Suspense fallback={<p>Opening Black Ops 1 lobby…</p>}><PreloadedSupabaseRoute load={loadBo1Lobby}><Bo1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/minecraft" element={<React.Suspense fallback={<p>Opening Beta Minecraft…</p>}><PreloadedSupabaseRoute load={loadMinecraftLobby}><MinecraftLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/s/:code" element={<React.Suspense fallback={null}><SupabaseProvider><ArcadeShareBridge /></SupabaseProvider></React.Suspense>} />
           <Route path="/admin/*" element={<React.Suspense fallback={<p>Loading…</p>}><Admin /></React.Suspense>} />
