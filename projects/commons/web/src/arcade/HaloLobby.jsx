@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeSession } from './useArcadeSession.js';
+import { SignInGate } from './ArcadeSignIn.jsx';
+import LobbyBar from './LobbyBar.jsx';
 import { getUrl } from '../api';
 import './halo-lobby.css';
 
@@ -258,9 +261,8 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
   const route = useLocation();
   const { supabase } = useSupabase();
   const api = getUrl().replace(/\/+$/, '');
-  const signInHref = '/account?next=' + encodeURIComponent(route.pathname + route.search);
 
-  const [session, setSession] = useState(undefined);
+  const session = useArcadeSession(supabase);
   const [meta, setMeta] = useState({ maps: DEFAULT_MAPS, gametypes: DEFAULT_GAMETYPES, bot_skills: DEFAULT_SKILLS, server: null });
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
@@ -301,18 +303,6 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
       setLocalPlayers((prev) => (target > prev ? target : prev));
     }
   }, [pads.length]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!supabase) { setSession(null); return undefined; }
-    supabase.auth.getSession().then(({ data }) => {
-      if (!cancelled) setSession(data?.session?.user?.is_anonymous ? null : data?.session ?? null);
-    }).catch(() => { if (!cancelled) setSession(null); });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, value) => {
-      if (!cancelled) setSession(value?.user?.is_anonymous ? null : value ?? null);
-    });
-    return () => { cancelled = true; subscription.unsubscribe(); };
-  }, [supabase]);
 
   const request = useCallback(async (path, method = 'GET', body) => {
     const { data } = await supabase.auth.getSession();
@@ -584,25 +574,16 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
 
   return (
     <main className="halo-lobby-page">
-      <header className="halo-lobby-bar">
-        <div className="halo-lobby-wrap halo-lobby-bar-inner">
-          <div className="halo-lobby-brand">
-            <Link to="/arcade" className="halo-btn">← All Games</Link>
-            <span className="halo-lobby-ring" aria-hidden="true" />
-            <span>Cozy Halo Lobby</span>
-          </div>
-          <div className="halo-lobby-actions">
-            <button type="button" className="halo-btn" onClick={music.toggle} aria-pressed={music.playing}>
-              {music.playing ? '♫ Lobby Music: On' : '♫ Lobby Music: Off'}
-            </button>
-            {session && (
-              <button type="button" className="halo-btn" onClick={launchSoloCampaign} disabled={busy}>
-                Local Couch Split-Screen / Campaign →
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
+      <LobbyBar title="Cozy Halo Lobby" mark={<span className="halo-lobby-ring" aria-hidden="true" />}>
+        <button type="button" className="halo-btn" onClick={music.toggle} aria-pressed={music.playing}>
+          {music.playing ? '♫ Lobby Music: On' : '♫ Lobby Music: Off'}
+        </button>
+        {session && (
+          <button type="button" className="halo-btn" onClick={launchSoloCampaign} disabled={busy}>
+            Local Couch Split-Screen / Campaign →
+          </button>
+        )}
+      </LobbyBar>
 
       <div className="halo-lobby-wrap">
         <section className="halo-hero">
@@ -678,13 +659,7 @@ export default function HaloLobby({ navigateTo = (url) => window.location.assign
         {session === undefined ? (
           <section className="halo-card"><p>Opening Cozy Halo lobby…</p></section>
         ) : !session ? (
-          <section className="halo-card halo-card-live">
-            <h2>Sign in to play Halo: Combat Evolved</h2>
-            <p>Halo lobbies, dedicated server matches, AI bots, and cloud saves are available to signed-in Cozy Commons members.</p>
-            <div>
-              <a href={signInHref} className="halo-btn halo-btn-primary">Sign in with Cozy Commons</a>
-            </div>
-          </section>
+          <SignInGate title="Sign in to play Halo: Combat Evolved" />
         ) : quickPlaying ? (
           <section className="halo-card halo-card-live" role="status">
             <h2>Getting you into a match…</h2>

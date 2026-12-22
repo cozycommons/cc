@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeSession } from './useArcadeSession.js';
+import { SignInGate } from './ArcadeSignIn.jsx';
+import LobbyBar from './LobbyBar.jsx';
 import { getUrl } from '../api';
 import './halo-lobby.css';
 
@@ -222,12 +225,10 @@ export default function Bo1Lobby({
 }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
-  const route = useLocation();
   const { supabase } = useSupabase();
   const api = getUrl().replace(/\/+$/, '');
-  const signInHref = '/account?next=' + encodeURIComponent(route.pathname + route.search);
 
-  const [session, setSession] = useState(undefined);
+  const session = useArcadeSession(supabase);
   const [meta, setMeta] = useState(DEFAULT_META);
   const [rooms, setRooms] = useState([]);
   const [fridgeStatus, setFridgeStatus] = useState(null);
@@ -239,18 +240,6 @@ export default function Bo1Lobby({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!supabase) { setSession(null); return undefined; }
-    supabase.auth.getSession().then(({ data }) => {
-      if (!cancelled) setSession(data?.session?.user?.is_anonymous ? null : data?.session ?? null);
-    }).catch(() => { if (!cancelled) setSession(null); });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, value) => {
-      if (!cancelled) setSession(value?.user?.is_anonymous ? null : value ?? null);
-    });
-    return () => { cancelled = true; subscription.unsubscribe(); };
-  }, [supabase]);
 
   const request = useCallback(async (path, method = 'GET', body) => {
     const { data } = await supabase.auth.getSession();
@@ -432,19 +421,9 @@ export default function Bo1Lobby({
 
   return (
     <main className="halo-lobby-page">
-      <header className="halo-lobby-bar">
-        <div className="halo-lobby-wrap halo-lobby-bar-inner">
-          <div className="halo-lobby-brand">
-            <Link to="/arcade" className="halo-btn">← All Games</Link>
-            <span>Cozy Black Ops 1 System Link</span>
-          </div>
-          {code && (
-            <div className="halo-lobby-actions">
-              <Link to="/arcade/bo1" className="halo-btn">All BO1 Rooms</Link>
-            </div>
-          )}
-        </div>
-      </header>
+      <LobbyBar title="Cozy Black Ops Lobby">
+        {code && <Link to="/arcade/bo1" className="halo-btn">All BO1 Rooms</Link>}
+      </LobbyBar>
 
       <div className="halo-lobby-wrap">
         <section className="halo-hero">
@@ -462,14 +441,10 @@ export default function Bo1Lobby({
         {session === undefined ? (
           <section className="halo-card"><p>Opening Black Ops 1 lobby…</p></section>
         ) : !session ? (
-          <div className="halo-grid">
-            <section className="halo-card halo-card-live">
-              <h2>Sign in to play Black Ops 1 System Link</h2>
-              <p>BO1 Zombies and Multiplayer rooms and the System Link WebSocket relay are for signed-in Cozy Commons members.</p>
-              <div><a href={signInHref} className="halo-btn halo-btn-primary">Sign in with Cozy Commons</a></div>
-            </section>
+          <>
+            <SignInGate title="Sign in to play Call of Duty: Black Ops" />
             <ByoAssetNotice signedIn={false} />
-          </div>
+          </>
         ) : !code ? (
           <div style={{ display: 'grid', gap: '16px' }}>
             <ByoAssetNotice fridgeStatus={fridgeStatus} signedIn />

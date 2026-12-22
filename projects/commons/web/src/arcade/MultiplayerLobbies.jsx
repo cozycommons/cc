@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ChevronRight, Gamepad2, Moon, Rocket, Sliders, Sun, Users } from 'lucide-react';
 import PortalLogo from './PortalLogo';
 import ArcadeSubNav from './ArcadeSubNav';
+import { ArcadeAccount, SignedOutGate } from './ArcadeSignIn.jsx';
 import ModeArt from './ModeArt';
 import { useArcadeCovers } from './guestCatalog';
 import { THEME_KEY, savedArcadeTheme } from './ArcadeSkeleton';
@@ -155,6 +156,7 @@ export default function MultiplayerLobbies() {
             </>
           )}
         </button>
+        <ArcadeAccount />
       </header>
 
       <div className="arcade-portal">
@@ -162,6 +164,7 @@ export default function MultiplayerLobbies() {
 
         <div className="portal-columns">
           <div className="portal-main">
+            <SignedOutGate title="Sign in to play with friends" />
             <section className="portal-panel portal-catalog" aria-labelledby="lobbies-pc-tunnel">
               <h2 id="lobbies-pc-tunnel">
                 <Rocket />

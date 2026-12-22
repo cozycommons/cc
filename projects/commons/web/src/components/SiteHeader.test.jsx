@@ -101,8 +101,11 @@ describe('SiteHeader account', () => {
     fireEvent.click(trigger);
     const menu = screen.getByRole('navigation', { name: 'Account' });
     expect(menu).toHaveTextContent('sam@example.test');
-    expect(screen.getByRole('link', { name: 'Your profile' })).toHaveAttribute('href', '/account');
+    expect(screen.getByRole('link', { name: 'Your account' })).toHaveAttribute('href', '/account');
     expect(screen.getByRole('link', { name: 'Connected agents' })).toHaveAttribute('href', '/account#agents');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
+    expect(identity.signIn).toHaveBeenCalled();
+    fireEvent.click(trigger);
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(identity.signOut).toHaveBeenCalled();
   });

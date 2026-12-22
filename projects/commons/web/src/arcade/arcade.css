@@ -20,12 +20,6 @@
 .arcade-bar h1{font-size:1rem;font-weight:900;letter-spacing:.18em;text-transform:uppercase}
 .arcade-bar h1 a{display:inline-flex;align-items:center;gap:8px;color:inherit;text-decoration:none}
 .arcade:not([data-portal]):not([data-shell-cabinet]) .portal-stick{width:30px;filter:drop-shadow(0 1px #052143)}
-.arcade-account{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-left:auto;padding:0 10px;
-  border:1px solid;border-color:var(--line);border-radius:8px;background:var(--raised);color:var(--text);font-size:.85rem;
-  font-weight:650;text-decoration:none}
-.arcade-avatar{display:block;width:24px;height:24px;flex:none;border-radius:50%;object-fit:cover}
-.arcade-account:hover{border-color:var(--accent)}
-.arcade-account:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .arcade .arcade-panel-toggle[aria-expanded=true]{border-color:var(--accent)}
 
 .arcade-error{margin:16px 24px 0;padding:10px 14px;border:1px solid #ff557466;border-radius:8px;background:#2a1019;color:#ffc4cf}
@@ -269,7 +263,7 @@
   -webkit-text-stroke:5px #071f40;paint-order:stroke fill;text-shadow:0 4px #092443,0 6px #04172f
 }
 .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar b{font-weight:inherit;color:#ffcf40}
-.arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-account,.arcade-panel-toggle,.arcade-theme-toggle),
+.arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-panel-toggle,.arcade-theme-toggle),
 .arcade .portal-host,.arcade .portal-recipe-actions button{
   display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;
   order:2;margin:0;min-height:34px;border:1px solid #13476e;padding:5px 12px;border-radius:6px;
@@ -280,7 +274,7 @@
 .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar .arcade-home{order:1;margin-left:auto}
 .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar .arcade-theme-toggle{min-width:66px;gap:5px}
 .arcade-theme-toggle svg{flex:none}
-.arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-account,.arcade-panel-toggle,.arcade-theme-toggle):hover:not(:disabled){
+.arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-panel-toggle,.arcade-theme-toggle):hover:not(:disabled){
   background:linear-gradient(#fff,#e1f6ff 46%,#a6d9ff 52%,#d7f0ff);border-color:#126cb4;
 }
 .arcade .portal-host:hover,.arcade .portal-recipe-actions button:hover{background:#fff4bc}
@@ -554,7 +548,7 @@
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar{justify-content:center}
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar h1{flex-basis:100%}
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar h1 a{justify-content:center}
-  .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-account,.arcade-panel-toggle,.arcade-theme-toggle){
+  .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-panel-toggle,.arcade-theme-toggle){
     margin:0;padding:5px 8px;font-size:12px;
   }
   .portal-grid,.portal-related,.portal-modes{padding:8px;gap:8px}

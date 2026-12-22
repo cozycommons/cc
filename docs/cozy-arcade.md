@@ -32,6 +32,20 @@ only through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
 | `/arcade/s/:code` | Secret web-bundle share link | Plays | Plays, profile sync | Player origin |
 
+### Signing in
+
+Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:
+
+- `ArcadeAccount` sits at the right of every header. It names the signed-in
+  account and offers Your account, Switch account and Sign out.
+- `SignInGate` is the one sign-in card. Lobbies show it in place of their rooms;
+  Multiplayer and Cozy Launcher show it above their games.
+- `SignInLink` opens Google directly and returns to the same page and query.
+
+Lobbies read their session through `useArcadeSession`, which treats a Dice
+guest's anonymous session as signed out. Google sign-in everywhere on Commons
+goes through `auth/googleSignIn.js`, which always asks which account to use.
+
 ## Catalog and package versions
 
 A package's `manifest.json` (version 3) lists its games under `games`, each with

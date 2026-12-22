@@ -72,12 +72,19 @@ describe('ModeLobby Xbox spotlight', () => {
   });
 
   it('shows guests a sign-in spotlight for Halo and Battlefront', () => {
-    renderLobby({ games: GAMES.filter((g) => g.kind !== 'web_bundle'), guest: true, signInHref: '/account?next=arcade' });
+    renderLobby({ games: GAMES.filter((g) => g.kind !== 'web_bundle'), guest: true });
     expect(screen.getByRole('heading', { name: 'Halo: Combat Evolved' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Sign in to play' }).getAttribute('href')).toBe('/account?next=arcade');
+    expect(screen.getByRole('link', { name: 'Sign in to play' }).getAttribute('href')).toBe('/account?next=%2F');
     const picker = screen.getByRole('navigation', { name: 'Xbox Games' });
     fireEvent.click(within(picker).getByRole('button', { name: /Star Wars: Battlefront/ }));
     expect(screen.getByRole('heading', { name: 'Star Wars: Battlefront (openbf)' })).toBeTruthy();
+  });
+
+  it('features the game a guest asked for and puts its sign-in above everything else', () => {
+    renderLobby({ games: GAMES.filter((g) => g.kind !== 'web_bundle'), guest: true, featured: 'mw2', guestSeat: <p>Sign in gate</p> });
+    const spotlight = screen.getByRole('region', { name: 'Call of Duty: Modern Warfare 3' });
+    const gate = screen.getByText('Sign in gate');
+    expect(gate.compareDocumentPosition(spotlight) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('keeps launch controls disabled and hides empty rail panels until the account is ready', () => {
