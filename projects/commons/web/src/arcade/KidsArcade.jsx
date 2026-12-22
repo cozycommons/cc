@@ -22,6 +22,11 @@ export function isKidsGame(game) {
   return String(game?.group || '').trim().toLowerCase() === 'kids';
 }
 
+function fitsPreset(game, preset) {
+  if (preset === 'all') return true;
+  return (game.age_band === 'toddler') === (preset === 'toddler');
+}
+
 function isKidsFridgeLibrary(item) {
   if (!item) return false;
   const app = String(item.app || '').toLowerCase();
@@ -160,24 +165,32 @@ export default function KidsArcade() {
     const manifest = document.createElement('link');
     manifest.rel = 'manifest';
     manifest.href = '/arcade-kids.webmanifest';
-    const icon = document.createElement('link');
-    icon.rel = 'apple-touch-icon';
-    icon.href = '/arcade-kids-icon.svg';
-    const capable = document.createElement('meta');
-    capable.name = 'apple-mobile-web-app-capable';
-    capable.content = 'yes';
-    const appTitle = document.createElement('meta');
-    appTitle.name = 'apple-mobile-web-app-title';
-    appTitle.content = 'Cozy Kids';
     const prevTitle = document.title;
     document.title = 'Cozy Arcade Kids';
-    document.head.append(manifest, icon, capable, appTitle);
+    document.head.append(manifest);
+
+    // iOS reads the first matching tag in <head> and ignores duplicates.
+    const restore = [
+      ['link', 'rel', 'apple-touch-icon', 'href', '/arcade-kids-icon-180.png'],
+      ['meta', 'name', 'apple-mobile-web-app-capable', 'content', 'yes'],
+      ['meta', 'name', 'apple-mobile-web-app-title', 'content', 'Cozy Kids'],
+    ].map(([tag, key, name, attribute, value]) => {
+      const existing = document.head.querySelector(`${tag}[${key}="${name}"]`);
+      const element = existing || document.createElement(tag);
+      const previous = element.getAttribute(attribute);
+      element.setAttribute(key, name);
+      element.setAttribute(attribute, value);
+      if (!existing) document.head.append(element);
+      return () => {
+        if (!existing) element.remove();
+        else if (previous === null) element.removeAttribute(attribute);
+        else element.setAttribute(attribute, previous);
+      };
+    });
     return () => {
       document.title = prevTitle;
       manifest.remove();
-      icon.remove();
-      capable.remove();
-      appTitle.remove();
+      restore.forEach((undo) => undo());
     };
   }, []);
 
@@ -263,8 +276,13 @@ export default function KidsArcade() {
 
   const visibleGames = useMemo(() => {
     const hidden = new Set(kidsSettings.hidden_ids || []);
-    return allKidsGames.filter((game) => !hidden.has(game.id));
-  }, [allKidsGames, kidsSettings.hidden_ids]);
+    return allKidsGames.filter((game) => !hidden.has(game.id) && fitsPreset(game, kidsSettings.preset));
+  }, [allKidsGames, kidsSettings.hidden_ids, kidsSettings.preset]);
+
+  const presetGames = useMemo(
+    () => allKidsGames.filter((game) => fitsPreset(game, kidsSettings.preset)),
+    [allKidsGames, kidsSettings.preset],
+  );
 
   const persistKidsSettings = useCallback(async (next) => {
     setKidsSettings(next);
@@ -324,6 +342,11 @@ export default function KidsArcade() {
     setNotice('');
   }, []);
 
+  const sendMute = useCallback(() => {
+    if (launch?.kind !== 'web_bundle') return;
+    frameRef.current?.contentWindow?.postMessage({type: 'cozy-mute', muted: kidsSettings.muted}, frameOrigin);
+  }, [launch, frameOrigin, kidsSettings.muted]);
+
   const toggleHidden = useCallback((gameId) => {
     const current = new Set(kidsSettings.hidden_ids || []);
     if (current.has(gameId)) current.delete(gameId);
@@ -341,6 +364,7 @@ export default function KidsArcade() {
             className="kids-frame"
             title={`${launch.title || launch.game} game`}
             src={frameSource}
+            onLoad={sendMute}
             allow="autoplay; fullscreen; gamepad"
           />
           <HoldButton
@@ -423,7 +447,7 @@ export default function KidsArcade() {
                 <h2>No Kids games on this shelf yet</h2>
                 <p>
                   {allKidsGames.length > 0
-                    ? 'All Kids games are currently hidden in your profile settings. Hold Parents to turn them back on.'
+                    ? 'Your Parent Corner settings hide every game. Hold Parents to change the age or turn games back on.'
                     : 'Publish games with group: "Kids" in Cozy Arcade (Flash or HTML5 web_bundle) to populate this shelf.'}
                 </p>
               </div>
@@ -481,8 +505,8 @@ export default function KidsArcade() {
               <div className="kids-preset-row" role="group" aria-label="Age preset">
                 {[
                   ['all', 'All Kids'],
-                  ['toddler', 'Toddler (2–4)'],
-                  ['older', 'Older Kids (5+)'],
+                  ['toddler', 'Toddlers (1½–3)'],
+                  ['older', 'Older Kids (4+)'],
                 ].map(([value, label]) => (
                   <button
                     key={value}
@@ -497,11 +521,11 @@ export default function KidsArcade() {
               </div>
             </section>
 
-            {allKidsGames.length > 0 && (
+            {presetGames.length > 0 && (
               <section className="kids-modal-sec">
                 <h3>Visible Games on This Profile</h3>
                 <div className="kids-game-toggles">
-                  {allKidsGames.map((game) => {
+                  {presetGames.map((game) => {
                     const shown = !(kidsSettings.hidden_ids || []).includes(game.id);
                     return (
                       <label key={game.id} className="kids-toggle">

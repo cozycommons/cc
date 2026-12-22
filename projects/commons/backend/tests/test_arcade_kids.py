@@ -3,10 +3,12 @@ import hashlib
 import json
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade.package import Package
+from arcade.package_store import check_games, summary
 from arcade.routes import current_user, package, router, store
 from arcade.store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, upgrade
 from arcade.web_profiles import issue_launch_ticket
@@ -182,3 +184,17 @@ def test_kids_launch_link_is_https_behind_the_tls_proxy(tmp_path, monkeypatch):
     launched = seen_by_app.post("/arcade/sessions", json={"game": "kids-puzzle"})
 
     assert launched.json()["launch_url"].startswith("https://api.example.test/arcade/w/")
+
+
+def test_age_band_reaches_the_shelf_and_rejects_unknown_values(tmp_path):
+    bundle = build_kids_and_adult_bundle(tmp_path)
+    game = bundle.games["kids-puzzle"]
+    game["age_band"] = "toddler"
+    check_games(bundle)
+    listed = {row["id"]: row.get("age_band") for row in summary(bundle)}
+    assert listed == {"kids-puzzle": "toddler", "halo-ce": None}
+
+    for bad in ("baby", ["toddler"], 2):
+        game["age_band"] = bad
+        with pytest.raises(ValueError, match="age band"):
+            check_games(bundle)

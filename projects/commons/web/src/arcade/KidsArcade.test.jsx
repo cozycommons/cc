@@ -13,6 +13,7 @@ const shared = vi.hoisted(() => ({
       {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', group: 'Xbox Games'},
       {id: 'bubble-meadow', title: 'Bubble Meadow', kind: 'web_bundle', group: 'Kids', description: 'Aim and match bubbles.'},
       {id: 'feed-toy', title: 'Silly Head', kind: 'flash', group: 'Kids', description: 'Tap and discover.'},
+      {id: 'bath-time', title: 'Bath Time', kind: 'web_bundle', group: 'Kids', age_band: 'toddler'},
     ],
   },
   profile: {
@@ -47,8 +48,8 @@ beforeEach(() => {
       if (url.endsWith('/fridge/library')) return {items: []};
       if (url.endsWith('/arcade/sessions') && options.method === 'POST') {
         const body = JSON.parse(options.body);
-        if (body.game === 'bubble-meadow') {
-          return {id: 'sess-1', game: 'bubble-meadow', kind: 'web_bundle', launch_url: 'http://localhost:8000/arcade/w/wl.abc.def/'};
+        if (['bubble-meadow', 'bath-time'].includes(body.game)) {
+          return {id: 'sess-1', game: body.game, kind: 'web_bundle', launch_url: 'http://localhost:8000/arcade/w/wl.abc.def/'};
         }
         return {id: 'sess-2', game: body.game, kind: 'flash'};
       }
@@ -98,5 +99,47 @@ describe('KidsArcade', () => {
     fireEvent.click(await screen.findByRole('button', {name: 'Play Silly Head'}));
     const frame = await screen.findByTitle('Silly Head game');
     expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/frame');
+  });
+
+  it.each([true, false])('tells a web bundle game whether the shelf is muted (%s)', async (muted) => {
+    shared.profile.kids.muted = muted;
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const frame = await screen.findByTitle('Bath Time game');
+    const post = vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+    fireEvent.load(frame);
+    expect(post).toHaveBeenCalledWith({type: 'cozy-mute', muted}, 'http://localhost:8000');
+  });
+
+  it.each([
+    ['toddler', ['Play Bath Time']],
+    ['older', ['Play Bubble Meadow', 'Play Silly Head']],
+    ['all', ['Play Bubble Meadow', 'Play Silly Head', 'Play Bath Time']],
+  ])('shows only the games that fit the %s age setting', async (preset, names) => {
+    shared.profile.kids.preset = preset;
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryAllByRole('button', {name: /^Play /}).map((el) => el.getAttribute('aria-label'))).toEqual(names));
+  });
+
+  it('gives iOS a PNG icon in the first icon tag and restores the page tags on leaving', () => {
+    const icon = document.createElement('link');
+    icon.rel = 'apple-touch-icon';
+    icon.setAttribute('href', '/apple-touch-icon.png');
+    const title = document.createElement('meta');
+    title.name = 'apple-mobile-web-app-title';
+    title.content = 'Cozy Commons';
+    document.head.append(icon, title);
+    try {
+      const view = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      expect(document.head.querySelectorAll('link[rel="apple-touch-icon"]')).toHaveLength(1);
+      expect(icon.getAttribute('href')).toBe('/arcade-kids-icon-180.png');
+      expect(title.getAttribute('content')).toBe('Cozy Kids');
+      view.unmount();
+      expect(icon.getAttribute('href')).toBe('/apple-touch-icon.png');
+      expect(title.getAttribute('content')).toBe('Cozy Commons');
+    } finally {
+      icon.remove();
+      title.remove();
+    }
   });
 });
