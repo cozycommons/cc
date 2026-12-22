@@ -2,6 +2,8 @@
 
 `cozy publish` lets any Cozy App serve owner-published private files (audio clips, phrase packs, images, transcripts) **same-origin** from Cloudflare R2 with Range support and immutable browser caching, while keeping public git 100% open and staying safely inside Cloudflare's $0 Free tier via a hard budget and rotating-bucket `prune`.
 
+Use this only for small files that a Cloudflare Worker serves itself. Large files, game data, media libraries and archives go in [Cozy Fridge](cozy-fridge/PRODUCT.md), which is the default (see `AGENTS.md`).
+
 ## Storage & Free-Tier Protection
 
 - **One private R2 bucket per app (`cozy-<slug>-blobs`):** bound to the Worker as `BLOBS` (`r2_buckets`), no public bucket access, no custom domain, no R2 keys in the Worker.

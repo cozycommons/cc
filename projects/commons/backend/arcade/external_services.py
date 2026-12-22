@@ -27,6 +27,7 @@ import os
 import re
 import time
 from urllib.parse import urlencode, urlsplit
+from uuid import UUID
 
 SERVICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,47}$")
 SSO_PATH_RE = re.compile(r"^/[A-Za-z0-9/_\-]{1,120}$")
@@ -34,6 +35,8 @@ ALLOWED_SECRET_ENV_RE = re.compile(r"^(?:ARCADE_EXT_[A-Z0-9_]+_SECRET|(?:RC|FV)_
 MIN_SECRET_LENGTH = 16
 DEFAULT_TICKET_TTL_SECONDS = 120
 MAX_SERVICES = 24
+FRIDGE_REQUEST_PURPOSE = "fridge-ticket"
+MAX_FRIDGE_REQUEST_TTL_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -194,3 +197,27 @@ def build_launch_payload(
         "title": service.title,
         "url": f"{service.url}{service.sso_path}?{query}",
     }
+
+
+def verify_fridge_request(service_id: str, ticket: str, *, now_seconds: int | None = None) -> str:
+    service = next((svc for svc in load_services() if svc.id == service_id), None)
+    if service is None:
+        raise KeyError(service_id)
+    secret = os.environ.get(service.sso_secret_env, "").strip() if service.sso_secret_env else ""
+    if len(secret) < MIN_SECRET_LENGTH:
+        raise RuntimeError(f"External service {service_id} has no signing secret.")
+    encoded_payload, _, signature = ticket.partition(".")
+    expected = _b64url(hmac.new(secret.encode("utf-8"), encoded_payload.encode("utf-8"), hashlib.sha256).digest())
+    if not hmac.compare_digest(signature.encode("utf-8"), expected.encode("utf-8")):
+        raise PermissionError("signature")
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(encoded_payload + "=" * (-len(encoded_payload) % 4)))
+        expires_at = int(claims["exp"])
+        library_id = str(UUID(claims["library_id"]))
+        purpose = claims["purpose"]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise PermissionError("claims") from None
+    now = int(time.time()) if now_seconds is None else int(now_seconds)
+    if purpose != FRIDGE_REQUEST_PURPOSE or not now < expires_at <= now + MAX_FRIDGE_REQUEST_TTL_SECONDS:
+        raise PermissionError("claims")
+    return library_id

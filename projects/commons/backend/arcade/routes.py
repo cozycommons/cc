@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
+from fridge import routes as fridge_routes
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
@@ -34,6 +35,7 @@ from .shares import (
 from .ephemeral_cache import EphemeralAssetCache, is_allowed_asset_name, shared_ephemeral_cache
 from .fridge_maps import (
     MAX_WARM_MAPS,
+    _fridge_store,
     fridge_files_listing,
     list_fridge_maps,
     serve_fridge_file,
@@ -255,6 +257,29 @@ def launch_external_service(service_id: str, request: Request, user=Depends(curr
     except RuntimeError:
         raise HTTPException(503, "External service SSO is not configured")
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+class ServiceFridgeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket: str = Field(min_length=1, max_length=2048)
+
+
+@router.post("/external/{service_id}/fridge-ticket")
+def external_service_fridge_ticket(service_id: str, body: ServiceFridgeRequest, request: Request):
+    try:
+        library_id = external_services.verify_fridge_request(service_id, body.ticket)
+    except (KeyError, PermissionError, RuntimeError):
+        raise HTTPException(403, "Invalid service ticket") from None
+    fridge = _fridge_store(request)
+    config = fridge_routes.cache_config(request)
+    if fridge is None or config.ticket_secret is None:
+        raise HTTPException(503, "Cozy Fridge is unavailable", headers={"Retry-After": "5"})
+    library = fridge.app_library(library_id, service_id)
+    if library is None:
+        raise HTTPException(404, "No Cozy Fridge library is published for this game")
+    ticket = fridge_routes.library_ticket(request, config, library["owner_user_id"], library_id)
+    return JSONResponse(ticket, headers={"Cache-Control": "no-store"})
+
 
 @router.get("/controls")
 def get_controls(game: str = controls.SPRINT, user=Depends(current_user), state=Depends(store)):

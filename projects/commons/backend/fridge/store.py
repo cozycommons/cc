@@ -271,6 +271,11 @@ class Store:
                 .eq('id', library_id).limit(1).execute().data)
         return {**rows[0], 'shared': False} if rows else None
 
+    def app_library(self, library_id: str, app: str) -> dict | None:
+        rows = (self.table('library').select(LIBRARY_COLUMNS).eq('id', library_id)
+                .eq('app', app).limit(1).execute().data)
+        return {**rows[0], 'shared': False} if rows else None
+
     def accessible_library(self, viewer_user_id: str, library_id: str) -> dict | None:
         rows = self.table('library').select(LIBRARY_COLUMNS).eq('id', library_id).limit(1).execute().data
         if not rows:

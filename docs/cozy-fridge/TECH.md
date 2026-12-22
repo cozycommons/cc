@@ -452,6 +452,24 @@ Fridge treats a Tailscale login as the ownership witness only together with
 an already enrolled node of the same Commons owner. Reachability alone never
 approves anything.
 
+### Hosted game servers
+
+A self-hosted Arcade game (`ARCADE_EXTERNAL_GAMES_JSON`) can read a library
+without a member's browser. `POST /arcade/external/{service_id}/fridge-ticket`
+takes `ticket`, `<base64url payload>.<base64url HMAC-SHA256>` signed with the
+service's `sso_secret_env`. The payload is `purpose` (`fridge-ticket`),
+`library_id` and `exp`, at most 300 seconds ahead. The answer is `base_url` and
+`expires_at`, the same as a browser's library ticket.
+
+- The library's `app` must equal `service_id`, so the owner opts in by
+  publishing with `--app <service_id>`. Any other library is 404.
+- A bad signature, an expired request, a launch ticket or an unknown service is
+  403. A missing Fridge store or ticket secret is 503.
+- The ticket reads that one library for 12 hours. The server renews it before
+  then. Unpublishing the library ends access at once.
+- The game's players never receive the ticket. The game server caches what it
+  reads under its own size cap and checks each file's hash.
+
 ### Library CLI
 
 - `fridge publish <object> [--label] [--kind media|site|game] [--entry PATH]`
