@@ -33,14 +33,14 @@ describe('playerAssetUrl', () => {
 });
 
 describe('webBundleHash', () => {
-  it('hands the game its profile token and a Fridge API under the launch ticket', () => {
+  it('hands the game its profile token and a Fridge API path under the launch ticket', () => {
     const hash = new URLSearchParams(webBundleHash({
-      launch_url: 'https://play.example.test/arcade/w/wl.tok/',
+      launch_url: 'http://api.example.test/arcade/w/wl.tok/',
       game: 'mw2',
       profile_token: 'wp.tok',
     }));
     expect(hash.get('profile')).toBe('wp.tok');
-    expect(hash.get('fridge_api')).toBe('https://play.example.test/arcade/w/wl.tok/arcade/mw2/fridge');
+    expect(hash.get('fridge_api')).toBe('/arcade/w/wl.tok/arcade/mw2/fridge');
   });
 
   it('omits the Fridge API for an unexpected game id', () => {
