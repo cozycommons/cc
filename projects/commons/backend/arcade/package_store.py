@@ -246,6 +246,16 @@ def check_games(bundle: Package) -> None:
                         raise ValueError("Invalid web_bundle asset path")
 
 
+def check_covers(bundle: Package) -> None:
+    covers = bundle.manifest.get("covers", {})
+    if not isinstance(covers, dict) or len(covers) > 32:
+        raise ValueError("Invalid game covers")
+    for game_id, key in covers.items():
+        asset = bundle.manifest["assets"].get(key) if isinstance(key, str) else None
+        if not GAME_ID.match(game_id) or not isinstance(asset, dict) or asset.get("content_type") not in THUMB_CONTENT_TYPES:
+            raise ValueError("Invalid game cover asset")
+
+
 def unpack(content: bytes, destination: Path) -> Package:
     if len(content) > MAX_UPLOAD:
         raise ValueError("Game package exceeds size limit")
@@ -285,6 +295,7 @@ def unpack(content: bytes, destination: Path) -> Package:
     if not isinstance(manifest.get("assets"), dict):
         raise ValueError("Missing game assets")
     check_games(bundle)
+    check_covers(bundle)
     if not isinstance(manifest.get("wire_key"), str) or not 4 <= len(manifest["wire_key"].encode()) <= 56:
         raise ValueError("Invalid game compatibility key")
     if not (destination / "player/ruffle.js").is_file():

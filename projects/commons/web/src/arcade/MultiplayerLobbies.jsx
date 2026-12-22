@@ -4,6 +4,7 @@ import { ChevronRight, Gamepad2, Moon, Rocket, Sliders, Sun, Users } from 'lucid
 import PortalLogo from './PortalLogo';
 import ArcadeSubNav from './ArcadeSubNav';
 import ModeArt from './ModeArt';
+import { useArcadeCovers } from './guestCatalog';
 import { THEME_KEY, savedArcadeTheme } from './ArcadeSkeleton';
 import { computeCmPer360, loadSavedFpsControls } from './fpsControls';
 import './arcade.css';
@@ -54,12 +55,12 @@ const BROWSER_MULTIPLAYER_GAMES = [
   },
   {
     id: 'mw2',
-    title: 'Call of Duty: Modern Warfare 2 / 3',
+    title: 'Call of Duty: Modern Warfare 3',
     to: '/arcade?game=mw2',
     tags: ['Play in Browser', 'Bots'],
     summary:
-      'Modern Warfare 3 on Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps need the files from your own PC copy.',
-    meta: 'Xbox · FPS · 2009',
+      'Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps also load if you add the files from your own PC copy.',
+    meta: 'PC · FPS · 2011',
     cta: 'Open game',
   },
 ];
@@ -77,12 +78,12 @@ const SERVER_GAMES = [
   },
 ];
 
-function LobbyCard({ entry }) {
+function LobbyCard({ entry, thumb }) {
   return (
     <li>
       <Link className="portal-card" to={entry.to} aria-label={entry.title}>
         <span className="portal-cover" data-mode={entry.id}>
-          <ModeArt mode={entry.id} />
+          <ModeArt mode={entry.id} thumb={thumb} />
         </span>
         <span className="portal-card-head">
           <strong>{entry.title}</strong>
@@ -108,6 +109,7 @@ function LobbyCard({ entry }) {
 
 export default function MultiplayerLobbies() {
   const [theme, setTheme] = useState(savedArcadeTheme);
+  const coverOf = useArcadeCovers();
   const fps = loadSavedFpsControls();
   const cm360 = computeCmPer360(fps.dpi, fps.sensitivity);
 
@@ -167,7 +169,7 @@ export default function MultiplayerLobbies() {
               </h2>
               <ul className={LAUNCHER_GAMES.length === 1 ? 'portal-grid portal-grid--single' : 'portal-grid'}>
                 {LAUNCHER_GAMES.map((entry) => (
-                  <LobbyCard key={entry.id} entry={entry} />
+                  <LobbyCard key={entry.id} entry={entry} thumb={coverOf(entry.id)} />
                 ))}
               </ul>
             </section>
@@ -179,7 +181,7 @@ export default function MultiplayerLobbies() {
               </h2>
               <ul className="portal-grid">
                 {BROWSER_MULTIPLAYER_GAMES.map((entry) => (
-                  <LobbyCard key={entry.id} entry={entry} />
+                  <LobbyCard key={entry.id} entry={entry} thumb={coverOf(entry.id)} />
                 ))}
               </ul>
             </section>
@@ -191,7 +193,7 @@ export default function MultiplayerLobbies() {
               </h2>
               <ul className="portal-grid portal-grid--single">
                 {SERVER_GAMES.map((entry) => (
-                  <LobbyCard key={entry.id} entry={entry} />
+                  <LobbyCard key={entry.id} entry={entry} thumb={coverOf(entry.id)} />
                 ))}
               </ul>
             </section>

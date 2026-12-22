@@ -477,6 +477,17 @@ def catalog_games(request: Request, bundle: Package, guests: bool = False) -> li
     return games
 
 
+def catalog_covers(bundle: Package | None) -> dict:
+    """Cover art for games the catalog leaves out: launcher games, and web bundles for guests."""
+    digest = getattr(bundle, "digest", None)
+    if not digest:
+        return {}
+    keys = {game_id: game["thumb"] for game_id, game in bundle.games.items()
+            if game.get("kind") == "web_bundle" and game.get("thumb")}
+    keys.update(bundle.manifest.get("covers", {}))
+    return {"covers": {game_id: f"/arcade/v/{digest}/assets/{key}" for game_id, key in keys.items()}} if keys else {}
+
+
 def _portal_extras(request: Request) -> dict:
     """Include active recipes and open co-op rooms when present (omitted when empty)."""
     extras: dict = {}
@@ -509,7 +520,8 @@ def etag_matches(if_none_match: str, etag: str) -> bool:
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
     games = catalog_games(request, bundle, guests=True) if bundle and bundle.trusted else []
-    response = JSONResponse({"installed": bool(games), "games": games, **_portal_extras(request)})
+    covers = catalog_covers(bundle) if bundle and bundle.trusted else {}
+    response = JSONResponse({"installed": bool(games), "games": games, **covers, **_portal_extras(request)})
     etag = '"' + hashlib.sha256(response.body).hexdigest()[:32] + '"'
     headers = {"Cache-Control": GUEST_CATALOG_CACHE, "ETag": etag}
     if etag_matches(request.headers.get("if-none-match", ""), etag):
@@ -821,7 +833,7 @@ def package_status(request: Request, user=Depends(current_user)):
     if bundle is None:
         return {"installed": False, "can_install": can_install, "version": None, "games": [], **extras}
     return {"installed": True, "can_install": can_install, "version": bundle.digest,
-            "games": catalog_games(request, bundle), **package_avatars(bundle), **extras}
+            "games": catalog_games(request, bundle), **catalog_covers(bundle), **package_avatars(bundle), **extras}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):

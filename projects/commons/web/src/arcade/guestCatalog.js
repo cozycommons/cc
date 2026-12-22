@@ -1,4 +1,6 @@
+import {useEffect, useState} from 'react';
 import {getUrl} from '../api';
+import {playerAssetUrl} from './playerOrigin';
 
 const FRESH_MS = 30_000;
 let prefetched = null;
@@ -27,4 +29,14 @@ export function takeGuestCatalog() {
   const catalog = fresh() ?? fetchGuestCatalog();
   prefetched = null;
   return catalog;
+}
+
+export function useArcadeCovers() {
+  const [covers, setCovers] = useState({});
+  useEffect(() => {
+    let live = true;
+    takeGuestCatalog().then(catalog => {if (live) setCovers(catalog?.covers || {});}).catch(() => {});
+    return () => {live = false;};
+  }, []);
+  return id => playerAssetUrl(covers[id]);
 }

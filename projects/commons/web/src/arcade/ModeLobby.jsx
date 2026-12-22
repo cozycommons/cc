@@ -137,9 +137,9 @@ const CLASSICS = {
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', Reload: 'R', Interact: 'F', Grenade: 'G', 'ADS / Aim': 'Right click', Scoreboard: 'Tab', Drawer: 'F9'},
   },
   mw2: {
-    genre: 'Xbox · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2009,
+    genre: 'PC · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2011,
     renderer: 'WebGPU',
-    summary: 'Modern Warfare 3 on Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps need the files from your own PC copy.',
+    summary: 'Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps also load if you add the files from your own PC copy.',
     highlights: ['Bots', 'Friends relay', 'Gamepad support', 'First load takes a few minutes'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Sprint: 'Shift', Reload: 'R', Release: 'Esc'},
   },
@@ -279,7 +279,7 @@ function GameCard({game, modeCount, onLaunch, launching, priority = false}) {
 const GUEST_SPOTLIGHTS = [
   {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true},
   {id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false},
-  {id: 'mw2', title: 'Call of Duty: Modern Warfare 2 / 3', kind: 'web_bundle', coop: false},
+  {id: 'mw2', title: 'Call of Duty: Modern Warfare 3', kind: 'web_bundle', coop: false},
 ];
 
 const loadSpotlightInfoDialog = () => import('./SpotlightInfoDialog.jsx');
@@ -480,11 +480,12 @@ function matchesFilter(game, filter) {
 }
 
 export default function ModeLobby({
-  games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
+  games, covers = {}, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
   recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children, ready = true,
   externalServices = [], launchingExternal = '', onLaunchExternal,
 }) {
   const [catalogFilter, setCatalogFilter] = useState('all');
+  const covered = game => (!game.thumb_url && covers[game.id] ? {...game, thumb_url: covers[game.id]} : game);
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
   const kidsGames = games.filter(game => isKids(game));
@@ -492,7 +493,7 @@ export default function ModeLobby({
   const baseSpotlight = xboxGames.length
     ? (xboxGames.some(g => g.id === 'bo1') ? xboxGames : [...xboxGames, BO1_ENTRY])
     : (guest || !ready) && canSignIn ? GUEST_SPOTLIGHTS : [];
-  const spotlight = baseSpotlight.length ? [...baseSpotlight, H1_SPOTLIGHT_ENTRY] : [];
+  const spotlight = baseSpotlight.length ? [...baseSpotlight, H1_SPOTLIGHT_ENTRY].map(covered) : [];
   const priorityCovers = spotlight.length && !detail ? 1 : 2;
   const classicCatalog = hub
     ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game) && !isKids(game))]
@@ -566,7 +567,7 @@ export default function ModeLobby({
           <ul className={xboxGames.some(g => g.id === 'bo1') ? 'portal-grid portal-grid--single' : 'portal-grid'}>
             <li>
               <Link className="portal-card" to="/arcade/h1" aria-label="MWR">
-                <span className="portal-cover" data-mode="h1"><ModeArt mode="h1" /></span>
+                <Cover game={covered(H1_SPOTLIGHT_ENTRY)} />
                 <span className="portal-card-head">
                   <strong>MWR</strong>
                   <span className="portal-tag">Cozy Launcher · Bots</span>
@@ -580,7 +581,7 @@ export default function ModeLobby({
                 </span>
               </Link>
             </li>
-            {!xboxGames.some(g => g.id === 'bo1') && <GameCard game={BO1_ENTRY} modeCount={0} />}
+            {!xboxGames.some(g => g.id === 'bo1') && <GameCard game={covered(BO1_ENTRY)} modeCount={0} />}
           </ul>
         </section>}
         {guestSeat}
