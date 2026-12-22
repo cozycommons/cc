@@ -3,7 +3,7 @@ import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {Moon, Sun} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
-import {playerBase} from './playerOrigin';
+import {playerBase, webBundleHash} from './playerOrigin';
 import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
 import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
@@ -542,8 +542,7 @@ export default function Arcade() {
       if (!stillHere()) return;
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
         const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(joinRoom || '') ? `?room=${encodeURIComponent(joinRoom)}` : '';
-        const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
-        window.location.assign(`${next.launch_url}${safeRoom}${hash}`);
+        window.location.assign(`${next.launch_url}${safeRoom}#${webBundleHash(next)}`);
         return;
       }
       // The code is used once: Play again starts without it.

@@ -90,25 +90,22 @@ def _refusal_response(refusal: StoreRefusal, base_headers: dict[str, str]) -> JS
     return JSONResponse({"error": {"code": refusal.code}}, status_code=status, headers=headers)
 
 
-def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id: str) -> dict[str, FridgeMapAsset]:
-    """Return allowed map files from the owner's app-scoped Fridge libraries matching ``game_id``."""
+def list_fridge_files(request: Request | None, owner_user_id: str | None, game_id: str) -> list[FridgeMapAsset]:
+    """Return every allowed file, with its library path, from the owner's app-scoped Fridge libraries matching ``game_id``."""
     if not owner_user_id or not controls.GAME_ID.fullmatch(game_id):
-        return {}
+        return []
     fridge = _fridge_store(request)
     if fridge is None:
-        return {}
+        return []
     try:
         entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
     except Exception:
         logger.warning("arcade fridge library lookup failed for game %s", game_id, exc_info=True)
-        return {}
+        return []
     matching = [entry for entry in entries if _matches_game_label(entry.get("label", ""), game_id)]
-    if not matching:
-        return {}
     matching.sort(key=lambda entry: (not entry.get("shared"), _published_sort_key(entry)), reverse=True)
 
-    found: dict[str, FridgeMapAsset] = {}
-    seen_lower: set[str] = set()
+    found: list[FridgeMapAsset] = []
     for entry in matching:
         library_id = str(entry.get("id") or "")
         if not library_id:
@@ -132,12 +129,10 @@ def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id
                 for member in page:
                     member_path = member["path"]
                     name = _member_basename(member_path)
-                    lower = name.lower()
-                    if not is_allowed_asset_name(name, game_id) or lower in seen_lower:
+                    if not is_allowed_asset_name(name, game_id):
                         continue
                     cached = cache_rows.get(member_path)
-                    seen_lower.add(lower)
-                    found[name] = FridgeMapAsset(
+                    found.append(FridgeMapAsset(
                         library_id=library_id,
                         library_label=library_label,
                         member_path=member_path,
@@ -147,7 +142,7 @@ def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id
                         state=str(cached["state"]) if cached else "cold",
                         bytes_ready=int(cached["bytes_ready"]) if cached else 0,
                         library_owner_id=library_owner_id,
-                    )
+                    ))
                 if len(page) < page_limit:
                     break
                 next_cursor = page[-1]["path"]
@@ -158,6 +153,61 @@ def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id
             logger.warning("arcade fridge member lookup failed for library %s", library_id, exc_info=True)
             continue
     return found
+
+
+def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id: str) -> dict[str, FridgeMapAsset]:
+    """Return allowed map files by file name, preferring shared then newest libraries."""
+    found: dict[str, FridgeMapAsset] = {}
+    seen_lower: set[str] = set()
+    for asset in list_fridge_files(request, owner_user_id, game_id):
+        lower = asset.name.lower()
+        if lower in seen_lower:
+            continue
+        seen_lower.add(lower)
+        found[asset.name] = asset
+    return found
+
+
+def fridge_files_listing(request: Request, owner_user_id: str, game_id: str, base_headers: dict[str, str]) -> JSONResponse:
+    """List the owner's Fridge files for a web_bundle game with their library paths."""
+    seen: set[str] = set()
+    files = []
+    for asset in list_fridge_files(request, owner_user_id, game_id):
+        key = asset.member_path.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        files.append({
+            "path": asset.member_path,
+            "size": asset.size,
+            "sha256": asset.sha256,
+            "state": asset.state,
+            "bytes_ready": asset.bytes_ready,
+        })
+    return JSONResponse(
+        {"game": game_id, "files": files},
+        headers={**base_headers, "X-Content-Type-Options": "nosniff"},
+    )
+
+
+def serve_fridge_file(
+    request: Request,
+    owner_user_id: str,
+    game_id: str,
+    member_path: str,
+    base_headers: dict[str, str],
+) -> Response | None:
+    """Serve one Fridge file by its library path, thawing into the VPS hot cache on demand."""
+    if not owner_user_id or not controls.GAME_ID.fullmatch(game_id):
+        return None
+    fridge = _fridge_store(request)
+    if fridge is None or not is_allowed_asset_name(_member_basename(member_path), game_id):
+        return None
+    wanted = member_path.lower()
+    asset = next((item for item in list_fridge_files(request, owner_user_id, game_id) if item.member_path.lower() == wanted), None)
+    if asset is None:
+        return None
+    return _stream_asset(request, fridge, owner_user_id, asset, base_headers)
 
 
 def serve_fridge_map(
@@ -173,11 +223,19 @@ def serve_fridge_map(
     fridge = _fridge_store(request)
     if fridge is None:
         return None
-    assets = list_fridge_maps(request, owner_user_id, game_id)
-    asset = assets.get(filename)
+    asset = list_fridge_maps(request, owner_user_id, game_id).get(filename)
     if asset is None:
         return None
+    return _stream_asset(request, fridge, owner_user_id, asset, base_headers)
 
+
+def _stream_asset(
+    request: Request,
+    fridge: FridgeStore,
+    owner_user_id: str,
+    asset: FridgeMapAsset,
+    base_headers: dict[str, str],
+) -> Response:
     size = asset.size
     wanted = fridge_cache.byte_range(request.headers.get("range"), size)
     if wanted is False:

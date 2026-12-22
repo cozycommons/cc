@@ -32,7 +32,14 @@ from .shares import (
     shared_web_shares,
 )
 from .ephemeral_cache import EphemeralAssetCache, is_allowed_asset_name, shared_ephemeral_cache
-from .fridge_maps import MAX_WARM_MAPS, list_fridge_maps, serve_fridge_map, warm_fridge_maps
+from .fridge_maps import (
+    MAX_WARM_MAPS,
+    fridge_files_listing,
+    list_fridge_maps,
+    serve_fridge_file,
+    serve_fridge_map,
+    warm_fridge_maps,
+)
 from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
@@ -1514,6 +1521,28 @@ def member_web_launch_map_file(
     if claims is None:
         raise HTTPException(404)
     return _serve_web_bundle_map_file(claims["game"], filename, cache, request=request, owner_user_id=claims["user_id"])
+
+
+def _launch_claims_for(ticket: str, game_id: str) -> dict:
+    claims = verify_launch_ticket(ticket)
+    if claims is None or claims["game"] != game_id:
+        raise HTTPException(404)
+    return claims
+
+
+@router.get("/w/{ticket}/arcade/{game_id}/fridge/files")
+def member_web_launch_fridge_files(ticket: str, game_id: str, request: Request):
+    claims = _launch_claims_for(ticket, game_id)
+    return fridge_files_listing(request, claims["user_id"], game_id, dict(WEB_BUNDLE_HEADERS))
+
+
+@router.get("/w/{ticket}/arcade/{game_id}/fridge/file/{member_path:path}")
+def member_web_launch_fridge_file(ticket: str, game_id: str, member_path: str, request: Request):
+    claims = _launch_claims_for(ticket, game_id)
+    resp = serve_fridge_file(request, claims["user_id"], game_id, member_path, dict(WEB_BUNDLE_HEADERS))
+    if resp is None:
+        raise HTTPException(404)
+    return resp
 
 
 @router.get("/w/{ticket}/profile")
