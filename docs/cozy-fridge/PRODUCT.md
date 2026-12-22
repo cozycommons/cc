@@ -8,8 +8,9 @@ the fridge: a size-capped hot tier and a blind relay. `fridge freeze` puts
 something in the freezer, `fridge thaw` brings it back, and `fridge share`
 gives another member read access (zero-copy) or a full copy.
 
-Cloudflare R2 is not part of v1. Revisit it only if a Workers-hosted Cozy App
-needs blobs at the edge, or VPS egress or disk becomes the limit.
+Fridge is the default for large files across Commons projects, ahead of
+Cloudflare R2 or any other paid bucket. R2 is only for Crowdset and for small
+files a Cloudflare Worker serves itself. `AGENTS.md` holds the rule.
 
 ## Behavior
 

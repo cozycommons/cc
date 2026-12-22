@@ -49,7 +49,8 @@ On `cozy-vps`, containers should burst freely when the host is idle while strict
 
 ## 5. Disk, storage & host hygiene defaults
 
-- **Never duplicate large media into container layers:** Do not `docker cp` large assets into writable container layers. Use read-only/shared host bind mounts (`/var/tmp/cozy-arcade-ephemeral`) or object storage (R2 / `cozy-fridge`) with bounded TTL + LRU eviction (`projects/commons/backend/arcade/ephemeral_cache.py`).
+- **Never duplicate large media into container layers:** Do not `docker cp` large assets into writable container layers. Use read-only/shared host bind mounts (`/var/tmp/cozy-arcade-ephemeral`) or [Cozy Fridge](cozy-fridge/PRODUCT.md) with bounded TTL + LRU eviction (`projects/commons/backend/arcade/ephemeral_cache.py`).
+- **Cozy Fridge before any bucket:** Large files live in the owner's Fridge, not in R2, S3 or on this disk. The rule and its exceptions are in `AGENTS.md` under "Storage: Cozy Fridge first".
 - **Bound local backups and uploads:** Any volume storing backups or user media on `cozy-vps` must define a retention count or byte cap and offload cold data off-VPS.
 - **Host guardrails enforced on `cozy-vps`:**
   - Global Docker log rotation (`/etc/docker/daemon.json`: `max-size: 10m`, `max-file: 2`).

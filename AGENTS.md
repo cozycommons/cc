@@ -33,6 +33,29 @@ define a separate repository or make a feature WSL-specific.
 - `scripts/`: shared development plus project-specific migration and verification tooling.
 - `docs/`: product contracts and operational guidance (including [fleet operations](docs/ops-fleet.md)).
 
+## Storage: Cozy Fridge first
+
+Cozy Fridge is the default home for large files: game art and data, media,
+archives, datasets and backups. Do not propose or add Cloudflare R2, S3 or
+another paid bucket, and do not fill the VPS disk, when Fridge can hold them.
+
+- Freeze the files into the owner's Fridge with the `fridge` CLI. Publish a
+  library when a page or a game has to read them.
+- A signed-in page reads through a library ticket
+  (`POST /fridge/library/{library_id}/ticket`).
+- A hosted game server reads through
+  `POST /arcade/external/{service_id}/fridge-ticket`, limited to libraries
+  published with `--app <service_id>`. FarmVille is the reference.
+- Pack many small files into chunks of a few MiB with an index. Each cold read
+  is one thaw from Google Drive, and a library holds at most 20,000 members.
+- Keep only a size-capped cache on the VPS.
+
+R2 stays where it already runs: Crowdset, and `cozy publish` for small files
+that a Cloudflare Worker serves itself. Any other use needs Matthew's or
+Jason's explicit approval, with the reason Fridge cannot do it written in the
+project's docs. See [Cozy Fridge](docs/cozy-fridge/PRODUCT.md) and
+[reading a library from a hosted game](docs/cozy-fridge/TECH.md#hosted-game-servers).
+
 ## Commands
 
 Run from the repository root unless noted otherwise.
