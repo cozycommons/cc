@@ -105,7 +105,7 @@ def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id
     matching = [entry for entry in entries if _matches_game_label(entry.get("label", ""), game_id)]
     if not matching:
         return {}
-    matching.sort(key=_published_sort_key, reverse=True)
+    matching.sort(key=lambda entry: (not entry.get("shared"), _published_sort_key(entry)), reverse=True)
 
     found: dict[str, FridgeMapAsset] = {}
     seen_lower: set[str] = set()

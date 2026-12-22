@@ -10,8 +10,10 @@ from supabase import Client
 from .controls import DEFAULT_PAD, SPRINT
 
 # `controls` holds bindings per game id; a game without one uses controls.default_binding().
+KIDS_DEFAULTS = {"hidden_ids": [], "hold_to_exit": True, "muted": False, "preset": "all"}
 DEFAULTS = {"das_ms": 200, "arr_ms": 35, "controls": {},
-            "sound": True, "opponent_level": 0, "frame_rate": 60, "nickname": ""}
+            "sound": True, "opponent_level": 0, "frame_rate": 60, "nickname": "",
+            "kids": dict(KIDS_DEFAULTS)}
 DEFAULT_XML = "<UserSettings><CurDas>9001</CurDas><CurArr>9007</CurArr></UserSettings>"
 
 def upgrade(settings: dict) -> dict:
@@ -19,6 +21,8 @@ def upgrade(settings: dict) -> dict:
     keys = settings.pop("keys", None)
     if keys is not None and SPRINT not in settings["controls"]:
         settings["controls"] = {**settings["controls"], SPRINT: {"keys": keys, "pad": dict(DEFAULT_PAD)}}
+    kids = settings.get("kids")
+    settings["kids"] = {**KIDS_DEFAULTS, **(kids if isinstance(kids, dict) else {})}
     return settings
 
 class Store:

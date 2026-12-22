@@ -52,6 +52,7 @@ MAX_CHUNK = 64 << 20
 MAX_LIBRARY_BODY = 16 << 20
 CACHE_LIST = 2000
 WAIT_SECONDS = 30.0
+MAX_WAITERS = 8
 POLL_SECONDS = 0.5
 SWEEP_SECONDS = 300.0
 READ_BLOCK = 1 << 20
@@ -1153,7 +1154,30 @@ def thawing() -> FridgeError:
     return FridgeError(503, 'thawing', headers={'Retry-After': '5'})
 
 
+WAITERS = threading.BoundedSemaphore(MAX_WAITERS)
+
+
+def ready_row(row: dict | None, position: int) -> dict | None:
+    if row is None or row['state'] == 'cold':
+        raise thawing()
+    if row['state'] == 'hot' or row['bytes_ready'] > position:
+        return row
+    return None
+
+
 def wait_for(fridge: Store, item_id: str, position: int) -> dict:
+    row = ready_row(fridge.item(item_id), position)
+    if row is not None:
+        return row
+    if not WAITERS.acquire(blocking=False):
+        raise thawing()
+    try:
+        return wait_on_bell(fridge, item_id, position)
+    finally:
+        WAITERS.release()
+
+
+def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:
     seen = None
     deadline = 0.0
     landed = threading.Event()
@@ -1161,9 +1185,7 @@ def wait_for(fridge: Store, item_id: str, position: int) -> dict:
         while True:
             landed.clear()
             row = fridge.item(item_id)
-            if row is None or row['state'] == 'cold':
-                raise thawing()
-            if row['state'] == 'hot' or row['bytes_ready'] > position:
+            if ready_row(row, position) is not None:
                 return row
             marker = (row['state'], row['bytes_ready'])
             if marker != seen:

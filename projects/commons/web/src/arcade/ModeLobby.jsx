@@ -8,7 +8,10 @@ import ArcadeSubNav from './ArcadeSubNav';
 import RecipesShelf from './RecipesShelf';
 
 function resolveThumb(game) {
-  return playerAssetUrl(game?.thumb_url);
+  const raw = game?.thumb_url;
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return playerAssetUrl(raw);
 }
 
 const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
@@ -20,12 +23,16 @@ function modeLink(id) {
   return '/arcade?game=' + encodeURIComponent(id);
 }
 
+export function isKids(game) {
+  return String(game?.group || '').trim().toLowerCase() === 'kids';
+}
+
 function isClassic(game) {
   return game?.kind === 'flash' || game?.kind === 'wasm' || game?.kind === 'web_bundle' || game?.group === 'Classic Games';
 }
 
 function isXbox(game) {
-  return game?.kind === 'web_bundle';
+  return game?.kind === 'web_bundle' && !isKids(game) && game?.group !== 'Classic Games';
 }
 
 function BlockBoard() {
@@ -88,6 +95,26 @@ const CLASSICS = {
     genre: 'Action', by: 'Sky9 Games', site: 'Armor Games', year: 2013,
     summary: 'Build a squad of five soldier classes and take on the campaign.',
     controls: {Move: 'A / D', Jump: 'W / ↑', Crouch: 'S / ↓', 'Aim & fire': 'Mouse', Reload: 'R / Right click', Switch: 'Q / Shift', Killstreak: 'E / Ctrl'},
+  },
+  'bejeweled-blitz': {
+    genre: 'Puzzle', by: 'PopCap Games', site: 'Classic Flash', year: 2009,
+    summary: 'Sixty seconds of classic gem-matching cascades, Flame Gems, Star Gems, and Hypercubes.',
+    controls: {Swap: 'Click / Tap two adjacent gems'},
+  },
+  'bejeweled-2': {
+    genre: 'Puzzle', by: 'PopCap Games', site: 'Classic Flash', year: 2004,
+    summary: 'Classic and Action match-3 gem puzzling from PopCap.',
+    controls: {Swap: 'Click / Tap two adjacent gems'},
+  },
+  'bejeweled-twist': {
+    genre: 'Puzzle', by: 'PopCap Games', site: 'Classic Flash', year: 2008,
+    summary: 'Rotate 2×2 clusters of gems clockwise to spark chains and Flame Gems.',
+    controls: {Rotate: 'Click / Tap a 2×2 cluster'},
+  },
+  'plants-vs-zombies': {
+    genre: 'Tower Defense', by: 'PopCap Games', site: 'Classic Flash', year: 2009,
+    summary: 'Collect sunlight, plant Peashooters and Wall-nuts, and keep zombies off the lawn.',
+    controls: {'Collect & plant': 'Click / Tap'},
   },
   'halo-ce': {
     genre: 'Xbox · FPS', by: 'Bungie · OpenCE', site: 'WebGL 2', year: 2001,
@@ -447,10 +474,12 @@ function matchesFilter(game, filter) {
 export default function ModeLobby({
   games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
   recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, fridge, children, ready = true,
+  externalServices = [], launchingExternal = '', onLaunchExternal,
 }) {
   const [catalogFilter, setCatalogFilter] = useState('all');
   const modes = games.filter(game => MODES[game.id] && (!hub?.shell || game.shell));
   const extras = hub?.shell ? games.filter(game => !game.shell && MODES[game.id]) : [];
+  const kidsGames = games.filter(game => isKids(game));
   const xboxGames = games.filter(game => isXbox(game));
   const baseSpotlight = xboxGames.length
     ? (xboxGames.some(g => g.id === 'bo1') ? xboxGames : [...xboxGames, BO1_ENTRY])
@@ -458,8 +487,8 @@ export default function ModeLobby({
   const spotlight = baseSpotlight.length ? [...baseSpotlight, H1_SPOTLIGHT_ENTRY] : [];
   const priorityCovers = spotlight.length && !detail ? 1 : 2;
   const classicCatalog = hub
-    ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game))]
-    : games.filter(game => !isXbox(game));
+    ? [hub, ...games.filter(game => !MODES[game.id] && game.id !== hub.id && !isXbox(game) && !isKids(game))]
+    : games.filter(game => !isXbox(game) && !isKids(game));
   const boxheadSeries = BOXHEAD_ORDER.map(id => classicCatalog.find(g => g.id === id)).filter(Boolean);
   const filteredClassic = classicCatalog.filter(game => matchesFilter(game, catalogFilter));
   const showFilters = classicCatalog.length >= 4 && boxheadSeries.length >= 1;
@@ -473,6 +502,7 @@ export default function ModeLobby({
     <ArcadeSubNav active="all" />
     <nav className="portal-crumb" aria-label="Breadcrumb">
       <LayoutGrid size={15} /><Link to="/arcade">All games</Link>
+      {!detail && kidsGames.length > 0 && <><ChevronRight size={14} /><Link to="/arcade/kids">Cozy Kids ({kidsGames.length})</Link></>}
       {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={modeLink(hub.id)}>{hub.title}</Link></>}
       {detail && <><ChevronRight size={14} /><Link to={modeLink(detail.id)} aria-current="page">{detail.title}</Link></>}
     </nav>
@@ -487,6 +517,31 @@ export default function ModeLobby({
           </div>}
           <ul className={gridClass(filteredClassic.length)}>{filteredClassic.map((game, index) => <GameCard key={game.id} game={game} modeCount={modes.length}
             onLaunch={ready ? onMode : undefined} launching={launching} priority={index < priorityCovers} />)}</ul>
+        </section>}
+        {!detail && externalServices.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-hosted-worlds">
+          <h2 id="portal-hosted-worlds"><Users />Hosted Worlds <span aria-hidden="true">{externalServices.length} {externalServices.length === 1 ? 'world' : 'worlds'}</span></h2>
+          <ul className={gridClass(externalServices.length)}>
+            {externalServices.map(svc => <li key={svc.id}>
+              <button
+                type="button"
+                className="portal-card"
+                disabled={Boolean(launchingExternal)}
+                onClick={() => onLaunchExternal?.(svc.id)}
+                aria-label={svc.title}
+              >
+                <Cover game={svc} />
+                <span className="portal-card-head">
+                  <strong>{svc.title}</strong>
+                  <span className="portal-tag">{svc.group || 'Hosted Worlds'}</span>
+                </span>
+                {svc.description && <span className="portal-summary">{svc.description}</span>}
+                <span className="portal-card-foot">
+                  <span>{svc.sso_enabled ? 'Cozy SSO · Persistent save' : 'Self-hosted'}</span>
+                  <span>{launchingExternal === svc.id ? 'Opening…' : <>Play <ChevronRight size={14} /></>}</span>
+                </span>
+              </button>
+            </li>)}
+          </ul>
         </section>}
         {!detail && catalog.length > 0 && <section className="portal-panel portal-catalog" aria-labelledby="portal-servers">
           <h2 id="portal-servers"><Users />Friends Servers <span aria-hidden="true">1 server</span></h2>

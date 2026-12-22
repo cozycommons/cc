@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from connector_auth import OAuthStateStore, explicit_mock_enabled, hash_bearer_token, resolve_row_by_token
+from connector_auth import OAuthStateStore, explicit_mock_enabled, hash_bearer_token, pkce_challenge, resolve_row_by_token
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -136,22 +136,23 @@ def test_oauth_state_store_is_single_use_ttl_and_bounded(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr("connector_auth.time.time", lambda: now[0])
     store = OAuthStateStore(ttl_seconds=60, max_entries=2)
-    s1 = store.issue("user-1", label="mine", return_to="account")
-    entry = store.consume(s1)
-    assert entry is not None and entry.owner_user_id == "user-1" and entry.return_to == "account"
-    assert store.consume(s1) is None  # single-use
+    s1 = store.issue("user-1", label="mine")
+    entry = store.consume(s1.state, s1.browser_nonce)
+    assert entry is not None and entry.owner_user_id == "user-1" and entry.label == "mine"
+    assert entry.code_verifier and pkce_challenge(entry.code_verifier) == s1.code_challenge
+    assert store.consume(s1.state, s1.browser_nonce) is None  # single-use
 
     s2 = store.issue("user-2")
     now[0] += 61
-    assert store.consume(s2) is None  # expired
+    assert store.consume(s2.state, s2.browser_nonce) is None  # expired
 
     a = store.issue("user-a")
     now[0] += 1
     b = store.issue("user-b")
     now[0] += 1
     c = store.issue("user-c")
-    assert store.consume(a) is None  # evicted when capacity reached
-    assert store.consume(b) is not None and store.consume(c) is not None
+    assert store.consume(a.state, a.browser_nonce) is None  # evicted when capacity reached
+    assert store.consume(b.state, b.browser_nonce) is not None and store.consume(c.state, c.browser_nonce) is not None
 
 
 def test_resolve_row_by_token_queries_by_hash_and_checks_prefix():

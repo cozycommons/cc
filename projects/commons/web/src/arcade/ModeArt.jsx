@@ -435,6 +435,237 @@ function StrikeForceHeroes() {
   </>;
 }
 
+function BejeweledGems() {
+  return <>
+    {/* Velvet jewel-board frame */}
+    <path fill="#12102a" d="M0 0h64v40H0z"/>
+    <path fill="#1e1b44" d="M6 4h52v32H6z"/>
+    <path fill="#2d2860" d="M8 6h48v28H8z"/>
+    <path fill="#1a1738" d="M10 8h10v10H10zm22 0h10v10H32zm11 11h10v10H43zM21 19h10v10H21z"/>
+    {/* Faceted ruby top-left */}
+    <path fill="#9f1239" d="M12 10h6v6h-6z"/>
+    <path fill="#f43f5e" d="M13 10h4v5h-4z"/>
+    <path fill="#fda4af" d="M13 10h3v2h-3z"/>
+    {/* Faceted sapphire top-mid */}
+    <path fill="#1d4ed8" d="M23 9h6v8h-6z"/>
+    <path fill="#38bdf8" d="M24 10h4v6h-4z"/>
+    <path fill="#e0f2fe" d="M24 10h2v2h-2z"/>
+    {/* Faceted emerald top-right */}
+    <path fill="#15803d" d="M34 10h6v6h-6z"/>
+    <path fill="#4ade80" d="M35 11h4v4h-4z"/>
+    <path fill="#dcfce7" d="M35 11h2v2h-2z"/>
+    {/* Faceted golden topaz */}
+    <path fill="#b45309" d="M45 9h6v8h-6z"/>
+    <path fill="#facc15" d="M46 10h4v6h-4z"/>
+    <path fill="#fef9c3" d="M46 10h2v2h-2z"/>
+    {/* Bottom row: amethyst, glowing diamond hyper-burst, ruby, sapphire */}
+    <path fill="#7e22ce" d="M12 21h6v6h-6z"/>
+    <path fill="#c084fc" d="M13 22h4v4h-4z"/>
+    <path fill="#38bdf8" d="M25 18h2v12h-2zm-5 5h12v2H20z"/>
+    <path fill="#ffffff" d="M24 21h4v6h-4zm-1 2h6v2h-6z"/>
+    <path fill="#fde047" d="M22 20h2v2h-2zm6 0h2v2h-2zm-6 6h2v2h-2zm6 0h2v2h-2z"/>
+    <path fill="#be123c" d="M34 21h6v6h-6z"/>
+    <path fill="#fb7185" d="M35 22h4v4h-4z"/>
+    <path fill="#0369a1" d="M45 21h6v6h-6z"/>
+    <path fill="#7dd3fc" d="M46 22h4v4h-4z"/>
+    {/* Corner sparkles */}
+    <path fill="#fef08a" d="M5 4h2v2H5zm53 28h2v2h-2z"/>
+  </>;
+}
+
+function BejeweledTwist() {
+  return <>
+    <path fill="#0d1329" d="M0 0h64v40H0z"/>
+    <path fill="#192447" d="M8 4h48v32H8z"/>
+    {/* Glowing cyan 2x2 rotator ring */}
+    <path fill="#0284c7" d="M19 7h26v26H19z"/>
+    <path fill="#38bdf8" d="M20 8h24v24H20z"/>
+    <path fill="#151d3b" d="M22 10h20v20H22z"/>
+    {/* 4 Gems inside the twist ring */}
+    <path fill="#f43f5e" d="M24 12h6v6h-6z"/><path fill="#fecdd3" d="M25 13h2v2h-2z"/>
+    <path fill="#facc15" d="M34 12h6v6h-6z"/><path fill="#fef9c3" d="M35 13h2v2h-2z"/>
+    <path fill="#4ade80" d="M24 22h6v6h-6z"/><path fill="#dcfce7" d="M25 23h2v2h-2z"/>
+    <path fill="#c084fc" d="M34 22h6v6h-6z"/><path fill="#f3e8ff" d="M35 23h2v2h-2z"/>
+    {/* Clockwise arrow notches */}
+    <path fill="#e0f2fe" d="M30 7h6v2h-6zm13 10h2v6h-2zm-15 14h6v2h-6zm-9-14h2v6h-2z"/>
+    <path fill="#fef08a" d="M12 9h2v2h-2zm38 19h2v2h-2z"/>
+  </>;
+}
+
+function PlantsVsZombies() {
+  return <>
+    {/* Bright suburban lawn & checkered turf */}
+    <path fill="#7dd3fc" d="M0 0h64v14H0z"/>
+    <path fill="#ffffff" d="M8 3h10v3H8zm36 2h12v3H44z"/>
+    <path fill="#3f8f29" d="M0 14h64v26H0z"/>
+    <path fill="#52ad36" d="M0 14h16v13H0zm32 0h16v13H32zM16 27h16v13H16zm32 0h16v13H48z"/>
+    {/* Sunflower left */}
+    <path fill="#166534" d="M10 25h2v7h-2zm-2 5h6v2H8z"/>
+    <path fill="#facc15" d="M7 16h8v9H7z"/>
+    <path fill="#92400e" d="M9 18h4v5H9z"/>
+    <path fill="#fef08a" d="M10 19h1v1h-1zm2 0h1v1h-1z"/>
+    {/* Peashooter mid-left */}
+    <path fill="#15803d" d="M24 25h2v7h-2zm-2 5h6v2h-6z"/>
+    <path fill="#4ade80" d="M21 16h8v8h-8zm8 2h4v4h-4z"/>
+    <path fill="#14532d" d="M26 18h2v2h-2zm6 1h1v2h-1z"/>
+    {/* Flying bright pea */}
+    <path fill="#86efac" d="M36 18h4v4h-4z"/>
+    <path fill="#dcfce7" d="M37 19h2v1h-2z"/>
+    {/* Classic zombie right */}
+    <path fill="#3f6212" d="M49 12h7v8h-7z"/>
+    <path fill="#a3e635" d="M50 13h5v6h-5z"/>
+    <path fill="#ffffff" d="M50 15h2v2h-2zm3 0h2v2h-2z"/>
+    <path fill="#111827" d="M50 16h1v1h-1zm3 0h1v1h-1z"/>
+    <path fill="#78350f" d="M48 20h8v9h-8zm-4 1h5v2h-5z"/>
+    <path fill="#dc2626" d="M51 21h2v5h-2z"/>
+    <path fill="#1e3a8a" d="M49 29h3v6h-3zm4 0h3v6h-3z"/>
+  </>;
+}
+
+function RestaurantCity() {
+  return <>
+    {/* Sunny street sky & sidewalk */}
+    <path fill="#60c5f1" d="M0 0h64v28H0z"/>
+    <path fill="#e0f7ff" d="M6 4h12v3H6zm42 3h10v3H48z"/>
+    <path fill="#cbd5e1" d="M0 28h64v12H0z"/>
+    <path fill="#94a3b8" d="M0 28h64v2H0z"/>
+    {/* Bistro building */}
+    <path fill="#7c2d12" d="M12 10h36v20H12z"/>
+    <path fill="#fef3c7" d="M14 12h32v18H14z"/>
+    {/* Red & white striped awning */}
+    <path fill="#dc2626" d="M10 12h40v6H10z"/>
+    <path fill="#ffffff" d="M15 12h5v6h-5zm10 0h5v6h-5zm10 0h5v6h-5zm10 0h4v6h-4z"/>
+    {/* Door & warm window */}
+    <path fill="#92400e" d="M18 20h8v10h-8z"/>
+    <path fill="#fbbf24" d="M24 25h1v2h-1z"/>
+    <path fill="#38bdf8" d="M30 20h12v7H30z"/>
+    <path fill="#bae6fd" d="M31 21h4v3h-4z"/>
+    {/* Pixel chef in tall white toque right */}
+    <path fill="#ffffff" d="M51 11h8v6h-8zm1-2h6v2h-6z"/>
+    <path fill="#fde68a" d="M52 17h6v5h-6z"/>
+    <path fill="#1e293b" d="M53 19h1v1h-1zm3 0h1v1h-1z"/>
+    <path fill="#ffffff" d="M51 22h8v8h-8z"/>
+    <path fill="#dc2626" d="M53 23h4v2h-4z"/>
+  </>;
+}
+
+function FarmVille() {
+  return <>
+    {/* Pastoral blue sky & fluffy clouds */}
+    <path fill="#7cc7f7" d="M0 0h64v19H0z"/>
+    <path fill="#ffffff" d="M7 4h11v3H7zm41 3h10v3H48z"/>
+    {/* Green meadow hills */}
+    <path fill="#4d9e3a" d="M0 17h64v23H0z"/>
+    <path fill="#65b84b" d="M0 17h32v6H0zm38 2h26v6H38z"/>
+    {/* Classic red barn */}
+    <path fill="#7f1d1d" d="M10 11h18v12H10zm3-3h12v3H13zm3-2h6v2h-6z"/>
+    <path fill="#dc2626" d="M11 12h16v11H11zm3-3h10v3H14z"/>
+    <path fill="#ffffff" d="M15 16h8v7h-8z"/>
+    <path fill="#b91c1c" d="M16 17h6v5h-6z"/>
+    <path fill="#ffffff" d="M18 17h2v5h-2zm-2 2h6v1h-6z"/>
+    {/* White fence */}
+    <path fill="#f8fafc" d="M30 20h26v1H30zm0 3h26v1H30zm2-5h2v7h-2zm7 0h2v7h-2zm7 0h2v7h-2zm7 0h2v7h-2z"/>
+    {/* Plowed crop plots & golden wheat + berries */}
+    <path fill="#78350f" d="M6 26h24v11H6zm28 0h24v11H34z"/>
+    <path fill="#92400e" d="M8 28h20v2H8zm0 4h20v2H8zm28-4h20v2H36zm0 4h20v2H36z"/>
+    <path fill="#facc15" d="M10 26h3v3h-3zm6 0h3v3h-3zm6 0h3v3h-3zm-9 4h3v3h-3zm6 0h3v3h-3z"/>
+    <path fill="#ef4444" d="M39 27h2v2h-2zm6 0h2v2h-2zm6 0h2v2h-2zm-9 4h2v2h-2zm6 0h2v2h-2z"/>
+  </>;
+}
+
+function BubbleMeadow() {
+  return <>
+    <path fill="#dceef5" d="M0 0h64v28H0z"/>
+    <path fill="#9dc08b" d="M0 28h64v12H0z"/>
+    <path fill="#d4745e" d="M10 6h8v8h-8z"/><path fill="#fde8e2" d="M12 8h2v2h-2z"/>
+    <path fill="#6b9071" d="M20 6h8v8h-8z"/><path fill="#e3f2e6" d="M22 8h2v2h-2z"/>
+    <path fill="#dfaa4e" d="M30 6h8v8h-8z"/><path fill="#fef5dc" d="M32 8h2v2h-2z"/>
+    <path fill="#5b82a6" d="M40 6h8v8h-8z"/><path fill="#e0eef7" d="M42 8h2v2h-2z"/>
+    <path fill="#9e7bb5" d="M25 14h8v8h-8z"/><path fill="#f0e6f7" d="M27 16h2v2h-2z"/>
+    <path fill="#7c5a44" d="M29 29h6v9h-6z"/>
+    <path fill="#dfaa4e" d="M30 24h4v5h-4z"/>
+  </>;
+}
+
+function PebbleSwap() {
+  return <>
+    <path fill="#e8e2d5" d="M0 0h64v40H0z"/>
+    <path fill="#d6cbb8" d="M12 5h40v30H12z"/>
+    <path fill="#d4745e" d="M15 8h8v7h-8zm26 10h8v7h-8z"/>
+    <path fill="#6b9071" d="M28 8h8v7h-8zm-13 10h8v7h-8z"/>
+    <path fill="#5b82a6" d="M41 8h8v7h-8zm-13 18h8v7h-8z"/>
+    <path fill="#dfaa4e" d="M28 18h8v7h-8zm-13 8h8v7h-8zm26 0h8v7h-8z"/>
+    <path fill="#fffdf7" d="M17 9h2v2h-2zm13 0h2v2h-2zm13 0h2v2h-2zm-13 10h2v2h-2z"/>
+  </>;
+}
+
+function OrchardDrop() {
+  return <>
+    <path fill="#f7eedc" d="M0 0h64v40H0z"/>
+    <path fill="#b6895b" d="M14 12h36v24H14z"/>
+    <path fill="#fff9ed" d="M17 12h30v21H17z"/>
+    {/* Watermelon, orange, pear, cherries */}
+    <path fill="#4a7c59" d="M20 22h14v10H20z"/>
+    <path fill="#77a87e" d="M23 23h2v8h-2zm6 0h2v8h-2z"/>
+    <path fill="#e88d3a" d="M35 23h10v9H35z"/><path fill="#fde2b8" d="M37 25h2v2h-2z"/>
+    <path fill="#d4745e" d="M29 14h6v6h-6z"/><path fill="#6b9071" d="M31 11h2v3h-2z"/>
+    <path fill="#8e6c9e" d="M20 15h5v5h-5z"/>
+  </>;
+}
+
+function ElementSandbox() {
+  return <>
+    <path fill="#e3eff7" d="M0 0h64v40H0z"/>
+    <path fill="#dfaa4e" d="M50 5h8v8h-8z"/>
+    {/* Sand dune */}
+    <path fill="#dfc185" d="M0 24h26v16H0zm26 4h10v12H26z"/>
+    <path fill="#c9a562" d="M4 28h6v2H4zm12 4h8v2h-8z"/>
+    {/* Calm water pond */}
+    <path fill="#5b82a6" d="M34 29h30v11H34z"/>
+    <path fill="#8eb4d6" d="M38 31h10v2H38zm14 4h8v2h-8z"/>
+    {/* Sprouting pixel plant */}
+    <path fill="#5c8a5e" d="M20 14h3v10h-3zm-4 3h4v3h-4zm7-1h4v3h-4z"/>
+  </>;
+}
+
+function ColorPour() {
+  return <>
+    <path fill="#efe9df" d="M0 0h64v40H0z"/>
+    {/* 3 Glass bottles */}
+    <path fill="#a3988a" d="M10 10h10v24H10zm17 10h10v24H27zm17-10h10v24H44z"/>
+    <path fill="#fffdf7" d="M12 11h6v21h-6zm17 10h6v11h-6zm17-10h6v21h-6z"/>
+    <path fill="#d4745e" d="M12 24h6v8h-6zm34-6h6v6h-6z"/>
+    <path fill="#6b9071" d="M12 17h6v7h-6zm17 8h6v7h-6z"/>
+    <path fill="#5b82a6" d="M29 15h6v10h-6zm17 9h6v8h-6z"/>
+  </>;
+}
+
+function WoodblockShapes() {
+  return <>
+    <path fill="#ede2d0" d="M0 0h64v40H0z"/>
+    <path fill="#bfa37a" d="M14 5h36v30H14z"/>
+    <path fill="#d8c3a5" d="M16 7h32v26H16z"/>
+    {/* Wooden L, square, and T blocks */}
+    <path fill="#d4745e" d="M18 9h12v6H18zm0 6h6v6h-6z"/>
+    <path fill="#6b9071" d="M34 9h12v12H34z"/>
+    <path fill="#5b82a6" d="M24 23h18v8H24zm6-4h6v4h-6z"/>
+    <path fill="#fff5e6" d="M18 9h12v1H18zm16 0h12v1H34zm-10 14h18v1H24z"/>
+  </>;
+}
+
+function HillBike() {
+  return <>
+    <path fill="#dceef5" d="M0 0h64v26H0z"/>
+    <path fill="#fffdf7" d="M8 5h10v3H8zm38 3h12v3H46z"/>
+    <path fill="#84a98c" d="M0 24h24v16H0zm24 3h20v13H24zm20-5h20v18H44z"/>
+    <path fill="#6b9071" d="M0 32h64v8H0z"/>
+    {/* Pixel bicycle */}
+    <path fill="#3b322b" d="M20 21h6v6h-6zm16 0h6v6h-6z"/>
+    <path fill="#dceef5" d="M22 23h2v2h-2zm16 0h2v2h-2z"/>
+    <path fill="#d4745e" d="M23 19h14v2H23zm4-3h6v3h-6zm9-2h3v7h-3z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -451,6 +682,19 @@ const SCENES = {
   'boxhead-halloween': {Scene: BoxheadHalloween, background: '#1b1033'},
   'armor-mayhem': {Scene: ArmorMayhem, background: '#0b1526'},
   'strike-force-heroes-2': {Scene: StrikeForceHeroes, background: '#1f1629'},
+  'bejeweled-blitz': {Scene: BejeweledGems, background: '#12102a'},
+  'bejeweled-2': {Scene: BejeweledGems, background: '#12102a'},
+  'bejeweled-twist': {Scene: BejeweledTwist, background: '#0d1329'},
+  'plants-vs-zombies': {Scene: PlantsVsZombies, background: '#3f8f29'},
+  'restaurant-city': {Scene: RestaurantCity, background: '#60c5f1'},
+  farmville: {Scene: FarmVille, background: '#7cc7f7'},
+  'bubble-meadow': {Scene: BubbleMeadow, background: '#dceef5'},
+  'pebble-swap': {Scene: PebbleSwap, background: '#e8e2d5'},
+  'orchard-drop': {Scene: OrchardDrop, background: '#f7eedc'},
+  'element-sandbox': {Scene: ElementSandbox, background: '#e3eff7'},
+  'color-pour': {Scene: ColorPour, background: '#efe9df'},
+  'woodblock-shapes': {Scene: WoodblockShapes, background: '#ede2d0'},
+  'hill-bike': {Scene: HillBike, background: '#dceef5'},
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
   openbf: {Scene: StormtrooperFront, background: '#0b162a'},
   bo1: {Scene: Bo1SystemLink, background: '#0a0d12'},
