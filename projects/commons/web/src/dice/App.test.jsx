@@ -39,20 +39,20 @@ describe('Dice game links', () => {
     expect(localStorage.getItem('dice.ui.v2')).toBeNull();
   });
 
-  it('restores the original homepage after a previously saved demo preference', () => {
+  it.each(['/dice', '/dice?v2=1', '/dice?v2=0'])('always shows the original homepage on %s and clears stale v2 storage', (path) => {
     mocks.auth = { user: null, loading: false };
     localStorage.setItem('dice.ui.v2', '1');
-    renderDice('/dice?v2=0');
+    renderDice(path);
     expect(screen.getByText('Dice home')).toBeInTheDocument();
     expect(localStorage.getItem('dice.ui.v2')).toBeNull();
   });
 
-  it('keeps an explicit homepage choice when opening the classic scorer', () => {
+  it('allows opening the classic live scorer via ?v2=0 without setting storage', () => {
     mocks.auth = { user: { id: 'u1' }, profile: { user_id: 'u1' }, token: 'token', loading: false };
     localStorage.setItem('dice.ui.v2', '1');
     renderDice('/dice/live/m1?v2=0');
     expect(screen.getByText('Live game')).toBeInTheDocument();
-    expect(localStorage.getItem('dice.ui.v2')).toBe('1');
+    expect(localStorage.getItem('dice.ui.v2')).toBeNull();
   });
 
   it.each(['', '?v2=1'])('opens live scoring without opting into a new homepage (%s)', async (query) => {

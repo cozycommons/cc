@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { diceParentPath } from './diceBack.js';
 
-export default function DiceHeader({ auth, onEnableV2 = null }) {
+export default function DiceHeader({ auth }) {
   const { user, signIn } = auth;
   const navigate = useNavigate();
   const isSandbox = import.meta.env.VITE_DICE_LOCAL_HARNESS === 'true';
@@ -46,12 +46,6 @@ export default function DiceHeader({ auth, onEnableV2 = null }) {
           <Plus className="w-4 h-4" />
           Start Match
         </Button>
-
-        {onEnableV2 && (
-          <Button size="sm" variant="outline" onClick={onEnableV2}>
-            Try v2
-          </Button>
-        )}
 
       </div>
       </SiteHeader>
