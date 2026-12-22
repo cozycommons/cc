@@ -836,7 +836,8 @@ def test_library_read_grant_end_to_end_thaws_via_owner_and_revokes_immediately(f
     assert reader.get(content_path).status_code == 404
 
 
-def test_a_capped_body_refuses_oversize_input_without_a_content_length():
+def test_a_capped_body_refuses_oversize_input_without_a_content_length(monkeypatch):
+    monkeypatch.setattr(routes, 'MAX_LIBRARY_BODY', 16)
     chunks = [b'{"a":' + b' ' * 40, b'1}']
 
     async def receive():
@@ -845,5 +846,5 @@ def test_a_capped_body_refuses_oversize_input_without_a_content_length():
 
     request = Request({'type': 'http', 'method': 'POST', 'headers': []}, receive)
     with pytest.raises(routes.FridgeError) as refused:
-        anyio.run(routes.body, request, routes.Claim, 16)
+        anyio.run(routes.library_body, request)
     assert refused.value.status == 413
