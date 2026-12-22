@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from .ephemeral_cache import EphemeralAssetCache, shared_ephemeral_cache
-from .origin import player_origin
+from .origin import public_origin
 from .package_store import PackageStore
 from .store import Store
 from .web_profiles import issue_launch_ticket, issue_profile_token
@@ -695,7 +695,7 @@ def _member_launch_url(
         return None
     ticket = issue_launch_ticket(user_id, "halo-ce", bundle.digest)
     profile_tok = issue_profile_token(user_id, "halo-ce", display_name=display_name)
-    base = player_origin() or str(request.base_url).rstrip("/")
+    base = public_origin(request)
     lobby_qs = f"&lobby={lobby_code}" if lobby_code and ROOM_CODE_RE.fullmatch(lobby_code) else ""
     map_qs = f"&map={map_name}" if map_name and map_name in ALLOWED_MAPS else ""
     couch_qs = f"&couch={couch_players}" if couch_players > 1 else ""
