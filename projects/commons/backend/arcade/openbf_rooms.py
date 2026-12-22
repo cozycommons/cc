@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
-from .origin import player_origin
+from .origin import public_websocket_origin
 from .store import Store
 
 GAME_ID = "openbf"
@@ -486,10 +486,7 @@ def _store(conn: HTTPConnection) -> Store:
 
 
 def relay_url(conn: HTTPConnection, code: str) -> str:
-    base = player_origin() or f"{conn.url.scheme}://{conn.url.netloc}"
-    scheme, _, rest = base.partition("://")
-    ws_scheme = "wss" if scheme in {"https", "wss"} else "ws"
-    return f"{ws_scheme}://{rest}/arcade/relay/{code}"
+    return f"{public_websocket_origin(conn)}/arcade/relay/{code}"
 
 
 async def _display_name(state: Store, user_id: str) -> str:

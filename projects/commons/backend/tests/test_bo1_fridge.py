@@ -22,6 +22,9 @@ from arcade.bo1_rooms import _store, Bo1RoomHub, router as bo1_rooms_router
 from commons_account.routes import current_user, current_user_live
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
+from tests.jwt_helpers import JwtTestIssuer
+
+JWT = JwtTestIssuer()
 
 
 class FakeFridgeStore:
@@ -382,3 +385,32 @@ def test_a_failed_store_call_asks_the_browser_to_retry(monkeypatch, tmp_path, pa
 
     assert response.status_code == 503
     assert response.headers["retry-after"] == "5"
+
+
+def test_a_signed_in_member_reads_status_without_a_fridge_token(monkeypatch, tmp_path):
+    user_id = "11111111-1111-4111-8111-111111111111"
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    library = store.library
+    monkeypatch.setattr(store, "library", lambda _owner, app: library("alice", app))
+    client.app.state.supabase_jwt = JWT.verifier()
+
+    signed_out = client.get("/arcade/bo1/fridge/status")
+    signed_in = client.get("/arcade/bo1/fridge/status", headers=JWT.auth_header(user_id))
+
+    assert signed_out.status_code == 401
+    assert signed_in.status_code == 200
+
+
+@pytest.mark.parametrize(("base_url", "http", "ws"), [
+    ("http://api.cozycommons.dev", "https://api.cozycommons.dev", "wss://api.cozycommons.dev"),
+    ("http://127.0.0.1:8000", "http://127.0.0.1:8000", "ws://127.0.0.1:8000"),
+])
+def test_room_links_use_the_scheme_the_browser_sees(monkeypatch, tmp_path, base_url, http, ws):
+    _store_, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    client.base_url = base_url
+    code = client.post("/arcade/bo1/rooms", json={}).json()["code"]
+
+    room = client.get(f"/arcade/bo1/rooms/{code}").json()
+
+    assert room["fridge"]["game_url"] == f"{http}/arcade/bo1/fridge/game/"
+    assert room["relay"]["url"].startswith(f"{ws}/arcade/bo1/relay/{code}")
