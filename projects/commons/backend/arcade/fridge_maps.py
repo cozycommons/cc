@@ -11,11 +11,16 @@ bounded VPS hot cache, and streams it with Range support.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+import httpx
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from postgrest.exceptions import APIError
 
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
@@ -30,6 +35,9 @@ logger = logging.getLogger(__name__)
 ARCADE_APP_SLUG = "arcade"
 MAX_FRIDGE_MEMBERS_PER_LIBRARY = 2000
 MAX_WARM_MAPS = 64
+LISTING_TTL_SECONDS = 30.0
+MAX_LISTINGS = 64
+STORE_ERRORS = (httpx.HTTPError, APIError)
 _EPOCH_MIN = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -44,6 +52,40 @@ class FridgeMapAsset:
     state: str
     bytes_ready: int
     library_owner_id: str = ""
+
+
+@dataclass
+class _Listing:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    expires_at: float = float("-inf")
+    files: list[FridgeMapAsset] = field(default_factory=list)
+
+
+class _Listings:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._by_game: dict[tuple[str, str], _Listing] = {}
+
+    def of(self, owner_user_id: str, game_id: str) -> _Listing:
+        key = (owner_user_id, game_id)
+        with self._lock:
+            listing = self._by_game.pop(key, None) or _Listing()
+            while len(self._by_game) >= MAX_LISTINGS:
+                self._by_game.pop(next(iter(self._by_game)))
+            self._by_game[key] = listing
+            return listing
+
+
+_listings_guard = threading.Lock()
+
+
+def _listing_for(request: Request, owner_user_id: str, game_id: str) -> _Listing:
+    state = request.app.state
+    with _listings_guard:
+        listings = getattr(state, "arcade_fridge_listings", None)
+        if listings is None:
+            listings = state.arcade_fridge_listings = _Listings()
+    return listings.of(owner_user_id, game_id)
 
 
 def _fridge_store(request: Request | None) -> FridgeStore | None:
@@ -98,61 +140,85 @@ def list_fridge_files(request: Request | None, owner_user_id: str | None, game_i
     if fridge is None:
         return []
     try:
-        entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
+        entries = _matching_libraries(fridge, owner_user_id, game_id)
     except Exception:
         logger.warning("arcade fridge library lookup failed for game %s", game_id, exc_info=True)
         return []
-    matching = [entry for entry in entries if _matches_game_label(entry.get("label", ""), game_id)]
-    matching.sort(key=lambda entry: (not entry.get("shared"), _published_sort_key(entry)), reverse=True)
-
     found: list[FridgeMapAsset] = []
-    for entry in matching:
-        library_id = str(entry.get("id") or "")
-        if not library_id:
-            continue
-        library_owner_id = str(entry.get("owner_user_id") or owner_user_id)
-        library_label = str(entry.get("label") or "")
-        cursor: str | None = None
-        seen = 0
+    for entry in entries:
         try:
-            while seen < MAX_FRIDGE_MEMBERS_PER_LIBRARY:
-                page_limit = min(fridge_routes.MEMBER_PAGE, MAX_FRIDGE_MEMBERS_PER_LIBRARY - seen)
-                page = fridge.members(library_id, cursor, page_limit)
-                if not page:
-                    break
-                seen += len(page)
-                paths = [member["path"] for member in page]
-                cache_rows = {
-                    row["path"]: row
-                    for row in fridge.items_between(library_id, min(paths), max(paths))
-                }
-                for member in page:
-                    member_path = member["path"]
-                    name = _member_basename(member_path)
-                    if not is_allowed_asset_name(name, game_id):
-                        continue
-                    cached = cache_rows.get(member_path)
-                    found.append(FridgeMapAsset(
-                        library_id=library_id,
-                        library_label=library_label,
-                        member_path=member_path,
-                        name=name,
-                        size=int(member["size"]),
-                        sha256=str(member["sha256"]),
-                        state=str(cached["state"]) if cached else "cold",
-                        bytes_ready=int(cached["bytes_ready"]) if cached else 0,
-                        library_owner_id=library_owner_id,
-                    ))
-                if len(page) < page_limit:
-                    break
-                next_cursor = page[-1]["path"]
-                if next_cursor == cursor:
-                    break
-                cursor = next_cursor
+            found.extend(_library_files(fridge, entry, owner_user_id, game_id))
         except Exception:
-            logger.warning("arcade fridge member lookup failed for library %s", library_id, exc_info=True)
-            continue
+            logger.warning("arcade fridge member lookup failed for library %s", entry["id"], exc_info=True)
     return found
+
+
+def _matching_libraries(fridge: FridgeStore, owner_user_id: str, game_id: str) -> list[dict]:
+    entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
+    matching = [entry for entry in entries if entry.get("id") and _matches_game_label(entry.get("label", ""), game_id)]
+    matching.sort(key=lambda entry: (not entry.get("shared"), _published_sort_key(entry)), reverse=True)
+    return matching
+
+
+def _library_files(fridge: FridgeStore, entry: dict, owner_user_id: str, game_id: str) -> list[FridgeMapAsset]:
+    library_id = str(entry["id"])
+    found: list[FridgeMapAsset] = []
+    cursor: str | None = None
+    seen = 0
+    while seen < MAX_FRIDGE_MEMBERS_PER_LIBRARY:
+        page_limit = min(fridge_routes.MEMBER_PAGE, MAX_FRIDGE_MEMBERS_PER_LIBRARY - seen)
+        page = fridge.members(library_id, cursor, page_limit)
+        if not page:
+            break
+        seen += len(page)
+        paths = [member["path"] for member in page]
+        cache_rows = {row["path"]: row for row in fridge.items_between(library_id, min(paths), max(paths))}
+        for member in page:
+            member_path = member["path"]
+            name = _member_basename(member_path)
+            if not is_allowed_asset_name(name, game_id):
+                continue
+            cached = cache_rows.get(member_path)
+            found.append(FridgeMapAsset(
+                library_id=library_id,
+                library_label=str(entry.get("label") or ""),
+                member_path=member_path,
+                name=name,
+                size=int(member["size"]),
+                sha256=str(member["sha256"]),
+                state=str(cached["state"]) if cached else "cold",
+                bytes_ready=int(cached["bytes_ready"]) if cached else 0,
+                library_owner_id=str(entry.get("owner_user_id") or owner_user_id),
+            ))
+        if len(page) < page_limit:
+            break
+        next_cursor = page[-1]["path"]
+        if next_cursor == cursor:
+            break
+        cursor = next_cursor
+    return found
+
+
+def _find_fridge_file(
+    request: Request,
+    fridge: FridgeStore,
+    owner_user_id: str,
+    game_id: str,
+    matches: Callable[[FridgeMapAsset], bool],
+) -> FridgeMapAsset | None:
+    listing = _listing_for(request, owner_user_id, game_id)
+    with listing.lock:
+        if time.monotonic() < listing.expires_at:
+            asset = next(filter(matches, listing.files), None)
+            if asset is not None:
+                return asset
+        listing.files = [
+            asset
+            for entry in _matching_libraries(fridge, owner_user_id, game_id)
+            for asset in _library_files(fridge, entry, owner_user_id, game_id)
+        ]
+        listing.expires_at = time.monotonic() + LISTING_TTL_SECONDS
+        return next(filter(matches, listing.files), None)
 
 
 def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id: str) -> dict[str, FridgeMapAsset]:
@@ -204,10 +270,7 @@ def serve_fridge_file(
     if fridge is None or not is_allowed_asset_name(_member_basename(member_path), game_id):
         return None
     wanted = member_path.lower()
-    asset = next((item for item in list_fridge_files(request, owner_user_id, game_id) if item.member_path.lower() == wanted), None)
-    if asset is None:
-        return None
-    return _stream_asset(request, fridge, owner_user_id, asset, base_headers)
+    return _serve_matching(request, fridge, owner_user_id, game_id, lambda item: item.member_path.lower() == wanted, base_headers)
 
 
 def serve_fridge_map(
@@ -223,10 +286,24 @@ def serve_fridge_map(
     fridge = _fridge_store(request)
     if fridge is None:
         return None
-    asset = list_fridge_maps(request, owner_user_id, game_id).get(filename)
-    if asset is None:
-        return None
-    return _stream_asset(request, fridge, owner_user_id, asset, base_headers)
+    wanted = filename.lower()
+    return _serve_matching(request, fridge, owner_user_id, game_id, lambda item: item.name.lower() == wanted, base_headers)
+
+
+def _serve_matching(
+    request: Request,
+    fridge: FridgeStore,
+    owner_user_id: str,
+    game_id: str,
+    matches: Callable[[FridgeMapAsset], bool],
+    base_headers: dict[str, str],
+) -> Response | None:
+    try:
+        asset = _find_fridge_file(request, fridge, owner_user_id, game_id, matches)
+        return None if asset is None else _stream_asset(request, fridge, owner_user_id, asset, base_headers)
+    except STORE_ERRORS:
+        logger.warning("arcade fridge file lookup failed for game %s", game_id, exc_info=True)
+        return _refusal_response(StoreRefusal("unavailable"), base_headers)
 
 
 def _stream_asset(
@@ -252,20 +329,33 @@ def _stream_asset(
 
     asset_owner_id = asset.library_owner_id or owner_user_id
     config = fridge_routes.cache_config(request)
-    fridge_routes.maybe_sweep(fridge, config)
-    try:
-        fridge_routes.open_members(
-            fridge,
-            config,
-            asset_owner_id,
-            asset.library_id,
-            [asset.member_path],
-            endpoint="arcade_map",
-            app=ARCADE_APP_SLUG,
-            library_label=asset.library_label,
-        )
-    except StoreRefusal as refusal:
-        return _refusal_response(refusal, base_headers)
+    item_id = fridge_cache.item_id(asset.library_id, asset.member_path)
+    library = {"label": asset.library_label, "shared": asset_owner_id != owner_user_id}
+    member = {"size": size, "sha256": asset.sha256}
+    usage: dict[str, int] = {}
+    row = _hot_row(fridge, config, owner_user_id, asset, item_id)
+    if row is not None:
+        usage["hot_hits"] = 1
+    else:
+        fridge_routes.maybe_sweep(fridge, config)
+        try:
+            fridge_routes.open_members(
+                fridge,
+                config,
+                asset_owner_id,
+                asset.library_id,
+                [asset.member_path],
+                defer_metrics=usage,
+            )
+        except StoreRefusal as refusal:
+            return _refusal_response(refusal, base_headers)
+
+    def record(bytes_sent: int = 0) -> None:
+        counters = {**usage, **({"bytes_served": bytes_sent} if bytes_sent else {})}
+        if any(counters.values()):
+            fridge_routes.record_usage(
+                fridge, asset_owner_id, ARCADE_APP_SLUG, "arcade_map", asset.library_label, **counters,
+            )
 
     headers = {
         **base_headers,
@@ -275,43 +365,57 @@ def _stream_asset(
         "Content-Type": "application/octet-stream",
     }
     if size == 0:
+        record()
         headers["Content-Length"] = "0"
         return Response(b"", status_code=200, headers=headers)
 
     start, end = wanted or (0, size - 1)
-    try:
-        row = fridge_routes.wait_for(fridge, fridge_cache.item_id(asset.library_id, asset.member_path), start)
-    except fridge_routes.FridgeError as error:
-        return JSONResponse(
-            {"error": {"code": error.code}},
-            status_code=error.status,
-            headers={**base_headers, "X-Content-Type-Options": "nosniff", **error.headers},
-        )
+    if row is None:
+        try:
+            row = fridge_routes.wait_for(fridge, item_id, start)
+        except fridge_routes.FridgeError as error:
+            record()
+            return JSONResponse(
+                {"error": {"code": error.code}},
+                status_code=error.status,
+                headers={**base_headers, "X-Content-Type-Options": "nosniff", **error.headers},
+            )
+        if not config.item_path(item_id).is_file():
+            record()
+            return JSONResponse(
+                {"error": {"code": "thawing"}},
+                status_code=503,
+                headers={**base_headers, "X-Content-Type-Options": "nosniff", "Retry-After": "5"},
+            )
+        if row["state"] == "hot":
+            fridge_routes._hot_cache_put(
+                fridge, owner_user_id, asset.library_id, asset.member_path, library, member, item_id,
+            )
 
-    if not config.item_path(row["item_id"]).is_file():
-        return JSONResponse(
-            {"error": {"code": "thawing"}},
-            status_code=503,
-            headers={**base_headers, "X-Content-Type-Options": "nosniff", "Retry-After": "5"},
-        )
-
-    served_bytes = end - start + 1
-    fridge_routes.record_usage(
-        fridge,
-        asset_owner_id,
-        ARCADE_APP_SLUG,
-        "arcade_map",
-        asset.library_label,
-        bytes_served=served_bytes,
-    )
-    headers["Content-Length"] = str(served_bytes)
+    headers["Content-Length"] = str(end - start + 1)
     if wanted:
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     return StreamingResponse(
-        fridge_routes.stream(fridge, config, row, start, end),
+        fridge_routes.stream(fridge, config, row, start, end, on_done=record),
         status_code=206 if wanted else 200,
         headers=headers,
     )
+
+
+def _hot_row(
+    fridge: FridgeStore,
+    config: fridge_cache.CacheConfig,
+    owner_user_id: str,
+    asset: FridgeMapAsset,
+    item_id: str,
+) -> dict | None:
+    if fridge_routes._hot_cache_get(fridge, owner_user_id, asset.library_id, asset.member_path) is None:
+        return None
+    path = config.item_path(item_id)
+    if not path.is_file() or path.stat().st_size != asset.size:
+        fridge_routes._hot_cache_drop_items([item_id])
+        return None
+    return {"item_id": item_id, "state": "hot", "size": asset.size, "bytes_ready": asset.size}
 
 
 def warm_fridge_maps(
