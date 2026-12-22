@@ -90,9 +90,41 @@ it('omits startMode when launching the unified Rstris Hub (empty shell_mode)', a
     }}));
     await vi.waitFor(() => expect(load).toHaveBeenCalled());
     expect(load.mock.calls[0][0].parameters).not.toHaveProperty('startMode');
+    expect(load.mock.calls[0][0].parameters).not.toHaveProperty('touch');
   } finally {
     append.mockRestore();
     send.mockRestore();
+  }
+});
+
+it('passes touch=1 and activates touch mode for Rstris shell on coarse-pointer touch devices', async () => {
+  document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
+  const player = document.createElement('div');
+  player.tabIndex = 0;
+  const load = vi.fn(async () => {});
+  const touchActive = vi.fn();
+  player.ruffle = () => ({load});
+  player.as3_touchActive = touchActive;
+  window.RufflePlayer = {sources: {local: {createPlayer: () => player}}};
+  const append = vi.spyOn(document.head, 'append').mockImplementation(script => { script.onload(); });
+  const send = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+  vi.stubGlobal('matchMedia', query => ({matches: query === '(pointer: coarse)'}));
+  try {
+    new Function(source)();
+    window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8080', source: window, data: {
+      type: 'arcade-launch', settings: {sound: false}, launch: {
+        trusted: true, game: 'blocks-shell', shell_mode: '', root: '/arcade/v/package', frame_rate: 0, entry: 'shell.swf',
+        origins: {}, callbacks: {}, session: 's', input: {targets: {}, keys: {}, buttons: {}},
+      },
+    }}));
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    expect(load.mock.calls[0][0].parameters.touch).toBe('1');
+    expect(touchActive).toHaveBeenCalledWith(true);
+  } finally {
+    append.mockRestore();
+    send.mockRestore();
+    vi.unstubAllGlobals();
+    delete window.RufflePlayer;
   }
 });
 

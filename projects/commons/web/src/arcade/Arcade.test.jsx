@@ -405,7 +405,7 @@ it('keeps the shell frame mounted and refreshes all history without a finish ove
  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'))).toHaveLength(1);
 });
 
-it('collapses the shell pad without remounting the game and releases a held direction', async () => {
+it('defaults Rstris shell to swipe gestures on touch devices and toggles the optional pad without remounting', async () => {
  shared.bundle = {installed: true, games: [{id: 'sprint', title: 'Sprint', shell: true}]};
  vi.stubGlobal('matchMedia', query => ({matches: query === '(pointer: coarse)'}));
  const base = fetch.getMockImplementation();
@@ -423,7 +423,14 @@ it('collapses the shell pad without remounting the game and releases a held dire
  await act(async () => fireEvent(window, new MessageEvent('message', {
   origin: 'http://localhost:8000', source: player.contentWindow, data: {type: 'arcade-input-ready'},
  })));
+ // Starts in native swipe-gesture mode (on-screen button pad hidden by default).
+ expect(screen.queryByRole('group', {name: 'On-screen controls'})).not.toBeInTheDocument();
+ const show = screen.getByRole('button', {name: 'Show buttons'});
+ expect(show).toHaveAttribute('aria-expanded', 'false');
+ fireEvent.click(show);
  const hide = screen.getByRole('button', {name: 'Hide buttons'});
+ expect(hide).toBe(show);
+ expect(hide).toHaveAttribute('aria-expanded', 'true');
  const left = screen.getByRole('button', {name: 'Move left'});
  const board = player.closest('.arcade-board');
  expect(board).not.toContainElement(left);
@@ -433,12 +440,6 @@ it('collapses the shell pad without remounting the game and releases a held dire
  fireEvent.click(hide);
  expect(send).toHaveBeenLastCalledWith({type: 'arcade-touch', action: 'left', down: false}, 'http://localhost:8000');
  expect(screen.queryByRole('group', {name: 'On-screen controls'})).not.toBeInTheDocument();
- const show = screen.getByRole('button', {name: 'Show buttons'});
- expect(show).toBe(hide);
- expect(show).toHaveAttribute('aria-expanded', 'false');
- fireEvent.click(show);
- expect(show).toHaveAttribute('aria-expanded', 'true');
- expect(screen.getByRole('button', {name: 'Move left'})).toBeInTheDocument();
  expect(screen.getByTitle('Blocks and Friends game')).toBe(player);
 });
 
@@ -819,4 +820,74 @@ it('closes the new tab when a hosted world cannot launch', async () => {
  fireEvent.click(await screen.findByRole('button', {name: 'Sample World'}));
  await waitFor(() => expect(launchTab.close).toHaveBeenCalledTimes(1));
  expect(launchTab.location.replace).not.toHaveBeenCalled();
+});
+
+it('falls back to viewport-fill immersive fullscreen when native fullscreen is unavailable (iPhone Safari)', async () => {
+ Object.defineProperty(document, 'fullscreenEnabled', {configurable: true, value: false});
+ try {
+  renderArcade();
+  fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+  const button = await screen.findByRole('button', {name: 'Fullscreen'});
+  const stage = screen.getByTitle('Sprint game').closest('.arcade-stage');
+  expect(stage).not.toHaveAttribute('data-immersive');
+  fireEvent.click(button);
+  expect(stage).toHaveAttribute('data-immersive', 'true');
+  expect(document.body.style.overflow).toBe('hidden');
+  fireEvent.click(screen.getByRole('button', {name: 'Exit fullscreen'}));
+  expect(stage).not.toHaveAttribute('data-immersive');
+  expect(document.body.style.overflow).toBe('');
+ } finally {
+  delete document.fullscreenEnabled;
+ }
+});
+
+it('auto-enters full-height portrait immersive mode and configures iOS PWA head tags in standalone mode', async () => {
+ const iconEl = document.createElement('link');
+ iconEl.rel = 'apple-touch-icon';
+ iconEl.href = '/apple-touch-icon.png';
+ const statusEl = document.createElement('meta');
+ statusEl.name = 'apple-mobile-web-app-status-bar-style';
+ statusEl.content = 'default';
+ const titleEl = document.createElement('meta');
+ titleEl.name = 'apple-mobile-web-app-title';
+ titleEl.content = 'Cozy Commons';
+ document.head.append(iconEl, statusEl, titleEl);
+
+ Object.defineProperty(navigator, 'standalone', {configurable: true, value: true});
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [{id: 'sprint', title: 'Sprint', shell: true}],
+ };
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'launch-ios', game: 'blocks-shell', title: 'Tetris Friends'})}
+  : base(url, options));
+
+ try {
+  const view = renderArcade('/arcade?game=rstris');
+  expect(iconEl.getAttribute('href')).toBe('/arcade-icon.png');
+  expect(statusEl.getAttribute('content')).toBe('black-translucent');
+  expect(titleEl.getAttribute('content')).toBe('Cozy Arcade');
+
+  fireEvent.click(await screen.findByRole('button', {name: 'Play Tetris Friends'}));
+  const frame = await screen.findByTitle('Tetris Friends game');
+  const stage = frame.closest('.arcade-stage');
+  await waitFor(() => expect(stage).toHaveAttribute('data-immersive', 'true'));
+  expect(stage).toHaveAttribute('data-portrait-fill', 'true');
+  expect(screen.getByRole('button', {name: '← Games'})).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', {name: '← Games'}));
+  await waitFor(() => expect(screen.queryByTitle('Tetris Friends game')).not.toBeInTheDocument());
+
+  view.unmount();
+  expect(iconEl.getAttribute('href')).toBe('/apple-touch-icon.png');
+  expect(statusEl.getAttribute('content')).toBe('default');
+  expect(titleEl.getAttribute('content')).toBe('Cozy Commons');
+ } finally {
+  delete navigator.standalone;
+  iconEl.remove();
+  statusEl.remove();
+  titleEl.remove();
+ }
 });

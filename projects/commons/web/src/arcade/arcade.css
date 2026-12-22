@@ -35,10 +35,49 @@
 .arcade-board{position:relative;aspect-ratio:var(--stage-aspect,19/14);overflow:hidden;background:#05070d;border:1px solid var(--accent);border-radius:12px;
   box-shadow:0 12px 0 #100d21,0 20px 40px #070610aa}
 .arcade-stage iframe{display:block;width:100%;height:100%;border:0;background:#0a111f}
-.arcade-stage:fullscreen{width:100%;height:100%;display:grid;place-content:center;background:#070b14}
-.arcade-stage:fullscreen .arcade-board{width:min(100vw,calc(100dvh * var(--stage-ratio, 1.35714)));max-width:100%;border:0;border-radius:0;box-shadow:none}
-.arcade .arcade-exit-fullscreen{display:none}
-.arcade-stage:fullscreen .arcade-exit-fullscreen{display:block;position:absolute;z-index:2;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right))}
+.arcade-stage:is(:fullscreen,[data-immersive]){width:100%;height:100%;display:grid;place-content:center;background:#070b14;overscroll-behavior:none}
+.arcade-stage[data-immersive]{position:fixed;inset:0;z-index:40;width:100vw;height:100dvh;max-width:none;margin:0;box-sizing:border-box;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);touch-action:none}
+.arcade-stage:is(:fullscreen,[data-immersive]) .arcade-board{width:min(100vw,calc(100dvh * var(--stage-ratio, 1.35714)));max-width:100%;border:0;border-radius:0;box-shadow:none}
+.arcade .arcade-immersive-bar{display:none}
+.arcade-stage:is(:fullscreen,[data-immersive]) .arcade-immersive-bar{
+  display:flex;align-items:center;gap:6px;position:absolute;z-index:6;
+  top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));
+}
+.arcade-immersive-actions{display:inline-flex;align-items:center;gap:6px}
+.arcade-stage:is(:fullscreen,[data-immersive]) :is(.arcade-exit-fullscreen,.arcade-immersive-btn){
+  display:inline-flex;align-items:center;min-height:30px;padding:4px 10px;border-radius:999px;
+  font-size:12px;font-weight:700;line-height:1;letter-spacing:.01em;
+  background:rgba(7,17,34,.74);color:#eef7ff;border:1px solid rgba(130,185,235,.4);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 2px 10px rgba(0,0,0,.35);
+}
+.arcade-stage[data-immersive] .arcade-shell-pad-toggle{display:none}
+
+/* Native full-height portrait mode for Rstris Friends in iOS fullscreen / standalone PWA */
+@media (orientation:portrait) {
+  .arcade-stage[data-immersive][data-portrait-fill]{
+    display:flex;flex-direction:column;align-items:stretch;justify-content:stretch;place-content:stretch;
+  }
+  .arcade-stage[data-immersive][data-portrait-fill] .arcade-immersive-bar{
+    position:static;order:-1;flex:none;width:100%;box-sizing:border-box;
+    justify-content:space-between;padding:4px 8px 6px;
+    background:#070b14;border-bottom:1px solid rgba(130,185,235,.22);
+  }
+  .arcade-stage[data-immersive][data-portrait-fill] .arcade-immersive-actions{
+    margin-left:auto;
+  }
+  .arcade-stage[data-immersive][data-portrait-fill] .arcade-board{
+    width:100%;height:auto;flex:1 1 auto;min-height:0;aspect-ratio:auto;
+  }
+  .arcade-stage[data-immersive][data-portrait-fill] .arcade-touch{
+    flex:none;width:100%;max-width:540px;margin:0 auto;padding:8px 8px max(4px,env(safe-area-inset-bottom));box-sizing:border-box;
+  }
+}
+
+/* Standalone iOS Home Screen safe-area polish for the Arcade Hub & Lobby */
+.arcade[data-standalone]{padding-bottom:max(20px,env(safe-area-inset-bottom))}
+.arcade[data-standalone] .arcade-bar{padding-top:max(12px,env(safe-area-inset-top))}
+.arcade[data-immersive] :is(.arcade-bar,.arcade-shell-subbar,.arcade-shell-strip){visibility:hidden;pointer-events:none}
 
 .arcade .arcade-play{--rim:#ba7348;margin-top:14px;padding:16px 52px;border:0;border-radius:10px;background:#ffd777;color:#211937;font-size:1.1rem;font-weight:900;letter-spacing:.16em;text-transform:uppercase}
 .arcade .arcade-play:hover:not(:disabled){background:#ffe49e}
@@ -160,9 +199,9 @@
 .arcade .arcade-pad--actions button{--cap:#ffd777;--rim:#ba7348}
 .arcade .arcade-pad--actions [data-action=hold]{--cap:#f9a7ce;--rim:#ba5f98}
 .arcade .arcade-pad button:disabled{opacity:1}
-.arcade-stage[data-touch]:fullscreen{grid-template-rows:minmax(0,1fr) auto;align-content:center;justify-items:center;padding:0 max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
-.arcade-stage[data-touch]:fullscreen .arcade-board{width:min(100vw,calc((100dvh - 135px) * var(--stage-ratio, 1.35714)));align-self:center}
-.arcade-stage[data-touch]:fullscreen .arcade-touch{width:min(540px,100%);padding-bottom:0}
+.arcade-stage[data-touch]:is(:fullscreen,[data-immersive]){grid-template-rows:minmax(0,1fr) auto;align-content:center;justify-items:center;padding:env(safe-area-inset-top) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+.arcade-stage[data-touch]:is(:fullscreen,[data-immersive]) .arcade-board{width:min(100vw,calc((100dvh - 135px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * var(--stage-ratio, 1.35714)));align-self:center}
+.arcade-stage[data-touch]:is(:fullscreen,[data-immersive]) .arcade-touch{width:min(540px,100%);padding-bottom:0}
 
 /* Keep the fallback controls reachable from the stage, including fullscreen. */
 .arcade-stage[data-shell-pad] iframe{touch-action:none}
@@ -177,12 +216,12 @@
 @media (orientation:landscape) and (max-height:620px) {
   .arcade-layout[data-touch]{display:block;padding:6px max(8px,env(safe-area-inset-right)) 10px max(8px,env(safe-area-inset-left))}
   .arcade-layout[data-touch] .arcade-side{margin-top:14px}
-  .arcade-stage[data-touch],.arcade-stage[data-touch]:fullscreen{
+  .arcade-stage[data-touch],.arcade-stage[data-touch]:is(:fullscreen,[data-immersive]){
     width:100%;display:grid;grid-template-columns:minmax(84px,1fr) minmax(0,auto) minmax(84px,1fr);
     grid-template-rows:auto;align-items:center;gap:8px}
-  .arcade-stage[data-touch] .arcade-board,.arcade-stage[data-touch]:fullscreen .arcade-board{
+  .arcade-stage[data-touch] .arcade-board,.arcade-stage[data-touch]:is(:fullscreen,[data-immersive]) .arcade-board{
     grid-column:2;grid-row:1;width:min(100%,calc((100dvh - 82px) * var(--stage-ratio, 1.35714)))}
-  .arcade-stage[data-touch]:fullscreen .arcade-board{width:min(100%,calc((100dvh - 16px) * var(--stage-ratio, 1.35714)))}
+  .arcade-stage[data-touch]:is(:fullscreen,[data-immersive]) .arcade-board{width:min(100%,calc((100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * var(--stage-ratio, 1.35714)))}
   .arcade-stage[data-touch] .arcade-touch{display:contents}
   .arcade-pad--movement{grid-column:1;grid-row:1;grid-template-columns:repeat(2,minmax(0,1fr))}
   .arcade-pad--movement [data-action=soft]{grid-row:2;grid-column:1 / -1}
