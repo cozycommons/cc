@@ -374,7 +374,7 @@ export default function Bo1Lobby({
     try { localStorage.setItem(CLIENT_URL_STORAGE_KEY, value); } catch { /* ignore */ }
   }
 
-  function launchInBrowser() {
+  async function launchInBrowser() {
     if (!room?.relay?.url) return;
     const base = resolvedClientUrl(room.settings.mode);
     const target = buildBo1LaunchUrl(base, {
@@ -389,14 +389,17 @@ export default function Bo1Lobby({
       return;
     }
     setError('');
+    if (fridgeStatus?.ready) await queueMapFiles().catch(() => null);
     navigateTo(target);
   }
 
+  const queueMapFiles = () => request('bo1/fridge/warm', 'POST', {
+    mode: room.settings.mode,
+    map: room.settings.map,
+  });
+
   const warmFridge = () => run(async () => {
-    const res = await request('bo1/fridge/warm', 'POST', {
-      mode: room.settings.mode,
-      map: room.settings.map,
-    });
+    const res = await queueMapFiles();
     setToast(`Pre-warming ${res.queued_members} Fridge chunks for ${room.settings.map_label}.`);
   });
 

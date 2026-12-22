@@ -216,4 +216,27 @@ describe('Bo1Lobby', () => {
     expect(launched.searchParams.get('mode')).toBe('zm');
     expect(launched.searchParams.get('autostart')).toBe('1');
   });
+
+  it('queues the map files in the Fridge before opening the game', async () => {
+    signIn('u-host');
+    const room = makeRoom();
+    const warmed = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-game' }] }) };
+      if (url.endsWith('/arcade/bo1/fridge/warm')) {
+        warmed.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ queued_members: 3 }) };
+      }
+      if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [room] }) };
+      return { ok: true, json: async () => room };
+    }));
+    const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
+    await screen.findByText('Mason');
+    await waitFor(() => expect(screen.queryByText(/Not frozen yet/i)).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Launch BO1 Zombies →' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(warmed).toEqual([{ mode: room.settings.mode, map: room.settings.map }]);
+  });
 });
