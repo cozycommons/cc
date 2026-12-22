@@ -298,7 +298,7 @@ def _load_bo1_index(
             owner_user_id,
             library_id,
             [INDEX_MEMBER_PATH],
-            endpoint="arcade_bo1",
+            endpoint="arcade_map",
             app=ARCADE_APP_SLUG,
             library_label=library_label,
         )
@@ -554,7 +554,7 @@ def bo1_fridge_warm(
                 owner_user_id,
                 str(lib["id"]),
                 members,
-                endpoint="arcade_bo1_warm",
+                endpoint="fridge_warm",
                 app=ARCADE_APP_SLUG,
                 library_label=str(lib.get("label") or "bo1-360"),
             )
@@ -688,7 +688,7 @@ def bo1_fridge_stream_file(
         counters = {**usage, **({"bytes_served": bytes_sent} if bytes_sent else {})}
         if any(counters.values()):
             fridge_routes.record_usage(
-                fridge, owner_user_id, ARCADE_APP_SLUG, "arcade_bo1", library_label, **counters,
+                fridge, owner_user_id, ARCADE_APP_SLUG, "arcade_map", library_label, **counters,
             )
 
     ready_rows: list[tuple[dict[str, Any], int, int]] = []
