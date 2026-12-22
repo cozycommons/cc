@@ -42,6 +42,16 @@ const BROWSER_MULTIPLAYER_GAMES = [
     meta: 'Xbox · Shooter · 2004',
     cta: 'Open Battlefront lobby',
   },
+  {
+    id: 'mw2',
+    title: 'Call of Duty: Modern Warfare 2 / 3',
+    to: '/arcade?game=mw2',
+    tags: ['Play in Browser', 'Bots'],
+    summary:
+      'Modern Warfare 2 and 3 multiplayer maps against bots or friends, streamed from your own game folder or Cozy Fridge.',
+    meta: 'Xbox · FPS · 2009',
+    cta: 'Open game',
+  },
 ];
 
 const SERVER_GAMES = [

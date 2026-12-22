@@ -129,6 +129,13 @@ const CLASSICS = {
     highlights: ['Online rooms for 8', 'Clone Wars & Galactic Civil War', 'AI bots', 'Cloud saves'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
+  mw2: {
+    genre: 'Xbox · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2009,
+    renderer: 'WebGPU',
+    summary: 'Modern Warfare 2 and 3 multiplayer maps against bots or friends, streamed from your own game folder or Cozy Fridge.',
+    highlights: ['Bots', 'Friends relay', 'Gamepad support'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Sprint: 'Shift', Reload: 'R', Release: 'Esc'},
+  },
   'minecraft-beta': {
     genre: 'Survival · Friends Server', by: 'Mojang · Project Poseidon', site: 'Native Prism Launcher', year: 2011,
     summary: 'Classic Beta 1.7.3 survival with Cozy Commons allowlist and instant scale-to-zero hibernation.',
@@ -257,6 +264,7 @@ function GameCard({game, modeCount, onLaunch, launching, priority = false}) {
 const GUEST_SPOTLIGHTS = [
   {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true},
   {id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false},
+  {id: 'mw2', title: 'Call of Duty: Modern Warfare 2 / 3', kind: 'web_bundle', coop: false},
 ];
 
 const loadSpotlightInfoDialog = () => import('./SpotlightInfoDialog.jsx');
