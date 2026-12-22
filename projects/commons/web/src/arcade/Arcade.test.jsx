@@ -778,3 +778,31 @@ it('does not show the focus-loss overlay while on-screen touch controls are acti
  });
  expect(screen.queryByRole('button', {name: /Click to keep playing/})).toBeNull();
 });
+
+it('launches hosted worlds with POST and opens the returned SSO url', async () => {
+ shared.bundle = {
+  installed: true,
+  can_install: false,
+  games: [{id: 'sprint', title: 'Sprint', shell: true}],
+ };
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => {
+  if (url.endsWith('/arcade/external')) {
+   return {ok: true, json: async () => ({services: [{id: 'sample-world', title: 'Sample World', group: 'Hosted Worlds', sso_enabled: true}]})};
+  }
+  if (url.endsWith('/arcade/external/sample-world/launch')) {
+   return {ok: true, json: async () => ({url: 'https://world.example.test/auth/cozy?ticket=abc'})};
+  }
+  return base(url, options);
+ });
+ const openSpy = vi.spyOn(window, 'open').mockReturnValue({});
+ renderArcade('/arcade');
+ fireEvent.click(await screen.findByRole('button', {name: 'Sample World'}));
+ await waitFor(() => expect(openSpy).toHaveBeenCalledWith(
+  'https://world.example.test/auth/cozy?ticket=abc',
+  '_blank',
+  'noopener,noreferrer',
+ ));
+ const launchCall = fetch.mock.calls.find(([url]) => url.endsWith('/arcade/external/sample-world/launch'));
+ expect(launchCall?.[1]?.method).toBe('POST');
+});

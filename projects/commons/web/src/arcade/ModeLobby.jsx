@@ -136,6 +136,13 @@ const CLASSICS = {
     highlights: ['Cozy Fridge chunked streaming (bo1-game + bo1-tu11)', 'Local Native Windows (bo1zm.exe · 4P split-screen)', 'Browser WebGPU + OPFS fallback', '10.36.0.0/24 System Link relay'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', Reload: 'R', Interact: 'F', Grenade: 'G', 'ADS / Aim': 'Right click', Scoreboard: 'Tab', Drawer: 'F9'},
   },
+  mw2: {
+    genre: 'Xbox · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2009,
+    renderer: 'WebGPU',
+    summary: 'Modern Warfare 2 and 3 multiplayer maps against bots or friends, streamed from your own game folder or Cozy Fridge.',
+    highlights: ['Bots', 'Friends relay', 'Gamepad support'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Sprint: 'Shift', Reload: 'R', Release: 'Esc'},
+  },
   'minecraft-beta': {
     genre: 'Survival · Friends Server', by: 'Mojang · Project Poseidon', site: 'Native Prism Launcher', year: 2011,
     summary: 'Classic Beta 1.7.3 survival with Cozy Commons allowlist and instant scale-to-zero hibernation.',
@@ -272,6 +279,7 @@ function GameCard({game, modeCount, onLaunch, launching, priority = false}) {
 const GUEST_SPOTLIGHTS = [
   {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', coop: true},
   {id: 'openbf', title: 'Star Wars: Battlefront (openbf)', kind: 'web_bundle', coop: false},
+  {id: 'mw2', title: 'Call of Duty: Modern Warfare 2 / 3', kind: 'web_bundle', coop: false},
 ];
 
 const loadSpotlightInfoDialog = () => import('./SpotlightInfoDialog.jsx');
@@ -473,7 +481,7 @@ function matchesFilter(game, filter) {
 
 export default function ModeLobby({
   games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
-  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, fridge, children, ready = true,
+  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children, ready = true,
   externalServices = [], launchingExternal = '', onLaunchExternal,
 }) {
   const [catalogFilter, setCatalogFilter] = useState('all');
@@ -576,7 +584,6 @@ export default function ModeLobby({
           </ul>
         </section>}
         {guestSeat}
-        {!detail && fridge}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
           <h2 id="portal-title"><Gamepad2 />{detail.title}</h2>
           <div className="portal-feature">

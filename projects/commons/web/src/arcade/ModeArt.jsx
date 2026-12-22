@@ -701,6 +701,7 @@ const SCENES = {
   web_bundle: {Scene: HaloRing, background: '#0b1a2e'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
   h1: {Scene: ModernWarfare, background: '#0b1a14'},
+  mw2: {Scene: ModernWarfare, background: '#0b1a14'},
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.

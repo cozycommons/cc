@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -69,7 +70,7 @@ def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files
     def fake_wait_for(fridge, iid, start):
         return rows[iid]
 
-    def fake_stream(fridge, cfg, row, start, end):
+    def fake_stream(fridge, cfg, row, start, end, on_done=None):
         data = cfg.item_path(row["item_id"]).read_bytes()
         yield data[start : end + 1]
 
@@ -199,7 +200,7 @@ def test_bo1_fridge_chunked_range_opens_only_touched_chunk(monkeypatch, tmp_path
     assert r2.status_code == 206
     assert r2.content == full_images[28:36]
     data_opens = [paths for _, paths in store.opened_calls if paths != [INDEX_MEMBER_PATH]]
-    assert data_opens == [["_chunks/game/images.pak.c0001", "_chunks/game/images.pak.c0002"]]
+    assert data_opens == [["_chunks/game/images.pak.c0002"]]
 
     # Pre-warm queues Kino + core + TU11 update
     warm = client.post("/arcade/bo1/fridge/warm", headers=hdr, json={"mode": "zm", "map": "zombie_theater"})
@@ -340,3 +341,43 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
     assert wasm_res.content == wasm_stub
 
 
+def _single_file_library(monkeypatch, tmp_path, payload: bytes):
+    index = {"version": 1, "game": "bo1", "areas": {"game": {"files": [
+        {"path": "a.ff", "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest(), "member": "game/a.ff"},
+    ]}}}
+    libs = [{"id": "lib-one", "owner_user_id": "alice", "app": "arcade", "label": "bo1-game", "published_at": "2026-12-21T00:00:00Z"}]
+    files = {INDEX_MEMBER_PATH: json.dumps(index).encode(), "game/a.ff": payload}
+    store = _setup_fake_fridge(monkeypatch, tmp_path, libs, {"lib-one": files})
+    return store, _make_client(store), {"X-Cozy-Fridge-Token": issue_bo1_fridge_token("alice")["token"]}
+
+
+def test_streaming_a_file_in_ranges_looks_the_library_up_once(monkeypatch, tmp_path):
+    payload = bytes(range(200))
+    store, client, headers = _single_file_library(monkeypatch, tmp_path, payload)
+    lookups = []
+    library = store.library
+    monkeypatch.setattr(store, "library", lambda *args: lookups.append(args) or library(*args))
+
+    parts = [
+        client.get("/arcade/bo1/fridge/game/a.ff", headers={**headers, "Range": f"bytes={start}-{start + 9}"}).content
+        for start in range(0, len(payload), 10)
+    ]
+
+    assert b"".join(parts) == payload
+    assert len(lookups) == 1
+    assert store.opened_calls == [("lib-one", [INDEX_MEMBER_PATH]), ("lib-one", ["game/a.ff"])]
+    assert store.usage_bytes == len(payload)
+
+
+@pytest.mark.parametrize("path", ["status", "game/manifest.json", "game/a.ff"])
+def test_a_failed_store_call_asks_the_browser_to_retry(monkeypatch, tmp_path, path):
+    store, client, headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+
+    def disconnect(*args):
+        raise httpx.RemoteProtocolError("Server disconnected")
+
+    monkeypatch.setattr(store, "library", disconnect)
+    response = client.get(f"/arcade/bo1/fridge/{path}", headers=headers)
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "5"

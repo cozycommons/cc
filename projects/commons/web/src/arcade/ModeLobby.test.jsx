@@ -46,6 +46,15 @@ describe('ModeLobby Xbox spotlight', () => {
     expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/halo');
   });
 
+  it('launches Modern Warfare 2 / 3 from the spotlight through the shared web bundle session', () => {
+    const onMode = vi.fn();
+    const mw2 = { id: 'mw2', title: 'Call of Duty: Modern Warfare 2 / 3', kind: 'web_bundle', group: 'Xbox Games' };
+    renderLobby({ games: [...GAMES.filter((g) => g.kind !== 'web_bundle'), mw2], onMode });
+    expect(screen.getByRole('heading', { name: 'Call of Duty: Modern Warfare 2 / 3' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Play now' }));
+    expect(onMode).toHaveBeenCalledWith('mw2');
+  });
+
   it('shows guests a sign-in spotlight for Halo and Battlefront', () => {
     renderLobby({ games: GAMES.filter((g) => g.kind !== 'web_bundle'), guest: true, signInHref: '/account?next=arcade' });
     expect(screen.getByRole('heading', { name: 'Halo: Combat Evolved' })).toBeTruthy();

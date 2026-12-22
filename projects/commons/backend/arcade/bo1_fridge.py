@@ -16,7 +16,10 @@ exact 8 MiB Fridge chunk(s) covering the requested byte window.
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import wraps
 import hashlib
 import hmac
 import json
@@ -29,8 +32,10 @@ import threading
 import time
 from typing import Any, Iterator, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import current_user
@@ -67,6 +72,9 @@ WRONG_PURPOSE_PREFIXES = ("br.", "or.", "mw2f.", "mw2t.", "wl.", "wp.")
 ALLOWED_AREAS = frozenset({"game", "update", "content", "bin"})
 INDEX_MEMBER_PATH = "bo1-fridge-index.json"
 MAX_WARM_CHUNKS = 64
+AREA_SOURCE_TTL_SECONDS = 30.0
+MAX_AREA_SOURCES = 64
+STORE_ERRORS = (httpx.HTTPError, APIError)
 
 BO1_WEB_DIR = Path(__file__).with_name("bo1_web")
 BO1_WEB_SHELL = BO1_WEB_DIR / "cozy_bo1_shell.html"
@@ -148,6 +156,18 @@ def verify_bo1_fridge_token(token: Any) -> dict[str, Any] | None:
     return {"user_id": uid, "expires_at": exp}
 
 
+def _retry_when_store_fails(endpoint: Callable[..., Any]) -> Callable[..., Any]:
+    @wraps(endpoint)
+    def guarded(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return endpoint(*args, **kwargs)
+        except STORE_ERRORS:
+            logger.warning("bo1 fridge store call failed", exc_info=True)
+            return _refusal_response(StoreRefusal("unavailable"), _base_cors_headers())
+
+    return guarded
+
+
 def _matches_bo1_label(label: str) -> bool:
     norm = (label or "").strip().lower()
     return norm == "bo1" or norm.startswith("bo1-")
@@ -155,11 +175,7 @@ def _matches_bo1_label(label: str) -> bool:
 
 def _owner_bo1_libraries(fridge: FridgeStore, owner_user_id: str) -> list[dict[str, Any]]:
     """Return all strictly-owned `bo1` / `bo1-*` Fridge libraries newest-first (never shared)."""
-    try:
-        entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
-    except Exception:
-        logger.warning("bo1 fridge library lookup failed", exc_info=True)
-        return []
+    entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
     owned = [
         entry
         for entry in entries
@@ -170,7 +186,50 @@ def _owner_bo1_libraries(fridge: FridgeStore, owner_user_id: str) -> list[dict[s
     return owned
 
 
+@dataclass
+class _AreaSource:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    expires_at: float = float("-inf")
+    library: dict[str, Any] = field(default_factory=dict)
+    index: dict[str, Any] = field(default_factory=dict)
+
+
+_area_sources_lock = threading.Lock()
+
+
+def _area_source(request: Request, owner_user_id: str, area: str) -> _AreaSource:
+    state = request.app.state
+    key = (owner_user_id, area)
+    with _area_sources_lock:
+        sources = getattr(state, "bo1_area_sources", None)
+        if sources is None:
+            sources = state.bo1_area_sources = {}
+        source = sources.pop(key, None) or _AreaSource()
+        while len(sources) >= MAX_AREA_SOURCES:
+            sources.pop(next(iter(sources)))
+        sources[key] = source
+        return source
+
+
 def _resolve_area_library(
+    request: Request,
+    fridge: FridgeStore,
+    owner_user_id: str,
+    area: str,
+    base_headers: dict[str, str],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, Response | None]:
+    source = _area_source(request, owner_user_id, area)
+    with source.lock:
+        if time.monotonic() < source.expires_at:
+            return source.library, source.index, None
+        library, index, error = _look_up_area_library(request, fridge, owner_user_id, area, base_headers)
+        if error is None and library is not None and index is not None:
+            source.library, source.index = library, index
+            source.expires_at = time.monotonic() + AREA_SOURCE_TTL_SECONDS
+        return library, index, error
+
+
+def _look_up_area_library(
     request: Request,
     fridge: FridgeStore,
     owner_user_id: str,
@@ -407,6 +466,7 @@ async def bo1_fridge_mint_token(
 
 
 @fridge_router.get("/status")
+@_retry_when_store_fails
 def bo1_fridge_status(
     request: Request,
     response: Response,
@@ -431,6 +491,7 @@ def bo1_fridge_status(
 
 
 @fridge_router.post("/warm")
+@_retry_when_store_fails
 def bo1_fridge_warm(
     request: Request,
     body: Bo1FridgeWarmRequest | None = None,
@@ -492,6 +553,7 @@ def bo1_fridge_warm(
 
 
 @fridge_router.get("/{area}/manifest.json")
+@_retry_when_store_fails
 def bo1_fridge_manifest(
     area: str,
     request: Request,
@@ -517,6 +579,7 @@ def bo1_fridge_manifest(
 
 
 @fridge_router.api_route("/{area}/{rel_path:path}", methods=["GET", "HEAD"])
+@_retry_when_store_fails
 def bo1_fridge_stream_file(
     area: str,
     rel_path: str,
@@ -567,7 +630,6 @@ def bo1_fridge_stream_file(
     library_id = str(lib["id"])
     library_label = str(lib.get("label") or "bo1-360")
     config = fridge_routes.cache_config(request)
-    fridge_routes.maybe_sweep(fridge, config)
 
     # Plan which Fridge member slice(s) cover [start, end]
     slices: list[tuple[str, int, int]] = []
@@ -587,53 +649,80 @@ def bo1_fridge_stream_file(
             ch_end = min(int(ch["size"]) - 1, end - ch_base)
             slices.append((str(ch["path"]), ch_start, ch_end))
 
-    member_paths = [s[0] for s in slices]
-    try:
-        fridge_routes.open_members(
-            fridge,
-            config,
-            owner_user_id,
-            library_id,
-            member_paths,
-            endpoint="arcade_bo1",
-            app=ARCADE_APP_SLUG,
-            library_label=library_label,
-        )
-    except StoreRefusal as refusal:
-        return _refusal_response(refusal, base_headers)
+    usage: dict[str, int] = {}
+    rows = {path: _hot_row(fridge, config, owner_user_id, library_id, path) for path, _, _ in slices}
+    cold = [path for path, row in rows.items() if row is None]
+    if len(cold) < len(rows):
+        usage["hot_hits"] = len(rows) - len(cold)
+    if cold:
+        try:
+            fridge_routes.open_members(fridge, config, owner_user_id, library_id, cold, defer_metrics=usage)
+        except StoreRefusal as refusal:
+            return _refusal_response(refusal, base_headers)
+
+    def record(bytes_sent: int = 0) -> None:
+        counters = {**usage, **({"bytes_served": bytes_sent} if bytes_sent else {})}
+        if any(counters.values()):
+            fridge_routes.record_usage(
+                fridge, owner_user_id, ARCADE_APP_SLUG, "arcade_bo1", library_label, **counters,
+            )
 
     ready_rows: list[tuple[dict[str, Any], int, int]] = []
     for member_path, s_start, s_end in slices:
-        try:
-            row = fridge_routes.wait_for(fridge, fridge_cache.item_id(library_id, member_path), s_start)
-        except fridge_routes.FridgeError as error:
-            return JSONResponse(
-                {"error": {"code": error.code}},
-                status_code=error.status,
-                headers={**base_headers, **error.headers},
-            )
-        if not config.item_path(row["item_id"]).is_file():
-            return JSONResponse(
-                {"error": {"code": "thawing"}},
-                status_code=503,
-                headers={**base_headers, "Retry-After": "3"},
-            )
+        row = rows[member_path]
+        if row is None:
+            item_id = fridge_cache.item_id(library_id, member_path)
+            try:
+                row = fridge_routes.wait_for(fridge, item_id, s_start)
+            except fridge_routes.FridgeError as error:
+                record()
+                return JSONResponse(
+                    {"error": {"code": error.code}},
+                    status_code=error.status,
+                    headers={**base_headers, **error.headers},
+                )
+            if not config.item_path(item_id).is_file():
+                record()
+                return JSONResponse(
+                    {"error": {"code": "thawing"}},
+                    status_code=503,
+                    headers={**base_headers, "Retry-After": "3"},
+                )
+            if row["state"] == "hot":
+                fridge_routes._hot_cache_put(
+                    fridge, owner_user_id, library_id, member_path, {"label": library_label}, {"size": row["size"]}, item_id,
+                )
         ready_rows.append((row, s_start, s_end))
 
-    fridge_routes.record_usage(
-        fridge,
-        owner_user_id,
-        ARCADE_APP_SLUG,
-        "arcade_bo1",
-        library_label,
-        bytes_served=served_bytes,
-    )
-
     def _stream_chunks() -> Iterator[bytes]:
-        for row, s_start, s_end in ready_rows:
-            yield from fridge_routes.stream(fridge, config, row, s_start, s_end)
+        sent = 0
+        try:
+            for row, s_start, s_end in ready_rows:
+                for block in fridge_routes.stream(fridge, config, row, s_start, s_end):
+                    sent += len(block)
+                    yield block
+        finally:
+            record(sent)
 
     return StreamingResponse(_stream_chunks(), status_code=206 if wanted else 200, headers=headers)
+
+
+def _hot_row(
+    fridge: FridgeStore,
+    config: fridge_cache.CacheConfig,
+    owner_user_id: str,
+    library_id: str,
+    member_path: str,
+) -> dict[str, Any] | None:
+    hit = fridge_routes._hot_cache_get(fridge, owner_user_id, library_id, member_path)
+    if hit is None:
+        return None
+    _, member, item_id = hit
+    path = config.item_path(item_id)
+    if not path.is_file() or path.stat().st_size != member["size"]:
+        fridge_routes._hot_cache_drop_items([item_id])
+        return None
+    return {"item_id": item_id, "state": "hot", "size": member["size"], "bytes_ready": member["size"]}
 
 
 router.include_router(web_router)

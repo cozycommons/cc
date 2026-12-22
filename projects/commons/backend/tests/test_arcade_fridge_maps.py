@@ -755,3 +755,58 @@ def test_openbf_discovers_warms_and_streams_individual_web_paks_from_fridge(monk
     assert friend_manifest.status_code == 200
     assert friend_manifest.json()["fridge_available"] is True
     assert ctx.player.get(f"/arcade/w/{friend_ticket}/data/maps/paks.json").content == paks_bytes
+
+
+def test_mw2_lists_and_streams_fridge_files_by_library_path(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    mw2_ticket = issue_launch_ticket(ctx.owner_id, "mw2", ctx.env.digest)["ticket"]
+    common = b"MW2-COMMON-MP-FASTFILE-0123456789"
+    english = b"MW2-LOCALIZED-ENGLISH"
+    iwd = b"MW2-IWD-ARCHIVE"
+    ctx.fridge.add_library(
+        ctx.owner_id,
+        "mw2-iw4x",
+        "arcade",
+        [
+            ("zone/english/localized_common_mp.ff", english, "application/octet-stream"),
+            ("zone/dlc/common_mp.ff", common, "application/octet-stream"),
+            ("main/iw_00.iwd", iwd, "application/octet-stream"),
+            ("players/config.cfg", b"seta name x", "text/plain"),
+            ("iw4x.exe", b"MZ", "application/octet-stream"),
+        ],
+        hot=True,
+    )
+    ctx.fridge.add_library(str(uuid4()), "mw2-iw4x", "arcade", [("zone/other.ff", b"nope", "application/octet-stream")])
+
+    base = f"/arcade/w/{mw2_ticket}/arcade/mw2/fridge"
+    listing = ctx.player.get(f"{base}/files?runtime=web")
+    assert listing.status_code == 200
+    files = {item["path"]: item for item in listing.json()["files"]}
+    assert set(files) == {
+        "zone/english/localized_common_mp.ff",
+        "zone/dlc/common_mp.ff",
+        "main/iw_00.iwd",
+        "players/config.cfg",
+    }
+    assert files["zone/dlc/common_mp.ff"]["sha256"] == hashlib.sha256(common).hexdigest()
+    assert files["zone/dlc/common_mp.ff"]["size"] == len(common)
+
+    full = ctx.player.get(f"{base}/file/zone/dlc/common_mp.ff?runtime=web")
+    assert full.status_code == 200
+    assert full.content == common
+    ranged = ctx.player.get(f"{base}/file/zone/dlc/common_mp.ff", headers={"Range": "bytes=4-9"})
+    assert ranged.status_code == 206
+    assert ranged.content == common[4:10]
+
+    assert ctx.player.get(f"{base}/file/iw4x.exe").status_code == 404
+    assert ctx.player.get(f"{base}/file/zone/other.ff").status_code == 404
+
+
+def test_fridge_files_refuse_a_ticket_for_another_game_and_the_api_host(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    ctx.fridge.add_library(ctx.owner_id, "mw2", "arcade", [("zone/common_mp.ff", b"FF", "application/octet-stream")])
+    halo_ticket = ctx.ticket
+    assert ctx.player.get(f"/arcade/w/{halo_ticket}/arcade/mw2/fridge/files").status_code == 404
+    assert ctx.player.get(f"/arcade/w/{halo_ticket}/arcade/mw2/fridge/file/zone/common_mp.ff").status_code == 404
+    mw2_ticket = issue_launch_ticket(ctx.owner_id, "mw2", ctx.env.digest)["ticket"]
+    assert ctx.api.get(f"/arcade/w/{mw2_ticket}/arcade/mw2/fridge/files").status_code == 404

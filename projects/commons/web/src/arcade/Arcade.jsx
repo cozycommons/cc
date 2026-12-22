@@ -3,13 +3,12 @@ import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {Moon, Sun} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {getUrl} from '../api';
-import {playerBase} from './playerOrigin';
+import {playerBase, webBundleHash} from './playerOrigin';
 import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
 import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
 import ModeLobby, {rstrisHubFor, BOXHEAD_ORDER} from './ModeLobby';
-import FridgeShelf from '../fridge/FridgeShelf.jsx';
 import RunHistory from './RunHistory';
 import Leaderboards, {BOARD_MODES} from './Leaderboards';
 import TouchControls from './TouchControls';
@@ -23,7 +22,7 @@ const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rise
 
 const GUEST_SETTINGS = {sound: true};
 const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 'room']);
-const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)', bo1: 'Call of Duty: Black Ops (BO1)'};
+const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)', mw2: 'Call of Duty: Modern Warfare 2 / 3', bo1: 'Call of Duty: Black Ops (BO1)'};
 
 const FOCUS_KEY = 'arcade.practice.focus';
 const CLASSIC_DISPLAY_KEY = 'arcade.classic.display';
@@ -346,8 +345,11 @@ export default function Arcade() {
     if (!session || launchingExternal) return;
     setLaunchingExternal(serviceId); setError('');
     try {
-      const result = await request('external/' + encodeURIComponent(serviceId) + '/launch', {method: 'POST'});
-      if (result?.url) window.open(result.url, '_blank', 'noopener,noreferrer');
+      const result = await request('external/' + encodeURIComponent(serviceId) + '/launch', 'POST');
+      if (result?.url) {
+        const opened = window.open(result.url, '_blank', 'noopener,noreferrer');
+        if (!opened) window.location.assign(result.url);
+      }
     } catch (err) {
       setError(err.message || 'Could not launch external game.');
     } finally {
@@ -543,8 +545,7 @@ export default function Arcade() {
       if (!stillHere()) return;
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
         const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(joinRoom || '') ? `?room=${encodeURIComponent(joinRoom)}` : '';
-        const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
-        window.location.assign(`${next.launch_url}${safeRoom}${hash}`);
+        window.location.assign(`${next.launch_url}${safeRoom}#${webBundleHash(next)}`);
         return;
       }
       // The code is used once: Play again starts without it.
@@ -830,7 +831,7 @@ export default function Arcade() {
               </section>
             ) : null}
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
-          recipes={recipes} coopRooms={coopRooms} launching={launching} fridge={!guest && <FridgeShelf request={request} />}
+          recipes={recipes} coopRooms={coopRooms} launching={launching}
           externalServices={guest ? [] : externalServices} launchingExternal={launchingExternal} onLaunchExternal={launchExternal}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {ready && <>

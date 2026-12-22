@@ -27,6 +27,7 @@ describe('Cozy Arcade dedicated pages (/arcade/lobbies and /arcade/launcher)', (
     expect(screen.getByRole('link', { name: 'Star Wars: Battlefront (OpenBF)' }).getAttribute('href')).toBe(
       '/arcade/openbf',
     );
+    expect(screen.getByRole('link', { name: 'Call of Duty: Modern Warfare 2 / 3' }).getAttribute('href')).toBe('/arcade?game=mw2');
     expect(screen.getByRole('link', { name: 'Minecraft Beta 1.7.3' }).getAttribute('href')).toBe('/arcade/minecraft');
     expect(screen.getByRole('link', { name: 'Set up Cozy Launcher' }).getAttribute('href')).toBe('/arcade/launcher');
   });

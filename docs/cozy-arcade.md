@@ -11,6 +11,26 @@ opens that mode's page without starting a run. Mode links and browser Back
 leave the player. The Player Card's Sprint time is the fastest completed
 40-line finish in the returned run history, not an all-time standing.
 
+## Pages
+
+Every game is reached from its card on `/arcade` or `/arcade/lobbies`. Nothing
+on an Arcade page opens raw Cozy Fridge files; Fridge content reaches a game
+only through that game's own lobby (OpenBF maps, MWR saves).
+
+| Route | Purpose | Guest | Signed in | Launch path |
+| --- | --- | --- | --- | --- |
+| `/arcade` | Home: Xbox spotlight, Classic Games, Friends Servers | Classic Flash and Tetris play as guest; spotlight shows "Sign in to play" | Adds run history, recipes, co-op rooms | Card → `/arcade?game=<id>` → Ruffle player |
+| `/arcade?game=<id>` | One game's detail page | Play as guest | Play, saved runs | In-page player |
+| `/arcade/lobbies` | Multiplayer index: MWR, Halo, OpenBF, Minecraft | Links visible | Links into each lobby | Card → lobby route |
+| `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
+| `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
+| `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) rooms | Sign-in prompt | Rooms, `?play=1` starts a match | Web bundle; the player's own media in OPFS |
+| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) rooms | Sign-in prompt | Rooms, Fridge maps | Web bundle |
+| `/arcade?game=mw2` | Modern Warfare 2 / 3 (iw4L) | Sign-in prompt | Bots, friends relay | Web bundle; the player's own game folder or Cozy Fridge |
+| `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
+| `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
+| `/arcade/s/:code` | Secret web-bundle share link | Plays | Plays, profile sync | Player origin |
+
 ## Catalog and package versions
 
 A package's `manifest.json` (version 3) lists its games under `games`, each with
@@ -725,6 +745,7 @@ A package manifest (version 3) can also carry asset-free standalone WebGL/WASM b
 - **Credential-free isolated playback (player origin only when `ARCADE_PLAYER_ORIGIN` is configured):**
   - `GET /arcade/s/{code}` redirects (`307`) valid codes to `/arcade/s/{code}/` so relative module/WASM paths resolve under the share prefix.
   - `GET /arcade/s/{code}/{asset_path:path}` serves files strictly inside `web/<game_id>/` with `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, pre-compressed gzip for `.wasm`/`.js`, and a restrictive CSP enabling WebGL 2, WASM, pthreads workers, OPFS, and WebRTC signaling brokers while blocking third-party scripts.
+- **Cozy Fridge game files (every web_bundle game):** a member launch opens with `#profile=<token>&fridge_api=/arcade/w/{ticket}/arcade/<game>/fridge` (a path, so the game resolves it against its own https page even when the API reports an http `launch_url` behind the proxy). The launch ticket is the credential, because the player host strips `Authorization`. `GET /arcade/w/{ticket}/arcade/{game}/fridge/files` lists files, with library paths, from the member's own and shared `app=arcade` libraries labelled `<game>` or `<game>-*`. `GET .../fridge/file/{path}` thaws and streams one, with `Range`. Allowed file types are per game in `arcade/ephemeral_cache.py` (Halo `.map`, OpenBF `.pak`, MW2 `.ff`/`.iwd`/`.cfg`). A ticket for one game cannot read another game's files.
 - **Ephemeral VPS map data and per-account profile sync:**
   - `GET /arcade/s/{code}/data/maps.json` and `GET /arcade/s/{code}/data/maps/{filename}` stream optional unbacked-up map files staged locally on the VPS under `ARCADE_EPHEMERAL_DATA_DIR/<game_id>/maps` (default `/tmp/cozy-arcade-ephemeral`), gated strictly by a live share code and filename allowlist.
   - Signed-in Commons accounts sync their OPFS `save/` files, `config.toml`, performance preset, and up to 5 named save-state slots via `GET/PUT /arcade/web-profiles/{game_id}`, or via a game-scoped 7-day `wp.<jwt>` token (`POST /arcade/web-profiles/{game_id}/token` → `GET/PUT /arcade/s/{code}/profile`). Blobs are gzip-compressed (`<= 8 MiB`) in private Storage under `web-profiles/{user_id}/{game_id}.json.gz`.
