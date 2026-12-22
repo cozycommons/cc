@@ -69,11 +69,12 @@ func Probe(s Store) bool {
 	nonce := make([]byte, 16)
 	rand.Read(nonce)
 	want := []byte(hex.EncodeToString(nonce))
-	if err := s.Set(probeAccount, want); err != nil {
+	account := probeAccount + "-" + string(want)
+	if err := s.Set(account, want); err != nil {
 		return false
 	}
-	got, err := s.Get(probeAccount)
-	s.Delete(probeAccount)
+	got, err := s.Get(account)
+	s.Delete(account)
 	return err == nil && bytes.Equal(got, want)
 }
 
