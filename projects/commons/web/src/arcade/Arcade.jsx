@@ -964,8 +964,8 @@ export default function Arcade() {
               {(shell || (boxheadCabinet && (isTouchDevice || padOn))) && touchAvailable && <button type="button" className="arcade-immersive-btn"
                 aria-pressed={padOn} onMouseDown={event => event.preventDefault()}
                 onClick={togglePad}>{padOn ? 'Hide pad' : 'Show pad'}</button>}
-              <button type="button" className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
-                onClick={exitFullscreen}>Exit fullscreen</button>
+              {!standalone && <button type="button" className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
+                onClick={exitFullscreen}>Exit fullscreen</button>}
             </div>
           </div>
           {padSupported && showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} onAim={boxheadCabinet ? touchAim : undefined} haptics={haptics}/>}
