@@ -66,7 +66,7 @@ export default function BikesApp() {
   const live = usePolling('live', {}, tab !== 'explore');
   return (
     <div className={`bk-page${tab === 'near' ? ' is-map' : ''}`} data-mode={modeOf(need)}>
-      <SiteHeader product="Bikes" to="/bikes" icon="🚲" onSignIn={null}>
+      <SiteHeader product="Bikes" to="/bikes" icon="🚲">
         <nav className="bk-tabs" role="tablist" aria-label="Cozy Bikes">
           {TABS.map((t) => (
             <button key={t.key} type="button" role="tab" className="bk-tab"

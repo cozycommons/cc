@@ -53,6 +53,16 @@ it('says which account is signed in, and lets the player switch, sign out or go 
   expect(await within(session).findByRole('alert')).toHaveTextContent('Network down');
 });
 
+it.each([['/dice/stats?view=duos', 'Dice'], ['/floor-planner', 'Floor Planner'], ['/connect', 'where you were']])('names the app %s came from', async (from, name) => {
+  mocked.referrer = from;
+  mocked.request.mockResolvedValue([]);
+  open();
+  expect(screen.getByRole('link', { name: `← Back to ${name}` })).toHaveAttribute('href', from);
+  fireEvent.click(screen.getByRole('button', { name: 'Account: Sam' }));
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Account' })).getByRole('button', { name: 'Switch account' }));
+  await waitFor(() => expect(mocked.signIn).toHaveBeenCalledWith(from));
+});
+
 it('renames the Commons profile and shows it in the header', async () => {
   mocked.request.mockImplementation(async (path) => (path === '/connections' ? [] : { ...sam, display_name: 'Sam H' }));
   open();

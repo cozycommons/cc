@@ -28,7 +28,7 @@ export async function signedInToken() {
 
 export async function signIn() {
   const { auth } = await import('./auth.js');
-  await auth.signInWithGoogle(`${window.location.origin}${window.location.pathname}`);
+  await auth.signInWithGoogle();
 }
 
 async function call(apiUrl, token, path, options = {}) {

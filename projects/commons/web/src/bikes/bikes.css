@@ -9,7 +9,7 @@ body:has(.bk-page){background:var(--paper,#f7f0e4);margin:0}
 
 /* Header tabs */
 .bk-tabs{display:flex;gap:2px;width:auto;margin-right:6px}
-@media (max-width:560px){.bk-tabs{margin-right:0}.bk-tabs .bk-tab{padding-inline:8px}}
+@media (max-width:560px){.bk-tabs{margin-right:0}.bk-tabs .bk-tab{padding-inline:6px}.bk-page .cc-sitebar-logo{display:none}.bk-page .cc-sitebar-end{gap:4px}.bk-page .cc-account-signin{padding:0 10px}}
 .bk-tab{min-height:36px;padding:6px 12px;border:0;border-radius:999px;background:none;color:var(--ink-soft,#6f6256);font:600 13px/1 var(--sans,system-ui);cursor:pointer}
 .bk-tab[aria-selected="true"]{background:var(--bk-accent-soft);color:var(--ink,#3d2f29)}
 

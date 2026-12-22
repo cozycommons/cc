@@ -94,9 +94,9 @@ export const SupabaseProvider = ({ children }) => {
         },
 
         // Sign in with Google
-        signInWithGoogle: async (redirectTo = null) => {
+        signInWithGoogle: async (redirectTo) => {
             if (!supabase) throw new Error('Supabase client not initialized');
-            const { data, error } = await startGoogleSignIn(supabase, redirectTo || `${window.location.origin}${window.location.pathname}`);
+            const { data, error } = await startGoogleSignIn(supabase, redirectTo);
             if (error) throw error;
             return data;
         },

@@ -55,9 +55,9 @@ export const auth = {
     },
 
     // Sign in with Google
-    signInWithGoogle: async (redirectTo = null) => {
+    signInWithGoogle: async (redirectTo) => {
         const supabase = await getSupabaseClient();
-        const { data, error } = await startGoogleSignIn(supabase, redirectTo || `${window.location.origin}${window.location.pathname}`);
+        const { data, error } = await startGoogleSignIn(supabase, redirectTo);
         if (error) throw error;
         return data;
     },

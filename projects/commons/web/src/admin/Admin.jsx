@@ -77,7 +77,7 @@ export default function Admin() {
 
   async function signIn() {
     try {
-      const { error: authError } = await startGoogleSignIn(getClient(), window.location.href);
+      const { error: authError } = await startGoogleSignIn(getClient());
       if (authError) throw authError;
     } catch (err) { setError(err.message); }
   }
@@ -91,7 +91,7 @@ export default function Admin() {
   }
 
   return <div className="commons-theme admin-workspace">
-    <SiteHeader product="Admin" to="/admin" icon={<ChartColumn size={22} />} onSignIn={null} />
+    <SiteHeader product="Admin" to="/admin" icon={<ChartColumn size={22} />} />
     <main className="admin-main">
       <header className="admin-intro">
         <h1>Admin</h1>

@@ -358,7 +358,7 @@ export default function FridgeLibrary() {
     try { await signInToCommons('/fridge'); } catch (err) { setError(err?.message || 'Could not start sign-in.'); }
   };
   return <div className="cc-page cc-account-page">
-    <SiteHeader product="Fridge" to="/fridge" onSignIn={null} />
+    <SiteHeader product="Fridge" to="/fridge" />
     <main id="fridge-main">
       <h1>Your fridge</h1>
       {status === 'loading' ? <p role="status" className="cc-account-muted">Loading…</p>

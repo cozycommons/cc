@@ -1339,7 +1339,7 @@ export default function SousVideApp() {
 
   return (
     <div className="sv-page">
-      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" onSignIn={null} />
+      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" />
       <main className="sv-main">
         <div className="sv-progress" role="progressbar" aria-label="Progress" aria-valuemin={1} aria-valuemax={PROGRESS.length}
           aria-valuenow={step} aria-valuetext={`${HEADINGS[PROGRESS[step - 1]]}, step ${step} of ${PROGRESS.length}`}>
