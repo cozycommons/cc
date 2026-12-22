@@ -318,3 +318,22 @@ it('cycles Digit1-Digit9 weapons on older Boxhead titles without native prev/nex
   vi.useRealTimers();
   send.mockRestore();
 });
+
+it('loads the Flash text library from beside the movie instead of the Ruffle CDN', async () => {
+  const {player, loaded} = setupFrame();
+  new Function(source)();
+  window.dispatchEvent(new MessageEvent('message', {
+    origin, source: window, data: {
+      type: 'arcade-launch', settings: {sound: true},
+      launch: {
+        game: 'plants-vs-zombies', kind: 'flash', entry: 'classic/plants-vs-zombies/plants-vs-zombies.swf',
+        session: 's1', origins: {}, callbacks: {}, frame_rate: 0, input: {targets: {}, keys: {}, buttons: {}},
+      },
+    },
+  }));
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+
+  const requested = 'https://cdn.ruffle.rs/pub/swz/tlf/2.0.0.232/textLayout_2.0.0.232.swz';
+  const [from, to] = player.config.urlRewriteRules.find(([pattern]) => pattern.test(requested));
+  expect(requested.replace(from, to)).toMatch(/\/assets\/classic\/plants-vs-zombies\/textLayout_2\.0\.0\.232\.swz$/);
+});

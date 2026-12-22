@@ -834,6 +834,8 @@ addEventListener('message', async event => {
     for (const origin of [...Object.keys(launch.origins), ...(launch.api_hosts || [])]) {
       rules.unshift([new RegExp('^https?://' + origin.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '/api(?:[?].*)?$'), base + '/compat/api']);
     }
+    const movieUrl = base + '/assets/' + launch.entry;
+    rules.push([/^https:\/\/cdn\.ruffle\.rs\/pub\/swz\/tlf\/[\d.]+\/(textLayout_[\d.]+\.swz)$/, movieUrl.replace(/[^/]*$/, '') + '$1']);
     // Untrusted movies get no ExternalInterface (Ruffle installs it only with script
     // access and full networking) and no URL navigation. URLLoader, sockets and
     // loads stay available, fenced by this frame's connect-src.
@@ -891,7 +893,7 @@ addEventListener('message', async event => {
       });
     }
     const isTouchDevice = Boolean(window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
-    await player.ruffle().load({url: base + '/assets/' + launch.entry,
+    await player.ruffle().load({url: movieUrl,
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
       parameters: {...(shelled && launch.shell_mode ? {startMode: launch.shell_mode} : {}),

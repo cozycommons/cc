@@ -167,3 +167,18 @@ def test_kids_web_bundle_allows_frame_ancestors_on_member_ticket_only(tmp_path, 
     adult_resp = client.get(f"/arcade/w/{adult_ticket}/")
     assert adult_resp.status_code == 200
     assert "frame-ancestors 'none'" in adult_resp.headers["content-security-policy"]
+
+
+def test_kids_launch_link_is_https_behind_the_tls_proxy(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARCADE_PLAYER_ORIGIN", raising=False)
+    bundle = build_kids_and_adult_bundle(tmp_path)
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides[package] = lambda: bundle
+    app.dependency_overrides[store] = lambda: SimpleNamespace(display_name=lambda user_id: "Alice")
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+
+    seen_by_app = TestClient(app, base_url="http://api.example.test")
+    launched = seen_by_app.post("/arcade/sessions", json={"game": "kids-puzzle"})
+
+    assert launched.json()["launch_url"].startswith("https://api.example.test/arcade/w/")

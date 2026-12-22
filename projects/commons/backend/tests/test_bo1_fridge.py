@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from arcade.bo1_fridge import (
     INDEX_MEMBER_PATH,
     _INDEX_CACHE,
+    _warm_members_for_map,
     issue_bo1_fridge_token,
     router as bo1_fridge_router,
     verify_bo1_fridge_token,
@@ -414,3 +415,15 @@ def test_room_links_use_the_scheme_the_browser_sees(monkeypatch, tmp_path, base_
 
     assert room["fridge"]["game_url"] == f"{http}/arcade/bo1/fridge/game/"
     assert room["relay"]["url"].startswith(f"{ws}/arcade/bo1/relay/{code}")
+
+
+def test_warming_kino_queues_the_image_blocks_it_reads():
+    images = {"path": "images.pak", "chunks": [{"path": f"images.c{i}"} for i in range(280)]}
+    index = {"areas": {"game": {"files": [images, {"path": "zombie_theater_load.bik", "member": "load.bik"}]}}}
+
+    kino = _warm_members_for_map(index, "zm", "zombie_theater")
+    unmeasured = _warm_members_for_map(index, "zm", "zombie_moon")
+
+    assert {"load.bik", "images.c0", "images.c28", "images.c276"} <= set(kino)
+    assert len(kino) == len(set(kino)) < 160
+    assert unmeasured == [INDEX_MEMBER_PATH, "images.c0", "images.c17"]

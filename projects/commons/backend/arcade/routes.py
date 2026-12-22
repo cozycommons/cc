@@ -21,7 +21,7 @@ from commons_roles import user_role
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
-from .origin import player_origin, public_websocket_origin
+from .origin import player_origin, public_origin, public_websocket_origin
 from .shares import (
     DEFAULT_TTL_HOURS,
     MAX_TTL_HOURS,
@@ -409,7 +409,7 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
         display_name = state.display_name(str(user.id))
         ticket = issue_launch_ticket(str(user.id), game_id, bundle.digest)
         profile_tok = issue_profile_token(str(user.id), game_id, display_name=display_name)
-        base = player_origin() or str(request.base_url).rstrip("/")
+        base = public_origin(request)
         return {
             "kind": "web_bundle",
             "game": game_id,
@@ -753,7 +753,7 @@ def frame_parents(request: Request) -> list[str]:
     origins += [value.strip().rstrip("/") for value in os.environ.get("CORS_EXTRA_ORIGINS", "").split(",") if value.strip()]
     # On the API origin the frame is embedded by itself in legacy setups; the
     # player origin is never its own parent.
-    return origins if player_origin() else [str(request.base_url).rstrip("/"), *origins]
+    return origins if player_origin() else [public_origin(request), *origins]
 
 def rooms_stream_url(request: Request) -> str:
     """The rooms byte stream on the frame's own host (wss, or ws on loopback)."""
@@ -928,7 +928,7 @@ class CreateWebShareRequest(BaseModel):
 
 
 def _share_base_url(request: Request) -> str:
-    return player_origin() or str(request.base_url).rstrip("/")
+    return public_origin(request)
 
 
 def _resolve_share_bundle(request: Request, digest: str) -> Package | None:

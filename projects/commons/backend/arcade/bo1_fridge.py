@@ -71,7 +71,25 @@ WRONG_PURPOSE_PREFIXES = ("br.", "or.", "mw2f.", "mw2t.", "wl.", "wp.")
 
 ALLOWED_AREAS = frozenset({"game", "update", "content", "bin"})
 INDEX_MEMBER_PATH = "bo1-fridge-index.json"
-MAX_WARM_CHUNKS = 64
+MAX_WARM_CHUNKS = 160
+ZOMBIES_BOOT_CHUNKS: dict[str, tuple[int, ...] | None] = {
+    "images_low.pak": None,
+    "frontend.ff": None,
+    "treyarch.bik": None,
+    "snd.all.pak": (0, 2, 18, 19, 76),
+    "snd.english.pak": (0, 44),
+    "snd_dev.all.pak": None,
+    "snd_dev.english.pak": None,
+    "images.pak": (0, 17),
+}
+IMAGE_CHUNKS_READ_BY_MAP: dict[str, tuple[int, ...]] = {
+    "zombie_theater": (
+        0, 17, 28, 31, 36, 38, 37, 92, 270, 230, 97, 164, 68, 65, 64, 106, 5, 147, 276, 255, 272,
+        226, 190, 112, 172, 132, 275, 93, 191, 274, 111, 32, 85, 115, 83, 193, 122, 134, 149, 139,
+        140, 202, 107, 203, 131, 108, 146, 84, 250, 154, 90, 192, 189, 81, 128, 169, 86, 69, 29,
+        201, 120, 246, 96, 245, 206, 105, 30, 260, 156,
+    ),
+}
 AREA_SOURCE_TTL_SECONDS = 30.0
 MAX_AREA_SOURCES = 64
 STORE_ERRORS = (httpx.HTTPError, APIError)
@@ -363,7 +381,7 @@ def _warm_members_for_map(index: dict[str, Any], mode: str, map_name: str | None
     members: list[str] = [INDEX_MEMBER_PATH]
     seen: set[str] = {INDEX_MEMBER_PATH}
 
-    def add_entry(entry: dict[str, Any], max_chunks: int | None = None) -> None:
+    def add_entry(entry: dict[str, Any], only: tuple[int, ...] | None = None) -> None:
         if "member" in entry:
             m = str(entry["member"])
             if m not in seen:
@@ -371,8 +389,10 @@ def _warm_members_for_map(index: dict[str, Any], mode: str, map_name: str | None
                 members.append(m)
         else:
             chunks = entry.get("chunks") or []
-            for ch in (chunks if max_chunks is None else chunks[:max_chunks]):
-                m = str(ch["path"])
+            for index_in_file in range(len(chunks)) if only is None else only:
+                if index_in_file >= len(chunks):
+                    continue
+                m = str(chunks[index_in_file]["path"])
                 if m not in seen:
                     seen.add(m)
                     members.append(m)
@@ -387,14 +407,21 @@ def _warm_members_for_map(index: dict[str, Any], mode: str, map_name: str | None
         else {"default_mp.xex", "code_post_gfx_mp.ff", "common_mp.ff"}
     )
     if map_name:
-        core_names.add(f"{map_name}.ff")
+        core_names.update({f"{map_name}.ff", f"{map_name}_load.bik"})
+    boot_chunks = ZOMBIES_BOOT_CHUNKS if mode == "zm" else {"images_low.pak": (0, 1)}
 
-    for entry in ((index.get("areas") or {}).get("game") or {}).get("files") or []:
-        leaf = str(entry.get("path") or "").rsplit("/", 1)[-1].lower()
+    game_files = {
+        str(entry.get("path") or "").rsplit("/", 1)[-1].lower(): entry
+        for entry in ((index.get("areas") or {}).get("game") or {}).get("files") or []
+    }
+    for leaf, entry in game_files.items():
         if leaf in core_names:
             add_entry(entry)
-        elif leaf == "images_low.pak":
-            add_entry(entry, max_chunks=2)
+    for leaf, only in boot_chunks.items():
+        if leaf in game_files:
+            add_entry(game_files[leaf], only)
+    if map_name in IMAGE_CHUNKS_READ_BY_MAP and "images.pak" in game_files:
+        add_entry(game_files["images.pak"], IMAGE_CHUNKS_READ_BY_MAP[map_name])
 
     return members[:MAX_WARM_CHUNKS]
 
