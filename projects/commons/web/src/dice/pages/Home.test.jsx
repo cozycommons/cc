@@ -165,10 +165,11 @@ describe('Dice home dashboard', () => {
     ] });
     renderHome(releasedAuth);
 
-    const streak = (await screen.findByText('CURRENT STREAK')).closest('a');
+    const streak = await screen.findByRole('link', { name: 'Jason, 2 ranked wins in a row' });
     expect(streak).toHaveAttribute('href', '/dice/stats/streaks/u1');
     expect(within(streak).getByText('Jason avatar')).toBeInTheDocument();
     expect(within(streak).getByText('2')).toBeInTheDocument();
+    expect(within(streak.closest('section')).getByText('// RANKED STREAKS')).toBeInTheDocument();
     expect(within(streak.closest('section')).getByRole('link', { name: 'View all →' })).toHaveAttribute('href', '/dice/stats?view=streaks');
   });
 
