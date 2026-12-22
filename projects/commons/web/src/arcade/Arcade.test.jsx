@@ -876,6 +876,7 @@ it('auto-enters full-height portrait immersive mode and configures iOS PWA head 
   await waitFor(() => expect(stage).toHaveAttribute('data-immersive', 'true'));
   expect(stage).toHaveAttribute('data-portrait-fill', 'true');
   expect(screen.getByRole('button', {name: '← Games'})).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Exit fullscreen'})).toBeNull();
 
   fireEvent.click(screen.getByRole('button', {name: '← Games'}));
   await waitFor(() => expect(screen.queryByTitle('Tetris Friends game')).not.toBeInTheDocument());
