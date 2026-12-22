@@ -16,7 +16,6 @@ import Tournaments from './pages/Tournaments.jsx';
 import TournamentDetail from './pages/TournamentDetail.jsx';
 import TournamentForm from './pages/TournamentForm.jsx';
 import LiveLobby from './pages/LiveLobby.jsx';
-import LiveGame from './pages/LiveGame.jsx';
 import VirtualDice from './pages/VirtualDice.jsx';
 import Stats from './pages/Stats.jsx';
 import DuoDetail from './pages/DuoDetail.jsx';
@@ -30,7 +29,7 @@ export default function DiceApp() {
   const auth = useDiceAuth();
   const demo = useMatch('/dice/demo');
   const liveGame = useMatch('/dice/live/:matchId');
-  const { classic } = useDiceV2Flag({ game: Boolean(demo || liveGame) });
+  useDiceV2Flag();
   const { pathname } = useLocation();
   const authScope = auth.user?.id || 'anonymous';
   // During render, before any page in this scope reads the cache.
@@ -39,7 +38,7 @@ export default function DiceApp() {
     if (auth.loading) return null;
     return auth.token && auth.profile ? element : <Navigate replace to="/dice" />;
   };
-  if (demo || (liveGame && !classic)) {
+  if (demo || liveGame) {
     const app = <DiceV2App auth={auth} />;
     return liveGame ? privateRoute(app) : app;
   }
@@ -69,7 +68,6 @@ export default function DiceApp() {
         <Route path="tournament/:tournamentId/virtual" element={privateRoute(<VirtualDice auth={auth} />)} />
         <Route path="tournament/:tournamentId/edit" element={<TournamentForm auth={auth} editMode />} />
         <Route path="live" element={privateRoute(<LiveLobby auth={auth} />)} />
-        <Route path="live/:matchId" element={privateRoute(<LiveGame auth={auth} />)} />
         <Route path="settings" element={privateRoute(<Settings auth={auth} />)} />
         <Route path="*" element={<Navigate replace to="/dice" />} />
       </Routes>

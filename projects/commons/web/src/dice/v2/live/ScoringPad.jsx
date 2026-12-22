@@ -1,61 +1,130 @@
-import React, { useState } from 'react';
-import ThrowArc from './ThrowArc.jsx';
-import { BottomSheet, PlayerAvatar } from '../components/Primitives.jsx';
+import React, { useLayoutEffect, useRef } from 'react';
+import { PlayerAvatar } from '../components/Primitives.jsx';
 
-const INVALID_CALLS = [
-  { label: 'Short', detail: 'At or before center', characteristics: ['short'] },
-  { label: 'Low', detail: 'Low arc', characteristics: ['low'] },
-  { label: 'Both', detail: 'Short and low', characteristics: ['short', 'low'] },
-];
-
-export default function ScoringPad({ roster, names, avatars, throwerId, heading, action = null, onRoof, showHeading = true, disabled, onRecord }) {
-  const [invalid, setInvalid] = useState(false);
+export default function ScoringPad({
+  roster,
+  names,
+  avatars,
+  throwerId,
+  heading,
+  showHeading = false,
+  highlightPlay = null,
+  disabled,
+  motion = true,
+  onShortLow,
+  onRecord,
+}) {
+  const catchRowRef = useRef(null);
   const throwerOnLeft = roster.leftPlayers.includes(throwerId);
   const defenders = throwerOnLeft ? roster.rightPlayers : roster.leftPlayers;
-  const throwingTeam = throwerOnLeft ? roster.leftTeam : roster.rightTeam;
   const defendingTeam = throwerOnLeft ? roster.rightTeam : roster.leftTeam;
-  const record = (play) => {
-    setInvalid(false);
-    onRecord(play);
+  const prevSideRef = useRef(throwerOnLeft);
+
+  useLayoutEffect(() => {
+    const prevSide = prevSideRef.current;
+    prevSideRef.current = throwerOnLeft;
+    if (!motion || prevSide === throwerOnLeft || !catchRowRef.current) return;
+    const dx = throwerOnLeft ? 14 : -14;
+    Array.from(catchRowRef.current.children).forEach((el, index) => {
+      el.animate?.(
+        [{ transform: `translateX(${dx}px)`, opacity: 0.25 }, { transform: 'none', opacity: 1 }],
+        { duration: 190, delay: index * 30, fill: 'backwards', easing: 'cubic-bezier(.22,.8,.24,1)' },
+      );
+    });
+  }, [throwerOnLeft, motion]);
+
+  const isCurrent = (outcome, catcherId = null) => {
+    if (!highlightPlay) return false;
+    if (outcome === 'caught') {
+      return highlightPlay.outcome === 'caught' && (catcherId ? highlightPlay.catcher_id === catcherId : !highlightPlay.catcher_id);
+    }
+    return highlightPlay.outcome === outcome;
   };
 
   return (
-    <section className="dv-pad" aria-label="Scoring">
-      <div className={showHeading ? 'dv-pad-head' : 'dv-sr'}>
-        <h2 className="dv-h2 dv-truncate">{heading}</h2>
-        {action}
+    <div className="dv-out">
+      {heading && (
+        <h2 className={showHeading ? 'dv-pad-heading' : 'dv-sr'}>{heading}</h2>
+      )}
+      <div className="dv-spec3">
+        <button
+          type="button"
+          className="dv-spec-btn"
+          data-now={isCurrent('self_sink') || undefined}
+          disabled={disabled}
+          onClick={() => onRecord({ outcome: 'self_sink' })}
+        >
+          Self-sink
+        </button>
+        <button
+          type="button"
+          className="dv-spec-btn dv-spec-sink"
+          data-now={isCurrent('sink') || undefined}
+          disabled={disabled}
+          onClick={() => onRecord({ outcome: 'sink' })}
+        >
+          Sink +1
+        </button>
+        <button
+          type="button"
+          className="dv-spec-btn"
+          data-now={isCurrent('invalid') || undefined}
+          disabled={disabled}
+          onClick={onShortLow}
+        >
+          Short / low
+        </button>
       </div>
-      <div className="dv-pad-body">
-        <div className="dv-pad-minor">
-          {onRoof && <button type="button" className="dv-btn" disabled={disabled} onClick={onRoof}>Off roof</button>}
-          <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'self_sink' })}>Self-sink</button>
-          <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'sink' })}>Sink +1</button>
-          <button type="button" className="dv-btn" disabled={disabled} onClick={() => setInvalid(true)}>Short / low</button>
-        </div>
-        <div className="dv-pad-grid">
-          {defenders.map((id) => (
-            <button key={id} className="dv-btn dv-catch" data-team={defendingTeam} disabled={disabled} onClick={() => record({ outcome: 'caught', catcherId: id })}>
-              <PlayerAvatar id={id} name={names[id]} url={avatars[id]} size={32} />
-              <span className="dv-truncate">{names[id]} <small>caught</small></span>
-            </button>
-          ))}
-        </div>
-        <div className="dv-finishes">
-          <button type="button" className="dv-btn dv-btn-team" data-team={throwingTeam} disabled={disabled} onClick={() => record({ outcome: 'point' })}>Point +1</button>
-          <button type="button" className="dv-btn dv-dead" disabled={disabled} onClick={() => record({ outcome: 'caught' })}>Dead</button>
-          <button type="button" className="dv-btn" disabled={disabled} onClick={() => record({ outcome: 'miss' })}>Miss</button>
-        </div>
+
+      <div ref={catchRowRef} className="dv-catch2">
+        {defenders.map((id) => (
+          <button
+            key={id}
+            type="button"
+            className="dv-catch-pill"
+            data-team={defendingTeam}
+            data-now={isCurrent('caught', id) || undefined}
+            disabled={disabled}
+            onClick={() => onRecord({ outcome: 'caught', catcherId: id })}
+          >
+            <PlayerAvatar id={id} name={names[id]} url={avatars[id]} size={34} />
+            <span className="dv-truncate">
+              {names[id]}
+              <em>caught</em>
+            </span>
+          </button>
+        ))}
       </div>
-      <BottomSheet open={invalid} onClose={() => setInvalid(false)} title={`${names[throwerId]} threw`}>
-        <div className="dv-calls">
-          {INVALID_CALLS.map(({ label, detail, characteristics }) => (
-            <button key={label} className="dv-btn" aria-label={label} disabled={disabled} onClick={() => record({ outcome: 'invalid', characteristics })}>
-              <ThrowArc characteristics={characteristics} />
-              <span>{label}<small>{detail}</small></span>
-            </button>
-          ))}
-        </div>
-      </BottomSheet>
-    </section>
+
+      <div className="dv-prim3">
+        <button
+          type="button"
+          className="dv-prim-btn dv-prim-point"
+          data-now={isCurrent('point') || undefined}
+          disabled={disabled}
+          onClick={() => onRecord({ outcome: 'point' })}
+        >
+          Point <small>+1</small>
+        </button>
+        <button
+          type="button"
+          className="dv-prim-btn dv-prim-dead"
+          data-now={isCurrent('caught') || undefined}
+          disabled={disabled}
+          onClick={() => onRecord({ outcome: 'caught' })}
+        >
+          Dead
+        </button>
+        <button
+          type="button"
+          className="dv-prim-btn"
+          data-now={isCurrent('miss') || undefined}
+          disabled={disabled}
+          onClick={() => onRecord({ outcome: 'miss' })}
+        >
+          Miss
+        </button>
+      </div>
+    </div>
   );
 }

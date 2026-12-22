@@ -53,7 +53,7 @@ function expectScore(blue, clay) {
   expect(screen.getByTestId('score-clay').textContent).toBe(String(clay));
 }
 
-describe('Dice v2 (Roman ride)', () => {
+describe('Dice live referee', () => {
   beforeEach(() => {
     resetDiceV2Cache();
     vi.restoreAllMocks();
@@ -85,12 +85,12 @@ describe('Dice v2 (Roman ride)', () => {
     it('starts with animations on and remembers turning them off across games', () => {
       const animations = () => screen.getByRole('switch', { name: 'Animations' });
       try {
-        tap('Game options');
+        tap('More');
         expect(animations().getAttribute('aria-checked')).toBe('true');
         fireEvent.click(animations());
         cleanup();
         renderV2('/dice/demo');
-        tap('Game options');
+        tap('More');
         expect(animations().getAttribute('aria-checked')).toBe('false');
       } finally {
         localStorage.removeItem('dice.motion');
@@ -112,6 +112,14 @@ describe('Dice v2 (Roman ride)', () => {
       expectScore(1, 0);
     });
 
+    it('supports 1-4 keyboard shortcuts to switch the active thrower', () => {
+      fireEvent.keyDown(window, { key: '4' });
+      expect(pad().getByRole('heading', { name: 'Riley threw' })).toBeTruthy();
+      tap('Point +1');
+      expectScore(0, 1);
+      expect(lastPlay()).toBe('Riley scored');
+    });
+
     it('keeps the next slot when the same thrower takes an extra toss', () => {
       tap('Miss');
       tap('Alex');
@@ -120,25 +128,21 @@ describe('Dice v2 (Roman ride)', () => {
       expect(pad().getByRole('heading', { name: 'Sam threw' })).toBeTruthy();
     });
 
-    it('shows two recent rows and returns from history and stats in place', async () => {
+    it('keeps all recorded throws on the rail and opens Stats over the card', () => {
       tap('Point +1');
       tap('Miss');
       tap('Self-sink');
-      expect(screen.queryByRole('button', { name: /Alex scored/ })).toBeNull();
-      tap('Log · 3');
       expect(screen.getByRole('button', { name: /Alex scored/ })).toBeTruthy();
-      tap('‹ Play');
+      expect(screen.getByRole('button', { name: /Sam missed/ })).toBeTruthy();
       tap('Stats');
       expect(screen.getByRole('table')).toBeTruthy();
-      tap('‹ Play');
+      tap('Close');
+      expect(screen.queryByRole('table')).toBeNull();
       tap('Undo');
       expectScore(1, 0);
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Redo' }).disabled).toBe(false));
-      tap('Redo');
-      expectScore(2, 0);
     });
 
-    it('shows the sink in the play log until undone', () => {
+    it('shows the sink card on the rail until undone', () => {
       tap('Sink +1');
       expect(screen.getByRole('button', { name: /Alex sank it/ })).toBeTruthy();
       tap('Undo');
@@ -155,7 +159,7 @@ describe('Dice v2 (Roman ride)', () => {
     });
 
     it('offers a higher target and keeps the score when the trailing team scores', () => {
-      tap('Game options');
+      tap(/Score 0 to 0, open game options/);
       tap(/^Fix the score/);
       raiseScore('Alex & Sam', 5);
       raiseScore('Jordan & Riley', 4);
@@ -182,7 +186,7 @@ describe('Dice v2 (Roman ride)', () => {
       expectScore(0, 0);
     });
 
-    it('scores every FIFA finish for the right team and players', () => {
+    it('scores every FIFA finish for the right team and players while keeping team sides fixed', () => {
       tap('Miss');
       tap('+ FIFA');
       tap('Swap kicker to Riley');
@@ -233,7 +237,7 @@ describe('Dice v2 (Roman ride)', () => {
       tap('Point +1');
       tap('Point +1');
       tap(/Alex scored/);
-      tap(/FIFA Add/);
+      tap('FIFA', within(screen.getByRole('dialog')));
       tap('Goal +1');
       expectScore(1, 1);
       expect(screen.getByRole('button', { name: /Sam scored/ })).toBeTruthy();
@@ -245,9 +249,8 @@ describe('Dice v2 (Roman ride)', () => {
     it('fixes a past play with one tap and undoes the fix', () => {
       tap('Point +1');
       tap(/Alex scored/);
-      tap(/Result Point/);
-      const sheet = within(screen.getByRole('dialog'));
-      tap('Miss', sheet);
+      const dialog = within(screen.getByRole('dialog'));
+      tap('Miss', dialog);
       expect(screen.queryByRole('dialog')).toBeNull();
       expectScore(0, 0);
       tap('Undo');
@@ -257,7 +260,7 @@ describe('Dice v2 (Roman ride)', () => {
     it('replays a retossed throw with the same player', () => {
       tap('Point +1');
       tap(/Alex scored/);
-      tap('Retoss for Alex');
+      tap('Retoss', within(screen.getByRole('dialog')));
       expectScore(0, 0);
       expect(pad().getByRole('heading', { name: 'Alex retosses' })).toBeTruthy();
       tap('Point +1');
@@ -266,7 +269,8 @@ describe('Dice v2 (Roman ride)', () => {
     });
 
     it('requires confirmation for the selected off-roof team', () => {
-      tap('Off roof');
+      tap('More');
+      tap(/^Off the roof/);
       tap('Riley', within(screen.getByRole('dialog')));
       const track = screen.getByRole('slider', { name: 'Jordan & Riley lose 0–5' });
       fireEvent.keyDown(track, { key: 'Enter' });
@@ -279,7 +283,7 @@ describe('Dice v2 (Roman ride)', () => {
     });
 
     it('finishes, reopens, and restores the game after starting over', () => {
-      tap('Game options');
+      tap('More');
       tap(/^Fix the score/);
       raiseScore('Alex & Sam', 5);
       tap('Set score to 5–0');
@@ -287,7 +291,7 @@ describe('Dice v2 (Roman ride)', () => {
       tap('Finish game');
       expect(screen.getByRole('heading', { name: 'Alex & Sam won 5–0' })).toBeTruthy();
       tap('Reopen to fix a call');
-      tap('Game options');
+      tap('More');
       tap('Start over');
       expectScore(0, 0);
       tap('Undo');
@@ -358,26 +362,6 @@ describe('Dice v2 (Roman ride)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Point +1' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
       expect(send.mock.calls.map(([, , body]) => body.expected_version)).toEqual([0, 1]);
-    });
-
-    it('only redoes a throw at the accepted undo version', async () => {
-      const play = { kind: 'observation', id: 'e5', thrower_id: 'b', outcome: 'point' };
-      const game = gameAt(4, [1, 0]);
-      game.ui_hints.active_events = [play];
-      game.ui_hints.latest_active_event_id = play.id;
-      const load = vi.spyOn(diceV2Api, 'getLiveGame')
-        .mockResolvedValueOnce(game)
-        .mockResolvedValueOnce(gameAt(5, [0, 0]))
-        .mockResolvedValue(gameAt(6, [0, 1]));
-      vi.spyOn(diceV2Api, 'sendLiveCommand').mockResolvedValue({ accepted_version: 5, last_sequence: 7 });
-      renderV2('/dice/live/m1');
-      fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-      const redo = screen.getByRole('button', { name: 'Redo' });
-      await waitFor(() => expect(redo.disabled).toBe(false));
-      fireEvent.focus(window);
-      await waitFor(() => expectScore(0, 1));
-      expect(load).toHaveBeenCalledTimes(3);
-      expect(redo.disabled).toBe(true);
     });
 
     it('undoes a finish against the version the finish created', async () => {

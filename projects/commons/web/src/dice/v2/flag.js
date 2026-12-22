@@ -11,15 +11,14 @@ export function clearStaleDiceV2Flag() {
   }
 }
 
-export function useDiceV2Flag({ game }) {
+export function useDiceV2Flag() {
   const location = useLocation();
   const navigate = useNavigate();
   const param = new URLSearchParams(location.search).get('v2');
-  const classic = param === '0' || param === 'false';
 
   useEffect(() => {
     clearStaleDiceV2Flag();
-    if (game || param === null) return;
+    if (param === null) return;
     const params = new URLSearchParams(location.search);
     params.delete('v2');
     const cleanSearch = params.toString();
@@ -27,7 +26,5 @@ export function useDiceV2Flag({ game }) {
       { pathname: location.pathname, search: cleanSearch ? `?${cleanSearch}` : '', hash: location.hash },
       { replace: true },
     );
-  }, [game, param, location.hash, location.pathname, location.search, navigate]);
-
-  return { classic };
+  }, [param, location.hash, location.pathname, location.search, navigate]);
 }

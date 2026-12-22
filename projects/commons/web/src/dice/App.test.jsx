@@ -9,7 +9,6 @@ vi.mock('./useDiceAuth.js', () => ({ useDiceAuth: () => mocks.auth }));
 vi.mock('./DiceHeader.jsx', () => ({ default: () => null }));
 vi.mock('./pages/Home.jsx', () => ({ default: () => <p>Dice home</p> }));
 vi.mock('./pages/LiveLobby.jsx', () => ({ default: ({ auth }) => <p>Live lobby for {auth.profile.user_id}</p> }));
-vi.mock('./pages/LiveGame.jsx', () => ({ default: () => <p>Live game</p> }));
 vi.mock('./pages/VirtualDice.jsx', () => ({ default: () => <p>Virtual Dice</p> }));
 vi.mock('./pages/EloLeaderboard.jsx', () => ({ default: () => <p>ELO players</p> }));
 vi.mock('./pages/Tournaments.jsx', () => ({ default: () => <p>Tournament directory</p> }));
@@ -47,16 +46,9 @@ describe('Dice game links', () => {
     expect(localStorage.getItem('dice.ui.v2')).toBeNull();
   });
 
-  it('allows opening the classic live scorer via ?v2=0 without setting storage', () => {
+  it.each(['', '?v2=1', '?v2=0'])('opens live scoring without opting into a new homepage (%s)', async (query) => {
     mocks.auth = { user: { id: 'u1' }, profile: { user_id: 'u1' }, token: 'token', loading: false };
     localStorage.setItem('dice.ui.v2', '1');
-    renderDice('/dice/live/m1?v2=0');
-    expect(screen.getByText('Live game')).toBeInTheDocument();
-    expect(localStorage.getItem('dice.ui.v2')).toBeNull();
-  });
-
-  it.each(['', '?v2=1'])('opens live scoring without opting into a new homepage (%s)', async (query) => {
-    mocks.auth = { user: { id: 'u1' }, profile: { user_id: 'u1' }, token: 'token', loading: false };
     vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(null);
     vi.spyOn(diceV2Api, 'getLiveGame').mockRejectedValue(new Error('Game unavailable'));
     renderDice('/dice/live/m1' + query);
