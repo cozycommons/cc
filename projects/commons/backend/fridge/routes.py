@@ -1324,7 +1324,7 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
     start, end = wanted or (0, size - 1)
     if row is None:
         try:
-            row = wait_for_range(fridge, item_id, start, end)
+            row = wait_for(fridge, item_id, start)
         except FridgeError as error:
             if usage_counts:
                 record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
