@@ -18,6 +18,7 @@ export FRIDGE_FREEZER=/path/to/freezer
 ./fridge thaw photos/2026/trip ./restored --member img/001.jpg
 ./fridge table put steps.jsonl --table rl/steps --partition 2026-12
 ./fridge query "SELECT count(*) FROM rl_steps"
+./fridge thaw photos/album-1 out --match 'result.json'
 ./fridge usage photos --unused-days 180
 ```
 

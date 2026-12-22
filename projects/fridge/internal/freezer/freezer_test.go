@@ -258,6 +258,39 @@ func TestThawMemberUsesRangedReads(t *testing.T) {
 	}
 }
 
+func TestThawMatchingRestoresOnlyMatchingFiles(t *testing.T) {
+	f := open(t, t.TempDir(), testKeys(t))
+	src := filepath.Join(t.TempDir(), "run")
+	noise := make([]byte, 3<<20)
+	rand.Read(noise)
+	write(t, filepath.Join(src, "a/video.mp4"), noise)
+	for i := range 20 {
+		write(t, filepath.Join(src, fmt.Sprintf("game-%02d/out/result.json", i)), fmt.Appendf(nil, "game %d", i))
+	}
+	write(t, filepath.Join(src, "result.json"), []byte("top"))
+	write(t, filepath.Join(src, "a/not-result.json"), []byte("no"))
+	s, err := f.Freeze(ctx, src, FreezeOptions{Namespace: "games/test", Name: "many", Class: "regenerable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for glob, files := range map[string]int{"result.json": 21, "game-0?/*.json": 10, "*result.json": 22} {
+		dest := t.TempDir()
+		res, err := f.ThawMatching(ctx, s.ID, glob, dest)
+		if err != nil || res.Files != files || res.BytesRead > s.Packed/10 {
+			t.Fatalf("%s: %+v %v", glob, res, err)
+		}
+		if got := string(read(t, filepath.Join(dest, "game-07/out/result.json"))); got != "game 7" {
+			t.Fatalf("%s: %q", glob, got)
+		}
+		if _, err := os.Stat(filepath.Join(dest, "a/video.mp4")); err == nil {
+			t.Fatalf("%s fetched the video", glob)
+		}
+	}
+	if _, err := f.ThawMatching(ctx, s.ID, "*.wav", t.TempDir()); !errors.Is(err, ErrNoMember) {
+		t.Fatalf("no match = %v", err)
+	}
+}
+
 func TestHostileNamesStayInsideTheFreezer(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "freezer")
 	k := testKeys(t)
