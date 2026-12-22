@@ -58,7 +58,7 @@ const BROWSER_MULTIPLAYER_GAMES = [
     to: '/arcade?game=mw2',
     tags: ['Play in Browser', 'Bots'],
     summary:
-      'Modern Warfare 2 and 3 multiplayer maps against bots or friends, streamed from your own game folder or Cozy Fridge.',
+      'Modern Warfare 3 on Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps need the files from your own PC copy.',
     meta: 'Xbox · FPS · 2009',
     cta: 'Open game',
   },

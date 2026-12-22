@@ -139,8 +139,8 @@ const CLASSICS = {
   mw2: {
     genre: 'Xbox · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2009,
     renderer: 'WebGPU',
-    summary: 'Modern Warfare 2 and 3 multiplayer maps against bots or friends, streamed from your own game folder or Cozy Fridge.',
-    highlights: ['Bots', 'Friends relay', 'Gamepad support'],
+    summary: 'Modern Warfare 3 on Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps need the files from your own PC copy.',
+    highlights: ['Bots', 'Friends relay', 'Gamepad support', 'First load takes a few minutes'],
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Sprint: 'Shift', Reload: 'R', Release: 'Esc'},
   },
   'minecraft-beta': {
