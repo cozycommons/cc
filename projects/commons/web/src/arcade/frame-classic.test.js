@@ -319,7 +319,7 @@ it('cycles Digit1-Digit9 weapons on older Boxhead titles without native prev/nex
   send.mockRestore();
 });
 
-it('loads the Flash text library from beside the movie instead of the Ruffle CDN', async () => {
+it('loads the Flash text library and pictures from beside the movie', async () => {
   const {player, loaded} = setupFrame();
   new Function(source)();
   window.dispatchEvent(new MessageEvent('message', {
@@ -333,7 +333,12 @@ it('loads the Flash text library from beside the movie instead of the Ruffle CDN
   }));
   await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
 
-  const requested = 'https://cdn.ruffle.rs/pub/swz/tlf/2.0.0.232/textLayout_2.0.0.232.swz';
-  const [from, to] = player.config.urlRewriteRules.find(([pattern]) => pattern.test(requested));
-  expect(requested.replace(from, to)).toMatch(/\/assets\/classic\/plants-vs-zombies\/textLayout_2\.0\.0\.232\.swz$/);
+  const served = (requested) => {
+    const [from, to] = player.config.urlRewriteRules.find(([pattern]) => pattern.test(requested));
+    return requested.replace(from, to);
+  };
+  expect(served('https://cdn.ruffle.rs/pub/swz/tlf/2.0.0.232/textLayout_2.0.0.232.swz'))
+    .toMatch(/\/assets\/classic\/plants-vs-zombies\/textLayout_2\.0\.0\.232\.swz$/);
+  expect(served('https://api.cozycommons.dev/arcade/images/interface/background1.jpg'))
+    .toMatch(/\/assets\/classic\/plants-vs-zombies\/images\/interface\/background1\.jpg$/);
 });

@@ -835,7 +835,9 @@ addEventListener('message', async event => {
       rules.unshift([new RegExp('^https?://' + origin.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '/api(?:[?].*)?$'), base + '/compat/api']);
     }
     const movieUrl = base + '/assets/' + launch.entry;
-    rules.push([/^https:\/\/cdn\.ruffle\.rs\/pub\/swz\/tlf\/[\d.]+\/(textLayout_[\d.]+\.swz)$/, movieUrl.replace(/[^/]*$/, '') + '$1']);
+    const movieFolder = movieUrl.replace(/[^/]*$/, '');
+    rules.push([/^https:\/\/cdn\.ruffle\.rs\/pub\/swz\/tlf\/[\d.]+\/(textLayout_[\d.]+\.swz)$/, movieFolder + '$1']);
+    rules.push([/^https?:\/\/[^/]+\/arcade\/(images\/.+)$/, movieFolder + '$1']);
     // Untrusted movies get no ExternalInterface (Ruffle installs it only with script
     // access and full networking) and no URL navigation. URLLoader, sockets and
     // loads stay available, fenced by this frame's connect-src.
