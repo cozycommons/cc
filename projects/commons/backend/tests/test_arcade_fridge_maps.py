@@ -855,6 +855,25 @@ def test_a_failed_store_call_asks_the_game_to_retry(monkeypatch, tmp_path, metho
     assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/a.map").content == b"payload"
 
 
+@pytest.mark.parametrize("method", ["library", "members"])
+def test_a_failed_file_list_asks_the_game_to_retry_instead_of_looking_empty(monkeypatch, tmp_path, method):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    ticket = issue_launch_ticket(ctx.owner_id, "mw2", ctx.env.digest)["ticket"]
+    ctx.fridge.add_library(ctx.owner_id, "mw2", "arcade", [("zone/a.ff", b"payload", "application/octet-stream")])
+    listing = f"/arcade/w/{ticket}/arcade/mw2/fridge/files"
+
+    def disconnect(*args, **kwargs):
+        raise httpx.RemoteProtocolError("Server disconnected")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(ctx.fridge, method, disconnect)
+        response = ctx.player.get(listing)
+        assert response.status_code == 503
+        assert response.headers["retry-after"] == "5"
+
+    assert [item["path"] for item in ctx.player.get(listing).json()["files"]] == ["zone/a.ff"]
+
+
 def test_repeated_ranges_of_a_hot_file_skip_the_store(monkeypatch, tmp_path):
     ctx = _setup_fridge_env(monkeypatch, tmp_path)
     ctx.fridge.add_library(ctx.owner_id, "halo-ce", "arcade", [("a.map", b"0123456789", "application/octet-stream")])
