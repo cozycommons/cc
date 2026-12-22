@@ -453,7 +453,7 @@ function matchesFilter(game, filter) {
 
 export default function ModeLobby({
   games, hub, detail, guest, photo, canSignIn, signInHref = '/account', recentBest, history, boards,
-  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, fridge, children, ready = true,
+  recipes, coopRooms, onPlayRecipe, onMode, onHost, launching, invite, guestSeat, children, ready = true,
   externalServices = [], launchingExternal = '', onLaunchExternal,
 }) {
   const [catalogFilter, setCatalogFilter] = useState('all');
@@ -553,7 +553,6 @@ export default function ModeLobby({
           </ul>
         </section>}
         {guestSeat}
-        {!detail && fridge}
         {detail ? <section className="portal-panel portal-detail" aria-labelledby="portal-title">
           <h2 id="portal-title"><Gamepad2 />{detail.title}</h2>
           <div className="portal-feature">

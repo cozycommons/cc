@@ -9,7 +9,6 @@ import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
 import ModeLobby, {rstrisHubFor, BOXHEAD_ORDER} from './ModeLobby';
-import FridgeShelf from '../fridge/FridgeShelf.jsx';
 import RunHistory from './RunHistory';
 import Leaderboards, {BOARD_MODES} from './Leaderboards';
 import TouchControls from './TouchControls';
@@ -830,7 +829,7 @@ export default function Arcade() {
               </section>
             ) : null}
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} signInHref={signInHref} recentBest={recentBest}
-          recipes={recipes} coopRooms={coopRooms} launching={launching} fridge={!guest && <FridgeShelf request={request} />}
+          recipes={recipes} coopRooms={coopRooms} launching={launching}
           externalServices={guest ? [] : externalServices} launchingExternal={launchingExternal} onLaunchExternal={launchExternal}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
           {ready && <>
