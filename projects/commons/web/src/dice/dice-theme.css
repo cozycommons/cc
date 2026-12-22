@@ -467,7 +467,7 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 13px 14px 16px;
+  padding: 11px 14px 14px;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--accent-gold) 52%, var(--border-subtle));
   border-radius: var(--radius-lg);
@@ -484,6 +484,30 @@
   color: var(--accent-clay-deep);
   font-size: 28px;
   line-height: 0.9;
+}
+
+.jk-dice .jk-home-streak-dice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.jk-dice .jk-home-streak-die {
+  display: block;
+  flex: none;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--accent-gold-deep) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-gold) 20%, var(--surface-card));
+  fill: var(--accent-clay-deep);
+}
+
+.jk-dice .jk-home-streak-more {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--accent-clay-deep);
+  margin-left: 1px;
 }
 
 .jk-dice .jk-home-streak-track {

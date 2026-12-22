@@ -23,7 +23,7 @@ describe('StreakDetail', () => {
     render(<MemoryRouter initialEntries={['/dice/stats/streaks/u1']}><Routes><Route path="/dice/stats/streaks/:userId" element={<StreakDetail />} /></Routes></MemoryRouter>);
 
     expect(await screen.findByText('Alpha')).toBeInTheDocument();
-    expect(screen.getByText('WIN STREAK')).toBeInTheDocument();
+    expect(screen.getByText('RANKED WIN STREAK')).toBeInTheDocument();
     expect(screen.getByText('ACTIVE')).toBeInTheDocument();
     expect(screen.getByText('BEST')).toBeInTheDocument();
     expect(screen.getByText('ACTIVE').previousSibling).toHaveTextContent('2');
