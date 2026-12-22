@@ -245,12 +245,11 @@ describe('H1Lobby', () => {
     const onLaunchUri = vi.fn();
     renderLobby('/arcade/h1', { onLaunchUri });
 
-    await screen.findByText('Create a Private MWR Room');
-    expect(screen.getByTestId('h1-fridge-saves-badge').textContent).toContain('h1-saves');
-    expect(screen.getByTestId('h1-fridge-saves-badge').textContent).toContain('Steam owns 60 GB base game');
+    await screen.findByText('Open a private room');
+    await waitFor(() => expect(screen.getByTestId('h1-fridge-saves-badge').textContent).toContain('backed up in your Cozy Fridge'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Shipment FFA Chaos' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create Private Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open private room' }));
     await screen.findByText('Room h1-abc123');
     expect(createdBody.map).toBe('mp_shipment');
     expect(createdBody.gametype).toBe('dm');

@@ -131,11 +131,11 @@ const CLASSICS = {
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
   bo1: {
-    genre: 'Xbox 360 · System Link', by: 'Cozy Fridge · Native Windows · WebGPU', site: 'WebGPU / Native', year: 2010,
+    genre: 'Xbox 360 · FPS', by: 'Treyarch', site: 'WebGPU', year: 2010,
     renderer: 'WebGPU',
-    summary: 'Zombies (4P) and Multiplayer (18P) over System Link. Instant Cozy Fridge 8 MiB chunked streaming (bo1-game + bo1-tu11), Local Native Windows (bo1zm.exe, 4P split-screen), or Browser WebGPU with local ISO + TU11 OPFS fallback.',
-    highlights: ['Cozy Fridge chunked streaming (bo1-game + bo1-tu11)', 'Local Native Windows (bo1zm.exe · 4P split-screen)', 'Browser WebGPU + OPFS fallback', '10.36.0.0/24 System Link relay'],
-    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C / Ctrl', Reload: 'R', Interact: 'F', Grenade: 'G', 'ADS / Aim': 'Right click', Scoreboard: 'Tab', Drawer: 'F9'},
+    summary: 'Hold out in Kino der Toten or fight over Nuketown in your browser, played from your own copy in Cozy Fridge.',
+    highlights: ['Zombies for 4', 'Multiplayer for 18', 'Friends rooms', 'Starts in about a minute'],
+    controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Aim: 'Right click', Jump: 'Space', Crouch: 'C', 'Reload / Use': 'R', 'Switch weapon': '1', Grenade: 'G', Tactical: 'Q', Knife: 'F', Sprint: 'Shift', Pause: 'Enter / Esc'},
   },
   mw2: {
     genre: 'PC · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2011,
@@ -168,7 +168,7 @@ const H1_SPOTLIGHT_ENTRY = {
 
 const BO1_ENTRY = {
   id: 'bo1',
-  title: 'Call of Duty: Black Ops (BO1)',
+  title: 'Call of Duty: Black Ops',
   kind: 'server',
   group: 'Friends Servers',
 };
@@ -249,7 +249,7 @@ function GameCard({game, modeCount, onLaunch, launching, priority = false}) {
   const directShell = Boolean(game.id === 'rstris' && game.shell && onLaunch);
   const badge = isXbox(game)
     ? xboxBadge(game)
-    : game.id === 'bo1' ? 'Fridge · WebGPU · Native'
+    : game.id === 'bo1' ? 'WebGPU · Friends'
     : game.id === 'minecraft-beta' ? 'Cozy Allowlist'
     : info?.badge ? info.badge
     : game.coop ? '2P Co-op' : game.id === 'rstris' ? modeCount + (modeCount === 1 ? ' mode' : ' modes') : null;
@@ -323,7 +323,7 @@ function XboxSpotlight({games, featured, guest, onPlay, launching, ready}) {
     setRequested(true);
     setOpen(true);
   }
-  return <section className="portal-spotlight" data-release={isLauncher ? 'new' : undefined} aria-labelledby="portal-spotlight-title">
+  return <section className="portal-spotlight" data-game={game.id} data-release={isLauncher ? 'new' : undefined} aria-labelledby="portal-spotlight-title">
     <button type="button" className="portal-spot-art" onClick={showInfo} {...preload} aria-label={'About ' + game.title}>
       <Cover game={game} priority />
     </button>

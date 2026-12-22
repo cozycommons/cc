@@ -506,6 +506,13 @@ def test_signed_in_member_first_class_web_bundle_launch(monkeypatch, tmp_path):
     assert player.get(f"/arcade/w/{expired}/").status_code == 404
 
 
+def test_arcade_address_on_the_api_host_leads_back_to_the_site(monkeypatch):
+    api = TestClient(_make_app(monkeypatch, origin=None).app, base_url=API)
+    response = api.get("/arcade", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "https://cozycommons.dev/arcade"
+
+
 def test_halo_wasm_redirects_across_tickets_to_immutable_compressed_asset(monkeypatch):
     env = _make_app(monkeypatch, origin=PLAYER)
     member_a = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
