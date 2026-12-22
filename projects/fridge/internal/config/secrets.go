@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"slices"
 	"sync"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/keystore"
@@ -42,13 +43,20 @@ func (s *Secrets) Backend() string {
 		switch {
 		case s.keychain == nil || s.mode == BackendFile:
 			s.backend = BackendFile
-		case s.mode == BackendOS || keystore.Probe(s.keychain):
+		case s.mode == BackendOS || s.keychainInUse() || keystore.Probe(s.keychain):
 			s.backend = BackendOS
 		default:
 			s.backend = BackendFile
 		}
 	})
 	return s.backend
+}
+
+func (s *Secrets) keychainInUse() bool {
+	return slices.ContainsFunc(Accounts, func(name string) bool {
+		_, err := s.keychain.Get(name)
+		return err == nil
+	})
 }
 
 func (s *Secrets) keychainFor(name string) keystore.Store {

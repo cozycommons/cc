@@ -189,14 +189,7 @@ func TestMigrateInterruptedBeforeDelete(t *testing.T) {
 
 type lying struct{ keystore.Memory }
 
-func (l *lying) Get(name string) ([]byte, error) {
-	if name == probeName {
-		return l.Memory.Get(name)
-	}
-	return []byte("wrong"), nil
-}
-
-const probeName = "probe"
+func (l *lying) Get(string) ([]byte, error) { return []byte("wrong"), nil }
 
 func TestMigrateKeepsFileOnMismatch(t *testing.T) {
 	p := osHome(t, &lying{})
@@ -233,5 +226,17 @@ func TestMigrateNeedsKeychain(t *testing.T) {
 	p, _ := ResolveWith(untouchable{t})
 	if _, err := p.Secrets().Migrate(); !errors.Is(err, ErrFileKeystore) {
 		t.Fatal(err)
+	}
+}
+
+type readOnlyKeychain struct{ *keystore.Memory }
+
+func (readOnlyKeychain) Set(string, []byte) error { return errors.New("wrote to the keychain") }
+
+func TestSavedLoginIsReadWithoutProbing(t *testing.T) {
+	keychain := readOnlyKeychain{&keystore.Memory{Entries: map[string][]byte{DriveClient: []byte("client")}}}
+	s := newSecrets(Paths{Home: t.TempDir()}, keychain, map[string]bool{}, "")
+	if v, err := s.Get(DriveClient); err != nil || string(v) != "client" {
+		t.Fatalf("%q %v", v, err)
 	}
 }
