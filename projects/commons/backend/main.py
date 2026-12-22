@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 from analytics import router as analytics_router
 from admin.routes import router as admin_router
@@ -49,7 +49,7 @@ from bikes.routes import router as bikes_router
 from sousvide.routes import router as sousvide_router
 from chefs.routes import router as chefs_router
 from fridge.origin import ContentOriginGuard
-from fridge.routes import env_cache_config, reconcile_cache, router as fridge_router
+from fridge.routes import STORE_TIMEOUT_SECONDS, env_cache_config, reconcile_cache, router as fridge_router
 from coach.assets import shared_asset_store as shared_coach_assets
 from coach.routes import router as coach_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
@@ -184,7 +184,8 @@ app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
 app.include_router(sousvide_router, prefix="/sousvide")
 app.include_router(chefs_router, prefix="/chefs")
-app.state.fridge_supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+app.state.fridge_supabase = create_client(
+    SUPABASE_URL, SUPABASE_SERVICE_KEY, ClientOptions(postgrest_client_timeout=STORE_TIMEOUT_SECONDS))
 app.include_router(fridge_router, prefix="/fridge")
 app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")

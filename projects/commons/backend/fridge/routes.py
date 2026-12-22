@@ -52,6 +52,7 @@ MAX_CHUNK = 64 << 20
 MAX_LIBRARY_BODY = 16 << 20
 CACHE_LIST = 2000
 WAIT_SECONDS = 30.0
+STORE_TIMEOUT_SECONDS = 20
 MAX_WAITERS = 8
 POLL_SECONDS = 0.5
 SWEEP_SECONDS = 300.0
@@ -265,24 +266,40 @@ def current_node(request: Request, fridge: Store = Depends(store)) -> dict:
     return node
 
 
-async def body(request: Request, model: type[BaseModel], limit: int | None = None) -> BaseModel:
-    if limit is None:
-        raw = await request.body()
-    else:
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw.extend(chunk)
-            if len(raw) > limit:
-                raise FridgeError(413, 'too_large')
+async def raw_body(request: Request) -> bytes:
+    return await request.body()
+
+
+async def library_body(request: Request) -> bytes:
+    declared = request.headers.get('content-length')
+    if declared is not None:
+        try:
+            length = int(declared)
+        except ValueError:
+            raise FridgeError(422, 'invalid_request') from None
+        if length < 0:
+            raise FridgeError(422, 'invalid_request')
+        if length > MAX_LIBRARY_BODY:
+            raise FridgeError(413, 'too_large')
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > MAX_LIBRARY_BODY:
+            raise FridgeError(413, 'too_large')
+    return bytes(raw)
+
+
+def parsed[Form: BaseModel](raw: bytes, model: type[Form]) -> Form:
     try:
-        return model.model_validate_json(bytes(raw))
+        return model.model_validate_json(raw)
     except ValidationError:
         raise FridgeError(422, 'invalid_request') from None
 
 
 @router.post('/enroll', status_code=201)
-async def enroll(request: Request, fridge: Store = Depends(store)):
-    form = await body(request, Enroll)
+def enroll(request: Request,
+           raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Enroll)
     if not enroll_allowed(request.client.host if request.client else 'unknown'):
         raise FridgeError(429, 'rate_limited')
     fridge.forget_stale_enrollments()
@@ -299,8 +316,9 @@ async def enroll(request: Request, fridge: Store = Depends(store)):
 
 
 @router.post('/enroll/{enrollment_id}/poll')
-async def poll(enrollment_id: UUID, request: Request, fridge: Store = Depends(store)):
-    form = await body(request, Poll)
+def poll(enrollment_id: UUID,
+         raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Poll)
     enrollment = fridge.polled_enrollment(str(enrollment_id), digest(form.poll_token))
     if not enrollment:
         raise FridgeError(404, 'not_found')
@@ -378,15 +396,17 @@ def node_me(node=Depends(current_node), fridge: Store = Depends(store)):
 
 
 @router.post('/node/heartbeat')
-async def heartbeat(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    form = await body(request, Heartbeat)
+def heartbeat(node=Depends(current_node),
+              raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Heartbeat)
     fridge.heartbeat(node['id'], form.has_drive, form.version)
     return {'server_time': datetime.now(timezone.utc).isoformat()}
 
 
 @router.post('/node/handoffs', status_code=201)
-async def send_handoff(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    form = await body(request, Handoff)
+def send_handoff(node=Depends(current_node),
+                 raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Handoff)
     if not node['has_drive']:
         raise FridgeError(403, 'forbidden')
     target = fridge.node(str(form.to_node_id))
@@ -411,8 +431,9 @@ def ack_handoff(handoff_id: UUID, node=Depends(current_node), fridge: Store = De
 
 
 @router.post('/node/objects')
-async def report_object(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    form = await body(request, ObjectReport)
+def report_object(node=Depends(current_node),
+                  raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, ObjectReport)
     record = form.model_dump(by_alias=True, exclude={'replica'})
     outcome = fridge.report_object(node['owner_user_id'], record, form.replica.drive_account_label,
                                    form.replica.verified_sha256)
@@ -432,7 +453,7 @@ def mirror(since: int = 0, node=Depends(current_node), fridge: Store = Depends(s
 @router.post('/node/tasks/claim')
 async def claim(request: Request, wait_seconds: Annotated[int, Query(ge=0, le=MAX_CLAIM_WAIT_SECONDS)] = 0,
                 node=Depends(current_node), fridge: Store = Depends(store)):
-    form = await body(request, Claim)
+    form = parsed(await raw_body(request), Claim)
     kinds = sorted(set(form.kinds))
     lease_seconds = HELD_CLAIM_LEASE_SECONDS if wait_seconds else LEASE_SECONDS
     task = None
@@ -470,14 +491,16 @@ def task_heartbeat(task_id: UUID, beat: TaskBeat | None = None, node=Depends(cur
 
 
 @router.post('/node/tasks/{task_id}/complete')
-async def task_complete(task_id: UUID, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    form = await body(request, Complete)
+def task_complete(task_id: UUID, node=Depends(current_node),
+                  raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Complete)
     return settled(fridge.settle(str(task_id), node['id'], 'complete', LEASE_SECONDS, result=form.result))
 
 
 @router.post('/node/tasks/{task_id}/fail')
-async def task_fail(task_id: UUID, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    form = await body(request, Fail)
+def task_fail(task_id: UUID, node=Depends(current_node),
+              raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Fail)
     return settled(fridge.settle(str(task_id), node['id'], 'fail', LEASE_SECONDS, code=form.code))
 
 
@@ -811,8 +834,9 @@ def item_view(item: dict) -> dict:
 
 
 @router.post('/node/enrollments/{enrollment_id}/approve')
-async def node_approve(enrollment_id: UUID, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    form = await body(request, NodeApproval)
+def node_approve(enrollment_id: UUID, node=Depends(current_node),
+                 raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, NodeApproval)
     outcome = fridge.node_approve(str(enrollment_id), node['id'], form.age_public_key, form.witness)
     if outcome == 'approved':
         return {'state': 'approved'}
@@ -826,25 +850,17 @@ def get_settings(user=Depends(current_user), fridge: Store = Depends(store)):
 
 
 @router.put('/settings')
-async def put_settings(request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
-    form = await body(request, Settings)
+def put_settings(user=Depends(current_user),
+                 raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Settings)
     saved = fridge.save_settings(str(user.id), form.model_dump(exclude_none=True))
     return {'auto_approve_tailnet': saved['auto_approve_tailnet'], 'cache_ttl_hours': saved['cache_ttl_hours']}
 
 
 @router.post('/node/library')
-async def publish(request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
-    raw_length = request.headers.get('content-length')
-    if raw_length is not None:
-        try:
-            declared = int(raw_length)
-        except ValueError:
-            raise FridgeError(422, 'invalid_request') from None
-        if declared < 0:
-            raise FridgeError(422, 'invalid_request')
-        if declared > MAX_LIBRARY_BODY:
-            raise FridgeError(413, 'too_large')
-    form = await body(request, Publish, MAX_LIBRARY_BODY)
+def publish(request: Request, node=Depends(current_node),
+            raw: bytes = Depends(library_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Publish)
     outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
                              [member.model_dump() for member in form.members], form.app)
     if outcome == 'not_found':
@@ -897,13 +913,13 @@ def list_library_grants(library_id: UUID, request: Request, user=Depends(current
 
 
 @router.post('/library/{library_id}/grants', status_code=201)
-async def create_library_grant(library_id: UUID, request: Request, user=Depends(current_user_live),
-                               fridge: Store = Depends(store)):
+def create_library_grant(library_id: UUID, request: Request, user=Depends(current_user_live),
+                         raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
     require_live_user(user)
     if app_caller_scope(request)[0] is not None:
         raise FridgeError(403, 'forbidden')
     owned_library(fridge, str(user.id), library_id)
-    form = await body(request, GrantCreate)
+    form = parsed(raw, GrantCreate)
     if not grant_lookup_allowed(str(user.id)):
         raise FridgeError(429, 'rate_limited')
     grantee_user_id = fridge.find_member(form.grantee)
@@ -950,8 +966,9 @@ def ticket(library_id: UUID, request: Request, user=Depends(current_user), fridg
 
 
 @router.post('/library/{library_id}/warm')
-async def warm(library_id: UUID, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
-    form = await body(request, Warm)
+def warm(library_id: UUID, request: Request, user=Depends(current_user),
+         raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, Warm)
     config = cache_config(request)
     app_slug, _ = app_caller_scope(request)
     entry = readable_library(fridge, str(user.id), library_id, app_slug)

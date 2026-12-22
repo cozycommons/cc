@@ -34,6 +34,7 @@ from typing import Any, Iterator, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
@@ -433,7 +434,7 @@ async def _fridge_owner_user_id(request: Request) -> str:
         if claims is None:
             raise HTTPException(401, "Invalid or expired BO1 Fridge token.")
         return claims["user_id"]
-    user = current_user(request, await bearer(request))
+    user = await run_in_threadpool(current_user, request, await bearer(request))
     uid = str(getattr(user, "id", "") or "")
     if not uid:
         raise HTTPException(401, "Sign in with Cozy Commons to access your BO1 Fridge library.")
