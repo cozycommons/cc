@@ -39,7 +39,8 @@ MAX_UNPACKED = 600 * 1024 * 1024
 FRAME_RATES = {0, 60, 100, 144, 240}
 GAME_KINDS = {"rstris", "flash", "wasm", "web_bundle"}
 ASPECT_RATIO = re.compile(r"^[1-9]\d{0,3}/[1-9]\d{0,3}$")
-OPTIONAL_GAME_META = ("kind", "description", "aspect", "coop", "group", "controls_hint", "thumb", "web_root")
+OPTIONAL_GAME_META = ("kind", "description", "aspect", "coop", "group", "controls_hint", "thumb", "web_root", "age_band")
+AGE_BANDS = ("toddler", "older")
 COMPRESSED_WEB_TYPES = frozenset({
     "application/wasm", "text/javascript", "text/javascript; charset=utf-8", "application/javascript",
 })
@@ -216,6 +217,8 @@ def check_games(bundle: Package) -> None:
             raise ValueError("Invalid game kind")
         if "aspect" in game and (not isinstance(game["aspect"], str) or not ASPECT_RATIO.fullmatch(game["aspect"])):
             raise ValueError("Invalid game aspect ratio")
+        if "age_band" in game and game["age_band"] not in AGE_BANDS:
+            raise ValueError("Invalid game age band")
         if "coop" in game and not isinstance(game["coop"], bool):
             raise ValueError("Invalid game coop flag")
         for text_key in ("description", "group", "controls_hint"):
