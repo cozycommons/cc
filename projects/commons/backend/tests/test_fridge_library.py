@@ -217,7 +217,7 @@ def warm(lib, *paths):
 
 
 @needs_database
-def test_reservation_evicts_least_recent_hot_items_and_refuses_when_pinned_and_queued_fill_the_cap(fridge, tmp_path):
+def test_reservation_evicts_least_recent_hot_items_and_refuses_past_the_members_half(fridge, tmp_path):
     client, (alice, _), sql = fridge
     settings = config(tmp_path)
     lib = library_for(client, alice, settings)
@@ -233,7 +233,8 @@ def test_reservation_evicts_least_recent_hot_items_and_refuses_when_pinned_and_q
     assert states(lib)['a.mp4'] == ('cold', False) and states(lib)['b.mp4'] == ('hot', False)
 
     b_item = cache.item_id(lib.library_id, 'b.mp4')
-    assert lib.browser.post(f'/fridge/cache/{b_item}/pin').json() == {'pinned': True}
+    limited = lib.browser.post(f'/fridge/cache/{b_item}/pin')
+    assert (limited.status_code, limited.json()) == (507, {'error': {'code': 'pin_limit'}})
     full = warm(lib, 'a.mp4')
     assert (full.status_code, full.json()) == (507, {'error': {'code': 'cache_full'}})
     assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND params->>'path'='a.mp4'") == '1'
@@ -243,9 +244,23 @@ def test_reservation_evicts_least_recent_hot_items_and_refuses_when_pinned_and_q
 
     usage = lib.browser.get('/fridge/cache').json()
     assert {k: usage[k] for k in ('used_bytes', 'reserved_bytes', 'cap_bytes', 'pinned_bytes')} == {
-        'used_bytes': 40, 'reserved_bytes': 40, 'cap_bytes': 100, 'pinned_bytes': 40}
+        'used_bytes': 40, 'reserved_bytes': 40, 'cap_bytes': 100, 'pinned_bytes': 0}
     assert sorted((i['path'], i['state'], i['pinned']) for i in usage['items']) == [
-        ('b.mp4', 'hot', True), ('c.mp4', 'queued', False)]
+        ('b.mp4', 'hot', False), ('c.mp4', 'queued', False)]
+
+
+@needs_database
+def test_a_members_stalled_thaws_leave_the_other_half_for_everyone_else(fridge, tmp_path):
+    client, (alice, bob), _ = fridge
+    settings = config(tmp_path)
+    mine, theirs = library_for(client, alice, settings), library_for(client, bob, settings)
+    assert warm(mine, 'a.mp4').json()['items'][0]['state'] == 'queued'
+    held = warm(mine, 'b.mp4')
+    assert (held.status_code, held.json()) == (507, {'error': {'code': 'cache_full'}})
+    assert warm(theirs, 'a.mp4').json()['items'][0]['state'] == 'queued'
+    assert fill(theirs, 'a.mp4')['state'] == 'hot'
+    assert theirs.browser.post(f"/fridge/cache/{cache.item_id(theirs.library_id, 'a.mp4')}/pin").json() == {
+        'pinned': True}
 
 
 @needs_database
@@ -253,9 +268,12 @@ def test_pins_hold_at_most_half_the_cap_and_one_thaw_task_per_item(fridge, tmp_p
     client, (alice, _), sql = fridge
     settings = config(tmp_path)
     lib = library_for(client, alice, settings)
-    warm(lib, 'a.mp4', 'b.mp4')
     assert warm(lib, 'a.mp4', 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
-    assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND kind='thaw'") == '2'
+    assert warm(lib, 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
+    assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND kind='thaw'") == '1'
+    assert fill(lib, 'a.mp4')['state'] == 'hot'
+    assert warm(lib, 'b.mp4').json()['items'][0]['state'] == 'queued'
+    assert fill(lib, 'b.mp4')['state'] == 'hot'
     a_item, b_item = (cache.item_id(lib.library_id, p) for p in ('a.mp4', 'b.mp4'))
     assert lib.browser.post(f'/fridge/cache/{a_item}/pin').json() == {'pinned': True}
     limited = lib.browser.post(f'/fridge/cache/{b_item}/pin')

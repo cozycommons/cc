@@ -332,6 +332,12 @@ Rules:
   not fit, it answers 507 `cache_full`. A member larger than
   `FRIDGE_CACHE_MAX_ITEM_BYTES` (default 4 GiB) is 413 `too_large`. Pinned
   items may hold at most half the cap; a pin past that is 507 `pin_limit`.
+- **Member share.** Queued, filling and pinned items cannot be evicted, so
+  each member may hold at most half the cap in them. A reservation past that
+  is 507 `cache_full` and a pin past it is 507 `pin_limit`, so one member's
+  stalled thaws or pins always leave the other half for everyone else. Hot
+  unpinned items do not count: one member may still fill the whole cap with
+  them while nobody else needs the room.
 - **TTL.** Each access sets `expires_at` to now plus `cache_ttl_hours`. A sweep
   at most every 5 minutes, and every reservation, deletes expired unpinned
   items. Pinned items never expire.
