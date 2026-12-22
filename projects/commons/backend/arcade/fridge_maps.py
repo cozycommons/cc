@@ -132,7 +132,9 @@ def _refusal_response(refusal: StoreRefusal, base_headers: dict[str, str]) -> JS
     return JSONResponse({"error": {"code": refusal.code}}, status_code=status, headers=headers)
 
 
-def list_fridge_files(request: Request | None, owner_user_id: str | None, game_id: str) -> list[FridgeMapAsset]:
+def list_fridge_files(
+    request: Request | None, owner_user_id: str | None, game_id: str, *, strict: bool = False,
+) -> list[FridgeMapAsset]:
     """Return every allowed file, with its library path, from the owner's app-scoped Fridge libraries matching ``game_id``."""
     if not owner_user_id or not controls.GAME_ID.fullmatch(game_id):
         return []
@@ -143,6 +145,8 @@ def list_fridge_files(request: Request | None, owner_user_id: str | None, game_i
         entries = _matching_libraries(fridge, owner_user_id, game_id)
     except Exception:
         logger.warning("arcade fridge library lookup failed for game %s", game_id, exc_info=True)
+        if strict:
+            raise
         return []
     found: list[FridgeMapAsset] = []
     for entry in entries:
@@ -150,6 +154,8 @@ def list_fridge_files(request: Request | None, owner_user_id: str | None, game_i
             found.extend(_library_files(fridge, entry, owner_user_id, game_id))
         except Exception:
             logger.warning("arcade fridge member lookup failed for library %s", entry["id"], exc_info=True)
+            if strict:
+                raise
     return found
 
 
@@ -236,9 +242,13 @@ def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id
 
 def fridge_files_listing(request: Request, owner_user_id: str, game_id: str, base_headers: dict[str, str]) -> JSONResponse:
     """List the owner's Fridge files for a web_bundle game with their library paths."""
+    try:
+        assets = list_fridge_files(request, owner_user_id, game_id, strict=True)
+    except Exception:
+        return _refusal_response(StoreRefusal("unavailable"), base_headers)
     seen: set[str] = set()
     files = []
-    for asset in list_fridge_files(request, owner_user_id, game_id):
+    for asset in assets:
         key = asset.member_path.lower()
         if key in seen:
             continue
