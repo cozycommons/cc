@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
+import {playerAssetUrl, playerBase, webBundleHash, webBundleQuery} from './playerOrigin.js';
 
 const API = 'https://api.example.test/';
 const PLAYER = 'https://play.example.test/';
@@ -46,5 +46,20 @@ describe('webBundleHash', () => {
   it('omits the Fridge API for an unexpected game id', () => {
     const hash = new URLSearchParams(webBundleHash({launch_url: 'https://play.example.test/arcade/w/wl.tok/', game: '../x'}));
     expect(hash.has('fridge_api')).toBe(false);
+  });
+});
+
+describe('webBundleQuery', () => {
+  it('starts Modern Warfare in a match with bots', () => {
+    expect(webBundleQuery({game: 'mw2'}, null)).toBe('?play=1&bots=4');
+  });
+
+  it('keeps the room for a friend joining by link', () => {
+    expect(webBundleQuery({game: 'mw2'}, 'room-1234')).toBe('?play=1&bots=4&room=room-1234');
+    expect(webBundleQuery({game: 'pinball'}, 'room-1234')).toBe('?room=room-1234');
+  });
+
+  it('adds nothing for other games or an unsafe room', () => {
+    expect(webBundleQuery({game: 'pinball'}, '../x')).toBe('');
   });
 });
