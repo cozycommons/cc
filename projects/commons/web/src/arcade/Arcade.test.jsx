@@ -779,7 +779,7 @@ it('does not show the focus-loss overlay while on-screen touch controls are acti
  expect(screen.queryByRole('button', {name: /Click to keep playing/})).toBeNull();
 });
 
-it('launches hosted worlds with POST and opens the returned SSO url', async () => {
+function mockHostedWorldLaunch(launchResponse) {
  shared.bundle = {
   installed: true,
   can_install: false,
@@ -790,19 +790,33 @@ it('launches hosted worlds with POST and opens the returned SSO url', async () =
   if (url.endsWith('/arcade/external')) {
    return {ok: true, json: async () => ({services: [{id: 'sample-world', title: 'Sample World', group: 'Hosted Worlds', sso_enabled: true}]})};
   }
-  if (url.endsWith('/arcade/external/sample-world/launch')) {
-   return {ok: true, json: async () => ({url: 'https://world.example.test/auth/cozy?ticket=abc'})};
-  }
+  if (url.endsWith('/arcade/external/sample-world/launch')) return launchResponse;
   return base(url, options);
  });
- const openSpy = vi.spyOn(window, 'open').mockReturnValue({});
+ const launchTab = {opener: window, location: {replace: vi.fn()}, close: vi.fn()};
+ const openSpy = vi.spyOn(window, 'open').mockReturnValue(launchTab);
+ return {launchTab, openSpy};
+}
+
+it('launches a hosted world with POST in exactly one new tab', async () => {
+ const {launchTab, openSpy} = mockHostedWorldLaunch({ok: true, json: async () => ({url: 'https://world.example.test/auth/cozy?ticket=abc'})});
  renderArcade('/arcade');
+ const here = window.location.href;
  fireEvent.click(await screen.findByRole('button', {name: 'Sample World'}));
- await waitFor(() => expect(openSpy).toHaveBeenCalledWith(
-  'https://world.example.test/auth/cozy?ticket=abc',
-  '_blank',
-  'noopener,noreferrer',
- ));
+ await waitFor(() => expect(launchTab.location.replace).toHaveBeenCalledWith('https://world.example.test/auth/cozy?ticket=abc'));
+ expect(launchTab.location.replace).toHaveBeenCalledTimes(1);
+ expect(openSpy).toHaveBeenCalledTimes(1);
+ expect(launchTab.opener).toBeNull();
+ expect(launchTab.close).not.toHaveBeenCalled();
+ expect(window.location.href).toBe(here);
  const launchCall = fetch.mock.calls.find(([url]) => url.endsWith('/arcade/external/sample-world/launch'));
  expect(launchCall?.[1]?.method).toBe('POST');
+});
+
+it('closes the new tab when a hosted world cannot launch', async () => {
+ const {launchTab} = mockHostedWorldLaunch({ok: false, status: 503, json: async () => ({detail: 'World is offline.'})});
+ renderArcade('/arcade');
+ fireEvent.click(await screen.findByRole('button', {name: 'Sample World'}));
+ await waitFor(() => expect(launchTab.close).toHaveBeenCalledTimes(1));
+ expect(launchTab.location.replace).not.toHaveBeenCalled();
 });
