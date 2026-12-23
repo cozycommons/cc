@@ -28,11 +28,12 @@ Clicking the game's card on `/arcade` routes to `/arcade/{game}?play=1`, which e
 
 When `play=1` is present in `location.search`, `#launcher` MUST NOT paint even for a single frame.
 
-1. Place a synchronous inline `<script>` in `<head>` right after the stylesheet link:
+1. Load a small synchronous `direct.js` in `<head>` right after the stylesheet link. Do not write it inline: bundles are served with `script-src 'self'`, so an inline script never runs on the live site.
    ```html
-   <script>
-     if (/[?&]play=1\b/.test(location.search)) document.documentElement.classList.add('<prefix>-direct');
-   </script>
+   <script src="direct.js"></script>
+   ```
+   ```js
+   if (/[?&]play=1\b/.test(location.search)) document.documentElement.classList.add('<prefix>-direct');
    ```
 2. Hide `#launcher` and show `#<prefix>-direct-splash` purely via CSS rules keyed on `html.<prefix>-direct`:
    ```css
@@ -79,7 +80,7 @@ Never force players to download an entire multi-gigabyte disc pack up front.
 
 The overlay passes full match configuration into the engine before initialization so the engine boots straight into gameplay (skipping its legacy title screen and lobby when supported):
 
-- **Halo CE (`OpenCE`):** Sets `window.__COZY_DEFER_AUTOPLAY__ = /[?&]play=1\b/.test(location.search) && !/[?&]perf=1\b/.test(location.search)`, writes display/bot/input settings to OPFS `config.toml` (without overwriting saved `localStorage` bot prefs when URL overrides are used), streams the target `.map`, injects `HALO_NETWORK_TEST=...` settings via `multiplayerLaunch()`, and calls `app.play()`. Note: for `?play=1&mode=campaign&mission=<file>`, the splash streams only that mission + core files and hands off cleanly to OpenCE's campaign menu (OpenCE does not yet accept a direct campaign mission boot flag).
+- **Halo CE (`OpenCE`):** `direct.js` sets `window.__COZY_DEFER_AUTOPLAY__` for `?play=1` so the engine waits for the overlay, which writes display/bot/input settings to OPFS `config.toml` (without overwriting saved `localStorage` bot prefs when URL overrides are used), streams the target `.map`, injects `HALO_NETWORK_TEST=...` settings via `multiplayerLaunch()`, and calls `app.play()`. Note: for `?play=1&mode=campaign&mission=<file>`, the splash streams only that mission + core files, then starts the mission itself through OpenCE's `map` option (`init.txt`, `map_name levels\<id>\<id>`). `mission=all` opens the menus. Use the start page to resume a checkpoint.
 - **Battlefront (`openbf`):** Sets `window.openbf.launch` with `{ v: 1, kind: 'instant' | 'campaign' | 'galactic' | 'room', ... }` (plus optional explicit `?name=` -> `playerName`), including `options: { bots, heroes, aiHeroes, dlcHeroes }` for Instant Action and `{ relayUrl, ticket, role, map, mode, era, difficulty, bots, heroes, aiHeroes, dlcHeroes, awards, cheats, players }` for hosted Rooms. Browser rooms always pass `players: 1` so the host starts immediately into live battle and friends join in progress; on `wasm32`, `peer.rebuild` is omitted (`None`) because OS threads cannot spawn in WASM, so desync checks use the guest-fallback path without a host background self-check thread.
 - **Phase transition:** Keep the splash visible through `fetching` and `building` (including relay `NetWait` handshake, with a 25s status hint if waiting on a host); remove `html.<prefix>-direct` only when gameplay actually starts (`phase === 'playing'` / `app.isStarted()`), or when an error/end sheet appears.
 
