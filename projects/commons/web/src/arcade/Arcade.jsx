@@ -210,6 +210,9 @@ export default function Arcade() {
   // Rstris Friends uses native swipe/tap gestures on touch devices; keep the D-pad opt-in for shell.
   const [touch, setTouch] = useState(isTouchDevice);
   const [shellPad, setShellPad] = useState(false);
+  const [shellPerfHud, setShellPerfHud] = useState(false);
+  const shellPerfHudRef = useRef(shellPerfHud);
+  shellPerfHudRef.current = shellPerfHud;
   const [haptics, setHaptics] = useState(false);
   const standalone = Boolean(
     window.matchMedia?.('(display-mode: standalone)').matches
@@ -287,15 +290,28 @@ export default function Arcade() {
     const prevAppTitle = titleMeta?.getAttribute('content') ?? null;
     if (titleMeta) titleMeta.setAttribute('content', 'Cozy Arcade');
 
+    let preconnect = null;
+    try {
+      const origin = new URL(player, location.href).origin;
+      if (origin !== location.origin) {
+        preconnect = document.createElement('link');
+        preconnect.rel = 'preconnect';
+        preconnect.href = origin;
+        preconnect.crossOrigin = 'anonymous';
+        document.head.append(preconnect);
+      }
+    } catch { /* ignore invalid origin */ }
+
     return () => {
       manifest.remove();
+      if (preconnect) preconnect.remove();
       if (existingIcon && prevIconHref != null) existingIcon.setAttribute('href', prevIconHref);
       if (addedIcon) addedIcon.remove();
       if (statusMeta && prevStatus != null) statusMeta.setAttribute('content', prevStatus);
       if (addedStatus) addedStatus.remove();
       if (titleMeta && prevAppTitle != null) titleMeta.setAttribute('content', prevAppTitle);
     };
-  }, []);
+  }, [player]);
 
   useEffect(() => {
     const themeMeta = document.head.querySelector('meta[name="theme-color"]');
@@ -495,7 +511,9 @@ export default function Arcade() {
       const {type} = event.data || {};
       if (type === 'arcade-ready') {
         const baseSettings = ephemeral ? GUEST_SETTINGS : settings;
-        const launchSettings = classicCabinet ? {...baseSettings, display: classicDisplayRef.current} : baseSettings;
+        const launchSettings = classicCabinet
+          ? {...baseSettings, display: classicDisplayRef.current}
+          : shell ? {...baseSettings, display: {perfHud: shellPerfHudRef.current}} : baseSettings;
         send({type: 'arcade-launch', launch, settings: launchSettings});
       }
       if (type === 'arcade-input-ready') {
@@ -835,6 +853,12 @@ export default function Arcade() {
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('runs', event)}>Your runs</button>}
         {touchAvailable && padOn && navigator.vibrate && <button type="button" aria-pressed={haptics}
           onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}
+        <button type="button" aria-pressed={shellPerfHud} onMouseDown={event => event.preventDefault()}
+          onClick={() => setShellPerfHud(value => {
+            const next = !value;
+            frame.current?.contentWindow?.postMessage({type: 'arcade-display', perfHud: next}, frameOrigin);
+            return next;
+          })}>Perf</button>
         <button type="button" onMouseDown={event => event.preventDefault()}
           onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
       </div>

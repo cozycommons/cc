@@ -716,10 +716,55 @@ const UPSCALE_MODES = new Set(['crisp', 'pixel', 'smooth', 'perf']);
 const UPSCALE_LABELS = {crisp: 'HD Sharp', pixel: 'Pixel Crisp', smooth: 'Smooth HD', perf: 'Max FPS'};
 const UPSCALE_QUALITY = {crisp: 'high', pixel: 'high', smooth: 'best', perf: 'low'};
 const BOXHEAD_RATES = new Set([0, 60, 100, 120, 144]);
+const DISPLAY_FPS_TIERS = [60, 100, 120, 144, 165, 240];
+
+function snapDisplayFps(hz, isTouch) {
+  const cap = isTouch ? 120 : 240;
+  if (!Number.isFinite(hz) || hz < 50) return 60;
+  let best = 60;
+  let bestDiff = Infinity;
+  for (const tier of DISPLAY_FPS_TIERS) {
+    if (tier > cap) break;
+    const diff = Math.abs(hz - tier);
+    if (diff < bestDiff) { best = tier; bestDiff = diff; }
+  }
+  return best;
+}
+
+function detectDisplayFps(isTouch) {
+  if (typeof requestAnimationFrame !== 'function') return Promise.resolve(60);
+  return new Promise(resolve => {
+    const dts = [];
+    let last = 0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (dts.length < 4) return resolve(60);
+      dts.sort((a, b) => a - b);
+      const median = dts[Math.floor(dts.length / 2)];
+      resolve(snapDisplayFps(1000 / median, isTouch));
+    };
+    const timer = setTimeout(finish, 180);
+    const step = ts => {
+      if (done) return;
+      if (last > 0) {
+        const dt = ts - last;
+        if (dt >= 2 && dt <= 50) dts.push(dt);
+      }
+      last = ts;
+      if (dts.length >= 8) return finish();
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
 
 function bindDisplay(player, initial) {
   let mode = UPSCALE_MODES.has(initial.upscale) ? initial.upscale : '';
   let hudOn = Boolean(initial.perfHud);
+  const displayLabel = initial.detectedFps ? `${initial.detectedFps} Hz` : 'Native';
   const hud = document.querySelector('#perf');
   let rafId = null;
   let lastTs = 0;
@@ -757,7 +802,7 @@ function bindDisplay(player, initial) {
       const sorted = [...deltas].sort((a, b) => a - b);
       const avg = deltas.reduce((sum, v) => sum + v, 0) / deltas.length;
       const p99 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
-      const label = UPSCALE_LABELS[mode] || 'Native';
+      const label = UPSCALE_LABELS[mode] || displayLabel;
       hud.textContent = `${Math.round(1000 / avg)} fps · ${avg.toFixed(1)} ms (p99 ${p99.toFixed(0)} ms) · hitches ${hitches} · ${label}`;
     }
     rafId = requestAnimationFrame(stepHud);
@@ -771,7 +816,7 @@ function bindDisplay(player, initial) {
     lastTs = 0;
     lastPaint = 0;
     hud.hidden = false;
-    hud.textContent = `Measuring… · ${UPSCALE_LABELS[mode] || 'Native'}`;
+    hud.textContent = `Measuring… · ${UPSCALE_LABELS[mode] || displayLabel}`;
     if (rafId === null) rafId = requestAnimationFrame(stepHud);
   };
   applyUpscale(mode);
@@ -805,9 +850,13 @@ addEventListener('message', async event => {
     const battlePractice = launch.trusted === true && launch.game === 'battle-practice';
     const pinnedPractice = practicing || battlePractice;
     const bridged = pinnedPractice || (shelled && launch.bridge === true);
-    const runtime = await loadPlayer(base + '/player/' + (bridged ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled);
+    const isTouchDevice = Boolean(window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    const [runtime, detectedFps] = await Promise.all([
+      loadPlayer(base + '/player/' + (bridged ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled),
+      shelled ? detectDisplayFps(isTouchDevice) : Promise.resolve(0),
+    ]);
     const player = runtime.createPlayer();
-    const syncCanvas = bindDisplay(player, {upscale, perfHud: display.perfHud});
+    const syncCanvas = bindDisplay(player, {upscale, perfHud: display.perfHud, detectedFps});
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
     // Observe the successful record acknowledgement without reading protocol bodies.
     const fetch = window.fetch.bind(window);
@@ -850,6 +899,8 @@ addEventListener('message', async event => {
       scale: 'showAll', forceScale: true, letterbox: 'off',
       wmode: 'direct', logLevel: 'error', maxExecutionDuration: 15,
       quality: UPSCALE_QUALITY[upscale] || 'high',
+    } : shelled ? {
+      wmode: 'direct', logLevel: 'error',
     } : {};
     player.config = {publicPath: base + '/player/', autoplay: 'on', splashScreen: false,
       contextMenu: 'off', openUrlMode: 'deny', urlRewriteRules: rules,
@@ -894,12 +945,12 @@ addEventListener('message', async event => {
         }
       });
     }
-    const isTouchDevice = Boolean(window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
     await player.ruffle().load({url: movieUrl,
       // Ruffle hands an object's values to the movie as they are. The original page
       // URL-encoded them for Flash's own decoding; doing that here garbles them.
       parameters: {...(shelled && launch.shell_mode ? {startMode: launch.shell_mode} : {}),
         ...(shelled && isTouchDevice ? {touch: '1'} : {}),
+        ...(shelled && detectedFps >= 60 ? {displayFps: String(detectedFps)} : {}),
         ...playerVars(launch.player),
         ...roomsVars(rooms),
         ...(launch.state_sync === true ? {stateUrl: base + '/compat/state'} : {}),
