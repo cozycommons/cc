@@ -8,6 +8,7 @@ import { contentSecurityPolicies } from './csp.js'
 import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
+const bo1Rules = path.resolve(__dirname, '../backend/arcade/bo1_web/progress.mjs')
 
 export default defineConfig(({ mode }) => {
   console.log(`🔧 Vite config loading for mode: ${mode}`)
@@ -91,6 +92,7 @@ export default defineConfig(({ mode }) => {
   }
   hashSources(path.resolve(__dirname, 'src'));
   hashSources(designSystem);
+  buildHash.update(fs.readFileSync(bo1Rules));
   for (const filename of ['index.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
   buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness]));
   const buildId = buildHash.digest('hex').slice(0, 16);
@@ -144,7 +146,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      fs: { allow: [__dirname, designSystem] },
+      fs: { allow: [__dirname, designSystem, bo1Rules] },
       port: 8080,
       host: true,
       allowedHosts: codespacesSandbox

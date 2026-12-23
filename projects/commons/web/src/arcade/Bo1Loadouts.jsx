@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Toggle } from '@/components/ui/toggle';
-import { CLASS_LEVEL, CLASS_NAMES, equip, optionsFor, points, rankOf, slotsOf, streakOptions, toggleStreak } from './bo1Progress.js';
+import { CLASS_LEVEL, CLASS_NAMES, equip, optionsFor, points, rankOf, slotsOf, streakOptions, toggleStreak } from '../../../backend/arcade/bo1_web/progress.mjs';
 
 const STREAK_SLOT = 'streaks';
 

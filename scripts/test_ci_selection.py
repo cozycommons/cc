@@ -444,6 +444,9 @@ class SelectionTests(unittest.TestCase):
         small = ci.select(["projects/commons/backend/arcade/routes.py"], TEST_FILES)
         self.assertEqual(small["backend_projects"], ["arcade"])
         self.assertEqual(small["backend_shards"], [1])
+        self.assertEqual(small["frontend_projects"], [])
+        game_page = ci.select(["projects/commons/backend/arcade/bo1_web/progress.mjs"], TEST_FILES)
+        self.assertEqual((game_page["backend_projects"], game_page["frontend_projects"]), (["arcade"], ["arcade"]))
         many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(25))]
         large = ci.select(["projects/commons/backend/main.py"], many_files)
         self.assertEqual(large["backend_shards"], [1, 2])

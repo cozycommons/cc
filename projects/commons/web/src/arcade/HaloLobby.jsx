@@ -454,7 +454,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
                     <button type="button" className="halo-btn" onClick={endMatch} disabled={busy}>End match</button>
                   </div>
                 )}
-                {campaign && <p>Each mission is a 70 to 180 MB download the first time you play it.</p>}
+                {campaign && <p>Each mission is a 70 to 180 MB download the first time you play it. If Halo opens at its own menu, choose Campaign there.</p>}
                 {!campaign && !waitingForHost && (
                   <p>
                     {room && !running

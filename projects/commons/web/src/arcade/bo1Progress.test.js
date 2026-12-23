@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { equip, optionsFor, rankOf, readProgress, slotsOf, streakOptions, toggleStreak, withProgress } from './bo1Progress.js';
+import { equip, matchReport, optionsFor, rankOf, readProgress, slotsOf, streakOptions, toggleStreak, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame, stat } from './bo1SavedGame.fixture.js';
 
 const load = (values) => readProgress(savedGame(values));
@@ -15,6 +15,23 @@ describe('Black Ops saved progress', () => {
     });
     expect(rankOf(load({ xp: 1262500 }))).toMatchObject({ level: 50, left: 0, fraction: 1, next: null });
     expect(rankOf(null)).toMatchObject({ level: 1, points: 0, left: 300 });
+  });
+
+  it('reports a won match, its best gun and the unlocks', () => {
+    const before = load({ xp: 163400, points: 100, kills: 40, deaths: 30, wins: 2, losses: 5 });
+    const after = load({ xp: 182100, points: 1990, kills: 57, deaths: 38, wins: 3, losses: 5, matchStreak: 6, matchGun: 15, matchGunKills: 11 });
+    expect(matchReport(before, after)).toMatchObject({
+      result: 'won', kills: 17, deaths: 8, xp: 18700, points: 1890, streak: 6, weapon: { label: 'MP5K', kills: 11 },
+      before: { level: 22 }, after: { level: 23 }, unlocks: ['Uzi'],
+    });
+  });
+
+  it('tells a loss, a draw and a match that did not count apart', () => {
+    const before = load({ wins: 2, losses: 5, ties: 1 });
+    expect(matchReport(before, load({ wins: 2, losses: 6, ties: 1 })).result).toBe('lost');
+    expect(matchReport(before, load({ wins: 2, losses: 5, ties: 2 })).result).toBe('tied');
+    const leftover = load({ wins: 2, losses: 5, ties: 1, matchStreak: 9, matchGun: 15, matchGunKills: 4 });
+    expect(matchReport(before, leftover)).toMatchObject({ result: null, streak: 0, weapon: null, unlocks: [] });
   });
 
   it('refuses a save of another size or version', () => {

@@ -21,7 +21,7 @@ const MAX_CONTINUE = 2;
 
 const RANKS = {
   bo1: async request => {
-    const [{rankOf, readProgress}, saved] = await Promise.all([import('./bo1Progress.js'), request('web-profiles/bo1')]);
+    const [{rankOf, readProgress}, saved] = await Promise.all([import('../../../backend/arcade/bo1_web/progress.mjs'), request('web-profiles/bo1')]);
     const bytes = readProgress(saved.files || {});
     return bytes && rankOf(bytes);
   },
