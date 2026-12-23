@@ -136,6 +136,19 @@ describe('KidsArcade', () => {
     expect(localStorage.getItem('arcade.kids.catalog.v1')).toBeNull();
   });
 
+  it('plays through the iPad silent switch unless muted, and hands the setting back on leaving', async () => {
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {audioSession: {type: 'auto'}}));
+    const {unmount} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await screen.findByRole('button', {name: 'Play Bath Time'});
+    expect(navigator.audioSession.type).toBe('playback');
+    fireEvent.click(screen.getByRole('button', {name: 'Mute sound'}));
+    expect(navigator.audioSession.type).toBe('auto');
+    fireEvent.click(screen.getByRole('button', {name: 'Unmute calm sound'}));
+    expect(navigator.audioSession.type).toBe('playback');
+    unmount();
+    expect(navigator.audioSession.type).toBe('auto');
+  });
+
   it('launches Flash Kids games in the isolated /arcade/frame player', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', {name: 'Play Silly Head'}));

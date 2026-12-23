@@ -12,14 +12,20 @@ function audio() {
     if (!Context) return null;
     context = new Context();
     master = context.createGain();
-    master.gain.value = 0.5;
-    master.connect(context.destination);
+    const limiter = context.createDynamicsCompressor();
+    limiter.threshold.value = -10;
+    limiter.ratio.value = 10;
+    master.connect(limiter).connect(context.destination);
     noise = context.createBuffer(1, context.sampleRate, context.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
   }
   if (context.state !== 'running') void context.resume().catch(() => {});
   return context;
+}
+
+export function playInSilentMode(on) {
+  if (navigator.audioSession) navigator.audioSession.type = on ? 'playback' : 'auto';
 }
 
 export function unlockKidsSound() {
