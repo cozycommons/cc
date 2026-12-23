@@ -53,6 +53,7 @@ export function parseArgs(args) {
       state: { type: 'string', default: 'empty' },
       role: { type: 'string' },
       viewport: { type: 'string', default: '390x844' },
+      browser: { type: 'string', default: 'chromium' },
       out: { type: 'string' },
       interactive: { type: 'boolean', default: false },
       'skip-build': { type: 'boolean', default: false },
@@ -64,6 +65,7 @@ export function parseArgs(args) {
   }
   if (!['empty', 'seeded'].includes(values.state)) throw new Error('State must be empty or seeded');
   if (values.role !== undefined) resolveRole(values.role);
+  if (!['chromium', 'webkit'].includes(values.browser)) throw new Error('Browser must be chromium or webkit');
   if (values.out === '') throw new Error('Output directory must not be empty');
   if (!/^\d+x\d+$/.test(values.viewport)) throw new Error('Viewport must use WxH');
   return {
@@ -71,6 +73,7 @@ export function parseArgs(args) {
     state: values.state,
     role: values.role,
     viewport: viewportSize(...values.viewport.split('x').map(Number)),
+    browser: values.browser,
     out: values.out,
     interactive: values.interactive,
     skipBuild: values['skip-build'],
@@ -359,7 +362,7 @@ async function waitForWorker(port, worker, signal) {
   }
 }
 
-async function resolveChromium(projectDir) {
+async function resolveBrowser(projectDir, browserName = 'chromium') {
   const locations = [projectDir, repoRoot, path.join(repoRoot, 'projects/workout')];
   for (const location of new Set(locations)) {
     const require = createRequire(path.join(location, 'package.json'));
@@ -371,10 +374,58 @@ async function resolveChromium(projectDir) {
         if (error.code !== 'MODULE_NOT_FOUND') throw error;
         continue;
       }
-      return require(entry).chromium;
+      return require(entry)[browserName];
     }
   }
   throw new Error('Playwright is missing. Install the project dependencies or the Workout dev dependencies.');
+}
+
+function inspectOverlays() {
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const issues = [];
+  const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')];
+  let visibleCount = 0;
+  for (const dialog of dialogs) {
+    const rect = dialog.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const style = getComputedStyle(dialog);
+    if (style.display === 'none' || style.visibility === 'hidden') continue;
+    visibleCount += 1;
+    const labelledBy = dialog.getAttribute('aria-labelledby');
+    const label = dialog.getAttribute('aria-label') ||
+      (labelledBy ? document.getElementById(labelledBy)?.textContent?.trim() : '') ||
+      dialog.getAttribute('role');
+    if (rect.left < -1 || rect.top < -1 || rect.right > viewportWidth + 1 || rect.bottom > viewportHeight + 1) {
+      issues.push({
+        kind: 'overlay-viewport-overflow',
+        label,
+        bounds: {
+          x: Math.round(rect.x), y: Math.round(rect.y),
+          width: Math.round(rect.width), height: Math.round(rect.height),
+        },
+        viewport: { width: viewportWidth, height: viewportHeight },
+      });
+    }
+    for (const button of dialog.querySelectorAll('button')) {
+      const btnRect = button.getBoundingClientRect();
+      if (btnRect.width <= 0 || btnRect.height <= 88) continue;
+      const lines = (button.innerText || '').split('\n').map(line => line.trim()).filter(Boolean);
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const textHeight = range.getBoundingClientRect().height;
+      if (lines.length <= 2 && textHeight > 0 && textHeight < btnRect.height * 0.45) {
+        issues.push({
+          kind: 'stretched-overlay-button',
+          label,
+          button: (button.textContent || button.getAttribute('aria-label') || '').trim().slice(0, 80),
+          buttonHeight: Math.round(btnRect.height),
+          textHeight: Math.round(textHeight),
+        });
+      }
+    }
+  }
+  return { count: visibleCount, hasIssues: issues.length > 0, issues };
 }
 
 function inspectOverflow() {
@@ -477,15 +528,18 @@ export function classifyHttpErrors(origin, expectations, responses, consoleError
 export function diagnosticsPassed(diagnostics) {
   return !diagnostics.consoleErrors.some(error => !error.expected) && !diagnostics.pageErrors.length &&
     !diagnostics.unexpectedDialogs.length && !diagnostics.httpErrors.some(error => !error.expected) &&
-    !diagnostics.missingHttpStatuses.length;
+    !diagnostics.missingHttpStatuses.length && !diagnostics.overlays?.hasIssues &&
+    !(diagnostics.overlayIssues?.length);
 }
 
-export async function createDriver(browser, origin, viewport, expectedHttpStatuses = []) {
+export async function createDriver(browser, origin, viewport, expectedHttpStatuses = [], browserName = 'chromium') {
   const context = await browser.newContext({ viewport, serviceWorkers: 'block', timezoneId: 'UTC' });
   context.setDefaultTimeout(10_000);
   context.setDefaultNavigationTimeout(requestTimeout);
   const blockedRequests = new WeakSet();
-  const events = { consoleErrors: [], pageErrors: [], requestFailures: [], httpErrors: [], unexpectedDialogs: [] };
+  const events = {
+    consoleErrors: [], pageErrors: [], requestFailures: [], httpErrors: [], unexpectedDialogs: [], overlayIssues: [],
+  };
   await context.route('**/*', (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -515,13 +569,15 @@ export async function createDriver(browser, origin, viewport, expectedHttpStatus
       events.httpErrors.push({ url: response.url(), method: response.request().method(), status: response.status() });
     }
   });
-  const session = await context.newCDPSession(page);
-  session.on('Log.entryAdded', ({ entry }) => {
-    if (entry.level === 'error') {
-      events.consoleErrors.push({ message: entry.text, url: entry.url, source: entry.source });
-    }
-  });
-  await session.send('Log.enable');
+  if (browserName === 'chromium') {
+    const session = await context.newCDPSession(page);
+    session.on('Log.entryAdded', ({ entry }) => {
+      if (entry.level === 'error') {
+        events.consoleErrors.push({ message: entry.text, url: entry.url, source: entry.source });
+      }
+    });
+    await session.send('Log.enable');
+  }
   page.on('console', (message) => {
     if (!['error', 'assert'].includes(message.type())) return;
     if (message.args().length || !message.text()) {
@@ -615,10 +671,16 @@ export async function createDriver(browser, origin, viewport, expectedHttpStatus
       return navigate(() => page.goto(url.href, { waitUntil: 'load' }));
     },
     reload: () => navigate(() => page.reload({ waitUntil: 'load' })),
-    async diagnostics() {
+    async diagnostics({ captureName } = {}) {
       const overflow = await page.evaluate(inspectOverflow);
+      const overlays = await page.evaluate(inspectOverlays);
+      if (captureName && overlays.hasIssues) {
+        for (const issue of overlays.issues) {
+          events.overlayIssues.push({ capture: captureName, ...issue });
+        }
+      }
       return {
-        ...structuredClone(events), overflow,
+        ...structuredClone(events), overflow, overlays,
         ...classifyHttpErrors(origin, expectedHttpStatuses, events.httpErrors, events.consoleErrors),
       };
     },
@@ -760,13 +822,13 @@ function createCapture(driver, evidenceDir, captures) {
     const tools = await driver.webmcp.tools();
     const snapshot = tools.includes('snapshot') ? await driver.webmcp.snapshot() : null;
     await driver.page.screenshot({ path: imagePath, fullPage });
-    const { overflow, ...events } = await driver.diagnostics();
+    const { overflow, overlays, ...events } = await driver.diagnostics({ captureName: name });
     const diagnostics = Object.fromEntries(Object.entries(events).map(([key, entries]) => [key, entries.length]));
     await writeFile(metaPath, JSON.stringify({
       timestamp: new Date().toISOString(), url: driver.page.url(), viewport: driver.page.viewportSize(),
-      note: note ?? null, overflow, webmcp: { tools, snapshot }, diagnostics,
+      note: note ?? null, overflow, overlays, webmcp: { tools, snapshot }, diagnostics,
     }, null, 2) + '\n');
-    const capture = { name, imagePath, metaPath, overflow, webmcpCount: tools.length };
+    const capture = { name, imagePath, metaPath, overflow, overlays, webmcpCount: tools.length };
     captures.push(capture);
     return capture;
   };
@@ -865,7 +927,9 @@ async function makeEvidenceDir(out, slug, now) {
 }
 
 async function main(args, signal) {
-  const { slug, state, role: overrideRole, viewport, out, interactive: isInteractive, skipBuild } = parseArgs(args);
+  const {
+    slug, state, role: overrideRole, viewport, browser: browserName, out, interactive: isInteractive, skipBuild,
+  } = parseArgs(args);
   const app = await loadAppManifest(slug);
   const { projectDir, visibility } = app;
   const role = resolveRole(overrideRole ?? app.defaultRole);
@@ -874,7 +938,7 @@ async function main(args, signal) {
   const today = now.toISOString().slice(0, 10);
   const evidenceDir = await makeEvidenceDir(out, slug, now);
   const captures = [];
-  const base = { slug, state, role, evidenceDir };
+  const base = { slug, state, role, browser: browserName, evidenceDir };
   const tmpDir = await mkdtemp('/tmp/cozy-v-');
   const persistDir = path.join(tmpDir, 'state');
   let build;
@@ -921,18 +985,20 @@ async function main(args, signal) {
       const request = createRequester(origin, signal);
       if (state === 'seeded') await abortable(verifyModule.seed({ request, sql, today, userId, role }), signal);
 
-      const chromium = await resolveChromium(projectDir);
-      const executablePath = process.env.CHROME_EXECUTABLE ||
-        await access('/usr/bin/google-chrome', constants.X_OK).then(() => '/usr/bin/google-chrome', () => undefined);
+      const browserType = await resolveBrowser(projectDir, browserName);
+      const executablePath = browserName === 'chromium'
+        ? (process.env.CHROME_EXECUTABLE ||
+          await access('/usr/bin/google-chrome', constants.X_OK).then(() => '/usr/bin/google-chrome', () => undefined))
+        : undefined;
       signal.throwIfAborted();
-      browser = await chromium.launch({
-        executablePath,
+      browser = await browserType.launch({
+        ...(executablePath ? { executablePath } : {}),
         env: { ...process.env, TMPDIR: tmpDir, XDG_CONFIG_HOME: tmpDir },
         timeout: requestTimeout,
         handleSIGINT: false,
         handleSIGTERM: false,
       });
-      driver = await abortable(createDriver(browser, origin, viewport, preparation.expectedHttpStatuses), signal);
+      driver = await abortable(createDriver(browser, origin, viewport, preparation.expectedHttpStatuses, browserName), signal);
       const capture = createCapture(driver, evidenceDir, captures);
       await abortable(driver.goto('/'), signal);
       await abortable(driver.webmcp.waitForTools(), signal);

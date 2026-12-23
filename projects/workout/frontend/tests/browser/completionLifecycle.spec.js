@@ -71,7 +71,7 @@ test('deleting a run after completion keeps Calendar selected and never saves th
  expect(await page.evaluate(key=>localStorage.getItem(key),snapshotKey)).toBeNull();
  await page.reload();
  await expect(page.getByRole('button',{name:'Review workout completion'})).toHaveCount(0);
- expect(await page.evaluate(key=>localStorage.getItem(key),snapshotKey)).toBeNull();
+ await expect.poll(()=>page.evaluate(key=>localStorage.getItem(key),snapshotKey)).toBeNull();
  expect(counts.completed).toBe(1);
 });
 test('deleting a run during an active workout stays on Calendar and preserves unfinished progress',async({page})=>{
