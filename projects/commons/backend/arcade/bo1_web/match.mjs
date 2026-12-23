@@ -9,7 +9,18 @@ const NEXT_MATCH_CHECKS = 10;
 const UPLOAD_CHECKS = 10;
 const CONNECTING = 3;
 const IN_MATCH = 10;
+const LOBBY_CHECK_MS = 1000;
+const MENU_SETTLE_CHECKS = 3;
+const FRIENDS_CHECKS = 240;
+const LOADING_CHECKS = 300;
+const SEARCH_CHECKS = 20;
+const NEXT_GAME_CHECKS = 15;
+const NOTICE_CHECKS = 6;
+const STEADY_CHECKS = 20;
+const STEADY_FRAMES = 2;
+const STEADY_MATCH_CHECKS = 10;
 const MAX_PLAYERS = 18;
+const MAX_ZOMBIES_PLAYERS = 4;
 const NAME = /^[a-z0-9_]{1,32}$/;
 const ZOMBIES_MAP = /^zombie[a-z0-9_]{1,25}$/;
 const DIFFICULTIES = new Set(['easy', 'normal', 'hard', 'fu']);
@@ -29,6 +40,25 @@ const SYSTEM_LINK = [
   'set cl_timeout 600',
 ];
 
+const LOADING_TIMEOUTS = ['set sv_timeout 60', 'set cl_timeout 600'];
+// A first visit can stop on one frame for 20 seconds while the graphics card prepares the map.
+const ENTERING_TIMEOUTS = ['set sv_timeout 60', 'set cl_timeout 60'];
+const PLAYING_TIMEOUTS = ['set sv_timeout 45', 'set cl_timeout 15'];
+
+const ZOMBIES_LINK = [
+  'disableallclients',
+  'setclientbeingusedandprimary',
+  'xsignin',
+  'systemlink 1',
+  'splitscreen 0',
+  'exec default_systemlink.cfg',
+  'set sv_connectTimeout 600',
+  'set cl_connectTimeout 600',
+  ...LOADING_TIMEOUTS,
+];
+
+const ZOMBIES_START = ['party_readyPercentRequired 0', 'xpartygo'];
+
 const COMBAT_TRAINING = ['set onlinegame 1', 'set xblive_basictraining 1'];
 
 const CLASSES = [
@@ -46,9 +76,11 @@ const CLASSES = [
 export function matchFromParams(params) {
   const kind = params.get('match');
   if (params.get('mode') === 'zm') {
-    if (kind !== 'host' || Number(params.get('players')) !== 1) return null;
-    const map = params.get('map') || '';
-    return { solo: true, map: ZOMBIES_MAP.test(map) ? map : 'zombie_theater' };
+    const players = Math.min(MAX_ZOMBIES_PLAYERS, Math.trunc(Number(params.get('players'))) || 0);
+    if (players < 1 || !(kind === 'host' || (kind === 'join' && players > 1))) return null;
+    const asked = params.get('map') || '';
+    const map = ZOMBIES_MAP.test(asked) ? asked : 'zombie_theater';
+    return players === 1 ? { solo: true, map } : { zombies: true, kind, map, players };
   }
   if (params.get('mode') !== 'mp' || !['host', 'join', 'classes'].includes(kind)) return null;
   const map = params.get('map') || 'mp_nuked';
@@ -159,20 +191,145 @@ export async function openProgress({ storage, token = '', say = () => {}, reques
 
 export function supportsMatches(game, match) {
   if (match.solo) return Boolean(game?._rex_bo1_cmd_char);
+  if (match.zombies) return Boolean(game?._rex_bo1_cmd_char && game._rex_bo1_join_begin && game._rex_bo1_party_count);
   return Boolean(game?._rex_bo1_cmd_char && game._rex_bo1_progress_begin && game._rex_bo1_join_begin);
 }
 
 const NO_PANEL = { open() {}, show() {}, close() {}, skipped: () => false };
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
-export async function runMatch(game, match, { progress, after = NO_PANEL, say = () => {}, sleep = pause, running = () => true }) {
-  const run = (line) => {
+function commandRunner(game) {
+  return (line) => {
     for (const char of line) game._rex_bo1_cmd_char(char.charCodeAt(0));
     game._rex_bo1_cmd_char(0);
   };
+}
+
+export function zombiesHostCommands(match) {
+  return [
+    ...ZOMBIES_LINK,
+    'xblive_rankedmatch 0',
+    'party_timerVisible 0',
+    `set ui_mapname ${match.map}`,
+    'set ui_gametype zom',
+    'xstartpartyhost',
+  ];
+}
+
+// The Zombies menus are a level of their own, so the client counts as connected there too.
+async function runZombiesRoom(game, match, { say, sleep, running }) {
+  const run = commandRunner(game);
+  const hosting = match.kind === 'host';
+  const inMenus = () => game._rex_bo1_in_menus() === 1 && game._rex_bo1_client_state() >= IN_MATCH;
+  const inGame = () => game._rex_bo1_in_menus() === 0 && game._rex_bo1_client_state() >= IN_MATCH;
+  const friends = (count) => `${count} of ${match.players} players`;
+  const until = async (done, checks) => {
+    for (let check = 0; check < checks && running(); check += 1) {
+      if (done()) return true;
+      await sleep(LOBBY_CHECK_MS);
+    }
+    return done();
+  };
+  const notice = () => {
+    if (!game._rex_bo1_dvar_query) return '';
+    for (const char of 'com_errorMessage') game._rex_bo1_cmd_char(char.charCodeAt(0));
+    return Array.from({ length: game._rex_bo1_dvar_query() }, (_, i) => String.fromCharCode(game._rex_bo1_dvar_char(i))).join('');
+  };
+  // The game stays on an error notice until its text is gone, then returns to the menus by itself.
+  const settledInMenus = async () => {
+    let settled = 0;
+    let noticed = 0;
+    return until(() => {
+      const text = notice();
+      if (text) {
+        if (!noticed) say(`${text}. Going back to the menus`);
+        noticed = (noticed + 1) % NOTICE_CHECKS;
+        if (!noticed) run('set com_errorMessage ""');
+      }
+      settled = !text && inMenus() ? settled + 1 : 0;
+      return settled > MENU_SETTLE_CHECKS;
+    }, Infinity);
+  };
+  const playToTheEnd = async () => {
+    const frames = () => game._rex_webgpu_presented_frames?.() ?? 0;
+    let last = frames();
+    let steady = 0;
+    ENTERING_TIMEOUTS.forEach(run);
+    await until(() => {
+      const now = frames();
+      steady = now - last >= STEADY_FRAMES ? steady + 1 : 0;
+      last = now;
+      if (steady === STEADY_CHECKS) PLAYING_TIMEOUTS.forEach(run);
+      return !inGame();
+    }, Infinity);
+  };
+
+  let played = false;
+  while (running()) {
+    if (!await settledInMenus()) return;
+    const kept = played && game._rex_bo1_party_count() > 0;
+    if (played) {
+      say(hosting ? `the next game starts in ${NEXT_GAME_CHECKS} seconds` : 'the game is over, waiting for the host');
+      await until(() => false, NEXT_GAME_CHECKS);
+    }
+    played = false;
+
+    if (kept) LOADING_TIMEOUTS.forEach(run);
+    if (hosting) {
+      if (!kept) zombiesHostCommands(match).forEach(run);
+      let shown = 0;
+      await until(() => {
+        const count = game._rex_bo1_party_count();
+        if (count !== shown) say(`waiting for friends: ${friends(count)}`);
+        shown = count;
+        return count >= match.players;
+      }, kept ? SEARCH_CHECKS : FRIENDS_CHECKS);
+      if (!running()) return;
+      const count = game._rex_bo1_party_count();
+      if (!count) {
+        say('the room did not open, trying again');
+        continue;
+      }
+      say(`starting with ${friends(count)}`);
+      ZOMBIES_START.forEach(run);
+    } else {
+      if (!kept) {
+        ZOMBIES_LINK.forEach(run);
+        say('looking for the host');
+      }
+      while (running() && !game._rex_bo1_party_count()) {
+        game._rex_bo1_join_begin();
+        if (!await until(() => game._rex_bo1_party_count() > 0, SEARCH_CHECKS)) say('no open game yet. If your friends are already playing, you join their next game');
+      }
+      if (!running()) return;
+      say('in the room, waiting for the host to start');
+      await until(() => !inMenus() || !game._rex_bo1_party_count(), Infinity);
+      if (inMenus()) {
+        say('the host left the room, looking again');
+        continue;
+      }
+    }
+
+    await until(() => inGame() || notice(), LOADING_CHECKS);
+    if (!inGame()) {
+      if (!notice()) say('the map did not start. Reload the page to try again');
+      continue;
+    }
+    played = true;
+    say('in the game');
+    await playToTheEnd();
+  }
+}
+
+export async function runMatch(game, match, { progress, after = NO_PANEL, say = () => {}, sleep = pause, running = () => true }) {
+  const run = commandRunner(game);
   if (match.solo) {
     run(`map ${match.map}`);
     say(`starting ${match.map}`);
+    return;
+  }
+  if (match.zombies) {
+    await runZombiesRoom(game, match, { say, sleep, running });
     return;
   }
 
@@ -206,6 +363,9 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, say = 
   else if (match.kind === 'host') host();
   else join('looking for the host');
 
+  const frames = () => game._rex_webgpu_presented_frames?.() ?? 0;
+  let drawn = 0;
+  let steady = 0;
   let playing = false;
   let resting = false;
   let before = null;
@@ -225,9 +385,15 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, say = 
       if (state >= IN_MATCH && !playing) {
         playing = true;
         before = latest;
-        run('set cl_timeout 10');
+        steady = 0;
+        run('set cl_timeout 60');
         say('in the match');
+      } else if (playing) {
+        const now = frames();
+        steady = now - drawn >= STEADY_FRAMES ? steady + 1 : 0;
+        if (steady === STEADY_MATCH_CHECKS) run('set cl_timeout 10');
       }
+      drawn = frames();
       continue;
     }
     if (playing && !resting) {

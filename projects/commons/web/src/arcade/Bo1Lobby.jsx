@@ -248,17 +248,9 @@ function RankSummary({ bytes }) {
   );
 }
 
-function ZombiesNote({ alone }) {
-  if (alone) return <p>Goes straight into your map. The first round may pause while it downloads.</p>;
-  return (
-    <>
-      <p>With friends, Zombies still opens in the game’s own menus:</p>
-      <ol className="cod-steps">
-        <li>Click the game, then press <strong>Enter</strong> on the title screen.</li>
-        <li>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong>, then <strong>System Link</strong>.</li>
-      </ol>
-    </>
-  );
+function ZombiesNote({ players }) {
+  if (players < 2) return <p>Goes straight into your map. To play with friends, invite them first, then press Play.</p>;
+  return <p>Everyone presses Play. The game starts when all {players} of you are in. Latecomers join the next game.</p>;
 }
 
 export default function Bo1Lobby({
@@ -580,7 +572,7 @@ export default function Bo1Lobby({
                 </button>
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
-                  : <ZombiesNote alone={!room || room.members.length === 1} />}
+                  : <ZombiesNote players={room?.members.length ?? 1} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
               <PartyPanel room={room} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>

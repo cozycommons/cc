@@ -230,7 +230,7 @@ describe('Bo1Lobby', () => {
     expect(screen.getByText('10.36.0.1')).toBeTruthy();
     expect(screen.getByText('10.36.0.2')).toBeTruthy();
     expect(await screen.findByText(/not in your Cozy Fridge yet/i)).toBeTruthy();
-    expect(screen.getByText(/With friends, Zombies still opens/)).toBeTruthy();
+    expect(screen.getByText(/starts when all 2 of you are in/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));

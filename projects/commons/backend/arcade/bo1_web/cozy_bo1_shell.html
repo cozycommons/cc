@@ -12,6 +12,8 @@
   #canvas { display: block; width: min(100vw, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; background: #000; outline: none; }
   #boot-splash { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0 1px, transparent 1px 3px), radial-gradient(ellipse 70% 60% at 50% 12%, #4a1a0c 0%, #140c09 48%, #060505 100%); pointer-events: none; transition: opacity 0.2s ease-out; }
   #boot-splash[hidden] { display: none; }
+  #match-note { position: fixed; z-index: 2; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(520px, 88vw); padding: 8px 16px; border-radius: 999px; background: rgba(6, 5, 5, 0.82); color: #f7f1e6; font-size: 14px; text-align: center; pointer-events: none; }
+  #match-note[hidden] { display: none; }
   .splash-card { width: min(560px, 88vw); display: grid; gap: 12px; }
   .splash-over { font: 400 16px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #f08a24; }
   .splash-title { font: 400 clamp(52px, 11vw, 104px)/0.9 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.02em; text-transform: uppercase; color: #f7f1e6; }
@@ -88,6 +90,7 @@
 <body>
 <div id="stage">
   <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
+  <div id="match-note" role="status" hidden></div>
   <div id="boot-splash" hidden aria-live="polite">
     <div class="splash-card">
       <div class="splash-over">Call of Duty</div>
@@ -1255,11 +1258,20 @@
       while (!(Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 30)) {
         await new Promise(function(done) { setTimeout(done, 250); });
       }
+      var note = $('match-note');
+      var noteTimer = 0;
+      var say = function(text) {
+        appendLog('[cozy] ' + text);
+        setStatus(text, 'running');
+        note.textContent = text;
+        note.hidden = false;
+        clearTimeout(noteTimer);
+        if (/^(in the|starting|this copy)/.test(text)) noteTimer = setTimeout(function() { note.hidden = true; }, 8000);
+      };
       if (!matches.supportsMatches(Module, match)) {
-        appendLog('[cozy] this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
+        say('this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
         return;
       }
-      var say = function(text) { appendLog('[cozy] ' + text); setStatus(text, 'running'); };
       var progress = await matches.openProgress({ storage: localStorage, token: profileToken, say: say });
       window.addEventListener('pagehide', function() { progress.upload(true); });
       var after;
