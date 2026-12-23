@@ -2,9 +2,11 @@
 from types import SimpleNamespace
 from uuid import uuid4
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+import pytest
 
-from arcade.halo_rooms import DedicatedServerClient, HaloRoomHub
+from arcade.halo_rooms import DedicatedServerClient, HaloRoomHub, dedicated_servers
 from arcade.routes import current_user
 from tests.test_arcade_web_shares import API, PLAYER, _make_app
 
@@ -16,6 +18,7 @@ class FakeDedicatedServer:
         self.configured = True
         self.calls = []
         self.prewarms = 0
+        self.ended = 0
 
     def prewarm_async(self):
         self.prewarms += 1
@@ -34,7 +37,10 @@ class FakeDedicatedServer:
             "invite": FAKE_INVITE,
         }
 
-    def start_match(self, *, map_name, gametype, bots_count, bots_skill, bots_teams):
+    def end_match(self):
+        self.ended += 1
+
+    def start_match(self, *, map_name, gametype, bots_count, bots_skill, bots_teams, clear_players):
         self.calls.append((map_name, gametype, bots_count, bots_skill, bots_teams))
         return {"invite": FAKE_INVITE, "state": "playing", "tick_ms_avg": 1.2, "players": 1}
 
@@ -44,7 +50,7 @@ def test_halo_waiting_room_lifecycle_start_and_join_in_progress(monkeypatch):
     hub = HaloRoomHub()
     srv = FakeDedicatedServer()
     env.app.state.arcade_halo_rooms = hub
-    env.app.state.arcade_halo_server = srv
+    env.app.state.arcade_halo_servers = [srv]
 
     alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
     bob = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
@@ -109,6 +115,7 @@ def test_halo_waiting_room_lifecycle_start_and_join_in_progress(monkeypatch):
     ended = api.post(f"/arcade/halo/rooms/{code}/end")
     assert ended.status_code == 200
     assert ended.json()["status"] == "waiting"
+    assert srv.ended == 1
 
 
 def test_dedicated_server_client_sends_origin_csrf_and_line(monkeypatch):
@@ -157,6 +164,10 @@ def test_dedicated_server_client_sends_origin_csrf_and_line(monkeypatch):
     assert res["invite"] == FAKE_INVITE
     cmd_lines = [b["line"] for _m, p, _o, _c, b in seen if p == "/api/command"]
     assert cmd_lines == [
+        "sv_set server.min_players 1",
+        "sv_set server.lobby_seconds 3",
+        "sv_set server.postgame_seconds 10",
+        "sv_rotation_set bloodgulch:slayer+teams=1",
         "sv_set bots.count 6",
         "sv_set bots.skill heroic",
         "sv_set bots.teams even",
@@ -255,7 +266,7 @@ def test_single_active_match_lock_and_join_wakes_stale_invite(monkeypatch):
 
     srv.start_match = fake_start
     env.app.state.arcade_halo_rooms = hub
-    env.app.state.arcade_halo_server = srv
+    env.app.state.arcade_halo_servers = [srv]
 
     alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
     bob = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
@@ -295,7 +306,7 @@ def test_bot_slots_scale_down_for_large_human_squads():
     for i in range(1, 8):
         hub.join_or_heartbeat(code, user_id=f"u-{i}", name=f"P{i}")
     # 8 humans + 2 reserved split-screen/late slots = 10 reserved -> max 6 bots on 16-player server.
-    cfg = hub.get_for_start(code, user_id=host, server_status={"online": True, "max_players": 16})
+    cfg = hub.get_for_start(code, user_id=host, statuses=[{"online": True, "max_players": 16}])
     assert cfg["bots_count"] == 6
 
 
@@ -304,7 +315,7 @@ def test_big_team_bots_expand_max_players_and_prewarm_runs_on_lobby_create(monke
     hub = HaloRoomHub()
     srv = FakeDedicatedServer()
     env.app.state.arcade_halo_rooms = hub
-    env.app.state.arcade_halo_server = srv
+    env.app.state.arcade_halo_servers = [srv]
     alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
     monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "Chief")
     env.app.dependency_overrides[current_user] = lambda: alice
@@ -314,7 +325,7 @@ def test_big_team_bots_expand_max_players_and_prewarm_runs_on_lobby_create(monke
     assert created.status_code == 200
     assert srv.prewarms >= 1
     code = created.json()["code"]
-    cfg = hub.get_for_start(code, user_id=alice.id, server_status={"online": True, "max_players": 16})
+    cfg = hub.get_for_start(code, user_id=alice.id, statuses=[{"online": True, "max_players": 16}])
     assert cfg["bots_count"] == 20
     assert cfg["max_players"] == 24
 
@@ -350,11 +361,199 @@ def test_couch_splitscreen_local_players_reserve_human_slots():
     hub.join_or_heartbeat(code, user_id="couch-2", name="FriendCouch")
     updated = hub.set_ready(code, user_id="couch-2", ready=True, local_players=4)
     assert updated["total_human_players"] == 8
-    cfg = hub.get_for_start(code, user_id=host, server_status={"online": True, "max_players": 16})
+    cfg = hub.get_for_start(code, user_id=host, statuses=[{"online": True, "max_players": 16}])
     assert cfg["bots_count"] == 6
 
     # Big-team couch (8 humans + 16 bots) expands server max_players above 16 so everyone fits.
     hub.update_settings(code, user_id=host, bots_count=16)
-    big_cfg = hub.get_for_start(code, user_id=host, server_status={"online": True, "max_players": 16})
+    big_cfg = hub.get_for_start(code, user_id=host, statuses=[{"online": True, "max_players": 16}])
     assert big_cfg["bots_count"] == 16
     assert big_cfg["max_players"] == 26
+
+
+def _room_in_match(hub, user_id, *, statuses, invite, started_ago=0.0):
+    code = hub.create_room(user_id=user_id, name=user_id)["code"]
+    cfg = hub.get_for_start(code, user_id=user_id, statuses=statuses)
+    hub.mark_started(code, user_id=user_id, invite=invite)
+    hub._rooms[code].started_at -= started_ago
+    return code, cfg
+
+
+def test_two_servers_run_two_matches_and_refuse_a_third():
+    hub = HaloRoomHub()
+    hub.server_count = 2
+    statuses = [{"online": True, "invite": "a" * 64, "machines": 1}, {"online": True, "invite": "b" * 64, "machines": 1}]
+    first, first_cfg = _room_in_match(hub, "u-1", statuses=statuses, invite="a" * 64)
+    second = hub.create_room(user_id="u-2", name="Two")
+    assert second["server_busy_room"] is None
+    second_cfg = hub.get_for_start(second["code"], user_id="u-2", statuses=statuses)
+    assert (first_cfg["server"], second_cfg["server"]) == (0, 1)
+
+    # The second room is still starting, and its server is already taken.
+    third = hub.create_room(user_id="u-3", name="Three")
+    assert third["server_busy_room"] in (first, second["code"])
+    with pytest.raises(HTTPException) as busy:
+        hub.get_for_start(third["code"], user_id="u-3", statuses=statuses)
+    assert busy.value.status_code == 409
+
+    hub.start_failed(second["code"])
+    assert hub.get_for_start(third["code"], user_id="u-3", statuses=statuses)["server"] == 1
+
+
+def test_a_free_server_that_is_awake_is_used_first():
+    hub = HaloRoomHub()
+    hub.server_count = 2
+    code = hub.create_room(user_id="u-1", name="One")["code"]
+    assert hub.get_for_start(code, user_id="u-1", statuses=[{"online": False}, {"online": True}])["server"] == 1
+
+
+def test_a_match_everyone_left_frees_its_server(monkeypatch):
+    clock = {"now": 1_000_000.0}
+    monkeypatch.setattr("arcade.halo_rooms.time.time", lambda: clock["now"])
+    hub = HaloRoomHub()
+    playing = {"online": True, "invite": "a" * 64, "machines": 2, "players": 8}
+    empty = {**playing, "machines": 0, "players": 6}
+    code, _ = _room_in_match(hub, "u-1", statuses=[playing], invite="a" * 64)
+    waiting = hub.create_room(user_id="u-2", name="Two")["code"]
+    busy = lambda: hub.join_or_heartbeat(waiting, user_id="u-2", name="Two")[0]["server_busy_room"]
+
+    # Nobody has joined yet: the players may still be downloading the map.
+    clock["now"] += 100
+    hub.sync_server_liveness([empty])
+    assert busy() == code
+
+    # Somebody back within the minute keeps it, bots alone do not.
+    for seconds, status in ((100, empty), (30, playing), (10, empty), (50, empty)):
+        clock["now"] += seconds
+        hub.sync_server_liveness([status])
+        assert busy() == code
+    clock["now"] += 20
+    hub.sync_server_liveness([empty])
+    assert busy() is None
+    assert hub.join_or_heartbeat(code, user_id="u-1", name="One")[0]["status"] == "waiting"
+
+
+def test_a_restarted_server_frees_other_rooms_at_once_and_a_sleeping_one_after_a_minute(monkeypatch):
+    clock = {"now": 1_000_000.0}
+    monkeypatch.setattr("arcade.halo_rooms.time.time", lambda: clock["now"])
+    live = {"online": True, "invite": "a" * 64, "machines": 1}
+    restarted = {"online": True, "invite": "b" * 64, "machines": 0}
+
+    hub = HaloRoomHub()
+    old, _ = _room_in_match(hub, "u-1", statuses=[live], invite="a" * 64, started_ago=1800)
+    hub.sync_server_liveness([restarted], viewed_code=old)
+    assert hub.join_or_heartbeat(old, user_id="u-1", name="One")[0]["status"] == "in_progress"
+    new = hub.create_room(user_id="u-2", name="Two")["code"]
+    hub.sync_server_liveness([restarted], viewed_code=new)
+    assert hub.join_or_heartbeat(new, user_id="u-2", name="Two")[0]["server_busy_room"] is None
+
+    hub = HaloRoomHub()
+    old, _ = _room_in_match(hub, "u-1", statuses=[live], invite="a" * 64, started_ago=1800)
+    for seconds, status, expected in ((0, {"online": False}, "in_progress"), (30, live, "in_progress"), (40, {"online": False}, "in_progress"), (61, {"online": False}, "waiting")):
+        clock["now"] += seconds
+        hub.sync_server_liveness([status])
+        assert hub.list_rooms(viewer_user_id="u-1")[0]["status"] == expected
+
+
+def test_players_who_load_slowly_get_their_match_back_unless_another_room_took_the_server(monkeypatch):
+    clock = {"now": 1_000_000.0}
+    monkeypatch.setattr("arcade.halo_rooms.time.time", lambda: clock["now"])
+    playing = {"online": True, "invite": "a" * 64, "machines": 1}
+    empty = {**playing, "machines": 0}
+    hub = HaloRoomHub()
+    code, _ = _room_in_match(hub, "u-1", statuses=[playing], invite="a" * 64)
+    status = lambda: next(room["status"] for room in hub.list_rooms(viewer_user_id="u-1") if room["code"] == code)
+
+    def release():
+        for seconds in (200, 61):
+            clock["now"] += seconds
+            hub.sync_server_liveness([empty])
+        assert status() == "waiting"
+
+    release()
+    hub.sync_server_liveness([playing])
+    assert status() == "in_progress"
+
+    release()
+    other = hub.create_room(user_id="u-2", name="Two")["code"]
+    hub.get_for_start(other, user_id="u-2", statuses=[empty])
+    hub.sync_server_liveness([playing])
+    assert status() == "waiting"
+    hub.mark_started(other, user_id="u-2", invite="a" * 64)
+    hub.sync_server_liveness([playing])
+    assert status() == "waiting"
+
+
+def test_one_unanswered_status_does_not_end_a_match_while_another_server_is_free():
+    hub = HaloRoomHub()
+    hub.server_count = 2
+    statuses = [{"online": True, "invite": "a" * 64, "machines": 1}, {"online": True, "invite": "b" * 64, "machines": 0}]
+    first, _ = _room_in_match(hub, "u-1", statuses=statuses, invite="a" * 64)
+    second = hub.create_room(user_id="u-2", name="Two")["code"]
+    assert hub.get_for_start(second, user_id="u-2", statuses=[{"online": False}, statuses[1]])["server"] == 1
+    assert hub.server_to_end(first, user_id="u-1") == 0
+
+
+def test_starting_a_match_tells_an_awake_server_it_is_needed(monkeypatch):
+    import httpx
+
+    wakes = []
+    client = DedicatedServerClient(base_url="http://halo:8080", password="pw", wake_url="http://wake/wake")
+    monkeypatch.setattr(client, "status", lambda **_: {"online": True, "invite": FAKE_INVITE})
+
+    def wake():
+        wakes.append(1)
+        raise httpx.ConnectError("no wake service")
+
+    monkeypatch.setattr(client, "_wake_container", wake)
+    client._ensure_awake()
+    assert wakes == [1]
+
+
+def test_players_left_over_from_another_room_are_cleared_but_a_rematch_keeps_everyone():
+    hub = HaloRoomHub()
+    status = [{"online": True, "invite": "a" * 64, "machines": 1}]
+    code, cfg = _room_in_match(hub, "u-1", statuses=status, invite="a" * 64)
+    assert cfg["clear_players"] is True
+    hub.mark_waiting(code, user_id="u-1")
+    assert hub.get_for_start(code, user_id="u-1", statuses=status)["clear_players"] is False
+    hub.mark_started(code, user_id="u-1", invite="a" * 64)
+    hub.mark_waiting(code, user_id="u-1")
+    other = hub.create_room(user_id="u-2", name="Two")["code"]
+    assert hub.get_for_start(other, user_id="u-2", statuses=status)["clear_players"] is True
+
+
+def test_server_client_kicks_players_not_bots_and_ends_without_a_next_round(monkeypatch):
+    import json
+    import httpx
+
+    lines = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/login":
+            return httpx.Response(200, json={"ok": True, "csrf": "c"})
+        if request.url.path == "/api/players":
+            return httpx.Response(200, json={"players": [{"slot": 0, "machine": 1}, {"slot": 1, "machine": 97}, {"slot": 4, "machine": 2}]})
+        if request.url.path == "/api/command":
+            lines.append(json.loads(request.content)["line"])
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(200, json={"ok": True, "listing": {"invite": FAKE_INVITE}})
+
+    client = DedicatedServerClient(base_url="http://halo:8080", password="pw", wake_url="")
+    monkeypatch.setattr(client, "_client", lambda: httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(handler)))
+    client.start_match(map_name="wizard", gametype="ctf", bots_count=0, bots_skill="easy", bots_teams="even", clear_players=True)
+    assert lines[:2] == ["sv_kick 0", "sv_kick 4"]
+    lines.clear()
+    client.end_match()
+    assert lines == ["sv_set server.min_players 16", "sv_end_game"]
+
+
+def test_servers_come_from_comma_separated_settings(monkeypatch):
+    monkeypatch.setenv("HALO_DEDICATED_URL", "http://one:8080, http://two:8080")
+    monkeypatch.setenv("HALO_DEDICATED_WAKE_URL", "http://wake:1/wake")
+    monkeypatch.setenv("HALO_DEDICATED_PASSWORD", "pw")
+    assert [(s.base_url, s.wake_url, s.configured) for s in dedicated_servers()] == [
+        ("http://one:8080", "http://wake:1/wake", True), ("http://two:8080", "", True),
+    ]
+    monkeypatch.delenv("HALO_DEDICATED_URL")
+    assert [s.configured for s in dedicated_servers()] == [False]
