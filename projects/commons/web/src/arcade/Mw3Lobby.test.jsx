@@ -54,6 +54,7 @@ async function launched(isHost) {
   const navigateTo = open('/arcade/mw3/mw3-dome-a1b2c3');
   fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
   await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+  expect(calls).toContainEqual(['POST', 'mw3/rooms/mw3-dome-a1b2c3/launch', undefined]);
   const url = new URL(navigateTo.mock.calls[0][0]);
   return { url, query: Object.fromEntries(url.searchParams), hash: Object.fromEntries(new URLSearchParams(url.hash.slice(1))) };
 }

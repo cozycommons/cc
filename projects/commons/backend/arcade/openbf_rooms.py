@@ -28,6 +28,7 @@ MAX_PEER_ID = 0xFFFF
 MAX_BOTS = 32
 HOST_GRACE_SECONDS = 180.0
 MEMBER_STALE_SECONDS = 180.0
+LOADING_GRACE_SECONDS = 900.0
 RELAY_TICKET_PREFIX = "or."
 RELAY_TICKET_TTL_SECONDS = 6 * 3600
 
@@ -202,6 +203,7 @@ class OpenbfMember:
     relay_connected: bool = False
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
+    loading_until: float = 0.0
 
 
 @dataclass
@@ -311,7 +313,7 @@ class OpenbfRoomHub:
 
     @staticmethod
     def _present(member: OpenbfMember, now: float, grace: float) -> bool:
-        return member.relay_connected or member.last_seen_at >= now - grace
+        return member.relay_connected or member.loading_until > now or member.last_seen_at >= now - grace
 
     def _room(self, code: str) -> OpenbfRoom:
         self.sweep()
@@ -410,6 +412,14 @@ class OpenbfRoomHub:
         member.last_seen_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
 
+    def launch(self, code: str, *, user_id: str) -> dict[str, Any]:
+        room = self._room(code)
+        member = room.members.get(user_id)
+        if member is None:
+            raise HTTPException(403, "Join the room first.")
+        member.loading_until = self.clock() + LOADING_GRACE_SECONDS
+        return self.serialize(room, viewer_user_id=user_id)
+
     def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
         if target_user_id == user_id:
@@ -456,6 +466,7 @@ class OpenbfRoomHub:
         if room is None or member is None or user_id in room.banned:
             return None
         member.relay_connected = True
+        member.loading_until = 0.0
         member.last_seen_at = self.clock()
         return RelaySeat(peer_id=member.peer_id, is_host=user_id == room.host_user_id, name=member.name)
 
@@ -649,6 +660,10 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
         hub: OpenbfRoomHub = Depends(hub_of),
     ):
         return hub.set_ready(checked_code(code, hub.label), user_id=str(user.id), ready=payload.ready)
+
+    @router.post("/rooms/{code}/launch")
+    async def launch_room(code: str, user=Depends(current_user), hub: OpenbfRoomHub = Depends(hub_of)):
+        return hub.launch(checked_code(code, hub.label), user_id=str(user.id))
 
     @router.post("/rooms/{code}/kick")
     async def kick_member(

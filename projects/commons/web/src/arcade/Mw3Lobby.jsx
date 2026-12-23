@@ -199,6 +199,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
   const play = () => run(async () => {
     const [launch, current] = await Promise.all([request('sessions', 'POST', { game: 'mw2' }), request(roomPath())]);
     if (current.is_host) await request(roomPath('/start'), 'POST');
+    await request(roomPath('/launch'), 'POST').catch(() => {});
     const me = current.members.find((m) => m.user_id === session.user.id);
     navigateTo(buildMw3LaunchUrl(launch, current, me?.name || ''));
   });
