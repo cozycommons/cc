@@ -11,7 +11,7 @@ import { useArcadeCovers } from './guestCatalog';
 import { webBundleHash } from './playerOrigin.js';
 import { STREAKS, WEAPONS, progressFor, readProfile, withWeapon } from './mw3Progress.js';
 import {
-  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
+  ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
   hostRoom, loadMatch, saveMatch, useArcadeRequest, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import './halo-lobby.css';
@@ -73,6 +73,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
+  const [rejoins, setRejoins] = useState(0);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -128,7 +129,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
     id = setInterval(poll, 2000);
     poll();
     return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request]);
+  }, [session, code, request, rejoins]);
 
   const wantedMap = session && meta && (!code || room) ? settings.map : '';
   useEffect(() => {
@@ -183,6 +184,11 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
     setRoom((prev) => ({ ...prev, ...next }));
   });
 
+  const rejoin = () => run(async () => {
+    await request(roomPath(code, '/join'), 'POST');
+    setRejoins((n) => n + 1);
+  });
+
   const leaveRoom = () => run(async () => {
     await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
     navigate('/arcade/mw3');
@@ -232,7 +238,10 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
                 ? 'Rooms close when the host leaves or the server restarts. You can still start your own match.'
                 : roomProblem.message}
             </p>
-            <Link to="/arcade/mw3" className="halo-btn halo-btn-primary">Start your own match</Link>
+            <div className="halo-lobby-actions">
+              <Link to="/arcade/mw3" className="halo-btn halo-btn-primary">Start your own match</Link>
+              {roomProblem.code === KICKED && <button type="button" className="halo-btn" onClick={rejoin} disabled={busy}>Join again</button>}
+            </div>
           </section>
         ) : code && !room ? (
           <section className="halo-card"><p>Joining room <code>{code}</code>…</p></section>

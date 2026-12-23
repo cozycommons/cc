@@ -1,7 +1,7 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
@@ -70,6 +70,14 @@ function makeRoom(overrides = {}) {
     relay: { url: 'wss://play.example.test/arcade/relay/bf2-kas2-abc123', ticket: 'or.ticket.sig', expires_at: 1, peer_id: 0 },
     ...overrides,
   };
+}
+
+function guestRoom({ hostIn = true, ...overrides } = {}) {
+  const [host, guest] = makeRoom().members;
+  return makeRoom({
+    is_host: false, status: 'in_progress', match_seq: 1, members: [{ ...host, connected: hostIn }, guest],
+    relay: { ...makeRoom().relay, peer_id: 1 }, ...overrides,
+  });
 }
 
 function renderAt(path, navigateTo = vi.fn()) {
@@ -236,7 +244,7 @@ describe('OpenbfLobby', () => {
 
   it('drops into a live room from /arcade/openbf?play=1 when one is in progress', async () => {
     signIn('u-guest');
-    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 2, relay: { ...makeRoom().relay, peer_id: 1 } });
+    const live = guestRoom({ match_seq: 2 });
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
       if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
       if (url.endsWith('/arcade/openbf/rooms')) return { ok: true, json: async () => ({ rooms: [live] }) };
@@ -300,8 +308,8 @@ describe('OpenbfLobby', () => {
   it('auto-launches a waiting guest once when the host starts the match', async () => {
     signIn('u-guest');
     let polls = 0;
-    const waiting = makeRoom({ is_host: false, status: 'waiting', match_seq: 0, relay: { ...makeRoom().relay, peer_id: 1 } });
-    const started = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, relay: { ...makeRoom().relay, peer_id: 1 } });
+    const waiting = guestRoom({ hostIn: false, status: 'waiting', match_seq: 0 });
+    const started = guestRoom();
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
       if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
       if (url.endsWith('/arcade/openbf/rooms/bf2-kas2-abc123')) {
@@ -344,5 +352,148 @@ describe('OpenbfLobby', () => {
     renderAt('/arcade/openbf/bf2-kas2-abc123');
     expect(await screen.findByText('This room closed')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Start your own battle' }).getAttribute('href')).toBe('/arcade/openbf');
+  });
+});
+
+describe('OpenbfLobby rooms', () => {
+  const ROOM = 'openbf/rooms/bf2-kas2-abc123';
+  let server;
+  let calls;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setInterval', 'clearInterval'] });
+    mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    localStorage.clear();
+    calls = [];
+    server = { room: guestRoom(), rooms: [], replies: {} };
+    vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET' } = {}) => {
+      const path = url.replace('https://api.example.test/arcade/', '');
+      calls.push(`${method} ${path}`);
+      const reply = await server.replies[`${method} ${path}`]?.();
+      if (reply) return reply;
+      if (path === 'openbf/meta') return Response.json(META);
+      if (path === 'openbf/rooms') return Response.json({ rooms: server.rooms });
+      if (path === 'sessions') return Response.json({ launch_url: 'https://play.example.test/arcade/w/wl.tok/' });
+      return Response.json(server.room);
+    }));
+  });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  const nextPoll = () => act(() => vi.advanceTimersByTimeAsync(2000));
+  const kicked = () => Response.json({ detail: { code: 'arcade_room.kicked', message: 'The host removed you from this room.' } }, { status: 403 });
+
+  it('waits for the host to load, holds the seat, then goes in', async () => {
+    signIn('u-guest');
+    server.room = guestRoom({ hostIn: false });
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123?play=1', vi.fn(() => calls.push('navigate')));
+    expect(await screen.findByText(/Waiting for Rex to load the battle/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
+    await nextPoll();
+    expect(navigateTo).not.toHaveBeenCalled();
+
+    server.room = guestRoom();
+    await nextPoll();
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(calls.slice(-3)).toEqual(['POST sessions', `POST ${ROOM}/launch`, 'navigate']);
+  });
+
+  it('brings a guest who came back to the lobby into the next match, once', async () => {
+    signIn('u-guest');
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    expect(await screen.findByText('Rex is in the game. You can join now.')).toBeTruthy();
+    await nextPoll();
+    server.room = guestRoom({ match_seq: 2, hostIn: false });
+    await nextPoll();
+    expect(navigateTo).not.toHaveBeenCalled();
+    server.room = guestRoom({ match_seq: 2 });
+    await nextPoll();
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    await nextPoll();
+    expect(navigateTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a new match every time the host presses Play', async () => {
+    signIn('u-host');
+    server.room = makeRoom({ status: 'in_progress', match_seq: 1 });
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(calls).toContain(`POST ${ROOM}/start`);
+    expect(calls).toContain(`POST ${ROOM}/launch`);
+  });
+
+  it.each([
+    ['Cody', 'Cody'],
+    ['Matthew Ho', 'Matthew Ho'],
+    ['Alexander Hamilton', 'Alexander'],
+    ['Zoë  🎮 Müller', 'Zoe Muller'],
+    ['Bartholomew', 'Bartholome'],
+    ['小明', null],
+  ])('passes the display name %s to the game as %s', async (name, sent) => {
+    signIn('u-guest');
+    server.room = guestRoom();
+    server.room.members[1].name = name;
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123?play=1');
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('name')).toBe(sent);
+  });
+
+  it('leaves only after a poll in flight has come back, and polls no more', async () => {
+    signIn('u-guest');
+    renderAt('/arcade/openbf/bf2-kas2-abc123');
+    const leave = await screen.findByRole('button', { name: 'Leave room' });
+    await waitFor(() => expect(leave.disabled).toBe(false));
+    let answer;
+    server.replies[`GET ${ROOM}`] = () => new Promise((resolve) => { answer = () => resolve(null); });
+    await nextPoll();
+    fireEvent.click(leave);
+    await nextPoll();
+    expect(calls).not.toContain(`POST ${ROOM}/leave`);
+    answer();
+    expect(await screen.findByRole('button', { name: 'Invite friends' })).toBeTruthy();
+    await nextPoll();
+    expect(calls.slice(calls.indexOf(`POST ${ROOM}/leave`))).not.toContain(`GET ${ROOM}`);
+  });
+
+  it('puts a kicked player back only when they ask', async () => {
+    signIn('u-guest');
+    server.replies[`GET ${ROOM}`] = kicked;
+    server.replies[`POST ${ROOM}/join`] = () => Response.json({ detail: 'Try again in 42 s.' }, { status: 429 });
+    renderAt('/arcade/openbf/bf2-kas2-abc123');
+    expect(await screen.findByText('The host removed you from this room.')).toBeTruthy();
+    await nextPoll();
+    expect(calls.filter((call) => call.includes(ROOM))).toEqual([`GET ${ROOM}`]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Join again' }));
+    expect(await screen.findByText('Try again in 42 s.')).toBeTruthy();
+    server.replies = {};
+    fireEvent.click(screen.getByRole('button', { name: 'Join again' }));
+    expect(await screen.findByRole('button', { name: 'Leave room' })).toBeTruthy();
+  });
+
+  it('explains a room on another version instead of joining it, until its host restarts', async () => {
+    signIn('u-guest');
+    server.room = guestRoom({ compatible: false });
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123?play=1');
+    expect(await screen.findByText(/This battle runs on a different version of the game/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Waiting for the host' }).disabled).toBe(true);
+    expect(screen.getByRole('link', { name: 'Start your own battle' })).toBeTruthy();
+    await nextPoll();
+    expect(navigateTo).not.toHaveBeenCalled();
+    server.room = guestRoom({ match_seq: 2 });
+    await nextPoll();
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+  });
+
+  it('Quick Play passes over rooms it cannot join', async () => {
+    signIn('u-guest');
+    server.rooms = [guestRoom({ code: 'tat2-older1', compatible: false }), guestRoom()];
+    server.replies[`GET ${ROOM}`] = kicked;
+    const navigateTo = renderAt('/arcade/openbf?play=1');
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('kind')).toBe('instant');
+    expect(calls.some((call) => call.includes('tat2-older1'))).toBe(false);
   });
 });

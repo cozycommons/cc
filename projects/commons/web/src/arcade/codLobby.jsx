@@ -5,6 +5,7 @@ import { getUrl } from '../api';
 
 export const MAP_SETTLE_MS = 1000;
 export const ROOM_LOST = new Set([403, 404, 409]);
+export const KICKED = 'arcade_room.kicked';
 
 export function useArcadeRequest(supabase, game) {
   const api = getUrl().replace(/\/+$/, '');
@@ -21,8 +22,10 @@ export function useArcadeRequest(supabase, game) {
     });
     const payload = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      const failure = new Error(typeof payload.detail === 'string' ? payload.detail : 'Request failed.');
+      const { detail } = payload;
+      const failure = new Error(typeof detail === 'string' ? detail : detail?.message || 'Request failed.');
       failure.status = resp.status;
+      failure.code = detail?.code;
       throw failure;
     }
     return payload;

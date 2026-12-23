@@ -150,6 +150,24 @@ describe('Mw3Lobby', () => {
     expect(calls.some(([, path]) => path.endsWith('/start'))).toBe(false);
   });
 
+  it('puts a kicked player back only when they ask', async () => {
+    serve(makeRoom(false));
+    const answer = fetch;
+    let kicked = true;
+    vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+      if (url.endsWith('/join')) kicked = false;
+      if (kicked && url.includes('/mw3/rooms/')) {
+        return Response.json({ detail: { code: 'arcade_room.kicked', message: 'The host removed you from this room.' } }, { status: 403 });
+      }
+      return answer(url, options);
+    }));
+    open('/arcade/mw3/mw3-dome-a1b2c3');
+    expect(await screen.findByText('The host removed you from this room.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Join again' }));
+    expect(await screen.findByRole('button', { name: 'Leave room' })).toBeTruthy();
+    expect(calls).toContainEqual(['POST', 'mw3/rooms/mw3-dome-a1b2c3/join', undefined]);
+  });
+
   it('says when the room has closed', async () => {
     serve(null);
     open('/arcade/mw3/mw3-dome-gone11');
